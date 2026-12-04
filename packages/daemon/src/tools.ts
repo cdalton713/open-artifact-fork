@@ -56,6 +56,7 @@ import {
   publishFilesOfList,
   findCommentThread,
   restrictedTypeNotice,
+  folderRequestOf,
   type FolderOpRequest,
   type FolderOpResult,
 } from '@open-artifact/protocol';
@@ -608,16 +609,7 @@ export class Tools {
     const op = args.op;
     if (op !== 'list') this.allow(caller, 'modify', `Artifact folder ${String(op)}`);
     const record = op === 'move' ? this.o.store.require(args.url) : null;
-    const { remote, result } = await this.o.link.folders(
-      {
-        op: op as FolderOpRequest['op'],
-        ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(args.folder !== undefined ? { folder: args.folder } : {}),
-        ...(args.create !== undefined ? { create: args.create } : {}),
-        ...(args.cloud ? { remote: args.cloud } : {}),
-      },
-      record,
-    );
+    const { remote, result } = await this.o.link.folders({ ...folderRequestOf(args), ...(args.cloud ? { remote: args.cloud } : {}) }, record);
     return 'id' in result ? { url: artifactUrl(result.id), folder: result.folder, remote } : { ...result, remote };
   }
 

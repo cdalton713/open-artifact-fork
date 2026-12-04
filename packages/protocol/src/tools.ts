@@ -7,6 +7,7 @@
  * {@link TOOL_SCHEMAS} and {@link TOOL_DESCRIPTIONS}.
  */
 
+import type { FolderOpRequest } from './library.ts';
 import type { ActionKind } from './harness.ts';
 import type { TypeSourceKind } from './type-package.ts';
 
@@ -83,6 +84,16 @@ export type CommentsAction = (typeof COMMENTS_ACTIONS)[number];
  */
 export const TAKE_OVER_OTHER_HOME =
   'If adopt answers that there is no such artifact, your Open Artifact uses another home than the app this message came from: do not adopt its folder (the app would not see your changes); tell the person, in one line, to send it from an app on your home or to connect you to the app\'s.';
+
+/** The site folder operation an Artifact `folder` call asks for (this fork, FORK.md); the artifact (`url`) is the caller's to resolve. */
+export function folderRequestOf(args: ArtifactArgs): Omit<FolderOpRequest, 'id'> {
+  return {
+    op: args.op as FolderOpRequest['op'],
+    ...(args.name !== undefined ? { name: args.name } : {}),
+    ...(args.folder !== undefined ? { folder: args.folder } : {}),
+    ...(args.create !== undefined ? { create: args.create } : {}),
+  };
+}
 
 /** A file to write with `publish`: text, or base64 bytes; `null` deletes. */
 export type PublishFile = string | { content: string; encoding?: 'utf8' | 'base64' } | null;

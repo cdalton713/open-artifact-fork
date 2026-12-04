@@ -84,7 +84,7 @@ export async function folderOp(
       if (body.folder !== null && body.folder !== undefined && body.folder !== '') {
         folder = await findFolder(ctx, body.folder).catch(async (error: unknown) => {
           // `create`: a name not on the site yet is made first.
-          if (!body.create || typeof body.folder !== 'string' || (await ctx.catalog.getFolder(body.folder))) throw error;
+          if (!body.create || typeof body.folder !== 'string') throw error;
           const made = await ctx.catalog.createFolder(folderName(body.folder), actor.userId);
           await audit('folder.create', { folder: made.id, name: made.name });
           return made;
