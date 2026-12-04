@@ -71,7 +71,7 @@ export function FolderChip({ artifact }: { artifact: ArtifactView }) {
   );
 }
 
-/** "Move to folder" in a card's menu: each folder, none, or a new one. */
+/** "Move to folder" in a card's menu: each folder (in the store's name order), none, or a new one. */
 export function MoveToFolderMenu({ artifact, folders }: { artifact: ArtifactView; folders: readonly LibraryFolder[] }) {
   const current = artifact.folder?.id ?? null;
   const row = (id: string | null, label: string) => (
@@ -81,7 +81,7 @@ export function MoveToFolderMenu({ artifact, folders }: { artifact: ArtifactView
   );
   return (
     <MenuSubmenu label={t('moveToFolder')} icon={<FolderInput className="size-3.5" />}>
-      {[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => row(f.id, f.name))}
+      {folders.map((f) => row(f.id, f.name))}
       {row(null, t('folderNoneItem'))}
       <MenuSeparator />
       <MenuItem icon={<FolderPlus className="size-3.5" />} onSelect={() => useHome.getState().setFolderDialog({ artifact })}>

@@ -29,7 +29,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 const noFolder = (): Error => httpError('not_found', 'No such folder.', { status: 404 });
 
 /** A folder name from a write body: trimmed, not empty, at most {@link MAX_FOLDER_NAME} characters. */
-export function folderName(value: unknown): string {
+function folderName(value: unknown): string {
   if (typeof value !== 'string') throw invalid('name is a string.');
   const name = value.trim().replace(/\s+/g, ' ');
   if (!name) throw invalid('The folder name is empty.');

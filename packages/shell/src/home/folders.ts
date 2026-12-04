@@ -16,6 +16,11 @@ export interface FolderChoice {
   count: number;
 }
 
+/** Folders in name order (the order the host lists them and the menus show them). */
+export function byName(folders: readonly LibraryFolder[], locale?: string): LibraryFolder[] {
+  return [...folders].sort((a, b) => a.name.localeCompare(b.name, locale) || a.id.localeCompare(b.id));
+}
+
 /**
  * The folder an artifact is in ({@link UNFILED} for none). With `known` (the folders' ids), a folder not among them
  * (deleted since the list was read) is none too.
@@ -37,9 +42,7 @@ export function folderChoices(list: readonly Pick<ArtifactView, 'folder'>[], fol
     const id = folderOf(artifact, known);
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
-  const choices = [...folders]
-    .sort((a, b) => a.name.localeCompare(b.name, locale) || a.id.localeCompare(b.id))
-    .map((f) => ({ folder: f.id, label: f.name, count: counts.get(f.id) ?? 0 }));
+  const choices = byName(folders, locale).map((f) => ({ folder: f.id, label: f.name, count: counts.get(f.id) ?? 0 }));
   const none = counts.get(UNFILED);
   return none ? [...choices, { folder: UNFILED, label: '', count: none }] : choices;
 }

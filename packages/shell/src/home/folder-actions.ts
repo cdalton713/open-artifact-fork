@@ -4,7 +4,7 @@ import type { ArtifactView, LibraryFolder } from '@open-artifact/protocol';
 import { toast } from '@open-artifact/ui';
 import { api, errorText } from '../lib/api.ts';
 import { t } from '../lib/i18n.ts';
-import { loadArtifacts } from './actions.ts';
+import { byName } from './folders.ts';
 import { replaceArtifact } from './model.ts';
 import { useHome } from './store.ts';
 
@@ -38,7 +38,7 @@ export async function createFolder(name: string, artifact?: ArtifactView): Promi
   try {
     const folder = await api.createFolder(name.trim());
     const folders = useHome.getState().folders ?? [];
-    useHome.getState().setFolders([...folders, folder]);
+    useHome.getState().setFolders(byName([...folders, folder]));
     if (artifact) await moveToFolder(artifact, folder.id);
     return null;
   } catch (error) {
@@ -52,7 +52,7 @@ export async function renameFolder(folder: LibraryFolder, name: string): Promise
   try {
     const next = await api.renameFolder(folder.id, name.trim());
     const state = useHome.getState();
-    state.setFolders((state.folders ?? []).map((f) => (f.id === next.id ? next : f)));
+    state.setFolders(byName((state.folders ?? []).map((f) => (f.id === next.id ? next : f))));
     if (state.artifacts) state.setArtifacts(state.artifacts.map((a) => (a.folder?.id === next.id ? { ...a, folder: { id: next.id, name: next.name } } : a)));
     return null;
   } catch (error) {
@@ -67,7 +67,8 @@ export async function deleteFolder(folder: LibraryFolder): Promise<void> {
     const state = useHome.getState();
     state.setFolders((state.folders ?? []).filter((f) => f.id !== folder.id));
     if (state.folder === folder.id) state.setFolder(null);
-    await loadArtifacts();
+    // Its artifacts are in none now: no need to read the list again.
+    if (state.artifacts) state.setArtifacts(state.artifacts.map((a) => (a.folder?.id === folder.id ? { ...a, folder: null } : a)));
   } catch (error) {
     notify(t('couldNotDeleteFolder', { error: errorText(error) }));
   }
