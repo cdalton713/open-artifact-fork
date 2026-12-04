@@ -414,7 +414,7 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13]);
+    assert.deepEqual(await migrate(old), MIGRATIONS.filter((m) => m.version >= 11).map((m) => m.version));
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
@@ -488,6 +488,58 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual((await catalog.requestsOf(art)).map((r) => `${r.id} ${r.state}`), ['new taken']);
   await catalog.deleteArtifact(art);
   assert.deepEqual(await catalog.requestsOf(art), []);
+});
+
+test('folders (fork): per person, flat; file, move, unfile; rename; delete leaves artifacts unfiled', async () => {
+  const me = await owner('Fold');
+  const other = await owner('Other');
+  const a = await catalog.createArtifact({ type: 'design', title: 'A', ownerUser: me });
+  const b = await catalog.createArtifact({ type: 'design', title: 'B', ownerUser: me });
+  const work = await catalog.createFolder(me, 'Work');
+  const home = await catalog.createFolder(me, 'Home');
+  await assert.rejects(catalog.createFolder(me, 'Work'), /already have a folder/);
+  // Another person's folder of the same name is theirs.
+  const theirs = await catalog.createFolder(other, 'Work');
+  assert.deepEqual((await catalog.listFolders(me)).map((f) => f.name), ['Home', 'Work']);
+  assert.deepEqual((await catalog.listFolders(other)).map((f) => f.id), [theirs.id]);
+  assert.equal((await catalog.getFolder(work.id))?.userId, me);
+
+  await catalog.setFolder(me, a.id, work.id);
+  await catalog.setFolder(me, b.id, work.id);
+  await catalog.setFolder(me, b.id, home.id);
+  await catalog.setPinned(me, a.id, true);
+  assert.deepEqual(await catalog.folderOf(me, a.id), { id: work.id, name: 'Work' });
+  assert.deepEqual(await catalog.folderOf(me, b.id), { id: home.id, name: 'Home' });
+  assert.equal(await catalog.folderOf(other, a.id), null, 'filings are per person');
+
+  const listed = await catalog.listArtifactsWithAccess({ id: me });
+  assert.deepEqual([...listed.pins], [a.id]);
+  assert.deepEqual(listed.folders.get(a.id), { id: work.id, name: 'Work' });
+  assert.deepEqual(listed.folders.get(b.id), { id: home.id, name: 'Home' });
+
+  await assert.rejects(catalog.renameFolder(me, home.id, 'Work'), /already have a folder/);
+  await catalog.renameFolder(me, work.id, 'Job');
+  assert.deepEqual(await catalog.folderOf(me, a.id), { id: work.id, name: 'Job' });
+
+  await catalog.setFolder(me, b.id, null);
+  assert.equal(await catalog.folderOf(me, b.id), null);
+
+  await catalog.setFolder(me, b.id, work.id);
+  await catalog.deleteFolder(me, work.id);
+  assert.equal(await catalog.getFolder(work.id), undefined);
+  assert.equal(await catalog.folderOf(me, a.id), null);
+  assert.equal(await catalog.folderOf(me, b.id), null);
+  assert.ok(await catalog.getArtifact(a.id), 'the artifact stays');
+  assert.ok(await catalog.getArtifact(b.id), 'the artifact stays');
+  assert.equal((await catalog.listArtifactsWithAccess({ id: me })).folders.size, 0);
+  // Deleting someone else's folder through another user id does nothing.
+  await catalog.deleteFolder(me, theirs.id);
+  assert.ok(await catalog.getFolder(theirs.id));
+
+  // An artifact deleted for good takes its filings with it.
+  await catalog.setFolder(me, a.id, home.id);
+  await catalog.deleteArtifact(a.id);
+  assert.equal(await catalog.folderOf(me, a.id), null);
 });
 
 test('audit: append and list, newest first, by artifact', async () => {

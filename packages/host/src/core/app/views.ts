@@ -3,7 +3,7 @@
  * `HomeBoot`.
  */
 
-import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@open-artifact/protocol';
+import { ARTIFACT_ID, shellPath, type ArtifactView, type LibraryFolderRef, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@open-artifact/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
@@ -79,7 +79,7 @@ export function artifactUrl(ctx: AppCtx, id: string): string {
 }
 
 /** A Library list item of an artifact, as the viewer sees it. */
-export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean }): ArtifactView {
+export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folder?: LibraryFolderRef | null }): ArtifactView {
   const type = ctx.typeInfo(row.type);
   const url = artifactUrl(ctx, row.id);
   return {
@@ -105,13 +105,15 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     role,
     // Only a trashed one says when it went (the trash list): a live artifact's view is unchanged.
     ...(row.trashedAt !== null ? { trashedAt: row.trashedAt } : {}),
+    // The viewer's own folder (this fork): only for a signed-in person.
+    ...(extra.folder !== undefined ? { folder: extra.folder } : {}),
   };
 }
 
-/** {@link artifactView} with the pin and shared flags read for this person. */
+/** {@link artifactView} with the pin, folder and shared flags read for this person. */
 export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
-  const pinned = person ? (await ctx.catalog.pinnedBy(person.id)).has(row.id) : false;
-  return artifactView(ctx, row, role, { pinned, shared: await isShared(ctx, row) });
+  const [pinned, folder] = person ? await Promise.all([ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)), ctx.catalog.folderOf(person.id, row.id)]) : [false, undefined];
+  return artifactView(ctx, row, role, { pinned, shared: await isShared(ctx, row), folder });
 }
 
 /** Whether anyone but the owner may open it: access past `restricted`, or anyone named. */

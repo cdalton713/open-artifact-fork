@@ -338,6 +338,31 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX request_states_outbox ON request_states (outbox_id)',
     ],
   },
+  {
+    // Fork-only (FORK.md): a high version that upstream's own numbers will not reach, so a later upstream migration
+    // is never taken as already applied. Each person's own flat folders in the site library, and which of their
+    // folders holds each artifact (one or none, as pins: per person). Deleting a folder deletes its rows here only.
+    version: 1001,
+    name: 'fork-library-folders',
+    statements: [
+      `CREATE TABLE folders (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (user_id, name)
+      )`,
+      `CREATE TABLE folder_items (
+        user_id TEXT NOT NULL,
+        artifact_id TEXT NOT NULL,
+        folder_id TEXT NOT NULL,
+        filed_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, artifact_id)
+      )`,
+      'CREATE INDEX folder_items_folder ON folder_items (folder_id)',
+      'CREATE INDEX folder_items_artifact ON folder_items (artifact_id)',
+    ],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

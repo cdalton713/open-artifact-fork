@@ -13,7 +13,7 @@
  * - Times are ISO-8601 strings from the `now` clock given to the constructor.
  */
 
-import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@open-artifact/protocol';
+import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type LibraryFolder, type LibraryFolderRef, type RequestState, type WakeItemIds } from '@open-artifact/protocol';
 import { decryptString, encryptString, hmacSign, randomBytes, randomId, randomToken, sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type {
@@ -98,6 +98,15 @@ export interface CatalogOptions {
 
 // ---------------------------------------------------------------------------
 // Row shapes (snake_case, as stored)
+
+interface FolderRow {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+}
+
+const toFolder = (row: FolderRow): LibraryFolder => ({ id: row.id, name: row.name, createdAt: row.created_at });
 
 interface UserRow {
   id: string;
@@ -695,7 +704,14 @@ export class Catalog {
   async listArtifactsWithAccess(
     user: GrantSubjectQuery,
     options: { trashed?: boolean } = {},
-  ): Promise<{ rows: Array<ArtifactRow & { hasGrants: boolean }>; grants: GrantRecord[]; guests: GuestRecord[]; links: LinkRecord[]; pins: Set<string> }> {
+  ): Promise<{
+    rows: Array<ArtifactRow & { hasGrants: boolean }>;
+    grants: GrantRecord[];
+    guests: GuestRecord[];
+    links: LinkRecord[];
+    pins: Set<string>;
+    folders: Map<string, LibraryFolderRef>;
+  }> {
     const now = this.#iso();
     const match = grantMatch(user, now);
     const hasGrants = 'EXISTS (SELECT 1 FROM grants g WHERE g.artifact_id = artifacts.id) AS oa_has_grants';
@@ -705,18 +721,30 @@ export class Catalog {
           `SELECT artifacts.*, ${hasGrants} FROM artifacts WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?)) ORDER BY updated_at DESC, id`,
           [user.id, ...match.params, user.id],
         );
-    const [grants, guests, links, pins] = await Promise.all([
+    const [grants, guests, links, personal] = await Promise.all([
       this.driver.all<GrantRow>(`SELECT * FROM grants WHERE ${match.where} ORDER BY created_at, subject_kind, subject`, match.params),
       this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? ORDER BY joined_at, id', [user.id]),
       this.driver.all<LinkRow>('SELECT * FROM links WHERE artifact_id IN (SELECT artifact_id FROM guests WHERE user_id = ?) ORDER BY created_at, role', [user.id]),
-      this.pinnedBy(user.id),
+      // The person's pins and folders in one read (a pin row has no folder), so the list's query count stays fixed.
+      this.driver.all<{ artifact_id: string; folder_id: string | null; folder_name: string | null }>(
+        `SELECT artifact_id, NULL AS folder_id, NULL AS folder_name FROM pins WHERE user_id = ?
+         UNION ALL SELECT i.artifact_id, f.id, f.name FROM folder_items i JOIN folders f ON f.id = i.folder_id WHERE i.user_id = ?`,
+        [user.id, user.id],
+      ),
     ]);
+    const pins = new Set<string>();
+    const folders = new Map<string, LibraryFolderRef>();
+    for (const row of personal) {
+      if (row.folder_id === null) pins.add(row.artifact_id);
+      else folders.set(row.artifact_id, { id: row.folder_id, name: row.folder_name ?? '' });
+    }
     return {
       rows: rows.map((row) => ({ ...toArtifact(row), hasGrants: Number(row.oa_has_grants) === 1 })),
       grants: grants.map(toGrant),
       guests: guests.map(toGuest),
       links: links.map(toLink),
       pins,
+      folders,
     };
   }
 
@@ -752,7 +780,7 @@ export class Catalog {
     return rows.map(toArtifact);
   }
 
-  /** Deletes an artifact's record with its grants, links, guests, pins, outbox entries and what MCP agents saw of it (its files are the caller's). */
+  /** Deletes an artifact's record with its grants, links, guests, pins, folder filings, outbox entries and what MCP agents saw of it (its files are the caller's). */
   async deleteArtifact(id: string): Promise<void> {
     await this.driver.batch([
       { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
@@ -761,6 +789,7 @@ export class Catalog {
       { sql: 'DELETE FROM outbox WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM request_states WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_items WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
     ]);
@@ -996,6 +1025,68 @@ export class Catalog {
   async pinnedBy(userId: string): Promise<Set<string>> {
     const rows = await this.driver.all<{ artifact_id: string }>('SELECT artifact_id FROM pins WHERE user_id = ?', [userId]);
     return new Set(rows.map((r) => r.artifact_id));
+  }
+
+  // -------------------------------------------------------------------------
+  // Library folders (per person, flat; this fork)
+
+  /** A person's folders, by name. */
+  async listFolders(userId: string): Promise<LibraryFolder[]> {
+    const rows = await this.driver.all<FolderRow>('SELECT * FROM folders WHERE user_id = ? ORDER BY name, id', [userId]);
+    return rows.map(toFolder);
+  }
+
+  /** One folder with its owner, or undefined. */
+  async getFolder(id: string): Promise<(LibraryFolder & { userId: string }) | undefined> {
+    const row = await this.driver.get<FolderRow>('SELECT * FROM folders WHERE id = ?', [id]);
+    return row ? { ...toFolder(row), userId: row.user_id } : undefined;
+  }
+
+  /** Makes a folder for one person; a `conflict` when they already have one of that name. */
+  async createFolder(userId: string, name: string): Promise<LibraryFolder> {
+    await this.#freeFolderName(userId, name);
+    const folder: LibraryFolder = { id: randomId('fld'), name, createdAt: this.#iso() };
+    await this.driver.run('INSERT INTO folders (id, user_id, name, created_at) VALUES (?, ?, ?, ?)', [folder.id, userId, name, folder.createdAt]);
+    return folder;
+  }
+
+  /** Renames a person's folder; a `conflict` when another of theirs has that name. */
+  async renameFolder(userId: string, id: string, name: string): Promise<void> {
+    await this.#freeFolderName(userId, name, id);
+    await this.driver.run('UPDATE folders SET name = ? WHERE id = ? AND user_id = ?', [name, id, userId]);
+  }
+
+  /** Deletes a person's folder: the artifacts in it are left in none (never deleted). */
+  async deleteFolder(userId: string, id: string): Promise<void> {
+    await this.driver.batch([
+      { sql: 'DELETE FROM folder_items WHERE folder_id = ? AND user_id = ?', params: [id, userId] },
+      { sql: 'DELETE FROM folders WHERE id = ? AND user_id = ?', params: [id, userId] },
+    ]);
+  }
+
+  /** Puts an artifact in one of the person's folders (the caller checked it is theirs), or in none with `null`. */
+  async setFolder(userId: string, artifactId: string, folderId: string | null): Promise<void> {
+    if (folderId === null) await this.driver.run('DELETE FROM folder_items WHERE user_id = ? AND artifact_id = ?', [userId, artifactId]);
+    else {
+      await this.driver.run(
+        'INSERT INTO folder_items (user_id, artifact_id, folder_id, filed_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, artifact_id) DO UPDATE SET folder_id = excluded.folder_id, filed_at = excluded.filed_at',
+        [userId, artifactId, folderId, this.#iso()],
+      );
+    }
+  }
+
+  /** The person's folder that holds an artifact, or null. */
+  async folderOf(userId: string, artifactId: string): Promise<LibraryFolderRef | null> {
+    const row = await this.driver.get<{ id: string; name: string }>(
+      'SELECT f.id, f.name FROM folder_items i JOIN folders f ON f.id = i.folder_id WHERE i.user_id = ? AND i.artifact_id = ?',
+      [userId, artifactId],
+    );
+    return row ? { id: row.id, name: row.name } : null;
+  }
+
+  async #freeFolderName(userId: string, name: string, except?: string): Promise<void> {
+    const taken = await this.driver.get<{ id: string }>('SELECT id FROM folders WHERE user_id = ? AND name = ?', [userId, name]);
+    if (taken && taken.id !== except) throw httpError('conflict', `You already have a folder named "${name}".`, { status: 409 });
   }
 
   // -------------------------------------------------------------------------

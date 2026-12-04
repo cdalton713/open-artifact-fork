@@ -1,10 +1,10 @@
 /**
  * The Library API on the host (`/api/open-artifact.*`), as the Shell and the home page call it: the person's
- * artifacts with their role on each, rename and per-person pins, trash and restore, the archive, an uploaded
+ * artifacts with their role on each, rename and per-person pins and folders, trash and restore, the archive, an uploaded
  * archive as a new artifact (decision 21), the Shell's boot, and Ask (a request into the owner's outbox).
  */
 
-import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@open-artifact/protocol';
+import { ARCHIVE_CONTENT_TYPE, askRequestText, FOLDER_ROUTES, MAX_FOLDER_NAME, type ArtifactDetail, type LibraryFolderRef, type LibraryFoldersResponse, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@open-artifact/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
@@ -25,6 +25,17 @@ export const MAX_TITLE = 200;
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
 const refused = (message: string): Error => httpError('not_granted', message, { status: 403 });
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+/** The same answer for "no such folder" and "another person's folder". */
+const noFolder = (): Error => httpError('not_found', 'No such folder.', { status: 404 });
+
+/** A folder name from a write body: trimmed, not empty, at most {@link MAX_FOLDER_NAME} characters. */
+export function folderName(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('name is a string.');
+  const name = value.trim().replace(/\s+/g, ' ');
+  if (!name) throw invalid('The folder name is empty.');
+  if (name.length > MAX_FOLDER_NAME) throw invalid(`A folder name has at most ${MAX_FOLDER_NAME} characters.`);
+  return name;
+}
 
 /** The `id` of a JSON write body. */
 async function bodyWithId<T extends { id: string }>(request: Request): Promise<T> {
@@ -54,7 +65,7 @@ export async function artifactsWithRoles(
   ref: PrincipalRef,
   query: GrantSubjectQuery,
   options: { trashed?: boolean } = {},
-): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean }>> {
+): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folder: LibraryFolderRef | null }>> {
   const [listed, principal] = await Promise.all([
     ctx.catalog.listArtifactsWithAccess(query, options),
     loadPrincipal(ctx.catalog, ctx.config, ref, { groupsOf: (id) => ctx.catalog.userGroups(id) }),
@@ -78,7 +89,7 @@ export async function artifactsWithRoles(
     }
   }
   const now = ctx.now();
-  const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean }> = [];
+  const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folder: LibraryFolderRef | null }> = [];
   for (const { hasGrants, ...row } of rows) {
     // Shared through a link the person opened (decision 20): only while that link still works.
     const userLinks = listed.guests.filter((guest) => guest.artifactId === row.id).map((guest) => guest.linkId);
@@ -87,7 +98,7 @@ export async function artifactsWithRoles(
     if (!options.trashed && row.trashedAt !== null) continue;
     const role = access ? await access.pluginRole(principal, row, hostRole ?? null, generation) : hostRole;
     if (!role) continue;
-    out.push({ row, role, pinned: listed.pins.has(row.id), shared: row.generalAccess !== 'restricted' || hasGrants });
+    out.push({ row, role, pinned: listed.pins.has(row.id), shared: row.generalAccess !== 'restricted' || hasGrants, folder: listed.folders.get(row.id) ?? null });
   }
   if (rows.length > listed.rows.length) out.sort((a, b) => (a.row.updatedAt < b.row.updatedAt ? 1 : a.row.updatedAt > b.row.updatedAt ? -1 : 0));
   return out;
@@ -99,7 +110,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     const { auth, person } = await signedIn(request, ctx);
     const trashed = new URL(request.url).searchParams.get('trashed') === '1';
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
-    const artifacts = (await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed })).map(({ row, role, pinned, shared }) => artifactView(ctx, row, role, { pinned, shared }));
+    const artifacts = (await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed })).map(({ row, role, pinned, shared, folder }) => artifactView(ctx, row, role, { pinned, shared, folder }));
     const headers = auth.setCookie ? { 'set-cookie': auth.setCookie } : undefined;
     return json({ artifacts }, headers ? { headers } : {});
   });
@@ -140,6 +151,13 @@ export function libraryRoutes(router: Router<AppCtx>): void {
       if (typeof body.pinned !== 'boolean') throw invalid('pinned is true or false.');
       if (!person) throw refused('Sign in to pin an artifact.');
       await ctx.catalog.setPinned(person.id, access.artifact.id, body.pinned);
+    }
+    if (body.folder !== undefined) {
+      if (body.folder !== null && typeof body.folder !== 'string') throw invalid('folder is a folder id or null.');
+      if (!person) throw refused('Sign in to file an artifact.');
+      // Only into the person's own folder: another person's answers as no folder at all.
+      if (body.folder !== null && (await ctx.catalog.getFolder(body.folder))?.userId !== person.id) throw noFolder();
+      await ctx.catalog.setFolder(person.id, access.artifact.id, body.folder);
     }
     const row = (await ctx.catalog.getArtifact(access.artifact.id)) ?? access.artifact;
     return json(await artifactViewFor(ctx, row, access.role, person));
@@ -228,6 +246,40 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     ctx.events.emit('artifact-changed', { id });
     emitEvent(ctx, 'artifact.created', { ...eventBase(row, auth.principal), via: 'import' });
     return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201 });
+  });
+
+  // Library folders (this fork): each person's own, flat. Writes are the app origin's (same-origin), as every write.
+  router.get(`/api/open-artifact.${FOLDER_ROUTES.folders}`, async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const answer: LibraryFoldersResponse = { folders: await ctx.catalog.listFolders(person.id) };
+    return json(answer);
+  });
+
+  router.post(`/api/open-artifact.${FOLDER_ROUTES.create}`, async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
+    if (!isRecord(body)) throw invalid('The body is {name}.');
+    return json(await ctx.catalog.createFolder(person.id, folderName(body.name)), { status: 201 });
+  });
+
+  router.post(`/api/open-artifact.${FOLDER_ROUTES.rename}`, async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const body = await bodyWithId<{ id: string; name?: unknown }>(request);
+    const folder = await ctx.catalog.getFolder(body.id);
+    if (folder?.userId !== person.id) throw noFolder();
+    const name = folderName(body.name);
+    await ctx.catalog.renameFolder(person.id, folder.id, name);
+    return json({ id: folder.id, name, createdAt: folder.createdAt });
+  });
+
+  router.post(`/api/open-artifact.${FOLDER_ROUTES.delete}`, async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const body = await bodyWithId<{ id: string }>(request);
+    const folder = await ctx.catalog.getFolder(body.id);
+    if (folder?.userId !== person.id) throw noFolder();
+    // Its artifacts stay where they are, in no folder.
+    await ctx.catalog.deleteFolder(person.id, folder.id);
+    return json({ deleted: folder.id });
   });
 
   router.post('/api/open-artifact.artifacts.ask', async (request, ctx) => {

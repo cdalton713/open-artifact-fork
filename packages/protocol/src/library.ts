@@ -194,6 +194,11 @@ export interface ArtifactView {
   requests?: ArtifactRequest[];
   /** Set by a cloud host in the trash list (`artifacts?trashed=1`): when the artifact went to the trash. */
   trashedAt?: string | null;
+  /**
+   * Set by a cloud host (this fork, FORK.md): the viewer's own library folder that holds the artifact, or `null` when
+   * it is in none. Folders are each person's own, as pins are. The daemon leaves it out.
+   */
+  folder?: LibraryFolderRef | null;
   /** Set by a cloud host on one artifact (`artifact?id=`): the owner's agent, for the Ask pane. */
   agent?: CloudAgentView;
   /**
@@ -560,7 +565,40 @@ export interface UpdateArtifactRequest {
   id: string;
   title?: string;
   pinned?: boolean;
+  /** A cloud host: moves the artifact into one of the person's folders (its id), or out of any with `null`. */
+  folder?: string | null;
 }
+
+/** A library folder on a cloud host, as the artifact list names it. */
+export interface LibraryFolderRef {
+  id: string;
+  name: string;
+}
+
+/** One of a person's library folders on a cloud host (flat: folders hold artifacts, not folders). */
+export interface LibraryFolder extends LibraryFolderRef {
+  createdAt: string;
+}
+
+/** `GET /api/open-artifact.folders`: the person's folders, by name. */
+export interface LibraryFoldersResponse {
+  folders: LibraryFolder[];
+}
+
+/** The longest folder name a cloud host keeps. */
+export const MAX_FOLDER_NAME = 80;
+
+/**
+ * A cloud host's folder routes (`/api/open-artifact.<route>`), beside {@link LIBRARY_ROUTES}: `folders` (`GET`, the
+ * person's folders), `folders.create` (`POST {name}`), `folders.rename` (`POST {id, name}`) and `folders.delete` (`POST
+ * {id}`: its artifacts are left in no folder). Moving an artifact is `artifacts.update`'s `folder`.
+ */
+export const FOLDER_ROUTES = {
+  folders: 'folders',
+  create: 'folders.create',
+  rename: 'folders.rename',
+  delete: 'folders.delete',
+} as const;
 
 /** `POST /api/open-artifact.artifacts.ask`: the person asks the owner agent from the Shell. */
 export interface AskRequest {
