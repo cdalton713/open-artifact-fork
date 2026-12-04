@@ -59,6 +59,7 @@ import {
 import { roleAtLeast } from '../authz/roles.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
+import { folderOp } from '../app/folders.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
@@ -66,7 +67,7 @@ import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
 import { httpError, type BaseCtx } from '../http.ts';
 import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
-import type { LinkWrite } from '@open-artifact/protocol';
+import type { FolderOpRequest, LinkWrite } from '@open-artifact/protocol';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, OutboxRecord } from '../types.ts';
 import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
@@ -496,6 +497,8 @@ export class HostTools {
         emitEvent(this.#ctx, 'artifact.trashed', eventBase(artifact, this.#agent));
         return { deleted: artifactUrl(artifact.id), note: 'It is in the trash: the owner can restore it from the home page.' };
       }
+      case 'folder':
+        return this.#folder(args);
       case 'adopt':
         throw httpError('unsupported', 'adopt is not available on a hosted server: there is no folder of yours to take over here.', {
           fix: 'Artifact {action: "list"} lists the artifacts you can open; publish to one of them by its url.',
@@ -503,6 +506,26 @@ export class HostTools {
       default:
         throw invalid(`Unknown action ${String(action)}.`);
     }
+  }
+
+  /**
+   * The site's library folders (this fork, FORK.md): `folder {op, …}` as {@link FolderOpRequest}, with the artifact
+   * given as `url`. Listing needs `artifacts.read`; every change `artifacts.write`; a move the artifact's owner or an
+   * editor.
+   */
+  async #folder(args: ArtifactArgs): Promise<ToolCallResult> {
+    const op = args.op;
+    this.#scope(op === 'list' ? 'artifacts.read' : 'artifacts.write', op === 'list' ? 'list folders' : 'change folders');
+    const request: FolderOpRequest = {
+      op: op as FolderOpRequest['op'],
+      ...(args.name !== undefined ? { name: args.name } : {}),
+      ...(args.folder !== undefined ? { folder: args.folder } : {}),
+      ...(args.create !== undefined ? { create: args.create } : {}),
+      ...(op === 'move' ? { id: this.#idOf(args.url) ?? '' } : {}),
+    };
+    const actor = { kind: 'agent' as const, id: this.#agent.id, userId: this.#agent.user.id };
+    const result = await folderOp({ catalog: this.#ctx.catalog, events: this.#s.events }, actor, request, async () => (await this.#reach(args.url, 'editor', 'artifacts.write', 'move it into a folder')).artifact);
+    return 'id' in result ? { url: artifactUrl(result.id), folder: result.folder } : result;
   }
 
   /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}), which every type has. */

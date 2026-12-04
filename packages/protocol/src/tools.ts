@@ -65,7 +65,7 @@ export interface ToolAnnotations {
 }
 
 /** `Artifact` actions. */
-export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open', 'call', 'adopt', 'delete', 'share'] as const;
+export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open', 'call', 'adopt', 'delete', 'share', 'folder'] as const;
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
@@ -160,6 +160,13 @@ export interface ArtifactArgs {
   related?: boolean;
   name?: string;
   args?: Record<string, unknown>;
+  /**
+   * folder (this fork): what to do with the site's library folders: list, create {name}, rename {folder, name},
+   * delete {folder}, move {url, folder, create?} (`folder` "" takes it out of any). See {@link FolderOpRequest}.
+   */
+  op?: 'list' | 'create' | 'rename' | 'delete' | 'move';
+  /** folder move: make the folder first when the site has none of that name. */
+  create?: boolean;
   /** open: the Shell panel to show the person, `share` (its Share panel) or `export` (its Export tab). */
   panel?: ArtifactPanel;
   /**
@@ -352,7 +359,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     action: {
       type: 'string',
       enum: ARTIFACT_ACTIONS,
-      description: 'What to do: quickstart, list, publish, read, open, call, adopt, delete or share. Omitted: publish.',
+      description: 'What to do: quickstart, list, publish, read, open, call, adopt, delete, share or folder. Omitted: publish.',
     },
     intent: {
       type: 'string',
@@ -378,7 +385,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     folder: {
       type: 'string',
       description:
-        "publish without url: the exact folder for the new artifact (absolute, or relative to the workspace), only when the person named one. Omitted: Open Artifact chooses the folder and its name. adopt: the folder to add.",
+        "publish without url: the exact folder for the new artifact (absolute, or relative to the workspace), only when the person named one. Omitted: Open Artifact chooses the folder and its name. adopt: the folder to add. folder: a site library folder, by id or exact name (move: \"\" for none).",
     },
     location: {
       type: 'string',
@@ -413,7 +420,13 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     related: { type: 'boolean', description: 'quickstart: list existing artifacts the recommended type can build on, such as design systems (default true).' },
     path: { type: 'string', description: 'read: one file or folder under the root (omitted: the record and the file list).' },
     paths: { type: 'array', items: { type: 'string' }, description: 'read: several files under the root at once.' },
-    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them)." },
+    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them). folder create / rename: the folder's new name." },
+    op: {
+      type: 'string',
+      enum: ['list', 'create', 'rename', 'delete', 'move'],
+      description: "folder: list, create (a new folder: name), rename (folder, name), delete (folder; its artifacts stay, in none) or move (url into folder).",
+    },
+    create: { type: 'boolean', description: 'folder move: make the folder first when the site has none of that name.' },
     args: { type: 'object', additionalProperties: true, description: "call: the action's arguments. upload: {file: absolute path, name?, group?}." },
     panel: {
       type: 'string',
@@ -423,7 +436,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     cloud: {
       type: 'string',
       description:
-        "share: publish the artifact to this cloud remote (its name, as `open-artifact remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifact publish <id> --remote <name>`.",
+        "folder: the site whose folders to change (a remote's name; omitted: the artifact's site, else the default). share: publish the artifact to this cloud remote (its name, as `open-artifact remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifact publish <id> --remote <name>`.",
     },
   },
 };
@@ -499,6 +512,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
     "- share {url}: whether it is shared on the local network, and its links. Only the person changes that, in the page's Share panel.",
     '- delete {url}: forget an artifact; its folder stays. Only when the person asks.',
+    '- folder {op, url?, folder?, name?, create?, cloud?}: the site library\'s folders, for published artifacts: list, create, rename, delete (its artifacts stay), or move url into a folder (folder "" for none).',
   ].join('\n'),
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
@@ -525,7 +539,7 @@ export const TOOL_ANNOTATIONS: Record<ToolName, ToolAnnotations> = {
  * their `effect` instead, wherever they are listed.
  */
 export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
-  Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
+  Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person', folder: 'write' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
   ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },

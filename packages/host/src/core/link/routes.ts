@@ -17,7 +17,7 @@
  * replaced, its folder, sharing, links, guests and pins gone. Any other id in use is a `conflict`.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, shellPath, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@open-artifact/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_FOLDERS_ROUTE, LINK_ROUTES, REQUEST_STATES, shellPath, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@open-artifact/protocol';
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
@@ -25,6 +25,7 @@ import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
 import { linkTypeRoutes } from './types-routes.ts';
+import { folderOp } from '../app/folders.ts';
 import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, type LinkServices } from './services.ts';
 
 /** How often a comment keeps an event stream open through proxies, ms. */
@@ -302,6 +303,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   );
 
   linkTypeRoutes(router, services.siteTypes, withAgent<C>);
+
+  // This fork (FORK.md): the site's library folders, one {@link FolderOpRequest} per call. A Link moves only the
+  // person's own artifacts (as every Link write); editors of others' artifacts move them on the site or through /mcp.
+  router.post(
+    route(LINK_FOLDERS_ROUTE),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await readJson<unknown>(request, LINK_JSON_BYTES);
+      const actor = { kind: 'agent' as const, id: agent.id, userId: agent.user.id };
+      return json(await folderOp({ catalog: ctx.catalog, events: services.events }, actor, body, (id) => ownedArtifact(ctx, agent, id)));
+    }),
+  );
 
   router.post(
     route(LINK_ROUTES.ack),
