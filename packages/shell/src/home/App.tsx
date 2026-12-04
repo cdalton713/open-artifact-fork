@@ -8,6 +8,8 @@ import { loadArtifacts, loadTypes, startEvents } from './actions.ts';
 import { ArtifactList } from './components/ArtifactList.tsx';
 import { CloudLibrary, PurgeDialog, UploadButton } from './components/CloudHome.tsx';
 import { CreateDialog, RenameDialog, UndoBar } from './components/Dialogs.tsx';
+import { DeleteFolderDialog, FolderDialog } from './components/Folders.tsx';
+import { loadFolders } from './folder-actions.ts';
 import { InstallTypeDialog } from './components/InstallTypeDialog.tsx';
 import { NewTypeDialog } from './components/NewTypeDialog.tsx';
 import { TypeList } from './components/TypeList.tsx';
@@ -51,6 +53,7 @@ export function App() {
   }, [brandName]);
   useEffect(() => {
     void loadArtifacts();
+    if (cloud?.user) void loadFolders();
     if (!cloud) {
       void loadTypes();
       void loadRuntimeStatus();
@@ -120,6 +123,8 @@ export function App() {
       <RenameDialog />
       <UndoBar />
       {cloud ? <PurgeDialog /> : null}
+      {cloud?.user ? <FolderDialog /> : null}
+      {cloud?.user ? <DeleteFolderDialog /> : null}
     </div>
   );
 }

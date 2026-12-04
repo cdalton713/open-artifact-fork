@@ -1,7 +1,7 @@
 /** The home page's store: the library, the types, the host and the open dialogs. */
 
 import { create } from 'zustand';
-import type { ArtifactView, TypeView, TypesResponse, TypesSitesResponse } from '@open-artifact/protocol';
+import type { ArtifactView, LibraryFolder, TypeView, TypesResponse, TypesSitesResponse } from '@open-artifact/protocol';
 import type { HomeHost } from './host.ts';
 import type { TrashedView } from './trash.ts';
 import type { UploadEvent, UploadState } from './upload.ts';
@@ -63,6 +63,14 @@ export interface HomeState {
   purging: { id: string; title: string } | null;
   /** The upload of a zip (cloud home page). */
   upload: UploadState;
+  /** A cloud host (this fork): the person's library folders; `null` until loaded, or where the host keeps none. */
+  folders: LibraryFolder[] | null;
+  /** The folder whose artifacts the list shows (its id; `''` for those in none); `null`: all. */
+  folder: string | null;
+  /** The folder dialog, while it is open: making one (and moving `artifact` into it), or renaming `folder`. */
+  folderDialog: { folder?: LibraryFolder; artifact?: ArtifactView } | null;
+  /** The folder the delete confirmation is about, while it is open. */
+  deletingFolder: LibraryFolder | null;
 }
 
 /** Changes to the home page's state. */
@@ -85,6 +93,10 @@ export interface HomeActions {
   setPurgeUnsupported(): void;
   setPurging(purging: HomeState['purging']): void;
   uploadEvent(event: UploadEvent): void;
+  setFolders(folders: LibraryFolder[] | null): void;
+  setFolder(folder: string | null): void;
+  setFolderDialog(dialog: HomeState['folderDialog']): void;
+  setDeletingFolder(folder: LibraryFolder | null): void;
 }
 
 const TAB_KEY = 'open-artifact.tab';
@@ -126,6 +138,10 @@ export const useHome = create<HomeState & HomeActions>()((set) => ({
   purgeUnsupported: false,
   purging: null,
   upload: { kind: 'idle' },
+  folders: null,
+  folder: null,
+  folderDialog: null,
+  deletingFolder: null,
 
   setTab: (tab) => {
     try {
@@ -152,4 +168,8 @@ export const useHome = create<HomeState & HomeActions>()((set) => ({
   setPurgeUnsupported: () => set({ purgeUnsupported: true }),
   setPurging: (purging) => set({ purging }),
   uploadEvent: (event) => set((state) => ({ upload: uploadStep(state.upload, event) })),
+  setFolders: (folders) => set({ folders }),
+  setFolder: (folder) => set({ folder }),
+  setFolderDialog: (folderDialog) => set({ folderDialog }),
+  setDeletingFolder: (deletingFolder) => set({ deletingFolder }),
 }));

@@ -11,6 +11,8 @@ import { backToSession, copyWebLink, deleteArtifact, duplicateArtifact, openArti
 import { homeBoot } from '../host.ts';
 import { forHost, inProject, ownerBadge, shownProject, sortArtifacts, thumbnailSrc } from '../model.ts';
 import { useHome } from '../store.ts';
+import { folderChoices, inFolder, shownFolder } from '../folders.ts';
+import { FolderChip, FolderFilter, MoveToFolderMenu } from './Folders.tsx';
 
 /** A small rounded label. */
 export function Chip({ children }: { children: ReactNode }) {
@@ -20,6 +22,8 @@ export function Chip({ children }: { children: ReactNode }) {
 /** One artifact's card. */
 function ArtifactCard({ artifact }: { artifact: ArtifactView }) {
   const host = useHome((state) => state.host);
+  // A cloud host's folders (this fork): the person's own; null where the host keeps none.
+  const folders = useHome((state) => (homeBoot.cloud ? state.folders : null));
   // Published to the web from this computer: its web address (local only; the daemon's list says where).
   const web = homeBoot.cloud ? undefined : artifact.remote?.url;
   const href = shellHref(artifact.id);
@@ -78,6 +82,7 @@ function ArtifactCard({ artifact }: { artifact: ArtifactView }) {
             </Chip>
           ) : null}
           {local && artifact.open ? <Chip>{t('pageOpen')}</Chip> : null}
+          {folders ? <FolderChip artifact={artifact} /> : null}
           {local && artifact.project ? (
             <span title={t('projectOf', { folder: artifact.project })} data-home-project={artifact.project} className="inline-flex min-w-0 max-w-full">
               <Chip>
@@ -113,6 +118,7 @@ function ArtifactCard({ artifact }: { artifact: ArtifactView }) {
             <MenuItem icon={artifact.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />} onSelect={() => void togglePin(artifact)}>
               {artifact.pinned ? t('unpin') : t('pin')}
             </MenuItem>
+            {folders ? <MoveToFolderMenu artifact={artifact} folders={folders} /> : null}
             {web ? (
               <>
                 <MenuItem icon={<ExternalLink className="size-3.5" />} onSelect={() => openOnWeb(web)}>
@@ -189,17 +195,24 @@ export function ArtifactList() {
   const all = useHome((state) => state.artifacts);
   const library = useHome((state) => state.host?.library ?? null);
   const picked = useHome((state) => state.project);
+  const folders = useHome((state) => (homeBoot.cloud ? state.folders : null));
+  const pickedFolder = useHome((state) => state.folder);
   const artifacts = all && library ? forHost(all, library) : all;
   if (artifacts === null) return <p className="py-8 text-fg-muted">{t('loading')}</p>;
   if (!artifacts.length) return <EmptyState title={t('artifacts')}>{t(homeBoot.cloud ? 'noArtifactsCloud' : 'noArtifacts')}</EmptyState>;
   // A cloud host keeps no projects; one group is nothing to choose between.
   const choices = homeBoot.cloud ? [] : projectChoices(artifacts, locale);
   const shown = shownProject(choices, picked);
+  // A cloud host's folders (this fork): shown whenever the host keeps them, so the first folder can be made.
+  const folderPicks = folders ? folderChoices(artifacts, folders, locale) : [];
+  const folderShown = folders ? shownFolder(folderPicks, pickedFolder) : null;
+  const listed = folders ? inFolder(artifacts, folders, folderShown) : artifacts;
   return (
     <>
       {choices.length > 1 ? <ProjectFilter choices={choices} shown={shown} total={artifacts.length} /> : null}
+      {folders ? <FolderFilter choices={folderPicks} shown={folderShown} total={artifacts.length} /> : null}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
-        {sortArtifacts(inProject(artifacts, shown)).map((artifact) => (
+        {sortArtifacts(inProject(listed, shown)).map((artifact) => (
           <ArtifactCard key={artifact.id} artifact={artifact} />
         ))}
       </div>

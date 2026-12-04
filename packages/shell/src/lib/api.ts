@@ -9,6 +9,9 @@ import {
   SAMPLE_LIBRARY_ROUTES,
   type ArtifactDetail,
   type ArtifactView,
+  FOLDER_ROUTES,
+  type LibraryFolder,
+  type LibraryFoldersResponse,
   type AskRequest,
   type AssignArtifactResult,
   type SessionModelsResult,
@@ -125,10 +128,18 @@ export interface LibraryApi {
   create(request: CreateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.blank`: an empty artifact's type server writes its starting files. */
   blank(id: string): Promise<ArtifactView>;
-  /** `POST artifacts.update`: rename or pin. */
+  /** `POST artifacts.update`: rename, pin, or (a cloud host) move into a folder. */
   update(request: UpdateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.duplicate`: the copy. */
   duplicate(id: string, name?: string): Promise<ArtifactView>;
+  /** A cloud host (this fork): `GET folders`, the person's library folders. */
+  folders(): Promise<LibraryFolder[]>;
+  /** A cloud host (this fork): `POST folders.create`. */
+  createFolder(name: string): Promise<LibraryFolder>;
+  /** A cloud host (this fork): `POST folders.rename`. */
+  renameFolder(id: string, name: string): Promise<LibraryFolder>;
+  /** A cloud host (this fork): `POST folders.delete`; its artifacts are left in no folder. */
+  deleteFolder(id: string): Promise<{ deleted: string }>;
   /** `POST artifacts.delete`: drops the record, keeps the folder. */
   remove(id: string): Promise<DeleteResult>;
   /** `POST artifacts.restore`: brings back a record just deleted (on a cloud host: takes it out of the trash). */
@@ -314,6 +325,13 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     blank: (id) => call<ArtifactView>(LIBRARY_ROUTES.blank, { body: { id } }),
     update: (request) => call<ArtifactView>(LIBRARY_ROUTES.update, { body: request }),
     duplicate: (id, name) => call<ArtifactView>(LIBRARY_ROUTES.duplicate, { body: { id, ...(name && { name }) } }),
+    async folders() {
+      const out = await call<Partial<LibraryFoldersResponse>>(FOLDER_ROUTES.folders);
+      return Array.isArray(out.folders) ? out.folders : [];
+    },
+    createFolder: (name) => call<LibraryFolder>(FOLDER_ROUTES.create, { body: { name } }),
+    renameFolder: (id, name) => call<LibraryFolder>(FOLDER_ROUTES.rename, { body: { id, name } }),
+    deleteFolder: (id) => call<{ deleted: string }>(FOLDER_ROUTES.delete, { body: { id } }),
     remove: (id) => call<DeleteResult>(LIBRARY_ROUTES.delete, { body: { id } }),
     restore: (id) => call<ArtifactView>(LIBRARY_ROUTES.restore, { body: { id } }),
     async trashed() {
