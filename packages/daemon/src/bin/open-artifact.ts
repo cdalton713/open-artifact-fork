@@ -121,10 +121,15 @@ open-artifact remote add <name> <https://host> [--insecure-http] [--no-browser] 
 open-artifact remote list | status [--json] | remove <name> [--force] [--json]
 open-artifact remote default <name> | --clear        the remote publish uses when none is named (the first one added)
 open-artifact remote auto on|off                     publish every new artifact to the default remote by itself
-open-artifact publish <id|folder> [--remote <name>] [--with-type]   publish an artifact to a cloud remote (its folder
-                                                     keeps syncing; a folder not added yet is added first; --with-type
-                                                     publishes its type to the site first)
+open-artifact publish <id|folder> [--remote <name>] [--with-type] [--folder <name>]   publish an artifact to a cloud
+                                                     remote (its folder keeps syncing; a folder not added yet is added
+                                                     first; --with-type publishes its type to the site first; --folder
+                                                     files it in that site folder, made when missing)
 open-artifact unpublish <id>                         take it off the host; it is local only again
+open-artifact folder list | create <name> | rename <folder> <name> | delete <folder> [--remote <name>] [--json]
+                                                     the site library's folders (by id or name; deleting one leaves
+                                                     its artifacts in no folder)
+open-artifact folder move <id> <folder> [--create] | move <id> --none   file a published artifact on its site
 open-artifact --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy and
@@ -769,6 +774,7 @@ function ask(question: string): Promise<string> {
  */
 async function publish(target: string | undefined): Promise<void> {
   const name = flag('remote');
+  const siteFolder = flag('folder');
   const withType = argv.includes('--with-type');
   if (!target) die('publish <artifact id | folder> [--remote <name>] [--with-type]');
   const isId = /^(open-artifact:\/\/artifact\/)?art_[0-9a-z]+$/.test(target);
@@ -788,13 +794,15 @@ async function publish(target: string | undefined): Promise<void> {
     remote: string;
     adopted?: { type: string; title: string; root: string };
     data?: { live: boolean; publish: boolean };
+    folder?: { id: string; name: string } | null;
   }>('artifacts.publish', {
     ...(isId ? { id: target } : { folder: resolvePath(target), adopt: true }),
     ...(name ? { remote: name } : {}),
     ...(withType ? { withType: true } : {}),
+    ...(siteFolder ? { siteFolder } : {}),
   });
   if (answer.adopted) out(`Added ${answer.adopted.root} as ${answer.url} (${answer.adopted.type}, "${answer.adopted.title}").`);
-  out(`Published to ${answer.remote}: ${answer.view_url}`);
+  out(`Published to ${answer.remote}: ${answer.view_url}${answer.folder ? ` (in the folder ${answer.folder.name})` : ''}`);
   const choice = dataChoice({
     live: answer.data?.live === true,
     confirmed: answer.data?.publish === true,
@@ -810,6 +818,53 @@ async function publish(target: string | undefined): Promise<void> {
     return out(`Its data stays on this computer: the page there shows no figures. Publish it later from the dashboard's Share panel, or run open-artifact publish ${answer.id} again.`);
   }
   out(dataLeftOut(answer.id, choice));
+}
+
+/**
+ * `open-artifact folder …` (this fork, FORK.md): the site library's folders, through the daemon's Link. Allowed in an
+ * agent's session: agents manage folders and what is in them.
+ */
+async function folderCommand(sub: string | undefined): Promise<void> {
+  const remote = flag('remote');
+  const json = argv.includes('--json');
+  const create = argv.includes('--create');
+  const none = argv.includes('--none');
+  const args = argv.filter((a) => !a.startsWith('--'));
+  const call = (body: Record<string, unknown>): Promise<Record<string, unknown> & { remote: string }> => daemonCall('remotes.folders', { ...body, ...(remote ? { remote } : {}) });
+  const usage = 'folder list | create <name> | rename <folder> <name> | delete <folder> | move <artifact id> <folder> [--create] | move <artifact id> --none [--remote <name>] [--json]';
+  let answer: Record<string, unknown> & { remote: string };
+  switch (sub ?? 'list') {
+    case 'list':
+      answer = await call({ op: 'list' });
+      if (json) return out(answer);
+      {
+        const folders = (answer.folders as Array<{ id: string; name: string }>) ?? [];
+        return out(folders.length ? folders.map((f) => `${f.name}  (${f.id})`).join('\n') : `No folders on ${answer.remote} yet.`);
+      }
+    case 'create':
+      if (!args[0]) die(usage);
+      answer = await call({ op: 'create', name: args.join(' ') });
+      break;
+    case 'rename':
+      if (!args[0] || !args[1]) die(usage);
+      answer = await call({ op: 'rename', folder: args[0], name: args.slice(1).join(' ') });
+      break;
+    case 'delete':
+      if (!args[0]) die(usage);
+      answer = await call({ op: 'delete', folder: args.join(' ') });
+      break;
+    case 'move':
+      if (!args[0] || (!none && !args[1])) die(usage);
+      answer = await call({ op: 'move', id: args[0], folder: none ? null : args.slice(1).join(' '), ...(create ? { create: true } : {}) });
+      break;
+    default:
+      die(usage);
+  }
+  if (json) return out(answer);
+  const folder = answer.folder as { name: string } | null | undefined;
+  if ('deleted' in answer) return out(`Deleted the folder on ${answer.remote}; its artifacts are in no folder now.`);
+  if (sub === 'move') return out(folder ? `Moved ${args[0]} into ${folder.name} on ${answer.remote}.` : `Took ${args[0]} out of its folder on ${answer.remote}.`);
+  return out(`${sub === 'create' ? 'Made' : 'Renamed'} the folder ${folder?.name} on ${answer.remote}.`);
 }
 
 /** `open-artifact types …`: list, make, check and manage types (`type-authoring.ts`). */
@@ -1138,6 +1193,8 @@ async function main(): Promise<void> {
       return remote(sub);
     case 'publish':
       return publish(sub);
+    case 'folder':
+      return folderCommand(sub);
     case 'import':
       return importCommand(sub);
     case 'unpublish': {

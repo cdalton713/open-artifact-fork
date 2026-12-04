@@ -35,6 +35,9 @@ import {
   httpAllowance,
   PRIVATE_NETWORK_HTTP_RULE,
   readSse as readSseEvents,
+  LINK_FOLDERS_ROUTE,
+  type FolderOpRequest,
+  type FolderOpResult,
 } from '@open-artifact/protocol';
 import { files, readJson, writeJson } from './paths.ts';
 
@@ -588,6 +591,11 @@ export class LinkClient {
 
   hello(): Promise<LinkHello> {
     return this.json<LinkHello>(LINK_ROUTES.hello);
+  }
+
+  /** This fork (FORK.md): one operation on the site's library folders (`link.folders`). */
+  folders(request: FolderOpRequest): Promise<FolderOpResult> {
+    return this.json<FolderOpResult>(LINK_FOLDERS_ROUTE, { method: 'POST', json: request });
   }
 
   /** `link.import`: the artifact's zip, under its own id. */

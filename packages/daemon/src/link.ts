@@ -59,6 +59,8 @@ import {
   type TypesPublishResponse,
   type TypesUnpublishResponse,
   TYPE_PUBLISHER_HEADER,
+  type FolderOpRequest,
+  type FolderOpResult,
 } from '@open-artifact/protocol';
 import type { Inbox } from './inbox.ts';
 import { inside, writeFileAtomic } from './paths.ts';
@@ -607,6 +609,38 @@ export class LinkHub {
       this.reporting.delete(name);
     }
     if (pending.size) this.reportSoon(name, 0);
+  }
+
+  // ---- site library folders (this fork, FORK.md) ---------------------------------------------------------------------
+
+  /**
+   * One operation on a site's library folders. A `move` goes to the site the artifact is published on (it must be
+   * published there first); the rest to `remote`, else the default remote. Answers the site's name with its result.
+   */
+  async folders(request: Omit<FolderOpRequest, 'id'> & { remote?: string }, record?: ArtifactRecord | null): Promise<{ remote: string; result: FolderOpResult }> {
+    const { remote: named, ...op } = request;
+    let name = named || null;
+    if (record) {
+      if (!record.remote) {
+        throw new OpenArtifactError('invalid_argument', `${artifactUrl(record.id)} is on this computer only: site folders hold published artifacts.`, {
+          fix: `Publish it first: open-artifact publish ${record.id} --folder <name>.`,
+        });
+      }
+      if (name && name !== record.remote.name) throw new OpenArtifactError('invalid_argument', `${artifactUrl(record.id)} is published to ${record.remote.name}, not ${name}.`);
+      name = record.remote.name;
+    }
+    name ??= this.defaultRemote();
+    if (!name) {
+      const names = Object.keys(this.remotes.list());
+      throw new OpenArtifactError('invalid_argument', names.length ? `Which site? ${names.join(', ')}.` : 'No remote yet.', {
+        fix: names.length ? 'Name it (--remote <name>, or cloud in the Artifact tool), or choose the default: open-artifact remote default <name>.' : 'Add one: open-artifact remote add <name> <https://host>.',
+      });
+    }
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactError('unauthorized', `not signed in to ${name}`, { fix: `Sign in again: open-artifact remote add ${name} ${client.host}` });
+    const result = await client.folders({ ...op, ...(record ? { id: record.id } : {}) } as FolderOpRequest);
+    this.o.log(`link: folder ${op.op} on ${name}${record ? ` (${record.id})` : ''}`);
+    return { remote: name, result };
   }
 
   // ---- the default remote and presets --------------------------------------------------------------------------------

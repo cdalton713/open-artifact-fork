@@ -56,6 +56,8 @@ import {
   publishFilesOfList,
   findCommentThread,
   restrictedTypeNotice,
+  type FolderOpRequest,
+  type FolderOpResult,
 } from '@open-artifact/protocol';
 import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
 import type { HarnessHub } from './harness.ts';
@@ -348,6 +350,8 @@ export interface LinkTools {
   agentMayPublish(name: string): boolean;
   /** Publishes an artifact to a remote. */
   publish(record: ArtifactRecord, name: string): Promise<ArtifactRecord>;
+  /** This fork (FORK.md): one operation on a site's library folders; a `move` goes to the artifact's site. */
+  folders?(request: Omit<FolderOpRequest, 'id'> & { remote?: string }, record?: ArtifactRecord | null): Promise<{ remote: string; result: FolderOpResult }>;
   /** A tool wrote files into the artifact's folder. */
   wrote(record: ArtifactRecord): void;
   /** While the artifact's host cannot be reached: a note saying its edits are queued on this computer. */
@@ -595,6 +599,28 @@ export class Tools {
     throw new OpenArtifactError('not_granted', `${who} may not ${MAY_WORDS[need]} here (${what}).`, { fix: MAY_FIX[need] });
   }
 
+  /**
+   * `folder` (this fork, FORK.md): the site library's folders, through the Link. `move` files a published artifact
+   * (url) on its site; the other ops go to `cloud`, else the default remote.
+   */
+  private async folder(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
+    if (!this.o.link?.folders) throw new OpenArtifactError('unsupported', 'Site folders need a cloud remote: open-artifact remote add <name> <https://host>.');
+    const op = args.op;
+    if (op !== 'list') this.allow(caller, 'modify', `Artifact folder ${String(op)}`);
+    const record = op === 'move' ? this.o.store.require(args.url) : null;
+    const { remote, result } = await this.o.link.folders(
+      {
+        op: op as FolderOpRequest['op'],
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.folder !== undefined ? { folder: args.folder } : {}),
+        ...(args.create !== undefined ? { create: args.create } : {}),
+        ...(args.cloud ? { remote: args.cloud } : {}),
+      },
+      record,
+    );
+    return 'id' in result ? { url: artifactUrl(result.id), folder: result.folder, remote } : { ...result, remote };
+  }
+
   /** Runs a tool. Failures come back as `{error}`; what waited in the caller's inbox comes along as `messages`. */
   async call(name: string, args: Record<string, unknown>, caller: Partial<SessionRef> | null | undefined): Promise<ToolCallResult> {
     const who: SessionRef = { harness: caller?.harness ?? 'unknown', session: caller?.session ?? null, workspace: caller?.workspace ?? null };
@@ -649,6 +675,8 @@ export class Tools {
         return this.adopt(args, caller);
       case 'share':
         return this.share(args);
+      case 'folder':
+        return this.folder(args, caller);
       case 'delete': {
         const record = this.o.store.require(args.url);
         this.allow(caller, 'remove', 'Artifact delete');

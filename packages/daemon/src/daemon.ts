@@ -56,6 +56,7 @@ import {
   type DaemonHealth,
   type DataRefreshResult,
   type DaemonState,
+  type FolderOpRequest,
   type InboxMessage,
   type LibraryEvent,
   type OpenArtifactSettings,
@@ -3361,11 +3362,21 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         this.log(`audit: removed the site ${removed.removed}${removed.unlinked.length ? ` (left local only: ${removed.unlinked.join(', ')})` : ''}, asked by ${this.askedBy(req, name)}`);
         return sendJson(res, 200, removed);
       }
+      case 'remotes.folders': {
+        // This fork (FORK.md): one operation on a site's library folders (the CLI's `open-artifact folder`). A `move`
+        // names the artifact (`id`), which goes to the site it is published on.
+        const body = await readJsonBody<{ op: FolderOpRequest['op']; id?: string; folder?: string | null; name?: string; create?: boolean; remote?: string }>(req);
+        const { id, ...request } = body;
+        const record = request.op === 'move' ? this.store.require(id) : null;
+        const answer = await this.link.folders(request as Omit<FolderOpRequest, 'id'> & { remote?: string }, record);
+        if (request.op !== 'list') this.log(`audit: folder ${request.op} on ${answer.remote}, asked by ${this.askedBy(req, name)}`);
+        return sendJson(res, 200, { remote: answer.remote, ...answer.result });
+      }
       case 'artifacts.publish': {
         // A person's act (the CLI or the Share panel): publishes to a remote. `data: true` is the person's word that a
         // dashboard's rows go with it (the Share panel says so before its Publish); without it a dashboard whose data
         // was not confirmed goes up without rows, and the answer's `data` says so (the CLI then asks at a terminal).
-        const body = await readJsonBody<{ id: string; url: string; folder: string; remote: string; adopt: boolean; data: boolean; withType: boolean }>(req);
+        const body = await readJsonBody<{ id: string; url: string; folder: string; remote: string; adopt: boolean; data: boolean; withType: boolean; siteFolder: string }>(req);
         const folder = typeof body.folder === 'string' && body.folder ? resolve(expandHome(body.folder)) : null;
         let record = folder ? this.store.byRoot(folder) : this.store.require(body.id ?? body.url);
         // `adopt` (the CLI's publish <folder>): a folder that holds an artifact this daemon does not know yet is added
@@ -3406,11 +3417,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         }
         if (confirmsData) void this.data.confirm(next.id, true).catch(() => undefined);
         const data = next.type === DATA_TYPE ? this.data.status(next.id) : null;
+        // This fork (FORK.md): `siteFolder` (the CLI's --folder) files it in that site folder, made when missing.
+        const filed = typeof body.siteFolder === 'string' && body.siteFolder.trim() ? await this.link.folders({ op: 'move', folder: body.siteFolder.trim(), create: true }, next) : null;
         return sendJson(res, 200, {
           url: artifactUrl(next.id),
           id: next.id,
           remote: next.remote?.name,
           view_url: next.remote?.url,
+          ...(filed && 'id' in filed.result ? { folder: filed.result.folder } : {}),
           ...(adopted ? { adopted: { type: next.type, title: next.title, root: next.root } } : {}),
           ...(data ? { data: { live: data.live, publish: data.publish || confirmsData } } : {}),
         });
