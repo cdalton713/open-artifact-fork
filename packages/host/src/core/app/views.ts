@@ -105,15 +105,20 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     role,
     // Only a trashed one says when it went (the trash list): a live artifact's view is unchanged.
     ...(row.trashedAt !== null ? { trashedAt: row.trashedAt } : {}),
-    // The viewer's own folder (this fork): only for a signed-in person.
+    // The site folder that holds it (this fork): only for a signed-in person.
     ...(extra.folder !== undefined ? { folder: extra.folder } : {}),
   };
 }
 
 /** {@link artifactView} with the pin, folder and shared flags read for this person. */
 export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
-  const [pinned, folder] = person ? await Promise.all([ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)), ctx.catalog.folderOf(person.id, row.id)]) : [false, undefined];
-  return artifactView(ctx, row, role, { pinned, shared: await isShared(ctx, row), folder });
+  const [pinned, folder, shared] = await Promise.all([
+    person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false,
+    // The site folder (this fork): shown to signed-in people only, as the library list does.
+    person ? ctx.catalog.folderOf(row.id) : undefined,
+    isShared(ctx, row),
+  ]);
+  return artifactView(ctx, row, role, { pinned, shared, folder });
 }
 
 /** Whether anyone but the owner may open it: access past `restricted`, or anyone named. */

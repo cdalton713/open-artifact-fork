@@ -132,7 +132,7 @@ export interface LibraryApi {
   update(request: UpdateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.duplicate`: the copy. */
   duplicate(id: string, name?: string): Promise<ArtifactView>;
-  /** A cloud host (this fork): `GET folders`, the person's library folders. */
+  /** A cloud host (this fork): `GET folders`, the site's library folders. */
   folders(): Promise<LibraryFolder[]>;
   /** A cloud host (this fork): `POST folders.create`. */
   createFolder(name: string): Promise<LibraryFolder>;

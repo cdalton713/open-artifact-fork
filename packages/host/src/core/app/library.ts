@@ -1,16 +1,17 @@
 /**
  * The Library API on the host (`/api/open-artifact.*`), as the Shell and the home page call it: the person's
- * artifacts with their role on each, rename and per-person pins and folders, trash and restore, the archive, an uploaded
+ * artifacts with their role on each, rename and per-person pins, site folders, trash and restore, the archive, an uploaded
  * archive as a new artifact (decision 21), the Shell's boot, and Ask (a request into the owner's outbox).
  */
 
-import { ARCHIVE_CONTENT_TYPE, askRequestText, FOLDER_ROUTES, MAX_FOLDER_NAME, type ArtifactDetail, type LibraryFolderRef, type LibraryFoldersResponse, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@open-artifact/protocol';
+import { ARCHIVE_CONTENT_TYPE, askRequestText, FOLDER_ROUTES, type ArtifactDetail, type FolderOpRequest, type FolderOpResult, type LibraryFolderRef, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@open-artifact/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
 import { effectiveRole, roleAtLeast } from '../authz/roles.ts';
 import { httpError, json, readBody, readJson, type Router } from '../http.ts';
-import type { ArtifactRole, ArtifactRow } from '../types.ts';
+import type { ArtifactRole, ArtifactRow, Principal, UserPrincipal } from '../types.ts';
+import { folderOp, type FolderActor } from './folders.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
@@ -25,23 +26,30 @@ export const MAX_TITLE = 200;
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
 const refused = (message: string): Error => httpError('not_granted', message, { status: 403 });
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-/** The same answer for "no such folder" and "another person's folder". */
-const noFolder = (): Error => httpError('not_found', 'No such folder.', { status: 404 });
-
-/** A folder name from a write body: trimmed, not empty, at most {@link MAX_FOLDER_NAME} characters. */
-function folderName(value: unknown): string {
-  if (typeof value !== 'string') throw invalid('name is a string.');
-  const name = value.trim().replace(/\s+/g, ' ');
-  if (!name) throw invalid('The folder name is empty.');
-  if (name.length > MAX_FOLDER_NAME) throw invalid(`A folder name has at most ${MAX_FOLDER_NAME} characters.`);
-  return name;
-}
 
 /** The `id` of a JSON write body. */
 async function bodyWithId<T extends { id: string }>(request: Request): Promise<T> {
   const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
   if (!isRecord(body) || typeof body.id !== 'string' || !body.id) throw invalid('The body is {id, …}.');
   return body as unknown as T;
+}
+
+/** A folder body's `id` (a folder id, not a name, from the library page). */
+function idOf(body: Record<string, unknown>): string {
+  if (typeof body.id !== 'string' || !body.id) throw invalid('The body is {id, …}.');
+  return body.id;
+}
+
+/** The folder actor of a request's principal. */
+function folderActorOf(principal: Principal, person: UserPrincipal): FolderActor {
+  return principal.kind === 'agent' ? { kind: 'agent', id: principal.id, userId: person.id } : { kind: 'user', id: person.id, userId: person.id };
+}
+
+/** The live artifact when the request's principal is its owner or an editor (else the usual 404/403). */
+async function editorOf(request: Request, ctx: AppCtx, id: string): Promise<ArtifactRow> {
+  const { access } = await reach(request, ctx, id);
+  if (!roleAtLeast(access.role, 'editor')) throw refused('Only its owner and editors move an artifact into a folder.');
+  return access.artifact;
 }
 
 /** Whether the role may download the folder or export: anyone but a viewer, a viewer when the owner allows it. */
@@ -155,9 +163,8 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     if (body.folder !== undefined) {
       if (body.folder !== null && typeof body.folder !== 'string') throw invalid('folder is a folder id or null.');
       if (!person) throw refused('Sign in to file an artifact.');
-      // Only into the person's own folder: another person's answers as no folder at all.
-      if (body.folder !== null && (await ctx.catalog.getFolder(body.folder))?.userId !== person.id) throw noFolder();
-      await ctx.catalog.setFolder(person.id, access.artifact.id, body.folder);
+      if (!roleAtLeast(access.role, 'editor')) throw refused('Only its owner and editors move an artifact into a folder.');
+      await folderOp(ctx, folderActorOf(principal, person), { op: 'move', id: access.artifact.id, folder: body.folder }, async () => access.artifact);
     }
     const row = (await ctx.catalog.getArtifact(access.artifact.id)) ?? access.artifact;
     return json(await artifactViewFor(ctx, row, access.role, person));
@@ -248,39 +255,25 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201 });
   });
 
-  // Library folders (this fork): each person's own, flat. Writes are the app origin's (same-origin), as every write.
+  // Library folders (this fork): site-wide, flat, any signed-in person's to manage (`folders.ts`). Writes are the app
+  // origin's (same-origin), as every write.
+  const folderRoute = (route: string, status: number, toOp: (body: Record<string, unknown>) => FolderOpRequest, pick: (result: FolderOpResult) => unknown): void => {
+    router.post(`/api/open-artifact.${route}`, async (request, ctx) => {
+      const { auth, person } = await signedIn(request, ctx);
+      const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
+      if (!isRecord(body)) throw invalid('The body is a JSON object.');
+      const result = await folderOp(ctx, folderActorOf(auth.principal, person), toOp(body), (id) => editorOf(request, ctx, id));
+      return json(pick(result), { status });
+    });
+  };
   router.get(`/api/open-artifact.${FOLDER_ROUTES.folders}`, async (request, ctx) => {
-    const { person } = await signedIn(request, ctx);
-    const answer: LibraryFoldersResponse = { folders: await ctx.catalog.listFolders(person.id) };
-    return json(answer);
+    const { auth, person } = await signedIn(request, ctx);
+    return json(await folderOp(ctx, folderActorOf(auth.principal, person), { op: 'list' }, (id) => editorOf(request, ctx, id)));
   });
-
-  router.post(`/api/open-artifact.${FOLDER_ROUTES.create}`, async (request, ctx) => {
-    const { person } = await signedIn(request, ctx);
-    const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
-    if (!isRecord(body)) throw invalid('The body is {name}.');
-    return json(await ctx.catalog.createFolder(person.id, folderName(body.name)), { status: 201 });
-  });
-
-  router.post(`/api/open-artifact.${FOLDER_ROUTES.rename}`, async (request, ctx) => {
-    const { person } = await signedIn(request, ctx);
-    const body = await bodyWithId<{ id: string; name?: unknown }>(request);
-    const folder = await ctx.catalog.getFolder(body.id);
-    if (folder?.userId !== person.id) throw noFolder();
-    const name = folderName(body.name);
-    await ctx.catalog.renameFolder(person.id, folder.id, name);
-    return json({ id: folder.id, name, createdAt: folder.createdAt });
-  });
-
-  router.post(`/api/open-artifact.${FOLDER_ROUTES.delete}`, async (request, ctx) => {
-    const { person } = await signedIn(request, ctx);
-    const body = await bodyWithId<{ id: string }>(request);
-    const folder = await ctx.catalog.getFolder(body.id);
-    if (folder?.userId !== person.id) throw noFolder();
-    // Its artifacts stay where they are, in no folder.
-    await ctx.catalog.deleteFolder(person.id, folder.id);
-    return json({ deleted: folder.id });
-  });
+  const folderOf = (result: FolderOpResult): unknown => ('folder' in result ? result.folder : result);
+  folderRoute(FOLDER_ROUTES.create, 201, (body) => ({ op: 'create', name: body.name as string }), folderOf);
+  folderRoute(FOLDER_ROUTES.rename, 200, (body) => ({ op: 'rename', folder: idOf(body), name: body.name as string }), folderOf);
+  folderRoute(FOLDER_ROUTES.delete, 200, (body) => ({ op: 'delete', folder: idOf(body) }), (result) => result);
 
   router.post('/api/open-artifact.artifacts.ask', async (request, ctx) => {
     const body = await bodyWithId<AskRequest>(request);

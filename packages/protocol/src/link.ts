@@ -79,6 +79,13 @@ import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from 
 export const LINK_API_PREFIX = '/api/open-artifact.link.';
 
 /** Link API route names, after {@link LINK_API_PREFIX}. */
+/**
+ * This fork (FORK.md): the Link API's folder route, `POST /api/open-artifact.link.folders` with a
+ * {@link FolderOpRequest} → its {@link FolderOpResult}. Kept apart from {@link LINK_ROUTES} so upstream's list stays
+ * as it is; it needs the `link` scope as every Link route does.
+ */
+export const LINK_FOLDERS_ROUTE = 'folders';
+
 export const LINK_ROUTES = {
   /** `POST` {@link LinkDeviceRequest} → {@link LinkDeviceStart}. No bearer. */
   device: 'device',

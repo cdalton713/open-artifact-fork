@@ -195,8 +195,8 @@ export interface ArtifactView {
   /** Set by a cloud host in the trash list (`artifacts?trashed=1`): when the artifact went to the trash. */
   trashedAt?: string | null;
   /**
-   * Set by a cloud host (this fork, FORK.md): the viewer's own library folder that holds the artifact, or `null` when
-   * it is in none. Folders are each person's own, as pins are. The daemon leaves it out.
+   * Set by a cloud host (this fork, FORK.md): the site library folder that holds the artifact, or `null` when it is
+   * in none. Folders are site-wide. The daemon leaves it out.
    */
   folder?: LibraryFolderRef | null;
   /** Set by a cloud host on one artifact (`artifact?id=`): the owner's agent, for the Ask pane. */
@@ -565,7 +565,7 @@ export interface UpdateArtifactRequest {
   id: string;
   title?: string;
   pinned?: boolean;
-  /** A cloud host: moves the artifact into one of the person's folders (its id), or out of any with `null`. */
+  /** A cloud host: moves the artifact into a site folder (its id), or out of any with `null`. Its owner and editors only. */
   folder?: string | null;
 }
 
@@ -575,12 +575,12 @@ export interface LibraryFolderRef {
   name: string;
 }
 
-/** One of a person's library folders on a cloud host (flat: folders hold artifacts, not folders). */
+/** A site library folder on a cloud host (site-wide and flat: folders hold artifacts, not folders). */
 export interface LibraryFolder extends LibraryFolderRef {
   createdAt: string;
 }
 
-/** `GET /api/open-artifact.folders`: the person's folders, by name. */
+/** `GET /api/open-artifact.folders`: the site's folders, by name. */
 export interface LibraryFoldersResponse {
   folders: LibraryFolder[];
 }
@@ -590,8 +590,10 @@ export const MAX_FOLDER_NAME = 80;
 
 /**
  * A cloud host's folder routes (`/api/open-artifact.<route>`), beside {@link LIBRARY_ROUTES}: `folders` (`GET`, the
- * person's folders), `folders.create` (`POST {name}`), `folders.rename` (`POST {id, name}`) and `folders.delete` (`POST
- * {id}`: its artifacts are left in no folder). Moving an artifact is `artifacts.update`'s `folder`.
+ * site's folders), `folders.create` (`POST {name}`), `folders.rename` (`POST {id, name}`) and `folders.delete` (`POST
+ * {id}`: its artifacts are left in no folder). Any signed-in person manages folders. Moving an artifact is
+ * `artifacts.update`'s `folder` (its owner and editors). Agents use {@link FolderOpRequest}: the Artifact tool's
+ * `folder` action, and the Link API's `folders` route ({@link LINK_FOLDERS_ROUTE}).
  */
 export const FOLDER_ROUTES = {
   folders: 'folders',
@@ -599,6 +601,35 @@ export const FOLDER_ROUTES = {
   rename: 'folders.rename',
   delete: 'folders.delete',
 } as const;
+
+/** What an agent does with the site's folders ({@link FolderOpRequest}). */
+export const FOLDER_OPS = ['list', 'create', 'rename', 'delete', 'move'] as const;
+export type FolderOp = (typeof FOLDER_OPS)[number];
+
+/**
+ * One folder operation, as the Artifact tool's `folder` action and the Link API's `folders` route take it:
+ * - `list`: the site's folders.
+ * - `create {name}`: a new folder (409 when the site has one of that name).
+ * - `rename {folder, name}`, `delete {folder}`: `folder` is a folder's id or exact name. Deleting leaves its artifacts
+ *   in no folder.
+ * - `move {id, folder}`: puts artifact `id` in `folder` (id or name), or in none with `folder: null` or `""`. With
+ *   `create: true` a folder name not on the site yet is made first. The artifact's owner and editors only.
+ */
+export interface FolderOpRequest {
+  op: FolderOp;
+  name?: string;
+  folder?: string | null;
+  /** The artifact (`move`): its id. */
+  id?: string;
+  create?: boolean;
+}
+
+/** The answer to a {@link FolderOpRequest}. */
+export type FolderOpResult =
+  | { folders: LibraryFolder[] }
+  | { folder: LibraryFolder }
+  | { deleted: string }
+  | { id: string; folder: LibraryFolderRef | null };
 
 /** `POST /api/open-artifact.artifacts.ask`: the person asks the owner agent from the Shell. */
 export interface AskRequest {

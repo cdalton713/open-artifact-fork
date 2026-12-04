@@ -12,7 +12,7 @@ const notify = (title: string): void => {
   toast.add({ title });
 };
 
-/** Loads the person's folders; a host that keeps none leaves them `null` (no folder controls). */
+/** Loads the site's folders; a host that keeps none leaves them `null` (no folder controls). */
 export async function loadFolders(): Promise<void> {
   try {
     useHome.getState().setFolders(await api.folders());

@@ -1,5 +1,5 @@
 /**
- * Library folders on a cloud host (this fork, FORK.md): the person's own flat folders, as the site library filters
+ * Library folders on a cloud host (this fork, FORK.md): the site's flat folders, as the site library filters
  * by them. Pure functions of the artifacts, the folders and what the person picked. No DOM.
  */
 

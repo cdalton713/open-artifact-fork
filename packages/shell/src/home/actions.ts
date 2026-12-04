@@ -9,6 +9,7 @@ import { homeBoot, toHost } from './host.ts';
 import { typesSitesOf, type TypesSite } from '../lib/connected-site-types.ts';
 import { latestLoads, replaceArtifact, withoutArtifact } from './model.ts';
 import { useHome } from './store.ts';
+import { loadFolders } from './folder-actions.ts';
 import { purgeOutcome } from './trash.ts';
 import { failureOfAnswer, importedId, pickZip, tooLargeToSend, uploadBusy, uploadFailure } from './upload.ts';
 
@@ -369,6 +370,8 @@ export function startEvents(): () => void {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       void loadArtifacts();
+      // Site folders (this fork) are shared: another person or an agent may have changed them.
+      if (homeBoot.cloud?.user) void loadFolders();
       if (types && !homeBoot.cloud) {
         void loadTypes();
         // How the sites' types stand here may have changed: read them again, only while the Types tab shows them.

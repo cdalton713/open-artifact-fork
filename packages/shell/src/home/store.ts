@@ -63,7 +63,7 @@ export interface HomeState {
   purging: { id: string; title: string } | null;
   /** The upload of a zip (cloud home page). */
   upload: UploadState;
-  /** A cloud host (this fork): the person's library folders; `null` until loaded, or where the host keeps none. */
+  /** A cloud host (this fork): the site's library folders; `null` until loaded, or where the host keeps none. */
   folders: LibraryFolder[] | null;
   /** The folder whose artifacts the list shows (its id; `''` for those in none); `null`: all. */
   folder: string | null;

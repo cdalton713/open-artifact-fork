@@ -490,56 +490,47 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual(await catalog.requestsOf(art), []);
 });
 
-test('folders (fork): per person, flat; file, move, unfile; rename; delete leaves artifacts unfiled', async () => {
+test('folders (fork): site-wide, flat; file, move, unfile; rename; delete leaves artifacts unfiled', async () => {
   const me = await owner('Fold');
   const other = await owner('Other');
   const a = await catalog.createArtifact({ type: 'design', title: 'A', ownerUser: me });
-  const b = await catalog.createArtifact({ type: 'design', title: 'B', ownerUser: me });
-  const work = await catalog.createFolder(me, 'Work');
-  const home = await catalog.createFolder(me, 'Home');
-  await assert.rejects(catalog.createFolder(me, 'Work'), /already have a folder/);
-  // Another person's folder of the same name is theirs.
-  const theirs = await catalog.createFolder(other, 'Work');
-  assert.deepEqual((await catalog.listFolders(me)).map((f) => f.name), ['Home', 'Work']);
-  assert.deepEqual((await catalog.listFolders(other)).map((f) => f.id), [theirs.id]);
-  assert.equal((await catalog.getFolder(work.id))?.userId, me);
+  const b = await catalog.createArtifact({ type: 'design', title: 'B', ownerUser: other });
+  const tag = Math.random().toString(36).slice(2, 8);
+  const work = await catalog.createFolder(`Work ${tag}`, me);
+  const home = await catalog.createFolder(`Home ${tag}`, other);
+  // Names are unique on the site, whoever made the first.
+  await assert.rejects(catalog.createFolder(`Work ${tag}`, other), /already has a folder/);
+  const names = (await catalog.listFolders()).map((f) => f.name);
+  assert.ok(names.includes(`Work ${tag}`) && names.includes(`Home ${tag}`));
+  assert.equal((await catalog.folderNamed(`Home ${tag}`))?.id, home.id);
+  assert.equal((await catalog.getFolder(work.id))?.name, `Work ${tag}`);
 
-  await catalog.setFolder(me, a.id, work.id);
-  await catalog.setFolder(me, b.id, work.id);
-  await catalog.setFolder(me, b.id, home.id);
-  await catalog.setPinned(me, a.id, true);
-  assert.deepEqual(await catalog.folderOf(me, a.id), { id: work.id, name: 'Work' });
-  assert.deepEqual(await catalog.folderOf(me, b.id), { id: home.id, name: 'Home' });
-  assert.equal(await catalog.folderOf(other, a.id), null, 'filings are per person');
+  await catalog.setFolder(a.id, work.id);
+  await catalog.setFolder(b.id, work.id);
+  await catalog.setFolder(b.id, home.id);
+  assert.deepEqual(await catalog.folderOf(a.id), { id: work.id, name: `Work ${tag}` });
+  assert.deepEqual(await catalog.folderOf(b.id), { id: home.id, name: `Home ${tag}` });
 
-  const listed = await catalog.listArtifactsWithAccess({ id: me });
-  assert.deepEqual([...listed.pins], [a.id]);
-  assert.deepEqual(listed.folders.get(a.id), { id: work.id, name: 'Work' });
-  assert.deepEqual(listed.folders.get(b.id), { id: home.id, name: 'Home' });
+  // Everyone who lists the artifact sees the same folder.
+  await catalog.upsertGrant({ artifactId: a.id, subjectKind: 'user', subject: other, role: 'viewer', createdBy: me });
+  assert.deepEqual((await catalog.listArtifactsWithAccess({ id: me })).folders.get(a.id), { id: work.id, name: `Work ${tag}` });
+  assert.deepEqual((await catalog.listArtifactsWithAccess({ id: other })).folders.get(a.id), { id: work.id, name: `Work ${tag}` });
 
-  await assert.rejects(catalog.renameFolder(me, home.id, 'Work'), /already have a folder/);
-  await catalog.renameFolder(me, work.id, 'Job');
-  assert.deepEqual(await catalog.folderOf(me, a.id), { id: work.id, name: 'Job' });
+  await assert.rejects(catalog.renameFolder(home.id, `Work ${tag}`), /already has a folder/);
+  await catalog.renameFolder(work.id, `Job ${tag}`);
+  assert.deepEqual(await catalog.folderOf(a.id), { id: work.id, name: `Job ${tag}` });
 
-  await catalog.setFolder(me, b.id, null);
-  assert.equal(await catalog.folderOf(me, b.id), null);
+  await catalog.setFolder(b.id, null);
+  assert.equal(await catalog.folderOf(b.id), null);
 
-  await catalog.setFolder(me, b.id, work.id);
-  await catalog.deleteFolder(me, work.id);
+  await catalog.setFolder(b.id, work.id);
+  await catalog.deleteFolder(work.id);
   assert.equal(await catalog.getFolder(work.id), undefined);
-  assert.equal(await catalog.folderOf(me, a.id), null);
-  assert.equal(await catalog.folderOf(me, b.id), null);
+  assert.equal(await catalog.folderOf(a.id), null);
+  assert.equal(await catalog.folderOf(b.id), null);
   assert.ok(await catalog.getArtifact(a.id), 'the artifact stays');
   assert.ok(await catalog.getArtifact(b.id), 'the artifact stays');
-  assert.equal((await catalog.listArtifactsWithAccess({ id: me })).folders.size, 0);
-  // Deleting someone else's folder through another user id does nothing.
-  await catalog.deleteFolder(me, theirs.id);
-  assert.ok(await catalog.getFolder(theirs.id));
-
-  // An artifact deleted for good takes its filings with it.
-  await catalog.setFolder(me, a.id, home.id);
-  await catalog.deleteArtifact(a.id);
-  assert.equal(await catalog.folderOf(me, a.id), null);
+  assert.equal((await catalog.listArtifactsWithAccess({ id: me })).folders.has(a.id), false);
 });
 
 test('audit: append and list, newest first, by artifact', async () => {

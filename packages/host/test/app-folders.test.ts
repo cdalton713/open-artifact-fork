@@ -1,7 +1,8 @@
 /**
- * Library folders (this fork, FORK.md): each person's own flat folders on the site, their routes beside the Library's
- * (`folders`, `folders.create|rename|delete`), moving an artifact with `artifacts.update`'s `folder`, and the folder in
- * the artifact list. Signed in only, writes from the app origin only, another person's folder answers as none.
+ * Library folders (this fork, FORK.md): the site's flat folders, their routes beside the Library's (`folders`,
+ * `folders.create|rename|delete`), moving an artifact with `artifacts.update`'s `folder`, and the folder in the
+ * artifact list. Any signed-in person manages folders; only an artifact's owner and editors move it; writes come from
+ * the app origin only.
  */
 
 import assert from 'node:assert/strict';
@@ -67,33 +68,45 @@ test('folders: make, list, rename, move artifacts in and out, delete leaves them
   }
 });
 
-test("folders: sign-in needed, another person's folders refused, filing is per person", async () => {
+test('folders: site-wide; sign-in needed; owner and editors move, viewers do not', async () => {
   const app = await makeApp({ env: { OA_LINK_MAX_ROLE: 'editor' } });
   try {
     const ada = await app.person('Ada');
     const bob = await app.person('Bob');
     const board = await app.artifact(ada.user, { title: 'Board' });
+    const deck = await app.artifact(ada.user, { title: 'Deck' });
     await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: bob.user.id, role: 'viewer', createdBy: ada.user.id });
-    const hers = (await call<LibraryFolder>(app, 'folders.create', ada.cookie, { name: 'Hers' })).json;
+    await app.catalog.upsertGrant({ artifactId: deck.id, subjectKind: 'user', subject: bob.user.id, role: 'editor', createdBy: ada.user.id });
+    const shared = (await call<LibraryFolder>(app, 'folders.create', ada.cookie, { name: 'Shared' })).json;
 
     // Signed out: 401 everywhere.
     assert.equal((await call(app, 'folders', undefined)).status, 401);
     assert.equal((await call(app, 'folders.create', undefined, { name: 'X' })).status, 401);
-    assert.equal((await call(app, 'folders.rename', undefined, { id: hers.id, name: 'X' })).status, 401);
-    assert.equal((await call(app, 'folders.delete', undefined, { id: hers.id })).status, 401);
+    assert.equal((await call(app, 'folders.rename', undefined, { id: shared.id, name: 'X' })).status, 401);
+    assert.equal((await call(app, 'folders.delete', undefined, { id: shared.id })).status, 401);
 
-    // Bob neither sees, renames, deletes nor files into Ada's folder.
-    assert.deepEqual((await call<LibraryFoldersResponse>(app, 'folders', bob.cookie)).json.folders, []);
-    assert.equal((await call(app, 'folders.rename', bob.cookie, { id: hers.id, name: 'Mine' })).status, 404);
-    assert.equal((await call(app, 'folders.delete', bob.cookie, { id: hers.id })).status, 404);
-    assert.equal((await call(app, 'artifacts.update', bob.cookie, { id: board.id, folder: hers.id })).status, 404);
-    assert.equal((await app.catalog.getFolder(hers.id))?.name, 'Hers');
+    // Bob sees Ada's folder, and the name is taken for him too.
+    assert.deepEqual((await call<LibraryFoldersResponse>(app, 'folders', bob.cookie)).json.folders.map((f) => f.id), [shared.id]);
+    assert.equal((await call(app, 'folders.create', bob.cookie, { name: 'Shared' })).status, 409);
 
-    // A viewer files a shared artifact in their own folder; the owner's list is unchanged.
-    const his = (await call<LibraryFolder>(app, 'folders.create', bob.cookie, { name: 'Hers' })).json;
-    assert.equal((await call(app, 'artifacts.update', bob.cookie, { id: board.id, folder: his.id })).status, 200);
-    assert.deepEqual((await list(app, bob.cookie))[0]?.folder, { id: his.id, name: 'Hers' });
-    assert.equal((await list(app, ada.cookie))[0]?.folder, null);
+    // A viewer may not file an artifact; an editor may, and the owner sees it.
+    assert.equal((await call(app, 'artifacts.update', bob.cookie, { id: board.id, folder: shared.id })).status, 403);
+    assert.equal((await call(app, 'artifacts.update', bob.cookie, { id: deck.id, folder: shared.id })).status, 200);
+    const adaList = new Map((await list(app, ada.cookie)).map((v) => [v.id, v.folder]));
+    assert.deepEqual(adaList.get(deck.id), { id: shared.id, name: 'Shared' });
+    assert.equal(adaList.get(board.id), null);
+    assert.deepEqual((await list(app, bob.cookie)).find((v) => v.id === deck.id)?.folder, { id: shared.id, name: 'Shared' });
+
+    // Any member renames and deletes a site folder; the artifacts stay.
+    assert.equal((await call<LibraryFolder>(app, 'folders.rename', bob.cookie, { id: shared.id, name: 'Team' })).json.name, 'Team');
+    assert.deepEqual((await list(app, ada.cookie)).find((v) => v.id === deck.id)?.folder, { id: shared.id, name: 'Team' });
+    assert.equal((await call(app, 'folders.delete', bob.cookie, { id: shared.id })).status, 200);
+    assert.equal((await list(app, ada.cookie)).length, 2);
+    assert.equal((await list(app, ada.cookie)).find((v) => v.id === deck.id)?.folder, null);
+
+    // Each change is in the audit log.
+    const actions = (await app.catalog.listAudit({ limit: 50 })).map((r) => r.action);
+    for (const action of ['folder.create', 'artifact.folder', 'folder.rename', 'folder.delete']) assert.ok(actions.includes(action), action);
 
     // A write from another origin is refused, as every write.
     const cross = await app.fetch('/api/open-artifact.folders.create', { cookie: ada.cookie, body: { name: 'Evil' }, origin: 'https://evil.example' });

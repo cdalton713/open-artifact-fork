@@ -22,7 +22,7 @@ export function Chip({ children }: { children: ReactNode }) {
 /** One artifact's card. */
 function ArtifactCard({ artifact }: { artifact: ArtifactView }) {
   const host = useHome((state) => state.host);
-  // A cloud host's folders (this fork): the person's own; null where the host keeps none.
+  // A cloud host's site folders (this fork); null where the host keeps none. Its owner and editors move it.
   const folders = useHome((state) => (homeBoot.cloud ? state.folders : null));
   // Published to the web from this computer: its web address (local only; the daemon's list says where).
   const web = homeBoot.cloud ? undefined : artifact.remote?.url;
@@ -118,7 +118,7 @@ function ArtifactCard({ artifact }: { artifact: ArtifactView }) {
             <MenuItem icon={artifact.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />} onSelect={() => void togglePin(artifact)}>
               {artifact.pinned ? t('unpin') : t('pin')}
             </MenuItem>
-            {folders ? <MoveToFolderMenu artifact={artifact} folders={folders} /> : null}
+            {folders && canRename ? <MoveToFolderMenu artifact={artifact} folders={folders} /> : null}
             {web ? (
               <>
                 <MenuItem icon={<ExternalLink className="size-3.5" />} onSelect={() => openOnWeb(web)}>
