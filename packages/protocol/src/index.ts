@@ -8,6 +8,7 @@
  * - `type-server.ts`: `entry.start`, `/__open-artifact/*` and the Type API.
  * - `wake.ts`: wake messages from pages to agent sessions.
  * - `link.ts`: the Link API between a daemon and a cloud host (`/api/open-artifact.link.*`).
+ * - `share.ts`: the share service (sharing an artifact to the web, read-only, by link) and the daemon's routes for it.
  * - `archive-paths.ts`: which paths of an artifact folder an export zip and a Link sync carry.
  * - `shell.ts`: the Shell's chrome and host `postMessage` protocols.
  * - `tools.ts`: the agent tools' schemas.
@@ -38,6 +39,8 @@ export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';
 export * from './link.ts';
+export * from './share.ts';
+export * from './media-types.ts';
 export * from './archive-paths.ts';
 export * from './shell.ts';
 export * from './tools.ts';

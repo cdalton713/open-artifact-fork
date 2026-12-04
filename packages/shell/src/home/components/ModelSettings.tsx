@@ -287,6 +287,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
         title={t(siteModels() ? 'siteForgetConfirm' : 'modelsRemoveConfirm', { source: removing?.label || removing?.name || '' })}
         description={siteModels() ? t('siteForgetBody') : t('modelsRemoveBody')}
         confirmLabel={siteModels() ? t('siteForget') : t('modelsRemove')}
+        cancelLabel={t('cancel')}
         danger
         onConfirm={() => {
           if (removing) void remove(removing);

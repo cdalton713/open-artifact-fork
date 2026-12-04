@@ -10,6 +10,7 @@
 import { OpenArtifactError } from './errors.ts';
 import type { ResolvedEntry, TypeRuntime, TypeScope } from './manifest.ts';
 import type { LinkSiteType, SiteTypeDetail } from './link.ts';
+import type { ArtifactWebShare, WebShareProgress } from './share.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { SessionRef } from './refs.ts';
 import type { ArtifactRole, ShareCloudView } from './type-server.ts';
@@ -81,6 +82,11 @@ export interface ArtifactRecord {
    * for every other type.
    */
   capabilities?: Record<string, unknown> | null;
+  /**
+   * Shared to the web, read-only, for anyone with the link (the share service, `share.ts`), or none. Set once the first
+   * revision is committed; an upload that did not finish leaves nothing here.
+   */
+  share?: ArtifactWebShare | null;
 }
 
 /** Where an artifact is published on a cloud host, as {@link ArtifactRecord.remote}. */
@@ -186,6 +192,11 @@ export interface ArtifactView {
    * only. The sync state is `GET remotes`'s. A cloud host leaves it out.
    */
   remote?: ArtifactRemoteView | null;
+  /**
+   * Set by the daemon: the artifact is shared to the web (the share service: anyone with `url` can see it, read-only),
+   * or `null`. Its upload and automatic updates are `webshare.status`'s. A cloud host leaves it out.
+   */
+  webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy'> | null;
   /**
    * Where the requests and comment threads sent to the agent about this artifact stand, by id: those not settled and
    * those settled in the last minutes, oldest first. Left out when there are none, and by a host that keeps no such
@@ -393,6 +404,10 @@ export type LibraryEvent =
   | { type: 'request/state'; artifactId: string; id: string; kind: 'request' | 'thread'; state: RequestState }
   /** What the person selected on an artifact's page changed (throttled); read it with the Harness API's `view.context`. */
   | { type: 'view/context'; id: string; at: string }
+  /** An upload to the share service is under way or just ended (at most a few a second); the record changes come as `artifacts/changed`. */
+  | { type: 'webshare/progress'; id: string; progress: WebShareProgress }
+  /** Signing in to the share service or out of it changed what `webshare.account` answers. */
+  | { type: 'webshare/account' }
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
@@ -558,6 +573,36 @@ export function projectChoices(list: readonly { project?: string | null }[], loc
     .sort((a, b) => a.label.localeCompare(b.label, locale) || a.project.localeCompare(b.project));
   const none = counts.get(NO_PROJECT);
   return none ? [...choices, { project: NO_PROJECT, label: '', count: none }] : choices;
+}
+
+/** How far back a list's date filter reaches. */
+export type DateRange = 'any' | 'today' | 'yesterday' | 'week' | 'month';
+/** The date filter's choices, in menu order. */
+export const DATE_RANGES: readonly DateRange[] = ['any', 'today', 'yesterday', 'week', 'month'];
+/** Whether a list's sharing filter keeps the shared artifacts, the others, or both. */
+export type Sharing = 'any' | 'shared' | 'private';
+/** The sharing filter's choices, in menu order. */
+export const SHARINGS: readonly Sharing[] = ['any', 'shared', 'private'];
+
+const DAY = 86_400_000;
+
+/** Whether an ISO time falls in a date filter's range, as of `now` (today and yesterday by the local calendar). */
+export function inDateRange(iso: string, range: DateRange, now: number): boolean {
+  if (range === 'any') return true;
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return false;
+  const day = new Date(now);
+  const today = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  switch (range) {
+    case 'today':
+      return then >= today;
+    case 'yesterday':
+      return then >= new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1).getTime() && then < today;
+    case 'week':
+      return then >= now - 7 * DAY;
+    case 'month':
+      return then >= now - 30 * DAY;
+  }
 }
 
 /** `POST /api/open-artifact.artifacts.update`. */
@@ -878,6 +923,34 @@ export interface ShellBoot {
    * or a cloud host (which always saves in the browser).
    */
   computer?: ShellComputer;
+  /**
+   * The daemon can share artifacts to the web for anyone with the link (`share.ts`, `WEB_SHARE_ROUTES`): its Share panel
+   * offers it. Whether sharing is turned on and who is signed in are `webshare.account`'s. Absent: a host or a daemon
+   * older than this field, which cannot.
+   */
+  webShare?: boolean;
+  /**
+   * The Shell shows a read-only snapshot of the artifact to anyone with a link ({@link ShellSnapshot}): its bar has
+   * no title menu, Share, History, comments, Ask, peers, save state, account or Close, only the brand link, the title,
+   * the read-only mark, when the snapshot was updated, and the embedding page's own main action and menu
+   * (`setSnapshotActions` in the Shell's `snapshot.ts`). Set only by a page that mounts the Shell itself with a
+   * capability broker that answers from the snapshot; the Shell then reads the boot as a viewer's with no daemon behind
+   * it (`typeServer: { role: 'viewer' }`, whatever `typeServer` says) and leaves out the Ask pane. Absent: the bar as
+   * the role and the host give it.
+   */
+  snapshot?: ShellSnapshot;
+}
+
+/** {@link ShellBoot.snapshot}: the static part of a snapshot view's bar. Every string is the embedding page's, already translated. */
+export interface ShellSnapshot {
+  /**
+   * The bar's "home" control at its left: a link (same tab) with the embedding page's small image, or the Open
+   * Artifact mark when `logoUrl` is absent. `href` and `logoUrl`: an `https:`/`http:` URL or a path on this origin
+   * (anything else is dropped). `label` is the link's name (shown beside the mark on a wide bar). Absent: no mark.
+   */
+  brand?: { label: string; href: string; logoUrl?: string };
+  /** When the snapshot was last updated (ISO 8601): "Updated 27 minutes ago", the full date and time on hover. Absent: not said. */
+  updatedAt?: string;
 }
 
 /** {@link ShellBoot.computer}: what the Shell needs to know of the computer its server runs on. */

@@ -14,7 +14,19 @@ import type { ArtifactView, DaemonState, HarnessStart, HarnessesResponse, Sessio
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { addUserProfile, sanitizeAdapterProfile, shippedProfilesDir, startOf, validStart } from '../src/harness-profiles.ts';
-import { profileSessionModels, profileStarterHarness, profileStarters, startArgs, startProfileSession, startedSession, type StartRun } from '../src/session-starter.ts';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import {
+  modelsFromAnswer,
+  pathValues,
+  profileSessionModels,
+  profileStarterHarness,
+  profileStarters,
+  startArgs,
+  startProfileSession,
+  startedSession,
+  type StartRun,
+} from '../src/session-starter.ts';
 
 // The profiles that ship, read before the daemon below is pointed at this test's own.
 const SHIPPED = shippedProfilesDir();
@@ -90,6 +102,13 @@ test('the shipped Antigravity start runs agentapi new-conversation against the r
   const start = shippedStart();
   assert.deepEqual(start.args, ['new-conversation', ['--model=${model}'], ['--title=${title}'], '--', '${text}']);
   assert.equal(start.session, 'response.newConversation.conversationId');
+  // The models the app's own picker shows, asked of its language server; its tiers when it does not answer.
+  assert.deepEqual(start.modelsFrom, {
+    url: 'http://127.0.0.1:${file.httpPort}/exa.language_server_pb.LanguageServerService/GetAvailableModels',
+    headers: { 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': '${file.csrfToken}' },
+    ids: 'response.agentModelSorts.*.groups.*.modelIds.*',
+    label: 'response.models.${id}.displayName',
+  });
   assert.deepEqual(start.models?.map((m) => m.id), ['flash_lite', 'flash', 'pro']);
   assert.deepEqual(start.envFile, { dir: '~/.gemini/antigravity/daemon', pattern: '^hub_\\d+\\.json$', pid: 'pid' });
   assert.deepEqual(Object.keys(start.env ?? {}).sort(), ['ANTIGRAVITY_CSRF_TOKEN', 'ANTIGRAVITY_LS_ADDRESS']);
@@ -132,8 +151,11 @@ test('profileStarters: an app is offered while its program is found and its app 
   assert.equal(profileStarterHarness('profile:fakeapp'), 'fakeapp');
   assert.equal(profileStarterHarness('profile:'), null);
   assert.equal(profileStarterHarness('c12'), null);
-  assert.deepEqual(profileSessionModels('fakeapp'), { models: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep' }] });
-  assert.deepEqual(profileSessionModels('nobody'), { models: [] });
+});
+
+test('profileSessionModels: a profile without modelsFrom offers its own models', async () => {
+  assert.deepEqual(await profileSessionModels('fakeapp'), { models: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep' }] });
+  assert.deepEqual(await profileSessionModels('nobody'), { models: [] });
 });
 
 test('startProfileSession: runs the command with the filled arguments and reads the session it names', async () => {
@@ -153,6 +175,116 @@ test('startProfileSession: runs the command with the filled arguments and reads 
   assert.equal(calls.length, 1);
   const failed = await startProfileSession('fakeapp', { text: 'x' }, { run: async () => ({ error: new Error('exit 3\nmore') }) });
   assert.deepEqual(failed, { started: false, reason: 'failed', message: 'exit 3' });
+});
+
+// ---- models the running app lists (modelsFrom) ----
+
+const listing = {
+  url: 'http://127.0.0.1:${file.httpPort}/models',
+  headers: { 'x-token': '${file.token}' },
+  ids: 'response.sorts.*.ids.*',
+  label: 'response.models.${id}.name',
+};
+const listingStart = (envFile: { dir: string; pattern: string; pid?: string }): HarnessStart =>
+  validStart({ command: [[process.execPath, script]], args: ['new', ['--model=${model}'], '${text}'], envFile, modelsFrom: listing, models: [{ id: 'tier', label: 'Tier' }] })!;
+const answer = {
+  response: {
+    sorts: [{ ids: ['neon-high', 'carbon-low', '--evil', 'neon-high', 7] }, { ids: ['bare'] }],
+    models: { 'neon-high': { name: 'Neon (High)' }, 'carbon-low': { name: 'Carbon\n(Low)' }, bare: { name: '' } },
+  },
+};
+
+test('validStart: modelsFrom calls this computer, with only the envFile\'s fields filled in', () => {
+  const envFile = { dir: '/hubs', pattern: '^hub\\.json$' };
+  const base = { command: 'app', args: ['new', ['--model=${model}'], '${text}'], envFile };
+  assert.deepEqual(validStart({ ...base, modelsFrom: listing })?.modelsFrom, listing);
+  // modelsFrom alone is enough for a ${model} group.
+  assert.equal(validStart({ ...base, modelsFrom: listing })?.models, undefined);
+  const bad = (patch: Record<string, unknown>, withEnvFile = true): void =>
+    assert.equal(validStart({ ...base, ...(withEnvFile ? {} : { envFile: undefined }), modelsFrom: { ...listing, ...patch } }), null, JSON.stringify(patch));
+  bad({ url: 'http://example.com/models' });
+  bad({ url: 'http://${file.host}/models' });
+  bad({ url: 'file:///etc/passwd' });
+  bad({ url: 'http://user:pw@127.0.0.1/models' });
+  bad({ url: 'http://127.0.0.1:${env:PORT}/models' });
+  bad({}, false);
+  bad({ headers: { 'x-token': '${env:SECRET}' } });
+  bad({ headers: { 'bad name': 'x' } });
+  bad({ headers: { 'x-token': 'a\r\nb' } });
+  bad({ ids: 'response.${id}' });
+  bad({ ids: 'response..ids' });
+  bad({ label: 'response[0]' });
+  bad({ body: ['not', 'an', 'object'] });
+  assert.deepEqual(validStart({ ...base, modelsFrom: { url: 'https://localhost:9/m', ids: '*', body: { a: 1 } } })?.modelsFrom, { url: 'https://localhost:9/m', ids: '*', body: { a: 1 } });
+});
+
+test('pathValues and modelsFromAnswer: ids in order, each once, plain words; labels one line, else the id', () => {
+  assert.deepEqual(pathValues(answer, 'response.sorts.*.ids.*'), ['neon-high', 'carbon-low', '--evil', 'neon-high', 7, 'bare']);
+  assert.deepEqual(pathValues({ a: { x: 1, y: 2 } }, 'a.*'), [1, 2]);
+  assert.deepEqual(pathValues({ a: [1] }, 'a.length'), []);
+  assert.deepEqual(pathValues({}, 'constructor.name'), []);
+  assert.deepEqual(modelsFromAnswer(answer, listing), [
+    { id: 'neon-high', label: 'Neon (High)' },
+    { id: 'carbon-low', label: 'Carbon (Low)' },
+    { id: 'bare', label: 'bare' },
+  ]);
+  assert.deepEqual(modelsFromAnswer(answer, { ids: listing.ids }).map((m) => m.label), ['neon-high', 'carbon-low', 'bare']);
+  assert.equal(modelsFromAnswer({ ids: Array.from({ length: 150 }, (_, i) => `m${i}`) }, { ids: 'ids.*' }).length, 100);
+});
+
+test('profileSessionModels and startProfileSession: the running app\'s models, asked once a minute; the profile\'s when it does not answer', async () => {
+  const hubs = tempDir('open-artifact-start-hubs-');
+  let calls: Array<{ method: string; url: string; token: string | null; body: string }> = [];
+  let status = 200;
+  const server: Server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      calls.push({ method: req.method!, url: req.url!, token: (req.headers['x-token'] as string) ?? null, body });
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    writeFileSync(join(hubs, 'hub.json'), JSON.stringify({ pid: process.pid, httpPort: port, token: 'secret' }));
+    const start = listingStart({ dir: hubs, pattern: '^hub\\.json$', pid: 'pid' });
+    let clock = 1_000_000;
+    const options = { startOf: () => start, now: () => clock };
+    const listed = [{ id: 'neon-high', label: 'Neon (High)' }, { id: 'carbon-low', label: 'Carbon (Low)' }, { id: 'bare', label: 'bare' }];
+    assert.deepEqual(await profileSessionModels('lister', options), { models: listed });
+    assert.deepEqual(calls, [{ method: 'POST', url: '/models', token: 'secret', body: '{}' }]);
+    // Kept for a minute: starting on one of them does not ask again.
+    const runs: string[][] = [];
+    const run: StartRun = async (_command, args) => (runs.push(args), { stdout: '{}' });
+    assert.deepEqual(await startProfileSession('lister', { text: 'Go', model: 'carbon-low' }, { ...options, run }), { started: true, session: null });
+    assert.deepEqual(runs[0]?.slice(-2), ['--model=carbon-low', 'Go']);
+    assert.equal(calls.length, 1);
+    // The profile's own models stay good; one neither lists is refused, and nothing runs.
+    assert.equal((await startProfileSession('lister', { text: 'Go', model: 'tier' }, { ...options, run })).started, true);
+    const refused = await startProfileSession('lister', { text: 'Go', model: 'other' }, { ...options, run });
+    assert.deepEqual([refused.started, 'reason' in refused && refused.reason], [false, 'invalid_model']);
+    assert.equal(runs.length, 2);
+    // A minute on, the app is asked again; when it fails, the profile's models are offered.
+    clock += 61_000;
+    status = 500;
+    const lines: string[] = [];
+    assert.deepEqual(await profileSessionModels('lister', { ...options, log: (line) => lines.push(line) }), { models: [{ id: 'tier', label: 'Tier' }] });
+    assert.equal(calls.length, 2);
+    assert.match(lines.join('\n'), /did not list its models \(HTTP 500\)/);
+    // What the app's file puts in the URL never takes it to another computer.
+    calls = [];
+    writeFileSync(join(hubs, 'hub.json'), JSON.stringify({ pid: process.pid, httpPort: `${port}@example.com`, token: 'secret' }));
+    let fetched = false;
+    const elsewhere = await profileSessionModels('lister', { ...options, fetch: (async () => ((fetched = true), new Response('{}'))) as typeof fetch });
+    assert.deepEqual([elsewhere, fetched], [{ models: [{ id: 'tier', label: 'Tier' }] }, false]);
+    // The app is not running: the profile's models.
+    writeFileSync(join(hubs, 'hub.json'), '{}');
+    assert.deepEqual(await profileSessionModels('lister', options), { models: [{ id: 'tier', label: 'Tier' }] });
+    assert.deepEqual(calls, []);
+  } finally {
+    server.close();
+  }
 });
 
 test('a start is the person\'s or shipped, never an adapter\'s', () => {

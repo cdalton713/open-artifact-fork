@@ -251,14 +251,9 @@ artifact apps keep their ad hoc outer signatures. See `apps/desktop/RELEASING.md
 
 ### Website
 
-`website/` is the public website and is not shipped in any package. `site/` prerenders the marketing pages and the docs
-(EN/zh-CN) from the repo's markdown. `playground/` runs the real Shell (`packages/shell` sources) and the real prebuilt
-editors over an in-memory capability backend with a scripted agent, and the Docs host and Sheets store from
-`packages/type-server` are bundled for the browser (`playground/engines/`). Each demo is a static page at
-`/playground/<type>/` over a showcase artifact (`playground/showcase/<type>/`), and can first replay the agent session
-that makes it (`?replay=1`, `playground/src/replay/`: the request, the agent's writes landing in the editor, a comment
-and the agent's change). The site's home page frames the demos (`?embed=1&replay=hold`, loaded after the page itself)
-in a tabbed stage and plays the replay of the one on show. See `website/README.md`.
+The public website (openartifact.net) is maintained outside this repository and is deployed separately after a
+release. Its documentation pages are rendered from `docs/` (EN and zh-CN), so a relative link in a doc has to point
+at a file that exists in this repository.
 
 ## Agent tools & wake loop
 
@@ -496,19 +491,44 @@ in a tabbed stage and plays the replay of the one on show. See `website/README.m
   harness with a connected, non-polling adapter that says `caps.sessions.start` is skipped: the adapter is asked. The
   Shell's `handOverChoices` merges `starters` into the same list of apps (one entry per app, and an app offered this
   way is not also named as one to paste the prompt into). `harnesses.models?adapter=profile:<harness>` answers the
-  profile's `models` (`profileSessionModels`: no efforts, no default). `artifacts.start` with such an id has the same
-  refusals as for an adapter, then: `not_found` for a profile with no `start`, `invalid_argument` for an `effort` and
-  for a `model` the profile does not list, and `startProfileSession` runs the command without a shell (`execFile`,
+  models the running app lists when the profile's `start` has `modelsFrom` (`appModels` in `session-starter.ts`: a
+  `POST` to a loopback URL filled from the live `envFile`, checked again once filled; `pathValues` and
+  `modelsFromAnswer` read ids and labels from the JSON; kept `PROFILE_MODELS_TTL_MS`), else the profile's `models`
+  (`profileSessionModels`: no efforts, no default). `artifacts.start` with such an id has the same refusals as for an
+  adapter, then: `not_found` for a profile with no `start`, `invalid_argument` for an `effort`, and
+  `startProfileSession` checks that the app runs, refuses (`invalid_model`, 400) a `model` neither the profile nor the
+  running app lists, and runs the command without a shell (`execFile`,
   `PROFILE_START_TIMEOUT_MS`, 30 s; on Windows only an `.exe`, as a nudge). `startArgs` fills `${text}` (the person's
   text and `takeOverPrompt`) in as one argument and keeps a group with `${model}` or `${title}` (the title made one
   line, at most 200 characters) only when its value is there and would not begin an argument with `-`. An app that is
   not running, a missing program or a failed command answers `unavailable` (502). `startedSession` reads the new
   session's id at the profile's `session` path in the JSON printed: with one, that session becomes the owner as after
   an adapter's `session.start`; without, the session adopts the artifact itself. Shipped: `antigravity`
-  (`agentapi new-conversation`, models `flash_lite`, `flash`, `pro`). `appHome` in `nudge.ts` is the folder `~/`
+  (`agentapi new-conversation`; models from the language server's `GetAvailableModels`, else `flash_lite`, `flash`,
+  `pro`). `appHome` in `nudge.ts` is the folder `~/`
   stands for in a profile's `nudge` and `start`: `OPEN_ARTIFACT_APP_HOME`, else the person's home; the tests point it
   at an empty folder (`scripts/test-env.mjs`, `e2e/run.mjs`), so a daemon under test never offers, wakes or starts a
   session of an app it would find there (a running Antigravity, by its hub file).
+
+- **A new session in an app that hosts several agents** (`packages/daemon/src/host-starters.ts`, `startByHost` in
+  `daemon.ts`; `HOST_STARTER_PREFIX`, `SESSION_HOSTS` in the protocol): Paseo and Orca. `HostStarters` asks each
+  host's own command line (`hostProgram`: `OPEN_ARTIFACT_PASEO` / `OPEN_ARTIFACT_ORCA`, a path or `off`, else `PATH`,
+  else where the app installs it, `~/` being `appHome`) for its agents: Paseo's providers that are enabled and
+  `available` (`paseo provider ls --json`, only while `paseo daemon status --json` says `localDaemon: running`, so
+  listing never starts its daemon; asked again after 5 s while one is `loading`), Orca's `agent installed` (its JSON
+  envelope; no answer while Orca is not running). `GET harnesses` appends one starter per agent
+  (`{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "Paseo · Claude", models: true }`), waiting at most
+  `HOST_STARTERS_WAIT_MS` (1.5 s) for a host with nothing kept; a list is kept `HOST_STARTERS_TTL_MS` (a minute) while
+  the command line is the same path. `harnesses.models?adapter=host:…` answers the agent's models (`paseoModels`:
+  thinking options as efforts; `orcaModels`: efforts, `isDefault` as `default`, also from an error's `data` when the
+  agent's own check failed; none for `capability_unsupported`), kept a minute when there are some. `artifacts.start`
+  with such an id takes `effort` too: `HostStarters.start` refuses an id that could read as an option (`HOST_ID`) or
+  one not in the kept list (`invalid_model`, 400), then runs `paseo run --no-wait` or `orca agent launch` without a
+  shell, every value as `--name=value` and Paseo's message after `--`, in the artifact's `project` folder when it is
+  there, else its `root`. Orca answering `selector_not_found` (no workspace contains the folder) adds it with
+  `orca repo add --kind=folder` and launches again. Neither prints the new session's id: the session adopts the
+  artifact from its first message. The tests set both variables to `off` (`scripts/test-env.mjs`, `e2e/run.mjs`);
+  `DaemonOptions.hostStarters` takes a stand-in.
 
 - **Where a new artifact goes** (`Tools.place` in `packages/daemon/src/tools.ts`, `project.ts`, `settings.ts`,
   `config.ts`): a `publish` that names no `folder` is placed by `artifactsLocation`, `home`
@@ -623,7 +643,7 @@ in a tabbed stage and plays the replay of the one on show. See `website/README.m
   runs one `FrameCore` per artifact with a site `FrameEnv`: the viewer from the page token and the live role
   (viewer→`view`, commenter→`view`+comments, editor→`admin`, owner→`owner`; guests marked), `withholdIdentity`,
   `restricted`, no watcher (Link pushes and the site MCP's writes call `noteChanges`), `people()` the owner and user
-  grants, the network policy of `OA_PAGE_NETWORK` (`installedTypeCsp`), wakes and touches through the rooms' type API
+  grants, the network policy of `OA_PAGE_NETWORK` and `OA_PAGE_CDN_ORIGINS` (`installedTypeCsp`), wakes and touches through the rooms' type API
   (the outbox, as built-in types). The opaque part is an HMAC of the signing key over artifact, principal and site
   epoch (24 base32 characters); an index under `<dataDir>/page-hosts/` maps it back, and every request checks the HMAC
   and the live role again. `hostKindOf` names page hosts (`kind: "page"`), TLS ask allows only placed ones, and with
@@ -794,6 +814,30 @@ conflict merged and retried, and each `files` change event read and merged in pl
   and merges them as pushed changes. A failed listing or read leaves the project as it is. The camera, the selection
   and open drafts stay; the Shell's Refresh still reloads the frame.
 
+## Sharing to the web (`webshare`)
+
+One artifact gets a read-only link at the official share service (`share.endpoint`, default
+`https://openartifact.net`). The person decides it: the command line (`open-artifact account`, `open-artifact share`,
+`packages/daemon/src/cli-share.ts`) and the Shell's Share panel ("Anyone with the link",
+`packages/shell/src/lib/web-share.ts` for its states and sentences, `SharePanel.tsx` for the section) drive the daemon's
+`webshare.*` routes; no MCP tool reaches
+them, and a request with `X-Open-Artifact-Agent` or from another origin is refused. Contract and shapes:
+`packages/protocol/src/share.ts` and [docs/spec/share-service.md](../spec/share-service.md).
+
+| Module (`packages/daemon/src/`) | Responsibility |
+| --- | --- |
+| `web-share-client.ts` | The service's HTTP API (`/api/v1`): meta, device approval, `/me`, shares, contents, uploads, commit. Never follows a redirect; turns `{error}` bodies into `OpenArtifactError` with the extras in `current`. |
+| `web-share-files.ts` | What of a folder is shared (the export's files minus history, comments, `_agent/` and dot files; uploads at `_blob/<id>`), the names left out, sha256s cached by size and mtime, the listing digest. |
+| `web-share.ts` | `WebShareHub`: tokens (`share-accounts.json`, 0600, forgotten on a 401), sign-in polling, first share, update (only what changed is uploaded; restarted once if the folder changes meanwhile), stop, settings, refresh, list; `share-pending.json` (uncommitted first shares, deleted at start); `share-ended.json` (how a share ended without this computer stopping it, kept across restarts; a removed share the service restored gets the next share's revision, so its link stays); auto-update (`fs.watch`, 30 s quiet, at most one start a minute per artifact, one at a time, backoff to 30 min, `rate_limited` waits for `retry-after` and shows only after three in a row, stops on failures waiting cannot fix). Events `webshare/progress` and `webshare/account` go to the Shell and the home page only. |
+
+The record keeps `share` (`ArtifactWebShare`, with the listing digest of the last revision sent, so a restart tells
+what changed while the daemon was off); `ArtifactView.webShare` shows it (the Share button, the home page and the
+library page mark it). `ShellBoot.webShare` says the daemon offers sharing. With `share.enabled` false, stop, refresh,
+list, status and the account still answer; share, update, facts, sign-in and settings are refused. Deleting a shared
+artifact keeps its share (the record goes to the trash and can come back): the delete answer carries
+`webShare {url, manage}` (the agent's, `web_share`). Tests use the fake service in `e2e/lib/fake-share-server.mjs` on
+`127.0.0.1` (`packages/daemon/test/web-share*.test.ts`, `e2e/shell-web-share.test.mjs`).
+
 ## Harness API & agent-product integration
 
 Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/__harness` (subprotocol
@@ -820,6 +864,14 @@ Shell-side, `packages/shell/src/shell/bridge.ts`, `view-channel.ts` and `lib/hos
 of `packages/protocol/src/shell.ts`. `bridge.ts` relays the page's `saved` and `leaveLosesWork` to the host as `saved`
 (deduplicated, `null` while a page loads); `caps.switcher` (`offersSwitch` in `shell/model.ts`) drops the title menu's
 Switch artifact.
+
+What the Shell's bar shows is one model, `barSlots` in `packages/shell/src/shell/bar.ts`, from the boot, the role
+(`roleOf`) and the host (`caps.toolbar`): the local owner, a type server's own Shell and its guests, a cloud site's
+roles, and the snapshot view. A page that mounts the Shell's `App` itself to show a read-only snapshot to anyone with a
+link sets `ShellBoot.snapshot` (the brand link, when it was updated) and calls `setSnapshotActions` (`shell/snapshot.ts`:
+the main action, whose state machine is `nextRunState`, and the "more" menu). The store keeps such a boot as a viewer's
+with no daemon behind it (`bootAsKept`: `typeServer: { role: 'viewer' }`), and `App` leaves out the Ask pane and the
+usage notice. See [embedding](../integrating/embedding.md#a-read-only-snapshot-for-anyone-with-a-link).
 
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The Shell covers the frame while its document loads and lifts the cover on the page's

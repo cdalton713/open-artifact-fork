@@ -5,17 +5,29 @@
  *
  * Like a nudge, the command is read only from a profile file on disk that ships with the daemon or is the person's
  * own (`startOf` in `harness-profiles.ts`), never from what an adapter reports, and runs without a shell. The message
- * is one argument by itself; the model is one of the ids the profile lists. The shipped one:
+ * is one argument by itself; the model is one of the ids the profile lists (`models`), or one the running app lists
+ * when the profile says where to ask it (`modelsFrom`). The shipped one:
  *
- * - `antigravity`: `agentapi new-conversation [--model=<tier>] [--title=<title>] -- <text>`, the Antigravity app's own
+ * - `antigravity`: `agentapi new-conversation [--model=<id>] [--title=<title>] -- <text>`, the Antigravity app's own
  *   command line, pointed at the running app by its hub file. It prints the new conversation's id, whose hooks
- *   register it with the daemon as any other conversation's do.
+ *   register it with the daemon as any other conversation's do. Its models are the ones the app's own picker shows,
+ *   asked of its language server (`GetAvailableModels`).
  */
 
 import { execFile } from 'node:child_process';
-import { PROFILE_STARTER_PREFIX, PROFILE_START_TIMEOUT_MS, type HarnessStart, type SessionModelsResult, type SessionStarterInfo } from '@open-artifact/protocol';
-import { harnessProfile, profiledHarnesses, startOf } from './harness-profiles.ts';
-import { appHome, commandEnv, nudgeProgram } from './nudge.ts';
+import {
+  PROFILE_MODELS_FROM_MAX,
+  PROFILE_MODELS_TIMEOUT_MS,
+  PROFILE_MODELS_TTL_MS,
+  PROFILE_STARTER_PREFIX,
+  PROFILE_START_TIMEOUT_MS,
+  type HarnessStart,
+  type HarnessStartModelsFrom,
+  type SessionModelsResult,
+  type SessionStarterInfo,
+} from '@open-artifact/protocol';
+import { START_MODEL_ID, harnessProfile, modelsFromUrlAllowed, profiledHarnesses, startOf } from './harness-profiles.ts';
+import { appHome, commandEnv, liveEnvFile, nudgeProgram } from './nudge.ts';
 
 /** Runs a command; resolves with what it printed, or its error. */
 export type StartRun = (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ stdout: string } | { error: Error }>;
@@ -34,7 +46,14 @@ export interface StarterOptions {
   harnesses?: () => string[];
   /** A harness's display name (default: its profile's title). */
   titleOf?: (harness: string) => string;
+  /** Calls a `modelsFrom` URL (default: the global `fetch`). */
+  fetch?: typeof fetch;
+  /** The time, ms (default: `Date.now`): an answer of `modelsFrom` is kept {@link PROFILE_MODELS_TTL_MS}. */
+  now?: () => number;
 }
+
+/** A model the person can pick for a new session. */
+type ModelChoice = { id: string; label: string };
 
 const defaultRun: StartRun = (command, args, env) =>
   new Promise((done) => {
@@ -68,19 +87,116 @@ export function profileStarters(skip: ReadonlySet<string> = new Set(), options: 
     const start = (options.startOf ?? startOf)(harness);
     if (!start || 'missing' in ready(start, options)) continue;
     const title = options.titleOf?.(harness) ?? harnessProfile(harness).title ?? harness;
-    starters.push({ id: `${PROFILE_STARTER_PREFIX}${harness}`, harness, title, models: !!start.models?.length });
+    starters.push({ id: `${PROFILE_STARTER_PREFIX}${harness}`, harness, title, models: !!start.models?.length || !!start.modelsFrom });
   }
   return starters;
 }
 
-/** The models the person can pick for a new session of a harness started by its profile: the ones it lists. */
-export function profileSessionModels(harness: string, options: StarterOptions = {}): SessionModelsResult {
-  const start = (options.startOf ?? startOf)(harness);
-  return { models: (start?.models ?? []).map((model) => ({ id: model.id, label: model.label })) };
-}
-
 /** Text a command line takes as a value: one line, no control characters, at most `max` characters. */
 const plain = (text: string, max: number): string => text.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, max);
+
+/**
+ * The values at `path` in `root`: field names joined by `.`, where `*` is every item of a list (or every value of an
+ * object) and a field `${id}` is `id`. Only an object's own fields are read.
+ */
+export function pathValues(root: unknown, path: string, id?: string): unknown[] {
+  let at: unknown[] = [root];
+  for (const field of path.split('.')) {
+    const name = field === '${id}' ? id : field;
+    const next: unknown[] = [];
+    for (const value of at) {
+      if (!value || typeof value !== 'object') continue;
+      if (field === '*') next.push(...(Array.isArray(value) ? value : Object.values(value)));
+      else if (name !== undefined && !Array.isArray(value) && Object.hasOwn(value, name)) next.push((value as Record<string, unknown>)[name]);
+    }
+    at = next.slice(0, 10_000);
+  }
+  return at;
+}
+
+/**
+ * The models an app's answer to a `modelsFrom` call names, in its order: ids that are plain words a command line takes,
+ * each once, at most {@link PROFILE_MODELS_FROM_MAX}; a label is one line of at most 100 characters, else the id.
+ */
+export function modelsFromAnswer(answer: unknown, spec: Pick<HarnessStartModelsFrom, 'ids' | 'label'>): ModelChoice[] {
+  const models: ModelChoice[] = [];
+  for (const id of pathValues(answer, spec.ids)) {
+    if (typeof id !== 'string' || !START_MODEL_ID.test(id) || models.some((m) => m.id === id)) continue;
+    const label = spec.label ? pathValues(answer, spec.label, id).map((value) => (typeof value === 'string' ? plain(value, 100) : '')).find(Boolean) : undefined;
+    models.push({ id, label: label || id });
+    if (models.length >= PROFILE_MODELS_FROM_MAX) break;
+  }
+  return models;
+}
+
+const FILE_FIELD = /\$\{file\.([A-Za-z0-9_]+)\}/g;
+/** The answers of `modelsFrom` calls, by what was called. */
+const asked = new Map<string, { at: number; models: ModelChoice[] }>();
+/** The largest answer read, characters. */
+const ANSWER_MAX = 8 * 1024 * 1024;
+
+/**
+ * The models the running app lists now, as the start's `modelsFrom` says, or `null`: there is no `modelsFrom`, the app
+ * is not running, or it did not answer with any (said in `log`). An answer is kept {@link PROFILE_MODELS_TTL_MS}.
+ */
+async function appModels(harness: string, start: HarnessStart, options: StarterOptions): Promise<ModelChoice[] | null> {
+  const spec = start.modelsFrom;
+  if (!spec) return null;
+  const log = options.log ?? (() => undefined);
+  const texts = [spec.url, ...Object.values(spec.headers ?? {})];
+  const needs = [...new Set(texts.flatMap((text) => [...text.matchAll(FILE_FIELD)].map((m) => m[1]!)))];
+  const file = start.envFile ? liveEnvFile(start.envFile, needs, options.home ?? appHome(), options.alive) : {};
+  if (!file) return null;
+  const fill = (text: string): string => text.replace(FILE_FIELD, (_, field: string) => String(file[field] ?? ''));
+  const url = fill(spec.url);
+  // What the app's file says goes in the URL must not take it to another computer.
+  if (!modelsFromUrlAllowed(url)) {
+    log(`models ${harness}: the URL its profile names is not on this computer once filled in`);
+    return null;
+  }
+  const headers: Record<string, string> = Object.fromEntries(Object.entries(spec.headers ?? {}).map(([name, value]) => [name, fill(value)]));
+  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
+  const key = JSON.stringify([harness, url, headers, spec]);
+  const now = (options.now ?? Date.now)();
+  const kept = asked.get(key);
+  if (kept && now - kept.at < PROFILE_MODELS_TTL_MS) return kept.models;
+  try {
+    const response = await (options.fetch ?? fetch)(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(spec.body ?? {}),
+      redirect: 'error',
+      signal: AbortSignal.timeout(PROFILE_MODELS_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    if (text.length > ANSWER_MAX) throw new Error('its answer is too large');
+    const models = modelsFromAnswer(JSON.parse(text), spec);
+    if (!models.length) throw new Error('its answer names no models');
+    asked.set(key, { at: now, models });
+    return models;
+  } catch (error) {
+    log(`models ${harness}: the app did not list its models (${(error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200)}); its profile's own are offered`);
+    return null;
+  }
+}
+
+/**
+ * The models the person can pick for a new session of a harness started by its profile: the ones the running app
+ * lists now (`modelsFrom`), else the ones the profile lists (`models`).
+ */
+export async function profileSessionModels(harness: string, options: StarterOptions = {}): Promise<SessionModelsResult> {
+  const start = (options.startOf ?? startOf)(harness);
+  if (!start) return { models: [] };
+  const models = (await appModels(harness, start, options)) ?? start.models ?? [];
+  return { models: models.map((model) => ({ id: model.id, label: model.label })) };
+}
+
+/** Whether `model` is one a start may pass: the profile lists it, or the running app does. */
+async function offers(harness: string, start: HarnessStart, model: string, options: StarterOptions): Promise<boolean> {
+  if (start.models?.some((m) => m.id === model)) return true;
+  return !!(await appModels(harness, start, options))?.some((m) => m.id === model);
+}
 
 /**
  * The arguments of a start, filled in: `${text}` as its own argument, the groups that name `${model}` or `${title}`
@@ -128,20 +244,20 @@ export function startedSession(stdout: string, path: string | undefined): string
 export type ProfileStartResult = { started: true; session: string | null } | { started: false; reason: 'unavailable' | 'invalid_model' | 'failed'; message: string };
 
 /**
- * Starts a session of `harness` with `text` as its first message, on `model` when it is one the profile lists.
- * `unavailable`: the profile has no `start`, the program is not there, or the app is not running.
+ * Starts a session of `harness` with `text` as its first message, on `model` when it is one the profile or the running
+ * app lists. `unavailable`: the profile has no `start`, the program is not there, or the app is not running.
  */
 export async function startProfileSession(harness: string, request: { text: string; model?: string; title?: string }, options: StarterOptions = {}): Promise<ProfileStartResult> {
   const log = options.log ?? (() => undefined);
   const start = (options.startOf ?? startOf)(harness);
   if (!start) return { started: false, reason: 'unavailable', message: 'its profile has no start command' };
-  if (request.model && !start.models?.some((model) => model.id === request.model)) {
-    return { started: false, reason: 'invalid_model', message: `${request.model} is not a model its profile lists` };
-  }
   const program = ready(start, options);
   if ('missing' in program) {
     log(`start ${harness}: ${program.missing}`);
     return { started: false, reason: 'unavailable', message: program.missing };
+  }
+  if (request.model && !(await offers(harness, start, request.model, options))) {
+    return { started: false, reason: 'invalid_model', message: `${request.model} is not a model it offers here` };
   }
   const ran = await (options.run ?? defaultRun)(program.command, [...program.args, ...startArgs(start, request)], program.env);
   if ('error' in ran) {

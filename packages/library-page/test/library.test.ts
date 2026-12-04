@@ -172,6 +172,9 @@ describe('shapes', () => {
     assert.equal(view.updatedAt, '2026-01-01T00:00:00.000Z');
     assert.equal(view.ownerStatus, null);
     assert.equal(view.openable, true);
+    assert.equal(view.webShare, null);
+    const shared = pageView({ id: 'b', webShare: { url: 'https://openartifacts.net/a/x', endpoint: 'https://openartifact.net', updated_at: '', auto: false, allow_copy: true } }, 'dsh');
+    assert.deepEqual(shared.webShare, { url: 'https://openartifacts.net/a/x', manage: 'https://openartifact.net/account' });
     assert.deepEqual(typeTiles([{ id: 'design' }, { title: 'no id' }]), [{ id: 'design', title: 'design', description: '' }]);
   });
 });

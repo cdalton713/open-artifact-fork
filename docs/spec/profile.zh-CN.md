@@ -38,7 +38,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | `markers` | string[] | 是 | harness 在其 Agent 的命令里设置的环境变量（设置了它们的地方，仅限本人的命令会被拒绝） |
 | `hookDialect` | 名字或映射 | 是 | hook 格式（[见下文](#hook-方言)） |
 | `nudge` | `{ command, args, env?, envFile? }` | **否** | 在空闲会话里开启回合的命令 |
-| `start` | `{ command, args, env?, envFile?, session?, models? }` | **否** | 为没有会话拥有的作品新开一个应用会话的命令（[见下文](#start)） |
+| `start` | `{ command, args, env?, envFile?, session?, models?, modelsFrom? }` | **否** | 为没有会话拥有的作品新开一个应用会话的命令（[见下文](#start)） |
 | `generate` | `{ command, args, input, output, isolation, models?, efforts?, listModels?, knownModels?, env?, images? }` | **否** | 为页面的模型调用写文字的命令行（[见下文](#generate)） |
 | `sessionWorkspace` | `"codex-rollout"` | **否** | 没有人告知时怎么找到会话的目录 |
 | `caps` | `AdapterCaps` | 是 | harness 在每个维度上做到哪一步（[Harness API](harness-api.zh-CN.md#adaptercaps)） |
@@ -90,6 +90,12 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
     "envFile": { "dir": "~/.gemini/antigravity/daemon", "pattern": "^hub_\\d+\\.json$", "pid": "pid" },
     "env": { "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:${file.httpPort}", "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}" },
     "session": "response.newConversation.conversationId",
+    "modelsFrom": {
+      "url": "http://127.0.0.1:${file.httpPort}/exa.language_server_pb.LanguageServerService/GetAvailableModels",
+      "headers": { "Connect-Protocol-Version": "1", "x-codeium-csrf-token": "${file.csrfToken}" },
+      "ids": "response.agentModelSorts.*.groups.*.modelIds.*",
+      "label": "response.models.${id}.displayName"
+    },
     "models": [{ "id": "flash_lite", "label": "Flash Lite" }, { "id": "flash", "label": "Flash" }, { "id": "pro", "label": "Pro" }]
   }
 }
@@ -98,15 +104,16 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | 键 | 含义 |
 | --- | --- |
 | `command`、`env`、`envFile` | 同 nudge |
-| `args` | 参数（最多 64 个）。其中恰好有一个是单独的 `${text}`，不在任何组里：新会话的第一条消息（先是人写的内容，再是接手提示），作为一个参数传入。列表里的列表是一个可选组（最多 8 个参数）：`${model}`（人从 `models` 里选的 id）和 `${title}`（作品的标题，压成一行，最多 200 个字符）只能出现在组里。组里提到的值缺了，或者某个值会让组里的一个参数以 `-` 开头（命令可能把它当成选项），整个组就省略 |
+| `args` | 参数（最多 64 个）。其中恰好有一个是单独的 `${text}`，不在任何组里：新会话的第一条消息（先是人写的内容，再是接手提示），作为一个参数传入。列表里的列表是一个可选组（最多 8 个参数）：`${model}`（人从 `models` 或 `modelsFrom` 里选的 id）和 `${title}`（作品的标题，压成一行，最多 200 个字符）只能出现在组里。组里提到的值缺了，或者某个值会让组里的一个参数以 `-` 开头（命令可能把它当成选项），整个组就省略 |
 | `session` | 新会话的 id 在命令打印到标准输出的 JSON 里的位置：用 `.` 连接的字段名，最多 8 级。找到了，这个会话立刻成为作品的所有者（它的文件夹要等会话自己连到 daemon 时才知道）。不写或没找到，作品暂时没有所有者，等新会话按第一条消息说的接手（adopt） |
-| `models` | `[{ id, label }]`，最多 32 个，id 不能重复：供人挑选的模型。id 要匹配 `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`。有 `models` 就要有 `${model}` 组，有 `${model}` 组就要有 `models`。选择器一开始停在「默认模型」上，这一项不传 `${model}`，由应用自己决定。不写：没有选择器，会话用应用的默认模型 |
+| `models` | `[{ id, label }]`，最多 32 个，id 不能重复：供人挑选的模型。id 要匹配 `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`。有 `models`（或 `modelsFrom`）就要有 `${model}` 组，有 `${model}` 组就要有 `models` 或 `modelsFrom`。选择器一开始停在「默认模型」上，这一项不传 `${model}`，由应用自己决定。不写：没有选择器，会话用应用的默认模型。有 `modelsFrom` 时，只在运行中的应用没列出自己的模型时才显示它 |
+| `modelsFrom` | `{ url, headers?, body?, ids, label? }`：运行中的应用在哪里列出它此刻提供的模型，显示出来代替 `models`。选择器要这个应用的模型时，daemon 带着 `headers`（最多 16 个；没给 `content-type` 时用 `application/json`）把 `body`（一个 JSON 对象，默认 `{}`）`POST` 到 `url`，回答保留一分钟（`PROFILE_MODELS_TTL_MS`）。`url` 必须是 `127.0.0.1`、`localhost` 或 `[::1]` 上的 `http:` 或 `https:`，填好之后还会再查一次；它和各个 header 的值里只能写 `${file.<field>}`，也就是 `envFile` 的字段，所以这时 `modelsFrom` 需要 `envFile`。`ids` 是模型 id 在 JSON 回答里的位置：用 `.` 连接的字段名，最多 12 级，`*` 表示列表的每一项（或对象的每个值）；不匹配 `models` 那个模式的 id 跳过，同一个 id 只算一次，最多 100 个（`PROFILE_MODELS_FROM_MAX`）。`label` 是模型显示名的位置，写法同 `ids`，其中字段 `${id}` 代表这个模型的 id；那里没有时就用 id 本身。应用 5 秒内没回答（`PROFILE_MODELS_TIMEOUT_MS`）、回答出错或者一个模型都没列出时，用 `models`，daemon 的日志里会写原因 |
 
-命令不经过 shell 运行，最多运行 30 秒（`PROFILE_START_TIMEOUT_MS`）；在 Windows 上只运行 `.exe`。只有命令此刻能运行时才会提供这个应用：找得到它的程序，并且在有 `env` 要读的 `envFile` 时应用正在运行（有进程存活的文件）。这里没有推理强度可选：对这样的应用，`artifacts.start` 会拒绝 `effort`，也拒绝 `models` 里没有的 `model`。
+命令不经过 shell 运行，最多运行 30 秒（`PROFILE_START_TIMEOUT_MS`）；在 Windows 上只运行 `.exe`。只有命令此刻能运行时才会提供这个应用：找得到它的程序，并且在有 `env` 要读的 `envFile` 时应用正在运行（有进程存活的文件）。这里没有推理强度可选：对这样的应用，`artifacts.start` 会拒绝 `effort`，也拒绝 `models` 和运行中应用的 `modelsFrom` 列表里都没有的 `model`。
 
 和 `nudge` 一样，`start` 只从随附的 profile 或人自己的文件（`harness add`）读取；适配器在 `hello` 里报告的 profile 带的 `start` 会被丢弃，绝不运行。
 
-随附的：`antigravity`，就是上面的例子（`agentapi new-conversation [--model=<tier>] [--title=<title>] -- <text>`，通过应用的 hub 文件指向正在运行的应用）。它提供 Antigravity 自己的几档模型：Flash Lite、Flash 和 Pro；命令打印的对话 id 成为所有者，之后这个对话的 hook 像其他对话一样向 daemon 登记它。在 macOS 上对 Antigravity 2.37.0 手动验证过；Windows 和 Linux 上没有验证。
+随附的：`antigravity`，就是上面的例子（`agentapi new-conversation [--model=<id>] [--title=<title>] -- <text>`，通过应用的 hub 文件指向正在运行的应用）。它提供 Antigravity 自己的模型选择器里列出的那些模型（比如 Gemini 4 Neon、Carbon、Hydrogen 的各档思考强度），顺序也一样，是向应用的语言服务问来的（`GetAvailableModels` 的 `agentModelSorts`）；问不到时，提供 Antigravity 自己的几档：Flash Lite、Flash 和 Pro。命令打印的对话 id 成为所有者，之后这个对话的 hook 像其他对话一样向 daemon 登记它。在 macOS 上对 Antigravity 2.37.0 手动验证过；Windows 和 Linux 上没有验证。
 
 ### `generate`
 

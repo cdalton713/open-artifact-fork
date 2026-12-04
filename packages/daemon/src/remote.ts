@@ -222,13 +222,17 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
  * to `http://evil.example` (or to its own http address from https) cannot carry the token, which `fetch` would resend
  * in a 307/308 body, to a host that `checkHost` never judged. The redirect is an error the person sees instead.
  */
-function refuseRedirect(response: Response, host: string): void {
+export function refuseRedirect(
+  response: Response,
+  host: string,
+  words: { what: string; fix: string } = { what: 'Link requests', fix: 'If the site moved, remove this remote and add it again with its new https address.' },
+): void {
   if (response.type !== 'opaqueredirect' && !REDIRECTS.has(response.status)) return;
   void response.body?.cancel().catch(() => undefined);
   const to = response.headers.get('location');
-  throw new OpenArtifactError('redirected', `${host} answered with a redirect${to ? ` to ${to}` : ''}: Link requests are not sent anywhere else, so nothing was sent there.`, {
+  throw new OpenArtifactError('redirected', `${host} answered with a redirect${to ? ` to ${to}` : ''}: ${words.what} are not sent anywhere else, so nothing was sent there.`, {
     status: response.status,
-    fix: 'If the site moved, remove this remote and add it again with its new https address.',
+    fix: words.fix,
   });
 }
 
@@ -316,7 +320,8 @@ export interface PollOptions {
   slowDownMs?: number;
 }
 
-const sleepFor = (ms: number, signal?: AbortSignal): Promise<void> =>
+/** Waits `ms`, or less when `signal` aborts. */
+export const sleepFor = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((done) => {
     const timer = setTimeout(done, ms);
     signal?.addEventListener(
@@ -423,7 +428,7 @@ const NETWORK_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_A
  * was read (`TypeError: terminated`), a socket error, or a timeout. Requests are wrapped as `connect_failed`, but a body
  * read after the headers came is not.
  */
-function lostConnection(error: unknown): boolean {
+export function lostConnection(error: unknown): boolean {
   if (!(error instanceof Error) || error instanceof OpenArtifactError) return false;
   if (error.name === 'TimeoutError') return true;
   const cause = (error as Error & { cause?: { code?: unknown } }).cause;

@@ -12,6 +12,7 @@ Guides written for both **people** (fast overview, concrete workflows, examples)
 | [Artifact types overview](artifact-types.md) | You want to compare all 9 built-in artifact types, decide which type fits a task, or understand the storage models. |
 | [How agents use Open Artifact](agent-guide.md) | You are an AI agent (or setting up one) and need the exact MCP tools, CLI fallback, creation lifecycle, comment handling, and safety rules. |
 | [Settings, and where artifacts are kept](settings.md) | You want to know where a new artifact's folder goes (your Open Artifact folder or the project), choose it for everything, one project or one artifact, or read and set Open Artifact's settings (`open-artifact config`), including the model sources, permissions and usage files pages' model and connector calls use. |
+| [Sharing an artifact to the web](sharing.md) | You want a read-only link anyone can open for one artifact: sign in to the share service, share, update, stop (`open-artifact account`, `open-artifact share`). |
 | [Making your own artifact types](custom-types.md) | You want a kind of page you make again and again as a type of its own: make, check and try one, turn a page into a type, turn types off, trust a project's types. |
 
 ## Artifact type guides
@@ -63,6 +64,7 @@ its agent to make artifacts, show their pages in the app, and get people's comme
 | [Lending your app's connectors to pages](integrating/connectors.md) | Pages calling your app's MCP servers as `host:<name>`: `mcp.listTools` and `mcp.callTool` (feature `mcp.proxy`). |
 | [Security](integrating/security.md), [Testing](integrating/testing.md), [Known limits](integrating/limits.md) | Trust boundaries, the fake daemon and `doctor`, what does not work yet. |
 | [Harness API](spec/harness-api.md), [Embed](spec/embed.md), [Profile](spec/profile.md) references | Every method, message and field. |
+| [Sharing to the web: routes and service](spec/share-service.md) | The daemon's `webshare.*` routes and events a Shell drives, and the share service's API the daemon calls. |
 
 Runnable code: [examples/](../examples/README.md).
 

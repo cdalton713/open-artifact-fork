@@ -215,8 +215,8 @@ JavaScript with type declarations), `@open-artifact/cli` (the `open-artifact` co
    compare link at the bottom.
 3. Commit, then push a tag (`v0.9.0`). The [Publish to npm](.github/workflows/publish-npm.yml) workflow requires a
    changelog entry for the tag. It publishes new package versions through npm trusted publishing, attaches
-   `open-artifact-plugins.zip` to the tag's GitHub release and uses the changelog entry as its release notes. It then
-   builds, checks and deploys the [website](website/README.md) from the same tag.
+   `open-artifact-plugins.zip` to the tag's GitHub release and uses the changelog entry as its release notes. The
+   website is maintained outside this repository and is deployed separately after a release.
 
 A package npm doesn't have yet is claimed once from a computer before its first release:
 `node scripts/publish-npm.mjs --claim` publishes its staged version and sets the workflow as its trusted publisher.

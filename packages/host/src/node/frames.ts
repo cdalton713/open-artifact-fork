@@ -60,11 +60,13 @@ export function parsePageNetwork(env: Record<string, string | undefined>): PageN
 
 /**
  * The page origin's policy and what the page's `network` capability says it may reach: the two always agree (the
- * capability reports the very sources the policy lists: none, or the `https:` scheme).
+ * capability reports the very sources the policy lists: none, or the `https:` scheme). `cdn` (the site's
+ * `OA_PAGE_CDN_ORIGINS`) adds origins to load scripts, stylesheets and fonts from, which a page cannot fetch from and
+ * the capability does not report.
  */
-export function pageNetworkPolicy(network: PageNetwork): { contentSecurityPolicy: string; allowedNetworkOrigins: string[] } {
+export function pageNetworkPolicy(network: PageNetwork, cdn: readonly string[] = []): { contentSecurityPolicy: string; allowedNetworkOrigins: string[] } {
   const sources = network === 'https' ? ['https:'] : [];
-  return { contentSecurityPolicy: installedTypeCsp(sources), allowedNetworkOrigins: sources };
+  return { contentSecurityPolicy: installedTypeCsp(sources, cdn), allowedNetworkOrigins: sources };
 }
 
 // ---- where the types and the browser files come from (the built-in page type; published ones: site-types.ts) -------
@@ -327,7 +329,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const { config, catalog, cache, typeApi, types } = options;
   const log = options.log ?? (() => undefined);
   const now = options.now ?? (() => new Date());
-  const policy = pageNetworkPolicy(options.network);
+  const policy = pageNetworkPolicy(options.network, config.pageCdnOrigins);
   const appOrigin = new URL(config.appOrigin).origin;
   const rooms = new Map<string, Room>();
   const opening = new Map<string, Promise<Room>>();

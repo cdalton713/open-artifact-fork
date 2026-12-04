@@ -196,7 +196,7 @@ node scripts/build-wasm.mjs   # 需要 cargo + wasm32-unknown-unknown、wasm-bin
    `## [x.y.z] - 日期`，按 Added / Changed / Fixed 写清用户能感知的变化，并在文末补上对比链接。
 3. 提交后推送 tag（如 `v0.9.0`）。CHANGELOG.md 里没有这个版本的条目时，[Publish to npm](.github/workflows/publish-npm.yml)
    工作流会直接停下。有对应条目时，工作流通过 trusted publishing 发布 npm 上还没有的版本，并在该 tag 的 GitHub Release
-   上传 `open-artifact-plugins.zip`，用该条目作为发布说明。之后它从同一个 tag 构建、检查并部署[官网](website/README.md)。
+   上传 `open-artifact-plugins.zip`，用该条目作为发布说明。官网不在本仓库维护，在发布之后另行部署。
 
 在本机也可以运行 `node scripts/publish-npm.mjs` 发布 npm 包，可加 `--dry-run` 预览。
 新包首次发布时，用 `node scripts/publish-npm.mjs --claim` 发布已准备好的包，并将工作流设为其 trusted publisher。

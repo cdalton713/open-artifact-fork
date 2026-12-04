@@ -30,7 +30,8 @@ Comments go to the session that owns the artifact. One the person made on the ho
 no owner session: what is sent from it waits, and goes once to the session that becomes its owner, by `adopt`, by
 writing it through the tools, or because the person picked that session in the page's Ask pane (under its message box it lists the
 sessions online now, and offers a new session in each connected app that can start one, and in an app the daemon
-starts through its own command line: Antigravity, while it is running; under **Recent sessions** it also lists the
+starts through its own command line: Antigravity, while it is running, and each agent of Paseo and Orca, while they
+run (**Paseo · Claude**, **Orca · Cursor**, with the models and efforts that app lists); under **Recent sessions** it also lists the
 conversations of such an app that the daemon heard from in the last day and can wake, Antigravity's among them; what
 is in the box goes with the artifact;
 with neither, it offers a prompt to paste into a session; an empty artifact is handed over the same way on its own
@@ -48,6 +49,11 @@ claude.ai (a folder or `.html`). `types enable`, `types disable`, `types trust`,
 https://<site>/t/<id>` installs one from its page on a site, through that site's remote when there is one). An agent
 on a site's MCP lists and makes artifacts of the types published there, never publishes or changes one. `open-artifact import <zip>` brings an artifact's archive in from
 another computer.
+Sharing an artifact to the web (`open-artifact account login`, `open-artifact share`; [Sharing an artifact to the
+web](../docs/sharing.md)) is the person's too: no tool does it, and both commands refuse inside an agent's session
+(`share <id> --status`, `--refresh` and `share list` still answer). The person shares from the Share panel's "Anyone
+with the link" section or from their own terminal. Deleting a shared artifact keeps its link live, and the agent's
+delete answer says so (`web_share`).
 
 A page that asks a model (`use("sample")`) can be answered by an agent app with its own model and plan, once the
 person picks that app in the consent dialog. The daemon reaches each app by the best way it has

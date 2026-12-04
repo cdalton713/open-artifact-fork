@@ -1,0 +1,588 @@
+/**
+ * The share service: sharing an artifact to the web, read-only, for anyone with the link (`docs/spec/share-service.md`).
+ *
+ * The service is one HTTP API (version 1) at its API origin, `share.endpoint` in the settings
+ * ({@link DEFAULT_SHARE_ENDPOINT}). The client (the daemon, for the Shell and the CLI) learns every other address from
+ * the API's answers and never builds one itself, except the person's own page on the service
+ * ({@link webShareAccountUrl}).
+ *
+ * - A computer signs in with device approval ({@link WebShareDeviceStart}): the person approves it in the browser; the
+ *   daemon keeps the token, per endpoint, in a file of its own (mode 0600). The token is never printed, logged or
+ *   returned by any of the daemon's routes.
+ * - A share is a read-only snapshot of the artifact folder: a manifest ({@link WebShareManifest}) of every file the
+ *   content origin will serve, the files the service does not have yet ({@link WebSharePendingContent.missing}), then a
+ *   commit that makes it live. An update is a new revision under the same link; only what changed is uploaded.
+ * - What travels: the folder as the export archive carries it, minus `history/` and `comments.json`, with no
+ *   `.artifact.json` and no other dot file; uploads in `_blobs/` are listed at the address the page asks for them,
+ *   `_blob/<id>`.
+ *
+ * This file holds the wire types of the service, the record the daemon keeps per shared artifact
+ * ({@link ArtifactWebShare}) and the shapes of the daemon's own routes for it ({@link WEB_SHARE_ROUTES}).
+ */
+
+/** The share service's API origin when the settings name none. */
+export const DEFAULT_SHARE_ENDPOINT = 'https://openartifact.net';
+
+/** The protocol version this client speaks (`GET /api/v1/meta`'s `protocol`). */
+export const WEB_SHARE_PROTOCOL = 1;
+
+/** Where the service's API lives under its origin. */
+export const WEB_SHARE_API_PREFIX = '/api/v1';
+
+/** Where the person manages every share of theirs (and their computers) on the service's origin. */
+export const WEB_SHARE_ACCOUNT_PATH = '/account';
+
+/** The page where every share made at `endpoint` is managed, or `endpoint` as it is when it is not an address. */
+export function webShareAccountUrl(endpoint: string | undefined): string {
+  try {
+    return `${new URL(String(endpoint)).origin}${WEB_SHARE_ACCOUNT_PATH}`;
+  } catch {
+    return endpoint ?? '';
+  }
+}
+
+/** How many files a client uploads at once, at most. */
+export const WEB_SHARE_UPLOADS_AT_ONCE = 6;
+
+/** The largest preview picture the service takes (a PNG or a JPEG). */
+export const WEB_SHARE_PREVIEW_MAX_BYTES = 1 << 20;
+
+/**
+ * The content type of a preview picture by its bytes: a PNG or a JPEG, the two the service takes, else `null` (the
+ * service checks that the bytes are what the `content-type` says, so the type is read from them, never assumed).
+ */
+export function webSharePreviewType(bytes: Uint8Array): 'image/png' | 'image/jpeg' | null {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return 'image/png';
+  }
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  return null;
+}
+
+// ---- errors -----------------------------------------------------------------------------------------------------------
+
+/** The service's error codes (stable; a client maps them to its own words). */
+export type WebShareErrorCode =
+  /** 401: no token, or a revoked one. The client forgets the token: the person signs in again. */
+  | 'unauthorized'
+  /** 403: signed in, but not this share's owner. */
+  | 'forbidden'
+  /** 403: the account was suspended. */
+  | 'suspended'
+  /** 404: no such share, content or path (also said for another person's share). */
+  | 'not_found'
+  /** 400: a malformed body; `message` names the field. */
+  | 'invalid_request'
+  /** 422: a manifest entry was refused; `error.path` names it. */
+  | 'invalid_manifest'
+  /** 422: the artifact's type cannot be shared yet; `error.types` lists the ones that can. */
+  | 'unsupported_type'
+  /** 409: this runtime is newer than every deployed viewer; `error.viewers` lists them. Try later. */
+  | 'viewer_too_new'
+  /** 413: a share, a file or the file count is over a limit; `error.limit` and `error.value` say which. */
+  | 'too_large'
+  /** 403: the account's share count or total bytes would go over; `error.limit`, `error.value`. */
+  | 'quota_exceeded'
+  /** 429: too many requests or new shares today; the `retry-after` header says when, in seconds. */
+  | 'rate_limited'
+  /** 422: an uploaded file's bytes do not have the sha256 or size the manifest gave. */
+  | 'checksum_mismatch'
+  /** 409: a commit before every file was there; `error.missing` lists paths. */
+  | 'incomplete'
+  /** 409: the share is not in a state that allows this (it was revoked). */
+  | 'conflict'
+  /** 428: device sign-in not approved yet. */
+  | 'authorization_pending'
+  /** 410: device sign-in code ran out. */
+  | 'expired'
+  /** 403: the person refused the device sign-in. */
+  | 'denied';
+
+/** Every {@link WebShareErrorCode}. */
+export const WEB_SHARE_ERROR_CODES: readonly WebShareErrorCode[] = [
+  'unauthorized',
+  'forbidden',
+  'suspended',
+  'not_found',
+  'invalid_request',
+  'invalid_manifest',
+  'unsupported_type',
+  'viewer_too_new',
+  'too_large',
+  'quota_exceeded',
+  'rate_limited',
+  'checksum_mismatch',
+  'incomplete',
+  'conflict',
+  'authorization_pending',
+  'expired',
+  'denied',
+];
+
+/** A failure as the service answers it, with the fields some codes add. */
+export interface WebShareErrorBody {
+  error: {
+    code: WebShareErrorCode | (string & {});
+    /** One English sentence for a person. */
+    message: string;
+    /** `invalid_manifest`: the refused path. */
+    path?: string;
+    /** `unsupported_type`: the types that can be shared. */
+    types?: string[];
+    /** `viewer_too_new`: the deployed viewers. */
+    viewers?: string[];
+    /** `too_large`, `quota_exceeded`: which limit, and the value that went over it. */
+    limit?: string;
+    value?: number;
+    /** `incomplete`: the paths not uploaded yet. */
+    missing?: string[];
+  };
+}
+
+/**
+ * What the daemon passes on beside an error's code and message (in `current`, as `OpenArtifactError` carries it): the
+ * fields of {@link WebShareErrorBody} the service sent, and `retry_after` (seconds) for `rate_limited`.
+ */
+export interface WebShareErrorDetail {
+  status?: number;
+  path?: string;
+  types?: string[];
+  viewers?: string[];
+  limit?: string;
+  value?: number;
+  missing?: string[];
+  retry_after?: number;
+}
+
+// ---- what a client finds out without signing in -----------------------------------------------------------------
+
+/** `GET /api/v1/meta`. */
+export interface WebShareMeta {
+  protocol: number;
+  /** Runtime versions with a deployed viewer, ascending. */
+  viewers: string[];
+  /** Artifact type ids that can be shared. */
+  types: string[];
+  limits: { share_bytes: number; file_bytes: number; files: number };
+  /** Where share pages live (`<share_origin>/a/<id>`). */
+  share_origin: string;
+  terms_url: string;
+  privacy_url: string;
+}
+
+// ---- signing a computer in ------------------------------------------------------------------------------------------
+
+/** `POST /api/v1/device/start`'s body. */
+export interface WebShareDeviceRequest {
+  client: { name: string; app: 'desktop' | 'cli'; version: string };
+}
+
+/** `POST /api/v1/device/start`'s answer. */
+export interface WebShareDeviceStart {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  /** Seconds the code is good for. */
+  expires_in: number;
+  /** Seconds between polls. */
+  interval: number;
+}
+
+/** A person of the service. */
+export interface WebShareUser {
+  id: string;
+  name: string;
+  avatar?: string;
+}
+
+/** A signed-in computer. */
+export interface WebShareDevice {
+  id: string;
+  name: string;
+}
+
+/** `POST /api/v1/device/token` once approved. */
+export interface WebShareDeviceToken {
+  token: string;
+  user: WebShareUser;
+  device: WebShareDevice;
+}
+
+/** An account's limits. */
+export interface WebShareAccountLimits {
+  shares: number;
+  total_bytes: number;
+  share_bytes: number;
+  file_bytes: number;
+  files: number;
+  new_shares_per_day: number;
+}
+
+/** `GET /api/v1/me`. */
+export interface WebShareMe {
+  user: WebShareUser;
+  device: WebShareDevice | null;
+  limits: WebShareAccountLimits;
+  usage: { shares: number; bytes: number };
+}
+
+// ---- shares -------------------------------------------------------------------------------------------------------
+
+/** Where a share stands. */
+export type WebShareStatus = 'pending' | 'live' | 'revoked' | 'removed';
+
+/** One share, as the service answers it. */
+export interface WebShare {
+  /** 20 characters of `[a-z0-9]`. */
+  id: string;
+  /** The share page (`<share_origin>/a/<id>`). */
+  url: string;
+  /** At most 200 characters. */
+  title: string;
+  /** The artifact type id. */
+  type: string;
+  status: WebShareStatus;
+  allow_copy: boolean;
+  created_at: string;
+  /** When the live content last changed. */
+  updated_at: string;
+  /** The live revision; `null` while pending and after it is revoked or removed. */
+  content: WebShareContent | null;
+  /** Why an admin removed it (`status: "removed"` only). */
+  removed_reason?: string;
+}
+
+/** One uploaded revision of a share. */
+export interface WebShareContent {
+  id: string;
+  /** `https://<id>.<share host>`. */
+  origin: string;
+  /** The viewer version it is shown with. */
+  viewer: string;
+  files: number;
+  bytes: number;
+}
+
+/** One revision: every file the content origin will serve. */
+export interface WebShareManifest {
+  /** The artifact type id. */
+  type: string;
+  /** `.artifact.json`'s `release`, as it is on disk. */
+  type_release?: string | null;
+  /** This client's runtime version: the service picks the viewer from it ({@link webShareViewerFor}). */
+  runtime: string;
+  files: WebShareManifestFile[];
+}
+
+/** One file of a {@link WebShareManifest}. */
+export interface WebShareManifestFile {
+  /** The URL path under the content origin, no leading slash: `project/deck.json`, `_blob/<32 hex>`. */
+  path: string;
+  /** The path in the artifact folder, when it differs from `path` (`_blobs/<32 hex>`). */
+  source?: string;
+  size: number;
+  /** Lowercase hex. */
+  sha256: string;
+  /** When the extension of `path` does not say it (an upload, `_blob/<id>`). */
+  content_type?: string;
+}
+
+/** `POST /api/v1/shares`'s body. */
+export interface WebShareCreateRequest {
+  title: string;
+  /** Default true. */
+  allow_copy?: boolean;
+  manifest: WebShareManifest;
+}
+
+/** `POST /api/v1/shares/<id>/contents`'s body. */
+export interface WebShareContentRequest {
+  title?: string;
+  manifest: WebShareManifest;
+}
+
+/** `PATCH /api/v1/shares/<id>`'s body. */
+export interface WebSharePatchRequest {
+  title?: string;
+  allow_copy?: boolean;
+}
+
+/** A revision waiting for its files and its commit. */
+export interface WebSharePendingContent {
+  id: string;
+  origin: string;
+  viewer: string;
+  /** Paths the client must upload. Files the service could copy from the live content (the same sha256) are not here. */
+  missing: string[];
+  /** Where to `PUT` a file: `${upload_url}/<path, each step percent-encoded>`. */
+  upload_url: string;
+  /** An uncommitted revision is deleted after this. */
+  expires_at: string;
+}
+
+/** `POST /api/v1/shares` and `POST /api/v1/shares/<id>/contents` (201). */
+export interface WebShareStarted {
+  share: WebShare;
+  content: WebSharePendingContent;
+}
+
+/** The header that carries an upload's sha256. */
+export const WEB_SHARE_SHA256_HEADER = 'x-oa-sha256';
+
+// ---- the manifest's path rules ------------------------------------------------------------------------------------
+
+/** Top folders the service keeps for itself: never in a manifest. */
+export const WEB_SHARE_RESERVED_DIRS: readonly string[] = ['_oa', '_share'];
+
+/**
+ * Why a manifest path is one the service refuses, or `null` when it takes it: 1 to 512 bytes of UTF-8, forward
+ * slashes, no empty, `.` or `..` step, no backslash, NUL or control character, no leading or trailing slash, no step
+ * that starts with a dot, not under `_oa/` or `_share/`. (Two paths that are equal after {@link webSharePathKey} are
+ * refused too; that takes the whole list.)
+ */
+export function webSharePathProblem(path: string): string | null {
+  const bytes = new TextEncoder().encode(path).length;
+  if (bytes < 1 || bytes > 512) return 'a path is 1 to 512 bytes';
+  if (/[\u0000-\u001f\u007f\\]/.test(path)) return 'a path has no backslash or control character';
+  if (path.startsWith('/') || path.endsWith('/')) return 'a path has no leading or trailing slash';
+  const steps = path.split('/');
+  for (const step of steps) {
+    if (!step || step === '.' || step === '..') return 'a path has no empty, . or .. step';
+    if (step.startsWith('.')) return 'no step of a path starts with a dot';
+  }
+  if (WEB_SHARE_RESERVED_DIRS.includes(steps[0]!.toLowerCase())) return `${steps[0]}/ is the service's own`;
+  return null;
+}
+
+/** The form two paths are compared in: lowercased, Unicode NFC. Two paths with the same key cannot both be shared. */
+export function webSharePathKey(path: string): string {
+  return path.normalize('NFC').toLowerCase();
+}
+
+// ---- viewers ------------------------------------------------------------------------------------------------------
+
+/** Compares two `x.y.z` versions (a pre-release suffix sorts before its release); `NaN` parts count as 0. */
+export function compareRuntimeVersions(a: string, b: string): number {
+  const split = (v: string): { parts: number[]; pre: string } => {
+    const [main = '', pre = ''] = String(v).trim().replace(/^v/, '').split('-', 2);
+    return { parts: main.split('.').map((n) => Number.parseInt(n, 10) || 0), pre };
+  };
+  const x = split(a);
+  const y = split(b);
+  for (let i = 0; i < Math.max(x.parts.length, y.parts.length, 3); i++) {
+    const d = (x.parts[i] ?? 0) - (y.parts[i] ?? 0);
+    if (d) return d < 0 ? -1 : 1;
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+
+/**
+ * The viewer a revision made by `runtime` is shown with: the lowest of `viewers` that is at least `runtime`, or `null`
+ * when every one is older (the service then answers `viewer_too_new`).
+ */
+export function webShareViewerFor(runtime: string, viewers: readonly string[]): string | null {
+  const fit = viewers.filter((v) => compareRuntimeVersions(v, runtime) >= 0).sort(compareRuntimeVersions);
+  return fit[0] ?? null;
+}
+
+// ---- what the daemon keeps --------------------------------------------------------------------------------------------
+
+/** An artifact shared to the web, as its record keeps it (`ArtifactRecord.share`). */
+export interface ArtifactWebShare {
+  /** The share's id at the service. */
+  id: string;
+  /** The share page. */
+  url: string;
+  /** The service's API origin it was shared to. */
+  endpoint: string;
+  /** The live revision. */
+  content_id: string;
+  /** When the live revision was committed (the service's time). */
+  updated_at: string;
+  allow_copy: boolean;
+  /** Updated by itself, 30 s after the folder goes quiet. Off unless the person turned it on. */
+  auto: boolean;
+  /**
+   * The digest of the files of the live revision (their paths, sha256s and content types, as the daemon lists them):
+   * the folder is ahead of the web copy when its digest now differs. Absent: not known (counts as changed once).
+   */
+  digest?: string;
+}
+
+// ---- the daemon's routes for it -------------------------------------------------------------------------------------
+
+/**
+ * The daemon's routes for sharing to the web, after `/api/open-artifact.`. Each one is for this computer's person: from
+ * the command line (the daemon token) or the daemon's own Shell and home page, never from an artifact's page or another
+ * origin. Signing in, starting, updating, stopping and changing a share are refused to a caller that says it runs
+ * inside an agent's session (`X-Open-Artifact-Agent`), as publishing is. When `share.enabled` is false, signing in,
+ * the facts, starting, updating and the settings answer 403 `share_disabled`; stopping, refreshing, the list, the
+ * account, the status, signing out and a sign-in's wait and cancel still answer, so a link shared before can always be
+ * stopped. Failures carry the service's code ({@link WebShareErrorCode}), with its extra fields in `current`
+ * ({@link WebShareErrorDetail}).
+ */
+export const WEB_SHARE_ROUTES = {
+  /** `GET [?endpoint=&fresh=1]` → {@link WebShareAccountView}; `fresh=1` asks the service (`/me`) for the limits and usage. */
+  account: 'webshare.account',
+  /** `POST { endpoint?, browse?, app? }` → {@link WebShareSignInStart}: starts device approval; the daemon polls. */
+  signIn: 'webshare.signin',
+  /** `POST { endpoint?, ms? }` → `{ status: "done", user } | { status: "pending" }`; a refusal or a code that ran out is thrown. */
+  signInWait: 'webshare.signin.wait',
+  /** `POST { endpoint? }` → `{ cancelled }`: stops a sign-in waiting for approval. */
+  signInCancel: 'webshare.signin.cancel',
+  /** `POST { endpoint? }` → `{ endpoint, signedOut }`: revokes this computer's token there and forgets it. */
+  signOut: 'webshare.signout',
+  /** `GET ?id=` → {@link WebShareStatusView}: the artifact's share as kept here, its upload under way and its updates. */
+  status: 'webshare.status',
+  /** `GET ?id=` → {@link WebShareFacts}: what a first share would upload and leave out, and whether it can go. */
+  facts: 'webshare.facts',
+  /** `POST { id, allow_copy?, title? }` → {@link WebShareStatusView}: shares it (uploads, commits). */
+  start: 'webshare.start',
+  /** `POST { id }` → {@link WebShareStatusView}: a new revision now (only what changed is uploaded). */
+  update: 'webshare.update',
+  /** `POST { id }` → {@link WebShareStatusView}: stops sharing (the link answers 404 from then on). */
+  stop: 'webshare.stop',
+  /** `POST { id, auto?, allow_copy?, title? }` → {@link WebShareStatusView}: updates by itself, the copy button, the title. */
+  settings: 'webshare.settings',
+  /** `POST { id }` → {@link WebShareStatusView}: reads the share from the service again (stopped elsewhere, removed…). */
+  refresh: 'webshare.refresh',
+  /** `GET [?all=1]` → `{ shares: WebShareListed[] }`: the signed-in person's shares at the service. */
+  list: 'webshare.list',
+} as const;
+
+/** The refusal when `share.enabled` is false. */
+export const WEB_SHARE_DISABLED = 'share_disabled';
+
+/** A device approval under way, as the daemon shows it (no device code: that stays in the daemon). */
+export interface WebShareSignInStart {
+  endpoint: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  /** The approval page was opened in this computer's browser. */
+  opened: boolean;
+}
+
+/** `webshare.account`. */
+export interface WebShareAccountView {
+  /** `share.enabled`. */
+  enabled: boolean;
+  endpoint: string;
+  signedIn: boolean;
+  user: WebShareUser | null;
+  device: WebShareDevice | null;
+  /** A sign-in waiting for the person's approval. */
+  signIn?: { user_code: string; verification_uri: string; verification_uri_complete: string; expires_at: string };
+  /** With `fresh=1`, from the service. */
+  limits?: WebShareAccountLimits;
+  usage?: { shares: number; bytes: number };
+}
+
+/** Where an upload stands. */
+export interface WebShareProgress {
+  /** `listing` (reading and hashing the folder), `uploading`, `committing`, then `done` or `failed`. */
+  phase: 'listing' | 'uploading' | 'committing' | 'done' | 'failed';
+  /** What it is: the first share, or a new revision. */
+  kind: 'start' | 'update';
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  /** Files the service copied from the live revision rather than taking them again. */
+  files_kept: number;
+  error: string | null;
+  code: string | null;
+  /** When this phase began (ISO). */
+  at: string;
+}
+
+/** Automatic updates of one share. */
+export interface WebShareAutoView {
+  on: boolean;
+  /** When the next update runs (ISO), while one waits. */
+  next_at: string | null;
+  last_error: string | null;
+  code: string | null;
+}
+
+/** `webshare.status` and the answers of the routes that change a share. */
+export interface WebShareStatusView {
+  /** The artifact. */
+  id: string;
+  enabled: boolean;
+  share: ArtifactWebShare | null;
+  /** The last or current upload since the daemon started, or `null`. */
+  progress: WebShareProgress | null;
+  auto: WebShareAutoView;
+  /**
+   * The folder changed since the live revision (its shared files' digest is not {@link ArtifactWebShare.digest}): the
+   * web copy is behind. False when it is not shared.
+   */
+  behind: boolean;
+  /**
+   * The share ended without this computer stopping it: stopped elsewhere (`revoked`), taken down by the service
+   * (`removed`, with its reason) or gone. The record no longer holds it; the daemon keeps this across restarts
+   * (`share-ended.json`) until the artifact is shared again or its sharing stopped. `null` otherwise.
+   */
+  ended: WebShareEnded | null;
+  /** `webshare.refresh`: the share as the service has it. */
+  remote?: WebShare | null;
+}
+
+/** {@link WebShareStatusView.ended}. */
+export interface WebShareEnded {
+  status: 'revoked' | 'removed' | 'gone';
+  /** The link that no longer opens. */
+  url: string;
+  /** Why the service took it down (`removed` only). */
+  reason?: string;
+  /** When this computer found out (ISO). */
+  at: string;
+}
+
+/** What a first share leaves out of the folder. */
+export interface WebShareLeftOut {
+  /** Files of the version history (`history/`). */
+  history: number;
+  /** `comments.json` is there (comments are not shared). */
+  comments: boolean;
+  /** The agent channel (`_agent/`) is there. */
+  agent: boolean;
+  /** Dot files and the other files no export carries. */
+  hidden: number;
+  /** Paths the web cannot serve (a name the service refuses, or two names that differ only in case), at most 50. */
+  unservable: string[];
+}
+
+/** `webshare.facts`: what the confirmation before a first share says. */
+export interface WebShareFacts {
+  id: string;
+  type: string;
+  title: string;
+  endpoint: string;
+  signedIn: boolean;
+  user: WebShareUser | null;
+  files: number;
+  bytes: number;
+  left_out: WebShareLeftOut;
+  /** Whether it can be shared: its type is one the service takes, a viewer fits this runtime, and it is within the limits. */
+  can_share: boolean;
+  /** Why not, as the error the start would answer. */
+  refusal?: { code: string; message: string } & WebShareErrorDetail;
+  /** The viewer it would be shown with. */
+  viewer: string | null;
+  limits: WebShareMeta['limits'];
+  terms_url: string;
+  privacy_url: string;
+}
+
+/** One of the person's shares in `webshare.list`, with the artifact here it belongs to. */
+export interface WebShareListed extends WebShare {
+  /** The artifact on this computer shared as it, or `null`. */
+  artifact: string | null;
+}

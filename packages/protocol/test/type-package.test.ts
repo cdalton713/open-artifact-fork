@@ -136,6 +136,24 @@ test("installedTypeCsp: the page's own origin, data: and blob:, and the declared
   assert.match(some, /connect-src 'self' data: blob: https:\/\/api\.example\.com;/);
   assert.match(some, /script-src 'self' 'unsafe-inline' data: blob: https:\/\/api\.example\.com;/);
   assert.match(some, /worker-src 'self' data: blob:;/, 'workers stay on the page origin');
+  assert.doesNotMatch(some, /font-src/, 'fonts fall back to default-src');
+});
+
+test('installedTypeCsp: origins to load from reach scripts, stylesheets and fonts, never fetch, frames or forms', () => {
+  const cdn = installedTypeCsp([], ['https://cdn.jsdelivr.net', 'https://fonts.gstatic.com']);
+  const listed = 'https://cdn.jsdelivr.net https://fonts.gstatic.com';
+  assert.match(cdn, new RegExp(`script-src 'self' 'unsafe-inline' data: blob: ${listed};`));
+  assert.match(cdn, new RegExp(`style-src 'self' 'unsafe-inline' data: blob: ${listed};`));
+  assert.match(cdn, new RegExp(`font-src 'self' data: blob: ${listed};`));
+  assert.match(cdn, /default-src 'self' data: blob:;/);
+  assert.match(cdn, /connect-src 'self' data: blob:;/);
+  assert.match(cdn, /frame-src 'self' data: blob:;/);
+  assert.match(cdn, /form-action 'self'/);
+  // With network origins too, fonts keep them (font-src no longer falls back to default-src).
+  const both = installedTypeCsp(['https:'], ['https://cdn.jsdelivr.net']);
+  assert.match(both, /font-src 'self' data: blob: https: https:\/\/cdn\.jsdelivr\.net;/);
+  assert.match(both, /connect-src 'self' data: blob: https:;/);
+  assert.equal(installedTypeCsp([], []), installedTypeCsp([]));
 });
 
 test('packageFileName: <id>-<version>.oatype, unusual version characters made _', () => {

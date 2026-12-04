@@ -298,6 +298,22 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await sessionOf(page, user(bob), 'editor')).me.canEdit, false);
   });
 
+  it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
+    const cdn = ['https://cdn.jsdelivr.net'];
+    const kept = config;
+    config = { ...config, pageCdnOrigins: cdn };
+    try {
+      const loading = await catalog.createArtifact({ type: 'page', title: 'Three', ownerUser: ada.id });
+      await objectOf(loading, { '.artifact.json': JSON.stringify({ type: 'page', id: loading.id }), 'index.html': '<!doctype html><title>Three</title>', 'app.js': '/* three */' });
+      const { host, ver } = await pageHostFor(loading, user(ada), 'owner');
+      const script = await at(loading, host, `/_f/${ver}/app.js`);
+      assert.equal(script.status, 200, script.body);
+      assert.equal(script.headers.get('content-security-policy'), installedTypeCsp([], cdn));
+    } finally {
+      config = kept;
+    }
+  });
+
   it("sample: the viewer's Shell answers it (OA_SAMPLE=viewer-key, the default); with OA_SAMPLE=off it is not served", async () => {
     const files = (artifact: ArtifactRow): Record<string, string> => ({
       '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { sample: {} } }),

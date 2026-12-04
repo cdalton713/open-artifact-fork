@@ -154,6 +154,27 @@ export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, d
   );
 }
 
+/** Props of {@link MenuLinkItem}. */
+export interface MenuLinkItemProps {
+  children: ReactNode;
+  href: string;
+  icon?: ReactNode;
+  /** Where it opens; `_blank` for a new tab. */
+  target?: string;
+  /** The link's `rel` (e.g. `noopener noreferrer nofollow` for another site's address). */
+  rel?: string;
+}
+
+/** One row that is a link (an `<a>`: it opens, middle-clicks and copies as a link does). The menu closes on it. */
+export function MenuLinkItem({ children, href, icon, target, rel }: MenuLinkItemProps) {
+  return (
+    <BaseMenu.LinkItem className={MENU_ITEM_CLASS} href={href} target={target} rel={rel} closeOnClick>
+      <span className="flex size-4 items-center justify-center text-fg-muted">{icon}</span>
+      <span className="min-w-0 flex-1">{children}</span>
+    </BaseMenu.LinkItem>
+  );
+}
+
 /** A toggle row with a check mark. */
 export function MenuCheckboxItem({
   children,

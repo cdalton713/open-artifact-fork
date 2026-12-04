@@ -1,17 +1,13 @@
 /**
  * Sorting, filtering and searching the list: pure functions of the artifacts and what the person picked.
  */
-import { NO_PROJECT } from '@open-artifact/protocol';
+import { DATE_RANGES, inDateRange, NO_PROJECT, type DateRange, type Sharing } from '@open-artifact/protocol';
 import type { PageArtifact } from './library/routes.ts';
 
-export { NO_PROJECT, projectChoices, projectName, type ProjectChoice } from '@open-artifact/protocol';
+export { NO_PROJECT, projectChoices, projectName, SHARINGS, type DateRange, type ProjectChoice, type Sharing } from '@open-artifact/protocol';
 
 /** What the list is sorted by. */
 export type Sort = 'opened' | 'updated' | 'created' | 'name';
-/** When an artifact was last opened. */
-export type DateRange = 'any' | 'today' | 'yesterday' | 'week' | 'month';
-/** Whether it is shared on the local network. */
-export type Sharing = 'any' | 'shared' | 'private';
 
 /** The filter menu's choices. */
 export interface Filters {
@@ -29,36 +25,16 @@ export interface Filters {
 export const NO_FILTERS: Filters = Object.freeze({ sort: 'opened', types: [], projects: [], date: 'any', sharing: 'any', pinned: false });
 /** The sort choices, in menu order. */
 export const SORTS: readonly Sort[] = ['opened', 'updated', 'created', 'name'];
-/** The date choices, in menu order. */
-export const DATES: readonly DateRange[] = ['any', 'today', 'yesterday', 'week', 'month'];
-/** The sharing choices, in menu order. */
-export const SHARINGS: readonly Sharing[] = ['any', 'shared', 'private'];
+/** The date choices (when an artifact was last opened), in menu order. */
+export const DATES: readonly DateRange[] = DATE_RANGES;
 
 /** Whether anything but the sort narrows the list. */
 export function isFiltered(f: Filters): boolean {
   return f.types.length > 0 || f.projects.length > 0 || f.date !== 'any' || f.sharing !== 'any' || f.pinned;
 }
 
-const DAY = 86_400_000;
-
 /** Whether an ISO time falls in a range, as of `now`. */
-export function inRange(iso: string, range: DateRange, now: number): boolean {
-  if (range === 'any') return true;
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return false;
-  const day = new Date(now);
-  const today = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  switch (range) {
-    case 'today':
-      return then >= today;
-    case 'yesterday':
-      return then >= new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1).getTime() && then < today;
-    case 'week':
-      return then >= now - 7 * DAY;
-    case 'month':
-      return then >= now - 30 * DAY;
-  }
-}
+export const inRange = inDateRange;
 
 /** The artifacts in sort order; newest first for the times. */
 export function sortArtifacts(list: readonly PageArtifact[], sort: Sort, locale: string): PageArtifact[] {

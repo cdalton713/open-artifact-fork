@@ -72,7 +72,9 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
   declaration travels on its own: a change made here goes to the site, and one the owner makes there (the site's MCP,
   owner only) comes back; open pages reload with it.
 - **Network**: the site's `OA_PAGE_NETWORK` decides it for every page: `self` (default), the page's own origin only;
-  `https`, any https origin too, and `network.origins()` then answers `["https:"]`.
+  `https`, any https origin too, and `network.origins()` then answers `["https:"]`. `OA_PAGE_CDN_ORIGINS` lists CDN
+  origins scripts, stylesheets and fonts may also load from (unset by default). On this computer the built-in page
+  type runs without this policy, so a page that loads from a CDN works here and may not on a site.
 - **Not on a site**: snapshots (pictures) are made on this computer from the working copy, as for other types.
 
 ### Key rules for agents

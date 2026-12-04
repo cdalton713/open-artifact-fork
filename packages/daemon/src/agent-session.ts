@@ -133,6 +133,12 @@ export type PersonAct =
   | 'type-uninstall'
   | 'type-publish'
   | 'type-unpublish'
+  | 'share-login'
+  | 'share-start'
+  | 'share-update'
+  | 'share-auto'
+  | 'share-settings'
+  | 'share-stop'
   | 'daemon-restart';
 
 /** What each act is, in the refusal. */
@@ -165,6 +171,13 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // A type's pages and instructions go to everyone who opens its artifacts on the site: never an agent's to send.
   'type-publish': { what: 'Publishing a type to a site', panel: 'run the command' },
   'type-unpublish': { what: 'Taking a type off a site', panel: 'run the command' },
+  // Anyone with the link sees what goes to the share service: never an agent's to send, change or take down.
+  'share-login': { what: 'Signing this computer in to the share service', panel: 'run the command' },
+  'share-start': { what: 'Sharing an artifact to the web (anyone with the link can see it)', panel: 'run the command' },
+  'share-update': { what: 'Updating an artifact shared to the web', panel: 'run the command' },
+  'share-auto': { what: 'Turning automatic updates of a shared artifact on or off', panel: 'run the command' },
+  'share-settings': { what: 'Changing a shared artifact’s settings on the web', panel: 'run the command' },
+  'share-stop': { what: 'Stopping sharing an artifact to the web', panel: 'run the command' },
   // Every harness's connection drops and every open page reconnects: the person's call, not one session's.
   'daemon-restart': { what: 'Restarting the Open Artifact daemon (every connected app and open page reconnects)', panel: 'restart it' },
 };

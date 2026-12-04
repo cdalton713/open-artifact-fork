@@ -201,7 +201,7 @@ JavaScript にコンパイル）、`@open-artifact/cli`（デーモンを同梱�
 3. コミットしてから、タグ（`v0.9.0`）をプッシュします。[Publish to npm](.github/workflows/publish-npm.yml) ワークフローは、
    そのタグの変更履歴のエントリーを必須とします。npm の trusted publishing で新しいバージョンのパッケージを公開し、
    タグの GitHub リリースに `open-artifact-plugins.zip` を添付して、変更履歴のエントリーをリリースノートとして使います。
-   その後、同じタグから[ウェブサイト](website/README.md)をビルドして確認し、デプロイします。
+   ウェブサイトはこのリポジトリの外で管理され、リリースの後に別途デプロイされます。
 
 npm にまだ存在しないパッケージは、最初のリリースの前に一度だけコンピューターから名前を確保します。
 `node scripts/publish-npm.mjs --claim` は、用意したバージョンを公開し、ワークフローを trusted publisher として設定します。

@@ -560,6 +560,10 @@ Object, next to its files and database.
   against the person's access now: it stops working when they lose access and when everyone is signed out.
 - **`OA_PAGE_NETWORK`** (a `vars` entry): `self` (default), a page reaches only its own origin; `https`, it may also
   fetch any https origin. Another value stops the site with a configuration error naming it.
+- **`OA_PAGE_CDN_ORIGINS`** (a `vars` entry): https origins, separated by commas, that a page may load scripts,
+  stylesheets and fonts from (a CDN), and nothing more, as on Node (see
+  [Page artifacts](hosting.md#page-artifacts)). A path, a wildcard or plain http stops the site with a configuration
+  error naming it.
 - **`OA_SAMPLE`** and **`OA_SAMPLE_ENDPOINTS`** (`vars` entries): a page's `sample` and an editor's model features use
   the viewer's own key, as on Node (`viewer-key`, the default, or `off`; the endpoint list is https origins only). See
   [Pages and editors that ask a model](hosting.md#pages-and-editors-that-ask-a-model). Another value stops the site

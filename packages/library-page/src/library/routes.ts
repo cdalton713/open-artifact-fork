@@ -53,6 +53,11 @@ export interface PageArtifact {
   pinned: boolean;
   /** Open to the local network. */
   shared: boolean;
+  /**
+   * Shared to the web through the share service: its link, and the service's site where every share is managed. Left
+   * out or null: not shared there (or a host that cannot).
+   */
+  webShare?: { url: string; manage: string } | null;
   /** The `updatedAt` its saved thumbnail was taken at; null when it has none. */
   thumbnail: string | null;
   /** Its type is installed: the page can start. */

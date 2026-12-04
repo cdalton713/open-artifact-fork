@@ -187,6 +187,9 @@ describe('page levels and network', () => {
     assert.throws(() => parsePageNetwork({ OA_PAGE_NETWORK: 'any' }), /OA_PAGE_NETWORK/);
     assert.deepEqual(pageNetworkPolicy('self'), { contentSecurityPolicy: installedTypeCsp([]), allowedNetworkOrigins: [] });
     assert.deepEqual(pageNetworkPolicy('https'), { contentSecurityPolicy: installedTypeCsp(['https:']), allowedNetworkOrigins: ['https:'] });
+    // OA_PAGE_CDN_ORIGINS widens what loads, not what the page is told it may reach.
+    const cdn = ['https://cdn.jsdelivr.net'];
+    assert.deepEqual(pageNetworkPolicy('self', cdn), { contentSecurityPolicy: installedTypeCsp([], cdn), allowedNetworkOrigins: [] });
   });
 });
 
@@ -331,6 +334,25 @@ describe('page artifacts on the site', () => {
     assert.equal(script.status, 200, script.body);
     assert.equal(script.body, '/* poll */');
     assert.equal(script.headers['content-security-policy'], installedTypeCsp([]));
+  });
+
+  it('with OA_PAGE_CDN_ORIGINS the page host lets scripts, stylesheets and fonts load from them, and nothing more', async () => {
+    const cdn = ['https://cdn.jsdelivr.net'];
+    const fresh = await createRooms({ config: { ...config, pageCdnOrigins: cdn }, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: { online: () => false }, frames: { types: nodeFrameTypes({ typesDir: TYPES_DIR, clientDir: client }), network: 'self' } });
+    const old = route;
+    const oldRooms = rooms;
+    route = dispatchByHost({ rooms: fresh, app: (_req, res) => res.writeHead(404).end('app') });
+    rooms = fresh;
+    try {
+      const { host, ver } = await pageHostFor(page, user(ada), 'owner');
+      const csp = (await at(host, `/_f/${ver}/app.js`)).headers['content-security-policy'];
+      assert.equal(csp, installedTypeCsp([], cdn));
+      assert.match(String(csp), /connect-src 'self' data: blob:;/);
+    } finally {
+      route = old;
+      rooms = oldRooms;
+      await fresh.stop();
+    }
   });
 
   it("sample is served by the viewer's Shell (OA_SAMPLE=viewer-key): the session says so, the page's CSP reaches no model", async () => {

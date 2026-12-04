@@ -328,6 +328,16 @@ and warns when the daemon does not list the feature; it never sends the call its
 An app with no adapter can be offered as "New session" too, when its profile has a `start` command
 ([below](#hooks-and-nudges-mcp-harnesses)).
 
+So can each agent of an app that hosts several, Paseo and Orca, through that app's own command line: "New session in
+Paseo · Claude", "New session in Orca · Cursor". The daemon asks the app for the agents it can start (Paseo: the
+providers its running daemon has enabled and available; Orca: `orca agent installed` while Orca runs) and for each
+agent's models with their efforts (`paseo provider models`, `orca agent models`), then starts the one picked, in the
+project the artifact was made for or else the artifact's folder (`paseo run --no-wait`; `orca agent launch`, which adds
+a folder no Orca workspace contains as a folder workspace first). The new session takes the artifact over itself, as
+its first message says. Nothing to declare: the daemon finds `paseo` and `orca` on `PATH` or where the apps install
+them; `OPEN_ARTIFACT_PASEO` and `OPEN_ARTIFACT_ORCA` name another path, or `off`
+([Harness API](../spec/harness-api.md#other-http-routes-an-adapter-uses)).
+
 ### Letting the person pick the model
 
 Pass `sessionModels` next to `startSession` and the person picks a model, and its reasoning effort, before the session
@@ -378,7 +388,8 @@ turn.
 A harness without an adapter cannot answer `session.start`, but its profile may give a `start`: the app's own command
 line that starts a session with a first message. The daemon runs it when the person picks the app as "New session" for
 an artifact no session owns ([above](#starting-a-new-session)), with that first message as one argument by itself. A
-`models` list in it gives the person a model to pick (no reasoning effort), and a `session` path reads the new
+`models` list in it gives the person a model to pick (no reasoning effort), or `modelsFrom` says where the running app
+lists its own models (a call to its local server), and a `session` path reads the new
 session's id from the JSON the command prints, so that session owns the artifact at once; without one the session
 adopts the artifact as its first message says. Like `nudge`, `start` is read only from a profile file that ships with
 Open Artifact or that the person added, runs without a shell, and on Windows runs only an `.exe`. The app is offered

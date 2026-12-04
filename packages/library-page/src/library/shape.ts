@@ -1,6 +1,7 @@
 /**
  * The daemon's Library API answers, in the page's shapes (routes.ts): what a host's routes answer the page with.
  */
+import { webShareAccountUrl } from '@open-artifact/protocol';
 import type { ArtifactView, TypeView } from '@open-artifact/protocol';
 import type { ArtifactList, DeleteAnswer, OpenAnswer, PageArtifact, TypeTile } from './routes.ts';
 
@@ -36,6 +37,7 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     updatedAt: a.contentAt ?? a.updatedAt ?? created,
     pinned: !!a.pinned,
     shared: !!a.shared,
+    webShare: a.webShare?.url ? { url: a.webShare.url, manage: webShareAccountUrl(a.webShare.endpoint) } : null,
     thumbnail: thumbnailStamp(a.thumbnail),
     openable: !a.typeMissing,
     viewUrl: a.view_url ?? '',

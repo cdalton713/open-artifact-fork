@@ -58,6 +58,9 @@ The product and the code use different words for the same things. The guides use
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
   the home page's trash says how long. The home page's **Upload** takes a `.zip` up to the site's limit (100 MiB on
   Node, 32 MiB on Cloudflare) and refuses a larger one before sending it.
+- The home page lists your artifacts and those shared with you, pinned first, then the most recently edited. Above the
+  list, a search box finds artifacts by title, and **Filter** narrows them by type, when they were last edited, whether
+  they are shared and whether you pinned them. The search and filters stay on that page; nothing is saved.
 - An agent that cannot run Open Artifact locally can use the site directly over **remote MCP** (`/mcp` on the site).
 
 ## Two web origins
@@ -230,6 +233,12 @@ Cloudflare) on one more host name per person, under the same wildcard as the con
   start-up line `tls-ask:` says which mode is on.
 - **`OA_PAGE_NETWORK`**: `self` (default), a page reaches only its own origin; `https`, it may also fetch any https
   origin, and `network.origins()` then answers `["https:"]`.
+- **`OA_PAGE_CDN_ORIGINS`**: https origins, separated by commas, that a page may load scripts, stylesheets and fonts
+  from, for a page that imports its libraries from a CDN
+  (`OA_PAGE_CDN_ORIGINS=https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`). Only loading: a page still cannot
+  `fetch`, frame or post a form to them, and `network.origins()` does not list them. Origins only: no path, no
+  wildcard, no plain http. Unset (the default), nothing more loads. It applies to the built-in page type; a published
+  type keeps its manifest's list. The start-up line `pages:` lists them.
 - **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages. Publishing one is refused, and the
   start-up lines say `pages: off`. The Cloudflare host runs pages too ([Page artifacts](hosting-cloudflare.md#page-artifacts)).
 

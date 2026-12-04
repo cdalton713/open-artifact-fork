@@ -5,12 +5,13 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareView, ShellBoot } from '@open-artifact/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareView, ShellBoot, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@open-artifact/protocol';
 import type { DataPublishInfo } from '../lib/api.ts';
 import type { CloudInfo, ConnectStart, RemoteInfo } from '../lib/publish.ts';
 import { withAsk, withoutAsks } from './grant.ts';
 import { hasExportTab, normalizeReport, type HostInfo, type SentMessage } from './model.ts';
 import { noticeOnEvent, type UsageNotice } from './usage.ts';
+import { bootAsKept } from './snapshot.ts';
 
 /** Which tab of the Share panel shows. */
 export type ShareTab = 'share' | 'export';
@@ -79,6 +80,30 @@ export interface PublishState {
   data: DataPublishInfo | null;
 }
 
+/** Signing this computer in to the share service from the panel. */
+export type WebShareSignIn =
+  | { step: 'idle' }
+  | { step: 'starting' }
+  | { step: 'code'; start: WebShareSignInStart }
+  | { step: 'failed'; error: string };
+
+/** The confirmation before a first share: its facts loading, or shown. */
+export type WebShareConfirm = { step: 'closed' } | { step: 'loading' } | { step: 'open'; facts: WebShareFacts };
+
+/** Sharing to the web through the share service ("Anyone with the link"). */
+export interface WebShareState {
+  /** `webshare.account`; `null` until read. */
+  account: WebShareAccountView | null;
+  /** `webshare.status` of this artifact; `null` until read. */
+  status: WebShareStatusView | null;
+  signIn: WebShareSignIn;
+  confirm: WebShareConfirm;
+  /** What runs now. */
+  busy: 'start' | 'update' | 'stop' | 'settings' | 'signout' | null;
+  /** The last failure, in plain words. */
+  error: string;
+}
+
 /** State of the Shell. */
 export interface ShellState {
   /** What the daemon injected; `null` until known. */
@@ -114,6 +139,7 @@ export interface ShellState {
   exportWanted: boolean;
   share: ShareState;
   publish: PublishState;
+  webShare: WebShareState;
   /** The "Ask agent" pane is open. */
   askOpen: boolean;
   /** The person opened the pane themselves (not the Shell, by itself): its message box takes the focus. */
@@ -144,7 +170,10 @@ export interface ShellState {
 
 /** Changes to the Shell's state. */
 export interface ShellActions {
-  /** Sets the boot (a new frame); `canRetry` offers to try again from its problem state. */
+  /**
+   * Sets the boot (a new frame); `canRetry` offers to try again from its problem state. A snapshot view's boot is kept
+   * as a viewer's with no daemon behind it (`bootAsKept`).
+   */
   setBoot(boot: ShellBoot | null, error?: string | null, canRetry?: boolean): void;
   setPageReady(ready: boolean): void;
   setArtifact(artifact: ArtifactDetail | null): void;
@@ -167,6 +196,7 @@ export interface ShellActions {
   setShareTab(tab: ShareTab): void;
   patchShare(patch: Partial<ShareState>): void;
   patchPublish(patch: Partial<PublishState>): void;
+  patchWebShare(patch: Partial<WebShareState>): void;
   setAskOpen(open: boolean, options?: { byPerson?: boolean }): void;
   setSent(sent: SentMessage[]): void;
   setAskStatus(status: string): void;
@@ -188,6 +218,7 @@ export interface ShellActions {
 }
 
 const EMPTY_SHARE: ShareState = { view: null, unsupported: false, error: '', exports: null, copied: null };
+const EMPTY_WEB_SHARE: WebShareState = { account: null, status: null, signIn: { step: 'idle' }, confirm: { step: 'closed' }, busy: null, error: '' };
 const EMPTY_PUBLISH: PublishState = { remotes: null, cloud: null, missing: false, connect: { step: 'closed' }, busy: null, error: '', data: null };
 
 /** The Shell's store. */
@@ -209,6 +240,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   exportWanted: false,
   share: EMPTY_SHARE,
   publish: EMPTY_PUBLISH,
+  webShare: EMPTY_WEB_SHARE,
   askOpen: false,
   askByPerson: false,
   sent: [],
@@ -223,11 +255,14 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   usagePanelOpen: false,
   usageNotice: null,
 
-  setBoot: (boot, error = null, canRetry = false) => set((state) => ({
-    boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
-    pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
-    report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},
-  })),
+  setBoot: (given, error = null, canRetry = false) => set((state) => {
+    const boot = given && bootAsKept(given);
+    return {
+      boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
+      pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
+      report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},
+    };
+  }),
   setFrameLoading: () => set({ report: {}, pageReady: false }),
   setPageReady: (pageReady) => set({ pageReady }),
   setArtifact: (artifact) => set({ artifact }),
@@ -268,6 +303,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   setShareTab: (tab) => set((state) => ({ shareTab: tab === 'export' && !hasExportTab(state.report) ? 'share' : tab, exportWanted: false })),
   patchShare: (patch) => set((state) => ({ share: { ...state.share, ...patch } })),
   patchPublish: (patch) => set((state) => ({ publish: { ...state.publish, ...patch } })),
+  patchWebShare: (patch) => set((state) => ({ webShare: { ...state.webShare, ...patch } })),
   setAskOpen: (askOpen, options) => set({ askOpen, askByPerson: askOpen && !!options?.byPerson }),
   setSent: (sent) => set({ sent }),
   setAskStatus: (askStatus) => set({ askStatus }),

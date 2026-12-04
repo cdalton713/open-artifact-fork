@@ -209,6 +209,8 @@ kit 据此声明 `caps.sessions.start`（daemon 的功能名是 `session.start`�
 
 没有适配器的应用，profile 里有 `start` 命令时，也会作为“新会话”出现在那里（[见下文](#hook-和-nudgemcp-harness)）。
 
+承载多个智能体的应用（Paseo 和 Orca）里的每个智能体也会出现在那里，通过这个应用自己的命令行启动：“New session in Paseo · Claude”“New session in Orca · Cursor”。daemon 先问应用能启动哪些智能体：Paseo 看它正在运行的 daemon 里已启用、可用的 provider；Orca 在运行时看 `orca agent installed`。再问每个智能体的模型和推理强度（`paseo provider models`、`orca agent models`），然后启动人选的那个。工作目录是作品所属的项目；没有项目时用作品自己的文件夹。启动命令分别是 `paseo run --no-wait` 和 `orca agent launch`。文件夹还不在任何 Orca 工作区里时，Orca 会先把它加为文件夹工作区。新会话按第一条消息说的自己接手作品。这些都不用声明：daemon 会在 `PATH` 和应用的安装位置找 `paseo` 和 `orca`；`OPEN_ARTIFACT_PASEO`、`OPEN_ARTIFACT_ORCA` 可以指定别的路径，设成 `off` 就不用（[Harness API](../spec/harness-api.zh-CN.md#适配器用到的其他-http-路由)）。
+
 ### 让用户挑模型
 
 在 `startSession` 旁边再传入 `sessionModels`，用户就能在会话开始前挑模型和它的推理强度：
@@ -238,7 +240,7 @@ daemon 会先整理这份列表再显示：最多 200 个模型、每个模型�
 
 harness 无法在空闲会话里运行 hook 时，profile 可以给出 `nudge`：一个程序及其参数，填入 `${session}` 和 `${text}`，不经过 shell 运行。daemon 只从随 Open Artifact 发布的 profile 文件或人自己添加的文件里读 `nudge`，绝不从适配器报告的内容里读。在 Windows 上 nudge 只运行 `.exe`：`.cmd` 或 `.bat` 会被跳过并记录日志，因为 Node 只能通过 shell 运行它们（[已知限制](limits.zh-CN.md)）。profile 里写 `"wakesIdle": false` 表示没有任何办法在空闲会话里开启回合：消息等人的下一个回合。
 
-没有适配器的 harness 回答不了 `session.start`，但它的 profile 可以给出 `start`：应用自己的、带着第一条消息新开会话的命令行。人为没有会话拥有的作品选了这个应用的“新会话”时（[见上文](#新开一个会话)），daemon 运行它，第一条消息单独作为一个参数。里面的 `models` 列表让人挑模型（没有推理强度）；`session` 路径从命令打印的 JSON 里读出新会话的 id，这个会话就立刻成为作品的所有者；没有的话，新会话按第一条消息说的自己接手作品。和 `nudge` 一样，`start` 只从随 Open Artifact 发布的 profile 文件或人自己添加的文件里读，不经过 shell 运行，在 Windows 上只运行 `.exe`。只有找得到它的程序、并且（命令要用到运行中的应用写的文件时）应用正在运行，才会提供这个应用。Antigravity 的 profile 随附了一个（[Profile 参考](../spec/profile.zh-CN.md#start)）。
+没有适配器的 harness 回答不了 `session.start`，但它的 profile 可以给出 `start`：应用自己的、带着第一条消息新开会话的命令行。人为没有会话拥有的作品选了这个应用的“新会话”时（[见上文](#新开一个会话)），daemon 运行它，第一条消息单独作为一个参数。里面的 `models` 列表让人挑模型（没有推理强度），或者用 `modelsFrom` 说明运行中的应用在哪里列出自己的模型（调用它在本机的服务）；`session` 路径从命令打印的 JSON 里读出新会话的 id，这个会话就立刻成为作品的所有者；没有的话，新会话按第一条消息说的自己接手作品。和 `nudge` 一样，`start` 只从随 Open Artifact 发布的 profile 文件或人自己添加的文件里读，不经过 shell 运行，在 Windows 上只运行 `.exe`。只有找得到它的程序、并且（命令要用到运行中的应用写的文件时）应用正在运行，才会提供这个应用。Antigravity 的 profile 随附了一个（[Profile 参考](../spec/profile.zh-CN.md#start)）。
 
 ## 轮询适配器
 

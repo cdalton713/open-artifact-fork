@@ -373,9 +373,43 @@ export interface HarnessStart {
    * the artifact over itself, as its first message says.
    */
   session?: string;
-  /** The models the person can pick from (ids `${model}` takes); left out: the session runs on the app's default. */
+  /**
+   * The models the person can pick from (ids `${model}` takes); left out: the session runs on the app's default. With
+   * {@link modelsFrom}, what is shown when the running app does not answer with its own list.
+   */
   models?: Array<{ id: string; label: string }>;
+  /** Where the running app lists the models it offers now, which are shown in place of {@link models}. */
+  modelsFrom?: HarnessStartModelsFrom;
 }
+
+/**
+ * Where a {@link HarnessStart} reads the models its app offers now (`modelsFrom`): a POST of a JSON body to the running
+ * app on this computer, whose JSON answer names the models. `url` and the `headers` values may name fields of the
+ * start's `envFile` (`${file.<field>}`); the URL is `http:` or `https:` on a loopback host (`127.0.0.1`, `localhost`,
+ * `[::1]`), before and after they are filled in.
+ */
+export interface HarnessStartModelsFrom {
+  url: string;
+  headers?: Record<string, string>;
+  /** The JSON body (default `{}`). */
+  body?: Record<string, unknown>;
+  /**
+   * Where the model ids are in the answer: field names joined by `.`; `*` stands for every item of a list (or every
+   * value of an object). Ids that are not plain words a command line takes are skipped.
+   */
+  ids: string;
+  /** Where a model's label is, as `ids`, where a field `${id}` is that model's id; none found: the id itself. */
+  label?: string;
+}
+
+/** How long a {@link HarnessStartModelsFrom} call may take, ms. */
+export const PROFILE_MODELS_TIMEOUT_MS = 5_000;
+
+/** The most models a {@link HarnessStartModelsFrom} answer gives: the ones after are dropped. */
+export const PROFILE_MODELS_FROM_MAX = 100;
+
+/** How long the daemon keeps a {@link HarnessStartModelsFrom} answer before asking the app again, ms. */
+export const PROFILE_MODELS_TTL_MS = 60_000;
 
 /** How long a {@link HarnessStart} command may run, ms. */
 export const PROFILE_START_TIMEOUT_MS = 30_000;
@@ -383,12 +417,36 @@ export const PROFILE_START_TIMEOUT_MS = 30_000;
 /** What `artifacts.start` and `harnesses.models` take as `adapter` for an app started by its profile's `start`. */
 export const PROFILE_STARTER_PREFIX = 'profile:';
 
-/** An app the daemon can start a session of by its profile's `start`, as `GET harnesses` lists it. */
+/**
+ * What `artifacts.start` and `harnesses.models` take as `adapter` for an agent that an app hosting several agents
+ * starts (`host:<host>:<agent>`, such as `host:paseo:claude`): the daemon asks that app's own command line, Paseo's
+ * `paseo` or Orca's `orca`, for the agents it can start and their models, and to start one.
+ */
+export const HOST_STARTER_PREFIX = 'host:';
+
+/** The apps hosting several agents that the daemon can start a session in ({@link HOST_STARTER_PREFIX}). */
+export const SESSION_HOSTS = ['paseo', 'orca'] as const;
+export type SessionHost = (typeof SESSION_HOSTS)[number];
+
+/** How long the daemon keeps what a {@link SessionHost} said (its agents, an agent's models) before asking again, ms. */
+export const HOST_STARTERS_TTL_MS = 60_000;
+
+/** How long `GET harnesses` waits for the hosts' agents when it has none kept yet, ms: later ones show next time. */
+export const HOST_STARTERS_WAIT_MS = 1_500;
+
+/**
+ * An app the daemon can start a session of: by its profile's `start` ({@link PROFILE_STARTER_PREFIX}), or one agent of
+ * an app that hosts several ({@link HOST_STARTER_PREFIX}), as `GET harnesses` lists it.
+ */
 export interface SessionStarterInfo {
-  /** What `artifacts.start` and `harnesses.models` take as `adapter`: {@link PROFILE_STARTER_PREFIX} and the harness. */
+  /**
+   * What `artifacts.start` and `harnesses.models` take as `adapter`: {@link PROFILE_STARTER_PREFIX} and the harness,
+   * or {@link HOST_STARTER_PREFIX}, the host and its agent.
+   */
   id: string;
+  /** The harness, or `<host>:<agent>` for an agent of a host: what the person's last model choice is kept under. */
   harness: string;
-  /** The app's name. */
+  /** The app's name; for an agent of a host, the host's and the agent's (`Paseo · Claude`). */
   title: string;
   /** It lists models to pick from (`harnesses.models`). */
   models: boolean;

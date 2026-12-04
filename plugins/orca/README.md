@@ -52,6 +52,12 @@ From a source checkout: `node scripts/build-plugins.mjs --only orca --no-skill`,
 
 Only local workspaces take part: an agent on an SSH host or in WSL does not reach this computer's daemon.
 
+Starting a new session in Orca does not need this plugin. While Orca runs, an artifact's page offers each agent Orca
+has installed as **New session in Orca · Claude**, **Orca · Cursor** and so on, with the models and efforts
+`orca agent models` lists. The daemon starts the one you pick with `orca agent launch`, in the Orca workspace that
+contains the artifact's project (a folder no workspace contains is added as a folder workspace first), and the new
+session takes the artifact over. See [Harness API](https://github.com/JimLiu/open-artifact/blob/main/docs/spec/harness-api.md#other-http-routes-an-adapter-uses).
+
 ## Settings
 
 | Setting | Default | Does |

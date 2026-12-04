@@ -3,8 +3,7 @@
 # so bump the versions you want released, then push a tag (v0.2.0) or run the workflow by hand.
 #
 # On a tag, CHANGELOG.md must have that version's entry (written from `node scripts/changelog.mjs`): the run stops
-# before publishing without one. The GitHub release gets those notes and a prebuilt plugin bundle. After that the
-# website is built, checked and deployed from the same tag (website.yml, which needs the CLOUDFLARE_API_TOKEN secret).
+# before publishing without one. The GitHub release gets those notes and a prebuilt plugin bundle.
 #
 # npm signs in by trusted publishing (OIDC): each package names this repository and this file as its trusted
 # publisher on npmjs.com (`npm trust github <package> --file publish-npm.yml --repo JimLiu/open-artifact --allow-publish`).
@@ -137,13 +136,3 @@ jobs:
             exit 0
           fi
           node scripts/publish-skills-repo.mjs --version "$GITHUB_REF_NAME"
-
-  # The website names the version it was built from and links its release, so it follows the publishing.
-  website:
-    needs: publish
-    if: github.ref_type == 'tag' && !inputs.dry-run
-    uses: ./.github/workflows/website.yml
-    with:
-      deploy: true
-    secrets:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

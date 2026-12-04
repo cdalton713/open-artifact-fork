@@ -3,7 +3,7 @@ name: open-artifact
 description: Make an Open Artifact (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifact <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifact 0.21.2
-etag: cf3eb93be454313d
+etag: f2110da24333e219
 ---
 
 # Make an artifact: `/open-artifact <type> <what to make>`
@@ -176,6 +176,11 @@ beyond it (running commands, sending things, opening links).
 - Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
   `open-artifact publish`, `unpublish` or `remote` commands, or call the daemon for them; ask the person, who does it
   from the Share panel or their own terminal.
+- Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
+  `open-artifact share` and `open-artifact account login` refuse inside your session. When they want a web link, open
+  the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
+  `open-artifact share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
+  `web_share` says so; tell the person.
 - **An artifact no session owns** (the person made it on the home page, or opened its folder) belongs to the first
   session that writes it through the tools (files, rows, a type action that writes): that result's `notes` say it is
   yours now, and its comments come to you from then on. What was sent from its page meanwhile comes along, starting

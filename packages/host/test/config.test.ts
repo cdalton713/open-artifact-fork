@@ -47,6 +47,19 @@ test('every variable is read and normalised', () => {
   assert.equal(config.publicAccess, false);
 });
 
+test('OA_PAGE_CDN_ORIGINS: https origins, by commas or spaces, lower case and once; anything else names it', () => {
+  const base = { OA_SIGNING_KEYS: KEY };
+  assert.equal(parseConfig(base).pageCdnOrigins, undefined);
+  assert.equal(parseConfig({ ...base, OA_PAGE_CDN_ORIGINS: ' ' }).pageCdnOrigins, undefined);
+  assert.deepEqual(parseConfig({ ...base, OA_PAGE_CDN_ORIGINS: 'https://cdn.jsdelivr.net, https://CDNJS.cloudflare.com/ https://cdn.jsdelivr.net' }).pageCdnOrigins, [
+    'https://cdn.jsdelivr.net',
+    'https://cdnjs.cloudflare.com',
+  ]);
+  for (const bad of ['http://cdn.example.com', 'https://cdn.jsdelivr.net/npm/', 'https://*.example.com', 'cdn.jsdelivr.net', 'https:']) {
+    assert.throws(() => parseConfig({ ...base, OA_PAGE_CDN_ORIGINS: bad }), /OA_PAGE_CDN_ORIGINS/, bad);
+  }
+});
+
 test('signing keys are required and long enough', () => {
   assert.throws(() => parseConfig({}), (e: unknown) => e instanceof ConfigError && e.variable === 'OA_SIGNING_KEYS');
   fails({ OA_SIGNING_KEYS: ' , ' }, 'OA_SIGNING_KEYS');

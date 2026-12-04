@@ -21,6 +21,12 @@ if (!process.env.OPEN_ARTIFACT_APP_HOME) {
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 }
 
+// `OPEN_ARTIFACT_PASEO`, `OPEN_ARTIFACT_ORCA`: the command lines of Paseo and Orca, apps that host several agents,
+// which a daemon offers to start a session in. `off` here: a daemon under test does not look for them (a test that
+// needs one gives the daemon its own stand-in).
+process.env.OPEN_ARTIFACT_PASEO ??= 'off';
+process.env.OPEN_ARTIFACT_ORCA ??= 'off';
+
 if (!process.env.OPEN_ARTIFACT_HOME_WORKSPACE) {
   const dir = mkdtempSync(join(tmpdir(), 'open-artifact-home-workspace-'));
   process.env.OPEN_ARTIFACT_HOME_WORKSPACE = dir;

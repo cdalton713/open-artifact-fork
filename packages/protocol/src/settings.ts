@@ -149,6 +149,22 @@ export interface OpenArtifactSettings {
    * agent opens that would go to this computer's browser goes to the app instead. Off when unset.
    */
   openInDesktop?: boolean;
+  /** Sharing to the web (the share service, `share.ts`): where, and whether at all. */
+  share?: ShareSettings;
+}
+
+/** {@link OpenArtifactSettings.share}. */
+export interface ShareSettings {
+  /**
+   * The share service's API origin (`DEFAULT_SHARE_ENDPOINT` when unset): `https`, or plain `http` only for this
+   * computer (`localhost`, a loopback address), for a service run here while developing.
+   */
+  endpoint?: string;
+  /**
+   * `false` turns sharing to the web off on this computer: the daemon's routes for it refuse (`share_disabled`), the
+   * CLI says it is off, and automatic updates stop. On when unset.
+   */
+  enabled?: boolean;
 }
 
 /** {@link OpenArtifactSettings.cloud}. */

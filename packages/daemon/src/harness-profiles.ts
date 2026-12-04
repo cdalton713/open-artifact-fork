@@ -29,6 +29,7 @@ import {
   type HarnessModelListOutput,
   type HarnessNudge,
   type HarnessStart,
+  type HarnessStartModelsFrom,
   type HarnessPolicy,
   type HarnessProfile,
   type HarnessProfileSource,
@@ -298,18 +299,72 @@ export function nudgeOf(name: string, log?: (line: string) => void): HarnessNudg
 const START_PLACEHOLDER = /\$\{([A-Za-z]+)\}/g;
 /** What a start command's optional groups may name; `${text}` is always there, as one argument of its own. */
 const START_OPTIONAL = new Set(['model', 'title']);
-const START_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
+/** A model id a start passes on: a plain word a command line takes, never one that reads as an option. */
+export const START_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 const START_SESSION_PATH = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64}){0,7}$/;
+/** A path into the JSON a `modelsFrom` call answers: field names, `*`, and (in `label`) `${id}`, joined by `.`. */
+const MODELS_PATH_FIELD = /^(?:[A-Za-z0-9_-]{1,64}|\*)$/;
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+const FILE_FIELD = /\$\{file\.([A-Za-z0-9_]+)\}/g;
+/** The hosts a `modelsFrom` URL may name: this computer, plainly spelled. */
+const MODELS_FROM_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Whether `url` is an `http:` or `https:` URL on a host of {@link MODELS_FROM_HOSTS}, with no user name or password. */
+export function modelsFromUrlAllowed(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && MODELS_FROM_HOSTS.has(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+/** A path of a `modelsFrom`: fields of {@link MODELS_PATH_FIELD}, at most 12, and `${id}` only where `id` is allowed. */
+function validModelsPath(value: unknown, id: boolean): value is string {
+  if (typeof value !== 'string' || !value.length || value.length > 400) return false;
+  const fields = value.split('.');
+  return fields.length <= 12 && fields.every((field) => MODELS_PATH_FIELD.test(field) || (id && field === '${id}'));
+}
+
+/**
+ * A start's `modelsFrom` with the expected shape (see {@link HarnessStartModelsFrom}), or `null`: its URL on a
+ * loopback host; `${file.<field>}` the only placeholders, and only with an `envFile`.
+ */
+export function validModelsFrom(value: unknown, hasEnvFile: boolean): HarnessStartModelsFrom | null {
+  if (!isObject(value)) return null;
+  const { url, headers, body, ids, label } = value;
+  if (!shortString(url, 1024) || !validModelsPath(ids, false) || (label !== undefined && !validModelsPath(label, true))) return null;
+  const placeholders = (text: string): boolean => {
+    const rest = text.replace(FILE_FIELD, '');
+    return !rest.includes('${') && (hasEnvFile || rest === text);
+  };
+  // The host is this computer's as written; once filled in, the URL is checked again before it is called.
+  if (!placeholders(url) || !modelsFromUrlAllowed(url.replace(FILE_FIELD, '1'))) return null;
+  if (headers !== undefined) {
+    if (!isObject(headers) || Object.keys(headers).length > 16) return null;
+    for (const [name, field] of Object.entries(headers)) {
+      if (!HEADER_NAME.test(name) || typeof field !== 'string' || field.length > 1024 || /[\x00-\x1f\x7f]/.test(field) || !placeholders(field)) return null;
+    }
+  }
+  if (body !== undefined && (!isObject(body) || JSON.stringify(body).length > 4096)) return null;
+  return {
+    url,
+    ...(headers ? { headers: { ...(headers as Record<string, string>) } } : {}),
+    ...(body ? { body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> } : {}),
+    ids: ids as string,
+    ...(label !== undefined ? { label: label as string } : {}),
+  };
+}
 
 /**
  * A profile's `start` with the expected shape (see {@link HarnessStart}), or `null`: `command`, `env` and `envFile` as
  * a nudge's; exactly one argument that is `${text}` alone, outside every group; `${model}` and `${title}` only in a
- * group; `${model}` only with `models`, whose ids are plain words a command line takes (never one that reads as an
- * option).
+ * group; `${model}` only with `models` or `modelsFrom`; ids of `models` are plain words a command line takes (never
+ * one that reads as an option).
  */
 export function validStart(value: unknown): HarnessStart | null {
   if (!isObject(value)) return null;
-  const { command, args, env, envFile, session, models } = value;
+  const { command, args, env, envFile, session, models, modelsFrom } = value;
   // The command and environment follow the nudge's rules.
   const base = validNudge({ command, args: [], ...(env !== undefined ? { env } : {}), ...(envFile !== undefined ? { envFile } : {}) });
   if (!base) return null;
@@ -346,7 +401,9 @@ export function validStart(value: unknown): HarnessStart | null {
       listed.push({ id: model.id, label: model.label });
     }
   }
-  if (seen.has('model') !== !!listed) return null;
+  const from = modelsFrom === undefined ? undefined : validModelsFrom(modelsFrom, !!base.envFile);
+  if (from === null) return null;
+  if (seen.has('model') !== !!(listed || from)) return null;
   return {
     command: base.command,
     args: kept,
@@ -354,6 +411,7 @@ export function validStart(value: unknown): HarnessStart | null {
     ...(base.envFile ? { envFile: base.envFile } : {}),
     ...(typeof session === 'string' ? { session } : {}),
     ...(listed ? { models: listed } : {}),
+    ...(from ? { modelsFrom: from } : {}),
   };
 }
 

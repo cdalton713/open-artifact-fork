@@ -40,6 +40,13 @@ import {
   type TypesSettingResponse,
   type UpdateArtifactRequest,
   type UsageSummaryResponse,
+  type WebShareAccountView,
+  type WebShareErrorDetail,
+  type WebShareFacts,
+  type WebShareSignInStart,
+  type WebShareStatusView,
+  type WebShareUser,
+  WEB_SHARE_ROUTES,
 } from '@open-artifact/protocol';
 import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
 import type { CloudInfo, ConnectStart, ConnectWait, PublishResult, RemoteInfo, RemotesAnswer } from './publish.ts';
@@ -53,13 +60,16 @@ export class ApiError extends Error {
   readonly status: number;
   /** What the caller can do about it, when the daemon said. */
   readonly fix: string | undefined;
+  /** What the daemon sent beside the code (`current`): a share service refusal's limit, value, `retry_after`… */
+  readonly current: (WebShareErrorDetail & Record<string, unknown>) | undefined;
 
-  constructor(code: OpenArtifactErrorCode, message: string, status: number, fix?: string) {
+  constructor(code: OpenArtifactErrorCode, message: string, status: number, fix?: string, current?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
     this.fix = fix;
+    this.current = current;
   }
 }
 
@@ -83,6 +93,11 @@ export interface DeleteResult {
   deleted: string;
   /** The folder, which stays on disk. */
   folderKept: string;
+  /**
+   * The artifact was shared to the web: its link stays live (the record is in the trash, and only the person stops a
+   * share), and where to stop it. Absent: it was not shared.
+   */
+  webShare?: { url: string; manage: string };
 }
 
 /** `POST /api/open-artifact.artifacts.open`'s answer (used by the Shell's dev boot). Not in `@open-artifact/protocol` yet. */
@@ -219,6 +234,30 @@ export interface LibraryApi {
   runtimeCheck(): Promise<RuntimeStatus>;
   /** `POST runtime.update`: downloads and installs a newer runtime into the shared folder. */
   runtimeUpdate(version?: string): Promise<RuntimeUpdateResult>;
+  /** `GET webshare.account[?fresh=1]`: the share service this computer shares to, and who it is signed in as there. */
+  webShareAccount(fresh?: boolean): Promise<WebShareAccountView>;
+  /** `POST webshare.signin`: starts signing this computer in (a code to approve); the panel opens the page itself. */
+  webShareSignIn(): Promise<WebShareSignInStart>;
+  /** `POST webshare.signin.wait`: waits up to `ms` for the approval; a refusal or a code that ran out is thrown. */
+  webShareSignInWait(ms: number): Promise<{ status: 'done'; user: WebShareUser } | { status: 'pending' }>;
+  /** `POST webshare.signin.cancel`: stops a sign-in waiting for approval. */
+  webShareSignInCancel(): Promise<{ cancelled: boolean }>;
+  /** `POST webshare.signout`: revokes this computer's token at the service and forgets it. */
+  webShareSignOut(): Promise<{ endpoint: string; signedOut: boolean }>;
+  /** `GET webshare.status?id=`: the artifact's share, its upload under way, its updates. */
+  webShareStatus(id: string): Promise<WebShareStatusView>;
+  /** `GET webshare.facts?id=`: what a first share would send and leave out, and whether it can go. */
+  webShareFacts(id: string): Promise<WebShareFacts>;
+  /** `POST webshare.start`: shares it to the web (a person's choice). */
+  webShareStart(id: string, allowCopy: boolean): Promise<WebShareStatusView>;
+  /** `POST webshare.update`: sends what changed now. */
+  webShareUpdate(id: string): Promise<WebShareStatusView>;
+  /** `POST webshare.stop`: stops sharing (the link stops working for everyone). */
+  webShareStop(id: string): Promise<WebShareStatusView>;
+  /** `POST webshare.settings`: updates by itself, the copy button. */
+  webShareSettings(id: string, patch: { auto?: boolean; allow_copy?: boolean }): Promise<WebShareStatusView>;
+  /** `POST webshare.refresh`: reads the share from the service again (stopped elsewhere, taken down…). */
+  webShareRefresh(id: string): Promise<WebShareStatusView>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -271,7 +310,8 @@ export async function answerOf<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const code = typeof out.code === 'string' ? out.code : 'error';
     const message = typeof out.message === 'string' ? out.message : `HTTP ${response.status}`;
-    throw new ApiError(code, message, response.status, typeof out.fix === 'string' ? out.fix : undefined);
+    const current = out.current && typeof out.current === 'object' && !Array.isArray(out.current) ? (out.current as Record<string, unknown>) : undefined;
+    throw new ApiError(code, message, response.status, typeof out.fix === 'string' ? out.fix : undefined, current);
   }
   return out as T;
 }
@@ -386,6 +426,18 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     grantsAnswer: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.grantsAnswer, { body: request }),
     grantsRevoke: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.grantsRevoke, { body: request }),
     usageSummary: (id) => call<UsageSummaryResponse>(SAMPLE_LIBRARY_ROUTES.usageSummary, id ? { query: { id } } : {}),
+    webShareAccount: (fresh) => call<WebShareAccountView>(WEB_SHARE_ROUTES.account, fresh ? { query: { fresh: '1' } } : {}),
+    webShareSignIn: () => call<WebShareSignInStart>(WEB_SHARE_ROUTES.signIn, { body: { browse: false, app: 'desktop' } }),
+    webShareSignInWait: (ms) => call<{ status: 'done'; user: WebShareUser } | { status: 'pending' }>(WEB_SHARE_ROUTES.signInWait, { body: { ms } }),
+    webShareSignInCancel: () => call<{ cancelled: boolean }>(WEB_SHARE_ROUTES.signInCancel, { body: {} }),
+    webShareSignOut: () => call<{ endpoint: string; signedOut: boolean }>(WEB_SHARE_ROUTES.signOut, { body: {} }),
+    webShareStatus: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.status, { query: { id } }),
+    webShareFacts: (id) => call<WebShareFacts>(WEB_SHARE_ROUTES.facts, { query: { id }, timeoutMs: 60_000 }),
+    webShareStart: (id, allowCopy) => call<WebShareStatusView>(WEB_SHARE_ROUTES.start, { body: { id, allow_copy: allowCopy } }),
+    webShareUpdate: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.update, { body: { id } }),
+    webShareStop: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.stop, { body: { id } }),
+    webShareSettings: (id, patch) => call<WebShareStatusView>(WEB_SHARE_ROUTES.settings, { body: { id, ...patch } }),
+    webShareRefresh: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.refresh, { body: { id } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),
@@ -403,7 +455,7 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const EVENT_TYPES = new Set(['artifacts/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'mcp/ask', 'mcp/answered', 'mcp/used']);
+const EVENT_TYPES = new Set(['artifacts/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account']);
 
 /** One `data:` line of `/api/open-artifact.events` → the event, or `null` when it is not one. */
 export function parseLibraryEvent(data: string): LibraryEvent | null {

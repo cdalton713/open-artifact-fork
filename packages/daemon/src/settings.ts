@@ -14,6 +14,7 @@ import {
   type CloudSettings,
   type OpenArtifactSettings,
   type ProjectSettings,
+  type ShareSettings,
 } from '@open-artifact/protocol';
 import { expandHome, files, readJson, writeJson } from './paths.ts';
 import type { CloudPreset } from './preset.ts';
@@ -54,6 +55,12 @@ export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArt
   if (typeof refresh === 'number' && Number.isFinite(refresh) && refresh >= 0) cloud.dataRefresh = refresh;
   if (Object.keys(cloud).length) merged.cloud = cloud;
   else delete merged.cloud;
+  const share: ShareSettings = {};
+  const savedShare = saved.share && typeof saved.share === 'object' ? saved.share : {};
+  if (typeof savedShare.endpoint === 'string' && savedShare.endpoint.trim()) share.endpoint = savedShare.endpoint.trim();
+  if (typeof savedShare.enabled === 'boolean') share.enabled = savedShare.enabled;
+  if (Object.keys(share).length) merged.share = share;
+  else delete merged.share;
   return merged;
 }
 

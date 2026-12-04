@@ -83,10 +83,13 @@ export function sitePagesOf(config: Pick<HostConfig, 'contentSameSite'>, vars: R
   return { network, build };
 }
 
-/** The page origin's policy and what the page's `network` capability reports: the same sources. */
-export function pageNetworkPolicy(network: PageNetwork): { contentSecurityPolicy: string; allowedNetworkOrigins: string[] } {
+/**
+ * The page origin's policy and what the page's `network` capability reports: the same sources. `cdn`
+ * (`OA_PAGE_CDN_ORIGINS`) only adds where scripts, stylesheets and fonts may load from (as on Node).
+ */
+export function pageNetworkPolicy(network: PageNetwork, cdn: readonly string[] = []): { contentSecurityPolicy: string; allowedNetworkOrigins: string[] } {
   const sources = network === 'https' ? ['https:'] : [];
-  return { contentSecurityPolicy: installedTypeCsp(sources), allowedNetworkOrigins: sources };
+  return { contentSecurityPolicy: installedTypeCsp(sources, cdn), allowedNetworkOrigins: sources };
 }
 
 /** A level of the frame core for a role on the site. */

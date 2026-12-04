@@ -3,54 +3,14 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { FrameDeniedReason } from '@open-artifact/protocol';
+import { MEDIA_TYPES, mediaTypeOf, type FrameDeniedReason } from '@open-artifact/protocol';
 
-/** Media types by extension. */
-export const MIME: Record<string, string> = {
-  html: 'text/html; charset=utf-8',
-  htm: 'text/html; charset=utf-8',
-  js: 'text/javascript; charset=utf-8',
-  mjs: 'text/javascript; charset=utf-8',
-  css: 'text/css; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  md: 'text/markdown; charset=utf-8',
-  mdx: 'text/markdown; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  xls: 'application/vnd.ms-excel',
-  ts: 'text/plain; charset=utf-8',
-  svg: 'image/svg+xml',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  ico: 'image/x-icon',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  pdf: 'application/pdf',
-  woff2: 'font/woff2',
-  woff: 'font/woff',
-  ttf: 'font/ttf',
-  otf: 'font/otf',
-  ttc: 'font/collection',
-  wasm: 'application/wasm',
-  glb: 'model/gltf-binary',
-  fbx: 'model/x-fbx',
-  stl: 'model/stl',
-  usdz: 'model/vnd.usdz+zip',
-  '3mf': 'model/3mf',
-};
+/** Media types by extension (the protocol's table, which the daemon shares uploads by too). */
+export const MIME: Readonly<Record<string, string>> = MEDIA_TYPES;
 
 /** Media type of a path. */
 export function mimeOf(path: string): string {
-  const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
-  return MIME[ext] ?? 'application/octet-stream';
+  return mediaTypeOf(path);
 }
 
 /** Extension for a media type (for stored blobs). */

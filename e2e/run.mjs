@@ -84,6 +84,10 @@ if (!process.env.OPEN_ARTIFACT_APP_HOME) {
   process.env.OPEN_ARTIFACT_APP_HOME = appHome;
   process.on('exit', () => fs.rmSync(appHome, { recursive: true, force: true }));
 }
+// Nor start one in Paseo or Orca, apps that host several agents: their command lines are not looked for (a suite
+// that needs one points the variable at a stand-in).
+process.env.OPEN_ARTIFACT_PASEO ??= 'off';
+process.env.OPEN_ARTIFACT_ORCA ??= 'off';
 // run(), not `node --test`: that sorts the files by name, and these run in the order above.
 const stream = run({ files, concurrency });
 stream.on('test:fail', ({ todo }) => {

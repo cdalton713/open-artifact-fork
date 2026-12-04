@@ -45,6 +45,8 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
 
 只有本地工作区参与：SSH 主机或 WSL 里的 agent 连不到本机的 daemon。
 
+在 Orca 里新开会话不需要这个插件。Orca 运行时，artifact 页面会把 Orca 装好的每个 agent 都列成一个选项：**New session in Orca · Claude**、**Orca · Cursor** 等，模型和推理强度来自 `orca agent models`。daemon 用 `orca agent launch` 启动你选的那个，放在包含 artifact 所属项目的 Orca 工作区里；文件夹还不在任何工作区里时，先把它加为文件夹工作区。新会话会自己接手 artifact。见 [Harness API](https://github.com/JimLiu/open-artifact/blob/main/docs/spec/harness-api.zh-CN.md#适配器用到的其他-http-路由)。
+
 ## 设置
 
 | 设置 | 默认 | 作用 |

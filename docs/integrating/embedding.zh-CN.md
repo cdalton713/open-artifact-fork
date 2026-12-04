@@ -153,6 +153,45 @@ if (oa.features.includes('view.context')) {
 
 `embedLibrary(iframe, { url, harness, workspace, onOpenArtifact, … })` 嵌入 daemon 的首页，只列出你的 harness 或某个工作目录的作品（也包括为这个工作目录所在项目创建的作品，不管文件夹在哪：见[作品放在哪里](../settings.zh-CN.md)）。有 `onOpenArtifact` 时，点击会给你发 `open_artifact`，而不是跳转，由你在自己的面板里显示作品。
 
+## 给持有链接者看的只读快照
+
+向公众展示作品快照的页面（不需要账号，什么都不能写，没有智能体，没有历史，没有其他在场的人）不在框架里加载 daemon 的 Shell：它打包 `packages/shell` 的源码，用自己的启动数据挂载 Shell 的 `App`（先设 `window.__OPEN_ARTIFACT_BOOT__`，再调 `loadBoot()`），并把能力代理指向这份快照（`resetBroker(() => provider)`），`e2e/fixtures/snapshot-shell/` 是这样做的一个小页面。启动数据里带上 `snapshot`，Shell 自己的顶栏就变成快照视图，你不必隐藏它（`?toolbar=0`）再另画一条顶栏：
+
+- 左边：你的品牌链接（你的小图片，或 Open Artifact 标志）、纯文本标题、只读标记，以及“更新于 27 分钟前”（随时间重新计算；悬停显示完整日期和时间）。
+- 右边：最多一个主操作（带文字和图标的按钮，可以显示进度和失败），然后是“更多”菜单（⋯），里面是你的链接和操作。
+- 永远不出现：标题菜单、分享、历史、评论、询问（即使带 `?ask=1` 也没有询问面板）、在场的其他人、保存状态、账号、关闭、AI 标记和用量提示。
+- 窄屏上，品牌、只读标记和主操作只留图标（名称仍留给读屏软件），更新时间隐藏；文档类作品保留较矮的顶栏。
+
+不管启动数据里还写了什么，Shell 都把它当作背后没有 daemon 的查看者（`typeServer: { role: 'viewer' }`）。静态部分在启动数据里；操作是回调，用 `packages/shell/src/shell/snapshot.ts` 的 `setSnapshotActions` 设置（只有你的页面能设置，框架里的编辑器或作品都不能）。文字由你提供，已经翻译好；Shell 自己的文字由 Shell 翻译。
+
+```tsx
+import { Copy, Flag } from 'lucide-react';
+import { setSnapshotActions } from '<shell>/src/shell/snapshot.ts';
+
+window.__OPEN_ARTIFACT_BOOT__ = {
+  ...boot, // id、title、type、page……与任何 Shell 相同
+  snapshot: { brand: { label: 'Open Artifact', href: '/' }, updatedAt: '2026-12-04T09:30:00Z' },
+};
+setSnapshotActions({
+  main: {
+    label: '复制一份',
+    icon: <Copy />,
+    async run({ progress }) {
+      for (let i = 1; i <= files.length; i++) {
+        progress(`正在复制第 ${i} 个，共 ${files.length} 个…`);
+        await copy(files[i - 1]); // 抛错就显示失败：错误信息，再按一次会重新运行
+      }
+    },
+  },
+  menu: [
+    { label: '举报此页面', href: 'https://example.com/report', icon: <Flag /> }, // 新标签页打开，rel="noopener noreferrer nofollow"
+    { label: '打印', run: () => print() },
+  ],
+});
+```
+
+只写了 `snapshot: {}`、别的什么都没给时，顶栏仍然显示标题和只读标记。`?toolbar=0` 仍然隐藏整条顶栏。字段见 [Embed 参考](../spec/embed.zh-CN.md#快照视图)。
+
 ## Webview 检查清单
 
 Electron 示例（`examples/harness-electron/src/pane.mjs`）逐条照做了；它没有在 Electron 里跑过（[已知限制](limits.zh-CN.md)）。

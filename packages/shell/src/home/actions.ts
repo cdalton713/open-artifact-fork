@@ -221,8 +221,9 @@ export async function deleteArtifact(artifact: ArtifactView): Promise<void> {
   const before = store.artifacts;
   if (before) store.setArtifacts(withoutArtifact(before, artifact.id));
   try {
-    await api.remove(artifact.id);
-    store.setUndo({ id: artifact.id, title: artifact.title, ...(homeBoot.cloud ? { trash: true } : {}) });
+    const removed = await api.remove(artifact.id);
+    // A share to the web stays live (deleting is undone by a restore): the notice says so.
+    store.setUndo({ id: artifact.id, title: artifact.title, ...(homeBoot.cloud ? { trash: true } : {}), ...(removed.webShare ? { webShared: true } : {}) });
     if (trashLoads.asked) void loadTrash();
     if (undoTimer) clearTimeout(undoTimer);
     undoTimer = setTimeout(() => {

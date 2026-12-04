@@ -1,7 +1,9 @@
 /**
  * The Shell's bar: the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, comments, Ask agent
- * and Close on the right.
+ * and Close on the right. A snapshot view (`boot.snapshot`) shows the brand
+ * link, the title, the read-only mark and when it was updated on the left,
+ * and the embedding page's main action and "more" menu on the right.
  */
 
 import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
@@ -13,15 +15,16 @@ import { command, runAction } from '../bridge.ts';
 import { closeShell, openSession, showAsk } from '../actions.ts';
 import { Account } from '../../components/Account.tsx';
 import { SiteBrand } from '../../components/SiteBrand.tsx';
-import { mayComment } from '../../lib/cloud.ts';
-import { useAgentName, useCanOpenSession, useCloud, useMayAsk, useOwner, useOwnerState, useRole, useWorking } from '../hooks.ts';
+import { barSlots } from '../bar.ts';
+import { useAgentName, useCanOpenSession, useCloud, useOwner, useOwnerState, useWorking } from '../hooks.ts';
 import { SAVING_SHOWN_AFTER_MS, saveIndicator } from '../model.ts';
-import { useShell } from '../store.ts';
+import { useBoot, useShell } from '../store.ts';
 import { Peers } from './Peers.tsx';
 import { SharePanel } from './SharePanel.tsx';
 import { CommentsButton } from './CommentsButton.tsx';
 import { TitleMenu } from './TitleMenu.tsx';
 import { AiBadge } from './AiBadge.tsx';
+import { SnapshotBrand, SnapshotMain, SnapshotMore, SnapshotReadOnly, SnapshotUpdated } from './SnapshotBar.tsx';
 
 /** "<Agent> is working…" while the owner session runs. */
 function Working() {
@@ -127,41 +130,46 @@ function AskButton() {
   );
 }
 
-/** The bar. */
+/** The bar: its controls as {@link barSlots} gives them for the boot, the role and the host. */
 export function TopBar() {
   const comments = useShell(s => s.report.comments ?? (s.pageReady ? undefined : s.rememberedChrome.comments));
   const commentsReady = useShell(s => s.pageReady && !!s.report.comments);
-  const standalone = useShell(state => state.boot?.typeServer);
-  const docs = useShell(state => state.boot?.type === 'docs');
+  const boot = useBoot();
   const title = useShell(state => state.boot?.type === 'docs' ? state.report.title || state.boot.title : state.boot?.title);
   const hostToolbar = useShell((state) => !!state.host?.caps.toolbar);
-  const role = useRole();
-  const askable = useMayAsk();
+  const settings = useShell((state) => state.share.view?.cloud?.settings);
   const cloud = useCloud();
+  const bar = barSlots(boot, { hostToolbar, settings });
+  const docs = bar.short;
   return (
-    <header aria-label={t('artifactOptions')} className={cn("flex shrink-0 items-center gap-2 border-b border-line bg-surface pl-2.5 pr-2 max-sm:gap-1 max-sm:px-1.5", docs ? 'h-10' : 'h-12')}>
+    <header aria-label={t('artifactOptions')} data-shell-snapshot={bar.snapshotActions ? '' : undefined} className={cn("flex shrink-0 items-center gap-2 border-b border-line bg-surface pl-2.5 pr-2 max-sm:gap-1 max-sm:px-1.5", docs ? 'h-10' : 'h-12')}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        {cloud?.site?.brand ? (
+        {bar.brand === 'site' && cloud?.site?.brand ? (
           <a href={`${cloud.appOrigin}/`} className="flex min-w-0 max-w-40 shrink-0 items-center rounded px-1 hover:bg-hover">
             <SiteBrand site={cloud.site} compact />
           </a>
         ) : null}
+        {bar.brand === 'snapshot' ? <SnapshotBrand /> : null}
         {docs && <button aria-label={t('documentTabs')} className="hidden size-7 shrink-0 items-center justify-center [@media(max-width:480px)_and_(pointer:coarse)]:inline-flex"
           onClick={() => runAction('open_page_list')}><PanelLeft className="size-4" /></button>}
-        {standalone && !docs ? <span className="truncate font-medium">{title}</span> : <TitleMenu />}
-        <Working />
-        <SaveState />
-        <AiBadge />
+        {bar.title === 'text' ? <span {...(bar.snapshotActions && { title, 'data-shell-title': '' })} className={cn('truncate font-medium', bar.snapshotActions && 'min-w-0')}>{title}</span> : <TitleMenu />}
+        {bar.working ? <Working /> : null}
+        {bar.saveState ? <SaveState /> : null}
+        {bar.readOnlyMark ? <SnapshotReadOnly /> : null}
+        {bar.updated ? <SnapshotUpdated /> : null}
+        {bar.aiBadge ? <AiBadge /> : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Peers />
-        {!docs && <HistoryButton />}
-        <SharePanel />
-        {docs && <HistoryButton />}
-        <CommentsButton comments={comments} command={command} disabled={!commentsReady} readOnly={!mayComment(role)} />
-        {askable ? <AskButton /> : null}
-        {cloud ? <Account cloud={cloud} /> : null}
-        {hostToolbar || standalone ? null : <IconButton label={t('close')} icon={<X className="size-4" />} size="lg" onClick={closeShell} />}
+        {bar.peers ? <Peers /> : null}
+        {bar.history && !docs ? <HistoryButton /> : null}
+        {bar.share ? <SharePanel /> : null}
+        {bar.history && docs ? <HistoryButton /> : null}
+        {bar.comments ? <CommentsButton comments={comments} command={command} disabled={!commentsReady} readOnly={bar.comments === 'read'} /> : null}
+        {bar.ask ? <AskButton /> : null}
+        {bar.account && cloud ? <Account cloud={cloud} /> : null}
+        {bar.snapshotActions ? <SnapshotMain /> : null}
+        {bar.snapshotActions ? <SnapshotMore /> : null}
+        {bar.close ? <IconButton label={t('close')} icon={<X className="size-4" />} size="lg" onClick={closeShell} /> : null}
       </div>
     </header>
   );

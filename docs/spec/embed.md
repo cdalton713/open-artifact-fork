@@ -147,6 +147,32 @@ Options: `url`, `harness`, `workspace`, `agentName`, `theme`, `onOpenArtifact(ar
 `onOpenSession({ session, harness })`, `onNewSession({ prompt, artifact })`, `onReady()`, `onError`, `window`. Returns
 `{ setTheme(theme), destroy() }`.
 
+## Snapshot view
+
+For a page that mounts the Shell's `App` itself to show a read-only snapshot to anyone with a link
+([how](../integrating/embedding.md#a-read-only-snapshot-for-anyone-with-a-link)). The boot's part is in
+`packages/protocol/src/library.ts`; the actions' part in `packages/shell/src/shell/snapshot.ts`.
+
+`ShellBoot.snapshot` (`ShellSnapshot`): present, the bar is a snapshot view and the Shell reads the boot as
+`typeServer: { role: 'viewer' }`.
+
+| Field | |
+| --- | --- |
+| `brand?` | `{ label, href, logoUrl? }`: the "home" link at the left (same tab). `logoUrl` absent: the Open Artifact mark. `href` and `logoUrl` must be an `https:`/`http:` URL or a path on this origin, `label` 1–120 characters; otherwise there is no brand |
+| `updatedAt?` | ISO 8601: "Updated 27 minutes ago", the full date and time as its title; a time that does not parse is left out |
+
+`setSnapshotActions({ main?, menu? })` sets what the bar offers beyond the boot; called again, it replaces both (a run
+in progress is let go and the button is idle). No effect outside a snapshot view.
+
+| Field | |
+| --- | --- |
+| `main?` | `{ label, icon, run({ progress }) }`, or `null`: the main action. `run` may return a promise; while it runs the button is busy (`aria-busy`, "Working…" or the last `progress(text)`) and a press does nothing; it settles idle, or failed when it throws or rejects (the error's message, else "Didn't work — try again"), and a press runs it again |
+| `menu?` | rows of the "more" menu, in order: `{ label, icon?, href }` (an `<a>` with `target="_blank"` and `rel="noopener noreferrer nofollow"`; an unsafe address drops the row) or `{ label, icon?, run() }`. Empty: no menu |
+
+Data attributes for tests: `header[data-shell-snapshot]`, `[data-shell-snapshot-brand]`, `[data-shell-title]`,
+`[data-shell-snapshot-readonly]`, `time[data-shell-snapshot-updated]`, `[data-shell-snapshot-main="idle|busy|failed"]`,
+`[data-shell-snapshot-more]`.
+
 ## Remote pages
 
 `remotePolicyOf`, `remoteGate` and the types `RemotePagePolicy`, `AllowRemote` are exported from the kit's main entry

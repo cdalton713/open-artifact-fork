@@ -50,6 +50,7 @@ import { checkType, typeDirOf } from '../type-authoring.ts';
 import { isAddress, loadTypePackage, packType, previewText, typeSourceOf } from '../type-packages.ts';
 import { skillCommand } from '../cli-skill.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
+import { accountCommand, shareCommand, type ShareCommandIo } from '../cli-share.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -91,7 +92,9 @@ open-artifact config [list] [--workspace <dir>] [--harness <name>]   the setting
                                                      and what of the project's settings file is not used
 open-artifact config get <key> [--workspace <dir>]   one value in effect
 open-artifact config set <key> <value> [--project | --local]   set artifactsLocation (home | workspace), artifactsDir,
-                                                     homeWorkspace or serverPort in your settings.json; --project: in
+                                                     homeWorkspace, serverPort, share.endpoint (the share service's
+                                                     https address) or share.enabled (true | false: sharing to the web
+                                                     at all) in your settings.json; --project: in
                                                      this project's .agents/open-artifact/settings.json (for everyone
                                                      who uses the repository); --local: for you, in this project only
 open-artifact config unset <key> [--project | --local]   remove it there, so the next source decides
@@ -130,10 +133,20 @@ open-artifact folder list | create <name> | rename <folder> <name> | delete <fol
                                                      the site library's folders (by id or name; deleting one leaves
                                                      its artifacts in no folder)
 open-artifact folder move <id> <folder> [--create] | move <id> --none   file a published artifact on its site
+open-artifact account login [--endpoint <url>] [--no-browser] | logout | status [--json]   sign this computer in to the
+                                                     share service (approve in the browser), sign it out, or see who
+open-artifact share <id|url> [--yes] [--no-copy] [--auto on|off]   share an artifact to the web, read-only, for anyone
+                                                     with the link (says what goes and what is left out, then asks)
+open-artifact share <id|url> --update | --stop | --refresh | --status | --auto on|off | --copy | --no-copy
+                                                     a new revision now (only what changed is sent), stop sharing (the
+                                                     link stops working), read it again, show it, update by itself 30 s
+                                                     after you stop changing it, let viewers copy it or not
+open-artifact share list [--all] [--json]            your shares at the share service
 open-artifact --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
-they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy and
-types enable / disable / trust / untrust / install / update / uninstall).`;
+they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
+types enable / disable / trust / untrust / install / update / uninstall, account login, and share, except --status,
+--refresh and share list).`;
 
 /** Takes `--name <value>` out of the arguments. */
 function flag(name: string): string | undefined;
@@ -673,6 +686,32 @@ async function daemonCall<T>(name: string, body?: unknown): Promise<T> {
   return answer;
 }
 
+/** What `account` and `share` (`cli-share.ts`) are given: daemon calls whose failure is thrown, not printed. */
+function shareIo(): ShareCommandIo {
+  return {
+    args: argv,
+    out,
+    say: (line) => void process.stderr.write(`${line}\n`),
+    personOnly: (act, command) => personOnly(act, command),
+    call: async <T,>(name: string, body?: unknown, query?: Record<string, string | undefined>): Promise<T> => {
+      const state = await ensureDaemon();
+      const answer = await api<T & { code?: unknown; message?: unknown; fix?: unknown }>(state, name, body, { headers: whoHeaders(), ...(query ? { query } : {}) });
+      if (answer && typeof answer === 'object' && typeof answer.code === 'string' && typeof answer.message === 'string') {
+        throw Object.assign(new Error(answer.message), { code: answer.code, ...(typeof answer.fix === 'string' ? { fix: answer.fix } : {}) });
+      }
+      return answer;
+    },
+    interactive: !!process.stdin.isTTY && !!process.stdout.isTTY,
+    ask,
+  };
+}
+
+/** Ends the command with an error from `account` or `share`, and its fix. */
+function shareFailed(error: unknown): never {
+  if (error instanceof CommandEnded) throw error;
+  die(errorText(error));
+}
+
 /** `open-artifact remote ...`: the cloud remotes this daemon is linked to. */
 async function remote(sub: string | undefined): Promise<void> {
   switch (sub) {
@@ -1191,6 +1230,10 @@ async function main(): Promise<void> {
     }
     case 'remote':
       return remote(sub);
+    case 'account':
+      return accountCommand(sub, shareIo()).catch(shareFailed);
+    case 'share':
+      return shareCommand(sub, shareIo()).catch(shareFailed);
     case 'publish':
       return publish(sub);
     case 'folder':

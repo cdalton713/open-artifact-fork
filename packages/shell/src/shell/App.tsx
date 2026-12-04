@@ -25,11 +25,14 @@ import { loadUsage } from './usage-actions.ts';
 import { noticeInPage, startHostUsage } from './host-usage.ts';
 import { UsageNoticeBar } from './components/UsageNotice.tsx';
 import { UsagePanel } from './components/UsagePanel.tsx';
+import { snapshotOf } from './snapshot.ts';
 import { useShell } from './store.ts';
 
 /** The Shell once its boot is known: starts the protocols, the event stream and the first loads. */
 function Shell() {
   const barHidden = useShell(state => state.barHidden || (!!state.boot && inlineView(state.boot, location.href, embedded)));
+  // A snapshot view: no Ask pane and no usage notice under the bar (nothing there a snapshot can do).
+  const snapshot = useShell((state) => !!snapshotOf(state.boot));
   const askOpen = useShell((state) => state.askOpen);
   const inPageNotice = useShell((state) => noticeInPage(state, barHidden) && !!state.boot && state.usageNotice?.artifactId === state.boot.id);
   // The Ask pane, before the first paint (it does not push the page aside a moment later): asked for on the address
@@ -37,6 +40,7 @@ function Shell() {
   useLayoutEffect(() => {
     const params = new URLSearchParams(location.search);
     const store = useShell.getState();
+    if (snapshotOf(store.boot)) return;
     if (params.get('chat') === '1' || params.get('ask') === '1') store.setAskOpen(true, { byPerson: true });
     else if (params.get('ask') !== '0') openAskByItself(params.get('toolbar') === '0' || (!!store.boot && inlineView(store.boot, location.href, embedded)));
   }, []);
@@ -47,7 +51,7 @@ function Shell() {
     // `?panel=share|export` (an agent's open with panel): open it once, and drop it so a reload does not.
     const panel = panelOf(location.href);
     if (panel) {
-      if (!useShell.getState().barHidden) store.openShare(panel, { wait: true });
+      if (!useShell.getState().barHidden && !snapshotOf(store.boot)) store.openShare(panel, { wait: true });
       const rest = addressWithout(location.href, SHELL_PARAMS.panel);
       if (rest) history.replaceState(history.state, '', rest);
     }
@@ -82,16 +86,16 @@ function Shell() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-canvas text-fg">
       {barHidden ? null : <TopBar />}
-      {barHidden ? null : <UsageNoticeBar />}
+      {barHidden || snapshot ? null : <UsageNoticeBar />}
       <div className="relative flex min-h-0 flex-1">
         <Stage />
-        {inPageNotice ? (
+        {inPageNotice && !snapshot ? (
           // No bar and no host to tell: the notice shows over the top of the page, so it is still seen.
           <div data-shell-usage-notice-in-page="" className="pointer-events-auto absolute inset-x-0 top-0 z-20 shadow-sm">
             <UsageNoticeBar />
           </div>
         ) : null}
-        {askOpen && !barHidden ? <AskPane /> : null}
+        {askOpen && !barHidden && !snapshot ? <AskPane /> : null}
       </div>
       <GrantDialog />
       <ConnectorsDialog />

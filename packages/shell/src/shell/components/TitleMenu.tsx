@@ -55,6 +55,7 @@ import { actionLabel, whyText } from '../labels.ts';
 import { actionOf, hasExportTab, menuActions, offersSwitch, switchPool } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 import { modelsServed } from '../../lib/models-backend.ts';
+import { manageUrl } from '../../lib/web-share.ts';
 import { panelWords } from '../mcp-connectors.ts';
 import { useHasConnectors } from './ConnectorsSection.tsx';
 
@@ -166,6 +167,7 @@ export function TitleMenu() {
   const [copying, setCopying] = useState(false);
   const confirming = useShell((state) => state.confirmingDelete);
   const artifact = useShell((state) => state.artifact);
+  const webShare = artifact?.webShare ?? null;
   const report = useShell((state) => state.report);
   const library = useShell((state) => state.library);
   // A host with its own way between artifacts (`caps.switcher`): no Switch artifact, which would navigate its view.
@@ -207,8 +209,21 @@ export function TitleMenu() {
       open={confirming}
       onOpenChange={(next) => store.setConfirmingDelete(next)}
       title={t('deleteTitle', { title })}
-      description={t('deleteBody', { root: boot.root })}
+      description={
+        webShare ? (
+          <>
+            <span className="block [overflow-wrap:anywhere]">{t('deleteBody', { root: boot.root })}</span>
+            {/* Deleting is undone by a restore, so a share to the web stays live: say so, and where to stop it. */}
+            <span data-delete-webshared="" className="mt-2 block [overflow-wrap:anywhere]">
+              {t('deleteWebShared', { url: webShare.url, manage: manageUrl(webShare.endpoint) })}
+            </span>
+          </>
+        ) : (
+          <span className="[overflow-wrap:anywhere]">{t('deleteBody', { root: boot.root })}</span>
+        )
+      }
       confirmLabel={t('delete')}
+      cancelLabel={t('cancel')}
       danger
       onConfirm={() => void deleteArtifact()}
     />

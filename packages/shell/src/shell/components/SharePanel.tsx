@@ -4,17 +4,19 @@
  * - **Share**: the people with access (the owner, then each guest who
  *   joined, online first, with a role menu and Remove), general access (this
  *   computer, or anyone on the network with a link) and a link per role to
- *   copy, turn on or off, or reset (`artifact.share`).
+ *   copy, turn on or off, or reset (`artifact.share`). Then, on this computer's own Shell, "Anyone with the link":
+ *   a read-only copy on the web through the share service (`webshare.*`): sign in, share after a confirmation,
+ *   the link with its settings, and Stop.
  * - **Export**: "send a link instead", the page's formats (`formats`, run
  *   with `export_format`) or a v1 page's downloads (`chrome_exports`), and
  *   last the whole folder as a zip (`artifact.archive`).
  *
- * Escape closes the confirm box, then an open menu, then the panel.
+ * Escape closes the confirm box (or the web share confirmation), then an open menu, then the panel.
  */
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
-import type { CloudMember, GeneralAccess, HostDestination, ShareCloudView, ShareGuest, ShareRole, ShareView } from '@open-artifact/protocol';
+import type { CloudMember, GeneralAccess, HostDestination, ShareCloudView, ShareGuest, ShareRole, ShareView, WebShareAccountView, WebShareFacts, WebShareProgress, WebShareStatusView } from '@open-artifact/protocol';
 import {
   Check,
   ChevronDown,
@@ -67,27 +69,41 @@ import {
   type RemoteInfo,
   type RemoteState,
 } from '../../lib/publish.ts';
-import { t, type MessageKey } from '../../lib/i18n.ts';
+import { locale, t, type MessageKey } from '../../lib/i18n.ts';
+import { autoNote, endedText, factsLine, isRunning, leftOutLines, manageUrl, progressShare, progressText, refusalText, webShareStage } from '../../lib/web-share.ts';
+import type { Said } from '../../lib/publish.ts';
 import { networkStatus, shareLayout } from '../../lib/share-layout.ts';
 import { command, exportFormat, openExternal, requestExports } from '../bridge.ts';
 import {
+  cancelWebShareSignIn,
   changeCloudShare,
+  checkWebShare,
   closeConnect,
+  closeWebShareConfirm,
   connectSite,
   copyShareLink,
   downloadArchive,
   sendToDestination,
   openConnect,
+  openWebShareConfirm,
   publishPanelClosed,
   publishTo,
   refreshDataHere,
   refreshRemotes,
   refreshShare,
+  refreshWebShare,
   setAutoPublish,
   setDataPublish,
   setDefaultSite,
+  setWebShareSetting,
   shellLink,
+  signInWebShare,
+  signOutWebShare,
+  startWebShare,
+  stopWebShare,
   unpublish,
+  updateWebShare,
+  webSharePanelClosed,
 } from '../actions.ts';
 import { useAgentName, useTitle } from '../hooks.ts';
 import { whyText } from '../labels.ts';
@@ -443,6 +459,9 @@ const REMOTE_STATE: Record<RemoteState, MessageKey> = {
 
 /** Opens an address outside the Shell (the declared host's way, else a new tab). */
 const openTab = (url: string): void => openExternal(url);
+
+/** A message key and its values, as text. */
+const said = (what: Said): string => t(what.key, what.vars);
 
 /** The connect form: the site's address and a name for it (suggested from the address until typed over). */
 function ConnectForm({ host, name, error, taken }: { host: string; name: string; error: string; taken: string[] }) {
@@ -874,6 +893,363 @@ function PublishSection() {
   );
 }
 
+// ---- "Anyone with the link": sharing to the web through the share service -------------------------------------------
+
+/** Signing this computer in to the share service: the button, the code to check, or why it failed. */
+function WebSignIn({ host }: { host: string }) {
+  const signIn = useShell((state) => state.webShare.signIn);
+  switch (signIn.step) {
+    case 'idle':
+      return (
+        <div className={cn(ROW, 'items-start')}>
+          <Circle>
+            <Globe className="size-4" />
+          </Circle>
+          <div className="min-w-0 flex-1 pt-0.5 text-xs text-fg-muted">
+            {t('wsIntro')} {t('wsSignInHint', { host })}
+          </div>
+          <Button size="lg" variant="ghost" className={PILL} data-webshare-signin="" onClick={() => void signInWebShare()}>
+            {t('wsSignIn')}
+          </Button>
+        </div>
+      );
+    case 'starting':
+      return (
+        <div role="status" className="mt-2 flex items-center gap-2 rounded-xl border border-line p-3 text-fg-muted">
+          <LoaderCircle className="size-4 animate-spin" />
+          {t('wsSigningIn')}
+        </div>
+      );
+    case 'code': {
+      const { start } = signIn;
+      return (
+        <div data-webshare-code="" className="mt-2 rounded-xl border border-line p-3">
+          <div className="font-medium">{t('wsCodeTitle', { host: hostLabel(start.endpoint) })}</div>
+          <p className="mb-2 mt-1 text-xs text-fg-muted">{t('wsCodeBody')}</p>
+          <div aria-label={start.user_code.split('').join(' ')} className="mb-2.5 select-all rounded-lg bg-surface-2 py-2 text-center font-mono text-xl font-semibold tracking-[0.2em]">
+            {start.user_code}
+          </div>
+          <p className="mb-2 mt-0 text-xs text-fg-muted">{t('wsCodeOpened')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="lg" variant="primary" icon={<ExternalLink className="size-3.5" />} onClick={() => openTab(start.verification_uri_complete)}>
+              {t('wsOpenSignIn')}
+            </Button>
+            <span role="status" className="flex flex-1 items-center gap-1.5 text-xs text-fg-muted">
+              <LoaderCircle className="size-3.5 animate-spin" />
+              {t('wsWaiting')}
+            </span>
+            <Button size="lg" variant="ghost" onClick={() => cancelWebShareSignIn()}>
+              {t('cancel')}
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    case 'failed':
+      return (
+        <div data-webshare-signin-failed="" className="mt-2 rounded-xl border border-line p-3">
+          <div role="alert" className="text-xs text-danger">
+            {signIn.error}
+          </div>
+          <div className="mt-2.5 flex justify-end gap-2">
+            <Button size="lg" variant="ghost" onClick={() => cancelWebShareSignIn()}>
+              {t('cancel')}
+            </Button>
+            <Button size="lg" onClick={() => void signInWebShare()}>
+              {t('wsTryAgain')}
+            </Button>
+          </div>
+        </div>
+      );
+  }
+}
+
+/** The confirmation before a first share: what goes and what stays here, who can see it, the copy choice, the terms. */
+function WebShareConfirmBox({ facts }: { facts: WebShareFacts }) {
+  const [allowCopy, setAllowCopy] = useState(true);
+  const headingId = useId();
+  const share = useRef<HTMLButtonElement>(null);
+  const left = leftOutLines(facts.left_out);
+  const counted = factsLine(facts);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => share.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <form
+      data-webshare-confirm=""
+      role="group"
+      aria-labelledby={headingId}
+      className="mt-2 rounded-xl border border-line p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (facts.can_share) void startWebShare(allowCopy);
+      }}
+    >
+      <div id={headingId} className="font-medium">
+        {t('wsConfirmTitle', { title: facts.title })}
+      </div>
+      <div data-webshare-facts="" className="mt-1 text-xs text-fg-muted">
+        {t(counted.key, counted.vars)} · {hostLabel(facts.endpoint)}
+      </div>
+      {left.length ? (
+        <div data-webshare-left-out="" className="mt-2 text-xs text-fg-muted">
+          {t('wsLeftOut')}
+          <ul className="m-0 mt-0.5 list-disc pl-4">
+            {left.map((line) => (
+              <li key={line.key}>{t(line.key, line.vars)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <p className="mb-0 mt-2 text-xs">{t('wsAnyoneCanView')}</p>
+      {facts.can_share ? (
+        <>
+          <label className="mt-2 flex items-start gap-2 text-xs">
+            <input type="checkbox" data-webshare-allow-copy="" className="mt-0.5" checked={allowCopy} onChange={(event) => setAllowCopy(event.target.checked)} />
+            <span>
+              <span className="font-medium">{t('wsAllowCopy')}</span>
+              <span className="block text-fg-muted">{t('wsAllowCopyHint')}</span>
+            </span>
+          </label>
+          <p className="mb-0 mt-2 text-xs text-fg-muted">
+            {t('wsAgree')}{' '}
+            {facts.terms_url ? (
+              <a href={facts.terms_url} target="_blank" rel="noopener" className="text-accent hover:underline" onClick={(event) => (event.preventDefault(), openTab(facts.terms_url))}>
+                {t('wsTermsLink')}
+              </a>
+            ) : null}
+            {facts.terms_url && facts.privacy_url ? ' · ' : null}
+            {facts.privacy_url ? (
+              <a href={facts.privacy_url} target="_blank" rel="noopener" className="text-accent hover:underline" onClick={(event) => (event.preventDefault(), openTab(facts.privacy_url))}>
+                {t('wsPrivacyLink')}
+              </a>
+            ) : null}
+          </p>
+        </>
+      ) : (
+        <div role="alert" data-webshare-refusal={facts.refusal?.code ?? ''} className="mt-2 text-xs text-danger">
+          {t('wsCannotShare', { reason: facts.refusal ? refusalText(facts.refusal, said) : t('wsFailed', { error: '' }) })}
+        </div>
+      )}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button ref={facts.can_share ? undefined : share} size="lg" onClick={() => closeWebShareConfirm()}>
+          {t('cancel')}
+        </Button>
+        {facts.can_share ? (
+          <Button ref={share} type="submit" size="lg" variant="primary" data-webshare-share="">
+            {t('wsShare')}
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** An upload under way: how far, as a bar and a sentence. */
+function WebShareProgressRow({ progress }: { progress: WebShareProgress }) {
+  const text = progressText(progress);
+  const value = Math.round(progressShare(progress) * 100);
+  return (
+    <div data-webshare-progress={progress.phase} className="mt-1">
+      <div role="progressbar" aria-label={t(text.key, text.vars)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+        <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${value}%` }} />
+      </div>
+      <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-fg-muted">
+        <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+        {t(text.key, text.vars)}
+      </div>
+    </div>
+  );
+}
+
+/** One on/off setting of a share, off while a change runs. */
+function WebShareSwitch({ label, hint, checked, disabled, onChange, which }: { label: string; hint?: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void; which: string }) {
+  return (
+    <div data-webshare-setting={which} data-on={checked ? 'true' : 'false'}>
+      <label className="flex min-h-9 cursor-default items-center gap-3 py-1">
+        <span className="min-w-0 flex-1">{label}</span>
+        <SwitchInput checked={checked} disabled={disabled} aria-label={label} onChange={onChange} />
+      </label>
+      {hint ? <div className="-mt-1 mb-1 text-xs text-fg-muted">{hint}</div> : null}
+    </div>
+  );
+}
+
+/** A shared artifact: its link (Copy, Open), when it was updated, "behind" with Update now, the switches, Stop. */
+function WebShared({ status, enabled, signedIn }: { status: WebShareStatusView; enabled: boolean; signedIn: boolean }) {
+  const layers = useContext(LayersContext);
+  const busy = useShell((state) => state.webShare.busy);
+  const share = status.share!;
+  const updating = busy === 'update' || (isRunning(status.progress) && status.progress.kind === 'update');
+  const note = autoNote(status.auto, (iso) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }));
+  return (
+    <div data-webshare-shared="">
+      <div className={ROW} title={share.url}>
+        <Circle>
+          <Globe className="size-4" />
+        </Circle>
+        <div className="min-w-0 flex-1">
+          <div data-webshare-url="" className="truncate">
+            {share.url}
+          </div>
+          <div data-webshare-updated="" className="truncate text-xs text-fg-muted">
+            {t('wsUpdatedAgo', { when: ago(share.updated_at) })}
+          </div>
+        </div>
+        <CopyButton which="webshare" url={share.url} />
+        <IconButton label={t('pubOpen')} size="lg" icon={<ExternalLink className="size-4" />} onClick={() => openTab(share.url)} />
+      </div>
+      {!enabled ? (
+        <p role="status" className="mb-0 mt-1 text-xs text-warning">
+          {t('wsOffShared')}
+        </p>
+      ) : isRunning(status.progress) && status.progress.kind === 'update' ? (
+        <WebShareProgressRow progress={status.progress} />
+      ) : status.behind ? (
+        <div data-webshare-behind="" role="status" className="mt-1 flex items-center gap-2 text-xs text-fg-muted">
+          <span className="min-w-0 flex-1">{t('wsBehind')}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={PILL}
+            disabled={!!busy || !signedIn}
+            data-webshare-update=""
+            icon={updating ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}
+            onClick={() => void updateWebShare()}
+          >
+            {updating ? t('wsUpdating') : t('wsUpdateNow')}
+          </Button>
+        </div>
+      ) : null}
+      {note && enabled ? (
+        <p data-webshare-auto-note={status.auto.code ?? ''} className="mb-0 mt-1 text-xs text-warning">
+          {t(note.key, note.vars)}
+        </p>
+      ) : null}
+      {enabled ? (
+        <div className="mt-1">
+          <WebShareSwitch which="auto" label={t('wsAuto')} hint={share.auto ? t('wsAutoHint') : undefined} checked={share.auto} disabled={!!busy || !signedIn} onChange={(on) => void setWebShareSetting({ auto: on })} />
+          <WebShareSwitch which="allow-copy" label={t('wsAllowCopies')} checked={share.allow_copy} disabled={!!busy || !signedIn} onChange={(on) => void setWebShareSetting({ allow_copy: on })} />
+        </div>
+      ) : null}
+      <div className="mt-2 flex justify-end">
+        <Button
+          size="lg"
+          variant="ghost"
+          className="text-danger"
+          disabled={!!busy}
+          data-webshare-stop=""
+          icon={busy === 'stop' ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}
+          onClick={() =>
+            layers.ask({
+              title: t('wsStopTitle'),
+              body: t('wsStopBody'),
+              ok: t('wsStop'),
+              run: () => void stopWebShare(),
+            })
+          }
+        >
+          {busy === 'stop' ? t('wsStopping') : t('wsStop')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Who this computer is signed in as, Sign out, and the service's own page for every share. */
+function WebShareAccountRow({ account }: { account: WebShareAccountView }) {
+  const busy = useShell((state) => state.webShare.busy);
+  const manage = manageUrl(account.endpoint);
+  return (
+    <div data-webshare-account="" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-fg-muted">
+      <span className="min-w-0 flex-1 truncate">{t('wsAccount', { host: hostLabel(account.endpoint), name: account.user?.name || account.user?.id || '' })}</span>
+      <a
+        href={manage}
+        target="_blank"
+        rel="noopener"
+        data-webshare-manage=""
+        className="text-accent hover:underline"
+        onClick={(event) => {
+          event.preventDefault();
+          openTab(manage);
+        }}
+      >
+        {t('wsManageAll')}
+      </a>
+      <button type="button" data-webshare-signout="" disabled={!!busy} className="text-accent hover:underline disabled:opacity-45" onClick={() => void signOutWebShare()}>
+        {t('wsSignOut')}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * "Anyone with the link" in the local Share tab: sharing a read-only copy to the web through the share service. Signed
+ * out: what it does, and Sign in. Signed in: Share…, which asks first. Uploading: how far. Shared: the link and its
+ * settings, and Stop. With sharing turned off on this computer it shows only a link shared before (and Stop).
+ */
+function WebShareSection() {
+  const account = useShell((state) => state.webShare.account);
+  const status = useShell((state) => state.webShare.status);
+  const confirm = useShell((state) => state.webShare.confirm);
+  const error = useShell((state) => state.webShare.error);
+  const signInStep = useShell((state) => state.webShare.signIn.step);
+  const stage = webShareStage(account, status);
+  if (stage === 'loading' || stage === 'off' || !account || !status) return null;
+  const host = hostLabel(account.endpoint);
+  const ended = !status.share && status.ended ? endedText(status.ended) : null;
+  return (
+    <section data-webshare={stage} aria-label={t('wsTitle')}>
+      <Label>{t('wsTitle')}</Label>
+      {ended ? (
+        <div role="status" data-webshare-ended={status.ended?.status} className="mb-1 flex items-start gap-1.5 text-xs text-warning">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 break-words">
+            {t(ended.key, ended.vars)} {t(status.ended?.status === 'removed' ? 'wsShareAgainRemoved' : 'wsShareAgain')}
+          </span>
+        </div>
+      ) : null}
+      {stage === 'shared' ? (
+        <>
+          <WebShared status={status} enabled={account.enabled} signedIn={account.signedIn} />
+          {!account.signedIn && account.enabled ? <WebSignIn host={host} /> : null}
+        </>
+      ) : stage === 'uploading' ? (
+        <WebShareProgressRow progress={status.progress!} />
+      ) : stage === 'signed_out' ? (
+        <WebSignIn host={host} />
+      ) : confirm.step === 'open' ? (
+        <WebShareConfirmBox facts={confirm.facts} />
+      ) : (
+        <div className={cn(ROW, 'items-start')}>
+          <Circle>
+            <Globe className="size-4" />
+          </Circle>
+          <div className="min-w-0 flex-1 pt-0.5 text-xs text-fg-muted">{t('wsIntro')}</div>
+          <Button
+            size="lg"
+            variant="ghost"
+            className={PILL}
+            data-webshare-start=""
+            disabled={confirm.step === 'loading'}
+            icon={confirm.step === 'loading' ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}
+            onClick={() => void openWebShareConfirm()}
+          >
+            {confirm.step === 'loading' ? t('wsChecking') : t('wsShareButton')}
+          </Button>
+        </div>
+      )}
+      {account.signedIn && signInStep === 'idle' ? <WebShareAccountRow account={account} /> : null}
+      {error ? (
+        <div role="alert" data-webshare-error="" className="mt-2 text-xs text-danger">
+          {error}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 // ---- the Share tab on a cloud host ----------------------------------------------------------------------------------
 
 const ACCESS_NAME: Record<GeneralAccess, MessageKey> = { restricted: 'accessRestricted', link: 'accessLink', public: 'accessPublic' };
@@ -1213,6 +1589,7 @@ function ShareTab() {
     return (
       <>
         {remotes === null ? <div className="py-3 text-xs text-fg-muted">{t('loading')}</div> : <PublishSection />}
+        <WebShareSection />
         <NetworkDisclosure view={view}>
           <LanSharing view={view} unsupported={unsupported} />
         </NetworkDisclosure>
@@ -1222,6 +1599,7 @@ function ShareTab() {
   return (
     <>
       <LanSharing view={view} unsupported={unsupported} />
+      <WebShareSection />
       <PublishSection />
     </>
   );
@@ -1434,6 +1812,7 @@ export function SharePanel() {
   const store = useShell.getState();
   const shared = isShared(view, report, artifact);
   const webUrl = useShell((state) => (state.boot && !state.boot.cloud ? (state.artifact?.remote?.url ?? null) : null));
+  const webShareUrl = useShell((state) => (state.boot && !state.boot.cloud ? (state.artifact?.webShare?.url ?? null) : null));
   const [asking, setAsking] = useState<AskSpec | null>(null);
   const menus = useRef(new Set<string>());
   const menuEscapedAt = useRef(0);
@@ -1474,6 +1853,18 @@ export function SharePanel() {
     };
   }, [open]);
 
+  // Sharing to the web (local only: `refreshWebShare` does nothing elsewhere): read while open, polled for an upload's
+  // progress and for "behind"; the service is asked once whether the share still stands.
+  useEffect(() => {
+    if (!open) return;
+    void refreshWebShare().then(() => checkWebShare());
+    const timer = setInterval(() => void refreshWebShare(), 4000);
+    return () => {
+      clearInterval(timer);
+      webSharePanelClosed();
+    };
+  }, [open]);
+
   // A v1 page's downloads, once it reports it has some (a page with `formats` lists them in its report).
   const v1Exports = !!report.exports && !report.formats?.length;
   useEffect(() => {
@@ -1487,6 +1878,7 @@ export function SharePanel() {
       case 'escape-key':
         // The top layer first: the confirm box, then a menu (which closes itself), then the panel.
         if (askingRef.current) return setAsking(null);
+        if (useShell.getState().webShare.confirm.step === 'open') return closeWebShareConfirm();
         if (menus.current.size || performance.now() - menuEscapedAt.current < 250) return;
         break;
       case 'outside-press': {
@@ -1510,7 +1902,7 @@ export function SharePanel() {
           <Button
             size="lg"
             variant="ghost"
-            title={[t('share'), shared ? t(view?.cloud ? 'sharedWithOthers' : 'sharedOnNetwork') : '', webUrl ? t('pubCloudAt', { url: webUrl }) : ''].filter(Boolean).join(' · ')}
+            title={[t('share'), shared ? t(view?.cloud ? 'sharedWithOthers' : 'sharedOnNetwork') : '', webUrl ? t('pubCloudAt', { url: webUrl }) : '', webShareUrl ? `${t('wsSharedMark')}: ${webShareUrl}` : ''].filter(Boolean).join(' · ')}
             aria-label={t('share')}
             className="gap-1.5 px-2 font-normal data-[popup-open]:bg-hover"
             icon={<Share2 className="size-4" />}
@@ -1520,6 +1912,11 @@ export function SharePanel() {
             {webUrl ? (
               <span data-share-published="" aria-label={t('pubCloudMark')} className="inline-flex text-accent max-sm:hidden">
                 <Cloud className="size-3.5" />
+              </span>
+            ) : null}
+            {webShareUrl ? (
+              <span data-share-webshare="" aria-label={t('wsSharedMark')} className="inline-flex text-accent max-sm:hidden">
+                <Globe className="size-3.5" />
               </span>
             ) : null}
           </Button>

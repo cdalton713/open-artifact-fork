@@ -12,6 +12,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -660,9 +661,9 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
 
   /**
    * The person's own profile for an app `name`: its `start` is a script that records its arguments in `ran` and prints
-   * the session id `session`. `remove()` takes the profile away again.
+   * the session id `session`, with the fields of `start` added. `remove()` takes the profile away again.
    */
-  const launcherApp = (name, title, session) => {
+  const launcherApp = (name, title, session, start = {}) => {
     const ran = path.join(ctx.home, `${name}-ran.json`);
     const script = path.join(ctx.home, `${name}.mjs`);
     fs.writeFileSync(
@@ -682,6 +683,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
           args: ['new-conversation', ['--model=${model}'], ['--title=${title}'], '--', '${text}'],
           session: 'response.newConversation.conversationId',
           models: [{ id: 'fast', label: 'Fast' }, { id: 'pro', label: 'Pro' }],
+          ...start,
         },
       }),
     );
@@ -720,6 +722,113 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     } finally {
       await page.close();
       app.remove();
+    }
+  });
+
+  it('an app whose profile says where it lists its models (modelsFrom): New session offers the running app\'s own models, and Hand over passes the one picked', T, async () => {
+    // A stand-in for the app's local server: it answers only with the token from the app's own file.
+    const asked = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        asked.push({ url: req.url, method: req.method, token: req.headers['x-app-token'] ?? null, body });
+        if (req.headers['x-app-token'] !== 'hub-secret') return res.writeHead(403).end('{}');
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            response: {
+              models: { 'neon-high': { displayName: 'Neon (High)' }, 'carbon-low': { displayName: 'Carbon (Low)' }, 'hidden-worker': { displayName: 'Worker' } },
+              agentModelSorts: [{ groups: [{ modelIds: ['neon-high', 'carbon-low'] }] }],
+            },
+          }),
+        );
+      });
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    const hubs = path.join(ctx.home, 'e2e-lister-hubs');
+    fs.mkdirSync(hubs, { recursive: true });
+    fs.writeFileSync(path.join(hubs, 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: server.address().port, token: 'hub-secret' }));
+    const app = launcherApp('e2e-lister', 'Lister App', 'listed-1', {
+      envFile: { dir: hubs, pattern: '^hub_\\d+\\.json$', pid: 'pid' },
+      env: { LISTER_PORT: '${file.httpPort}' },
+      modelsFrom: {
+        url: 'http://127.0.0.1:${file.httpPort}/models',
+        headers: { 'x-app-token': '${file.token}' },
+        ids: 'response.agentModelSorts.*.groups.*.modelIds.*',
+        label: 'response.models.${id}.displayName',
+      },
+    });
+    const id = await emptyOf('design', 'Lister poster');
+    const SESSION = "document.querySelector('[data-testid=empty-hand-over-session]')";
+    const MODEL = "document.querySelector('[data-testid=empty-hand-over-model]')";
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}`, { ready: "!!document.querySelector('[data-testid=empty-hand-over-box]')", ignore: [/favicon\.ico/] });
+    try {
+      await page.evaluate(pickIn(SESSION, 'app:profile:e2e-lister'));
+      // The app's models, in its order and with its labels, in place of the profile's own; the app's default first.
+      assert.ok(await page.waitFor(`${MODEL}?.options.length === 3`, 10000), 'the app\'s models are not listed');
+      assert.deepEqual(await page.evaluate(`[...${MODEL}.options].map(o => o.textContent)`), ['Default model', 'Neon (High)', 'Carbon (Low)']);
+      assert.deepEqual([asked[0]?.method, asked[0]?.url, asked[0]?.token, asked[0]?.body], ['POST', '/models', 'hub-secret', '{}']);
+      await page.evaluate(pickIn(MODEL, 'carbon-low'));
+      await clickOn(page, '[data-testid=empty-hand-over-button]');
+      assert.ok(await until(() => ctx.daemon.store.require(id).owner?.session === 'listed-1', 15000), JSON.stringify(ctx.daemon.store.require(id).owner));
+      assert.deepEqual(app.args().slice(0, 4), ['new-conversation', '--model=carbon-low', '--title=Lister poster', '--']);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+      app.remove();
+      server.close();
+    }
+  });
+
+  it('an agent of an app that hosts several (Paseo) is offered as its own choice: its models and thinking options are listed, and New session runs the app\'s command line with the ones picked', { ...T, skip: process.platform === 'win32' }, async () => {
+    // A stand-in for Paseo's command line: its daemon runs, Claude is available, and `run` records its arguments.
+    const ran = path.join(ctx.home, 'e2e-paseo-ran.json');
+    const script = path.join(ctx.home, 'e2e-paseo');
+    fs.writeFileSync(
+      script,
+      `#!${process.execPath}\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nconst say = (v) => console.log(JSON.stringify(v));\n` +
+        `if (args[0] === 'daemon') say({ localDaemon: 'running' });\n` +
+        `else if (args[0] === 'provider' && args[1] === 'ls') say([{ provider: 'claude', label: 'Claude', status: 'available', enabled: 'Enabled' }, { provider: 'codex', label: 'Codex', status: 'unavailable', enabled: 'Enabled' }]);\n` +
+        `else if (args[0] === 'provider' && args[1] === 'models') say([{ model: 'Opus 5.5', id: 'claude-opus-5-5', thinkingOptionIds: ['low', 'medium', 'high'], defaultThinkingOptionId: 'medium' }, { model: 'Haiku 5.5', id: 'claude-haiku-5-5', thinkingOptionIds: [] }]);\n` +
+        `else if (args[0] === 'run') { fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify(args)); say({ agentId: 'paseo-agent-1', status: 'running' }); }\n` +
+        `else process.exit(2);\n`,
+      { mode: 0o755 },
+    );
+    const had = process.env.OPEN_ARTIFACT_PASEO;
+    process.env.OPEN_ARTIFACT_PASEO = script;
+    const id = await emptyOf('design', 'Paseo poster');
+    const SESSION = "document.querySelector('[data-testid=empty-hand-over-session]')";
+    const MODEL = "document.querySelector('[data-testid=empty-hand-over-model]')";
+    const EFFORT = "document.querySelector('[data-testid=empty-hand-over-effort]')";
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}`, { ready: "!!document.querySelector('[data-testid=empty-hand-over-box]')", ignore: [/favicon\.ico/] });
+    try {
+      // Only the agent Paseo can run now, named with the app.
+      assert.ok(await page.waitFor(`[...${SESSION}.options].some(o => o.value === 'app:host:paseo:claude')`, 10000), 'Paseo\'s agent is not offered');
+      assert.equal(await page.evaluate(`[...${SESSION}.options].find(o => o.value === 'app:host:paseo:claude').textContent`), 'New session in Paseo · Claude');
+      assert.equal(await page.evaluate(`[...${SESSION}.options].some(o => o.value === 'app:host:paseo:codex')`), false);
+      await page.evaluate(pickIn(SESSION, 'app:host:paseo:claude'));
+      assert.ok(await page.waitFor(`${MODEL}?.options.length === 3`, 10000), 'Paseo\'s models are not listed');
+      assert.deepEqual(await page.evaluate(`[...${MODEL}.options].map(o => o.textContent)`), ['Default model', 'Opus 5.5', 'Haiku 5.5']);
+      await page.evaluate(pickIn(MODEL, 'claude-opus-5-5'));
+      // Its thinking options are the model's efforts, on the model's own default.
+      assert.ok(await page.waitFor(`${EFFORT}?.options.length === 3`, 10000), 'the thinking options are not listed');
+      assert.deepEqual(await page.evaluate(`[[...${EFFORT}.options].map(o => o.textContent), ${EFFORT}.value]`), [['Effort: Low', 'Effort: Medium', 'Effort: High'], 'medium']);
+      await page.evaluate(pickIn(EFFORT, 'high'));
+      await clickOn(page, '[data-testid=empty-artifact-brief]');
+      await page.type('- a poster, started in Paseo');
+      await clickOn(page, '[data-testid=empty-hand-over-button]');
+      assert.ok(await until(() => fs.existsSync(ran), 15000), 'paseo run was not called');
+      const args = JSON.parse(fs.readFileSync(ran, 'utf8'));
+      assert.deepEqual(args.slice(0, 7), ['run', '--no-wait', '--json', '--provider=claude', '--model=claude-opus-5-5', '--thinking=high', `--cwd=${ctx.daemon.store.require(id).root}`]);
+      assert.deepEqual(args.slice(7, 9), ['--title=Paseo poster', '--']);
+      assert.match(args[9], /^- a poster, started in Paseo\n\nTake over artifact open-artifact:\/\/artifact\//);
+      // Paseo says no session id: the new session takes the artifact over itself.
+      assert.equal(ctx.daemon.store.require(id).owner, null);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+      if (had === undefined) delete process.env.OPEN_ARTIFACT_PASEO;
+      else process.env.OPEN_ARTIFACT_PASEO = had;
     }
   });
 

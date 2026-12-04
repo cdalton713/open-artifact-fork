@@ -524,6 +524,9 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
   所有人被登出时，它就失效。
 - **`OA_PAGE_NETWORK`**（`vars` 里的一项）：`self`（默认），页面只能访问自己的源；`https`，还能访问任意 https 源。其他值会
   让站点报配置错误，并写出这个变量名。
+- **`OA_PAGE_CDN_ORIGINS`**（`vars` 里的一项）：用逗号分隔的 https 源，页面只能从这些源加载脚本、样式表和字体（CDN），
+  不能做别的，和 Node 一样（见 [Page 作品](hosting.zh-CN.md#page-作品)）。带路径、通配符或 http 会让站点报配置错误，并写出
+  这个变量名。
 - **`OA_SAMPLE`** 和 **`OA_SAMPLE_ENDPOINTS`**（`vars` 里的项）：页面的 `sample` 和编辑器里用模型的功能用看的人自己的 key，
   和 Node 一样（`viewer-key`，默认，或 `off`；endpoint 列表只能是 https 源）。见
   [调用模型的页面和编辑器](hosting.zh-CN.md#调用模型的页面和编辑器)。其他值会让站点报配置错误，并写出这个变量名。

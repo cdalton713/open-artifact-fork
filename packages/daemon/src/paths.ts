@@ -106,6 +106,12 @@ export const files = {
   servers: (): string => join(openArtifactHome(), 'servers'),
   /** Cloud remotes and their tokens (`remotes.json`, mode 0600). */
   remotes: (): string => join(openArtifactHome(), 'remotes.json'),
+  /** The share service's device tokens, by endpoint (mode 0600; `web-share.ts`). */
+  shareAccounts: (): string => join(openArtifactHome(), 'share-accounts.json'),
+  /** First shares created at the share service and not committed yet: deleted at the next start (`web-share.ts`). */
+  sharePending: (): string => join(openArtifactHome(), 'share-pending.json'),
+  /** Shares that ended without this computer stopping them (taken down, stopped elsewhere), by artifact (`web-share.ts`). */
+  shareEnded: (): string => join(openArtifactHome(), 'share-ended.json'),
   /** Install-time cloud presets for machines that cannot set environment variables (`preset.json`, read at start). */
   preset: (): string => join(openArtifactHome(), 'preset.json'),
   /** The installed types (`types install`): `$OPEN_ARTIFACT_INSTALLED_TYPES`, else `<home>/types`. */

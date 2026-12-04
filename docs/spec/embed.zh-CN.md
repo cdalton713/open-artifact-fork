@@ -115,6 +115,26 @@ Shell 读取 `GET /api/open-artifact.embed`（`hosts`：已连接适配器在 `c
 
 选项：`url`、`harness`、`workspace`、`agentName`、`theme`、`onOpenArtifact(artifact)`（设置 `caps.artifacts`）、`onOpenSession({ session, harness })`、`onNewSession({ prompt, artifact })`、`onReady()`、`onError`、`window`。返回 `{ setTheme(theme), destroy() }`。
 
+## 快照视图
+
+给自己挂载 Shell 的 `App`、向任何持有链接的人展示只读快照的页面（[做法](../integrating/embedding.zh-CN.md#给持有链接者看的只读快照)）。启动数据的部分在 `packages/protocol/src/library.ts`；操作的部分在 `packages/shell/src/shell/snapshot.ts`。
+
+`ShellBoot.snapshot`（`ShellSnapshot`）：存在时，顶栏是快照视图，Shell 把启动数据当作 `typeServer: { role: 'viewer' }`。
+
+| 字段 | |
+| --- | --- |
+| `brand?` | `{ label, href, logoUrl? }`：左边的“首页”链接（同一标签页打开）。没有 `logoUrl`：显示 Open Artifact 标志。`href` 和 `logoUrl` 必须是 `https:`/`http:` 地址或本源上的路径，`label` 1–120 个字符；否则不显示品牌 |
+| `updatedAt?` | ISO 8601：“更新于 27 分钟前”，完整日期和时间作为提示；解析不了的时间不显示 |
+
+`setSnapshotActions({ main?, menu? })` 设置顶栏在启动数据之外提供的内容；再调一次会把两者都换掉（正在运行的操作不再跟踪，按钮回到空闲）。不是快照视图时不起作用。
+
+| 字段 | |
+| --- | --- |
+| `main?` | `{ label, icon, run({ progress }) }`，或 `null`：主操作。`run` 可以返回 promise；运行期间按钮处于忙碌状态（`aria-busy`，显示“处理中…”或最后一次 `progress(text)`），再按不起作用；结束后回到空闲，抛错或 reject 时进入失败状态（显示错误信息，没有则显示“没有成功，再试一次”），再按一次会重新运行 |
+| `menu?` | “更多”菜单的行，按顺序：`{ label, icon?, href }`（一个 `<a>`，`target="_blank"`，`rel="noopener noreferrer nofollow"`；地址不安全的行会被去掉）或 `{ label, icon?, run() }`。为空：没有菜单 |
+
+供测试用的数据属性：`header[data-shell-snapshot]`、`[data-shell-snapshot-brand]`、`[data-shell-title]`、`[data-shell-snapshot-readonly]`、`time[data-shell-snapshot-updated]`、`[data-shell-snapshot-main="idle|busy|failed"]`、`[data-shell-snapshot-more]`。
+
 ## 远程页面
 
 `remotePolicyOf`、`remoteGate` 以及类型 `RemotePagePolicy`、`AllowRemote` 从 kit 的主入口导出，给自己把关远程页面的应用用（[远程类型](../integrating/remote-types.zh-CN.md#显示远程页面)）。

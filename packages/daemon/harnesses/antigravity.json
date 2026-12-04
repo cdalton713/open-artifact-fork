@@ -79,6 +79,15 @@
       "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}"
     },
     "session": "response.newConversation.conversationId",
+    "modelsFrom": {
+      "url": "http://127.0.0.1:${file.httpPort}/exa.language_server_pb.LanguageServerService/GetAvailableModels",
+      "headers": {
+        "Connect-Protocol-Version": "1",
+        "x-codeium-csrf-token": "${file.csrfToken}"
+      },
+      "ids": "response.agentModelSorts.*.groups.*.modelIds.*",
+      "label": "response.models.${id}.displayName"
+    },
     "models": [
       {
         "id": "flash_lite",

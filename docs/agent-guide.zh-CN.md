@@ -167,7 +167,8 @@ open-artifact types pack <id|文件夹> [--out <文件|文件夹>]              
 - **分享、发布与删除由用户决定**：
   - 绝不自行开启分享或生成分享链接；需要分享或导出时，打开对应 UI 面板交给用户操作（`Artifact {action: "open", url, panel: "share"}` 或 `panel: "export"`）。
   - 未经用户明确要求和授权，不要执行 `open-artifact publish`、`unpublish` 或 `remote` 命令。
-  - 仅在用户明确要求时才 `delete` 作品，或 `adopt` 别的会话拥有的作品（注意：`delete` 仅移出列表，磁盘上的文件夹仍会保留，需告知用户）。
+  - 把作品分享到网上（分享服务上的只读链接）只能由用户本人做：没有工具能做，`open-artifact share` 和 `open-artifact account login` 在你的会话里会被拒绝。为用户打开分享面板（`Artifact {action: "open", url, panel: "share"}`，其中的“任何拿到链接的人”一节），或请用户在自己的终端里运行 `open-artifact share <id>`（见[把作品分享到网上](sharing.zh-CN.md)）；`open-artifact share <id> --status --json` 你可以读。
+  - 仅在用户明确要求时才 `delete` 作品，或 `adopt` 别的会话拥有的作品（注意：`delete` 仅移出列表，磁盘上的文件夹仍会保留，需告知用户；已分享到网上的链接仍然有效，答复里的 `web_share` 会给出它：告诉用户，由用户停止）。
   - 用户在主页新建或从文件夹添加的作品不属于任何会话（`owner` 为空），直到有会话 adopt 它、通过工具写它（文件、数据行、会写入的类型动作；只读不算），或者用户在它的页面上把它交给某个会话（在 Ask 面板里，或者在空作品自己的页面上，那里还会写明要做什么：此刻在线的会话，让能新开会话的应用为它新开一个，或者一个最近用过的会话：它的应用会用一条消息唤醒它，说用户把这份作品交给了它）。用户也可以在那里把一份已有会话拥有的作品转给别的会话或新会话；被转走的那个会话不会再收到这份作品页面发来的消息。消息说这是用户新建的、用户选了你或者把它交给了你时，先调 `Artifact {action: "adopt", url}` 取类型说明，刚调过就不用。从空白开始的作品（在主页新建时，或在 Shell 里点「从空白开始」，后者不改变归属）已经有该类型的初始文件，可能还有用户自己写的内容：改之前先读，在原有内容上修改，不要整体替换。接管消息给的 url 调 `adopt` 返回 `not_found` 时，说明这条消息来自另一个 home 上的 Open Artifact 应用（比如开发版 Desktop 自己的 home，或另一个 `OPEN_ARTIFACT_HOME`）：不要改为按文件夹 adopt，那个应用的页面看不到你写的内容；请告诉用户从你这个 home 上的应用发消息，或者把你连到那个应用的 home。
   - 模型来源和许可由用户决定：哪个模型替页面回答、哪些页面可以用模型或连接器、限额是多少，都在用户的对话框、页面的 **AI 模型**面板和**设置 → 模型**里定，不由你定。不要编辑 `models.json`、`grants.json` 或 `connectors.json`；改它们的接口会拒绝来自你会话内部的请求。见[设置](settings.zh-CN.md#模型允许和连接器)。
   - 设置同样由用户决定：`open-artifact config set | unset`（作品放哪、Open Artifact 文件夹、端口）在 agent 会话里会被拒绝，也不要替用户去编辑任何一份设置文件。`open-artifact config` 和 `config get <key>` 只读取，在哪都能用。见[设置](settings.zh-CN.md)。

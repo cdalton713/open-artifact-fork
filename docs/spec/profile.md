@@ -42,7 +42,7 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 | `markers` | string[] | yes | environment variables the harness sets in its agent's commands (person-only commands are refused where they are set) |
 | `hookDialect` | name or mapping | yes | the hook format ([below](#hook-dialects)) |
 | `nudge` | `{ command, args, env?, envFile? }` | **no** | the command that starts a turn in an idle session |
-| `start` | `{ command, args, env?, envFile?, session?, models? }` | **no** | the command that starts a new session of the app for an artifact no session owns ([below](#start)) |
+| `start` | `{ command, args, env?, envFile?, session?, models?, modelsFrom? }` | **no** | the command that starts a new session of the app for an artifact no session owns ([below](#start)) |
 | `generate` | `{ command, args, input, output, isolation, models?, efforts?, listModels?, knownModels?, env?, images? }` | **no** | the command line that writes text for a page's model call ([below](#generate)) |
 | `sessionWorkspace` | `"codex-rollout"` | **no** | how to find a session's folder when nothing said it |
 | `caps` | `AdapterCaps` | yes | how far the harness goes in each dimension ([Harness API](harness-api.md#adaptercaps)) |
@@ -108,6 +108,12 @@ adapter declares `caps.sessions.start` is asked with `session.start` instead.
     "envFile": { "dir": "~/.gemini/antigravity/daemon", "pattern": "^hub_\\d+\\.json$", "pid": "pid" },
     "env": { "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:${file.httpPort}", "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}" },
     "session": "response.newConversation.conversationId",
+    "modelsFrom": {
+      "url": "http://127.0.0.1:${file.httpPort}/exa.language_server_pb.LanguageServerService/GetAvailableModels",
+      "headers": { "Connect-Protocol-Version": "1", "x-codeium-csrf-token": "${file.csrfToken}" },
+      "ids": "response.agentModelSorts.*.groups.*.modelIds.*",
+      "label": "response.models.${id}.displayName"
+    },
     "models": [{ "id": "flash_lite", "label": "Flash Lite" }, { "id": "flash", "label": "Flash" }, { "id": "pro", "label": "Pro" }]
   }
 }
@@ -116,21 +122,24 @@ adapter declares `caps.sessions.start` is asked with `session.start` instead.
 | Key | Means |
 | --- | --- |
 | `command`, `env`, `envFile` | as a nudge's |
-| `args` | the arguments (at most 64). Exactly one is `${text}` alone, outside any group: the session's first message (what the person wrote, then the take-over prompt), passed as one argument. A list inside the list is an optional group (at most 8 arguments): `${model}` (the id the person picked from `models`) and `${title}` (the artifact's title, made one line, at most 200 characters) may only be in a group. A group is left out whole when a value it names is missing, or when a value would begin one of its arguments with `-`, where the command could take it for an option |
+| `args` | the arguments (at most 64). Exactly one is `${text}` alone, outside any group: the session's first message (what the person wrote, then the take-over prompt), passed as one argument. A list inside the list is an optional group (at most 8 arguments): `${model}` (the id the person picked from `models` or `modelsFrom`) and `${title}` (the artifact's title, made one line, at most 200 characters) may only be in a group. A group is left out whole when a value it names is missing, or when a value would begin one of its arguments with `-`, where the command could take it for an option |
 | `session` | where the new session's id is in the JSON the command prints on standard output: field names joined by `.`, at most 8. Found, that session becomes the artifact's owner at once (the daemon learns its folder when the session itself reaches it). Left out or not found, the owner stays empty until the new session adopts the artifact, as its first message says |
-| `models` | `[{ id, label }]`, at most 32, no id twice: the models the person picks from. An id matches `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`. `models` needs a `${model}` group, and a `${model}` group needs `models`. The picker starts on **Default model**, which passes no `${model}`: the app picks. Left out: no picker, and the session runs on the app's default |
+| `models` | `[{ id, label }]`, at most 32, no id twice: the models the person picks from. An id matches `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`. `models` (or `modelsFrom`) needs a `${model}` group, and a `${model}` group needs `models` or `modelsFrom`. The picker starts on **Default model**, which passes no `${model}`: the app picks. Left out: no picker, and the session runs on the app's default. With `modelsFrom`, shown only when the running app does not list its own |
+| `modelsFrom` | `{ url, headers?, body?, ids, label? }`: where the running app lists the models it offers now, shown in place of `models`. The daemon `POST`s `body` (a JSON object, default `{}`) to `url` with `headers` (at most 16; `content-type: application/json` unless one is given) when the picker asks for the app's models, and keeps the answer a minute (`PROFILE_MODELS_TTL_MS`). `url` is `http:` or `https:` on `127.0.0.1`, `localhost` or `[::1]`, and is checked again once filled in; it and the header values may name only `${file.<field>}`, fields of `envFile`, which `modelsFrom` then needs. `ids` is where the model ids are in the JSON answer: field names joined by `.`, at most 12, where `*` is every item of a list (or every value of an object); ids that do not match the `models` pattern are skipped, each id counts once, at most 100 (`PROFILE_MODELS_FROM_MAX`). `label` is where a model's label is, written as `ids`, where a field `${id}` stands for that model's id; none there: the id itself. An app that does not answer in 5 seconds (`PROFILE_MODELS_TIMEOUT_MS`), answers an error or names no models gets `models`, and the daemon's log says why |
 
 The command runs without a shell and for at most 30 seconds (`PROFILE_START_TIMEOUT_MS`); on Windows only an `.exe`
 runs. The app is offered only while the command can run: its program is found and, with an `envFile` that `env`
 reads, the app is running (a file whose process is alive). There is no reasoning effort to pick: `artifacts.start` refuses an
-`effort` for such an app, and a `model` that `models` does not list.
+`effort` for such an app, and a `model` that neither `models` nor the running app's `modelsFrom` list names.
 
 Like `nudge`, `start` is read only from a shipped profile or the person's own file (`harness add`); one in a profile
 an adapter reports in `hello` is dropped and never run.
 
-Shipped: `antigravity`, the example above (`agentapi new-conversation [--model=<tier>] [--title=<title>] -- <text>`,
-pointed at the running app by its hub file). It offers Antigravity's own tiers, Flash Lite, Flash and Pro, and the
-conversation id the command prints becomes the owner; the conversation's hooks then register it with the daemon as any
+Shipped: `antigravity`, the example above (`agentapi new-conversation [--model=<id>] [--title=<title>] -- <text>`,
+pointed at the running app by its hub file). It offers the models Antigravity's own model picker lists (Gemini 4 Neon,
+Carbon and Hydrogen at their thinking levels, for example), in its order, asked of the app's language server
+(`GetAvailableModels`, its `agentModelSorts`); when that does not answer, Antigravity's own tiers, Flash Lite, Flash and
+Pro. The conversation id the command prints becomes the owner; the conversation's hooks then register it with the daemon as any
 conversation's do. Checked by hand against Antigravity 2.37.0 on macOS; not on Windows or Linux.
 
 ### `generate`

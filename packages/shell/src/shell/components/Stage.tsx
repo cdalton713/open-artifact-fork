@@ -15,6 +15,7 @@ import { useAgentName, useCloud, useMayAsk, useRole } from '../hooks.ts';
 import { COVER_FADE_MS, addressWithoutThread, pageAddress, pageOriginOf, withBrief } from '../model.ts';
 import { alignSpin } from '../preboot.ts';
 import { pageBehindDialog } from '../page-inert.ts';
+import { snapshotOf } from '../snapshot.ts';
 import { useBoot, useShell } from '../store.ts';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
 
@@ -260,8 +261,9 @@ export function ProblemState() {
   const status = useShell((state) => state.askStatus);
   const canRetry = useShell((state) => state.canRetry);
   const cloud = !!useCloud();
-  // Only a cloud host hides it by role (elsewhere it shows as it always did).
-  const askable = useMayAsk() || !cloud;
+  // A snapshot view has no agent and no folder to name; only a cloud host hides Ask by role (elsewhere it shows as it always did).
+  const snapshot = !!snapshotOf(boot);
+  const askable = (useMayAsk() || !cloud) && !snapshot;
   const problem = boot.problem || t('noPage');
   return (
     <div className="max-w-2xl px-8 py-10">
@@ -270,7 +272,7 @@ export function ProblemState() {
         {t('problemTitle')}
       </h2>
       <pre className="whitespace-pre-wrap break-words font-mono text-xs text-fg-muted">{problem}</pre>
-      {cloud ? null : <p className="text-xs text-fg-muted">{t('folder', { root: boot.root })}</p>}
+      {cloud || snapshot ? null : <p className="text-xs text-fg-muted">{t('folder', { root: boot.root })}</p>}
       <div className="flex flex-wrap gap-2">
         {canRetry ? (
           <Button size="lg" variant="primary" icon={<RotateCw className="size-3.5" />} onClick={() => void retryBoot()}>

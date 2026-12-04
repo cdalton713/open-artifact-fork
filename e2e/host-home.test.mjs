@@ -13,8 +13,12 @@
 // until `removeArtifact` is wired there: the page then stops offering it and the artifact stays in the trash. A host
 // that deletes it takes it out of the trash for good. The test accepts both and logs which it saw.
 //
-// Last, the Trash tab opened while a move to the trash is still on its way: the page's requests are held so that the
+// Then the Trash tab opened while a move to the trash is still on its way: the page's requests are held so that the
 // trash list read before the move answers after the one read once it is done. The artifact stays in the trash view.
+//
+// Last, the search box and the filter menu: two more uploads, renamed and one pinned through the page's own API. Typing
+// in the search box keeps the cards whose title has the words (and says how many of all), Escape clears it; "Pinned
+// only" keeps the pinned one; a search that leaves nothing says so, and "Clear search and filters" brings all back.
 //
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -293,6 +297,56 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     const CONFIRM = "[...document.querySelectorAll('[role=dialog]')].find(d => [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Delete forever'))";
     assert.ok(await home.waitFor(`!!${CONFIRM}`, 5000), 'no confirmation');
     await clickOn(home, byText('Cancel', CONFIRM), 'Cancel');
+    assert.deepEqual(home.problems, []);
+    await home.close();
+  });
+
+  it('searches the titles and filters to the pinned ones, and says when nothing matches', T, async () => {
+    const { browser, app } = ctx;
+    assert.ok(ctx.home, 'the upload case did not run');
+    const ids = [];
+    for (let n = 0; n < 2; n++) {
+      await ctx.home.evaluate("location.href = '/', true");
+      assert.ok(await ctx.home.waitFor("!!document.querySelector('input[data-home-upload]')", 20000), 'no home page to upload from');
+      await upload(ctx.home, ctx.zip);
+      assert.ok(await ctx.home.waitFor("/^\\/a\\/art_[0-9a-z]+$/.test(location.pathname)", 30000), 'the upload did not open the artifact');
+      ids.push(await ctx.home.evaluate('location.pathname.slice(3)'));
+    }
+    const [plan, retro] = ids;
+    const update = body => ctx.home.evaluate(`fetch('/api/open-artifact.artifacts.update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }).then(r => r.status)`);
+    assert.equal(await update({ id: plan, title: 'OPS-41 rollout board' }), 200);
+    assert.equal(await update({ id: retro, title: 'Retro board', pinned: true }), 200);
+
+    const card = id => `!!document.querySelector('a[href="/a/${id}"]')`;
+    const SEARCH = "document.querySelector('input[data-home-search]')";
+    const home = await browser.load(`${app}/`, { ready: `!!${SEARCH} && ${card(plan)} && ${card(retro)}`, ignore: IGNORE });
+    const total = await home.evaluate("document.querySelectorAll('a[href^=\"/a/\"]').length");
+    assert.equal(await home.evaluate("!!document.querySelector('[data-home-match-count]')"), false, 'a count shows with nothing narrowed');
+
+    // 1. Typing keeps the cards whose title has the words, whatever their case; the count says how many of all.
+    await clickOn(home, SEARCH, 'the search box');
+    await home.type('ops-41');
+    assert.ok(await home.waitFor(`${card(plan)} && !${card(retro)}`, 5000), 'the search did not keep only the matching card');
+    assert.equal(await home.evaluate("document.querySelector('[data-home-match-count]')?.textContent"), `1 of ${total}`);
+    // Escape clears it: every card again.
+    await home.press('Escape');
+    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === ''`, 5000), 'Escape did not clear the search');
+
+    // 2. The filter menu: "Pinned only" keeps the pinned one, and the button counts the filter.
+    await clickOn(home, "document.querySelector('[data-home-filter-button]')", 'Filter');
+    const PINNED = "[...document.querySelectorAll('[role=menuitemcheckbox]')].find(e => e.textContent.trim() === 'Pinned only')";
+    await clickOn(home, PINNED, 'Pinned only');
+    assert.ok(await home.waitFor(`${card(retro)} && !${card(plan)}`, 5000), '"Pinned only" did not keep only the pinned card');
+    assert.equal(await home.evaluate("document.querySelector('[data-home-filter]')?.getAttribute('data-home-filter')"), '1');
+    await home.press('Escape');
+    assert.ok(await home.waitFor("!document.querySelector('[role=menu]')", 5000), 'the filter menu did not close');
+
+    // 3. A search that leaves nothing says so; "Clear search and filters" brings every card back.
+    await clickOn(home, SEARCH, 'the search box');
+    await home.type('ops');
+    assert.ok(await home.waitFor("!!document.querySelector('[data-home-no-matches]')", 5000), 'no word that nothing matches');
+    await clickOn(home, byText('Clear search and filters'), 'Clear search and filters');
+    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === '' && !document.querySelector('[data-home-filter]')`, 5000), 'the search and filters were not cleared');
     assert.deepEqual(home.problems, []);
     await home.close();
   });

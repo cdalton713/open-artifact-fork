@@ -57,6 +57,12 @@ The Orca plugin's panel tests (`plugins/orca/test/panel.test.tsx`) need Orca ins
 temporary home as part of `npm test`. `open-artifact doctor --harness <name> --session <id> --json` is the conformance
 run an agent app can put in its own CI (`docs/integrating/testing.md`).
 
+Sharing to the web is tested against a fake share service, `e2e/lib/fake-share-server.mjs` (types in
+`fake-share-server.d.mts`): it runs on `127.0.0.1`, speaks the service's `/api/v1`, and can approve, deny or expire a
+sign-in, fail the next matching request (`failNext`), revoke every token, and take a share down (`takeDown`); it also
+serves the share pages (`/a/<id>`: 200 live, 410 removed, 404 otherwise) and `/device`. `packages/daemon/test/web-share*.test.ts`
+and the Chrome suite `e2e/shell-web-share.test.mjs` (the Share panel end to end) use it; no test calls the real service.
+
 `npm test` preloads `scripts/test-env.mjs` (`node --import`), which points `OPEN_ARTIFACT_HOME_WORKSPACE` at a temporary
 folder, and `e2e/run.mjs` does the same for the suites: a test that makes an artifact without naming a folder never
 writes into the real `~/OpenArtifact`. Running one test file by hand, pass the same flag
@@ -70,17 +76,17 @@ machine (its hub file is looked for under `~/.gemini`). A command a profile name
 (Codex's `nudge`) is not looked for under it. `helpers.ts` does not set this one, so pass the preload when running a
 daemon test file by hand.
 
+Both also set `OPEN_ARTIFACT_PASEO` and `OPEN_ARTIFACT_ORCA` to `off` unless they are set, and `helpers.ts` always: a
+daemon under test does not look for the command lines of Paseo and Orca, apps that host several agents, so it never
+offers or starts a session in one running on the machine (`hostProgram` in `packages/daemon/src/host-starters.ts`). A
+test that needs one gives the daemon a stand-in (`DaemonOptions.hostStarters`, or the variable pointed at a script).
+
 The Check workflow (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm run check` on Node 24 (the
 release workflows' version), on Ubuntu, for every pull request and every push to
 `main`. Check (Windows) (`.github/workflows/ci-windows.yml`) runs the same steps on Windows. It is a workflow of its
 own, with its own concurrency group, so a slow or stuck run there never keeps the next Check run waiting; a new push
 replaces its run in progress, and a run is stopped after 20 minutes. Its job checks out with LF line endings. Neither
 workflow runs the E2E suites, which need Chrome; run those yourself for the types a change touches.
-
-Website (`.github/workflows/website.yml`) runs for the same pull requests and pushes: the root `npm ci` and
-`npm run build`, the website's own installs, the playground's typecheck, `node website/build.mjs` and
-`cd website && npm run verify` in the runner's Chrome. A failed run keeps the demos' screenshots as the
-`website-screenshots` artifact. The release workflow calls it to deploy the site (see [Releasing](#releasing)).
 
 #### Tests that also run on Windows
 
@@ -199,14 +205,9 @@ checks the separate desktop-update controls, saved preferences and test-mode ref
 
 ### Website
 
-`website/` is the official website, outside the workspaces and `npm test`. `site/` (a plain Node build script) and
-`playground/` (Vite) each have their own `package.json` and lockfile. The playground copies the editors and the
-frame-host client that the root `npm run build` produced and bundles the Docs/Sheets engines with the root esbuild.
-`node website/build.mjs` builds both into `website/dist/` (site at the root, playground under `playground/`; `SITE_BASE`,
-`SITE_URL`); `cd website && npm run verify` checks every internal link, the home page's live stage (which frames the
-demos and plays their replays) and the playground's headless-Chrome checks against it (`playground/scripts/verify.mjs`,
-one file of checks per demo in `scripts/verify/`, each demo's replay included). The Website workflow runs both on every
-pull request and push to `main`, and a release deploys the result to openartifact.net. See `website/README.md`.
+The public website (openartifact.net) is maintained outside this repository and is deployed separately after a
+release. Its documentation pages are rendered from `docs/` (EN and zh-CN), so a relative link in a doc has to point
+at a file that exists in this repository.
 
 ## Releasing
 
@@ -221,7 +222,7 @@ The libraries are compiled with `tsc` (`rewriteRelativeImportExtensions`, which 
    From 0.14.0, when a file in `INTEGRATOR_PATHS` (`scripts/changelog.mjs`: `packages/protocol/src/{harness,wake,shell}.ts`, `packages/harness-kit/src/`, `packages/daemon/harnesses/`, `packages/daemon/src/stdio-bridge.ts`) changed since the previous tag, the entry also needs `### Integrators` saying what changed for apps built on the Harness API or the kit (or that nothing they use did).
 4. **Verify changelog**: `node scripts/changelog.mjs --check x.y.z` (it fails a release that needs `### Integrators` and lacks it, naming the files; in a shallow clone it skips that rule with a warning). The Publish to npm workflow checks out with `fetch-depth: 0`, so there the rule is always checked.
 5. **Commit, tag, and push**: tag `vx.y.z` and push the tag. `.github/workflows/publish-npm.yml` validates the changelog entry, publishes new versions to npm via trusted publishing, attaches `open-artifact-plugins.zip` to the GitHub Release, uses the changelog entry as release notes, and—when the `ANTIGRAVITY_DEPLOY_KEY` (or `ANTIGRAVITY_REPO_TOKEN`) secret is configured—syncs `dist/plugins/antigravity/` to `JimLiu/open-artifact-agy` via `scripts/publish-antigravity-repo.mjs` (for `agy plugin install https://github.com/JimLiu/open-artifact-agy`), and—when the `GROK_PLUGIN_DEPLOY_KEY` (or `GROK_PLUGIN_REPO_TOKEN`) secret is configured—syncs `dist/plugins/grok/` to `JimLiu/open-artifact-grok` via `scripts/publish-grok-repo.mjs` (for `grok plugin install JimLiu/open-artifact-grok --trust`; that repository is what the Grok plugin marketplace lists), and—when the `ORCA_PLUGIN_DEPLOY_KEY` (or `ORCA_PLUGIN_REPO_TOKEN`) secret is configured—commits `dist/plugins/orca/` to `JimLiu/open-artifact-orca` and tags it `vx.y.z` via `scripts/publish-orca-repo.mjs` (Orca installs the newest `vX.Y.Z` tag there, for `orca plugin install JimLiu/open-artifact-orca`; the script refuses a tag whose version is not `plugins/orca/orca-plugin.json`'s), and—when the `SKILLS_DEPLOY_KEY` (or `SKILLS_REPO_TOKEN`) secret is configured—commits the built `skills/open-artifact/` to `JimLiu/open-artifact-skills` (at `skills/open-artifact/`, not the root: the Skills CLI's snapshot install keeps only `SKILL.md` of a root skill; `skills/README.md` becomes the repository's README) and tags it `vx.y.z` via `scripts/publish-skills-repo.mjs` (for `npx skills add JimLiu/open-artifact-skills`; the script refuses a tag whose version is not the skill's `vendor/runtime.json`).
-6. **The website follows**: once the publish job has passed, the same run's `website` job (`.github/workflows/website.yml` with `deploy: true`) builds the tag, runs the website's checks and deploys it to openartifact.net with `wrangler deploy`. It needs the repository secret `CLOUDFLARE_API_TOKEN` (a Cloudflare API token that may deploy the Worker: the "Edit Cloudflare Workers" template) and fails without it. When the job fails, the packages are already published: fix the cause and re-run the failed job, or, when the fix is a new commit, deploy from a computer (see `website/README.md`).
+6. **The website is not part of the release**: it is maintained outside this repository and is deployed separately after a release, so the release is done when the Publish to npm workflow has passed.
 
 Local/first-time helpers:
 - `node scripts/publish-npm.mjs --dry-run` — preview local npm publishing.

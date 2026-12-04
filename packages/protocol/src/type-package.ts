@@ -265,13 +265,18 @@ export function networkOrigins(manifest: ArtifactTypeManifest | null | undefined
 /**
  * The Content-Security-Policy of a restricted type's page (an installed one, or one in a project not trusted yet): its own origin (scripts and styles inline too), `data:`,
  * `blob:`, and the origins it declares; nothing else. A page cannot fetch, embed or post a form anywhere else.
+ * `loads` (a site's `OA_PAGE_CDN_ORIGINS`) are origins the page may load scripts, stylesheets and fonts from, and
+ * nothing more: they are not added to `connect-src`, `frame-src` or `form-action`.
  */
-export function installedTypeCsp(network: readonly string[]): string {
+export function installedTypeCsp(network: readonly string[], loads: readonly string[] = []): string {
   const extra = network.length ? ` ${network.join(' ')}` : '';
+  const load = loads.length ? ` ${loads.join(' ')}` : '';
   return [
     `default-src 'self' data: blob:${extra}`,
-    `script-src 'self' 'unsafe-inline' data: blob:${extra}`,
-    `style-src 'self' 'unsafe-inline' data: blob:${extra}`,
+    `script-src 'self' 'unsafe-inline' data: blob:${extra}${load}`,
+    `style-src 'self' 'unsafe-inline' data: blob:${extra}${load}`,
+    // Fonts otherwise fall back to default-src; given its own list only when there is something to add to it.
+    ...(loads.length ? [`font-src 'self' data: blob:${extra}${load}`] : []),
     `connect-src 'self' data: blob:${extra}`,
     `frame-src 'self' data: blob:${extra}`,
     `worker-src 'self' data: blob:`,

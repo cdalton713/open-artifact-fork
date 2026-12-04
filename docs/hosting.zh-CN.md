@@ -52,6 +52,8 @@ Open Artifact 在你自己的电脑上生成作品：幻灯片、文档、表格
 - **取消发布**把站点上那份移到站点的回收站。你电脑上的文件夹保留，并带上站点上的最新改动。回收站保留
   `OA_TRASH_DAYS` 天（默认 30 天；`0` 表示一直保留，直到所有者永久删除），首页的回收站会写明保留多久。首页的**上传**接收
   不超过站点上限的 `.zip`（Node 上 100 MiB，Cloudflare 上 32 MiB），更大的文件在发送前就会被拒绝。
+- 首页列出你的作品和别人分享给你的作品，置顶的在前，其余按最近修改排。列表上方的搜索框按标题找作品，**筛选**可以按
+  类型、最近修改时间、是否已分享、是否置顶缩小范围。搜索和筛选只在当前页面有效，不会保存。
 - 没法在本地运行 Open Artifact 的 Agent，可以通过**远程 MCP**（站点上的 `/mcp`）直接使用站点。
 
 ## 两个源
@@ -199,6 +201,10 @@ open-artifact-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORIG
   测试站点）。启动输出里的 `tls-ask:` 一行会写明当前是哪种模式。
 - **`OA_PAGE_NETWORK`**：`self`（默认），页面只能访问自己的源；`https`，还能访问任意 https 源，这时 `network.origins()`
   返回 `["https:"]`。
+- **`OA_PAGE_CDN_ORIGINS`**：用逗号分隔的 https 源，页面可以从这些源加载脚本、样式表和字体，给从 CDN 导入库的页面用
+  （`OA_PAGE_CDN_ORIGINS=https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`）。只放行加载：页面仍然不能对它们
+  `fetch`、嵌入框架或提交表单，`network.origins()` 也不列出它们。只写源，不带路径、通配符，不能是 http。不设置（默认）时
+  不额外放行。只作用于内置的 page 类型，已发布的类型仍按它清单里的列表。启动输出的 `pages:` 一行会列出它们。
 - **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面，发布页面会被拒绝，启动输出会写 `pages: off`。Cloudflare
   站点也运行页面（见 [Page 作品](hosting-cloudflare.zh-CN.md#page-作品)）。
 

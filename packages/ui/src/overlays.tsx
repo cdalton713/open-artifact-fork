@@ -176,6 +176,8 @@ export interface ConfirmDialogProps {
   title: ReactNode;
   description?: ReactNode;
   confirmLabel?: string;
+  /** The Cancel button's words (default `Cancel`): the page's language. */
+  cancelLabel?: string;
   danger?: boolean;
   /**
    * With `danger`: while the dialog appears, Enter and Space from the
@@ -210,7 +212,7 @@ function confirmFocusTarget(button: HTMLElement | null): HTMLElement | true {
 }
 
 /** A yes/no dialog. */
-export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel = 'Confirm', danger, guardEarlyPress, initialFocus, finalFocus, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger, guardEarlyPress, initialFocus, finalFocus, onConfirm }: ConfirmDialogProps) {
   const times = useRef<EarlyPressTimes | null>(null);
   const cancel = useRef<HTMLButtonElement | null>(null);
   const confirm = useRef<HTMLButtonElement | null>(null);
@@ -233,7 +235,7 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
       } : undefined}
       footer={
         <>
-          <Button ref={cancel} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button ref={cancel} onClick={() => onOpenChange(false)}>{cancelLabel}</Button>
           <Button
             ref={confirm}
             variant={danger ? 'danger' : 'primary'}

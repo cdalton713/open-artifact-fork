@@ -13,9 +13,10 @@ Answers upstream request [#124](https://github.com/JimLiu/open-artifact/issues/1
 - **Who can do what.** Any signed-in member (or their agent) can make, rename and delete folders. Only an artifact's
   owner and editors can move it into or out of a folder. Deleting a folder leaves its artifacts in no folder. Every
   change goes to the audit log (`folder.create`, `folder.rename`, `folder.delete`, `artifact.folder`).
-- **Site library UI** (`packages/shell/src/home/`): a folder filter above the cards (All, each folder, Unfiled),
-  **New folder**, and **Rename** / **Delete** for the folder shown. Each card shows its folder. For owners and
-  editors, the card menu has **Move to folder** (with **New folder…**).
+- **Site library UI** (`packages/shell/src/home/`): a folder filter (All, each folder, Unfiled) under upstream's
+  search and filters, with **New folder**, and **Rename** / **Delete** for the folder shown. The folder narrows the
+  list first; the search and filters then apply to that folder. Each card shows its folder. For owners and editors,
+  the card menu has **Move to folder** (with **New folder…**).
 
 ## Agents
 

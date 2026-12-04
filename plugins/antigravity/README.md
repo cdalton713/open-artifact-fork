@@ -96,8 +96,10 @@ comments wait for the conversation's next turn.
 An artifact no session owns (one you made on the home page, or a folder you opened) can be handed to a new Antigravity
 conversation from its page. While the Antigravity app is running, the page offers **New session in Antigravity** under
 **Hand it to an agent**, on an empty artifact's page and under the Ask pane's message box, with a model to pick:
-**Default model** (Antigravity's own choice), or **Flash Lite**, **Flash** or **Pro**, Antigravity's own tiers (this
-command has no separate reasoning effort setting). The picker starts on **Default model**, and your last choice is
+**Default model** (Antigravity's own choice), or one of the models Antigravity's own model picker lists, in its order
+(Gemini 4 Neon, Carbon and Hydrogen at their thinking levels, for example), as the running app reports them. When the
+app does not report them, the picker offers **Flash Lite**, **Flash** and **Pro**, Antigravity's own tiers. This
+command has no separate reasoning effort setting: the thinking level is part of the model. The picker starts on **Default model**, and your last choice is
 kept for the next time. **Hand over** starts a conversation
 named after the artifact, whose first message is what you wrote and how to take the artifact over; that conversation
 owns the artifact at once, and what you send from the page goes to it.

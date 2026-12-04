@@ -12,6 +12,7 @@
 | [Artifact 类型总览](artifact-types.zh-CN.md) | 想对比全部 9 种内置 Artifact 类型、判断某个需求该选哪种类型，或了解各种存储模型。 |
 | [Agent 使用指南](agent-guide.zh-CN.md) | 你是 AI Agent（或正在为 Agent 配置工作流），需要快速掌握 MCP 工具、CLI 回退、创建流程、评论处理与安全规则。 |
 | [设置，以及作品存在哪里](settings.zh-CN.md) | 想知道新作品的文件夹放在哪（你的 Open Artifact 文件夹还是项目里），想为全部作品、某个项目或某一个作品选位置，或者想查看和修改 Open Artifact 的设置（`open-artifact config`），包括页面调用模型和连接器时用到的模型来源、许可和用量文件。 |
+| [把作品分享到网上](sharing.zh-CN.md) | 想给一个作品一个任何人都能打开的只读链接：登录分享服务、分享、更新、停止（`open-artifact account`、`open-artifact share`）。 |
 | [自己做作品类型](custom-types.zh-CN.md) | 想把反复要做的一种页面做成自己的类型：新建、检查、试用，把页面变成类型，停用类型，信任项目里的类型。 |
 
 ## 各 Artifact 类型详细指南
@@ -62,6 +63,7 @@
 | [把你的应用的连接器借给页面](integrating/connectors.zh-CN.md) | 页面以 `host:<名字>` 调用你的应用的 MCP 服务器：`mcp.listTools` 和 `mcp.callTool`（特性 `mcp.proxy`）。 |
 | [安全](integrating/security.zh-CN.md)、[测试](integrating/testing.zh-CN.md)、[已知限制](integrating/limits.zh-CN.md) | 信任边界、假 daemon 与 `doctor`、目前还不能用的部分。 |
 | [Harness API](spec/harness-api.zh-CN.md)、[Embed](spec/embed.zh-CN.md)、[Profile](spec/profile.zh-CN.md) 参考 | 每个方法、消息和字段。 |
+| [分享到网上：路由和服务](spec/share-service.zh-CN.md) | Shell 驱动的 daemon `webshare.*` 路由和事件，以及 daemon 调用的分享服务 API。 |
 
 可运行的代码：[examples/](../examples/README.md)。
 

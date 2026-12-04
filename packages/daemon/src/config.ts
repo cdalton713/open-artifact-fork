@@ -9,6 +9,7 @@
 import { existsSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
+  DEFAULT_SHARE_ENDPOINT,
   OpenArtifactError,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
@@ -21,6 +22,7 @@ import {
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { projectMatcher, projectOf, projectPath } from './project.ts';
 import { artifactsLocationOf, artifactsPlacement, loadSettings, projectArtifactsDirOf, savedSettings } from './settings.ts';
+import { checkShareEndpoint } from './web-share-client.ts';
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -54,7 +56,41 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
       return Number.isInteger(port) && port > 0 && port < 65536 ? port : fail('serverPort is a port number.');
     },
   },
+  // Nested keys (`share.endpoint` is `share: { endpoint }` in the file): the person's own only.
+  'share.endpoint': {
+    project: false,
+    parse: (value) => checkShareEndpoint(value),
+  },
+  'share.enabled': {
+    project: false,
+    parse: (value) => {
+      const v = value.trim().toLowerCase();
+      return v === 'true' || v === 'on' ? true : v === 'false' || v === 'off' ? false : fail('share.enabled is true or false.');
+    },
+  },
 };
+
+/** Reads a key of `saved`, nested for a dotted one (`share.endpoint`). */
+function savedValue(saved: Record<string, unknown>, key: string): unknown {
+  const [head, tail] = key.split('.', 2) as [string, string | undefined];
+  if (tail === undefined) return saved[head];
+  return isObject(saved[head]) ? (saved[head] as Record<string, unknown>)[tail] : undefined;
+}
+
+/** Sets (or removes, `null`) a key of `saved`, nested for a dotted one; an object left empty goes. */
+function setSaved(saved: Record<string, unknown>, key: string, value: unknown): void {
+  const [head, tail] = key.split('.', 2) as [string, string | undefined];
+  if (tail === undefined) {
+    if (value === null) delete saved[head];
+    else saved[head] = value;
+    return;
+  }
+  const inner = isObject(saved[head]) ? { ...(saved[head] as Record<string, unknown>) } : {};
+  if (value === null) delete inner[tail];
+  else inner[tail] = value;
+  if (Object.keys(inner).length) saved[head] = inner;
+  else delete saved[head];
+}
 
 /** Settings another command sets (it checks or confirms what a value alone cannot). */
 const ELSEWHERE: Record<string, string> = {
@@ -100,8 +136,7 @@ export function configSet(request: ConfigSetRequest): ConfigSetResponse {
   const value = request.value === null || request.value === undefined ? null : KEYS[key]!.parse(String(request.value), scope);
   if (scope === 'user') {
     const saved = savedSettings();
-    if (value === null) delete saved[key];
-    else saved[key] = value;
+    setSaved(saved, key, value);
     writeJson(files.settings(), saved);
     return { ok: true, key, value, scope, file: files.settings() };
   }
@@ -154,6 +189,8 @@ export function configList(workspace: string | null, harness: string | null, har
       source: typeof saved.homeWorkspace === 'string' ? 'user' : process.env.OPEN_ARTIFACT_HOME_WORKSPACE ? 'environment' : 'default',
     },
     serverPort: { value: settings.serverPort, source: process.env.OPEN_ARTIFACT_PORT ? 'environment' : from('serverPort') },
+    'share.endpoint': { value: settings.share?.endpoint ?? DEFAULT_SHARE_ENDPOINT, source: savedValue(saved, 'share.endpoint') !== undefined ? 'user' : 'default' },
+    'share.enabled': { value: settings.share?.enabled !== false, source: savedValue(saved, 'share.enabled') !== undefined ? 'user' : 'default' },
   };
   if (!workspace) {
     const user = artifactsLocationOf(saved.artifactsLocation);

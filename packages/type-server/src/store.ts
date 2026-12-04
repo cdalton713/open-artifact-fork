@@ -15,6 +15,7 @@ import { existsSync, type Dirent } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { BLOB_RECORD_MEDIA_TYPES, blobFileNames } from '@open-artifact/protocol';
 import type { ConflictPath, FileListing, PublishBatch } from '@open-artifact/runtime/capabilities';
 import { HttpError, extensionOf, mimeOf } from './http.ts';
 
@@ -70,19 +71,12 @@ export interface StoredBlob {
   size: number;
 }
 
+/** Which file of `_blobs/` holds each upload (the protocol's rule, which the daemon shares uploads by too). */
 export function blobFilenames(entries: Dirent[]): Map<string, string> {
-  const files = new Map<string, string>();
-  const names = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
-  for (const name of names) {
-    const match = /^([a-f0-9]{32})\.([a-z0-9]+)$/.exec(name);
-    if (!match) continue;
-    const id = match[1]!;
-    files.set(id, names.has(id) && names.has(id + '.json') ? id : name);
-  }
-  return files;
+  return blobFileNames(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
 }
 
-const BOARD_MEDIA = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime']);
+const BOARD_MEDIA = BLOB_RECORD_MEDIA_TYPES;
 
 /** A sidecar may label the bytes only as media that the original whiteboard accepts. */
 async function boardMediaType(sidecar: string): Promise<string> {

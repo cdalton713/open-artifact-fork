@@ -38,7 +38,10 @@ describe('the rules both sites share', () => {
     for (const role of ['owner', 'editor', 'commenter', 'viewer'] as const) assert.deepEqual(frameLevelOf(role), nodeLevelOf(role), role);
     for (const value of [undefined, '', 'self', 'HTTPS', ' https ']) assert.equal(parsePageNetwork({ OA_PAGE_NETWORK: value }), nodeNetwork({ OA_PAGE_NETWORK: value }), String(value));
     assert.throws(() => parsePageNetwork({ OA_PAGE_NETWORK: 'any' }), /OA_PAGE_NETWORK/);
-    for (const network of ['self', 'https'] as const) assert.deepEqual(pageNetworkPolicy(network), nodePolicy(network));
+    for (const network of ['self', 'https'] as const) {
+      assert.deepEqual(pageNetworkPolicy(network), nodePolicy(network));
+      assert.deepEqual(pageNetworkPolicy(network, ['https://cdn.jsdelivr.net']), nodePolicy(network, ['https://cdn.jsdelivr.net']));
+    }
     assert.match(colorOf('u_ada'), /^#[0-9a-f]{6}$/);
     assert.equal(colorOf('u_ada'), colorOf('u_ada'));
   });

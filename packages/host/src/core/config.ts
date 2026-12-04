@@ -31,7 +31,7 @@
  * Over http the session cookie drops its `__Host-` prefix and `Secure` flag, which browsers only keep over https.
  */
 
-import { isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@open-artifact/protocol';
+import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@open-artifact/protocol';
 import type { AuthConfig, HostConfig, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
@@ -93,6 +93,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const ownerName = value('OA_OWNER_NAME');
   const typesPublish = parseTypesPublish(value('OA_TYPES_PUBLISH'), contentSameSite);
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
+  const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
 
   return {
     appOrigin,
@@ -108,7 +109,22 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
+    ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };
+}
+
+/**
+ * `OA_PAGE_CDN_ORIGINS`: https origins, separated by commas or spaces (`https://cdn.jsdelivr.net`), normalised to
+ * lower case and listed once. A path, a wildcard or plain http is a configuration error naming the variable.
+ */
+export function parsePageCdnOrigins(text: string | undefined): string[] {
+  const out: string[] = [];
+  for (const item of (text ?? '').split(/[\s,]+/).filter(Boolean)) {
+    const origin = item.replace(/\/+$/, '');
+    if (!isHttpsOrigin(origin)) throw new ConfigError('OA_PAGE_CDN_ORIGINS', `takes https origins separated by commas (https://cdn.jsdelivr.net), not "${item}".`);
+    if (!out.includes(origin.toLowerCase())) out.push(origin.toLowerCase());
+  }
+  return out;
 }
 
 /**

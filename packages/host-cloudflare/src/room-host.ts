@@ -280,7 +280,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
 
   /** The page artifacts' side: see the module comment. */
   function pageHost(types: RoomFrameTypes, network: PageNetwork): RoomPages {
-    const policy = pageNetworkPolicy(network);
+    const policy = pageNetworkPolicy(network, config.pageCdnOrigins);
     /** A principal's current access to a page artifact, or null (no access, trashed, not a frame type here). */
     const accessOf = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
       const found = await lookUp(id, ref);

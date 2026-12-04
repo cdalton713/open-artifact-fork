@@ -459,6 +459,7 @@ function DeleteDialog({ artifact, t, onClose, onDelete }: { artifact: PageArtifa
     <Dialog label={title} onClose={onClose}>
       <h2>{title}</h2>
       <p>{t('delete.moves')}</p>
+      {artifact.webShare && <p data-webshare="">{t('delete.webShared', { url: artifact.webShare.url, manage: artifact.webShare.manage })}</p>}
       <div className="oa-dialog-actions">
         <button type="button" className="oa-btn" onClick={onClose}>
           {t('dialog.cancel')}
@@ -596,6 +597,11 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
         {artifact.shared && (
           <span className="oa-shared" title={t('card.shared')} aria-label={t('card.shared')}>
             <Icon d={ICON.people} />
+          </span>
+        )}
+        {artifact.webShare && (
+          <span className="oa-shared" data-webshare="" title={`${t('card.webShared')}: ${artifact.webShare.url}`} aria-label={t('card.webShared')}>
+            <Icon d={ICON.globe} />
           </span>
         )}
         <PinButton artifact={artifact} t={t} onPin={onPin} />

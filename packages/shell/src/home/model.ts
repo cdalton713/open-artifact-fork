@@ -1,6 +1,18 @@
 /** The home page's pure logic: ordering, what can be created, owner badges. No DOM. */
 
-import { builtinStartOf, hostToShellOf, LIBRARY_ROUTES, NO_PROJECT, type ArtifactView, type HostLibraryFilter, type ProjectChoice, type TypeView } from '@open-artifact/protocol';
+import {
+  builtinStartOf,
+  hostToShellOf,
+  inDateRange,
+  LIBRARY_ROUTES,
+  NO_PROJECT,
+  type ArtifactView,
+  type DateRange,
+  type HostLibraryFilter,
+  type ProjectChoice,
+  type Sharing,
+  type TypeView,
+} from '@open-artifact/protocol';
 import type { HomeHost } from './host.ts';
 import type { BadgeState } from '../components/OwnerBadge.tsx';
 
@@ -48,6 +60,63 @@ export function shownProject(choices: readonly ProjectChoice[], picked: string |
 /** The artifacts of one project ({@link NO_PROJECT}: those of none); all of them for `null`. */
 export function inProject(list: readonly ArtifactView[], project: string | null): ArtifactView[] {
   return project === null ? [...list] : list.filter((a) => (a.project || NO_PROJECT) === project);
+}
+
+/** What a site's library is narrowed to: the search box's text and the filter menu's picks. */
+export interface ListFilters {
+  /** The search box's text, matched against titles. */
+  query: string;
+  /** Type ids; empty: all. */
+  types: readonly string[];
+  /** When the content last changed. */
+  date: DateRange;
+  sharing: Sharing;
+  /** Pinned ones only. */
+  pinned: boolean;
+}
+
+/** Nothing searched or picked. */
+export const NO_LIST_FILTERS: ListFilters = Object.freeze({ query: '', types: [], date: 'any', sharing: 'any', pinned: false });
+
+/** How many of the filter menu's picks narrow the list (the search box aside). */
+export function filterCount(f: ListFilters): number {
+  return (f.types.length > 0 ? 1 : 0) + (f.date !== 'any' ? 1 : 0) + (f.sharing !== 'any' ? 1 : 0) + (f.pinned ? 1 : 0);
+}
+
+/** Whether the search box or the filter menu narrows the list. */
+export function isNarrowed(f: ListFilters): boolean {
+  return f.query.trim() !== '' || filterCount(f) > 0;
+}
+
+/** The artifacts the search and the filters keep, in the order given. */
+export function matchArtifacts(list: readonly ArtifactView[], f: ListFilters, now: number): ArtifactView[] {
+  const q = f.query.trim().toLocaleLowerCase();
+  return list.filter(
+    (a) =>
+      (f.types.length === 0 || f.types.includes(a.type)) &&
+      (!f.pinned || a.pinned) &&
+      (f.sharing === 'any' || a.shared === (f.sharing === 'shared')) &&
+      inDateRange(a.contentAt || a.updatedAt, f.date, now) &&
+      (!q || a.title.toLocaleLowerCase().includes(q)),
+  );
+}
+
+/** A type the list has artifacts of, for the filter menu. */
+export interface TypeChoice {
+  id: string;
+  title: string;
+  count: number;
+}
+
+/** The types the list has artifacts of, by title. */
+export function typeChoices(list: readonly ArtifactView[], locale: string): TypeChoice[] {
+  const byId = new Map<string, TypeChoice>();
+  for (const a of list) {
+    const seen = byId.get(a.type);
+    if (seen) seen.count += 1;
+    else byId.set(a.type, { id: a.type, title: a.typeTitle || a.type, count: 1 });
+  }
+  return [...byId.values()].sort((a, b) => a.title.localeCompare(b.title, locale) || a.id.localeCompare(b.id));
 }
 
 /** Pinned first, then the most recently changed. */

@@ -131,6 +131,11 @@ export interface HostConfig {
    * one may enter; absent: any https origin). `off`: `sample` is not available. Absent reads as `viewer-key`.
    */
   sample?: SiteSampleSetting;
+  /**
+   * `OA_PAGE_CDN_ORIGINS`: https origins a page artifact may load scripts, stylesheets and fonts from (a CDN), on top
+   * of what `OA_PAGE_NETWORK` allows. Never added to what a page may fetch, frame or post a form to. Absent: none.
+   */
+  pageCdnOrigins?: string[];
 }
 
 /** {@link HostConfig.sample}. */

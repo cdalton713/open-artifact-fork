@@ -46,6 +46,17 @@ export type OpenArtifactErrorCode =
   | 'download_failed'
   | 'integrity_failed'
   | 'bad_archive'
+  /**
+   * Sharing to the web (`share.ts`): sharing is turned off (`share.enabled` false), the service does not take the type
+   * or has no viewer for this runtime yet, the sign-in was refused or ran out, or the service refused the request. The
+   * service's own codes (`forbidden`, `quota_exceeded`, …) pass through as they are.
+   */
+  | 'share_disabled'
+  | 'unsupported_type'
+  | 'viewer_too_new'
+  | 'denied'
+  | 'expired'
+  | 'invalid_request'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'

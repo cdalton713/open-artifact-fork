@@ -12,15 +12,33 @@ import type { HostConfig } from '../types.ts';
 /** How long a started sign-in may take: 10 minutes. */
 export const FLOW_TTL_SECONDS = 600;
 
+/** The longest `return_to` taken, before and after it is resolved. */
+const RETURN_TO_MAX = 2048;
+
+/**
+ * Whether a browser keeps `path` on the origin it is on: it starts with one `/` (`//host` and `/\host` name another
+ * host), and holds no backslash and no control character (a browser drops tabs and newlines, so `/\t/host` is
+ * `//host` to it).
+ */
+function staysOnOrigin(path: string): boolean {
+  if (path.length > RETURN_TO_MAX) return false;
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return false;
+  return !/[\u0000-\u001f\u007f]/.test(path);
+}
+
 /**
  * A `return_to` that cannot leave the app origin: a path that starts with one
  * `/` (not `//`, no backslash, no control characters, no scheme), resolved
  * against the app origin and still on it. Anything else, or nothing, is `/`.
+ *
+ * The resolved path is checked as the value was. Resolving removes dot
+ * segments, so `/.//host/x`, `/a/..//host/x` and `/%2e//host/x` all come out as
+ * `//host/x`, which is another host to a browser; it can also lengthen the
+ * value (percent-encoding). What is returned is therefore a value this
+ * function returns unchanged: checking twice is the same as checking once.
  */
 export function safeReturnTo(value: string | null | undefined, config: Pick<HostConfig, 'appOrigin'>): string {
-  if (!value || value.length > 2048) return '/';
-  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/';
-  if (/[\u0000-\u001f\u007f]/.test(value)) return '/';
+  if (!value || !staysOnOrigin(value)) return '/';
   let url: URL;
   try {
     url = new URL(value, config.appOrigin);
@@ -28,7 +46,8 @@ export function safeReturnTo(value: string | null | undefined, config: Pick<Host
     return '/';
   }
   if (url.origin !== config.appOrigin) return '/';
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  return staysOnOrigin(path) ? path : '/';
 }
 
 /** What a redirect sign-in remembers between its start and its callback. */

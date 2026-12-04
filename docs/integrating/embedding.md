@@ -205,6 +205,58 @@ harness's artifacts or one workspace's (those made for the workspace's project t
 [where artifacts go](../settings.md)). With `onOpenArtifact`, a click sends you `open_artifact` instead of navigating,
 so you show the artifact in your own pane.
 
+## A read-only snapshot for anyone with a link
+
+A page that shows a snapshot of an artifact to the public (no account, nothing can be written, no agent, no history,
+no peers) does not frame a daemon's Shell: it bundles the Shell's sources from `packages/shell`, mounts its `App` with
+a boot of its own (`window.__OPEN_ARTIFACT_BOOT__`, then `loadBoot()`), and points the capability broker at the
+snapshot (`resetBroker(() => provider)`); `e2e/fixtures/snapshot-shell/` is a small page that does this. Give the boot
+a `snapshot` and the Shell's own bar becomes a snapshot view, so you do not hide it (`?toolbar=0`) and draw a second
+bar of your own:
+
+- Left: your brand link (your small image, or the Open Artifact mark), the title as text, the read-only mark, and
+  "Updated 27 minutes ago" (re-read as time passes; the full date and time on hover).
+- Right: at most one main action (a labelled button with an icon that can show progress and failure), then a "more"
+  menu (⋯) of your links and actions.
+- Never: the title menu, Share, History, comments, Ask (nor the Ask pane, even with `?ask=1`), who else is here, the
+  save state, the account, Close, the AI mark or the usage notice.
+- On a narrow screen the brand, the read-only mark and the main action keep only their icons (their names stay for
+  screen readers) and the updated time hides; a docs artifact keeps its shorter bar.
+
+The Shell reads such a boot as a viewer's with no daemon behind it (`typeServer: { role: 'viewer' }`), whatever else it
+says. The static part is in the boot; the actions are callbacks, set with `setSnapshotActions` from
+`packages/shell/src/shell/snapshot.ts` (only your page can set them, never a framed editor or an artifact). Labels are
+yours, already translated; the Shell translates its own words.
+
+```tsx
+import { Copy, Flag } from 'lucide-react';
+import { setSnapshotActions } from '<shell>/src/shell/snapshot.ts';
+
+window.__OPEN_ARTIFACT_BOOT__ = {
+  ...boot, // id, title, type, page, … as for any Shell
+  snapshot: { brand: { label: 'Open Artifact', href: '/' }, updatedAt: '2026-12-04T09:30:00Z' },
+};
+setSnapshotActions({
+  main: {
+    label: 'Make a copy',
+    icon: <Copy />,
+    async run({ progress }) {
+      for (let i = 1; i <= files.length; i++) {
+        progress(`Copying ${i} of ${files.length}…`);
+        await copy(files[i - 1]); // a throw shows the failure: its message, and a press runs it again
+      }
+    },
+  },
+  menu: [
+    { label: 'Report this page', href: 'https://example.com/report', icon: <Flag /> }, // a new tab, rel="noopener noreferrer nofollow"
+    { label: 'Print', run: () => print() },
+  ],
+});
+```
+
+A snapshot boot with nothing else (`snapshot: {}`) still shows the title and the read-only mark. `?toolbar=0` still
+hides the whole bar. [Embed reference](../spec/embed.md#snapshot-view) has the fields.
+
 ## Webview checklist
 
 The Electron example (`examples/harness-electron/src/pane.mjs`) follows each item; it was not run in Electron

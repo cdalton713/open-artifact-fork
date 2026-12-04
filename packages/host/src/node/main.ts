@@ -134,7 +134,7 @@ async function serve(env: Env): Promise<void> {
   log(`  ${sampleSummary(config.sample)}`);
   log(
     frames
-      ? `  pages:   on (each page on its own host, ${new URL(config.contentOrigin.replace('{id}', 'oa-id-placeholder')).host.replace('oa-id-placeholder', '<id>--<opaque>')}; network: ${parsePageNetwork(filled)})`
+      ? `  pages:   on (each page on its own host, ${new URL(config.contentOrigin.replace('{id}', 'oa-id-placeholder')).host.replace('oa-id-placeholder', '<id>--<opaque>')}; network: ${parsePageNetwork(filled)}${config.pageCdnOrigins ? `; scripts, styles and fonts also from ${config.pageCdnOrigins.join(', ')}` : ''})`
       : '  pages:   off: page artifacts need an artifact domain of their own (OA_CONTENT_SAME_SITE puts both on one), so publishing one here is refused',
   );
   if (ask) {

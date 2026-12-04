@@ -3,7 +3,7 @@
  * their results written to the store and failures shown as toasts.
  */
 
-import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot } from '@open-artifact/protocol';
+import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@open-artifact/protocol';
 import { toast } from '@open-artifact/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
 import { copyText, fileNameOf } from '../lib/format.ts';
@@ -30,11 +30,12 @@ import {
 } from './model.ts';
 import { applyCloudChange, cloudSentLine, isCloud, mayExport, roleOf } from '../lib/cloud.ts';
 import { checkHostAddress, checkName, connectFailure, publishFailure, publishedOf, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
+import { offersWebShare, webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { answerOf as grantAnswerOf, coveredAsks, isRequestAsk, withPending, type GrantAnswer } from './grant.ts';
 import { answerRequestAsk } from './sample-permission.ts';
 import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
-import { filesChanged, toHost } from './bridge.ts';
-import { useShell } from './store.ts';
+import { filesChanged, openExternal, toHost } from './bridge.ts';
+import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
@@ -651,6 +652,181 @@ export async function unpublish(): Promise<void> {
   }
 }
 
+// ---- sharing to the web through the share service ("Anyone with the link") ---------------------------------------
+
+/** An error's fields, with what the daemon sent beside the code (a limit, when to retry). */
+const webShareFailureOf = (error: unknown): WebShareFailure =>
+  error instanceof ApiError
+    ? { code: error.code, message: error.message, status: error.status, ...(error.current ? { current: error.current } : {}) }
+    : { code: 'error', message: errorText(error), status: 0 };
+
+/** A failure as the sentence the section shows. */
+const webShareSaid = (error: unknown): string => webShareFailureText(webShareFailureOf(error), useShell.getState().webShare.account?.endpoint ?? '', said);
+
+let webShareRead: Promise<void> | null = null;
+/** Counts sign-ins from the panel: a newer one (or Cancel) stops an older one's waiting. */
+let webSignInGen = 0;
+
+/** Reads the account and this artifact's share (the panel polls it while open: progress, "behind", a share ended). */
+export function refreshWebShare(): Promise<void> {
+  if (!offersWebShare(useShell.getState().boot)) return Promise.resolve();
+  webShareRead ??= readWebShare().finally(() => (webShareRead = null));
+  return webShareRead;
+}
+
+async function readWebShare(): Promise<void> {
+  try {
+    const id = bootOf().id;
+    const [account, status] = await Promise.all([api.webShareAccount(), api.webShareStatus(id)]);
+    useShell.getState().patchWebShare({ account, status });
+  } catch {
+    // Kept as shown: the next poll tries again.
+  }
+}
+
+/** Asks the service how the share stands (stopped elsewhere, taken down): once when the panel opens on a shared artifact. */
+export async function checkWebShare(): Promise<void> {
+  const { webShare, boot } = useShell.getState();
+  if (!offersWebShare(boot) || !webShare.status?.share || !webShare.account?.signedIn || webShare.busy) return;
+  try {
+    useShell.getState().patchWebShare({ status: await api.webShareRefresh(bootOf().id) });
+  } catch {
+    // Offline or signed out: the link shows as it was; an action says why it failed.
+  }
+}
+
+/**
+ * Signs this computer in to the share service: the daemon starts the device sign-in (a code to approve), the
+ * approval page opens in the browser, and the panel waits for the approval (25 s at a time) until it is approved,
+ * refused or runs out.
+ */
+export async function signInWebShare(): Promise<void> {
+  const gen = ++webSignInGen;
+  const current = (): boolean => gen === webSignInGen;
+  const fail = (error: unknown): void => {
+    if (current()) useShell.getState().patchWebShare({ signIn: { step: 'failed', error: webShareSaid(error) } });
+  };
+  useShell.getState().patchWebShare({ signIn: { step: 'starting' }, error: '' });
+  let start;
+  try {
+    start = await api.webShareSignIn();
+  } catch (error) {
+    return fail(error);
+  }
+  if (!current()) {
+    void api.webShareSignInCancel().catch(() => undefined);
+    return;
+  }
+  useShell.getState().patchWebShare({ signIn: { step: 'code', start } });
+  openExternal(start.verification_uri_complete);
+  let misses = 0;
+  while (current()) {
+    try {
+      const out = await api.webShareSignInWait(25_000);
+      misses = 0;
+      if (out.status === 'done') {
+        if (!current()) return;
+        useShell.getState().patchWebShare({ signIn: { step: 'idle' } });
+        await refreshWebShare();
+        return;
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 0 && ++misses < 4) {
+        await new Promise((done) => setTimeout(done, 2000));
+        continue;
+      }
+      return fail(error);
+    }
+  }
+}
+
+/** Cancels a sign-in waiting for approval, or closes a failed one. */
+export function cancelWebShareSignIn(): void {
+  const waiting = useShell.getState().webShare.signIn.step;
+  webSignInGen++;
+  useShell.getState().patchWebShare({ signIn: { step: 'idle' } });
+  if (waiting === 'code' || waiting === 'starting') void api.webShareSignInCancel().catch(() => undefined);
+}
+
+/** Opens the confirmation before a first share: what goes, what stays here, and whether it can go. */
+export async function openWebShareConfirm(): Promise<void> {
+  const store = useShell.getState();
+  store.patchWebShare({ confirm: { step: 'loading' }, error: '' });
+  try {
+    const facts = await api.webShareFacts(bootOf().id);
+    if (useShell.getState().webShare.confirm.step === 'loading') useShell.getState().patchWebShare({ confirm: { step: 'open', facts } });
+  } catch (error) {
+    useShell.getState().patchWebShare({ confirm: { step: 'closed' }, error: webShareSaid(error) });
+    if (error instanceof ApiError && error.code === 'unauthorized') void refreshWebShare();
+  }
+}
+
+export function closeWebShareConfirm(): void {
+  useShell.getState().patchWebShare({ confirm: { step: 'closed' } });
+}
+
+/** Runs one change of the share; the answer (the share's status) replaces what is shown. */
+async function webShareRun(busy: NonNullable<WebShareState['busy']>, run: (id: string) => Promise<WebShareStatusView>): Promise<boolean> {
+  const store = useShell.getState();
+  if (store.webShare.busy) return false;
+  store.patchWebShare({ busy, error: '' });
+  try {
+    const status = await run(bootOf().id);
+    useShell.getState().patchWebShare({ status });
+    void refreshArtifact();
+    return true;
+  } catch (error) {
+    useShell.getState().patchWebShare({ error: webShareSaid(error) });
+    // Signed out at the service, or the share ended there: show it as it is now.
+    void refreshWebShare();
+    return false;
+  } finally {
+    useShell.getState().patchWebShare({ busy: null });
+  }
+}
+
+/** Shares it to the web (the person said yes in the confirmation). */
+export async function startWebShare(allowCopy: boolean): Promise<void> {
+  useShell.getState().patchWebShare({ confirm: { step: 'closed' } });
+  await webShareRun('start', (id) => api.webShareStart(id, allowCopy));
+}
+
+/** Sends what changed now. */
+export function updateWebShare(): Promise<boolean> {
+  return webShareRun('update', (id) => api.webShareUpdate(id));
+}
+
+/** Stops sharing: the link stops working for everyone. */
+export function stopWebShare(): Promise<boolean> {
+  return webShareRun('stop', (id) => api.webShareStop(id));
+}
+
+/** Updates by itself, or the copy button. */
+export function setWebShareSetting(patch: { auto?: boolean; allow_copy?: boolean }): Promise<boolean> {
+  return webShareRun('settings', (id) => api.webShareSettings(id, patch));
+}
+
+/** Signs this computer out of the share service (its shares stay up). */
+export async function signOutWebShare(): Promise<void> {
+  const store = useShell.getState();
+  if (store.webShare.busy) return;
+  store.patchWebShare({ busy: 'signout', error: '' });
+  try {
+    await api.webShareSignOut();
+  } catch (error) {
+    useShell.getState().patchWebShare({ error: webShareSaid(error) });
+  } finally {
+    useShell.getState().patchWebShare({ busy: null });
+    await refreshWebShare();
+  }
+}
+
+/** The panel closed: a failed sign-in and the confirmation are not shown again; an upload or a sign-in waiting goes on. */
+export function webSharePanelClosed(): void {
+  const { signIn } = useShell.getState().webShare;
+  useShell.getState().patchWebShare({ confirm: { step: 'closed' }, error: '', ...(signIn.step === 'failed' ? { signIn: { step: 'idle' } } : {}) });
+}
+
 // ---- the folder as a zip ------------------------------------------------------------------------------------------
 
 let zipping = false;
@@ -905,6 +1081,8 @@ export function startEvents(): () => void {
         void checkWritten();
         // Published or unpublished (here, from the command line, or the site removed it).
         void refreshRemotes();
+        // Shared to the web or stopped (here or from the command line).
+        if (useShell.getState().webShare.status) void refreshWebShare();
         // A static entry's files changed: the page applies them itself or the frame loads again.
         if (event.paths?.length && boot.pageKind === 'static') filesChanged(event.paths);
         break;
@@ -932,6 +1110,18 @@ export function startEvents(): () => void {
       case 'sample/used':
         // The AI mark's numbers, the notice of a page that started unasked, the panel read again (`usage-actions.ts`).
         onSampleUsed(event);
+        break;
+      case 'webshare/progress': {
+        // An upload to the share service: the section shows how far it is, open or not (and after it opens again).
+        if (event.id !== boot.id) return;
+        const status = useShell.getState().webShare.status;
+        if (status) useShell.getState().patchWebShare({ status: { ...status, progress: event.progress } });
+        if (event.progress.phase === 'done' || event.progress.phase === 'failed') void refreshWebShare();
+        break;
+      }
+      case 'webshare/account':
+        // Signed in or out (here, in another tab, or from the command line).
+        void refreshWebShare();
         break;
       default:
         break;

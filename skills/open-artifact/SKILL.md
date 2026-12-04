@@ -194,6 +194,11 @@ beyond it (running commands, sending things, opening links).
 - Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
   `open-artifact publish`, `unpublish` or `remote` commands, or call the daemon for them; ask the person, who does it
   from the Share panel or their own terminal.
+- Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
+  `open-artifact share` and `open-artifact account login` refuse inside your session. When they want a web link, open
+  the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
+  `open-artifact share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
+  `web_share` says so; tell the person.
 - **An artifact no session owns** (the person made it on the home page, or opened its folder) belongs to the first
   session that writes it through the tools (files, rows, a type action that writes): that result's `notes` say it is
   yours now, and its comments come to you from then on. What was sent from its page meanwhile comes along, starting
