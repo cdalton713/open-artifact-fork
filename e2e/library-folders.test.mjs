@@ -427,3 +427,228 @@ describe('library folders on the home page', { skip: skip() }, () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The same page as a site's library hands it to a person (`fixtures/library-site/main.tsx`, bundled here with esbuild
+// and served on a free port): roles, folders shared with the person, the Shared and Only you marks, Share, and the
+// dialog that asks before a move changes who can open something. The routes are kept in the page, shaped as a site
+// answers; what the page asked of them and of the host is in `window.site`.
+//
+//  (s1) A viewer's artifact and a viewer's folder: no Rename, Move to or Delete in their menus, neither can be dragged,
+//       and the folder neither lights up nor takes a drop of the person's own artifact.
+//  (s2) Someone else's folders say Shared with you on the home page; the person's own say Shared (an icon) or Only you
+//       (for a screen reader). Move to lists them after the person's own, under Shared with you, with By {name}.
+//  (s3) A move into a shared folder (Move to, then a drag) brings up "Change who can open …?": Cancel moves nothing;
+//       Move artifact sends it again with the preview's digest, and it moves.
+//  (s4) Share: in a folder's menu and on the folder's page (with its Shared or Only you beside the title), each one
+//       calls the host's shareFolder.
+//
+// `OA_E2E_SHOTS=<folder>` also saves `shared-home.png`, `shared-move-to.png` and `shared-confirm.png`.
+describe('library folders on a site’s library page', { skip: browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : false }, () => {
+  const ctx = {};
+  const MINE = 'fld_mine000001';
+  const TEAM = 'fld_team000001';
+  const ADA = 'fld_ada0000001';
+  const GRACE = 'fld_grace00001';
+  const NOTES = 'art_notes00001';
+  const DECK = 'art_deck000001';
+  const VIEWED = 'art_viewed0001';
+  const CONFIRM = '[data-testid=folder-move-confirm]';
+  const SITE_HOME = `!!document.querySelector('[data-folder-card="${MINE}"]') && !!document.querySelector('[data-artifact="${NOTES}"]')`;
+
+  before(async () => {
+    const { build } = await import('esbuild');
+    const bundle = await build({
+      entryPoints: [path.join(repoRoot, 'e2e', 'fixtures', 'library-site', 'main.tsx')],
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      jsx: 'automatic',
+      define: { 'process.env.NODE_ENV': '"production"' },
+      write: false,
+      logLevel: 'error',
+    });
+    const js = bundle.outputFiles[0].text;
+    const html = '<!doctype html><meta charset="utf-8"><title>Site library</title><link rel="icon" href="data:,"><body style="margin:0"><div id="root" style="height:100vh"></div><script type="module" src="/main.js"></script>';
+    const http = await import('node:http');
+    ctx.server = http.createServer((req, res) => {
+      if (req.url === '/main.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
+      if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      res.writeHead(404).end();
+    });
+    await new Promise(done => ctx.server.listen(0, '127.0.0.1', done));
+    ctx.url = `http://127.0.0.1:${ctx.server.address().port}/`;
+    ctx.browser = await launch({ width: 1280, height: 860 });
+  });
+
+  after(async () => {
+    await ctx.browser?.close();
+    await new Promise(done => (ctx.server ? ctx.server.close(done) : done()));
+  });
+
+  const load = () => ctx.browser.load(ctx.url, { ready: SITE_HOME, ignore: IGNORE });
+  const middle = async (page, selector) => {
+    assert.ok(await page.waitFor(`!!${q(selector)}`, 10000), `nothing matches ${selector}`);
+    return page.evaluate(`(() => { const e = ${q(selector)}; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  };
+  const clickOn = async (page, selector) => page.click(...(await middle(page, selector)));
+  const moreOf = async (page, item) => {
+    await page.hover(...(await middle(page, item)));
+    await clickOn(page, `${item} .oa-actions .oa-act[aria-haspopup=menu]`);
+    assert.ok(await page.waitFor(`!!document.querySelector('.oa-menu')`, 5000), `the menu of ${item} opens`);
+  };
+  /** Escape until no menu is open (a submenu's Escape closes the submenu first). */
+  const closeMenu = async page => {
+    for (let n = 0; n < 3 && (await page.evaluate(`!!document.querySelector('.oa-menu')`)); n++) {
+      await page.press('Escape');
+      await page.waitFor(`!document.querySelector('.oa-submenu')`, 2000);
+    }
+    assert.ok(await page.waitFor(`!document.querySelector('.oa-menu')`, 5000), 'the menu closes');
+  };
+  /** The menu's items: an artifact's by their words, a folder's by `data-act`. */
+  const menuItems = page => page.evaluate("[...document.querySelectorAll('.oa-menu > [role^=menuitem], .oa-menu > .oa-menu-row > [role^=menuitem]')].map(e => e.dataset.act ?? e.querySelector('.oa-menu-label')?.textContent ?? e.textContent.trim())");
+  const site = page => page.evaluate('window.site');
+
+  it('(s1) a viewer’s artifact and folder: no Rename, Move to or Delete, and no drag', T, async () => {
+    const page = await load();
+    try {
+      await moreOf(page, card(VIEWED));
+      assert.deepEqual(await menuItems(page), ['Pin', 'Copy link', 'Share…'], 'a viewer pins, copies the link and opens Share');
+      await closeMenu(page);
+      await moreOf(page, card(NOTES));
+      assert.deepEqual(await menuItems(page), ['Pin', 'Rename', 'Copy link', 'Share…', 'Move to', 'Delete'], 'the owner has everything');
+      await closeMenu(page);
+      await moreOf(page, folderCard(GRACE));
+      assert.deepEqual(await menuItems(page), ['pin', 'share', 'copy'], 'a viewer’s folder: pin, share, copy link');
+      await closeMenu(page);
+      await moreOf(page, folderCard(ADA));
+      assert.deepEqual(await menuItems(page), ['pin', 'share', 'copy'], 'an editor’s folder: no rename, move or delete either');
+      await closeMenu(page);
+      await moreOf(page, folderCard(MINE));
+      assert.deepEqual(await menuItems(page), ['pin', 'rename', 'move', 'share', 'copy', 'delete'], 'the owner’s folder: everything');
+      await closeMenu(page);
+      const draggable = await page.evaluate(`({
+        viewer: ${q(card(VIEWED))}.getAttribute('draggable'),
+        mine: ${q(card(NOTES))}.getAttribute('draggable'),
+        grace: ${q(folderCard(GRACE))}.getAttribute('draggable'),
+        team: ${q(folderCard(TEAM))}.getAttribute('draggable'),
+      })`);
+      assert.deepEqual(draggable, { viewer: null, mine: 'true', grace: null, team: 'true' }, 'what may not move cannot be dragged');
+
+      // The person's own artifact dragged onto the viewer's folder: it does not light up, and nothing is asked.
+      let seen = null;
+      await page.dragDrop(await middle(page, `${card(DECK)} .oa-card`), await middle(page, folderCard(GRACE)), {
+        steps: 8,
+        over: async () => {
+          await page.waitFor(`!!${q(folderCard(GRACE))}.dataset.drop`, 2000);
+          seen = await page.evaluate(`${q(folderCard(GRACE))}.dataset.drop ?? null`);
+        },
+      });
+      assert.equal(seen, 'shut', 'the folder shows it takes nothing');
+      await sleep(300);
+      assert.deepEqual((await site(page)).moves, [], 'no move was asked');
+      assert.equal(await page.evaluate(`!!${q(card(DECK))}`), true, 'it stays');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s2) folders shared with the person, the marks, and Move to’s Shared with you', T, async () => {
+    const page = await load();
+    try {
+      const marks = await page.evaluate(`({
+        ada: ${q(`${folderCard(ADA)} .oa-meta`)}.textContent,
+        grace: ${q(`${folderCard(GRACE)} .oa-meta`)}.textContent,
+        team: ${q(`${folderCard(TEAM)} [data-access]`)}?.getAttribute('aria-label') ?? null,
+        mine: ${q(`${folderCard(MINE)} [data-access]`)}?.textContent ?? null,
+        mineShown: ${q(`${folderCard(MINE)} [data-access]`)}?.getBoundingClientRect().width ?? null,
+      })`);
+      assert.deepEqual(marks, { ada: 'Shared with you', grace: 'Shared with you', team: 'Shared', mine: ', Only you', mineShown: 1 }, JSON.stringify(marks));
+      await shots(page, 'shared-home.png');
+
+      await moreOf(page, card(NOTES));
+      await clickOn(page, '.oa-menu [data-testid=move-to]');
+      assert.ok(await page.waitFor(`!!${q('[data-testid=move-shared-group]')}`, 5000), 'a Shared with you group');
+      const listed = await page.evaluate(`[...document.querySelectorAll('.oa-move-list > *')].map(e => e.dataset.testid === 'move-shared-group' ? '[' + e.textContent + ']' : e.matches('[role=separator]') ? '—' : e.querySelector('.oa-menu-label').textContent + (e.querySelector('.oa-move-path') ? ' / ' + e.querySelector('.oa-move-path').textContent : '') + (e.querySelector('.oa-move-access') ? ' · ' + e.querySelector('.oa-move-access').textContent : '') + (e.getAttribute('aria-disabled') === 'true' ? ' (off)' : ''))`);
+      assert.deepEqual(
+        listed,
+        ['Mine · Only you', 'Team · Shared', '—', '[Shared with you]', 'Launch plans / By Ada Lovelace · Shared', 'Read only / By Grace Hopper · Shared (off)'],
+        JSON.stringify(listed),
+      );
+      await shots(page, 'shared-move-to.png');
+      await closeMenu(page);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s3) a move into a shared folder asks first: Cancel moves nothing, Move artifact moves it', T, async () => {
+    const page = await load();
+    try {
+      await moreOf(page, card(NOTES));
+      await clickOn(page, '.oa-menu [data-testid=move-to]');
+      await clickOn(page, `.oa-move-item[data-folder-id="${TEAM}"]`);
+      assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 5000), 'the dialog asks');
+      const asked = await page.evaluate(`({ title: ${q(`${CONFIRM} h2`)}.textContent, body: [...document.querySelectorAll(${JSON.stringify(`${CONFIRM} p`)})].map(p => p.textContent), focus: document.activeElement.textContent })`);
+      assert.deepEqual(asked, {
+        title: 'Change who can open My notes?',
+        body: ['Moving it into Team shares it with 3 people.', 'Anyone with access to Team, now or later, gets that access to this artifact, which can include editing.'],
+        focus: 'Cancel',
+      });
+      assert.equal(await page.evaluate(`!!${q(card(NOTES))}`), true, 'still on the home page while it asks');
+      await shots(page, 'shared-confirm.png');
+      await clickOn(page, `${CONFIRM} .oa-btn:not([data-primary])`);
+      assert.ok(await page.waitFor(`!${q(CONFIRM)}`, 5000), 'Cancel closes it');
+      await sleep(200);
+      assert.deepEqual((await site(page)).moves, [[{ kind: 'artifact', id: NOTES }, TEAM, null, null]], 'asked once, without a yes');
+      assert.equal(await page.evaluate(`!!${q(card(NOTES))}`), true, 'it stays');
+
+      // A drag onto the shared folder asks too; Move artifact sends the digest, and it moves.
+      await page.dragDrop(await middle(page, `${card(NOTES)} .oa-card`), await middle(page, folderCard(TEAM)), { steps: 8 });
+      assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 5000), 'the dialog asks after a drag');
+      assert.equal(await page.evaluate(`${q(`${CONFIRM} [data-primary]`)}.textContent`), 'Move artifact');
+      await clickOn(page, `${CONFIRM} [data-primary]`);
+      assert.ok(await page.waitFor(`!${q(CONFIRM)} && !${q(card(NOTES))}`, 5000), 'it leaves the home page');
+      const moves = (await site(page)).moves;
+      assert.deepEqual(moves.slice(1), [
+        [{ kind: 'artifact', id: NOTES }, TEAM, null, null],
+        [{ kind: 'artifact', id: NOTES }, TEAM, null, 'digest-1'],
+      ]);
+      await clickOn(page, `${folderCard(TEAM)} .oa-card`);
+      assert.ok(await page.waitFor(`!!${q(card(NOTES))}`, 10000), 'on the folder’s page');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s4) Share in a folder’s menu and on its page calls the host', T, async () => {
+    const page = await load();
+    try {
+      await moreOf(page, folderCard(MINE));
+      await clickOn(page, '.oa-menu [data-act=share]');
+      assert.deepEqual((await site(page)).shares, [MINE]);
+      await clickOn(page, `${folderCard(MINE)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Mine'`, 10000));
+      assert.equal(await page.evaluate(`${q('.oa-folder-heading .oa-access-badge')}?.textContent`), 'Only you');
+      await clickOn(page, '[data-testid=folder-share]');
+      assert.deepEqual((await site(page)).shares, [MINE, MINE]);
+      await clickOn(page, '.oa-path .oa-crumb-link[data-move-to=""]');
+      await clickOn(page, `${folderCard(TEAM)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Team'`, 10000));
+      assert.equal(await page.evaluate(`${q('.oa-folder-heading .oa-access-badge')}?.textContent`), 'Shared');
+      // Someone else's folder, as a viewer: nothing can be made or put in it, so no New and an empty page that says
+      // only that; it is shared (with the person), so Share shows them who has it.
+      await clickOn(page, '.oa-path .oa-crumb-link[data-move-to=""]');
+      await clickOn(page, `${folderCard(GRACE)} .oa-card`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Read only'`, 10000));
+      const tools = await page.evaluate(`({ share: !!${q('[data-testid=folder-share]')}, newButton: !!${q(NEW)}, empty: ${q('[data-testid=folder-empty]')}?.textContent ?? null })`);
+      assert.deepEqual(tools, { share: true, newButton: false, empty: 'Nothing in Read only yet' }, JSON.stringify(tools));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+});

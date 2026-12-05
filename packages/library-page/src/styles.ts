@@ -266,6 +266,11 @@ export const PAGE_CSS = `
 .oa-move-text{display:flex;flex-direction:column;flex:1;min-width:0}
 .oa-move-path{overflow:hidden;color:var(--oa-page-text-tertiary);font-size:12px;line-height:16px;text-overflow:ellipsis}
 .oa-move-none{margin:4px 10px;color:var(--oa-page-text-tertiary);font-size:13px}
+.oa-move-group{margin:2px 0 0;padding:6px 10px 4px;color:var(--oa-page-text-tertiary);font-size:12px;font-weight:500;line-height:16px}
+.oa-move-access{flex:none;margin-left:auto;padding-left:8px;color:var(--oa-page-text-tertiary);font-size:12px;line-height:16px}
+.oa-move-access+.oa-tick{margin-left:6px}
+.oa-folder-access{display:inline-flex;vertical-align:-3px;margin-left:6px;color:var(--oa-page-text-tertiary)}
+.oa-access-badge{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:10px;background:var(--oa-page-hover-bg);color:var(--oa-page-text-tertiary);font-size:12px;line-height:20px;white-space:nowrap}
 .oa-field-label{display:block;margin:14px 0 6px;color:var(--oa-page-text-secondary);font-size:13px;font-weight:500;line-height:18px}
 .oa-dialog h2+.oa-field-label{margin-top:0}
 .oa-dialog .oa-field-error{margin-top:6px;color:var(--oa-page-danger);font-size:13px;line-height:18px}

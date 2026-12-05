@@ -5,7 +5,8 @@
  * order, levels, where something may move) are the protocol's (`folders.ts` there), not repeated here. No DOM or React,
  * so the tests run it in Node.
  */
-import { compareFolders, folderMatches, folderTree, moveRefusal, type FolderLimits, type MoveRefusal } from '@openartifactsai/protocol';
+import { compareFolders, folderMatches, folderTree, moveRefusal, type FolderLimits, type FolderMoveSubject, type MoveRefusal } from '@openartifactsai/protocol';
+import { folderAccess, isTheirs, sharingKnown, type FolderAccess } from './access.ts';
 import { isFiltered, sortArtifacts, visibleArtifacts, type ListQuery, type Sort } from './filters.ts';
 import type { Key, Translate } from './i18n.ts';
 import { errorCode, type PageArtifact, type PageFolder } from './library/routes.ts';
@@ -178,26 +179,47 @@ export function placeOf(what: MoveSubject, folders: readonly PageFolder[], artif
   return artifact ? index.folderOf(artifact) : null;
 }
 
+/**
+ * {@link moveRefusal}, and on a site's library one more: a folder of the person's own does not go into someone else's
+ * (`closed`), whose tree has one owner.
+ */
+function refusalIn(folders: readonly PageFolder[], byId: Map<string, PageFolder>, limits: FolderLimits, subject: FolderMoveSubject, to: string | null): MoveRefusal | null {
+  const refusal = moveRefusal(folders, limits, subject, to);
+  if (refusal !== null || subject.kind !== 'folder' || to === null) return refusal;
+  const target = byId.get(to);
+  const moved = byId.get(subject.id);
+  return target?.owner !== undefined && target.owner.id !== moved?.owner?.id ? 'closed' : null;
+}
+
+const subjectOf = (what: MoveSubject, folders: readonly PageFolder[], artifacts: readonly PageArtifact[]): FolderMoveSubject =>
+  what.kind === 'folder' ? { kind: 'folder', id: what.id } : { kind: 'artifact', folderId: placeOf(what, folders, artifacts) };
+
 /** Why a move cannot be made ({@link moveRefusal}), for something on the page. */
 export function refusalOf(what: MoveSubject, to: string | null, folders: readonly PageFolder[], artifacts: readonly PageArtifact[], limits: FolderLimits): MoveRefusal | null {
-  const subject = what.kind === 'folder' ? { kind: 'folder' as const, id: what.id } : { kind: 'artifact' as const, folderId: placeOf(what, folders, artifacts) };
-  return moveRefusal(folders, limits, subject, to);
+  return refusalIn(folders, folderIndex(folders).byId, limits, subjectOf(what, folders, artifacts), to);
 }
 
 /** One place Move to offers: No folder (`id: null`) or a folder, how deep it is, its path, and why it cannot be chosen. */
 export interface MoveOption {
   id: string | null;
   name: string;
-  /** 0 for No folder, 1 at the top level. */
+  /** 0 for No folder, 1 at the top level (of the person's own tree, or of a tree shared with them). */
   level: number;
   /** The names of the folders it is in, from the top level down. */
   path: string[];
   refusal: MoveRefusal | null;
+  /** The person's own folders (and No folder), or the folders shared with them, listed after under a heading. */
+  group: 'mine' | 'theirs';
+  /** Whose folder it is, in the `theirs` group. */
+  owner?: string;
+  /** Its mark ({@link folderAccess}); none for No folder, and where the library does not say who can open a folder. */
+  access: FolderAccess | null;
 }
 
 /**
- * The places Move to offers for `what`: No folder, then every folder depth first, each level by name, with the reason
- * each one cannot be chosen. With a query, those whose name holds it (No folder when its words start with it).
+ * The places Move to offers for `what`: No folder, then the person's own folders depth first, each level by name, then
+ * the folders shared with them (`theirs`, a site's library only) the same way, with the reason each one cannot be
+ * chosen. With a query, those whose name holds it (No folder when its words start with it).
  */
 export function moveOptions(
   what: MoveSubject,
@@ -207,16 +229,26 @@ export function moveOptions(
   options: { query?: string; noFolder: string; locale?: string },
 ): MoveOption[] {
   const index = folderIndex(folders);
-  const subject = what.kind === 'folder' ? { kind: 'folder' as const, id: what.id } : { kind: 'artifact' as const, folderId: placeOf(what, folders, artifacts) };
+  const subject = subjectOf(what, folders, artifacts);
+  const known = sharingKnown(folders);
+  const tree = (list: readonly PageFolder[], group: MoveOption['group']): MoveOption[] =>
+    folderTree(list, options.locale).map(({ folder, level }) => {
+      const f = index.byId.get(folder.id)!;
+      return {
+        id: f.id,
+        name: f.name,
+        level,
+        path: index.path(f.id).map((p) => p.name),
+        refusal: refusalIn(folders, index.byId, limits, subject, f.id),
+        group,
+        ...(f.owner ? { owner: f.owner.name } : {}),
+        access: folderAccess(f, known),
+      };
+    });
   const all: MoveOption[] = [
-    { id: null, name: options.noFolder, level: 0, path: [], refusal: moveRefusal(folders, limits, subject, null) },
-    ...folderTree(folders, options.locale).map(({ folder, level }) => ({
-      id: folder.id,
-      name: folder.name,
-      level,
-      path: index.path(folder.id).map((f) => f.name),
-      refusal: moveRefusal(folders, limits, subject, folder.id),
-    })),
+    { id: null, name: options.noFolder, level: 0, path: [], refusal: refusalIn(folders, index.byId, limits, subject, null), group: 'mine', access: null },
+    ...tree(folders.filter((f) => !isTheirs(f)), 'mine'),
+    ...tree(folders.filter(isTheirs), 'theirs'),
   ];
   const query = (options.query ?? '').trim();
   if (!query) return all;
@@ -298,6 +330,10 @@ export function moveFailure(error: unknown, t: Translate, what: string, limits: 
         return t('folder.why.tooDeep', { max: String(limits.depth) });
       case 'folder_closed':
         return t('folder.fail.closed');
+      case 'move_preview_required':
+        return t('folder.fail.access');
+      case 'move_preview_stale':
+        return t('folder.fail.changing');
       default:
         return '';
     }

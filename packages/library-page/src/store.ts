@@ -9,13 +9,14 @@
 import { createContext, createElement, useContext, type ReactNode } from 'react';
 import { useStore as useZustand } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { FOLDER_LIMITS, folderName, type FolderLimits } from '@openartifactsai/protocol';
+import { FOLDER_LIMITS, folderName, type FolderLimits, type FolderMovePreview } from '@openartifactsai/protocol';
+import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
 import { NO_FILTERS, type Filters } from './filters.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
-import { errorCode, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
+import { errorCode, errorPreview, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -63,6 +64,23 @@ export type FolderDialogState =
   | { kind: 'delete'; id: string; full?: boolean }
   | { kind: 'move'; what: MoveSubject };
 
+/**
+ * A move that waits for the person to agree to who it lets in or shuts out (a site's library answered
+ * `move_preview_required`): what moves, where to, where from, its name, the preview, and whether the preview changed
+ * while they decided (`stale`, the library answered `move_preview_stale`). `busy` while the confirmed move is sent.
+ */
+export interface MoveConfirmState {
+  what: MoveSubject;
+  to: string | null;
+  from: string | null;
+  title: string;
+  preview: FolderMovePreview;
+  stale: boolean;
+  busy: boolean;
+  /** The move was quiet (its place is on screen): so is the confirmed one. */
+  quiet: boolean;
+}
+
 /** What the store holds. */
 export interface PageState {
   status: LoadStatus;
@@ -107,6 +125,10 @@ export interface PageState {
   said: string;
   /** The host has a link to a folder ({@link PageHost.folderLink}): its menu offers Copy link. */
   folderLinks: boolean;
+  /** The host shares folders ({@link PageHost.shareFolder}): a folder that can be shared offers Share. */
+  folderShare: boolean;
+  /** The move waiting for the person to agree to what it changes, while its dialog is open. */
+  moveConfirm: MoveConfirmState | null;
 }
 
 /** What the store does. */
@@ -183,7 +205,17 @@ export interface PageActions {
    * is already, nothing. Done: `quiet` (the place is on screen) says so to a screen reader only, else in a notice too.
    */
   move(what: MoveSubject, to: string | null, options?: { quiet?: boolean }): Promise<boolean>;
+  /**
+   * Sends the move waiting in {@link PageState.moveConfirm} again with the preview's digest. Done: the dialog closes.
+   * The preview changed meanwhile: the dialog stays with the new one, saying so. Refused otherwise: the dialog closes
+   * and a notice says why.
+   */
+  confirmMove(): Promise<void>;
+  /** Puts the waiting move away: nothing moves. */
+  cancelMove(): void;
   copyFolderLink(folder: PageFolder): Promise<void>;
+  /** Opens the host's share dialog for a folder ({@link PageHost.shareFolder}). */
+  shareFolder(folder: PageFolder): void;
 }
 
 /** The store's whole shape. */
@@ -200,6 +232,11 @@ export interface PageHost {
   create(type?: { id: string; title: string }, into?: string | null): void;
   /** A folder's link, for its Copy link; none (or null) where the host has none. */
   folderLink?(id: string): string | null;
+  /**
+   * Shows the host's own dialog that shares a folder (a site's library). With it, a folder the person may share (its
+   * `can` has `share`) or one already shared offers Share in its menu and on its page; without it, neither shows.
+   */
+  shareFolder?(folder: PageFolder): void;
   /** The app is open on another device. */
   away(): boolean;
   /** A window opened now, for an address that comes later. */
@@ -296,6 +333,44 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       set({ folder: up !== null && now.some((f) => f.id === up) ? up : null });
     };
 
+    /** Shows what moves at `folderId` (null: the top level). */
+    const placeAt = (what: MoveSubject, folderId: string | null) =>
+      what.kind === 'artifact'
+        ? set({ artifacts: get().artifacts.map((a) => (a.id === what.id ? { ...a, folderId } : a)) })
+        : set({ folders: get().folders.map((f) => (f.id === what.id ? { ...f, parentId: folderId } : f)) });
+    /**
+     * Sends a move, the page showing it done at once and back where it was when it fails. A site's library that wants
+     * the person to agree first (or again, the preview having changed) opens the dialog that asks (`moveConfirm`).
+     */
+    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string): Promise<boolean> => {
+      const folders = api.folders;
+      if (!folders) return false;
+      const { what, to, from, title, quiet } = move;
+      const { limits } = get();
+      const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
+      placeAt(what, to);
+      try {
+        if (confirm === undefined) await folders.move(what, to, from);
+        else await folders.move(what, to, from, { confirm });
+      } catch (error) {
+        placeAt(what, from);
+        const code = errorCode(error);
+        const preview = errorPreview(error);
+        if ((code === 'move_preview_required' || code === 'move_preview_stale') && preview !== undefined) {
+          set({ moveConfirm: { what, to, from, title, quiet, preview, stale: confirm !== undefined, busy: false } });
+          return false;
+        }
+        set({ moveConfirm: null });
+        get().showToast(moveFailure(error, t, title, limits), 'error');
+        if (code === 'moved_elsewhere' || code === 'not_found') void get().reload();
+        return false;
+      }
+      set({ moveConfirm: null });
+      say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
+      if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
+      return true;
+    };
+
     const pump = () => {
       const capture = host.capture;
       if (taking || watching === null || capture === undefined) return;
@@ -349,6 +424,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       folderDialog: null,
       said: '',
       folderLinks: typeof host.folderLink === 'function',
+      folderShare: typeof host.shareFolder === 'function',
+      moveConfirm: null,
 
       reload() {
         if (loading) return loading;
@@ -425,7 +502,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       create(typeId) {
         if (!host.canCreate()) return;
-        const into = api.folders ? get().folder : null;
+        const at = api.folders ? get().folder : null;
+        const here = at === null ? undefined : get().folders.find((f) => f.id === at);
+        const into = here !== undefined && !here.can.includes('add_artifact') ? null : at;
         if (typeId === undefined) return into === null ? host.create() : host.create(undefined, into);
         const type = { id: typeId, title: get().types.find((tile) => tile.id === typeId)?.title || typeId };
         if (into === null) host.create(type);
@@ -445,7 +524,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       async rename(artifact, title) {
         const next = title.trim();
-        if (!next || next === artifact.title || !openable(artifact)) return;
+        if (!next || next === artifact.title || !artifactActs(artifact).rename || !openable(artifact)) return;
         patch(artifact.id, { title: next });
         try {
           const saved = await api.update(artifact.id, { title: next });
@@ -469,6 +548,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       },
 
       async remove(artifact) {
+        if (!artifactActs(artifact).delete) return;
         try {
           const { trash, path } = await api.remove(artifact.id);
           set({ artifacts: get().artifacts.filter((a) => a.id !== artifact.id), dialog: null });
@@ -538,7 +618,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const { notes: left = [], ...artifact } = made;
         // Copied on a folder's page: the copy goes into that folder.
         const into = get().folder;
-        if (api.folders && into !== null && get().folders.some((f) => f.id === into)) {
+        if (api.folders && into !== null && get().folders.some((f) => f.id === into && f.can.includes('add_artifact'))) {
           try {
             await api.folders.move({ kind: 'artifact', id: artifact.id }, into, null);
           } catch {
@@ -664,6 +744,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         if (!folders) return false;
         const { artifacts, limits } = get();
         const before = get().folders;
+        // What the person may not move (a site's role or `can`) is not offered; asked anyway, nothing moves.
+        const artifact = what.kind === 'artifact' ? artifacts.find((a) => a.id === what.id) : undefined;
+        const folder = what.kind === 'folder' ? before.find((f) => f.id === what.id) : undefined;
+        if ((artifact && !artifactActs(artifact).move) || (folder && !folder.can.includes('move'))) return false;
         const from = placeOf(what, before, artifacts);
         const refusal = refusalOf(what, to, before, artifacts, limits);
         if (refusal === 'here') return false;
@@ -671,25 +755,20 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           get().showToast(refusalWords(refusal, t, limits, to === null), 'error');
           return false;
         }
-        const name = (id: string | null) => folderLabel(before.find((f) => f.id === id), t);
-        const title = what.kind === 'artifact' ? (artifacts.find((a) => a.id === what.id)?.title ?? '') : name(what.id);
-        const place = (folderId: string | null) =>
-          what.kind === 'artifact'
-            ? set({ artifacts: get().artifacts.map((a) => (a.id === what.id ? { ...a, folderId } : a)) })
-            : set({ folders: get().folders.map((f) => (f.id === what.id ? { ...f, parentId: folderId } : f)) });
-        place(to);
-        try {
-          await folders.move(what, to, from);
-        } catch (error) {
-          place(from);
-          get().showToast(moveFailure(error, t, title, limits), 'error');
-          if (errorCode(error) === 'moved_elsewhere' || errorCode(error) === 'not_found') void get().reload();
-          return false;
-        }
-        const said = to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) });
-        say(said);
-        if (!options?.quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
-        return true;
+        const title = what.kind === 'artifact' ? (artifact?.title ?? '') : folderLabel(folder, t);
+        return send({ what, to, from, title, quiet: options?.quiet === true });
+      },
+
+      async confirmMove() {
+        const waiting = get().moveConfirm;
+        if (waiting === null || waiting.busy) return;
+        set({ moveConfirm: { ...waiting, busy: true } });
+        await send(waiting, waiting.preview.digest);
+      },
+      cancelMove: () => set({ moveConfirm: null }),
+
+      shareFolder(folder) {
+        if (folderActs(folder, { share: typeof host.shareFolder === 'function', links: false }).share) host.shareFolder?.(folder);
       },
 
       async copyFolderLink(folder) {

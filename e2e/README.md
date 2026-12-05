@@ -613,7 +613,7 @@ it. Nothing calls claude.ai.
 - A slide deck on claude.ai: the dialog says "Only design canvases can be copied from claude.ai, and this is another kind of artifact. A Claude doc comes over another way: on claude.ai, export its tabs as Word or Markdown from its Export menu, then import the files into a doc here." as an alert and gives the input back; a canvas whose content origin answers 403: "Nothing is shared publicly at this claude.ai link: its owner shares it only with people they chose, it is gone, or the link is wrong." Nothing is added to the list or to the Open Artifacts folder.
 - A claude.ai link pasted on the page opens the dialog with it, Make a copy on; Escape closes it and nothing was read from the fake claude.ai.
 
-**Library folders on the home page** (`library-folders.test.mjs`, Chrome only)
+**Library folders on the home page, and on a site's library** (`library-folders.test.mjs`, Chrome only)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port; a host connects with `createHarness` and makes three pages. The person files them with the mouse and keyboard on the daemon's `/`, and every step is read back from the daemon (`folders`, `artifact`).
 - **Folder**, the first item of the **New** menu (+), opens a dialog whose input has the keyboard; Enter makes the folder, and its card is on the home page. The card opens the folder's page (`#folder/<id>`, the name as the heading, "empty" said); there **New folder** comes after the types (before Import from link) and makes a folder inside it.
@@ -623,6 +623,12 @@ it. Nothing calls claude.ai.
 - `#folder/<id>` opened directly shows that folder with its path (`Artifacts / … / name`); a folder card, then Back, returns to it; Artifacts in the path is the home page, and Back the folder again. **Delete** of a folder that holds things says where they go and moves its folder and artifact up to its parent; the page shows the parent.
 - A folder's card and the artifact's card beside it are as tall as each other, in the light theme and the dark.
 - `OA_E2E_SHOTS=<folder>` saves the home page, a folder's page, the Move to submenu, a drag and the dark theme.
+- **As a site's library hands it to a person** (no daemon): `fixtures/library-site/main.tsx`, bundled with esbuild and served on a free port, mounts the real page and store over routes kept in memory and shaped as a site answers (roles, folders shared with the person, a shared folder that answers a move with `move_preview_required` until it carries the preview's digest, a host with `shareFolder` and `folderLink`); `window.site` keeps what the page asked.
+  - A viewer's artifact has Pin, Copy link and Share… only (the owner's has Rename, Move to and Delete too); a viewer's and an editor's folder have Pin, Share… and Copy link only (the owner's: Rename, Move to…, Delete too). Neither the viewer's artifact nor folder can be dragged; the person's own artifact dragged onto the viewer's folder makes it `data-drop=shut` and asks nothing.
+  - Someone else's folders say "Shared with you" on the home page; the person's shared folder has the Shared icon, the private one "Only you" for a screen reader. Move to lists Mine (Only you), Team (Shared), a rule, the "Shared with you" heading, then each shared folder with "By {name}", the viewer's one off.
+  - Move to into the shared folder: "Change who can open My notes?" with what it gains, Cancel focused; Cancel moves nothing (one move asked, no `confirm`). A drag onto it asks again; **Move artifact** sends the move with the digest and the artifact is on the folder's page.
+  - **Share…** in a folder's menu and **Share** on its page call the host; its page has "Only you" or "Shared" beside the title. The viewer's folder's page has no New button and an empty page that says only that it is empty.
+  - `OA_E2E_SHOTS=<folder>` also saves `shared-home.png`, `shared-move-to.png` and `shared-confirm.png`.
 
 **Copying a design canvas shared on claude.ai** (`claude-import.test.mjs`; the third case in Chrome)
 

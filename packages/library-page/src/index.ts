@@ -28,9 +28,10 @@ export { EMPTY_SESSIONS, EnvProvider, usePageEnv, useSessionTitle, useUpdates, t
 export { countByType, inRange, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, visibleArtifacts, type Filters, type ProjectChoice } from './filters.ts';
 export { en, fallbackTranslate, fill, isKey, SETTINGS_EN, SETTINGS_ZH, translator, zh, type Key, type SettingsKey, type Translate } from './i18n.ts';
 export { dragOffersLink, droppedLink, importFailure, isEditableTarget, PAGE_MOVE_TYPE, sharedLinkIn } from './import-link.ts';
+export { accessWords, artifactActs, folderAccess, folderActs, folderStatus, isTheirs, previewWords, sharingKnown, type ArtifactActs, type FolderAccess, type FolderActs, type ListedIn, type PreviewWords } from './access.ts';
 export { folderCells, folderIndex, folderLabel, folderTimes, listing, moveOptions, refusalWords, type Cell, type Entry, type Listing, type MoveOption, type MoveSubject } from './folders.ts';
 export { ArtifactsIcon, TYPE_ORDER, TypeIcon, typeStyle } from './look.tsx';
-export { createPageStore, StoreProvider, usePage, type DialogState, type FolderDialogState, type ImportDialogState, type Layout, type LoadStatus, type PageActions, type PageHost, type PageState, type PageStore, type PageStoreOptions, type Toast } from './store.ts';
+export { createPageStore, StoreProvider, usePage, type DialogState, type FolderDialogState, type ImportDialogState, type Layout, type LoadStatus, type MoveConfirmState, type PageActions, type PageHost, type PageState, type PageStore, type PageStoreOptions, type Toast } from './store.ts';
 export { injectStyles, PAGE_CSS, UPDATE_CSS } from './styles.ts';
 export { ago, useNow } from './time.ts';
 export { Action, UpdatePanel } from './updates.tsx';

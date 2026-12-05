@@ -110,7 +110,7 @@ artifact as before.
 | `create(name, parentId)` | A new folder, at the top level (`null`) or in a folder; answers it. |
 | `update(id, { name?, pinned? }, etag?)` | Renames, pins or unpins one; answers it. |
 | `remove(id, { etag?, contents? })` | Deletes one; with `contents: 'up'` what it holds moves to its parent first. |
-| `move({ kind, id }, to, from?)` | Moves an artifact or a folder into a folder, or to the top level (`to: null`). |
+| `move({ kind, id }, to, from?, { confirm }?)` | Moves an artifact or a folder into a folder, or to the top level (`to: null`). `confirm` (a site's library only) is the digest of the move preview the person agreed to; the page passes it only after a `move_preview_required`. |
 
 A failure throws a `RouteError` with the daemon's code (`folder_name_invalid`, `not_found`, `folder_limit`,
 `folder_full`, `folder_depth_limit`, `folder_cycle`, `folder_closed`, `folder_not_empty`, `folder_stale`,
@@ -130,6 +130,25 @@ folders (a dialog on a page narrower than 560px). A card can be dragged onto a f
 (`PAGE_MOVE_TYPE`), which the page never reads as a link to import. A move shows at once and is undone when the daemon
 refuses it; what it did is said in a notice, or only to a screen reader (`role=status`) when the folder it went to is on
 screen. A host keeps the folder in its address if it likes (the daemon's page: `#folder/<id>`).
+
+### Shared folders (a site's library)
+
+A site's library says who may do what, and the page offers only that. A host on this computer's own library (the
+daemon's page, DSH, Desktop) has nothing to do here: it sends no roles, no owners and no shares, its folders' `can` is
+everything but `share`, it never asks before a move, and the page looks and works as above.
+
+| What the host gives | What the page does with it |
+| --- | --- |
+| `PageArtifact.role` (`owner`, `editor`, `commenter`, `viewer`; `pageView` keeps the Library API's `role`) | Rename takes `editor` or more; Move to, dragging and Delete take `owner`. Pin, Copy link and Share stay. No `role`: the person owns it. |
+| `PageFolder.can` | Rename (`rename`), Move to… and dragging (`move`), Delete (`delete` or `delete_keeps`), New folder in it (`add_child`), New and moving or dropping an artifact in it (`add_artifact`). What it does not allow is left out of menus, of the New menu and of an empty folder's words; a folder that takes nothing does not light up or take a drop, and Move to lists it off ("Things can't be moved here."). A folder of the person's own does not go into someone else's. Pin is always there. |
+| `PageFolder.role`, `PageFolder.shared` | With any `role`, or any folder shared, every folder is marked: **Shared** (a people icon on its card or row, words beside its page's title and in Move to) or **Only you** (words for a screen reader on its card, words beside its title and in Move to). Without them nothing is marked. |
+| `PageFolder.owner` (`{ id, name }`, someone else's folder) | `folderList()` keeps it. Its card says **Shared with you** in place of its time on the home page, **By {name}** in a search. Move to lists such folders after the person's own, under **Shared with you**, each saying whose it is. |
+| `PageHost.shareFolder?(folder)` | **Share…** in a folder's menu (after Move to…) and a **Share** button on its page, for a folder whose `can` has `share` or that is `shared`. The page only calls it; the host draws the dialog. |
+| A `move_preview_required` or `move_preview_stale` refusal of `FolderApi.move` | The move is undone on screen and a dialog asks "Change who can open {what}?", saying from the error's `preview` (`FolderMovePreview`: people and a link gained through the folder it goes to, lost through the one it leaves) what changes. **Move artifact** / **Move folder** sends the move again with `{ confirm: preview.digest }`; a stale answer shows the new preview and asks again; Cancel moves nothing. |
+
+The host passes the error body of a 409 on as it is: `new RouteError(message, code, { preview })` (the third argument),
+or its own error with `code` and `preview`. `errorPreview()` in `./library` reads it back. Without the `preview` the page
+cannot ask, and says the move failed.
 
 ## The settings view
 

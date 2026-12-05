@@ -2,7 +2,7 @@
  * The daemon's Library API answers, in the page's shapes (routes.ts): what a host's routes answer the page with.
  */
 import { FOLDER_LIMITS, webShareAccountUrl } from '@openartifactsai/protocol';
-import type { ArtifactView, FolderView, TypeView } from '@openartifactsai/protocol';
+import type { ArtifactRole, ArtifactView, FolderView, TypeView } from '@openartifactsai/protocol';
 import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, TypeTile } from './routes.ts';
 
 /**
@@ -43,8 +43,12 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     openable: !a.typeMissing,
     viewUrl: a.view_url ?? '',
     folderId: typeof a.folderId === 'string' && a.folderId ? a.folderId : null,
+    ...(isRole(a.role) ? { role: a.role } : {}),
   };
 }
+
+const ROLES: readonly string[] = ['owner', 'editor', 'commenter', 'viewer'];
+const isRole = (role: unknown): role is ArtifactRole => typeof role === 'string' && ROLES.includes(role);
 
 /**
  * The import route's answer (`artifacts.import` with a `url`) as the page reads it: the copy ({@link pageView}), with
@@ -80,7 +84,8 @@ export function deleteAnswer(out: { deleted?: string; folderKept?: string }, id:
 
 /**
  * The folders route's answer, from the Library API's `folders` (`{ folders, limits }`): folders without an id left out,
- * and the protocol's limits for any the daemon did not send.
+ * and the protocol's limits for any the daemon did not send. A site's `role` and `owner` are kept when they are well
+ * formed; this computer's own library sends neither.
  */
 export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: Partial<FolderList['limits']> }): FolderList {
   const folders: PageFolder[] = [];
@@ -97,6 +102,10 @@ export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: P
       etag: typeof f.etag === 'string' ? f.etag : String(f.etag ?? ''),
       shared: !!f.shared,
       can: Array.isArray(f.can) ? f.can : ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'],
+      ...(isRole(f.role) ? { role: f.role } : {}),
+      ...(f.owner && typeof f.owner === 'object' && typeof f.owner.id === 'string' && f.owner.id
+        ? { owner: { id: f.owner.id, name: typeof f.owner.name === 'string' ? f.owner.name : '' } }
+        : {}),
     });
   }
   return { folders, limits: { ...FOLDER_LIMITS, ...answer.limits } };

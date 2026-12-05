@@ -12,6 +12,8 @@
  */
 import { folderName, type FolderLimits } from '@openartifactsai/protocol';
 import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { FolderMovePreview } from '@openartifactsai/protocol';
+import { accessWords, folderActs, previewWords, type FolderAccess } from '../access.ts';
 import { usePageEnv } from '../env.tsx';
 import { folderCells, folderIndex, folderLabel, moveOptions, NAME_PROBLEMS, refusalOf, refusalWords, type Cell, type MoveOption, type MoveSubject } from '../folders.ts';
 import type { Translate } from '../i18n.ts';
@@ -188,7 +190,8 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
             setDrag({ what: now.what, away: true });
           }
           const why = refusal(to);
-          if (!now.away || why === 'here') return;
+          // A place that takes nothing of this kind (a site's role) does not take the drop at all.
+          if (!now.away || why === 'here' || why === 'closed') return;
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
@@ -200,7 +203,7 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
         },
         onDrop(event: ReactDragEvent<HTMLElement>) {
           const now = live.current;
-          if (now === null || !event.dataTransfer.types.includes(PAGE_MOVE_TYPE)) return;
+          if (now === null || !event.dataTransfer.types.includes(PAGE_MOVE_TYPE) || refusal(to) === 'closed') return;
           event.preventDefault();
           event.stopPropagation();
           const what = now.what;
@@ -230,6 +233,10 @@ export interface FolderItemProps {
   at: string;
   /** The folder it is in, said before the time (in a search). */
   place?: string;
+  /** Said in place of the time: whose folder it is, when it is someone else's ({@link folderStatus}). */
+  status?: string;
+  /** Its mark: Shared, or Only you ({@link folderAccess}); none where the library does not say. */
+  access?: FolderAccess | null;
   now: number;
   t: Translate;
   menuOpen: boolean;
@@ -238,8 +245,40 @@ export interface FolderItemProps {
   drag: MoveDrag;
 }
 
-function folderMeta({ at, place, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'now' | 't'>): string {
-  return [place, since(at, now, t)].filter(Boolean).join(' · ');
+function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
+  return [place, status || since(at, now, t)].filter(Boolean).join(' · ');
+}
+
+/**
+ * A folder's mark on its card or row: a people icon for Shared, words for a screen reader only for Only you. None for
+ * a folder that says whose it is (its `status`).
+ */
+function AccessMark({ access, status, t }: { access: FolderAccess | null | undefined; status?: string | undefined; t: Translate }) {
+  if (!access || status) return null;
+  const words = accessWords(access, t);
+  if (access === 'private') {
+    return (
+      <span className="oa-sr" data-access={access}>
+        {`, ${words}`}
+      </span>
+    );
+  }
+  return (
+    <span className="oa-folder-access" data-access={access} title={words} aria-label={words} role="img">
+      <Icon d={ICON.people} size={14} />
+    </span>
+  );
+}
+
+/** A folder's mark beside its name: Shared or Only you, in words (the folder's page, Move to). */
+export function AccessBadge({ access, t }: { access: FolderAccess | null; t: Translate }) {
+  if (!access) return null;
+  return (
+    <span className="oa-access-badge" data-access={access}>
+      {access === 'shared' && <Icon d={ICON.people} size={12} />}
+      {accessWords(access, t)}
+    </span>
+  );
 }
 
 /** What a screen reader hears for a folder's card. */
@@ -271,7 +310,10 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
           <FolderMark />
           <span className="oa-text">
             <span className="oa-name">{name}</span>
-            <span className="oa-meta">{folderMeta(props)}</span>
+            <span className="oa-meta">
+              {folderMeta(props)}
+              <AccessMark access={props.access} status={props.status} t={t} />
+            </span>
           </span>
         </span>
       </button>
@@ -300,7 +342,10 @@ export function FolderRow(props: FolderItemProps) {
       <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
         <FolderMark size={22} />
         <span className="oa-name">{folderLabel(folder, t)}</span>
-        <span className="oa-meta">{folderMeta(props)}</span>
+        <span className="oa-meta">
+          {folderMeta(props)}
+          <AccessMark access={props.access} status={props.status} t={t} />
+        </span>
       </button>
       <div className="oa-row-tools">
         {folder.pinned && <FolderPinned t={t} />}
@@ -336,26 +381,31 @@ function FolderMoreButton({ folder, t, menuOpen, onMenu, extra }: { folder: Page
 
 // ---------- the folder's menu ----------
 
-export type FolderAct = 'pin' | 'rename' | 'move' | 'copy' | 'delete';
+export type FolderAct = 'pin' | 'rename' | 'move' | 'share' | 'copy' | 'delete';
 
-/** A folder's menu: pin, rename, move, copy its link (when the host has one), delete. */
-export function FolderMenu({ anchor, folder, t, pinToSidebar, links, onClose, act }: {
+/**
+ * A folder's menu: pin, rename, move, share (with the host's dialog), copy its link (when the host has one), delete.
+ * What the folder's `can` does not allow is left out ({@link folderActs}); pinning is the person's own, always there.
+ */
+export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, onClose, act }: {
   anchor: HTMLElement;
   folder: PageFolder;
   t: Translate;
   pinToSidebar: boolean;
   links: boolean;
+  /** The host shares folders ({@link PageHost.shareFolder}). */
+  share: boolean;
   onClose(): void;
   act(what: FolderAct): void;
 }) {
+  const acts = folderActs(folder, { share, links });
   const pin = folder.pinned ? (pinToSidebar ? 'folder.unpinSidebar' : 'action.unpin') : pinToSidebar ? 'folder.pinSidebar' : 'action.pin';
-  const item = (what: FolderAct, icon: ReactNode | string, label: string, opts: { dialog?: boolean; off?: boolean; danger?: boolean } = {}) => (
+  const item = (what: FolderAct, icon: ReactNode | string, label: string, opts: { dialog?: boolean; danger?: boolean } = {}) => (
     <button
       type="button"
       className="oa-menu-item"
       role="menuitem"
       data-act={what}
-      disabled={opts.off}
       {...(opts.dialog ? { 'aria-haspopup': 'dialog' as const } : {})}
       {...(opts.danger ? { 'data-danger': 'true' } : {})}
       onClick={() => act(what)}
@@ -367,11 +417,12 @@ export function FolderMenu({ anchor, folder, t, pinToSidebar, links, onClose, ac
   return (
     <Menu anchor={anchor} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
       {item('pin', ICON.pin, t(pin))}
-      {item('rename', ICON.rename, t('action.rename'), { dialog: true, off: !folder.can.includes('rename') })}
-      {item('move', ICON.moveTo, t('folder.moveToDialog'), { dialog: true, off: !folder.can.includes('move') })}
-      {links && item('copy', ICON.link, t('action.copy'))}
-      <div className="oa-menu-rule" role="separator" />
-      {item('delete', ICON.trash, t('action.delete'), { dialog: true, danger: true, off: !folder.can.includes('delete') && !folder.can.includes('delete_keeps') })}
+      {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
+      {acts.move && item('move', ICON.moveTo, t('folder.moveToDialog'), { dialog: true })}
+      {acts.share && item('share', ICON.share, t('action.share'), { dialog: true })}
+      {acts.copy && item('copy', ICON.link, t('action.copy'))}
+      {acts.delete && <div className="oa-menu-rule" role="separator" />}
+      {acts.delete && item('delete', ICON.trash, t('action.delete'), { dialog: true, danger: true })}
     </Menu>
   );
 }
@@ -487,13 +538,45 @@ const optionStyle = (option: MoveOption, searching: boolean): CSSProperties | un
   searching || option.level <= 1 ? undefined : ({ '--oa-level': option.level - 1 } as CSSProperties);
 
 function OptionText({ option, searching, t }: { option: MoveOption; searching: boolean; t: Translate }) {
+  // Someone else's folder says whose it is (at the top of its tree, or anywhere in a search).
+  const by = option.group === 'theirs' && option.owner && (searching || option.level <= 1) ? t('folder.by', { name: option.owner }) : '';
+  const where = searching && option.path.length > 0 ? t('folder.inPath', { path: option.path.join(' / ') }) : '';
   return (
-    <span className="oa-move-text">
-      <span className="oa-menu-label">{option.id === null ? option.name : folderLabel({ name: option.name }, t)}</span>
-      {searching && option.path.length > 0 && <span className="oa-move-path">{t('folder.inPath', { path: option.path.join(' / ') })}</span>}
-      {option.id === null && <span className="oa-move-path">{t('folder.noFolderAbout')}</span>}
-    </span>
+    <>
+      <span className="oa-move-text">
+        <span className="oa-menu-label">{option.id === null ? option.name : folderLabel({ name: option.name }, t)}</span>
+        {(by || where) && <span className="oa-move-path">{[by, where].filter(Boolean).join(', ')}</span>}
+        {option.id === null && <span className="oa-move-path">{t('folder.noFolderAbout')}</span>}
+      </span>
+      {option.access && (
+        <span className="oa-move-access" data-access={option.access}>
+          {accessWords(option.access, t)}
+        </span>
+      )}
+    </>
   );
+}
+
+/** The heading of the folders shared with the person, in Move to (a site's library only). */
+function SharedGroupHead({ t, rule }: { t: Translate; rule: boolean }) {
+  return (
+    <>
+      {rule && <div className="oa-menu-rule" role="separator" />}
+      <div className="oa-move-group" role="presentation" data-testid="move-shared-group">
+        {t('folder.sharedGroup')}
+      </div>
+    </>
+  );
+}
+
+/** The options with the heading of the folders shared with the person before the first of them. */
+function withGroups<T>(options: readonly MoveOption[], draw: (option: MoveOption, i: number) => T, head: (rule: boolean) => T): T[] {
+  const out: T[] = [];
+  options.forEach((option, i) => {
+    if (option.group === 'theirs' && (i === 0 || options[i - 1]!.group !== 'theirs')) out.push(head(i > 0));
+    out.push(draw(option, i));
+  });
+  return out;
 }
 
 /**
@@ -563,7 +646,7 @@ export function MovePanel({ what, t, onMove, onNew }: { what: MoveSubject; t: Tr
       )}
       {noFolder && item(noFolder)}
       {noFolder && rest.length > 0 && <div className="oa-menu-rule" role="separator" />}
-      <div className="oa-move-list">{rest.map(item)}</div>
+      <div className="oa-move-list">{withGroups(rest, item, (rule) => <SharedGroupHead key="theirs" t={t} rule={rule} />)}</div>
       {options.length === 0 && <p className="oa-move-none">{searching ? t('folder.noMatchingFolders') : t('folder.noFolders')}</p>}
       <div className="oa-menu-rule" role="separator" />
       <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="move-new-folder" onClick={() => onNew(query.trim())}>
@@ -653,7 +736,7 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
           }}
         />
         <div className="oa-move-box" role="listbox" id={`${id}-list`} aria-label={t('folder.moveTo')}>
-          {options.map((option, i) => {
+          {withGroups(options, (option, i) => {
             const why = reason(option);
             return (
               <div
@@ -681,7 +764,7 @@ export function MoveDialog({ what, t, returnFocus, onClose, onMove }: { what: Mo
                 )}
               </div>
             );
-          })}
+          }, (rule) => <SharedGroupHead key="theirs" t={t} rule={rule} />)}
           {options.length === 0 && <p className="oa-move-none">{t('folder.noMatchingFolders')}</p>}
         </div>
         {error && (
@@ -819,6 +902,44 @@ export function FolderDeleteDialog({ folder, full, parent, t, returnFocus, onClo
           }}
         >
           {busy ? t('folder.deleting') : t('folder.deleteConfirm')}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Asks before a move changes who can open what moves (a site's library answered `move_preview_required`): who gains
+ * and who loses access, from the preview ({@link previewWords}). Cancel has the keyboard; the move button sends it
+ * again with the preview's digest.
+ */
+export function MoveConfirmDialog({ kind, what, preview, stale, busy, t, returnFocus, onClose, onConfirm }: {
+  kind: 'artifact' | 'folder';
+  /** The name of what moves. */
+  what: string;
+  preview: FolderMovePreview;
+  stale: boolean;
+  busy: boolean;
+  t: Translate;
+  returnFocus: HTMLElement | null;
+  onClose(): void;
+  onConfirm(): void;
+}) {
+  const words = previewWords(preview, kind, what, t, stale);
+  return (
+    <Dialog label={words.title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-move-confirm">
+      <h2>{words.title}</h2>
+      {words.body.map((line, i) => (
+        <p key={i} {...(stale && i === 0 ? { role: 'alert' } : {})}>
+          {line}
+        </p>
+      ))}
+      <div className="oa-dialog-actions">
+        <button type="button" className="oa-btn" disabled={busy} onClick={onClose}>
+          {t('dialog.cancel')}
+        </button>
+        <button type="button" className="oa-btn" data-primary="true" disabled={busy} onClick={onConfirm}>
+          {words.confirm}
         </button>
       </div>
     </Dialog>

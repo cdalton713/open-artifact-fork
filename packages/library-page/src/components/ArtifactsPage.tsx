@@ -41,7 +41,8 @@ import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { Dialog } from './Dialog.tsx';
 import { Menu, SubMenu } from './Menu.tsx';
-import { DragPill, FolderCard, FolderDeleteDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
 import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, type Entry, type Listing, type MoveSubject } from '../folders.ts';
 import { ago, useNow } from '../time.ts';
 
@@ -226,6 +227,9 @@ function ActionsMenu({
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  // What the person's role does not allow is left out, and so are its keys (a site's library; on this computer's own
+  // every artifact is the person's).
+  const acts = artifactActs(artifact);
   const item = (what: Exclude<Act, 'delete'>, icon: ReactNode | string, label: string, key: string) => (
     <button type="button" className="oa-menu-item" role="menuitem" aria-keyshortcuts={key} onMouseEnter={() => setOpen(null)} onClick={() => act(what)}>
       <Icon d={icon} />
@@ -240,16 +244,17 @@ function ActionsMenu({
       onClose={onClose}
       onKey={(key) => {
         const what = ({ p: 'pin', r: 'rename', c: 'copy', s: 'share' } as const)[key];
-        if (what === undefined) return false;
+        if (what === undefined || (what === 'rename' && !acts.rename)) return false;
         act(what);
         return true;
       }}
     >
       {item('pin', ICON.pin, t(artifact.pinned ? 'action.unpin' : 'action.pin'), 'P')}
-      {item('rename', ICON.rename, t('action.rename'), 'R')}
+      {acts.rename && item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
       {item('share', ICON.share, t('action.share'), 'S')}
       {move &&
+        acts.move &&
         (move.narrow ? (
           <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="move-to" onMouseEnter={() => setOpen(null)} onClick={move.openDialog}>
             <Icon d={ICON.moveTo} />
@@ -266,11 +271,13 @@ function ActionsMenu({
           <span className="oa-menu-label">{action.label}</span>
         </button>
       ))}
-      <div className="oa-menu-rule" role="separator" />
-      <button type="button" className="oa-menu-item" role="menuitem" data-danger="true" onMouseEnter={() => setOpen(null)} onClick={() => act('delete')}>
-        <Icon d={ICON.trash} />
-        <span className="oa-menu-label">{t('action.delete')}</span>
-      </button>
+      {acts.delete && <div className="oa-menu-rule" role="separator" />}
+      {acts.delete && (
+        <button type="button" className="oa-menu-item" role="menuitem" data-danger="true" onMouseEnter={() => setOpen(null)} onClick={() => act('delete')}>
+          <Icon d={ICON.trash} />
+          <span className="oa-menu-label">{t('action.delete')}</span>
+        </button>
+      )}
     </Menu>
   );
 }
@@ -282,10 +289,14 @@ function ActionsMenu({
 function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
   anchor: HTMLElement;
   tiles: readonly TypeTile[];
+  /** The app can start a session here, and on a folder's page the folder takes artifacts. */
   canCreate: boolean;
   session: boolean;
   canImport: boolean;
-  /** With the host's folders: `top` (Folder before the types), or `in` a folder's page (New folder after them). */
+  /**
+   * With the host's folders: `top` (Folder before the types), or `in` a folder's page (New folder after them); left
+   * out on a folder's page whose folder takes no folders.
+   */
   folder?: 'top' | 'in';
   t: Translate;
   onClose(): void;
@@ -524,7 +535,8 @@ interface ItemProps {
 }
 
 /** A card's or a row's drag attributes, with the host's folders. */
-const dragOf = (artifact: PageArtifact, drag: MoveDrag | undefined) => (drag ? drag.source({ kind: 'artifact', id: artifact.id }, artifact.viewUrl || undefined) : {});
+const dragOf = (artifact: PageArtifact, drag: MoveDrag | undefined) =>
+  drag && artifactActs(artifact).move ? drag.source({ kind: 'artifact', id: artifact.id }, artifact.viewUrl || undefined) : {};
 
 /** A card's tooltip: its folder, the project it was made for when its folder is somewhere else, and its conversation. */
 const hint = (artifact: PageArtifact, conversation: string) =>
@@ -787,8 +799,14 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderAt = usePage((s) => (hasFolders ? s.folder : null));
   const folderDialog = usePage((s) => s.folderDialog);
   const folderLinks = usePage((s) => s.folderLinks);
+  const folderShare = usePage((s) => s.folderShare);
+  const moveConfirm = usePage((s) => s.moveConfirm);
   const index = useMemo(() => folderIndex(folders), [folders]);
   const current = folderAt === null ? undefined : index.byId.get(folderAt);
+  /** Whether the library says who can open a folder (a site's): then a folder not shared is marked Only you. */
+  const known = useMemo(() => sharingKnown(folders), [folders]);
+  /** What the folder on screen allows (a site's `can`); everything on this computer's own library. */
+  const here = current === undefined ? null : folderActs(current, { share: folderShare, links: folderLinks });
   /** A folder's page is on screen (the settings view is not). */
   const inFolder = hasFolders && folderAt !== null && !inSettings;
   // The heading and its tabs stay; what is under them starts at its top when the tab changes.
@@ -798,7 +816,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   }, [inSettings, folderAt]);
   const {
     reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove,
-    openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink,
+    openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
   } = usePage((s) => s);
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -944,13 +962,16 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
 
   const onFolderMenu = (folder: PageFolder, anchor: HTMLElement) =>
     setPopup((p) => (p?.kind === 'folder' && p.id === folder.id && p.anchor === anchor ? null : { kind: 'folder', anchor, id: folder.id }));
-  /** A folder's card or row; `place`: the folder it is in, said in a search. */
-  const folderItem = (folder: PageFolder, at: string, place?: string) => {
+  /** A folder's card or row; `listed`: where (says whose it is, when someone else's); `place`: the folder it is in, said in a search. */
+  const folderItem = (folder: PageFolder, at: string, listed: ListedIn, place?: string) => {
+    const status = folderStatus(folder, listed, t);
     const props = {
       key: `folder:${folder.id}`,
       folder,
       at,
       ...(place ? { place } : {}),
+      ...(status ? { status } : {}),
+      access: folderAccess(folder, known),
       now,
       t,
       menuOpen: popup?.kind === 'folder' && popup.id === folder.id,
@@ -962,7 +983,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   };
   const artifactItem = (artifact: PageArtifact, place?: string) =>
     layout === 'grid' ? <Card key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} /> : <Row key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} />;
-  const entryItem = (entry: Entry) => (entry.kind === 'folder' ? folderItem(entry.folder, entry.at) : artifactItem(entry.artifact));
+  const entryItem = (entry: Entry) => (entry.kind === 'folder' ? folderItem(entry.folder, entry.at, inFolder ? 'folder' : 'home') : artifactItem(entry.artifact));
   const listClass = layout === 'grid' ? 'oa-grid' : 'oa-list';
   const placeOfArtifact = (artifact: PageArtifact) => {
     const at = index.folderOf(artifact);
@@ -973,6 +994,15 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     return at === null || at === folderAt ? undefined : folderLabel(index.byId.get(at), t);
   };
   const folderName = folderLabel(current, t);
+  /** On a folder's page: the New menu's types (the folder takes artifacts) and New folder (it takes folders). */
+  const newArtifacts = canCreate && (!inFolder || here === null || here.addArtifact);
+  const newFolders = hasFolders && (!inFolder || here === null || here.addChild);
+  /** What an empty folder's page says it takes: New, Move to, both, or nothing (a site's viewer). */
+  const emptyBody = ((): 'folder.emptyBody' | 'folder.emptyNew' | 'folder.emptyMove' | null => {
+    if (here === null) return 'folder.emptyBody';
+    const made = (canCreate && here.addArtifact) || here.addChild;
+    return made && here.addArtifact ? 'folder.emptyBody' : made ? 'folder.emptyNew' : here.addArtifact ? 'folder.emptyMove' : null;
+  })();
 
   /** What a view lists with the host's folders: folders and artifacts in one list, or a search's two sections. */
   const folderListing = (shown: Listing): ReactNode => {
@@ -983,7 +1013,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           <div className="oa-empty" data-testid="folder-empty">
             <FolderMark />
             <h2>{t('folder.empty', { name: folderName })}</h2>
-            <p>{t('folder.emptyBody')}</p>
+            {emptyBody !== null && <p>{t(emptyBody)}</p>}
           </div>
         );
       }
@@ -1027,7 +1057,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           <h2 className="oa-section-title" id="oa-found-folders">
             {t('folder.folders')}
           </h2>
-          <ul className={listClass}>{shown.folders.map((f) => folderItem(f, times.get(f.id) ?? f.updatedAt, placeOfFolder(f)))}</ul>
+          <ul className={listClass}>{shown.folders.map((f) => folderItem(f, times.get(f.id) ?? f.updatedAt, 'found', placeOfFolder(f)))}</ul>
         </section>
         {shown.artifacts.length > 0 && (
           <section className="oa-found" aria-labelledby="oa-found-artifacts">
@@ -1082,6 +1112,12 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       {headingTools}
       {!inSettings && (
         <>
+          {inFolder && current !== undefined && here?.share && (
+            <button type="button" className="oa-tool" data-label="true" data-testid="folder-share" aria-haspopup="dialog" onClick={() => shareFolder(current)}>
+              <Icon d={ICON.share} size={18} />
+              <span className="oa-tool-text">{t('folder.share')}</span>
+            </button>
+          )}
           {searching || query ? (
             <label className="oa-search">
               <Icon d={ICON.search} size={14} />
@@ -1134,7 +1170,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           >
             <Icon d={layout === 'grid' ? ICON.list : ICON.grid} size={18} />
           </button>
-          {(canCreate || canImport || hasFolders) && createButton && (
+          {(newArtifacts || canImport || newFolders) && createButton && (
             <button
               type="button"
               className="oa-tool"
@@ -1214,6 +1250,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                     <h1 tabIndex={-1} data-testid="folder-title">
                       {folderName}
                     </h1>
+                    <AccessBadge access={folderAccess(current, known)} t={t} />
                   </div>
                   {tools}
                 </div>
@@ -1343,10 +1380,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         <CreateMenu
           anchor={popup.anchor}
           tiles={tiles}
-          canCreate={canCreate}
+          canCreate={newArtifacts}
           session={createSession}
           canImport={canImport}
-          {...(hasFolders ? { folder: inFolder ? ('in' as const) : ('top' as const) } : {})}
+          {...(newFolders ? { folder: inFolder ? ('in' as const) : ('top' as const) } : {})}
           t={t}
           onClose={closePopup}
           newFolder={() => {
@@ -1454,12 +1491,14 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           pinToSidebar={pinToSidebar}
           links={folderLinks}
+          share={folderShare}
           onClose={closePopup}
           act={(what: FolderAct) => {
             setPopup(null);
             dialogAnchor.current = popup.anchor;
             if (what === 'pin') void pinFolder(folderFor, !folderFor.pinned);
             else if (what === 'copy') void copyFolderLink(folderFor);
+            else if (what === 'share') shareFolder(folderFor);
             else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
             else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });
             else openFolderDialog({ kind: 'delete', id: folderFor.id });
@@ -1511,6 +1550,19 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             closeFolderDialog();
             moveWith(folderDialog.what, to);
           }}
+        />
+      )}
+      {moveConfirm !== null && (
+        <MoveConfirmDialog
+          kind={moveConfirm.what.kind}
+          what={moveConfirm.title}
+          preview={moveConfirm.preview}
+          stale={moveConfirm.stale}
+          busy={moveConfirm.busy}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={cancelMove}
+          onConfirm={() => void confirmMove()}
         />
       )}
       {hasFolders && <MoveSaid />}
