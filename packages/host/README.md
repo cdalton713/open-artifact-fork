@@ -114,8 +114,8 @@ In the content host name, `{id}` is the artifact id with `_` turned into `-`. Fo
 
 The app origin also answers `GET /.well-known/open-artifacts`, the site's discovery document: its name (`OA_SITE_NAME`,
 `OA_SITE_ICON`), live sharing and where the Link API is, the access levels (`OA_PUBLIC_ACCESS`), the roles
-(`OA_LINK_MAX_ROLE`), the kinds of people an artifact may be shared with by name (`OA_SHARE_PEOPLE`; none: `people` is
-left out) and collections (unless `OA_COLLECTIONS=false`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
+(`OA_LINK_MAX_ROLE`) and the kinds of people an artifact may be shared with by name (`OA_SHARE_PEOPLE`; none: `people`
+is left out). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
 `link.hello` gives the same name as `site.name`, so a linked computer can show it before it reads the document. A
 plugin's `capabilities` hook adds what one account has, in `link.hello` (never a kind of people the site has off). See [Site discovery](../../docs/spec/site-discovery.md).
 
@@ -296,8 +296,7 @@ made with it is still needed.
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
 | `OA_PUBLIC_ACCESS` | `true` | Whether an artifact can be made public, meaning anyone with the address can view it. |
 | `OA_GUESTS` | `true` | Whether someone who is not signed in can join through a share link by giving a name (a guest). `false`: a link works only for people who are signed in; see [Sign-in, sign-up and sharing](#sign-in-sign-up-and-sharing). |
-| `OA_SHARE_PEOPLE` | `email,domain,group` | The kinds of people an artifact or a collection can be shared with by name: a comma list of `email`, `domain` and `group`; empty or `none` for nobody. Any other word is a configuration error. See [Accounts and sharing](#accounts-and-sharing). |
-| `OA_COLLECTIONS` | `true` | Whether people can put their artifacts in collections and share a collection; see [Collections](#collections). `false`: the collection routes answer `unsupported` and collections already made give nobody anything. |
+| `OA_SHARE_PEOPLE` | `email,domain,group` | The kinds of people an artifact can be shared with by name: a comma list of `email`, `domain` and `group`; empty or `none` for nobody. Any other word is a configuration error. See [Accounts and sharing](#accounts-and-sharing). |
 
 ### The Node process
 
@@ -420,7 +419,7 @@ Sharing works like this:
    as a named guest, unless `OA_GUESTS=false`.
 5. Access is checked again on every request, so removing someone or changing their role applies at once.
 
-With `OA_GUESTS=false`, a link (`/s/<token>`, for an artifact or a collection) sends someone without a session to sign
+With `OA_GUESTS=false`, a link (`/s/<token>`) sends someone without a session to sign
 in, with `return_to` set to the same link; no guest is made and no cookie is set, and a posted name is refused the same
 way. Guest cookies are ignored everywhere (`authenticate`, the event stream, the guest line of `sharedRole`), so
 guests who joined before give nobody anything. They are still listed in the Share panel, marked inactive, and can be
@@ -431,59 +430,12 @@ without a session gets no role, content, page token, event or title.
 `OA_SHARE_PEOPLE` names the kinds of people sharing may name: `email` (an address, or a person with an account here: a
 `user` grant counts as `email`), `domain` and `group`. A site whose accounts come from public sign-in providers sets
 `email`, so nobody shares with a whole public mail domain. Every path that adds or changes a grant (the site's
-`artifact.share` and `site.collection.share`, the Link API's `link.share` and `link.collection.share`) refuses a kind
+`artifact.share`, the Link API's `link.share`) refuses a kind
 that is off with 403 `not_granted` and a sentence ("This site does not let artifacts be shared with everyone at an
 email domain."), before anything of the change is written; removing such a grant is allowed. Grants of that kind made
 before stay in the catalog and in the Share panel, but `sharedRole` skips them while the kind is off, so they give no
-role, on the artifact or through a collection, and are not among the people a collection's guard is told it reaches;
-turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
+role; turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
 on.
-
-### Collections
-
-A collection holds several of one owner's artifacts (their own only, at most 500, in order, in at most 50 sections)
-and has its own sharing: general access, people, one link per role and its guests, kept in the same tables as an
-artifact's (`object_kind` says which). An artifact in a collection can be opened with the highest of its own role and
-the role each collection it is in gives (a collection in the trash gives nothing; nothing lowers a role); the same
-caps apply (`OA_LINK_MAX_ROLE`, `OA_PUBLIC_ACCESS`), and the plugins' `authz.role` is asked last. A change to a
-collection's list, trash state or sharing raises the access stamp of every artifact it holds or held in the same
-write, and their open pages are checked again at once. A collection guest's cookie is `oa_cguest_<id>` (`__Host-` on
-https), separate from an artifact guest's; the Library's event stream takes it too.
-
-The plugins' `collection.share` guard is asked before a collection's sharing changes, before artifacts are added to a
-shared one, and before a shared one leaves the trash; then their `share.change` guard is asked once for each artifact
-that change lets the collection reach, as for a change to the artifact's own sharing (with `collection` in the
-detail). A change is checked and asked about whole, then written in one transaction. Someone who does not manage a
-collection sees it only while they can open at least one artifact in it after `authz.role` (an empty one as its
-sharing says), and only its managers read its sharing.
-
-The app origin's routes, for a signed-in person (writes are the owner's or a site admin's):
-`site.collections` (`GET`, `?trashed=1`), `site.collection` (`GET ?id=`), `site.collections.create`,
-`site.collections.update`, `site.collections.items` (the whole ordered list), `site.collections.trash`,
-`site.collections.restore`, `site.collections.delete`, and `site.collection.share` (`GET`/`POST`, the Share panel's
-`ShareView` and `ShareRequest`; `settings` and `lan` are refused), all under `/api/open-artifacts.`. The owner's linked
-computer uses `link.collections`, `link.collections.delete` and `link.collection.share`, which need the `share` scope
-for writes and for the sharing. The shapes are in `packages/protocol/src/collections.ts`.
-
-#### The collection page
-
-`/c/<id>` and `/c/<id>/<artifact id>` (`src/core/app/collection-page.ts`) show a collection: a rail with its title,
-description, count and items (those under no section first, then each section in order), each a real link with a mark
-for its type, and the open item (the one named, else the first) shown as `/a/<id>` shows it. Who sees the page is
-exactly who `GET site.collection` lets read the collection. Without access, for an unknown collection, for one in the
-trash (to anyone but its managers) and with `OA_COLLECTIONS=false`, it answers as `/a/<id>` does for an artifact
-nobody may open (sign-in for someone without a session, the "no access" page otherwise). An item that is not in the
-collection or not visible to the person answers 302 to `/c/<id>` with `cache-control: no-store`. A collection with
-nothing visible shows the rail and one sentence. Its managers get a link home in the rail's header.
-
-The page is the Shell's own document with the rail written into it by the server, not a frame around the Shell, so
-it keeps the same headers as `/a/<id>`: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, and a CSP whose only script
-is the Shell's boot script, by its hash. The rail is HTML and CSS only: it works with JavaScript off, follows the
-reader's language (English or Chinese) and light or dark scheme. Below 720 px it becomes a drawer (the HTML `popover`
-attribute) opened from a bar that shows the title, the position ("3 / 12") and previous / next links; Escape or a
-press beside it closes it, the focus goes to the open item and back to the bar's button. Open Graph tags are added
-only when the collection is public and `OA_PUBLIC_ACCESS` is on. The Cloudflare adapter serves it through the same
-`pageRoutes`.
 
 ## Getting artifacts onto the host
 
@@ -718,9 +670,8 @@ backup stop working.
   internal ask listener is never published.
 - **Writes.** Writes on the app origin must come from the same origin, and the host checks `Sec-Fetch-Site` and
   `Origin`. Content pages get a CSP that lets only the app origin frame them.
-- **Audit log.** Sign-ins and sign-outs, share changes and joins, imports, trash and restore, collection changes
-  (`collection.*`), owner-key changes, Link device approvals and tokens, and MCP consents and tokens are written to the
-  catalog's `audit` table.
+- **Audit log.** Sign-ins and sign-outs, share changes and joins, imports, trash and restore, owner-key changes, Link
+  device approvals and tokens, and MCP consents and tokens are written to the catalog's `audit` table.
 
 ## Troubleshooting
 

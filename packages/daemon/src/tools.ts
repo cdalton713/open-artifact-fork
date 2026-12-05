@@ -377,21 +377,12 @@ function outsideNote(root: string): string {
   return `Its folder is outside your working folder: ${root}. If your app does not let you write there, send its files with Artifact {action: "publish", url, files} instead of your own file tools. Tell the person where the folder is.`;
 }
 
-/** `collections` in a listed artifact: the collections it is in, when any. */
-function collectionsField(of: Array<{ id: string; title: string }> | undefined): { collections?: Array<{ id: string; title: string }> } {
-  return of?.length ? { collections: of } : {};
-}
-
 function autoNote(host: string | null): string {
   return `This artifact is being published to ${host ?? 'the default site'} by itself, in the background: view_url is this computer's address until that finishes, then its web address (a later result's view_url, or Artifact {action: "read"}). Nothing for you to do.`;
 }
 
 /** Options of {@link Tools}. */
 export interface ToolsOptions {
-  /** A new artifact was made (collections that follow its source with `auto` take it, `collections.ts`). */
-  created?: (record: ArtifactRecord) => void;
-  /** The collections an artifact is in (`Artifact list` says them). */
-  collectionsOf?: (id: string) => Array<{ id: string; title: string }>;
   types: TypeRegistry;
   store: ArtifactStore;
   inbox: Inbox;
@@ -946,7 +937,6 @@ export class Tools {
         mine: mine(a),
         owner: a.owner ? sessionKeyOf(a.owner) : null,
         changed: changed(a),
-        ...collectionsField(this.o.collectionsOf?.(a.id)),
       })),
       total: shown.length,
       ...(offset + limit < shown.length ? { next_cursor: String(offset + limit) } : {}),
@@ -1162,7 +1152,6 @@ export class Tools {
     // A folder outside the session's working folder: say so, since an app may not let its agent write there.
     const outside = !!caller.workspace && caller.harness !== HOME_HARNESS && !inFolder(root, caller.workspace);
     const auto = this.o.link?.created?.(record) === true;
-    this.o.created?.(record);
     const actions = await this.knownActions(type, false);
     const check = this.hasCheck(type, actions);
     // open: "after_first_write" (the default) shows the page once the content lands; "now" at once; "never" not at
@@ -1868,7 +1857,6 @@ export class Tools {
       ...(workspace ? { workspaceDirectory: workspace.identity } : {}),
     });
     const auto = this.o.link?.created?.(record) === true;
-    this.o.created?.(record);
     const actions = type ? await this.knownActions(type, false) : null;
     return {
       url: artifactUrl(record.id),

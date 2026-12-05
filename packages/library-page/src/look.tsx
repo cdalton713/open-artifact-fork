@@ -168,12 +168,6 @@ export const ICON = {
   download: 'M8 2.5v7.5M5 7.25l3 3 3-3M3 13.25h10',
   key: <><circle cx="5.25" cy="10.75" r="2.75" /><path d="m7.2 8.8 6.05-6.05M10.75 5.25l1.75 1.75M12.25 3.75 14 5.5" /></>,
   external: 'M9.5 2.5h4v4M13.5 2.5l-6 6M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3',
-  collection: <><rect x="2.5" y="6" width="11" height="7.5" rx="1.5" /><path d="M4 4h8M5.5 2h5" /></>,
-  drag: <><circle cx="6" cy="4" r=".7" fill="currentColor" /><circle cx="10" cy="4" r=".7" fill="currentColor" /><circle cx="6" cy="8" r=".7" fill="currentColor" /><circle cx="10" cy="8" r=".7" fill="currentColor" /><circle cx="6" cy="12" r=".7" fill="currentColor" /><circle cx="10" cy="12" r=".7" fill="currentColor" /></>,
-  up: 'M8 12.5v-9M4.5 7 8 3.5 11.5 7',
-  down: 'M8 3.5v9M4.5 9 8 12.5 11.5 9',
-  hide: <><path d="M2 8s2.25-4 6-4 6 4 6 4-2.25 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="1.75" /><path d="m3 13 10-10" /></>,
-  show: <><path d="M2 8s2.25-4 6-4 6 4 6 4-2.25 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="1.75" /></>,
 };
 
 /** The card's picture of its type, with the artifact's title in it, until it has a thumbnail (or where none can be taken). */

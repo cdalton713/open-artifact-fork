@@ -54,11 +54,6 @@ snapshot** and **Upgrade**. Sharing live on a plan without it says that it needs
 this computer was approved before the site let it change sharing, the card says **Sign in again to manage access from
 here**, with a button that does it.
 
-A snapshot in collections shared on the site says **In \<collection\>** (and how many more), which opens the collection on
-the home page, and has an **Its own link** switch: off, it is reached only through its collections. Its Stop asks
-**Stop everywhere** or **Keep it in its collections**. **Add to collection…**, under the cards, lists your collections
-with this artifact ticked where it is, and **New collection…**: see [Collections](collections.md).
-
 A failure is said in words, with what to do (sign in again, try again in a few minutes, remove big files). A share the
 service took down, or that you stopped from another computer, says so on its card. The Share button and the home page
 (the library page) mark an artifact that is shared.
@@ -298,12 +293,6 @@ open-artifacts config set sharing.autoShare auto
 Until it is there, the default site's card on the artifact's Share panel says it is being shared automatically, or that
 the last try failed and why; it is tried again by itself.
 
-### Collections
-
-Several artifacts can be shared together as a **collection**, one link for all of them: as snapshots on a share service,
-or as the site's own collection of live artifacts on a site whose live artifacts take collections. Shared with
-automatic updates, what you add to it goes there by itself. See [Collections](collections.md).
-
 ## Before the first share: sign in
 
 ```bash
@@ -470,7 +459,7 @@ later at the share service's site (Manage all shares). Restoring the artifact pi
 Sharing to the web publishes the artifact, so only you decide it. Inside an agent's session these are refused:
 `account login`, `site add`, `site login`, `site logout`, `site remove`, `site default`, `site enable`, `site disable`,
 `site <name> --agent-may-publish`, `share` (to share, update, stop, turn into the other way or change a setting, with or
-without `--site`), `collection share` ([Collections](collections.md)), and `config set` of the `sharing` keys.
+without `--site`), and `config set` of the `sharing` keys.
 These work: `site list`, `site status`, `share <id> --status`, `share <id> --refresh` and `share list`. The one exception is publishing a live share to a site you set `agentMayPublish` for: for
 that site only, `share <id> --site <site>` and `--stop` go through for the agent; its type (`--with-type`) and a
 dashboard's data (`--data`) never do. The agent tools have no other way to share. The daemon refuses the same routes

@@ -116,7 +116,6 @@ export function App({ initial }: { initial: DesktopState }) {
         else if (name === 'import-link') {
           // The page's own dialog, over the library on the home tab.
           store.getState().closeSettings();
-          store.getState().closeCollections();
           store.getState().openImport();
           void window.desktop.select('home').then(() => window.desktop.focus());
         }
@@ -184,7 +183,6 @@ export function App({ initial }: { initial: DesktopState }) {
   // the search field takes it.
   const onSearch = useCallback(() => {
     store.getState().closeSettings();
-    store.getState().closeCollections();
     void window.desktop.select('home');
     setSearchWanted((n) => n + 1);
   }, [store]);

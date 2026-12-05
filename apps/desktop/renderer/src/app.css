@@ -275,20 +275,6 @@ button.section-head {
   text-overflow: ellipsis;
 }
 
-.collection-row .collection-glyph {
-  display: flex;
-  flex: none;
-  width: 16px;
-  color: var(--side-label);
-}
-.collection-row .nav-all {
-  color: var(--side-label);
-}
-.collection-row:hover .nav-all,
-.collection-row[aria-current='page'] .nav-all {
-  color: var(--oa-page-text-primary);
-}
-
 /* ---- the tab bar ---- */
 .tab-bar {
   height: var(--bar-height);

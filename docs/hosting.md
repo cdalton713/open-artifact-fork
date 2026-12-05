@@ -328,27 +328,26 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   sharing). A computer linked before must be connected again to get it. The site's MCP tools cannot change sharing.
 - People get a role: **editor**, **commenter** or **viewer**. A role can go to an email, a whole email domain, or a
   sign-in group.
-- **Who can be named** (`OA_SHARE_PEOPLE`, default `email,domain,group`): the kinds of people an artifact or a
-  collection may be shared with by name, a comma list of `email` (a person, by address or by their account here),
+- **Who can be named** (`OA_SHARE_PEOPLE`, default `email,domain,group`): the kinds of people an artifact may be shared
+  with by name, a comma list of `email` (a person, by address or by their account here),
   `domain` (everyone with a verified address at a domain) and `group` (a sign-in group). Empty or `none`: nobody is
   named, sharing is by link and public access only. A site whose accounts come from public sign-in providers (Google,
   GitHub) should set `OA_SHARE_PEOPLE=email`, so nobody shares with "everyone at gmail.com". A kind that is off is left
   out of the discovery document and of `link.hello`, and every way to share (the site's Share panel, a linked computer's
-  `link.share`, collections) refuses it with a sentence the person sees. Shares of that kind made before are kept,
+  `link.share`) refuses it with a sentence the person sees. Shares of that kind made before are kept,
   listed and removable, but give nobody anything while it is off (they work again if it is turned back on); they
   cannot be given another role. Any other word is a configuration error that names the setting.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
 - **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
-  Someone without a session who opens a link (an artifact's or a collection's) is sent to sign in and comes back to the
+  Someone without a session who opens a link is sent to sign in and comes back to the
   link afterwards; nobody joins by giving a name. Guests who joined before give nobody anything any more: they stay
   listed in the Share panel, marked inactive, and can be removed, but not given a role. Public access is still
   `OA_PUBLIC_ACCESS`'s: with both off, nothing on the site is open to someone who is not signed in.
 - **Site admins** are the emails in `OA_OWNERS`, plus whoever signs in with the **owner key**, a secret sign-in address
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
-  `domain:<name>` or `open`. With `invite`, being named on a collection's sharing (by address, domain or group) is an
-  invitation only while the site offers collections and the collection is not in the trash.
+  `domain:<name>` or `open`.
 - **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
   [plugins](plugins.md). `OA_AUTH=[]` turns every built-in method off, the owner key included (`OA_OWNER_KEY` is then
   not needed and its route does not exist): people sign in only through a plugin's sign-in button (`auth.signIn`) or
@@ -365,43 +364,6 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   someone else later (a deleted account's address reused). The address then belongs to whoever last signed in proving
   it, and moves to them from the account that had it (audited); shares still addressed to the email, invitations, and
   admin by `OA_OWNERS` follow it (an account already made admin stays one until an admin changes it). The cost: one person who signs in two ways gets two accounts.
-
-## Collections
-
-A collection puts several artifacts of one owner under one name, to share them together. It is on by default; set
-`OA_COLLECTIONS=false` to turn it off.
-
-- **What goes in one**: only the owner's own artifacts (not one shared with them), at most 500, in the order the owner
-  chose, optionally under sections (at most 50). An artifact can be in several collections. A title is cut at 200
-  characters, a description at 2000; a section name is at most 200.
-- **Sharing**: a collection has its own sharing, as an artifact does: restricted, anyone with the link (one link per
-  role, people without an account join it as a named guest), or public where `OA_PUBLIC_ACCESS` allows it, and people
-  named with a role. `OA_LINK_MAX_ROLE` caps its links as it caps an artifact's. Every artifact in it can be opened
-  with the highest role of its own sharing and each collection's it is in; a collection never lowers a role, and a
-  plugin's `authz.role` still has the last word ([Plugins](plugins.md)).
-- **Taking it back**: removing an artifact from a collection, moving the collection to the trash, turning its links off,
-  resetting a link, or removing a person takes effect at once, open pages included. A link's guests also open an
-  artifact added to the collection later. An artifact in the trash is hidden from the collections it is in and comes
-  back when restored.
-- **Who changes it**: the owner (or a site admin) on the site, or the owner's linked computer (`link.collections`,
-  `link.collection.share`; only a computer approved to change sharing). The site's MCP tools cannot. Each change is
-  in the audit log (`collection.*`), and plugins can refuse a new collection or a sharing change (the
-  `collection.create` and `collection.share` guards). A plugin's `share.change` guard is asked too, for each artifact
-  a collection's sharing comes to reach (a sharing change, an artifact added to a shared collection, a shared one
-  restored from the trash), so a rule on artifacts cannot be got around through a collection. A change is checked
-  whole before any of it is written.
-- **Who sees it**: someone it is shared with who can open none of its artifacts (a plugin's `authz.role` may keep them
-  out) is answered as if it did not exist; who it is shared with is shown to its owner and the site's admins only.
-- **The collection page**: a collection's address (`/c/<id>`) shows a list of its artifacts beside the open one (the
-  first, or the one in the address, `/c/<id>/<artifact id>`), each shown as on its own page. The list has the title,
-  the description, the count, the artifacts not in a section, then each section in order. On a phone the list is a
-  drawer opened from a bar with the title, the position ("3 / 12") and previous / next. The page works with JavaScript
-  off, in light and dark, and its owner and the site's admins get a link back to their artifacts. Whoever the
-  collection is not shared with, or who can open none of its artifacts, gets the same answer as for an artifact they
-  cannot open (sign in, or "no access"); so does everyone but its owner and the admins while it is in the trash. A
-  link preview (title, description) is given only for a public collection on a site that allows public access.
-- With `OA_COLLECTIONS=false` the collection routes answer `unsupported`, the site's discovery document does not offer
-  collections, and collections already made give nobody anything (they are kept).
 
 ## What clients see of your site
 
@@ -420,8 +382,7 @@ builds the answer from its settings, so there is nothing to write by hand:
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
 | Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
 
-It also says the site shares collections, unless `OA_COLLECTIONS=false`. It says nothing about snapshots: a site you
-host offers live artifacts only. Your own sign-in
+It says nothing about snapshots: a site you host offers live artifacts only. Your own sign-in
 (`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.
 
 The document is public and needs no sign-in. The app origin answers it, a content host never does. To see it:

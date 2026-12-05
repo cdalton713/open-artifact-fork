@@ -34,9 +34,8 @@
  *
  * - A registry of live rooms (`POST /rooms/live`, dropped by `/presence/forget` and by a refresh that finds no
  *   connection left), kept in the hub's own SQLite: the rooms with an event connection open. An access change of many
- *   artifacts at once (a collection's sharing, list or trash state: `POST /rooms/refresh-many`, one call from the
- *   Worker) queues a refresh for each of them that is live, in the same SQLite, and the hub's alarm works the queue a
- *   batch at a time ({@link REFRESH_BATCH} rooms per alarm, {@link REFRESH_AT_ONCE} at once), retrying a room that
+ *   artifacts at once (`POST /rooms/refresh-many`, one call from the Worker) queues a refresh for each of them that
+ *   is live, in the same SQLite, and the hub's alarm works the queue a batch at a time ({@link REFRESH_BATCH} rooms per alarm, {@link REFRESH_AT_ONCE} at once), retrying a room that
  *   failed ({@link REFRESH_RETRY_MS}, about a minute in all; a call not answered in {@link REFRESH_TIMEOUT_MS} counts as failed) before it gives up and leaves it to the room's own
  *   check (`revalidate` in `room-host.ts`). The queue outlives the request, the hub's eviction and a failed call: the
  *   user's request makes one call, and no Worker invocation makes more calls than its plan allows. A room that is not
@@ -737,8 +736,8 @@ export class HubClient implements HubLink {
 
 /**
  * The Worker's `HostEvents`: an event emitted while answering a request goes to the hub too (after the answer, through
- * `waitUntil`). The events emitted in the same turn go in one call (a collection's change emits one per artifact: one
- * call, not hundreds). The Worker has no listeners of its own.
+ * `waitUntil`). The events emitted in the same turn go in one call (a change to many artifacts emits one per artifact:
+ * one call, not hundreds). The Worker has no listeners of its own.
  */
 export class ForwardingEvents extends HostEvents {
   readonly #hub: HubLink & { emitMany?(events: Array<{ name: HostEventName; payload: unknown }>): Promise<void> };

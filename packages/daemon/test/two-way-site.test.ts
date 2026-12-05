@@ -8,9 +8,7 @@
  * - turning a snapshot into a live artifact and back (`shares.start` with the other `sync`): the snapshot's link
  *   redirects (`live_url`), one card, an older service's refusal as a warning, each failure point of the way back,
  *   stopping a turned share, and a plan that changed (`locked`);
- * - a live site's collections (`link.collections`): publishing members, the site's id, its sharing from here, a
- *   connection without the `share` scope, stopping;
- * - the fixups: every collection write behind the origin check, `share --status --site`, `site --agent-may-publish`,
+ * - the fixups: `share --status --site`, `site --agent-may-publish`,
  *   `site remove` turning automatic publishing off, `share --auto/--copy/--refresh --site`, the plain-http refusal's
  *   `insecureHttp`, and a Link site named by its `hello`.
  */
@@ -23,12 +21,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import {
-  COLLECTIONS_ROUTES,
   SHARES_ROUTES,
   SITES_ROUTES,
-  type CollectionShareFacts,
-  type CollectionShareView,
-  type CollectionView,
   type DaemonState,
   type ShareFacts,
   type ShareSiteView,
@@ -105,17 +99,16 @@ const approveLink = (at: FakeHost) => (): boolean => {
 /** Reads the official site again: its discovery document, `me` and `hello`. */
 const fresh = (): Promise<Answer<SitesView>> => call<SitesView>(SITES_ROUTES.list, undefined, { fresh: '1' });
 
-const LIVE_CAPS = { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], collections: true };
+const LIVE_CAPS = { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'] };
 
 before(async () => {
   host = await new FakeHost().start();
   host.share = true;
-  host.collections = true;
   service = await startFakeShareServer({
     discovery: (origin: string) => ({
       open_artifacts: 1,
       site: { name: 'Official', account_url: `${origin}/account` },
-      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, collections: true },
+      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true },
       // The live artifacts are on another origin: the Link endpoint.
       live: { protocol: 1, api: `${host.url}/api/open-artifacts.link.`, ...LIVE_CAPS },
     }),
@@ -381,89 +374,6 @@ test('a live site that offers both: an older service turns the snapshot live wit
   assert.equal(again.warnings, undefined);
   assert.equal(again.warningDetails, undefined);
   assert.equal(card(again, 'official').target!.redirectedFrom, snapshot.url);
-});
-
-test('a live site’s collections: members published there, the site’s own collection, its sharing from here, stopping', async () => {
-  const live = artifact('Live member');
-  const published = await call<SharesView>(SHARES_ROUTES.start, { id: live, site: 'official', sync: 'live' });
-  assert.equal(published.code, undefined, JSON.stringify(published));
-  const fresh_ = artifact('Not live yet');
-  const made = await call<{ collection: CollectionView }>(COLLECTIONS_ROUTES.create, { title: 'Live set', artifacts: [live, fresh_] });
-  const id = made.collection.id;
-  // What happens, first.
-  const facts = await call<CollectionShareFacts>(COLLECTIONS_ROUTES.shareFacts, undefined, { id, site: 'official', sync: 'live' });
-  assert.equal(facts.sync, 'live');
-  assert.equal(facts.can_share, true, JSON.stringify(facts));
-  assert.deepEqual(facts.reused, [live]);
-  assert.deepEqual(facts.publishes, [fresh_]);
-  // Unset: the first the site offers (live).
-  assert.equal((await call<CollectionShareFacts>(COLLECTIONS_ROUTES.shareFacts, undefined, { id, site: 'official' })).sync, 'live');
-  // The person's: refused to an agent's session.
-  assert.equal((await call(COLLECTIONS_ROUTES.share, { id, site: 'official' }, undefined, AGENT)).code, 'not_granted');
-  let view = await call<CollectionShareView>(COLLECTIONS_ROUTES.share, { id, site: 'official', sync: 'live', access: 'link', role: 'viewer' });
-  assert.equal(view.code, undefined, JSON.stringify(view));
-  assert.ok(host.artifacts.has(fresh_));
-  const share = view.collection.shares.official!;
-  assert.equal(share.sync, 'live');
-  // The site keeps it under the same id.
-  assert.equal(share.id, id);
-  assert.equal(share.url, `${host.url}/c/${id}`);
-  assert.deepEqual(host.siteCollections.get(id)!.items.map((i) => i.artifact), [live, fresh_]);
-  assert.equal(host.sharing.get(id)?.access, 'link');
-  assert.equal(view.live?.official?.manage, 'here');
-  assert.equal(view.live?.official?.sharing?.cloud?.access, 'link');
-  for (const item of view.collection.items) assert.equal(item.shared?.official?.state, 'on');
-  // Its sharing, changed from here.
-  view = await call<CollectionShareView>(COLLECTIONS_ROUTES.shareSettings, { id, site: 'official', sharing: { access: 'restricted' } });
-  assert.equal(view.code, undefined, JSON.stringify(view));
-  assert.equal(host.sharing.get(id)?.access, 'restricted');
-  // A snapshot's settings mean nothing there.
-  assert.equal((await call(COLLECTIONS_ROUTES.shareSettings, { id, site: 'official', auto: true })).code, 'unsupported');
-  // Shared there already as live: snapshots are refused, not mixed.
-  assert.equal((await call(COLLECTIONS_ROUTES.share, { id, site: 'official', sync: 'snapshot' })).code, 'conflict');
-  // A connection without the `share` scope: connect again.
-  const scopes = new Map(host.scopes);
-  for (const key of host.scopes.keys()) host.scopes.set(key, ['link']);
-  const refused = await call(COLLECTIONS_ROUTES.shareSettings, { id, site: 'official', sharing: { access: 'link' } });
-  assert.equal(refused.code, 'scope_missing', JSON.stringify(refused));
-  assert.match(refused.fix ?? '', /open-artifacts site login official/);
-  const status = await call<CollectionShareView>(COLLECTIONS_ROUTES.shareStatus, undefined, { id });
-  assert.equal(status.live?.official?.manage, 'reconnect');
-  for (const [key, value] of scopes) host.scopes.set(key, value);
-  // Stopping: to the trash on the site; its artifacts stay live.
-  view = await call<CollectionShareView>(COLLECTIONS_ROUTES.shareStop, { id, site: 'official' });
-  assert.equal(view.code, undefined, JSON.stringify(view));
-  assert.equal(host.siteCollections.get(id)!.trashed, true);
-  assert.equal(view.collection.shares.official, undefined);
-  assert.ok(host.artifacts.has(live) && host.artifacts.has(fresh_));
-});
-
-test('the fake host’s collection checks: own artifacts only, 500 at most, the share scope', async () => {
-  const token = [...host.accessTokens.keys()].find((key) => host.scopes.get(key)?.includes('share'))!;
-  const put = (body: unknown, bearer = token): Promise<Response> =>
-    fetch(`${host.url}/api/open-artifacts.link.collections`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  assert.equal((await put({ title: 'x', items: [{ artifact: 'art_not_mine' }] })).status, 404);
-  assert.equal((await put({ title: 'x', items: Array.from({ length: 501 }, () => ({ artifact: 'a' })) })).status, 413);
-  const linkOnly = [...host.accessTokens.keys()].find((key) => !host.scopes.get(key)?.includes('share'));
-  if (linkOnly) assert.equal((await put({ title: 'x', items: [] }, linkOnly)).status, 403);
-  host.siteCollections.set('col_someoneelse1', { id: 'col_someoneelse1', title: 'Not mine', description: '', sections: [], cover: null, items: [], foreign: true, trashed: false, createdAt: '', updatedAt: '' });
-  assert.equal((await put({ id: 'col_someoneelse1', title: 'x', items: [] })).status, 409);
-});
-
-test('every collection write comes from the command line or the daemon’s own pages; reads stay open', async () => {
-  const evil = { Origin: 'http://evil.example' };
-  const made = await call(COLLECTIONS_ROUTES.create, { title: 'From a page' }, undefined, evil);
-  assert.equal(made.code, 'not_granted');
-  const mine = await call<{ collection: CollectionView }>(COLLECTIONS_ROUTES.create, { title: 'Mine' });
-  for (const [route, body] of [
-    [COLLECTIONS_ROUTES.update, { id: mine.collection.id, title: 'Renamed' }],
-    [COLLECTIONS_ROUTES.items, { id: mine.collection.id, add: [artifact('Added from a page')] }],
-    [COLLECTIONS_ROUTES.delete, { id: mine.collection.id }],
-  ] as const) {
-    assert.equal((await call(route, body, undefined, evil)).code, 'not_granted', route);
-    assert.equal((await call(route, body, undefined, { 'Sec-Fetch-Site': 'cross-site' })).code, 'not_granted', route);
-  }
-  assert.ok(Array.isArray((await call<{ collections: CollectionView[] }>(COLLECTIONS_ROUTES.list, undefined, undefined, evil)).collections));
 });
 
 test('automatic sharing: the card of the site it goes to says it waits, then that it failed and why; gone once shared', async () => {

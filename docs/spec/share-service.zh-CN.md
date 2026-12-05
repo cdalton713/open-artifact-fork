@@ -68,8 +68,7 @@
 | `PUT <upload_url>/<path>` | 一个文件，带 `x-oa-sha256`。最多同时 6 个；连接断开、服务器失败、`rate_limited`（按 `retry-after` 等待）、`checksum_mismatch` 和超时都会重试。 |
 | `PUT …/preview` | 不超过 1 MiB 的 PNG 或 JPEG（只在作品有这两种格式之一的最新缩略图时发送）。 |
 | `POST …/commit` | 让这个版本上线。`incomplete` 会列出 `missing` 的文件，补发后再提交一次。 |
-| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`、`visibility`、`live_url`）、停止、列出。 |
-| `POST /collections`；`GET`、`PATCH`、`DELETE /collections/<id>`；`PUT /collections/<id>/items` | 分享的合集（服务支持时）：新建、读取、修改（`title`、`description`、`sections`、`cover`）、撤下，以及设置完整的有序成员列表。 |
+| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`、`live_url`）、停止、列出。 |
 
 用户在同一站点上把快照换成实时作品、快照页面应跳转过去时，客户端发送 `live_url`（站点实时源上的地址）；换回快照时发送 `null`。早于这个字段的服务回答 `400 invalid_request`：客户端让分享保持原样，并说明它的链接仍显示快照。服务返回的 `live_url` 会和分享一起保存在本机。
 

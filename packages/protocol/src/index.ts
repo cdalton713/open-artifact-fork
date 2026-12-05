@@ -10,7 +10,6 @@
  * - `link.ts`: the Link API between a daemon and a cloud host (`/api/open-artifacts.link.*`).
  * - `share.ts`: the share service (sharing an artifact to the web, read-only, by link) and the daemon's routes for it.
  * - `sites.ts`: the sites an artifact can be shared to, what each offers (the discovery document), and an artifact's shares.
- * - `collections.ts`: collections (several artifacts under one name and one link): the record, the daemon's routes, the wire shapes.
  * - `claude-link.ts`: the links an artifact is copied from: a share's copy link, or an artifact's on claude.ai.
  * - `archive-paths.ts`: which paths of an artifact folder an export zip and a Link sync carry.
  * - `shell.ts`: the Shell's chrome and host `postMessage` protocols.
@@ -45,7 +44,6 @@ export * from './wake.ts';
 export * from './link.ts';
 export * from './share.ts';
 export * from './sites.ts';
-export * from './collections.ts';
 export * from './claude-link.ts';
 export * from './media-types.ts';
 export * from './archive-paths.ts';

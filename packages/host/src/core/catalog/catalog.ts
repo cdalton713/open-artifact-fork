@@ -13,7 +13,7 @@
  * - Times are ISO-8601 strings from the `now` clock given to the constructor.
  */
 
-import { ARTIFACT_ID, COLLECTION_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
 import { decryptString, encryptString, hmacSign, randomBytes, randomId, randomToken, sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type {
@@ -21,8 +21,6 @@ import type {
   ArtifactRow,
   ArtifactSettings,
   AuditRecord,
-  CollectionItemRow,
-  CollectionRow,
   DeviceClient,
   DeviceCodeRecord,
   DeviceCodeStatus,
@@ -80,14 +78,6 @@ interface RequestStateRow {
   state: string;
   sent_at: string;
   state_at: string;
-}
-
-/** A change to a collection's own fields (not who may open it, not what it holds). */
-export interface CollectionPatch {
-  title?: string;
-  description?: string;
-  sections?: readonly string[];
-  coverArtifactId?: string | null;
 }
 
 /** Who to match grants against: a user's id, verified email and groups. */
@@ -175,19 +165,6 @@ interface GuestRow {
   joined_at: string;
   seen_at: string | null;
   user_id: string | null;
-}
-interface CollectionDbRow {
-  id: string;
-  owner_user: string;
-  title: string;
-  description: string;
-  sections_json: string;
-  cover_artifact_id: string | null;
-  general_access: string;
-  grants_version: number;
-  created_at: string;
-  updated_at: string;
-  trashed_at: string | null;
 }
 interface AgentTokenRow {
   id: string;
@@ -297,23 +274,6 @@ const toGrant = (r: GrantRow): GrantRecord => ({
   createdAt: r.created_at,
   expiresAt: r.expires_at,
 });
-const sectionsOf = (text: string): string[] => {
-  const parsed = parseJson<unknown>(text, []);
-  return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
-};
-const toCollection = (r: CollectionDbRow): CollectionRow => ({
-  id: r.id,
-  ownerUser: r.owner_user,
-  title: r.title,
-  description: r.description ?? '',
-  sections: sectionsOf(r.sections_json),
-  coverArtifactId: r.cover_artifact_id,
-  generalAccess: (['restricted', 'link', 'public'].includes(r.general_access) ? r.general_access : 'restricted') as GeneralAccess,
-  grantsVersion: Number(r.grants_version),
-  createdAt: r.created_at,
-  updatedAt: r.updated_at,
-  trashedAt: r.trashed_at,
-});
 const toLink = (r: LinkRow): LinkRecord => ({ id: r.id, artifactId: r.artifact_id, role: r.role as ShareRole, enabled: Number(r.enabled) === 1, createdAt: r.created_at });
 const toGuest = (r: GuestRow): GuestRecord => ({ id: r.id, linkId: r.link_id, artifactId: r.artifact_id, name: r.name, joinedAt: r.joined_at, seenAt: r.seen_at, userId: r.user_id ?? null });
 const toAgentToken = (r: AgentTokenRow): AgentTokenRecord => ({
@@ -410,28 +370,9 @@ function normalizeSubject(kind: GrantSubjectKind, subject: string): string {
   return kind === 'email' || kind === 'domain' ? subject.trim().toLowerCase() : subject;
 }
 
-/** Whether an id names a collection (`col_…`) rather than an artifact: grants, links and guests hold either. */
-export function isCollectionId(id: string): boolean {
-  return COLLECTION_ID.test(id);
-}
-
-/** What a grant, link or guest row of this object says in its `object_kind`. */
-function objectKindOf(id: string): 'artifact' | 'collection' {
-  return isCollectionId(id) ? 'collection' : 'artifact';
-}
-
-/**
- * The statements that invalidate the page tokens and cached roles of an object's sharing change: an artifact's own
- * `grants_version`; for a collection, its own and that of every artifact in it (whose roles it changes).
- */
-function bumps(id: string): SqlStatement[] {
-  if (!isCollectionId(id)) return [{ sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [id] }];
-  return [{ sql: 'UPDATE collections SET grants_version = grants_version + 1 WHERE id = ?', params: [id] }, bumpMembers(id)];
-}
-
-/** The statement that raises the `grants_version` of every artifact in a collection. */
-function bumpMembers(collectionId: string): SqlStatement {
-  return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id IN (SELECT artifact_id FROM collection_items WHERE collection_id = ?)', params: [collectionId] };
+/** The statement that invalidates an artifact's page tokens. */
+function bump(artifactId: string): SqlStatement {
+  return { sql: 'UPDATE artifacts SET grants_version = grants_version + 1 WHERE id = ?', params: [artifactId] };
 }
 
 /** SQL `IN (?, ?, …)` placeholders. */
@@ -806,7 +747,7 @@ export class Catalog {
   async trashArtifact(id: string): Promise<boolean> {
     const artifact = await this.getArtifact(id);
     if (!artifact || artifact.trashedAt !== null) return false;
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = ? WHERE id = ?', params: [this.#iso(), id] }, ...bumps(id)]);
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = ? WHERE id = ?', params: [this.#iso(), id] }, bump(id)]);
     return true;
   }
 
@@ -814,7 +755,7 @@ export class Catalog {
   async restoreArtifact(id: string): Promise<boolean> {
     const artifact = await this.getArtifact(id);
     if (!artifact || artifact.trashedAt === null) return false;
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = NULL WHERE id = ?', params: [id] }, ...bumps(id)]);
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = NULL WHERE id = ?', params: [id] }, bump(id)]);
     return true;
   }
 
@@ -824,10 +765,7 @@ export class Catalog {
     return rows.map(toArtifact);
   }
 
-  /**
-   * Deletes an artifact's record with its grants, links, guests, pins, outbox entries, its places in collections and
-   * what MCP agents saw of it (its files are the caller's).
-   */
+  /** Deletes an artifact's record with its grants, links, guests, pins, outbox entries and what MCP agents saw of it (its files are the caller's). */
   async deleteArtifact(id: string): Promise<void> {
     await this.driver.batch([
       { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
@@ -837,18 +775,13 @@ export class Catalog {
       { sql: 'DELETE FROM request_states WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
-      // Out of every collection for good (a trashed one keeps its place; a deleted one is gone).
-      { sql: 'DELETE FROM collection_items WHERE artifact_id = ?', params: [id] },
-      { sql: 'UPDATE collections SET cover_artifact_id = NULL WHERE cover_artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
     ]);
   }
 
-  /** Sets an artifact's general access, or a collection's (its id `col_…`; then the answer is undefined). */
   async setGeneralAccess(id: string, access: GeneralAccess): Promise<ArtifactRow | undefined> {
-    const table = isCollectionId(id) ? 'collections' : 'artifacts';
-    await this.driver.batch([{ sql: `UPDATE ${table} SET general_access = ? WHERE id = ?`, params: [access, id] }, ...bumps(id)]);
-    return table === 'artifacts' ? this.getArtifact(id) : undefined;
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET general_access = ? WHERE id = ?', params: [access, id] }, bump(id)]);
+    return this.getArtifact(id);
   }
 
   /** Merges settings (does not change who may access, so page tokens stay valid). */
@@ -862,13 +795,14 @@ export class Catalog {
   /** Hands an artifact to another user; false when it is missing. */
   async setArtifactOwner(id: string, userId: string): Promise<boolean> {
     if (!(await this.getArtifact(id))) return false;
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET owner_user = ? WHERE id = ?', params: [userId, id] }, ...bumps(id)]);
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET owner_user = ? WHERE id = ?', params: [userId, id] }, bump(id)]);
     return true;
   }
 
   /** Invalidates the artifact's page tokens; returns the new version (undefined when it is missing). */
   async bumpGrantsVersion(id: string): Promise<number | undefined> {
-    await this.driver.batch(bumps(id));
+    const statement = bump(id);
+    await this.driver.run(statement.sql, statement.params);
     return (await this.getArtifact(id))?.grantsVersion;
   }
 
@@ -884,10 +818,10 @@ export class Catalog {
     const subject = normalizeSubject(input.subjectKind, input.subject);
     await this.driver.batch([
       {
-        sql: 'INSERT INTO grants (artifact_id, subject_kind, subject, role, created_by, created_at, expires_at, object_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (artifact_id, subject_kind, subject) DO UPDATE SET role = excluded.role, expires_at = excluded.expires_at',
-        params: [input.artifactId, input.subjectKind, subject, input.role, input.createdBy, this.#iso(), input.expiresAt ?? null, objectKindOf(input.artifactId)],
+        sql: 'INSERT INTO grants (artifact_id, subject_kind, subject, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (artifact_id, subject_kind, subject) DO UPDATE SET role = excluded.role, expires_at = excluded.expires_at',
+        params: [input.artifactId, input.subjectKind, subject, input.role, input.createdBy, this.#iso(), input.expiresAt ?? null],
       },
-      ...bumps(input.artifactId),
+      bump(input.artifactId),
     ]);
     const row = await this.driver.get<GrantRow>('SELECT * FROM grants WHERE artifact_id = ? AND subject_kind = ? AND subject = ?', [input.artifactId, input.subjectKind, subject]);
     return toGrant(row!);
@@ -896,21 +830,13 @@ export class Catalog {
   async removeGrant(artifactId: string, subjectKind: GrantSubjectKind, subject: string): Promise<void> {
     await this.driver.batch([
       { sql: 'DELETE FROM grants WHERE artifact_id = ? AND subject_kind = ? AND subject = ?', params: [artifactId, subjectKind, normalizeSubject(subjectKind, subject)] },
-      ...bumps(artifactId),
+      bump(artifactId),
     ]);
   }
 
-  /**
-   * The unexpired grants, across artifacts and collections (only on `objects` when given: their ids), that match a
-   * user (by id, verified email and its domain, groups).
-   */
-  async grantsMatching(user: GrantSubjectQuery, options: { objects?: readonly string[] } = {}): Promise<GrantRecord[]> {
+  /** The unexpired grants, across artifacts, that match a user (by id, verified email and its domain, groups). */
+  async grantsMatching(user: GrantSubjectQuery): Promise<GrantRecord[]> {
     const match = grantMatch(user, this.#iso());
-    if (options.objects) {
-      if (options.objects.length === 0) return [];
-      const rows = await this.driver.all<GrantRow>(`SELECT * FROM grants WHERE artifact_id IN (SELECT value FROM json_each(?)) AND ${match.where} ORDER BY artifact_id`, [JSON.stringify([...new Set(options.objects)]), ...match.params]);
-      return rows.map(toGrant);
-    }
     return (await this.driver.all<GrantRow>(`SELECT * FROM grants WHERE ${match.where} ORDER BY artifact_id`, match.params)).map(toGrant);
   }
 
@@ -919,13 +845,6 @@ export class Catalog {
 
   async listLinks(artifactId: string): Promise<LinkRecord[]> {
     return (await this.driver.all<LinkRow>('SELECT * FROM links WHERE artifact_id = ? ORDER BY created_at, role', [artifactId])).map(toLink);
-  }
-
-  /** The links of several artifacts or collections, in one query. */
-  async listLinksOn(objectIds: readonly string[]): Promise<LinkRecord[]> {
-    if (objectIds.length === 0) return [];
-    const rows = await this.driver.all<LinkRow>('SELECT * FROM links WHERE artifact_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, role', [JSON.stringify([...new Set(objectIds)])]);
-    return rows.map(toLink);
   }
 
   async getLink(id: string): Promise<LinkRecord | undefined> {
@@ -938,8 +857,8 @@ export class Catalog {
     return {
       token,
       statement: {
-        sql: 'INSERT INTO links (id, artifact_id, role, token_hash, token_enc, enabled, created_at, object_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        params: [id, artifactId, role, await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), enabled ? 1 : 0, this.#iso(), objectKindOf(artifactId)],
+        sql: 'INSERT INTO links (id, artifact_id, role, token_hash, token_enc, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        params: [id, artifactId, role, await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), enabled ? 1 : 0, this.#iso()],
       },
     };
   }
@@ -947,11 +866,11 @@ export class Catalog {
   /** Creates the artifact's link for a role (`conflict` when it has one); the clear token comes back here and from {@link linkToken}. */
   async createLink(artifactId: string, role: ShareRole, options: { enabled?: boolean } = {}): Promise<{ link: LinkRecord; token: string }> {
     if (await this.driver.get('SELECT id FROM links WHERE artifact_id = ? AND role = ?', [artifactId, role])) {
-      throw httpError('conflict', `The ${isCollectionId(artifactId) ? 'collection' : 'artifact'} already has a ${role} link.`, { fix: 'Reset it to get a new address.' });
+      throw httpError('conflict', `The artifact already has a ${role} link.`, { fix: 'Reset it to get a new address.' });
     }
     const id = randomId('lnk');
     const { token, statement } = await this.#linkStatement(id, artifactId, role, options.enabled ?? true);
-    await this.driver.batch([statement, ...bumps(artifactId)]);
+    await this.driver.batch([statement, bump(artifactId)]);
     return { link: (await this.getLink(id))!, token };
   }
 
@@ -964,7 +883,7 @@ export class Catalog {
   async setLinkEnabled(id: string, enabled: boolean): Promise<LinkRecord | undefined> {
     const link = await this.getLink(id);
     if (!link) return undefined;
-    await this.driver.batch([{ sql: 'UPDATE links SET enabled = ? WHERE id = ?', params: [enabled ? 1 : 0, id] }, ...bumps(link.artifactId)]);
+    await this.driver.batch([{ sql: 'UPDATE links SET enabled = ? WHERE id = ?', params: [enabled ? 1 : 0, id] }, bump(link.artifactId)]);
     return this.getLink(id);
   }
 
@@ -976,7 +895,7 @@ export class Catalog {
     await this.driver.batch([
       { sql: 'UPDATE links SET token_hash = ?, token_enc = ? WHERE id = ?', params: [await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), id] },
       { sql: 'DELETE FROM guests WHERE link_id = ?', params: [id] },
-      ...bumps(link.artifactId),
+      bump(link.artifactId),
     ]);
     return { link: (await this.getLink(id))!, token };
   }
@@ -996,14 +915,13 @@ export class Catalog {
     if (!link) throw httpError('not_found', 'No such link.');
     const id = randomId('gst');
     const secret = randomToken(32);
-    await this.driver.run('INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at, object_kind) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+    await this.driver.run('INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at) VALUES (?, ?, ?, ?, ?, ?)', [
       id,
       linkId,
       link.artifactId,
       name,
       await sha256Hex(secret),
       this.#iso(),
-      objectKindOf(link.artifactId),
     ]);
     return { guest: (await this.getGuest(id))!, secret };
   }
@@ -1021,23 +939,20 @@ export class Catalog {
     const id = randomId('gst');
     await this.driver.batch([
       {
-        sql: 'INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at, user_id, object_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        sql: 'INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
         // Nobody holds this secret: the row is found by user id, never by a cookie.
-        params: [id, linkId, link.artifactId, name, await sha256Hex(randomToken(32)), this.#iso(), userId, objectKindOf(link.artifactId)],
+        params: [id, linkId, link.artifactId, name, await sha256Hex(randomToken(32)), this.#iso(), userId],
       },
-      ...bumps(link.artifactId),
+      bump(link.artifactId),
     ]);
     return (await this.getGuest(id))!;
   }
 
-  /** The guest rows a signed-in user holds through share links: on one artifact (or collection), on several, or on all. */
-  async listUserGuests(userId: string, objectId?: string | readonly string[]): Promise<GuestRecord[]> {
-    const rows =
-      typeof objectId === 'string'
-        ? await this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? AND artifact_id = ? ORDER BY joined_at, id', [userId, objectId])
-        : objectId
-          ? await this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? AND artifact_id IN (SELECT value FROM json_each(?)) ORDER BY joined_at, id', [userId, JSON.stringify([...objectId])])
-          : await this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? ORDER BY joined_at, id', [userId]);
+  /** The guest rows a signed-in user holds through share links, on one artifact or on all. */
+  async listUserGuests(userId: string, artifactId?: string): Promise<GuestRecord[]> {
+    const rows = artifactId
+      ? await this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? AND artifact_id = ? ORDER BY joined_at, id', [userId, artifactId])
+      : await this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? ORDER BY joined_at, id', [userId]);
     return rows.map(toGuest);
   }
 
@@ -1069,7 +984,7 @@ export class Catalog {
       target = randomId('lnk');
       statements.push((await this.#linkStatement(target, guest.artifactId, role, false)).statement);
     }
-    statements.push({ sql: 'UPDATE guests SET link_id = ? WHERE id = ?', params: [target, id] }, ...bumps(guest.artifactId));
+    statements.push({ sql: 'UPDATE guests SET link_id = ? WHERE id = ?', params: [target, id] }, bump(guest.artifactId));
     await this.driver.batch(statements);
     return this.getGuest(id);
   }
@@ -1077,227 +992,8 @@ export class Catalog {
   async removeGuest(id: string): Promise<boolean> {
     const guest = await this.getGuest(id);
     if (!guest) return false;
-    await this.driver.batch([{ sql: 'DELETE FROM guests WHERE id = ?', params: [id] }, ...bumps(guest.artifactId)]);
+    await this.driver.batch([{ sql: 'DELETE FROM guests WHERE id = ?', params: [id] }, bump(guest.artifactId)]);
     return true;
-  }
-
-  // -------------------------------------------------------------------------
-  // Collections (`app/collections.ts`). Their people, links and guests are `grants`, `links` and `guests` rows whose
-  // `artifact_id` is the collection's id, made and changed with the methods above; every change to who may open a
-  // collection, or to what it holds, raises the `grants_version` of the collection and of each artifact it holds (or
-  // held), in the same transaction, so cached roles of those artifacts are dropped at once.
-
-  /**
-   * Makes a collection with its items, in order (the caller has checked them: the owner's own artifacts, each once,
-   * sections among `sections`). Raises the items' `grants_version` (a new collection gives nobody anything yet, but a
-   * cache keyed on it is then exact).
-   */
-  async createCollection(input: {
-    id: string;
-    ownerUser: string;
-    title: string;
-    description: string;
-    sections: readonly string[];
-    coverArtifactId: string | null;
-    items: ReadonlyArray<{ artifactId: string; section: string | null }>;
-  }): Promise<CollectionRow> {
-    if (!isCollectionId(input.id)) throw httpError('invalid_argument', `Not a collection id: ${input.id}`);
-    const now = this.#iso();
-    await this.driver.batch([
-      {
-        sql: 'INSERT INTO collections (id, owner_user, title, description, sections_json, cover_artifact_id, general_access, grants_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
-        params: [input.id, input.ownerUser, input.title, input.description, JSON.stringify(input.sections), input.coverArtifactId, 'restricted', now, now],
-      },
-      this.#insertItems(input.id, input.items, new Map(), now),
-      bumpMembers(input.id),
-    ]);
-    return (await this.getCollection(input.id))!;
-  }
-
-  /** One statement inserting a collection's items from a JSON array, each with its position and when it was added. */
-  #insertItems(collectionId: string, items: ReadonlyArray<{ artifactId: string; section: string | null }>, addedAt: ReadonlyMap<string, string>, now: string): SqlStatement {
-    const rows = items.map((item, position) => ({ a: item.artifactId, p: position, s: item.section, t: addedAt.get(item.artifactId) ?? now }));
-    return {
-      sql: "INSERT INTO collection_items (collection_id, artifact_id, position, section, added_at) SELECT ?, json_extract(value, '$.a'), json_extract(value, '$.p'), json_extract(value, '$.s'), json_extract(value, '$.t') FROM json_each(?)",
-      params: [collectionId, JSON.stringify(rows)],
-    };
-  }
-
-  async getCollection(id: string): Promise<CollectionRow | undefined> {
-    const row = await this.driver.get<CollectionDbRow>('SELECT * FROM collections WHERE id = ?', [id]);
-    return row && toCollection(row);
-  }
-
-  /** A collection's items in order, each with its artifact's row (an item whose artifact is gone is not listed). */
-  async listCollectionItems(collectionId: string): Promise<Array<{ item: CollectionItemRow; artifact: ArtifactRow }>> {
-    const rows = await this.driver.all<ArtifactDbRow & { oa_position: number; oa_section: string | null; oa_added_at: string }>(
-      'SELECT a.*, ci.position AS oa_position, ci.section AS oa_section, ci.added_at AS oa_added_at FROM collection_items ci JOIN artifacts a ON a.id = ci.artifact_id WHERE ci.collection_id = ? ORDER BY ci.position, ci.artifact_id',
-      [collectionId],
-    );
-    return rows.map((row) => ({
-      item: { collectionId, artifactId: row.id, position: Number(row.oa_position), section: row.oa_section, addedAt: row.oa_added_at },
-      artifact: toArtifact(row),
-    }));
-  }
-
-  /**
-   * The collections a person may list: their own (in the trash, with `trashed`, instead), and those shared with them
-   * by an unexpired grant or a link they opened while signed in (whether that link still works is the caller's to
-   * check, with the role), most recently updated first, each with how many of its artifacts are not in the trash.
-   */
-  async listCollectionsFor(user: GrantSubjectQuery, options: { trashed?: boolean; limit?: number } = {}): Promise<Array<CollectionRow & { count: number }>> {
-    const count = '(SELECT COUNT(*) FROM collection_items ci JOIN artifacts a ON a.id = ci.artifact_id WHERE ci.collection_id = collections.id AND a.trashed_at IS NULL) AS oa_count';
-    const limit = options.limit ?? 500;
-    let rows: Array<CollectionDbRow & { oa_count: number }>;
-    if (options.trashed) {
-      rows = await this.driver.all(`SELECT collections.*, ${count} FROM collections WHERE owner_user = ? AND trashed_at IS NOT NULL ORDER BY trashed_at DESC, id LIMIT ?`, [user.id, limit]);
-    } else {
-      const match = grantMatch(user, this.#iso());
-      rows = await this.driver.all(
-        `SELECT collections.*, ${count} FROM collections WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?)) ORDER BY updated_at DESC, id LIMIT ?`,
-        [user.id, ...match.params, user.id, limit],
-      );
-    }
-    return rows.map((row) => ({ ...toCollection(row), count: Number(row.oa_count) }));
-  }
-
-  /** Changes a collection's title, description, sections or cover (not who may open it); an item whose section is no longer listed moves before the first. */
-  async updateCollection(id: string, patch: CollectionPatch): Promise<CollectionRow | undefined> {
-    await this.driver.batch(this.#updateStatements(id, patch));
-    return this.getCollection(id);
-  }
-
-  /** The statements of {@link updateCollection}. */
-  #updateStatements(id: string, patch: CollectionPatch): SqlStatement[] {
-    const sets = ['updated_at = ?'];
-    const params: SqlValue[] = [this.#iso()];
-    if (patch.title !== undefined) sets.push('title = ?'), params.push(patch.title);
-    if (patch.description !== undefined) sets.push('description = ?'), params.push(patch.description);
-    if (patch.sections !== undefined) sets.push('sections_json = ?'), params.push(JSON.stringify(patch.sections));
-    if (patch.coverArtifactId !== undefined) sets.push('cover_artifact_id = ?'), params.push(patch.coverArtifactId);
-    const statements: SqlStatement[] = [{ sql: `UPDATE collections SET ${sets.join(', ')} WHERE id = ?`, params: [...params, id] }];
-    if (patch.sections !== undefined) {
-      statements.push({
-        sql: 'UPDATE collection_items SET section = NULL WHERE collection_id = ? AND section IS NOT NULL AND section NOT IN (SELECT value FROM json_each(?))',
-        params: [id, JSON.stringify(patch.sections)],
-      });
-    }
-    return statements;
-  }
-
-  /**
-   * Replaces a collection's items with this ordered list (checked by the caller). An artifact still in the list keeps
-   * when it was first added; the cover is cleared when it left. Raises the `grants_version` of every artifact that was
-   * or now is in it, and the collection's, in one transaction.
-   */
-  async setCollectionItems(id: string, items: ReadonlyArray<{ artifactId: string; section: string | null }>): Promise<CollectionRow | undefined> {
-    await this.driver.batch(await this.#itemsStatements(id, items));
-    return this.getCollection(id);
-  }
-
-  /** The statements of {@link setCollectionItems}. */
-  async #itemsStatements(id: string, items: ReadonlyArray<{ artifactId: string; section: string | null }>): Promise<SqlStatement[]> {
-    const kept = await this.driver.all<{ artifact_id: string; added_at: string }>('SELECT artifact_id, added_at FROM collection_items WHERE collection_id = ?', [id]);
-    const addedAt = new Map(kept.map((row) => [row.artifact_id, row.added_at]));
-    const now = this.#iso();
-    return [
-      bumpMembers(id),
-      { sql: 'DELETE FROM collection_items WHERE collection_id = ?', params: [id] },
-      this.#insertItems(id, items, addedAt, now),
-      bumpMembers(id),
-      {
-        sql: 'UPDATE collections SET updated_at = ?, grants_version = grants_version + 1, cover_artifact_id = CASE WHEN cover_artifact_id IN (SELECT artifact_id FROM collection_items WHERE collection_id = ?) THEN cover_artifact_id ELSE NULL END WHERE id = ?',
-        params: [now, id, id],
-      },
-    ];
-  }
-
-  /**
-   * Several changes to one collection in one transaction, in this order: its items replaced ({@link setCollectionItems}),
-   * out of the trash (`untrash`), its fields changed ({@link updateCollection}, after the items: a cover is checked
-   * against the new list). Either all of it is written or none of it.
-   */
-  async changeCollection(
-    id: string,
-    change: { items?: ReadonlyArray<{ artifactId: string; section: string | null }>; untrash?: boolean; patch?: CollectionPatch },
-  ): Promise<CollectionRow | undefined> {
-    const statements: SqlStatement[] = [];
-    if (change.items) statements.push(...(await this.#itemsStatements(id, change.items)));
-    if (change.untrash) statements.push({ sql: 'UPDATE collections SET trashed_at = NULL WHERE id = ?', params: [id] }, ...bumps(id));
-    if (change.patch && Object.keys(change.patch).length > 0) statements.push(...this.#updateStatements(id, change.patch));
-    if (statements.length > 0) await this.driver.batch(statements);
-    return this.getCollection(id);
-  }
-
-  /** Moves a collection to the trash (it gives nobody anything there) or out of it; false when missing or already so. */
-  async setCollectionTrashed(id: string, trashed: boolean): Promise<boolean> {
-    const collection = await this.getCollection(id);
-    if (!collection || (collection.trashedAt !== null) === trashed) return false;
-    await this.driver.batch([{ sql: 'UPDATE collections SET trashed_at = ? WHERE id = ?', params: [trashed ? this.#iso() : null, id] }, ...bumps(id)]);
-    return true;
-  }
-
-  /** Deletes a collection for good with its items, grants, links and guests (its artifacts stay), raising theirs first. */
-  async deleteCollection(id: string): Promise<void> {
-    await this.driver.batch([
-      bumpMembers(id),
-      { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
-      { sql: 'DELETE FROM links WHERE artifact_id = ?', params: [id] },
-      { sql: 'DELETE FROM grants WHERE artifact_id = ?', params: [id] },
-      { sql: 'DELETE FROM collection_items WHERE collection_id = ?', params: [id] },
-      { sql: 'DELETE FROM collections WHERE id = ?', params: [id] },
-    ]);
-  }
-
-  /** The collections not in the trash that hold an artifact. */
-  async collectionsHolding(artifactId: string): Promise<CollectionRow[]> {
-    const rows = await this.driver.all<CollectionDbRow>(
-      'SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id WHERE ci.artifact_id = ? AND c.trashed_at IS NULL ORDER BY c.id',
-      [artifactId],
-    );
-    return rows.map(toCollection);
-  }
-
-  /**
-   * What working out a person's role through collections needs, for the artifacts a subquery names (`artifacts`: SQL
-   * selecting artifact ids, with its parameters): the collections not in the trash that hold any of them (with which
-   * artifact), their grants that match `user` (when given), their links, and `user`'s link rows on them. One query
-   * when no collection holds any of them, four otherwise, however many artifacts and collections there are.
-   */
-  async collectionAccessRows(
-    artifacts: { sql: string; params: SqlValue[] },
-    user: GrantSubjectQuery | null,
-  ): Promise<{ holders: Array<{ artifactId: string; collection: CollectionRow }>; grants: GrantRecord[]; links: LinkRecord[]; guests: GuestRecord[] }> {
-    const holders = await this.driver.all<CollectionDbRow & { oa_artifact_id: string }>(
-      `SELECT c.*, ci.artifact_id AS oa_artifact_id FROM collection_items ci JOIN collections c ON c.id = ci.collection_id WHERE c.trashed_at IS NULL AND ci.artifact_id IN (${artifacts.sql}) ORDER BY c.id`,
-      artifacts.params,
-    );
-    // Nothing holds them (the usual case): one read in all.
-    if (holders.length === 0) return { holders: [], grants: [], links: [], guests: [] };
-    const ids = JSON.stringify([...new Set(holders.map((row) => row.id))]);
-    const holding = 'SELECT value FROM json_each(?)';
-    const match = user ? grantMatch(user, this.#iso()) : null;
-    const [grants, links, guests] = await Promise.all([
-      match ? this.driver.all<GrantRow>(`SELECT * FROM grants WHERE artifact_id IN (${holding}) AND ${match.where}`, [ids, ...match.params]) : Promise.resolve([]),
-      this.driver.all<LinkRow>(`SELECT * FROM links WHERE artifact_id IN (${holding})`, [ids]),
-      user ? this.driver.all<GuestRow>(`SELECT * FROM guests WHERE user_id = ? AND artifact_id IN (${holding})`, [user.id, ids]) : Promise.resolve([]),
-    ]);
-    return {
-      holders: holders.map((row) => ({ artifactId: row.oa_artifact_id, collection: toCollection(row) })),
-      grants: grants.map(toGrant),
-      links: links.map(toLink),
-      guests: guests.map(toGuest),
-    };
-  }
-
-  /** Which of these collections (by id) hold the artifact and are not in the trash. */
-  async collectionsOfHolding(artifactId: string, collectionIds: readonly string[]): Promise<CollectionRow[]> {
-    if (collectionIds.length === 0) return [];
-    const rows = await this.driver.all<CollectionDbRow>(
-      'SELECT c.* FROM collections c JOIN collection_items ci ON ci.collection_id = c.id WHERE ci.artifact_id = ? AND c.trashed_at IS NULL AND c.id IN (SELECT value FROM json_each(?)) ORDER BY c.id',
-      [artifactId, JSON.stringify([...new Set(collectionIds)])],
-    );
-    return rows.map(toCollection);
   }
 
   // -------------------------------------------------------------------------

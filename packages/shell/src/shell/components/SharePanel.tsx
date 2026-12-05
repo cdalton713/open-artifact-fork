@@ -522,8 +522,7 @@ export function SharePanel() {
                   spec={asking}
                   onDone={(yes) => {
                     setAsking(null);
-                    if (yes === 'alt') asking.alt?.run();
-                    else if (yes) asking.run();
+                    if (yes) asking.run();
                   }}
                 />
               ) : null}

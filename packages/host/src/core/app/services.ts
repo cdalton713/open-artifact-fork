@@ -26,10 +26,9 @@ export interface AppServices {
   /** After a sharing change: drops the page connections whose holder's role moved. */
   refreshAccess(artifactId: string): Promise<void>;
   /**
-   * After one change of access to many artifacts at once (a collection's sharing, list or trash state, up to its 500
-   * artifacts): has every open page of them re-checked, without one platform call per artifact in the request. Answers
-   * once the re-checks are on their way, not done; it does not throw (a failure is logged, and the platform's rooms
-   * re-check on their own soon after). Absent: {@link refreshAccess} for each, a few at a time (the Node host, where a
+   * After one change of access to many artifacts at once: has every open page of them re-checked, without one
+   * platform call per artifact in the request. Answers once the re-checks are on their way, not done; it does not
+   * throw (a failure is logged, and the platform's rooms re-check on their own soon after). Absent: {@link refreshAccess} for each, a few at a time (the Node host, where a
    * refresh is a call in the same process).
    */
   refreshAccessMany?(artifactIds: string[]): Promise<void>;

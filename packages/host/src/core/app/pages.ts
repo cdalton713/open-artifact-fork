@@ -1,6 +1,6 @@
 /**
- * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`), a collection's page (`/c/<id>`,
- * `collection-page.ts`) and the page that says an artifact is not there for you. An unknown artifact, a trashed one and one you have no role on answer the same, except to the
+ * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`) and the page that says an artifact is not
+ * there for you. An unknown artifact, a trashed one and one you have no role on answer the same, except to the
  * artifact's owner when it is in their trash (unpublished from their computer, or deleted): they are told so and sent to
  * the Trash. Nobody else learns that it exists.
  */
@@ -12,7 +12,6 @@ import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import type { Router } from '../http.ts';
 import type { Principal } from '../types.ts';
 import { builtPage, inlineBoot } from './security.ts';
-import { collectionPageRoutes } from './collection-page.ts';
 import type { AppCtx } from './services.ts';
 import { CHECK_FAILED_SENTENCE, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
 
@@ -84,9 +83,8 @@ export async function inTrashPage(request: Request, title: string): Promise<Resp
   });
 }
 
-/** Registers `GET /`, `GET /a/:id` and the collection page (`GET /c/:id`, `GET /c/:id/:item`, `collection-page.ts`). */
+/** Registers `GET /` and `GET /a/:id`. */
 export function pageRoutes(router: Router<AppCtx>): void {
-  collectionPageRoutes(router);
   router.get('/', async (request, ctx) => {
     const seen = await visit(request, ctx, '');
     if (!personOf(seen.principal)) return signInRedirect('/');

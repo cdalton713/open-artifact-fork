@@ -20,17 +20,6 @@ describe('settings routes', () => {
   it('lists every route the view calls, each with its method', () => {
     assert.ok(Object.isFrozen(SETTINGS_ROUTES));
     assert.deepEqual(Object.keys(SETTINGS_ROUTES).sort(), [
-      'collections',
-      'collections.create',
-      'collections.delete',
-      'collections.get',
-      'collections.items',
-      'collections.share',
-      'collections.share.facts',
-      'collections.share.settings',
-      'collections.share.status',
-      'collections.share.stop',
-      'collections.update',
       'grants.list',
       'grants.revoke',
       'models.catalog',
@@ -64,7 +53,7 @@ describe('settings routes', () => {
       'usage.summary',
     ]);
     const reads = Object.entries(SETTINGS_ROUTES).filter(([, method]) => method === 'GET').map(([name]) => name).sort();
-    assert.deepEqual(reads, ['collections', 'collections.get', 'collections.share.facts', 'collections.share.status', 'grants.list', 'models.catalog', 'models.list', 'runtime.status', 'sites', 'types', 'types.sites', 'usage.summary']);
+    assert.deepEqual(reads, ['grants.list', 'models.catalog', 'models.list', 'runtime.status', 'sites', 'types', 'types.sites', 'usage.summary']);
     assert.ok(Object.values(SETTINGS_ROUTES).every((method) => method === 'GET' || method === 'POST'));
   });
 

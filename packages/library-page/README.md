@@ -17,7 +17,7 @@ below, maps the page's `--oa-page-*` tokens onto its own design tokens, and sets
 | Import | What it has | DOM / React |
 | --- | --- | --- |
 | `@openartifactsai/library-page` | `ArtifactsPage` (and its `TileGroup`), `TypeIcon`, `EnvProvider`, `StoreProvider`, `createPageStore`, the update panel, the changelog views, `Dialog`, the settings view (`SettingsView`, `DEFAULT_SETTINGS_SECTIONS`, and the blocks a host's own section is drawn with: `SettingsGroup`, `SettingsRow`, `SettingsSwitch`, `SettingsSegmented`, `SettingsSelect`, `SettingsButton`, `SettingsNote`), the words, the CSS, and everything below | React (a peer dependency, `>=19`) |
-| `@openartifactsai/library-page/library` | What a host's server needs too: the route answers' shapes (`PageArtifact`, `ArtifactList`, `OpenAnswer`, `DeleteAnswer`, `TypeTile`), the Library API answers in those shapes (`pageView`, `artifactList`, `openAnswer`, `deleteAnswer`, `typeTiles`, `thumbnailStamp`), `isNewer`, `latestOf`, the changelog parser (`parseChangelog`, `releasesBetween`, …), `fetchReleaseNotes` and `repositoryChangelogSources` (a release's CHANGELOG.md from the web), `captureRecipe`, the settings view's and the Collections tab's routes (`SETTINGS_ROUTES`, `settingsRouteOf`, `SettingsRoute`), and the page's place in an address (`syncPageHash`, `placeOfHash`, `hashOfPlace`) | neither |
+| `@openartifactsai/library-page/library` | What a host's server needs too: the route answers' shapes (`PageArtifact`, `ArtifactList`, `OpenAnswer`, `DeleteAnswer`, `TypeTile`), the Library API answers in those shapes (`pageView`, `artifactList`, `openAnswer`, `deleteAnswer`, `typeTiles`, `thumbnailStamp`), `isNewer`, `latestOf`, the changelog parser (`parseChangelog`, `releasesBetween`, …), `fetchReleaseNotes` and `repositoryChangelogSources` (a release's CHANGELOG.md from the web), `captureRecipe`, and the settings view's routes (`SETTINGS_ROUTES`, `settingsRouteOf`, `SettingsRoute`) | neither |
 | `@openartifactsai/library-page/settings` | The settings view's logic: how model use is said (`usageRows`, `usageCsv`, `harnessDetailOf`, …), the model source form (`emptyDraft`, `draftProblem`, `saveRequestOf`, …), the model picker, "Always allow" and the limits (`alwaysAllowOf`, `limitsRequestOf`, …), and the types of connected sites (`typesSitesOf`, `siteTypeOffer`) | neither |
 | `@openartifactsai/library-page/styles` | `PAGE_CSS`, `UPDATE_CSS`, `injectStyles` | DOM only |
 | `@openartifactsai/library-page/words` | The page's words in Chinese and English (`zh`, `en`), `translator`, `fill`, `isKey`; the settings view's own (`SETTINGS_ZH`, `SETTINGS_EN`, `SettingsKey`), which `zh` and `en` include and a host's own words may spread too | neither |
@@ -50,7 +50,7 @@ const store = createPageStore({ api, host, t });
 | `Translate` | `createPageStore({ t })`, `PageEnv.t` | The page's words. `translator(lookup)` wraps the host's locale lookup and falls back to the page's own words for a key it does not know. |
 | `ExternalStore<SessionsSnapshot>` | `PageEnv.sessions` | The host's conversation list (`ids`, `byId[id].title`), for the session titles a card and the search show. `EMPTY_SESSIONS` is none. |
 | `PageUpdates` | `PageEnv.updates`, optional | An update offer and its run: an `ExternalStore<UpdateState>` plus `start`, `later`, `close`, `reopen` and the panel's words `t`, and optionally `restart()`: a host that can finish an update itself (a runtime that takes effect when a service restarts) gives it, and the finished panel of a `restart: true` state then has a primary button with the word `restart` beside Close. Without `restart` the panel only says what to do (`done.restart`), as before. Without `updates` the page draws no update panel. |
-| `SettingsApi` | `PageEnv.settings`, optional | `call(route, { query?, body? })`: one of the daemon's Library API routes in `SETTINGS_ROUTES`, sent with the method the table gives it (a `GET` with `query` as search parameters, a `POST` with `body` as JSON, `{}` when there is none), answered with its JSON. A failure throws an `Error` whose message is the daemon's own words. A host that forwards calls from somewhere else checks the name with `settingsRouteOf` first. Without `settings` the page draws no tabs: no Collections tab and no settings view. |
+| `SettingsApi` | `PageEnv.settings`, optional | `call(route, { query?, body? })`: one of the daemon's Library API routes in `SETTINGS_ROUTES`, sent with the method the table gives it (a `GET` with `query` as search parameters, a `POST` with `body` as JSON, `{}` when there is none), answered with its JSON. A failure throws an `Error` whose message is the daemon's own words. A host that forwards calls from somewhere else checks the name with `settingsRouteOf` first. Without `settings` the page draws no settings button and no settings view. |
 | `ChangelogReader` | `PageEnv.changelog`, optional | `(upcoming) => Promise<ChangelogAnswer \| null>`: the version installed and the release notes, for the version beside the title, "What's new", the offer's notes and the changelog. Without it the page shows none of them. A new reader is read again (a host that runs another version gives one). |
 
 `ArtifactsPage` takes these props:
@@ -97,8 +97,8 @@ shown. In `PageActions`, `openImport(link?)`, `setImportLink`, `closeImport`, `i
 
 ## The settings view
 
-With `PageEnv.settings`, three tabs sit under the page's title: **Artifacts** (the library, its tools at the end of the
-row: the host's `headingTools`, then search, filters, the layout and New), **Collections** (see below) and **Settings**. The Settings tab shows the
+With `PageEnv.settings`, two tabs sit under the page's title: **Artifacts** (the library, its tools at the end of the
+row: the host's `headingTools`, then search, filters, the layout and New) and **Settings**. The Settings tab shows the
 settings view in the library's place, under the same title and tabs (the row then keeps only the host's tools): the
 sections on the left (a row of pills when the page is narrower than 720px), and the section on screen on the right.
 Without `PageEnv.settings` there are no tabs, and the tools stay at the end of the title's row. `PageState.settings` names that section (`null`: the library; `''`:
@@ -124,37 +124,6 @@ The Sharing filter and the list's mark read `PageArtifact.shares` (every site an
 daemon's `shares`), else the older `shared` (this network) and `webShare` fields; the filter adds a choice per site. The host's
 update offer (`PageEnv.updates`) and its release notes (`PageEnv.changelog`) show in About as well.
 `TypeIcon` is the type glyph the page draws on cards and menus, for a host that lists artifacts around the page.
-
-## The Collections tab
-
-With `PageEnv.settings`, the Collections tab (`collections/CollectionsView.tsx`) shows the person's collections: a grid
-of cards (the cover artifact's picture, the title, how many artifacts, the sites it is shared on, how many artifacts wait
-to be added) with **New collection** (a title, a description, a project to follow and what to do with its new artifacts:
-suggest them, add them, or nothing). A card opens the collection's page: its title and description (edited in a
-dialog), a `…` menu (the cover, what to do with new artifacts, delete), the artifacts waiting to be added (add each,
-dismiss each, add all), its artifacts in order by section (open, hide from shared copies, move up or down, move to a
-section, remove; dragging reorders as well), its sections (add, rename, move, remove: the items go to no section),
-**Add artifacts** (search, a project filter, many at once), and on the side a sharing card for each site turned on that
-offers collections: Share… with what a send will upload and leave out, then the link, the counts, what is left out,
-Update now, Update automatically, Allow copies and Stop sharing. Each change shows at once and is one call; a refused
-change goes back and says why. `PageState.collection` names what is on screen (`null`: not the tab; `''`: the grid; an
-id: that collection); `openCollections(id?)` and `closeCollections()` move it. `PageState.collectionList` is the last
-`collections` answer, read when the page mounts, when the library changes and on `askCollections()`: the library marks
-the artifacts that are in collections from it, and Open Artifacts Desktop lists the collections in its sidebar.
-
-In the Artifacts tab an artifact's menu has **Add to collection…** (a check for each collection, and New collection…),
-and the Project filter, with one project picked, has **Make a collection from this project**.
-
-The tab calls `collections`, `collections.get`, `collections.create`, `collections.update`, `collections.delete`,
-`collections.items`, `collections.share.facts`, `collections.share.status`, `collections.share`,
-`collections.share.settings` and `collections.share.stop`, all in `SETTINGS_ROUTES`, so a host that forwards through
-`settingsRouteOf` forwards them with no change of its own. A send (`collections.share`) answers when every upload is
-done; meanwhile the tab reads `collections.share.status` every 400 ms for the progress.
-
-A host whose page has an address of its own keeps it in step with `syncPageHash(store, address)` (from
-`@openartifactsai/library-page/library`): `#settings/<section>`, `#collections` and `#collections/<id>`, one history
-entry for leaving the library, so the browser's Back returns to it. `placeOfHash` and `hashOfPlace` read and write the
-hash alone.
 
 ## Tokens
 

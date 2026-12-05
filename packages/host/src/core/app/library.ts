@@ -8,7 +8,7 @@ import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequ
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
-import { effectiveRole, roleAtLeast, type CollectionAccess } from '../authz/roles.ts';
+import { effectiveRole, roleAtLeast } from '../authz/roles.ts';
 import { httpError, json, readBody, readJson, type Router } from '../http.ts';
 import type { ArtifactRole, ArtifactRow } from '../types.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
@@ -47,9 +47,7 @@ export function mayAsk(role: ArtifactRole, artifact: Pick<ArtifactRow, 'settings
  * The artifacts a person (or their agent) can open, each with their role on it, the person's pin and whether it is
  * shared: what `AccessCache.role` answers row by row, worked out from one read ({@link Catalog.listArtifactsWithAccess})
  * so the number of queries does not grow with the list. The principal is loaded as the catalog has it now (decision
- * 15); `query` names who the grants are matched against. A role a collection gives (`effectiveRole`) raises the role
- * of an artifact listed here; an artifact the person reaches only through a collection is not listed (the collection
- * is, in the collections list). Without `trashed`, trashed artifacts are left out.
+ * 15); `query` names who the grants are matched against. Without `trashed`, trashed artifacts are left out.
  */
 export async function artifactsWithRoles(
   ctx: Pick<AppCtx, 'catalog' | 'config' | 'now'> & Partial<Pick<AppCtx, 'access' | 'plugins'>>,
@@ -80,31 +78,12 @@ export async function artifactsWithRoles(
     }
   }
   const now = ctx.now();
-  // The collections that hold the listed artifacts may give more than their own sharing: one more read when none
-  // does, four when some do, whatever the list's length (none for a site admin, the owner of everything, for the
-  // trash, nor while the site has collections off).
-  const person = principal.kind === 'agent' ? principal.user : principal;
-  const through = new Map<string, CollectionAccess[]>();
-  if (ctx.config.collections !== false && !options.trashed && !(person.kind === 'user' && person.siteRole === 'admin')) {
-    const others = rows.filter((row) => !(person.kind === 'user' && row.ownerUser === person.id)).map((row) => row.id);
-    const found = await ctx.catalog.collectionAccessRows({ sql: 'SELECT value FROM json_each(?)', params: [JSON.stringify(others)] }, person.kind === 'user' ? query : null);
-    for (const { artifactId, collection } of found.holders) {
-      const list = through.get(artifactId) ?? [];
-      list.push({
-        collection,
-        grants: found.grants.filter((grant) => grant.artifactId === collection.id),
-        links: found.links.filter((link) => link.artifactId === collection.id),
-        userLinks: found.guests.filter((guest) => guest.artifactId === collection.id).map((guest) => guest.linkId),
-      });
-      through.set(artifactId, list);
-    }
-  }
   const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean }> = [];
   for (const { hasGrants, ...row } of rows) {
     // Shared through a link the person opened (decision 20): only while that link still works.
     const userLinks = listed.guests.filter((guest) => guest.artifactId === row.id).map((guest) => guest.linkId);
     const links = userLinks.length > 0 ? listed.links.filter((link) => link.artifactId === row.id) : [];
-    const hostRole = effectiveRole(principal, row, listed.grants, ctx.config, { links, userLinks, collections: through.get(row.id) ?? [], now });
+    const hostRole = effectiveRole(principal, row, listed.grants, ctx.config, { links, userLinks, now });
     if (!options.trashed && row.trashedAt !== null) continue;
     const role = access ? await access.pluginRole(principal, row, hostRole ?? null, generation) : hostRole;
     if (!role) continue;

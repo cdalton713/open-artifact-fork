@@ -40,7 +40,6 @@ import {
   AccessCache,
   authRoutes,
   Catalog,
-  collectionRoutes,
   ConfigError,
   PluginConfigError,
   contentOriginOf,
@@ -163,7 +162,6 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
   shareRoutes(router);
-  collectionRoutes(router);
   linkRoutes(router);
   connectedAppRoutes(router);
   cloudflareLinkRoutes(router, site);
@@ -361,8 +359,8 @@ export class Site {
         this.access.invalidate(id);
         await this.room(id).refresh();
       },
-      // Many at once (a collection's change, up to its 500 artifacts): one call to the hub, which queues a refresh of
-      // each live room and makes them from its alarm (`hub.ts`). One that fails is tried once more after the answer
+      // Many at once: one call to the hub, which queues a refresh of each live room and makes them from its alarm
+      // (`hub.ts`). One that fails is tried once more after the answer
       // (`waitUntil`, {@link REFRESH_AGAIN_MS} later), then logged as a warning: every next request is judged afresh,
       // and a room checks its own access again before a request when 30 s have passed (`revalidate` in `room-host.ts`).
       refreshAccessMany: async (ids) => {

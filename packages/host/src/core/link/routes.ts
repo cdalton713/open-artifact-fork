@@ -20,21 +20,14 @@
  * panel does (`app/share.ts`: the same view, checks, limits, `share.change` guard, audit entry and events), for a
  * token that also has the `share` scope (else 403 `scope_missing`) and only on the token user's own artifacts. Only a
  * Link token reaches it: MCP tokens never carry the `link` scope, and the app's own routes refuse every Bearer token.
- *
- * `collections`, `collections.delete` and `collection.share` (with `share`, while the site offers collections:
- * `hello.features.collections`) list the token user's own collections, make or update one whole, move one to the
- * trash, and read and change its sharing, with the functions the site's own collection routes use
- * (`app/collections.ts`: the same checks, limits, guards and audit entries). Every write, and reading the sharing, needs
- * the `share` scope too. A collection of anyone else is `not_found` (a put with its id is a `conflict`).
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, COLLECTION_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkCollectionPutResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
-import type { AgentPrincipal, ArtifactRow, CollectionRow, OutboxRecord } from '../types.ts';
+import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
 import { accountCapsOf, siteNameOf } from '../app/discovery.ts';
-import { changeCollectionShare, changeShare, collectionShareViewOf, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
-import { changeCollection, checkCollectionPatch, checkItems, cleanSections, collectionsOn, collectionView, createCollection, guardCollectionSharing, trashCollection, COLLECTION_BODY_BYTES } from '../app/collections.ts';
+import { changeShare, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
@@ -129,7 +122,6 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const } : {}),
-        ...(services.share && ctx.config.collections !== false ? { collections: 1 as const } : {}),
       };
       const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
@@ -372,99 +364,6 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         const after = await ctx.catalog.getArtifact(artifact.id);
         if (!after || after.trashedAt !== null) throw httpError('not_found', 'The artifact is gone.', { status: 404 });
         return json(await shareViewOf(context, after, owner));
-      }),
-    );
-
-    /** The collection `id` names when the token's user owns it (in the trash too when `trashed`); else `not_found`. */
-    const ownedCollection = async (ctx: BaseCtx, agent: AgentPrincipal, id: unknown, options: { trashed?: boolean } = {}): Promise<CollectionRow> => {
-      if (typeof id !== 'string' || !COLLECTION_ID.test(id)) throw invalid('id is a collection id (col_ and 12 characters).');
-      const collection = await ctx.catalog.getCollection(id);
-      if (!collection || collection.ownerUser !== agent.user.id || (collection.trashedAt !== null && !options.trashed)) {
-        throw httpError('not_found', `No collection ${id} of yours on this site.`, { status: 404 });
-      }
-      return collection;
-    };
-
-    router.get(
-      route(LINK_ROUTES.collections),
-      withAgent<C>(async (_request, ctx, agent) => {
-        collectionsOn(ctx.config);
-        const context = shareCtx(ctx);
-        const rows = (await ctx.catalog.listCollectionsFor({ id: agent.user.id, email: null, emailVerified: false })).filter((row) => row.ownerUser === agent.user.id);
-        const collections = [];
-        for (const row of rows) collections.push(await collectionView(context, row, agent.user, 'owner'));
-        return json({ collections });
-      }),
-    );
-
-    router.post(
-      route(LINK_ROUTES.collections),
-      withAgent<C>(async (request, ctx, agent) => {
-        collectionsOn(ctx.config);
-        needShareScope(agent);
-        const body = await readJson<unknown>(request, COLLECTION_BODY_BYTES);
-        if (!isRecord(body)) throw invalid('The body is a LinkCollectionPut: {id?, title, description?, sections?, cover?, items}.');
-        if (!Array.isArray(body.items)) throw invalid('items is the complete list: an array of {artifact, section?}.');
-        if (body.id !== undefined && (typeof body.id !== 'string' || !COLLECTION_ID.test(body.id))) throw invalid('id is a collection id (col_ and 12 characters).');
-        const context = shareCtx(ctx);
-        const by = { via: 'link', principal: agent } as const;
-        const existing = typeof body.id === 'string' ? await ctx.catalog.getCollection(body.id) : undefined;
-        if (existing && existing.ownerUser !== agent.user.id) throw httpError('conflict', `The id ${existing.id} is in use on this site.`, { status: 409 });
-        if (!existing) {
-          const made = await createCollection(context, by, body, (detail) => guards.collectionCreate(ctx, agent, { ...detail, via: 'link' }), typeof body.id === 'string' ? { id: body.id } : {});
-          const result: LinkCollectionPutResult = { collection: await collectionView(context, made, agent.user, 'owner'), created: true };
-          return json(result, { status: 201 });
-        }
-        // Everything is checked before anything is written: the sections, then the list against them (owned artifacts,
-        // limits), then the title, description and cover (against the new list); then the plugins are asked (artifacts
-        // added to a shared collection, or a shared one leaving the trash), and only then is all of it written, in one
-        // transaction: a refused or malformed put leaves the collection as it was, in the trash or not.
-        const sections = body.sections === undefined ? existing.sections : cleanSections(body.sections);
-        const items = await checkItems(context, existing.ownerUser, body.items, sections);
-        const { items: _items, id: _id, ...fields } = body;
-        const patch = await checkCollectionPatch(context, existing, fields, new Set(items.map((item) => item.artifactId)));
-        const collection = await changeCollection(context, by, existing, { items, restore: true, patch });
-        const result: LinkCollectionPutResult = { collection: await collectionView(context, collection, agent.user, 'owner'), created: false };
-        return json(result);
-      }),
-    );
-
-    router.post(
-      route(LINK_ROUTES.collectionsDelete),
-      withAgent<C>(async (request, ctx, agent) => {
-        collectionsOn(ctx.config);
-        needShareScope(agent);
-        const body = await bodyWithId(request);
-        const collection = await ownedCollection(ctx, agent, body.id);
-        await trashCollection(shareCtx(ctx), { via: 'link', principal: agent }, collection, true);
-        return json({});
-      }),
-    );
-
-    router.get(
-      route(LINK_ROUTES.collectionShare),
-      withAgent<C>(async (request, ctx, agent) => {
-        collectionsOn(ctx.config);
-        needShareScope(agent);
-        const collection = await ownedCollection(ctx, agent, new URL(request.url).searchParams.get('id'));
-        return json(await collectionShareViewOf(shareCtx(ctx), collection, owner));
-      }),
-    );
-
-    router.post(
-      route(LINK_ROUTES.collectionShare),
-      withAgent<C>(async (request, ctx, agent) => {
-        collectionsOn(ctx.config);
-        needShareScope(agent);
-        const body = await readJson<unknown>(request, SHARE_BODY_BYTES);
-        if (!isRecord(body) || typeof body.id !== 'string') throw invalid('The body is {id, …changes} (a ShareRequest).');
-        const collection = await ownedCollection(ctx, agent, body.id);
-        const context = shareCtx(ctx);
-        const by = { via: 'link', principal: agent } as const;
-        await changeCollectionShare(context, collection, by, body, (changes, artifacts) => guardCollectionSharing(context, by, collection, { changes, artifacts }, { ids: artifacts, changes }));
-        const after = await ctx.catalog.getCollection(collection.id);
-        if (!after || after.trashedAt !== null) throw httpError('not_found', 'The collection is gone.', { status: 404 });
-        return json(await collectionShareViewOf(context, after, owner));
       }),
     );
   }

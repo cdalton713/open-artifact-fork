@@ -42,8 +42,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
     "api": "https://artifacts.example.com/api/open-artifacts.link.",
     "access": ["restricted", "link", "public"],
     "roles": ["viewer", "commenter", "editor"],
-    "people": ["email", "domain", "group"],
-    "collections": true
+    "people": ["email", "domain", "group"]
   }
 }
 ```
@@ -75,7 +74,6 @@ Each is an object with the same fields:
 | `roles` | The roles a link can give: `viewer`, `commenter`, `editor`. At least one. The Open Artifacts host lists the roles up to `OA_LINK_MAX_ROLE`; people named one by one can still hold any role there. |
 | `people` | The kinds of people an artifact can be shared with by name: `email`, `domain`, `group`. Absent or empty: none. The Open Artifacts host lists the kinds `OA_SHARE_PEOPLE` allows (all three by default) and leaves `people` out when it allows none. |
 | `copy` | `snapshot` only: the owner can let people make a copy. |
-| `collections` | The site can share collections (several artifacts under one link). Absent: no. The Open Artifacts host says it for `live` unless `OA_COLLECTIONS=false`; its Link API then has the collection routes (`link.hello` says `features.collections`). |
 | `guests` | `live` only: `false` when a link works only for people signed in to the site, so nobody joins by giving a name. Absent: a link also lets a guest in. The panel then says "anyone signed in with the link". |
 
 The document says which options exist and how far they go. Sizes, types and other details are still answered by each

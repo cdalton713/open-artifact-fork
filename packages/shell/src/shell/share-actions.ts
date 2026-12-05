@@ -6,7 +6,7 @@
  * Every route that changes a share answers the artifact's whole `SharesView`, which replaces what the panel shows.
  */
 
-import { LOCAL_SITE, type CollectionView, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
+import { LOCAL_SITE, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
 import { copyText } from '../lib/format.ts';
@@ -194,7 +194,7 @@ export function sharingPanelClosed(): void {
   const { sharing } = useShell.getState();
   const signIns = Object.fromEntries(Object.entries(sharing.signIns).filter(([, flow]) => flow.step !== 'failed'));
   const add = sharing.add.step === 'code' || sharing.add.step === 'starting' ? sharing.add : { step: 'closed' as const };
-  useShell.getState().patchSharing({ confirm: null, errors: {}, actions: {}, notices: {}, signIns, add, open: null, picked: {}, collections: { step: 'closed' } });
+  useShell.getState().patchSharing({ confirm: null, errors: {}, actions: {}, notices: {}, signIns, add, open: null, picked: {} });
   sitesReadFresh = false;
 }
 
@@ -262,14 +262,9 @@ export function updateShare(site: string): Promise<boolean> {
   return run(site, 'update', (id) => api.shareUpdate(id, site));
 }
 
-/** Stops sharing it there; `keepInCollections`: a snapshot in collections loses only its own link. */
-export function stopShare(site: string, keepInCollections = false): Promise<boolean> {
-  return run(site, 'stop', (id) => api.shareStop(id, site, keepInCollections), 'stop');
-}
-
-/** A snapshot in collections: a link of its own (`link`), or reached only through them (`collection`). */
-export function setOwnLink(site: string, on: boolean): Promise<boolean> {
-  return run(site, 'settings', (id) => api.shareSettings({ id, site, visibility: on ? 'link' : 'collection' }));
+/** Stops sharing it there. */
+export function stopShare(site: string): Promise<boolean> {
+  return run(site, 'stop', (id) => api.shareStop(id, site), 'stop');
 }
 
 /** A share's switches: automatic updates, copies (a snapshot), a dashboard's data (live). */
@@ -484,66 +479,4 @@ export async function addSite(name: string): Promise<void> {
   useShell.getState().patchSharing({ add: { step: 'done', site: start.site, name: probe.name } });
   await refreshShares();
   setCardOpen(start.site, true);
-}
-
-// ---- collections ----------------------------------------------------------------------------------------------------
-
-/** Whether a failed `GET collections` means the daemon has no such route (one from before collections). */
-function collectionsRouteMissing(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404 && /^No \/api\/open-artifacts?\.collections\b/.test(error.message);
-}
-
-/** Opens "Add to collection…": the daemon's collections, each with whether this artifact is in it. */
-export async function openCollections(): Promise<void> {
-  if (!sharesOffered()) return;
-  useShell.getState().patchSharing({ collections: { step: 'loading' } });
-  try {
-    const { collections } = await api.collections();
-    if (useShell.getState().sharing.collections.step !== 'loading') return;
-    useShell.getState().patchSharing({ collections: { step: 'open', list: collections ?? [], busy: null, error: '' } });
-  } catch (error) {
-    if (useShell.getState().sharing.collections.step !== 'loading') return;
-    // A daemon without collections: the entry goes for the rest of this panel.
-    if (collectionsRouteMissing(error)) return useShell.getState().patchSharing({ collections: { step: 'missing' } });
-    useShell.getState().patchSharing({ collections: { step: 'failed', error: t('collectionsFailed', { error: errorText(error) }) } });
-  }
-}
-
-export function closeCollections(): void {
-  const step = useShell.getState().sharing.collections.step;
-  if (step !== 'missing') useShell.getState().patchSharing({ collections: { step: 'closed' } });
-}
-
-/** Runs one change of the open picker; the collection answered replaces its row. */
-async function collectionChange(which: string, call: () => Promise<{ collection: CollectionView }>): Promise<boolean> {
-  const picker = useShell.getState().sharing.collections;
-  if (picker.step !== 'open' || picker.busy) return false;
-  useShell.getState().patchSharing({ collections: { ...picker, busy: which, error: '' } });
-  try {
-    const { collection } = await call();
-    const now = useShell.getState().sharing.collections;
-    if (now.step !== 'open') return true;
-    const has = now.list.some((one) => one.id === collection.id);
-    const list = has ? now.list.map((one) => (one.id === collection.id ? collection : one)) : [...now.list, collection];
-    useShell.getState().patchSharing({ collections: { step: 'open', list, busy: null, error: '' } });
-    // A member of a shared collection shows on its card ("In …").
-    void refreshShares();
-    return true;
-  } catch (error) {
-    const now = useShell.getState().sharing.collections;
-    if (now.step === 'open') useShell.getState().patchSharing({ collections: { ...now, busy: null, error: errorText(error) } });
-    return false;
-  }
-}
-
-/** Puts this artifact in a collection, or takes it out. */
-export function setInCollection(collection: string, on: boolean): Promise<boolean> {
-  const id = idOf();
-  return collectionChange(collection, () => api.collectionItems(on ? { id: collection, add: [id] } : { id: collection, remove: [id] }));
-}
-
-/** A new collection with this artifact in it. */
-export function createCollection(title: string): Promise<boolean> {
-  const id = idOf();
-  return collectionChange('new', () => api.collectionCreate({ title: title.trim(), artifacts: [id] }));
 }

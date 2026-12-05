@@ -6,8 +6,8 @@
 // (i) Ada shares a whiteboard with Bob by name; both have a WebSocket open. The object hibernates and wakes: both
 //     sockets are taken over by the new instance. Ada removes Bob: his socket is closed (1000, as a refresh closes a
 //     type server page); hers stays open and hears the next write.
-// (ii) Bob reaches a second whiteboard only through the viewer link of Ada's collection. The object hibernates; Ada
-//     sets the collection to restricted while it sleeps. The site hub's refresh queue and alarm wake the room, and
+// (ii) Bob reaches a second whiteboard only through its viewer link. The object hibernates; Ada sets the whiteboard
+//     to restricted while it sleeps. The site hub's refresh queue and alarm wake the room, and
 //     Bob's socket is closed.
 // (iii) Ada and Bob say where they are (presence); the object hibernates; Cy joins and hears both, as they said it.
 //
@@ -213,18 +213,15 @@ describe('cloudflare: pages connected while the object hibernates', { skip: skip
     }
   });
 
-  it('(ii) a collection set to restricted while the object sleeps closes the socket of someone in only by its link', T, async t => {
+  it('(ii) an artifact set to restricted while its object sleeps closes the socket of someone in only by its link', T, async t => {
     const ada = person('Ana');
     const bob = person('Ben');
     const id = await whiteboard(ada);
-    const made = await ada.post('/api/open-artifacts.site.collections.create', { title: 'Boards', items: [{ artifact: id }] });
-    assert.equal(made.status, 201, await made.clone().text());
-    const collection = (await made.json()).collection.id;
-    const opened = await ada.post('/api/open-artifacts.site.collection.share', { id: collection, access: 'link', links: { viewer: true } });
+    const opened = await ada.post('/api/open-artifacts.artifact.share', { id, access: 'link', links: { viewer: true } });
     assert.equal(opened.status, 200, await opened.clone().text());
     const link = (await opened.json()).links?.viewer?.url;
     assert.ok(link, 'no viewer link');
-    // Ben opens the link signed in: the collection lets him in as a viewer of what it holds, and nothing else does.
+    // Ben opens the link signed in: the link lets him in as a viewer, and nothing else does.
     // (A signed-in person's GET that is not a top-level navigation asks first; the button posts back.)
     const joined = await bob.as(link.startsWith('http') ? link : `${s.app}${link}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: '' });
     assert.ok(joined.status < 400, `the link answered ${joined.status}`);
@@ -236,16 +233,16 @@ describe('cloudflare: pages connected while the object hibernates', { skip: skip
       // Left alone, then restricted while (as the stats read after shows) it slept: the hub's queue and alarm wake the
       // room, which checks every socket again before anything else.
       await sleep(SLEEP_MS);
-      const restricted = await ada.post('/api/open-artifacts.site.collection.share', { id: collection, access: 'restricted' });
+      const restricted = await ada.post('/api/open-artifacts.artifact.share', { id, access: 'restricted' });
       assert.equal(restricted.status, 200, await restricted.clone().text());
       const restrictedAt = Date.now();
-      assert.ok(await until(() => benWs.closing(), 10000, 50), `Ben's socket was not closed within 10 s of the collection going restricted:\n${roomLog()}`);
+      assert.ok(await until(() => benWs.closing(), 10000, 50), `Ben's socket was not closed within 10 s of the whiteboard going restricted:\n${roomLog()}`);
       const took = Date.now() - restrictedAt;
       assert.ok(anaWs.isOpen(), 'the owner\'s socket was closed');
       const now = await stats(id);
       assert.equal(now.connections, 1);
       const benClosed = await Promise.race([benWs.closed, sleep(30000).then(() => null)]);
-      console.log(`# cloudflare-hibernation: (ii) Ben's socket closed ${took} ms after the collection went restricted (instance ${now.instance.id === first.instance.id ? 'the same: it did not sleep' : 'new: it slept'}); close event ${JSON.stringify(benClosed)}`);
+      console.log(`# cloudflare-hibernation: (ii) Ben's socket closed ${took} ms after the whiteboard went restricted (instance ${now.instance.id === first.instance.id ? 'the same: it did not sleep' : 'new: it slept'}); close event ${JSON.stringify(benClosed)}`);
       assert.equal(benClosed?.code, 1000, JSON.stringify(benClosed));
       if (now.instance.id === first.instance.id) return t.skip(`closed, but workerd did not hibernate the object in ${SLEEP_MS / 1000} s, so this did not test a sleeping one`);
       assert.equal(now.instance.resumedSockets, 1, `only the owner's socket is taken over: ${JSON.stringify(now.instance)}`);

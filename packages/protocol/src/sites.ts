@@ -23,7 +23,7 @@
 import { isLoopbackHostName } from './network.ts';
 import type { OpenArtifactsSettings } from './settings.ts';
 import { DEFAULT_SHARE_ENDPOINT } from './share.ts';
-import type { WebShareEnded, WebShareFacts, WebShareStatusView, WebShareVisibility } from './share.ts';
+import type { WebShareEnded, WebShareFacts, WebShareStatusView } from './share.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
 // ---- names --------------------------------------------------------------------------------------------------------
@@ -71,8 +71,6 @@ export interface SyncCaps {
   people?: SitePeopleKind[];
   /** `snapshot`: the owner can let people make a copy. */
   copy?: boolean;
-  /** Collections (several artifacts under one link) can be shared. */
-  collections?: boolean;
   /**
    * `live`: `false` when a link works only for people signed in to the site: nobody joins by giving a name. Absent:
    * a link also lets a guest in.
@@ -219,7 +217,6 @@ function readSyncCaps(value: unknown): SyncCaps | null {
     roles,
     ...(people.length ? { people } : {}),
     ...(value.copy === true ? { copy: true } : {}),
-    ...(value.collections === true ? { collections: true } : {}),
     ...(value.guests === false ? { guests: false } : {}),
   };
 }
@@ -696,13 +693,6 @@ export interface ShareTarget {
   /** `on`: shared. `working`: an upload or a first publish under way. `failed`: the last upload or sync failed (`error`). */
   state: 'on' | 'working' | 'failed';
   error?: { code: string; message: string };
-  /** The collections it is shared in on this site. */
-  collections?: { id: string; title: string }[];
-  /**
-   * `snapshot`: `collection` when it has no link of its own and is reached only through {@link collections} (`url` is
-   * then its address inside the first of them, not a page of its own). Absent: a link of its own.
-   */
-  visibility?: WebShareVisibility;
   /**
    * `live` on a site on the web: whether someone who is not signed in to the site can join through a link (the site's
    * `live.guests`). `false`: a link works only for people signed in to the site ("anyone signed in with the link").
@@ -722,7 +712,7 @@ export interface ShareTarget {
 }
 
 /** What a list shows of an artifact's share on a site (`ArtifactView.shares`). */
-export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state' | 'visibility'>;
+export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state'>;
 
 /** `live` on an added site: what the Link has of it. */
 export interface ShareLiveDetail {
@@ -909,24 +899,13 @@ export interface ShareSettingsRequest {
   data?: boolean;
   /** `local` (and, where the site lets this computer, `live`): general access, links, guests and members. */
   sharing?: Omit<ShareRequest, 'id'>;
-  /**
-   * `snapshot`, an artifact in a collection shared on the site: `link` gives it a link of its own, `collection` takes
-   * that link away (it stays in its collections; refused for one in no shared collection: stop sharing it instead).
-   */
-  visibility?: WebShareVisibility;
 }
 
-/**
- * `POST shares.stop`. A snapshot that is also in collections shared on the site: by default everything stops (its own
- * link, and its place in each of those collections, where it is marked `hidden` so a later send of the collection
- * does not upload it again). With `keepInCollections`, only its own link goes: it stays a member of its collections,
- * reached through them only (refused for one that has no link of its own).
- */
+/** `POST shares.stop`. */
 export interface ShareStopRequest {
   id: string;
   /** Unset: the one site on the web it is shared on. */
   site?: string;
-  keepInCollections?: boolean;
 }
 
 /** One artifact shared somewhere, in `GET shares.list`. */

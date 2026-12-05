@@ -13,7 +13,6 @@
 | [Agent 使用指南](agent-guide.zh-CN.md) | 你是 AI Agent（或正在为 Agent 配置工作流），需要快速掌握 MCP 工具、CLI 回退、创建流程、评论处理与安全规则。 |
 | [设置，以及作品存在哪里](settings.zh-CN.md) | 想知道新作品的文件夹放在哪（你的 Open Artifacts 文件夹还是项目里），想为全部作品、某个项目或某一个作品选位置，或者想查看和修改 Open Artifacts 的设置（`open-artifacts config`，或首页上的设置页），包括页面调用模型和连接器时用到的模型来源、许可和用量文件。 |
 | [把作品分享到网上](sharing.zh-CN.md) | 想给一个作品一个任何人都能打开的只读链接，或把作品分享到某个站点：站点（本网络、内置站点、你添加的站点）、登录、分享、更新、停止、默认站点（`open-artifacts site`、`open-artifacts share`，以及旧的 `open-artifacts account`）。 |
-| [合集](collections.zh-CN.md) | 想把几个作品放在一个名字下，或放在一条链接后面：从项目或会话建合集、保持更新、以快照或站点上的实时作品分享（`open-artifacts collection`）。 |
 | [自己做作品类型](custom-types.zh-CN.md) | 想把反复要做的一种页面做成自己的类型：新建、检查、试用，把页面变成类型，停用类型，信任项目里的类型。 |
 
 ## 各 Artifact 类型详细指南

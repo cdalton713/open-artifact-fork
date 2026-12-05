@@ -185,7 +185,7 @@ Then change these parts of `wrangler.local.jsonc` and leave the rest as it is:
 
 You may not know `<your-subdomain>` yet: it is shown after the first deploy (step 6). Leave the placeholder for now.
 
-The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_ACCOUNT_LINKING`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_SHARE_PEOPLE`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
+The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_ACCOUNT_LINKING`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_SHARE_PEOPLE`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
 `vars` with the same meanings as on Node ([hosting-server.md](hosting-server.md#decide)). `OA_AUTH` holds client
 secrets: set it as a secret (step 7), not in `vars`. `OA_AUTH=[]` (sign-in through plugins only) needs no
 `OA_OWNER_KEY`, but a plugin in `OA_PLUGINS` that offers `auth.signIn` or `auth.authenticate`: without one, every
@@ -554,13 +554,12 @@ the sleep can no longer be taken back on the server. A page's address longer tha
 These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
 spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
 
-**Access changes reach open pages within seconds.** When a share, a link, a grant or a collection changes, the Worker
+**Access changes reach open pages within seconds.** When a share, a link or a grant changes, the Worker
 makes one call to the site hub and answers. The hub keeps a list of the rooms that have pages open and a queue in its
 own storage; its alarm refreshes those rooms 40 at a time, at most 8 at once. A refresh closes every connection whose access or
 role changed; a page that still has access connects again with its new role. A room that does not answer is tried again after 1, 2, 4, 8 and then
 15 seconds, for about a minute, then given up and logged; a room that takes over 10 seconds to answer counts as not
-answering. A collection of 500 artifacts is one queue entry per room with a page open, never 500 calls in the request,
-on any plan, whether it changes on the site or from a connected computer. If the hub itself cannot be reached, the
+answering. If the hub itself cannot be reached, the
 Worker tries once more a second later, then logs a warning with the number of artifacts.
 
 Two checks hold whatever happens to the queue: every write a page makes is checked again against the catalog (an

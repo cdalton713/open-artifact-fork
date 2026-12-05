@@ -33,26 +33,12 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
   'share.change': [
     'POST /api/open-artifacts.artifact.share',
     'POST /api/open-artifacts.link.share',
-    // Once per artifact a collection's sharing comes to reach (`collection` in the detail), after `collection.share`.
-    'POST /api/open-artifacts.site.collection.share',
-    'POST /api/open-artifacts.link.collection.share',
-    'POST /api/open-artifacts.site.collections.items (artifacts added to a shared collection)',
-    'POST /api/open-artifacts.site.collections.restore (a shared collection)',
-    'POST /api/open-artifacts.link.collections (artifacts added to a shared collection, or a shared one restored)',
   ],
   'link.connect': ['POST /link/device (approve)'],
   'link.publish': ['POST /api/open-artifacts.link.import'],
   'type.publish': ['POST /api/open-artifacts.link.types.import'],
   'mcp.connect': ['POST /oauth/authorize (approve)'],
   'agent.ask': ['POST /api/open-artifacts.artifacts.ask'],
-  'collection.create': ['POST /api/open-artifacts.site.collections.create', 'POST /api/open-artifacts.link.collections (a new collection)'],
-  'collection.share': [
-    'POST /api/open-artifacts.site.collection.share',
-    'POST /api/open-artifacts.link.collection.share',
-    'POST /api/open-artifacts.site.collections.items (artifacts added to a shared collection)',
-    'POST /api/open-artifacts.site.collections.restore (a shared collection)',
-    'POST /api/open-artifacts.link.collections (artifacts added to a shared collection, or a shared one restored)',
-  ],
 };
 
 async function ask<A extends keyof GuardDetails>(ctx: GuardCtx, action: A, principal: Principal, artifact: ArtifactRow | undefined, detail: GuardDetails[A]): Promise<void> {
@@ -73,8 +59,6 @@ export const guards = {
   typePublish: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['type.publish']) => ask(ctx, 'type.publish', principal, undefined, detail),
   mcpConnect: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['mcp.connect']) => ask(ctx, 'mcp.connect', principal, undefined, detail),
   ask: (ctx: GuardCtx, principal: Principal, artifact: ArtifactRow, detail: GuardDetails['agent.ask']) => ask(ctx, 'agent.ask', principal, artifact, detail),
-  collectionCreate: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['collection.create']) => ask(ctx, 'collection.create', principal, undefined, detail),
-  collectionShare: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['collection.share']) => ask(ctx, 'collection.share', principal, undefined, detail),
 };
 
 /**

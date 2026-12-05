@@ -109,15 +109,7 @@ export function daemonApi(
     events(onEvent, onError) {
       if (typeof EventSource === 'undefined') return null;
       const source = new EventSource(routeUrl(LIBRARY_ROUTES.events));
-      source.onmessage = (message: MessageEvent) => {
-        let event: unknown;
-        try {
-          event = JSON.parse(String(message.data));
-        } catch {
-          event = undefined;
-        }
-        onEvent(event);
-      };
+      source.onmessage = () => onEvent();
       source.onerror = () => onError();
       return () => source.close();
     },

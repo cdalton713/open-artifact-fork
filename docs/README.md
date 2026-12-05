@@ -13,7 +13,6 @@ Guides written for both **people** (fast overview, concrete workflows, examples)
 | [How agents use Open Artifacts](agent-guide.md) | You are an AI agent (or setting up one) and need the exact MCP tools, CLI fallback, creation lifecycle, comment handling, and safety rules. |
 | [Settings, and where artifacts are kept](settings.md) | You want to know where a new artifact's folder goes (your Open Artifacts folder or the project), choose it for everything, one project or one artifact, or read and set Open Artifacts' settings (`open-artifacts config`, or Settings on the home page), including the model sources, permissions and usage files pages' model and connector calls use. |
 | [Sharing an artifact to the web](sharing.md) | You want a read-only link anyone can open for one artifact, or to share to a site: the sites (this network, the built-in one, the ones you add), sign in, share, update, stop, the default site (`open-artifacts site`, `open-artifacts share`, the older `open-artifacts account`). |
-| [Collections](collections.md) | You want several artifacts under one name, or behind one link: make a collection from a project or a session, keep it up to date, share it as snapshots or as a site's live artifacts (`open-artifacts collection`). |
 | [Making your own artifact types](custom-types.md) | You want a kind of page you make again and again as a type of its own: make, check and try one, turn a page into a type, turn types off, trust a project's types. |
 
 ## Artifact type guides

@@ -83,8 +83,7 @@ person's page for their shares, `<endpoint>/account` (**Manage all shares**).
 | `PUT <upload_url>/<path>` | One file, with `x-oa-sha256`. At most 6 at a time, retried on a lost connection, a server failure, `rate_limited` (after `retry-after`), `checksum_mismatch` and a timeout. |
 | `PUT …/preview` | A PNG or JPEG of at most 1 MiB (sent only when the artifact has a fresh thumbnail in one of them). |
 | `POST …/commit` | Makes the revision live. `incomplete` names the `missing` files, which are sent and the commit tried again. |
-| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`, `visibility`, `live_url`), stop, list. |
-| `POST /collections`; `GET`, `PATCH`, `DELETE /collections/<id>`; `PUT /collections/<id>/items` | A collection of shares (on a service that offers them): make, read, change (`title`, `description`, `sections`, `cover`), take down, and set its whole ordered list of members. |
+| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`, `live_url`), stop, list. |
 
 `live_url` is sent when the person turns a snapshot into a live artifact on the same site, and its page should then
 redirect there (the address on the site's live origin), and `null` when it is turned back. A service from before the

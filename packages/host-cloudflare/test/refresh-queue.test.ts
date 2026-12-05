@@ -2,7 +2,7 @@
  * Access refresh for many artifacts at once (`hub.ts`'s live rooms and refresh queue, `site.ts`'s `refreshAccessMany`,
  * the core's `refreshArtifacts`):
  *
- * - a collection of 500 artifacts changes: the Worker's request makes one call (to the hub) and no room call; the
+ * - the access of 500 artifacts changes at once: the Worker's request makes one call (to the hub) and no room call; the
  *   events it emits go to the hub in one call;
  * - only live rooms are queued; the hub's alarm refreshes them a batch at a time, never more than `REFRESH_BATCH` calls
  *   in one alarm; a room whose refresh failed is retried later and refreshed; one that keeps failing is given up after
@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { Catalog, refreshArtifacts, memberIds, type HostConfig } from '@openartifactsai/host';
+import { Catalog, refreshArtifacts, type HostConfig } from '@openartifactsai/host';
 import { d1Driver, ensureMigrated } from '../src/d1.ts';
 import { HUB_CALL_HEADER, REFRESH_BATCH, REFRESH_QUEUE_TABLE, REFRESH_RETRY_MS, REFRESH_TIMEOUT_MS, SiteHub, type HubStorage } from '../src/hub.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
@@ -273,20 +273,17 @@ async function workerSite(options: { failFirstRefresh?: boolean; hubFails?: numb
   return { site, catalog, hub, storage, state, roomCalls, owner, members, logs };
 }
 
-describe("the Worker's side: a collection of 500 artifacts changes", () => {
+describe("the Worker's side: the access of 500 artifacts changes at once", () => {
   it('makes one hub call and no room call in the request; every live room is refreshed by the alarm, a failed one on its retry', async () => {
-    const { site, catalog, hub, storage, state, roomCalls, owner, members } = await workerSite({ failFirstRefresh: true });
-    const collection = await catalog.createCollection({ id: 'col_0123456789ab', ownerUser: owner.id, title: 'Big', description: '', sections: [], coverArtifactId: null, items: members.map((artifactId) => ({ artifactId, section: null })) });
+    const { site, catalog, hub, storage, state, roomCalls, members } = await workerSite({ failFirstRefresh: true });
     // Three of them have pages open: their rooms said so.
     const open = [members[3]!, members[250]!, members[499]!];
     for (const id of open) hub.live(id, state.clock);
 
     const pending: Promise<unknown>[] = [];
     const ctx = { config: site.config, catalog, now: () => new Date(state.clock), log: () => undefined, ...site.services({ waitUntil: (promise) => void pending.push(promise) }) };
-    const ids = await memberIds(ctx, collection.id);
-    assert.equal(ids.length, 500);
     state.hubCalls = 0;
-    await refreshArtifacts(ctx, ids);
+    await refreshArtifacts(ctx, members);
     // What the request handed `waitUntil` (the 500 `access-changed` events) is done too.
     await Promise.all(pending);
     assert.equal(state.hubCalls, 2, 'one call to queue the refreshes, one with the 500 events');
@@ -301,34 +298,6 @@ describe("the Worker's side: a collection of 500 artifacts changes", () => {
     assert.equal(storage.queued(), 0);
     assert.deepEqual(new Set(roomCalls.map((c) => c.split(':')[1])), new Set(open));
     assert.ok(roomCalls.every((c) => c.startsWith('refresh:')));
-  });
-
-  it('from the computer (the Link API): a put, a sharing change and a delete of a 500-item collection make no room call in the request', async () => {
-    const { site, catalog, hub, storage, state, roomCalls, owner, members } = await workerSite();
-    const { accessToken } = await catalog.issueAgentToken({ userId: owner.id, label: 'Ada laptop', harness: 'claude-code', scopes: ['link', 'share'], accessTtlMs: 3600_000 });
-    const open = [members[7]!, members[400]!];
-    for (const id of open) hub.live(id, state.clock);
-    const pending: Promise<unknown>[] = [];
-    const exec = { waitUntil: (promise: Promise<unknown>) => void pending.push(promise) };
-    const link = async (name: string, body: unknown) => {
-      const response = await site.fetch(new Request(`${config.appOrigin}/api/open-artifacts.link.${name}`, { method: 'POST', headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), exec);
-      while (pending.length) await pending.shift();
-      return response;
-    };
-    const put = await link('collections', { title: 'Big', items: members.map((artifact) => ({ artifact })) });
-    assert.equal(put.status, 201, await put.clone().text());
-    const id = ((await put.json()) as { collection: { id: string } }).collection.id;
-    const shared = await link('collection.share', { id, access: 'link', links: { viewer: true } });
-    assert.equal(shared.status, 200, await shared.clone().text());
-    const fewer = await link('collections', { id, title: 'Big', items: members.slice(0, 250).map((artifact) => ({ artifact })) });
-    assert.equal(fewer.status, 200, await fewer.clone().text());
-    const deleted = await link('collections.delete', { id });
-    assert.equal(deleted.status, 200, await deleted.clone().text());
-    assert.equal(roomCalls.length, 0, `no room call in the requests: ${roomCalls.slice(0, 5).join(', ')}`);
-    // The changes reached the live rooms through the queue.
-    await fireAlarms(hub, storage, () => state.clock);
-    assert.ok(roomCalls.length >= 2 && roomCalls.every((c) => c.startsWith('refresh:')), roomCalls.join(', '));
-    assert.deepEqual(new Set(roomCalls.map((c) => c.split(':')[1])), new Set(open));
   });
 
   it('a hub call that fails is made once more after the answer; one that fails twice is logged as a warning with the count', async () => {

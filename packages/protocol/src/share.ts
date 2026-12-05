@@ -227,10 +227,6 @@ export interface WebShareAccountLimits {
   file_bytes: number;
   files: number;
   new_shares_per_day: number;
-  /** Live collections an account may have (`collections.ts`); absent from a service without collections. */
-  collections?: number;
-  /** Collections created per UTC day, stopped ones included; absent from a service without collections. */
-  new_collections_per_day?: number;
 }
 
 /** `GET /api/v1/me`. */
@@ -238,19 +234,12 @@ export interface WebShareMe {
   user: WebShareUser;
   device: WebShareDevice | null;
   limits: WebShareAccountLimits;
-  usage: { shares: number; bytes: number; collections?: number };
+  usage: { shares: number; bytes: number };
   /** What the service says for this account where it differs from its discovery document (`sites.ts`). */
   capabilities?: SiteAccountCaps;
 }
 
 // ---- shares -------------------------------------------------------------------------------------------------------
-
-/**
- * Whether a share has a page of its own (`link`, the default) or is reached only through the collections it is in
- * (`collection`: its own page, copy link and player answer 404 while it stays live; a collection change that leaves
- * it in no live collection of its owner stops it).
- */
-export type WebShareVisibility = 'link' | 'collection';
 
 /** Where a share stands. */
 export type WebShareStatus = 'pending' | 'live' | 'revoked' | 'removed';
@@ -267,8 +256,6 @@ export interface WebShare {
   type: string;
   status: WebShareStatus;
   allow_copy: boolean;
-  /** Absent from a service without collections: `link`. */
-  visibility?: WebShareVisibility;
   created_at: string;
   /** When the live content last changed. */
   updated_at: string;
@@ -323,8 +310,6 @@ export interface WebShareCreateRequest {
   title: string;
   /** Default true. */
   allow_copy?: boolean;
-  /** Absent: `link`. `collection`: a member of the caller's collections, with no page of its own ({@link WebShareVisibility}). */
-  visibility?: WebShareVisibility;
   manifest: WebShareManifest;
 }
 
@@ -338,8 +323,6 @@ export interface WebShareContentRequest {
 export interface WebSharePatchRequest {
   title?: string;
   allow_copy?: boolean;
-  /** Gives a member of collections a page of its own (`link`), or takes it away (`collection`). */
-  visibility?: WebShareVisibility;
   /**
    * The share moved to a live artifact on the same site (the person turned the snapshot into a live artifact): its
    * page redirects to this address, on the site's live origin. `null`: it no longer does (turned back into a
@@ -545,11 +528,6 @@ export interface ArtifactWebShare {
    * copy is behind when the artifact's title now differs. Absent: not known (counts as changed once).
    */
   title?: string;
-  /**
-   * `collection`: the share has no page of its own: it is reached only through the collections it is in
-   * (`collections.ts`, the collection's `members`), and `url` answers 404. Absent: `link`, a page of its own.
-   */
-  visibility?: WebShareVisibility;
   /**
    * The snapshot was turned into a live artifact on the same site: `url` redirects to this address (the record's
    * `remote` is that live artifact). Absent: it did not.

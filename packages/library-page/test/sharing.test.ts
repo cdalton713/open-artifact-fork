@@ -59,10 +59,10 @@ const view = (over: Partial<SitesView> = {}, sites: SiteView[] = [site('local'),
 });
 
 describe('what a site offers, in words', () => {
-  it('says the official site of today: read-only snapshots, collections, comment and edit coming soon', () => {
-    const caps: SiteCaps = { snapshot: { access: ['link'], roles: ['viewer'], copy: true, collections: true }, upcoming: { roles: ['commenter', 'editor'] } };
-    assert.deepEqual(siteOffers({ id: 'official', caps }, t), ['Read-only snapshots', 'Collections', 'Coming soon: comment, edit']);
-    assert.deepEqual(siteOffers({ id: 'official', caps }, say(zh)), ['只读快照', '合集', '即将开放：评论、编辑']);
+  it('says the official site of today: read-only snapshots, comment and edit coming soon', () => {
+    const caps: SiteCaps = { snapshot: { access: ['link'], roles: ['viewer'], copy: true }, upcoming: { roles: ['commenter', 'editor'] } };
+    assert.deepEqual(siteOffers({ id: 'official', caps }, t), ['Read-only snapshots', 'Coming soon: comment, edit']);
+    assert.deepEqual(siteOffers({ id: 'official', caps }, say(zh)), ['只读快照', '即将开放：评论、编辑']);
   });
 
   it('says a live site by its roles, and snapshots with more than viewing by theirs', () => {

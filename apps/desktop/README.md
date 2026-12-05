@@ -37,9 +37,7 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   lights, fold, back and forward over the tabs the person went to; New (the new dialog), Search (the library tab with
   its search field focused), Library; Pinned (foldable) and Recent (the 8 most recently changed artifacts that are not
   pinned), each with its type's colored icon; pointing at a row shows its title and, on a second line, the project it
-  was made for; Collections (the 8 changed last, then All collections; none when there are no collections), each
-  opening the Library tab at that collection's page in the Collections tab. It follows the library's events, and the
-  list of collections the home page reads.
+  was made for. It follows the library's events.
 - **Tab bar** (`TabStrip` of `packages/ui`): the Library tab first (it cannot be closed or moved), then one tab per artifact (its type's icon in the
   type's color, title, close, a dot in place of × while it has unsaved work, reconnecting, stopped, "reload", "saving…"
   while a close waits for the save, and "folder not found" states), and `+`. `+` opens a menu: New, one line per

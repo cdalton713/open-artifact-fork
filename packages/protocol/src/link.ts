@@ -79,12 +79,6 @@
  *   before the site offered it does not have it (refreshing does not add it) and is answered 403 `scope_missing`; it
  *   keeps working for everything else. `hello.scopes` lists the token's scopes, so a client knows before it asks.
  * - The site's MCP tools (their tokens are never Link tokens) still cannot change sharing.
- *
- * The site's collections (additive; `hello.features.collections`): `link.collections` lists the person's collections
- * and makes or updates one whole, its complete item list included; `link.collections.delete` moves one to the trash;
- * `link.collection.share` reads and changes a collection's sharing as `link.share` does an artifact's. Every write and
- * the sharing read need the {@link LINK_SHARE_SCOPE} scope: an artifact put into a shared collection can be opened by
- * whoever the collection is shared with.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
@@ -178,25 +172,6 @@ export const LINK_ROUTES = {
    * guard (403 `not_granted` with the plugin's sentence); `lan: true` is 400 `unsupported`.
    */
   share: 'share',
-  /**
-   * The person's collections on the site (`collections.ts`, "a live site's collections"). `GET` →
-   * `{ collections: SiteCollection[] }` (their own, not in the trash, each with its whole list); `POST` a
-   * `LinkCollectionPut` → `LinkCollectionPutResult`: made or brought up to date whole, its complete item
-   * list included (only the person's own artifacts: another's, one merely shared with them included, is 404
-   * `not_found`; more than 500 is 413 `too_large`). Only on a host whose `hello` says `features.collections`. A write
-   * needs the {@link LINK_SHARE_SCOPE} scope (403 `scope_missing` without it): putting an artifact into a shared
-   * collection changes who may open it. Asks the plugins' `collection.create` guard for a new one, and their
-   * `collection.share` guard when artifacts are added to one that is shared.
-   */
-  collections: 'collections',
-  /** `POST { id }` → `{}`: moves one of the person's collections to the trash (it gives nobody anything there). Needs the `share` scope. */
-  collectionsDelete: 'collections.delete',
-  /**
-   * A collection's sharing, as {@link LINK_ROUTES.share} is an artifact's: `GET ?id=` → `ShareView`; `POST` a
-   * `ShareRequest` whose `id` is the collection's (`settings` refused) → the new `ShareView`. Both need the `share`
-   * scope; the plugins' `collection.share` guard is asked. A collection that is not the person's is 404 `not_found`.
-   */
-  collectionShare: 'collection.share',
 } as const;
 
 /**
@@ -422,10 +397,8 @@ export interface LinkHello {
    * ({@link LINK_ROUTES.typesImport} and the other `types.*` routes): artifacts of a type published there run on it.
    * `share: 1`: {@link LINK_ROUTES.share} (reading and changing an artifact's sharing); a token needs the
    * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
-   * `collections: 1`: {@link LINK_ROUTES.collections}, {@link LINK_ROUTES.collectionsDelete} and
-   * {@link LINK_ROUTES.collectionShare} (the site's own collections; off where the site sets `OA_COLLECTIONS=false`).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; collections?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**

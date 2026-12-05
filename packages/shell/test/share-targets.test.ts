@@ -28,16 +28,13 @@ import {
   syncOptions,
   accessWords,
   accountLines,
-  collectionLine,
   convertText,
   failureAction,
   joinWords,
   lockedLine,
   lockedWords,
-  ownLink,
   signedInOnly,
   signInNeed,
-  stopChoices,
 } from '../src/lib/share-targets.ts';
 
 const site = (id: string, patch: Partial<SiteView> = {}): SiteView => ({
@@ -493,31 +490,6 @@ describe('live shares that only people signed in can open', () => {
     assert.deepEqual(accessWords('link', true), { name: 'accessLinkSignedIn', note: 'accessLinkSignedInSub' });
     assert.deepEqual(accessWords('link', false), { name: 'accessLink', note: 'accessLinkSub' });
     assert.deepEqual(accessWords('public', true), { name: 'accessPublic', note: 'accessPublicSub' });
-  });
-});
-
-describe('collections on a snapshot card', () => {
-  const two = [
-    { id: 'col_aaaaaaaaaaaa', title: 'Harbour' },
-    { id: 'col_bbbbbbbbbbbb', title: 'Ferries' },
-  ];
-  it('“In <collection> (+N)”', () => {
-    assert.deepEqual(collectionLine(snapshotTarget('official', { collections: two })), { id: 'col_aaaaaaaaaaaa', title: 'Harbour', more: 1 });
-    assert.equal(collectionLine(snapshotTarget('official')), null);
-    assert.equal(collectionLine(liveTarget('official', { collections: two })), null);
-    assert.equal(collectionLine(null), null);
-  });
-
-  it('the own-link switch, and what Stop sharing offers', () => {
-    const member = snapshotTarget('official', { collections: two });
-    assert.equal(ownLink(member), true);
-    assert.equal(ownLink({ ...member, visibility: 'collection' }), false);
-    assert.equal(ownLink(snapshotTarget('official')), null);
-    assert.deepEqual(stopChoices(member), ['everywhere', 'keep']);
-    // Reached only through its collections: there is no own link to take away.
-    assert.deepEqual(stopChoices({ ...member, visibility: 'collection' }), ['everywhere']);
-    assert.deepEqual(stopChoices(snapshotTarget('official')), ['everywhere']);
-    assert.deepEqual(stopChoices(null), []);
   });
 });
 

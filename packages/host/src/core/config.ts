@@ -22,9 +22,8 @@
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
  * | `OA_CONTENT_SAME_SITE` | `false`: `true` lets the content origin be on the app origin's registrable domain (one domain for both) |
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
- * | `OA_COLLECTIONS` | `true`: `false` turns collections off (every collection route refuses, existing ones give nobody anything) |
  * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
- * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact or collection may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
+ * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
  *
  * The content origin is on another site than the app origin (another registrable domain) unless
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
@@ -94,7 +93,6 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const linkMaxRole = value('OA_LINK_MAX_ROLE') ?? 'editor';
   if (!isShareRole(linkMaxRole)) throw new ConfigError('OA_LINK_MAX_ROLE', `must be editor, commenter or viewer, not "${linkMaxRole}".`);
   const publicAccess = parseBoolean('OA_PUBLIC_ACCESS', value('OA_PUBLIC_ACCESS') ?? 'true');
-  const collections = parseBoolean('OA_COLLECTIONS', value('OA_COLLECTIONS') ?? 'true');
   const guests = parseBoolean('OA_GUESTS', value('OA_GUESTS') ?? 'true');
   const sharePeople = parseSharePeople(env.OA_SHARE_PEOPLE);
 
@@ -117,7 +115,6 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     signup,
     linkMaxRole,
     publicAccess,
-    collections,
     guests,
     sharePeople,
     typesPublish,

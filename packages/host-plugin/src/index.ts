@@ -87,16 +87,14 @@ export interface UserPrincipal {
   siteRole: 'admin' | 'member';
 }
 
-/** Someone who joined one artifact (or one collection) through its share link, without signing in. */
+/** Someone who joined one artifact through its share link, without signing in. */
 export interface GuestPrincipal {
   kind: 'guest';
   id: string;
   /** The name they typed. */
   name: string;
-  /** The artifact whose link they joined; for a guest of a collection, the collection's id (`col_…`). */
+  /** The artifact whose link they joined. */
   artifact: string;
-  /** Set for a guest of a collection (its id): their link's role counts on every artifact the collection holds. */
-  collection?: string;
 }
 
 /** An agent (a coding assistant, a script) acting for a user with a token the user issued. */
@@ -291,15 +289,8 @@ export interface GuardDetails {
    * A change of who may open the artifact: on the site's Share panel (`via: 'site'`, the principal is the person), or
    * from the owner's linked computer (`via: 'link'`, the principal is that computer's agent principal, its `user` the
    * person). Hosts before `via` existed leave it out (read that as `site`).
-   *
-   * Also asked, once per artifact, when a collection's sharing comes to reach the artifact (`collection`, the
-   * collection's id): a change to the sharing of a collection that holds it (`changes`, the collection's change); the
-   * artifact added to a collection that is shared, or a shared collection that holds it restored from the trash
-   * (`changes`, the collection's sharing as it stands: its general access, its people, its working links). The
-   * principal and `via` are the collection change's. So a plugin that refuses a change on the artifact itself refuses
-   * the same reach through a collection; one refusal stops the whole collection change.
    */
-  'share.change': { changes: ShareChanges; via?: 'site' | 'link'; collection?: string };
+  'share.change': { changes: ShareChanges; via?: 'site' | 'link' };
   /** A local computer links to the host (the device sign-in). */
   'link.connect': { client: { name: string; harness?: string; version?: string } };
   /** A linked computer publishes or replaces an artifact. */
@@ -314,21 +305,6 @@ export interface GuardDetails {
   'mcp.connect': { client: { id: string; name: string } };
   /** A request to the owner's agent from the Ask pane. */
   'agent.ask': { text: string; label?: string };
-  /**
-   * A new collection (several of the person's artifacts under one name, shared together): its id and title, the
-   * artifacts it starts with, and where it is made: on the site (`via: 'site'`, the principal is the person) or by
-   * the person's linked computer (`via: 'link'`, its agent principal). A new collection is shared with nobody yet.
-   */
-  'collection.create': { collection: string; title: string; artifacts: string[]; via: 'site' | 'link' };
-  /**
-   * A change of who may open a collection, and so every artifact in it (`changes`, as `share.change` has them;
-   * `settings` never: a collection has none); or artifacts added to a collection that is already shared (`added`,
-   * their ids, with `changes` empty): they become open to whoever the collection is shared with; or a shared
-   * collection restored from the trash (`restore: true`, with `changes` empty). `artifacts` names every artifact the
-   * collection holds once the change is made (hosts before it existed leave it out). `via` as `collection.create`'s.
-   * Asked first; then `share.change` is asked once for each artifact the change reaches, with `collection` set.
-   */
-  'collection.share': { collection: string; changes: ShareChanges; artifacts?: string[]; added?: string[]; restore?: true; via: 'site' | 'link' };
 }
 
 /** A guarded action's name. */

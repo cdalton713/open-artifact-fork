@@ -52,11 +52,8 @@ The real mouse (`page.click`, `clickTimes`, `rightClick`, `hover`, `dragMouse`, 
 "Anyone with the link" (on `127.0.0.1`, with `approve` for a sign-in, `failNext` to make one request fail, `holdUploads` to keep an upload
 under way, `takeDown` for a share the service removes and `restore` for one it brings back). It serves the copy links too
 (`/a/<id>/copy`, `/a/<id>/copy.json`), each live revision's files from a content origin of its own on `127.0.0.1`, and
-lists the requests made there (`contentRequests`). It keeps collections as the service does (`/api/v1/collections`:
-only the caller's own live shares in order, `/c/<id>` and `/c/<id>/<share id>`, the `collections` limit, a share with
-no page of its own answering 404 at `/a/<id>` and revoked once no live collection lists it); `addForeignShare` adds
-another person's share and `takeDownCollection` removes a collection. The daemon's unit tests, `shell-web-share.test.mjs`,
-`share-copy.test.mjs`, `collections.test.mjs`, `home-collections.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
+lists the requests made there (`contentRequests`). The daemon's unit tests, `shell-web-share.test.mjs`,
+`share-copy.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
 A test can give it a discovery document to serve (`discovery`, as a site that says what it offers) and the
 `capabilities` its `/api/v1/me` sends (`setCapabilities` changes them later: a plan that changed); by default it has
 neither, as the share service today. It keeps where a snapshot's page redirects (`live_url`, set with a `PATCH` when a
@@ -379,14 +376,6 @@ it. Nothing calls claude.ai.
 - The Trash tab opened while a move to the trash is still on its way: the page's own requests are held so the list the tab reads before the move answers after the list read once the move is done. The artifact stays listed in the trash, both with the trash not yet loaded on the page and with it loaded, and "Delete forever" on it asks first. Before, the older list answered last and took it out of the view.
 - Search and filters: two more uploads, renamed and one pinned through the page's API. Typing in the search box keeps the card whose title has the words, whatever their case, and says "1 of N"; Escape clears it. The filter menu's "Pinned only" keeps the pinned one and the button counts the filter. A search that leaves nothing says so, and "Clear search and filters" brings every card back with nothing picked.
 
-**A collection page on a cloud host** (`host-collection-page.test.mjs`, Chrome only)
-
-- The real host with three imported samples (a whiteboard, a doc, slides). The owner signs in and makes a collection through the API: the board and the doc with no section, the slides in a section "Talks".
-- Wide (1280 px): `/c/<id>` shows the rail (title, description, count, the items in order, the section heading, the home link) and the Shell beside it, with the first item open in its frame on its content origin. The page answers `X-Frame-Options: DENY`. Pressing the doc in the rail goes to `/c/<id>/<doc>` by plain navigation, and that item is marked `aria-current="page"`. Screenshots: light, dark, the doc.
-- Narrow (390 × 844): no rail; a bar shows the title, "1 / 3" and previous / next, and the Shell starts below it. The list button opens the drawer with the focus on the open item; Escape closes it and gives the focus back to the button; a press beside the panel (over the Shell's frame) closes it too; Next goes to "2 / 3". Screenshots: the bar, the drawer open.
-- With JavaScript off, the page still lists the same links.
-- Someone not signed in is sent to sign in (303).
-
 **`return_to` stays on a cloud host** (`host-return-to.test.mjs`; the HTTP case needs no browser)
 
 - The real host on a free port with an owner key, and a second small server on `127.0.0.1` standing in for another site (the host is on `localhost`): it counts every request that reaches it, and nothing leaves this computer. The values tried name that server: paths whose dot segments go when they are resolved (`/.//host/x`, `/..//host/x`, `/a/..//host/x`, `/%2e//host/x`, `/%2e%2e//host/x?x=1#y`), which leaves `//host/x`, and the plain ones (`//host/x`, `/\host/x`, `http://host/x`).
@@ -464,8 +453,8 @@ it. Nothing calls claude.ai.
 
 **Settings → Sharing on the home page** (`home-sharing.test.mjs`, Chrome only)
 
-- A real daemon, started in the test's own process from source in a temporary home, whose official site is a fake share service (`OPEN_ARTIFACTS_OFFICIAL_SITE_URL`; its discovery document offers read-only snapshots and collections, with comments and edits to come), a second fake share service (Team Share), and a fake Link host (a live site).
-- `/#settings/sharing` is the first section; it lists this network (no switch, no menu) and the official site (the default, signed out), each with what it offers in words (`Read-only snapshots · Collections · Coming soon: comment, edit`), the official site's **Manage my shares** link, and below the list the default site, automatic sharing (off and disabled: the default site takes snapshots only) and sharing to the web.
+- A real daemon, started in the test's own process from source in a temporary home, whose official site is a fake share service (`OPEN_ARTIFACTS_OFFICIAL_SITE_URL`; its discovery document offers read-only snapshots, with comments and edits to come), a second fake share service (Team Share), and a fake Link host (a live site).
+- `/#settings/sharing` is the first section; it lists this network (no switch, no menu) and the official site (the default, signed out), each with what it offers in words (`Read-only snapshots · Coming soon: comment, edit`), the official site's **Manage my shares** link, and below the list the default site, automatic sharing (off and disabled: the default site takes snapshots only) and sharing to the web.
 - **Add a site**: the fake's address, then its name, what it offers, its terms and privacy links and the upload sentence from its discovery document; a name of the person's own; the code to approve, the same one the fake holds; a change in the library while it waits (the list read again, the sign-in still under way); once the fake approves it the dialog closes and the site is listed third, signed in, and kept in `settings.json` (`sharing.sites.team.url`); "team was added." stays, with no error and no second wait on the finished sign-in.
 - The official site's **Sign in** shows the code in its row and, approved at the fake, the account; **Sign out** and **Sign in** from the `…` menu do the same.
 - **Make default** in the menu, and the Default site select (the sites one can share to), move the Default mark and write `sharing.defaultSite`.
@@ -474,18 +463,6 @@ it. Nothing calls claude.ai.
 - With a live site added (the fake Link host), automatic sharing stays disabled for the snapshot-only default (Team Share, with the reason) and can be turned on once the live site is the default (`sharing.autoShare`); **Allow sharing to the web** off shows the note and writes `sharing.enabled: false`, then on again.
 - Automatic sharing on again, **Remove** on the live default site: the dialog says removing it turns automatic sharing off; removed, the page says it is off (`sites.remove` answers `autoShareOff`), and `sharing.autoShare` is no longer `auto`.
 - Screenshots of each step go to the folder `OA_E2E_SHOTS` names, when it is set.
-
-**The Collections tab on the home page** (`home-collections.test.mjs`, Chrome only)
-
-- A real daemon, started in the test's own process from source in a temporary home, whose official site is a fake share service with collections (`OPEN_ARTIFACTS_OFFICIAL_SITE_URL`); three artifacts of one project (`harbour-guide`) and one of another, made as an agent makes them.
-- With no collections the tabs read Artifacts, Collections, Settings; the Collections tab says what a collection is and offers **New collection**, which asks for a title before it makes anything.
-- The filter's Project submenu, one project picked, has **Make a collection from this project**: the collection opens, named after the project, following it (`source`, `follow: suggest`), holding its three artifacts, with a card for the official site, not shared. Its title and description are edited in their dialog.
-- **Add section**, then **Move to section** in a row's menu; **Hide** (its tooltip: never on a shared copy) marks the row and the daemon's item; the row's menu opened and used with the keyboard (**Move down**, past the end of no section into the next section; the focus comes back to the row); a row dragged by its handle above another. Each change is checked in the daemon's `collections.get`.
-- An artifact made in the project afterwards waits among the suggestions and is added; **Add artifacts** searches and adds the one from the other project; the library's card of it shows the collection's mark (`In collections: Harbour guide`).
-- **Share…** for the official site: the sign-in (approved at the fake), what goes up (`4 artifacts will be uploaded`), what is left out and why (the hidden one), who can see it, the share places, the terms; the progress while the fake holds the uploads; then the link, `4 of 5 shared`, up to date. The fake's collection holds the members in the page's order, by section, without the hidden one; its link and each member's answer 200. The grid's card says where it is shared.
-- In Chinese (Chrome with `--lang=zh-CN`): the tab is 合集, and the shared collection's card shows 停止分享.
-- Moving an artifact makes the card behind; **Update now** sends the new order. **Delete** while shared is refused with the daemon's words and a button to the sharing card (the focus goes to **Stop sharing**); **Stop sharing** asks, then the link no longer answers 200; **Delete** then goes back to the empty grid.
-- Screenshots of each step, a dark one of the shared collection and two in Chinese, go to the folder `OA_E2E_SHOTS` names, when it is set.
 
 **The MCP App view in a host on a public address** (`mcp-app.test.mjs`, Chrome only)
 
@@ -664,43 +641,11 @@ it. Nothing calls claude.ai.
 - The domain member: greyed, "No longer has access: this site does not share with whole domains now", no role menu, only Remove; Remove (asked) takes them off at the host.
 - With `OA_E2E_SHOTS=<folder>`, pictures of the panel go there.
 
-**A collection shared live from the home page** (`home-collection-live.test.mjs`, Chrome only)
-
-- A real daemon from source in a temporary home, the built-in site off; the fake Link host with the site's collections (`collections`), links only for people signed in (`guests: false`) and people by email only, added as `lab`. Two pages, one of them already live there, in a collection.
-- In Chinese first: the confirmation's line about what is published (这些作品会现在实时发布到 …) and 登录后凭链接.
-- The confirmation: "These are published live on … now: the copy there becomes the original, and the folder here a working copy." with the one page, the other under "Already live …"; no upload, copies or share places; general access "Anyone signed in with the link", the link's role Commenter. Shared: the host's collection has both pages, access `link`, the commenter link on.
-- The card: "Live · …", the link's role and general access changed from here (Restricted hides the role), `@example.com` refused in the page, `ann@example.com` added and removed, each checked at the host.
-- At 800 and 420 pixels wide nothing on the collection page runs past the right edge.
-- Stop sharing says its artifacts stay live; stopped, the host's collection is in the trash and both pages are still live.
-- With `OA_E2E_SHOTS=<folder>`, screenshots go there.
-
 **The cloud host's Share panel with people by email only** (`host-share-people.test.mjs`, Chrome only)
 
 - The real Node host with `OA_SHARE_PEOPLE=email` and one imported doc; the owner signs in with the printed address. The Shell's boot says `cloud.people: ['email']`.
 - The Share panel's field says it takes email addresses only; `@example.com` is refused with no request but GETs sent; `bob@example.com` is added.
 - With `OA_E2E_SHOTS=<folder>`, a screenshot goes there.
-
-**The Share panel and collections** (`shell-share-collections.test.mjs`, Chrome only)
-
-- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` on a free port, its official site the fake share service with collections, signed in through the API. A page in two collections shared there (with its own link), one in one of them only (no link of its own), one in none, one taken down.
-- The member's card: "In <first collection> (+1)", linking to `/#collections/<id>` on the home page (followed), and "Its own link" on.
-- Stop on it asks "Stop everywhere" or "Keep it in its collections"; kept, the fake's share has `visibility: collection` and the switch is off ("Reached only through its collections"); switched on, `link` again.
-- The one reached only through its collections: Stop has one choice and says it leaves them too; cancelled.
-- Add to collection…: both collections, each saying the artifact goes there at the collection's next update; ticking one adds it (the daemon's collection lists it) and its line says it waits for that update; New collection… (typed, Enter) makes one with it, ticked; unticked, it is taken out.
-- A share the fake took down, read again (`shares.refresh`): `SharesView.ended` is `removed`, the card says so with the service's reason, and offers Share… again.
-- In Chinese: the collection line (在“…”中（另有 1 个）) and the picker's 合集.
-- With `OA_E2E_SHOTS=<folder>`, pictures of the panel go there.
-
-**Collections from the command line** (`collections.test.mjs`, no browser)
-
-- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, with the built Slides type, against the fake share service with collections (its discovery document says `collections`), added as the site `team` (`open-artifacts site add`); a host connects with `createHarness` and makes two decks in its workspace.
-- `collection create <title> --project`: both decks, in order. `collection share <id> --site team --yes`: one collection at the fake listing both shares in order; each has no page of its own (`/a/<id>` answers 404) and opens at its address inside the collection (200); `collection show` says the link, and the daemon log has the audit line.
-- A third deck of the project is suggested; `collection add`, then `collection share` again: only the new deck is uploaded, the same collection lists all three.
-- `collection share <id> --auto on`, then `collection add` of a new deck: it is uploaded and listed by itself (`OPEN_ARTIFACTS_SHARE_AUTO_MS` makes the wait short), and the share is not behind. With `--auto off`, `collection remove` sends nothing, `collection show` says `behind: the list`, and `--update --yes` brings it level.
-- `share <id> --own-link on`: that member's own page answers 200. `share <id> --stop` on another: its share is revoked, its address in the collection answers 404, and it is hidden in the collection (`left_out`).
-- Inside an agent's session (`CLAUDECODE=1`): `collection share` is refused with the person's-decision message, an add to the shared collection answers `waiting` (the deck is not added), and `remove` and `delete` fail.
-- `collection share <id> --stop`: the collection's link answers 404, the member with no page of its own is revoked and forgotten in its record, the one with its own link stays live; `collection delete` then forgets it.
-- A live site whose live artifacts take collections (the fake Link host of the daemon's unit tests, with `share` and `collections` on), added as `lab`: `collection share <id> --site lab --sync live` without `--yes` asks first and names the deck it would publish; with `--yes` the deck is published there, the site keeps the collection under the same `col_` id with the deck in it, and the answer says its sharing is managed from here. `share <deck> --status --site lab` lists that site only (it listed every site). `--stop` moves the collection to the trash on the site; the deck stays live.
 
 **Making a copy from a copy link** (`share-copy.test.mjs`; the last case in Chrome)
 
@@ -994,6 +939,6 @@ suite becomes a source and the first dialog has none.
 **Cloudflare: pages connected while the object hibernates** (`cloudflare-hibernation.test.mjs`, no browser; `wrangler dev` with `OA_DEBUG_STATS=1`)
 
 - (i) A whiteboard shared by name; the owner's and the editor's WebSockets open; the object hibernates and a new instance takes both over. Removing the editor closes their socket (1000) at once, from that same instance; their write is refused; the owner's socket stays open and hears a write.
-- (ii) Someone in only through a collection's viewer link; the collection is set to restricted while the object sleeps. The site hub's refresh queue and alarm wake the room, and that person's socket is closed (1000) within seconds; the owner's stays, and is the only one the new instance took over.
+- (ii) Someone in only through a whiteboard's viewer link; the whiteboard is set to restricted while the object sleeps. The site hub's refresh queue and alarm wake the room, and that person's socket is closed (1000) within seconds; the owner's stays, and is the only one the new instance took over.
 - (iii) Two pages say where they are; the object hibernates; a third page joins and hears both states as they were said.
 - A case whose object did not hibernate in its tries skips and says so. When the room closes a hibernatable socket, the Close frame comes at once but `wrangler dev` ends the connection under it 10–13 s later, so the cases wait for the client to leave OPEN (the room acted), then for the close event's code.

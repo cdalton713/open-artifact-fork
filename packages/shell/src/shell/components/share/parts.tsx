@@ -47,8 +47,6 @@ export interface AskSpec {
   run: () => void;
   /** The OK button is not a danger (a change, not a loss). */
   plain?: boolean;
-  /** A second answer beside OK (a choice between two ways of doing it), not a danger. */
-  alt?: { label: string; run: () => void };
 }
 
 /** What the panel's menus and buttons tell the panel, so Escape closes the top layer only. */
@@ -146,7 +144,7 @@ export function PanelMenu({ trigger, items, align = 'end' }: { trigger: ReactEle
 }
 
 /** The confirm box, over the whole panel. */
-export function AskBox({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean | 'alt') => void }) {
+export function AskBox({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean) => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // After the menu that asked hands focus back to its trigger.
   useEffect(() => {
@@ -170,11 +168,6 @@ export function AskBox({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean 
           <Button ref={cancel} size="lg" data-ask-cancel="" onClick={() => onDone(false)}>
             {t('cancel')}
           </Button>
-          {spec.alt ? (
-            <Button size="lg" data-ask-alt="" onClick={() => onDone('alt')}>
-              {spec.alt.label}
-            </Button>
-          ) : null}
           <Button size="lg" data-ask-ok="" variant={spec.plain ? 'primary' : 'danger'} onClick={() => onDone(true)}>
             {spec.ok}
           </Button>

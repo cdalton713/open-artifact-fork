@@ -13,10 +13,6 @@ import {
   WEB_SHARE_API_PREFIX,
   WEB_SHARE_SHA256_HEADER,
   isLoopbackHostName,
-  WEB_COLLECTIONS_PATH,
-  type WebCollection,
-  type WebCollectionChanged,
-  type WebCollectionCreate,
   type WebShare,
   type WebShareContentRequest,
   type WebShareCreateRequest,
@@ -257,30 +253,6 @@ export class WebShareClient {
 
   remove(id: string): Promise<void> {
     return this.done(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  // ---- collections (`collections.ts`) ----------------------------------------------------------------------------
-
-  createCollection(request: WebCollectionCreate): Promise<{ collection: WebCollection }> {
-    return this.json<{ collection: WebCollection }>(WEB_COLLECTIONS_PATH, { json: request });
-  }
-
-  getCollection(id: string): Promise<{ collection: WebCollection }> {
-    return this.json<{ collection: WebCollection }>(`${WEB_COLLECTIONS_PATH}/${encodeURIComponent(id)}`);
-  }
-
-  /** `PATCH`: title, description, sections, cover (`null` clears the description or the cover). */
-  patchCollection(id: string, request: { title?: string; description?: string | null; sections?: string[]; cover?: string | null }): Promise<{ collection: WebCollection }> {
-    return this.json<{ collection: WebCollection }>(`${WEB_COLLECTIONS_PATH}/${encodeURIComponent(id)}`, { method: 'PATCH', json: request });
-  }
-
-  /** `PUT …/items`: the complete ordered list. */
-  putCollectionItems(id: string, items: Array<{ share: string; section?: string }>): Promise<WebCollectionChanged> {
-    return this.json<WebCollectionChanged>(`${WEB_COLLECTIONS_PATH}/${encodeURIComponent(id)}/items`, { method: 'PUT', json: { items } });
-  }
-
-  deleteCollection(id: string): Promise<WebCollectionChanged> {
-    return this.json<WebCollectionChanged>(`${WEB_COLLECTIONS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 }
 

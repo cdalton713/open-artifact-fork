@@ -120,7 +120,7 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.equal(await address(page), '/');
       // The title, then the tabs (Artifacts is the one on screen), with the library's tools at the tabs' end; no gear.
       assert.equal(await page.evaluate("document.querySelector('.oa-heading h1')?.textContent"), 'Open Artifacts');
-      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', 'page'], ['Collections', null], ['Settings', null]]);
+      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', 'page'], ['Settings', null]]);
       assert.equal(await page.evaluate("!!document.querySelector('.oa-tabbar .oa-tools .oa-tool[aria-label=\"Sort and filter\"]')"), true);
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=open-settings]')"), false, 'the gear is gone');
       const entries = await historyLength(page);
@@ -129,7 +129,7 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.ok(await page.waitFor(SECTION('sharing'), 10000), 'Settings → Sharing is on screen');
       // The title and the tabs stay, Settings now the one on screen; the library's tools are not there.
       assert.equal(await page.evaluate("document.querySelector('.oa-heading h1')?.textContent"), 'Open Artifacts');
-      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', null], ['Collections', null], ['Settings', 'page']]);
+      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', null], ['Settings', 'page']]);
       assert.equal(await page.evaluate("document.querySelectorAll('.oa-tabbar .oa-tools .oa-tool').length"), 0);
       assert.equal(await address(page), '/#settings/sharing');
       assert.equal(await historyLength(page), entries + 1, 'the library stays one Back away');

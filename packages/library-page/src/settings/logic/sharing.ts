@@ -40,7 +40,7 @@ function lockText(lock: SiteLock, caps: SiteCaps, say: Say): string {
 
 /**
  * What a site offers, in a few words, each a piece the page joins with " · ": `Read-only snapshots`, `Collaboration:
- * view, comment, edit`, `Collections`, then what is coming and what a paid upgrade adds. This computer's network has
+ * view, comment, edit`, then what is coming and what a paid upgrade adds. This computer's network has
  * its own line. Empty when the site offers nothing (its `problem` says why).
  */
 export function siteOffers(site: Pick<SiteView, 'id' | 'caps'>, say: Say): string[] {
@@ -52,7 +52,6 @@ export function siteOffers(site: Pick<SiteView, 'id' | 'caps'>, say: Say): strin
     const roles = caps.snapshot.roles;
     pieces.push(roles.length === 1 && roles[0] === 'viewer' ? say('sharingSnapshotReadOnly') : say('sharingSnapshot', { roles: rolesText(roles, say) }));
   }
-  if (caps.live?.collections || caps.snapshot?.collections) pieces.push(say('sharingCollections'));
   const upcoming = caps.upcoming ? lockText(caps.upcoming, caps, say) : '';
   if (upcoming) pieces.push(say('sharingUpcoming', { what: upcoming }));
   const upgrade = caps.upgrade ? lockText(caps.upgrade, caps, say) : '';

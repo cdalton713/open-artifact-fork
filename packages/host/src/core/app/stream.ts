@@ -3,14 +3,14 @@
  * artifacts this request's principals may see, fed by `HostEvents`.
  *
  * The principals are the signed-in person (or agent), plus each link guest whose cookie the request carries (the
- * Shell of a guest listens too; a guest of an artifact's link or of a collection's; none with `OA_GUESTS=false`), plus
- * anonymous (public artifacts). An event about an artifact goes out when one of
- * them may open it now; an artifact the stream knew that nobody of them may open any more goes out as `removed`.
+ * Shell of a guest listens too; none with `OA_GUESTS=false`), plus anonymous (public artifacts). An event about an
+ * artifact goes out when one of them may open it now; an artifact the stream knew that nobody of them may open any
+ * more goes out as `removed`.
  */
 
-import { artifactIdOfLabel, COLLECTION_ID, type LibraryEvent } from '@openartifactsai/protocol';
-import { guestPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
-import { authenticate, COLLECTION_GUEST_COOKIE, guestsOn, MAX_COLLECTION_GUEST_COOKIES } from '../auth/session.ts';
+import { artifactIdOfLabel, type LibraryEvent } from '@openartifactsai/protocol';
+import { principalRef, type PrincipalRef } from '../authz/access.ts';
+import { authenticate, guestsOn } from '../auth/session.ts';
 import { httpError, parseCookies, type Ctx, type Router } from '../http.ts';
 import type { UserPrincipal } from '../types.ts';
 import type { AppServices } from './services.ts';
@@ -34,24 +34,12 @@ async function principalsOf(request: Request, ctx: EventStreamCtx): Promise<{ re
   const refs: PrincipalRef[] = [principalRef(auth.principal)];
   // Guest cookies count only while the site lets guests in (`OA_GUESTS`).
   if ((auth.principal.kind === 'anonymous' || auth.principal.kind === 'user') && guestsOn(ctx.config)) {
-    const cookies = parseCookies(request.headers.get('cookie'));
-    let collectionCookies = 0;
-    for (const [name, secret] of Object.entries(cookies)) {
+    for (const name of Object.keys(parseCookies(request.headers.get('cookie')))) {
       const label = GUEST_COOKIE.exec(name)?.[1];
       const id = label ? artifactIdOfLabel(label) : null;
-      if (id) {
-        const guest = await authenticate(request, ctx, { artifactId: id });
-        if (guest.principal.kind === 'guest') refs.push(principalRef(guest.principal));
-        continue;
-      }
-      // A guest of a collection: theirs only while the site offers collections and the secret is that collection's
-      // guest's. Which artifacts they may open (the collection holds it, neither is in the trash, the link works) is
-      // the access cache's to say for each event, as `authenticate` would for a request on that artifact.
-      const collection = COLLECTION_GUEST_COOKIE.exec(name)?.[1];
-      if (!collection || !secret || ctx.config.collections === false) continue;
-      if (++collectionCookies > MAX_COLLECTION_GUEST_COOKIES) continue;
-      const guest = await ctx.catalog.findGuestBySecret(secret);
-      if (guest && guest.artifactId === `col_${collection}`) refs.push(principalRef(guestPrincipal(guest)));
+      if (!id) continue;
+      const guest = await authenticate(request, ctx, { artifactId: id });
+      if (guest.principal.kind === 'guest') refs.push(principalRef(guest.principal));
     }
   }
   if (!refs.some((r) => r.kind === 'anonymous')) refs.push({ kind: 'anonymous', id: 'anonymous' });
@@ -71,15 +59,7 @@ export function eventRoutes<C extends EventStreamCtx>(router: Router<C>): void {
     for (const ref of refs) {
       if (ref.kind !== 'guest') continue;
       const guest = await ctx.catalog.getGuest(ref.id);
-      if (!guest) continue;
-      if (!COLLECTION_ID.test(guest.artifactId)) {
-        known.add(guest.artifactId);
-        continue;
-      }
-      // A collection's guest knows the artifacts it holds that they may open now.
-      for (const { artifact } of await ctx.catalog.listCollectionItems(guest.artifactId)) {
-        if (await ctx.access.role(artifact.id, ref)) known.add(artifact.id);
-      }
+      if (guest) known.add(guest.artifactId);
     }
 
     const encoder = new TextEncoder();

@@ -173,7 +173,7 @@ cp wrangler.jsonc wrangler.local.jsonc
 
 你现在可能还不知道 `<your-subdomain>`：第一次部署后才会显示（第 6 步）。先留着占位符。
 
-其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_ACCOUNT_LINKING`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_SHARE_PEOPLE`、`OA_COLLECTIONS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
+其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_ACCOUNT_LINKING`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_SHARE_PEOPLE`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
 Node 版相同（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#先决定)）。`OA_AUTH` 里有客户端密钥：把它设成 secret
 （第 7 步），不要放在 `vars` 里。`OA_AUTH=[]`（只通过插件登录）不需要 `OA_OWNER_KEY`，但 `OA_PLUGINS` 里要有一个提供
 `auth.signIn` 或 `auth.authenticate` 的插件：没有的话，每个请求都回答 `Open Artifacts is not configured: OA_AUTH: …`
@@ -516,11 +516,10 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 下面这些仍会像以前一样让对象留在内存里：打开着的事件流（WebSocket 用不了时的后备方式）、打开着的电子表格（它的时钟每
 分钟走一次），以及发布的类型的作品（它每 30 秒检查一次自己的类型）。
 
-**权限变化几秒内到达打开的页面。** 分享、链接、授权或合集变化时，Worker 只调用一次站点中枢就返回。中枢记着哪些 room
+**权限变化几秒内到达打开的页面。** 分享、链接或授权变化时，Worker 只调用一次站点中枢就返回。中枢记着哪些 room
 有页面打开，在自己的存储里放一个队列；它的 alarm 每次刷新 40 个 room，同时最多 8 个。刷新会关闭每个权限或角色变了的
 连接；仍有权限的页面会用新角色重新连接。没有回应的 room 会在 1、2、4、8 秒之后再试，之后每 15 秒一次，大约一分钟后放弃并记日志；
-超过 10 秒没有回应的 room 按没有回应算。一个有 500 个作品的合集，只给每个有页面打开的 room 排一项，请求里从不发出 500 次
-调用，在任何套餐上都一样，不管是在站点上改的还是从连接的电脑上改的。如果连中枢本身都调不通，Worker 会在一秒后再试一次，
+超过 10 秒没有回应的 room 按没有回应算。如果连中枢本身都调不通，Worker 会在一秒后再试一次，
 然后记一条警告，写明涉及多少个作品。
 
 不管队列怎样，有两道检查始终成立：页面的每次写入都会对照目录库重新检查（结果最多缓存 2 秒），所以被移除权限的人在那之后

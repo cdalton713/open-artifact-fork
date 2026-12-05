@@ -70,14 +70,6 @@ export type OpenArtifactsErrorCode =
   | 'copy_not_allowed'
   | 'checksum_mismatch'
   /**
-   * Collections (`collections.ts`): no such collection, a shared one deleted, a site that does not offer them, and more
-   * uploads than the account's share limit has room for (the share service's own code, said before anything is sent).
-   */
-  | 'collection_unknown'
-  | 'collection_shared'
-  | 'collections_unsupported'
-  | 'quota_exceeded'
-  /**
    * A site offers what was asked on another plan of the person's account there (`SiteCaps.upgrade`): sharing live on
    * a site whose plan for this account has no live artifacts. `current` is `{ url }`, the site's page to upgrade on;
    * nothing was sent.

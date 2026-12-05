@@ -20,10 +20,8 @@
  * thumbnail is a picture of its editor, taken by the host (`PageHost.capture`) again when its files changed. Its menu
  * pins, renames, copies the link, opens the share panel and deletes.
  *
- * With the host's settings routes (`PageEnv.settings`) the heading has three tabs: Artifacts, Collections
- * (collections/CollectionsView.tsx; the store's `collection` says which one is on screen) and Settings
- * (SettingsView.tsx; the store's `settings` says which section). There an artifact's menu adds it to collections, the
- * project filter makes a collection of a project, and a card marks the collections its artifact is in.
+ * With the host's settings routes (`PageEnv.settings`) the heading ends with a gear that swaps the library for the
+ * settings view (SettingsView.tsx) in the same page; the store's `settings` says which section is on screen.
  *
  * With the host's `PageApi.importLink` the heading has Import from link: a dialog that makes a copy of an artifact
  * shared to the web, or of a design canvas shared on claude.ai, from its link. A link pasted on the page (not into a
@@ -41,12 +39,7 @@ import { usePage } from '../store.ts';
 import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBadge, WhatsNewPanel } from '../changelog.tsx';
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
-import { CollectionsView, collectionOfProject } from '../collections/CollectionsView.tsx';
-import { CollectDialog, NewCollectionDialog } from '../collections/dialogs.tsx';
-import { collectionsByArtifact } from '../collections/logic.ts';
-import { errorText, useCollectionListLoader } from '../collections/shared.tsx';
 import { Dialog } from './Dialog.tsx';
-import { Preview } from './Preview.tsx';
 import { ITEMS, Menu, menuKeys } from './Menu.tsx';
 import { ago, useNow } from '../time.ts';
 
@@ -60,6 +53,26 @@ function typeLabel(t: Translate, id: string, title?: string): string {
 function typeAbout(t: Translate, id: string, description?: string): string {
   const key = `about.${id}`;
   return isKey(key) ? t(key) : description || '';
+}
+
+// ---------- the picture ----------
+
+function Preview({ artifact }: { artifact: PageArtifact }) {
+  const { api } = usePageEnv();
+  const url = artifact.thumbnail === null ? null : api.thumbnailUrl(artifact.id, artifact.thumbnail);
+  const [broken, setBroken] = useState<string | null>(null);
+  const shown = url !== null && broken !== url;
+  return (
+    <span className="oa-preview" data-stack={shown && artifact.type === 'docs'}>
+      {shown ? (
+        <span className="oa-sheet">
+          <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+        </span>
+      ) : (
+        <Drawn type={artifact.type} title={artifact.title} />
+      )}
+    </span>
+  );
 }
 
 // ---------- menus and dialogs ----------
@@ -136,7 +149,7 @@ function SubMenu({ id, label, value, open, setOpen, children }: { id: string; la
   );
 }
 
-function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose, onMakeCollection }: {
+function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose }: {
   anchor: HTMLElement;
   filters: Filters;
   setFilters(next: Filters): void;
@@ -148,11 +161,8 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
   sites: Map<string, number>;
   t: Translate;
   onClose(): void;
-  /** Makes a collection of a project (with the host's collection routes): offered when the filter picks one project. */
-  onMakeCollection?: (project: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const oneProject = filters.projects.length === 1 && filters.projects[0] !== NO_PROJECT ? filters.projects[0]! : null;
   const titleOf = (id: string) => typeLabel(t, id, types.find((type) => type.id === id)?.title);
   const typeValue = filters.types.length === 0 ? t('filter.any') : filters.types.length === 1 ? titleOf(filters.types[0]!) : t('filter.some', { count: String(filters.types.length) });
   const projectLabel = (choice: ProjectChoice) => (choice.project === NO_PROJECT ? t('filter.noProject') : choice.label);
@@ -211,15 +221,6 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
               </button>
             );
           })}
-          {oneProject !== null && onMakeCollection && (
-            <>
-              <div className="oa-menu-rule" role="separator" />
-              <button type="button" className="oa-menu-item" role="menuitem" data-testid="filter-make-collection" title={oneProject} onClick={() => onMakeCollection(oneProject)}>
-                <Icon d={ICON.collection} />
-                <span className="oa-menu-label">{t('filter.makeCollection')}</span>
-              </button>
-            </>
-          )}
         </SubMenu>
       )}
       <SubMenu id="date" label={t('filter.date')} value={t(`date.${filters.date}`)} open={open} setOpen={setOpen}>
@@ -269,7 +270,7 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
   );
 }
 
-type Act = 'pin' | 'rename' | 'copy' | 'share' | 'collect' | 'delete';
+type Act = 'pin' | 'rename' | 'copy' | 'share' | 'delete';
 
 /** A host's own item in a card's "More" menu (after Share): its words, an optional icon (a 16×16 path), and what it does. */
 export interface CardAction {
@@ -287,19 +288,16 @@ function ActionsMenu({
   act,
   extra = [],
   onExtra,
-  collect = false,
 }: {
   anchor: HTMLElement;
   artifact: PageArtifact;
   t: Translate;
   onClose(): void;
   act: (what: Act) => void;
-  /** Whether the menu has Add to collection (the host gives the collection routes). */
-  collect?: boolean;
   extra?: readonly CardAction[];
   onExtra?: (action: CardAction) => void;
 }) {
-  const item = (what: Exclude<Act, 'delete' | 'collect'>, icon: ReactNode | string, label: string, key: string) => (
+  const item = (what: Exclude<Act, 'delete'>, icon: ReactNode | string, label: string, key: string) => (
     <button type="button" className="oa-menu-item" role="menuitem" aria-keyshortcuts={key} onClick={() => act(what)}>
       <Icon d={icon} />
       <span className="oa-menu-label">{label}</span>
@@ -322,12 +320,6 @@ function ActionsMenu({
       {item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
       {item('share', ICON.share, t('action.share'), 'S')}
-      {collect && (
-        <button type="button" className="oa-menu-item" role="menuitem" data-action="collect" onClick={() => act('collect')}>
-          <Icon d={ICON.collection} />
-          <span className="oa-menu-label">{t('action.collect')}</span>
-        </button>
-      )}
       {extra.map((action) => (
         <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onClick={() => onExtra?.(action)}>
           <Icon d={action.icon ?? ''} />
@@ -551,8 +543,6 @@ interface ItemProps {
   onPin(artifact: PageArtifact): void;
   menuOpen: boolean;
   onMenu(artifact: PageArtifact, button: HTMLElement): void;
-  /** The collections the artifact is in (none without the host's collection routes). */
-  collections: readonly { id: string; title: string }[];
 }
 
 /** A card's tooltip: its folder, the project it was made for when its folder is somewhere else, and its conversation. */
@@ -582,18 +572,7 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-/** The mark of an artifact in collections; its tooltip names them. */
-function CollectionMark({ collections, t }: { collections: readonly { title: string }[]; t: Translate }) {
-  if (collections.length === 0) return null;
-  const title = t('col.mark', { titles: collections.map((c) => c.title).join(t('col.listSep')) });
-  return (
-    <span className="oa-shared oa-in-collection" data-in-collections={collections.length} title={title} aria-label={title}>
-      <Icon d={ICON.collection} />
-    </span>
-  );
-}
-
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, collections }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li className="oa-item" data-menu={menuOpen} style={typeStyle(artifact.type)}>
@@ -620,11 +599,6 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           </span>
         </span>
       </button>
-      {collections.length > 0 && (
-        <div className="oa-card-marks">
-          <CollectionMark collections={collections} t={t} />
-        </div>
-      )}
       <div className="oa-actions">
         <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} />
         <PinButton artifact={artifact} t={t} onPin={onPin} />
@@ -633,7 +607,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, collections }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li className="oa-item" data-menu={menuOpen} style={typeStyle(artifact.type)}>
@@ -652,7 +626,6 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
         </span>
       </button>
       <div className="oa-row-tools">
-        <CollectionMark collections={collections} t={t} />
         <SharedMarks artifact={artifact} t={t} />
         <PinButton artifact={artifact} t={t} onPin={onPin} />
         <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
@@ -836,23 +809,11 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const openSettings = usePage((s) => s.openSettings);
   const closeSettings = usePage((s) => s.closeSettings);
   const inSettings = settingsAt !== null && settingsRoutes !== undefined;
-  const collectionAt = usePage((s) => s.collection);
-  const openCollections = usePage((s) => s.openCollections);
-  const closeCollections = usePage((s) => s.closeCollections);
-  const collectionList = usePage((s) => s.collectionList);
-  const askCollections = usePage((s) => s.askCollections);
-  const showToast = usePage((s) => s.showToast);
-  const inCollections = !inSettings && collectionAt !== null && settingsRoutes !== undefined;
-  const inLibrary = !inSettings && !inCollections;
-  useCollectionListLoader();
-  const byArtifact = useMemo(() => collectionsByArtifact(collectionList ?? []), [collectionList]);
-  // A new collection asked from an artifact's "Add to collection" (with it in it).
-  const [newCollectionFor, setNewCollectionFor] = useState<string | null>(null);
-  // The heading and its tabs stay; what is under them starts at its top when the tab (or the collection) changes.
+  // The heading and its tabs stay; what is under them starts at its top when the tab changes.
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [inSettings, collectionAt]);
+  }, [inSettings]);
   const { reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove } = usePage((s) => s);
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -865,7 +826,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const now = useNow();
   const changelogOpen = useChangelog().open;
   // A link pasted or dropped on the library opens the import dialog; not over the settings view or another dialog.
-  const linkLands = canImport && inLibrary && dialog === null && importDialog === null && !changelogOpen;
+  const linkLands = canImport && !inSettings && dialog === null && importDialog === null && !changelogOpen;
 
   useEffect(() => {
     void reload();
@@ -927,12 +888,12 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     [],
   );
   useEffect(() => () => clearTimeout(peekTimer.current), []);
-  // The library's popups belong to it: the settings view and the collections start without them.
+  // The library's popups belong to it: the settings view starts without them.
   useEffect(() => {
-    if (inLibrary) return;
+    if (!inSettings) return;
     setPopup(null);
     closePeek();
-  }, [inLibrary, closePeek]);
+  }, [inSettings, closePeek]);
   /** Show a tile's card: after a rest, or at once when a card is up already (moving along the row) or for the keyboard. */
   const showPeek = (id: string, anchor: HTMLElement, at_once = false) => {
     clearTimeout(peekTimer.current);
@@ -968,21 +929,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     onPin: (a) => void pin(a, !a.pinned),
     menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
     onMenu: (a, anchor) => setPopup((p) => (p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, id: a.id })),
-    collections: byArtifact.get(artifact.id) ?? [],
   });
-
-  /** Makes a collection of a project, then shows it. */
-  const makeCollection = async (project: string) => {
-    setPopup(null);
-    if (!settingsRoutes) return;
-    try {
-      const collection = await collectionOfProject(settingsRoutes, project);
-      askCollections();
-      openCollections(collection.id);
-    } catch (failure) {
-      showToast(t('col.failed', { error: errorText(failure) }), 'error');
-    }
-  };
 
   /** One type tile, in the row or in a group. */
   const tileItem = (tile: TypeTile) => {
@@ -1023,7 +970,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const tools = (
     <div className="oa-tools">
       {headingTools}
-      {inLibrary && (
+      {!inSettings && (
         <>
           {searching || query ? (
             <label className="oa-search">
@@ -1127,20 +1074,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           {settingsRoutes !== undefined && (
             <div className="oa-tabbar">
               <nav className="oa-tabs" aria-label={t('tab.label')}>
-                <button
-                  type="button"
-                  className="oa-tab"
-                  data-testid="tab-artifacts"
-                  aria-current={inLibrary ? 'page' : undefined}
-                  onClick={() => {
-                    if (inSettings) closeSettings();
-                    if (collectionAt !== null) closeCollections();
-                  }}
-                >
+                <button type="button" className="oa-tab" data-testid="tab-artifacts" aria-current={inSettings ? undefined : 'page'} onClick={() => inSettings && closeSettings()}>
                   {t('tab.artifacts')}
-                </button>
-                <button type="button" className="oa-tab" data-testid="tab-collections" aria-current={inCollections ? 'page' : undefined} onClick={() => (collectionAt !== '' || inSettings) && openCollections()}>
-                  {t('tab.collections')}
                 </button>
                 <button type="button" className="oa-tab" data-testid="tab-settings" aria-current={inSettings ? 'page' : undefined} onClick={() => !inSettings && openSettings()}>
                   {t('settings')}
@@ -1151,8 +1086,6 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           )}
           {inSettings ? (
             <SettingsView sections={settingsSections} canCreate={canCreate} />
-          ) : inCollections ? (
-            <CollectionsView />
           ) : (
             <>
               <UpdatePanel />
@@ -1244,20 +1177,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           )}
         </div>
       </div>
-      {popup?.kind === 'filter' && (
-        <FilterMenu
-          anchor={popup.anchor}
-          filters={filters}
-          setFilters={(next) => setFilters(next)}
-          types={filterTypes}
-          counts={counts}
-          projects={projects}
-          sites={sites}
-          t={t}
-          onClose={closePopup}
-          onMakeCollection={settingsRoutes ? (project) => void makeCollection(project) : undefined}
-        />
-      )}
+      {popup?.kind === 'filter' && <FilterMenu anchor={popup.anchor} filters={filters} setFilters={(next) => setFilters(next)} types={filterTypes} counts={counts} projects={projects} sites={sites} t={t} onClose={closePopup} />}
       {popup?.kind === 'create' && (
         <CreateMenu
           anchor={popup.anchor}
@@ -1279,7 +1199,6 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
-          collect={settingsRoutes !== undefined}
           onExtra={(action) => {
             setPopup(null);
             action.run(actionsFor);
@@ -1301,29 +1220,6 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           onSave={(title) => {
             closeDialog();
             void rename(dialogFor, title);
-          }}
-        />
-      )}
-      {dialog?.kind === 'collect' && dialogFor && (
-        <CollectDialog
-          t={t}
-          artifact={dialogFor}
-          onClose={closeDialog}
-          onNew={() => {
-            closeDialog();
-            setNewCollectionFor(dialogFor.id);
-          }}
-        />
-      )}
-      {newCollectionFor !== null && (
-        <NewCollectionDialog
-          t={t}
-          artifacts={[newCollectionFor]}
-          onClose={() => setNewCollectionFor(null)}
-          onCreated={(collection) => {
-            setNewCollectionFor(null);
-            askCollections();
-            showToast(t('col.collect.made', { title: collection.title }));
           }}
         />
       )}

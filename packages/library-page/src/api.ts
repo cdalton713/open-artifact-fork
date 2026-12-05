@@ -19,11 +19,8 @@ export interface PageApi {
   saveThumbnail(id: string, version: string, jpeg: Uint8Array): Promise<string | null>;
   /** The thumbnail's address, for an `<img>`. */
   thumbnailUrl(id: string, version: string): string;
-  /**
-   * The library's events; the returned function stops them. Null where the browser has no EventSource. `onEvent` gets
-   * the event as sent (`LibraryEvent`, JSON-parsed), or nothing when it was not JSON.
-   */
-  events(onEvent: (event?: unknown) => void, onError: () => void): (() => void) | null;
+  /** The library's events; the returned function stops them. Null where the browser has no EventSource. */
+  events(onEvent: () => void, onError: () => void): (() => void) | null;
   /**
    * Makes a copy from a link in the library, where new artifacts go, and answers with the copy: the link of an artifact
    * shared to the web (its page's Make a copy link, or the page's own address), or of a design canvas shared on

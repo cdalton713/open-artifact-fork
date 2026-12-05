@@ -8,8 +8,6 @@ export * from './views.ts';
 export * from './pages.ts';
 export * from './library.ts';
 export * from './share.ts';
-export * from './collections.ts';
-export * from './collection-page.ts';
 export * from './stream.ts';
 export * from './routes.ts';
 export * from './error-page.ts';

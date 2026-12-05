@@ -111,12 +111,12 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
     fs.mkdirSync(ctx.home, { recursive: true });
     fs.mkdirSync(ctx.workspace, { recursive: true });
     fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify({ homeWorkspace: path.join(tmp, 'home-workspace') }));
-    // The official site: snapshots and collections now, comments and edits to come.
+    // The official site: snapshots now, comments and edits to come.
     ctx.official = await startFakeShareServer({
       discovery: origin => ({
         open_artifacts: 1,
         site: { name: 'Open Artifacts', account_url: `${origin}/account`, terms_url: `${origin}/terms` },
-        snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, collections: true },
+        snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true },
         upcoming: { roles: ['commenter', 'editor'] },
       }),
     });
@@ -171,7 +171,7 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
       assert.match(await text(page, row('local', '[data-site-offers]')), /same network/);
       // What the official site offers, from its discovery document, read afresh when the page opened.
       assert.ok(await page.waitFor(`document.querySelector(${J(row('official', '[data-site-offers]'))})?.textContent.includes('Coming soon')`, 10000), await text(page, row('official', '[data-site-offers]')));
-      assert.equal(await text(page, row('official', '[data-site-offers]')), 'Read-only snapshots · Collections · Coming soon: comment, edit');
+      assert.equal(await text(page, row('official', '[data-site-offers]')), 'Read-only snapshots · Coming soon: comment, edit');
       assert.match(await text(page, row('official')), /Default/);
       assert.match(await text(page, row('official', '[data-site-account]')), /Not signed in · Nothing shared/);
       assert.equal(await page.evaluate(`document.querySelector(${J(row('official', '[data-site-manage]'))})?.href`), `${ctx.official.origin}/account`);

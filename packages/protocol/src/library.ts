@@ -18,7 +18,6 @@ import type { ArtifactRole, ShareCloudView } from './type-server.ts';
 import type { WorkspaceDirectoryIdentity } from './workspace-files.ts';
 import { SAMPLE_LIBRARY_ROUTES, type SampleLibraryEvent } from './sample.ts';
 import type { PageMcpLibraryEvent } from './page-mcp.ts';
-import type { CollectionsLibraryEvent } from './collections.ts';
 import type { ArtifactRequest, RequestState } from './wake.ts';
 
 /** The record the daemon keeps for one artifact (`artifacts/<id>.json`). */
@@ -419,9 +418,7 @@ export type LibraryEvent =
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
-  | PageMcpLibraryEvent
-  /** `collections/changed`, `collections/progress`: a collection changed, or a send of it moved on (collections.ts). */
-  | CollectionsLibraryEvent;
+  | PageMcpLibraryEvent;
 
 /** `POST /api/open-artifacts.artifacts.create`. */
 export interface CreateArtifactRequest {

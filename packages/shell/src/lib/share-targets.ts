@@ -383,33 +383,6 @@ export function accessWords(access: GeneralAccess, signedIn: boolean): { name: M
   return { name: name[access], note: note[access] };
 }
 
-// ---- collections on a snapshot card ---------------------------------------------------------------------------------
-
-/** "In <collection> (+N)": the first collection a snapshot is in on its site, and how many more. */
-export function collectionLine(target: Pick<ShareTarget, 'sync' | 'collections'> | null): { id: string; title: string; more: number } | null {
-  const list = target?.sync === 'snapshot' ? (target.collections ?? []) : [];
-  const first = list[0];
-  return first ? { id: first.id, title: first.title, more: list.length - 1 } : null;
-}
-
-/**
- * The "own link" switch of a snapshot in collections on its site: `true` it has a link of its own, `false` it is reached
- * only through its collections. `null`: no switch (not a snapshot, or in no collection there).
- */
-export function ownLink(target: Pick<ShareTarget, 'sync' | 'collections' | 'visibility'> | null): boolean | null {
-  if (target?.sync !== 'snapshot' || !target.collections?.length) return null;
-  return target.visibility !== 'collection';
-}
-
-/**
- * What Stop sharing offers on a card: always stopping everywhere; for a snapshot in collections with a link of its own,
- * also keeping it in its collections (`shares.stop` with `keepInCollections`, which only takes its own link away).
- */
-export function stopChoices(target: Pick<ShareTarget, 'sync' | 'collections' | 'visibility'> | null): Array<'everywhere' | 'keep'> {
-  if (!target) return [];
-  return ownLink(target) === true ? ['everywhere', 'keep'] : ['everywhere'];
-}
-
 // ---- the blocks of a card -------------------------------------------------------------------------------------------
 
 /** Which blocks a card draws. */

@@ -62,7 +62,7 @@ describe('the cloud host’s Share panel where people are shared with by email a
     const port = await freePort();
     ctx.app = `http://localhost:${port}`;
     ctx.env = { ...process.env, OA_DATA_DIR: data, OA_PORT: String(port), OA_BIND: '127.0.0.1', OA_APP_ORIGIN: ctx.app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`, OA_SHARE_PEOPLE: 'email' };
-    for (const name of ['OA_OWNER_KEY', 'OA_SIGNING_KEYS', 'OA_CONTENT_SAME_SITE', 'OA_GUESTS', 'OA_COLLECTIONS', 'OA_PUBLIC_ACCESS']) delete ctx.env[name];
+    for (const name of ['OA_OWNER_KEY', 'OA_SIGNING_KEYS', 'OA_CONTENT_SAME_SITE', 'OA_GUESTS', 'OA_PUBLIC_ACCESS']) delete ctx.env[name];
     const imported = spawnSync(process.execPath, [MAIN, 'import', SAMPLE], { env: ctx.env, encoding: 'utf8', timeout: 60000 });
     assert.equal(imported.status, 0, `import failed: ${imported.stderr}`);
     ctx.id = /as (art_[0-9a-z]+)/.exec(imported.stdout)?.[1];

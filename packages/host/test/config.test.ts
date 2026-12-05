@@ -26,7 +26,6 @@ test('defaults', () => {
     signup: 'invite',
     linkMaxRole: 'editor',
     publicAccess: true,
-    collections: true,
     guests: true,
     sharePeople: ['email', 'domain', 'group'],
     typesPublish: 'admins',
@@ -44,7 +43,6 @@ test('every variable is read and normalised', () => {
     OA_SIGNUP: 'domain:Example.com',
     OA_LINK_MAX_ROLE: 'commenter',
     OA_PUBLIC_ACCESS: 'false',
-    OA_COLLECTIONS: 'false',
     OA_GUESTS: 'off',
   });
   assert.equal(config.appOrigin, 'https://artifacts.example.com');
@@ -55,7 +53,6 @@ test('every variable is read and normalised', () => {
   assert.equal(config.signup, 'domain:example.com');
   assert.equal(config.linkMaxRole, 'commenter');
   assert.equal(config.publicAccess, false);
-  assert.equal(config.collections, false);
   assert.equal(config.guests, false);
 });
 

@@ -57,10 +57,7 @@ Sharing an artifact to a site (`open-artifacts account login`, `open-artifacts s
 too: no tool does it, and these commands refuse inside an agent's session (`site list`, `site status`, `share <id> --status`,
 `--refresh` and `share list` still answer). The person shares from the Share panel's "Anyone
 with the link" section or from their own terminal. Deleting a shared artifact keeps its link live, and the agent's
-delete answer says so (`web_share`). `site <name> --agent-may-publish on|off` is the person's as well. An agent may
-make a collection (`open-artifacts collection`, [Collections](../docs/collections.md)) and change one that is shared
-nowhere; sharing one, stopping it, `follow auto` and deleting a shared one refuse inside its session, and what it adds to
-a shared one waits for the person. A share that answers `scope_missing` needs the person to run `open-artifacts site
+delete answer says so (`web_share`). `site <name> --agent-may-publish on|off` is the person's as well. A share that answers `scope_missing` needs the person to run `open-artifacts site
 login <site>`; one that answers `upgrade_required` carries the site's address, which the agent gives the person.
 
 A page that asks a model (`use("sample")`) can be answered by an agent app with its own model and plan, once the

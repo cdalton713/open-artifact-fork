@@ -829,10 +829,7 @@ export default {
     role({ principal, role }, ctx) { /* the department's role, never lower than the site's own */ },
   },
   guard({ action, detail }) {
-    // Asked for an artifact's own sharing, and for each artifact a collection's sharing reaches (`detail.collection`).
-    if (action === 'share.change' && detail.changes.access === 'public') {
-      return { deny: detail.collection ? 'Public links are turned off here, for collections too: …' : 'Public links are turned off here: share with people or departments instead.' };
-    }
+    if (action === 'share.change' && detail.changes.access === 'public') return { deny: 'Public links are turned off here: share with people or departments instead.' };
     return undefined;
   },
   routes: [{ method: 'GET', path: '/me', handler: ({ principal }) => Response.json({ department: departmentOf(principal) }) }],
@@ -998,11 +995,8 @@ export default {
 
 身份是 `{subject, email?, emailVerified?, name?, avatar?, groups?}`。principal 是 `{kind: 'user', id, name, email?,
 groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；不认识的 kind 就什么都
-不返回。通过合集链接加入的访客带 `collection`（合集 id，`artifact` 里也是它）。作品是 `{id, type, title, owner,
-generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、`editor`（编辑者）、`commenter`（评论者）、
-`viewer`（查看者）。`authz.role` 收到的 `role` 已经算上了作品所在的合集（它自己的分享和这些合集中最高的那个）。
-`authz.role` 的回答也决定谁能看到合集：不管理这个合集的人（管理者是所有者和站点管理员），只有在至少能打开其中一个作品时，
-才能在合集页面和自己的列表里看到它（空合集仍按它的分享来）；合集的分享情况（分享给了谁）只有管理者能读。
+不返回。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
+`editor`（编辑者）、`commenter`（评论者）、`viewer`（查看者）。
 
 **你自己的登录按钮**（`auth.signIn`）。站点在登录页上显示 `label`；按钮运行 `start`，它通常跳到你们的登录页，并带上要回来的
 `callbackUrl`；请求回到那里时，站点用它调用 `finish`。
@@ -1075,17 +1069,14 @@ capabilities({ principal }, ctx) {
 | `artifact.import` | `{type: null, bytes, via: 'library'}` | 在首页上传、解包之前（电脑发布走的是 `link.publish`） |
 | `artifact.delete` | `{permanent}` | 移到回收站、从回收站彻底删除、取消发布、Agent 删除 |
 | `artifact.export` | `{format}` | 下载作品的 `.zip`（从站点下载，或由电脑下载） |
-| `share.change` | `{changes, via, collection?}`（`changes` 同 `share.changed`；`via`：`site`、`link`） | 任何对“谁能打开”的修改：在站点的分享面板上（`site`，principal 是本人），或者从所有者关联的电脑上（`link`，principal 是那台电脑，`kind: 'agent'`，它的 `user` 是本人）。加入 `via` 之前的站点不带这个字段。合集的分享要覆盖到某个作品时，也会在 `collection.share` 之后对每个被覆盖的作品各问一次，带上 `collection`（合集 id），`artifact` 是那个作品：修改合集的分享（`changes` 就是这次修改）；往已分享的合集里加作品；把已分享的合集从回收站恢复（`changes` 是合集当前的分享：访问权限、人和可用的链接）。所以给作品自身分享写的规则，经由合集同样生效；只要有一次拒绝，整个合集修改都不做。 |
+| `share.change` | `{changes, via}`（`changes` 同 `share.changed`；`via`：`site`、`link`） | 任何对“谁能打开”的修改：在站点的分享面板上（`site`，principal 是本人），或者从所有者关联的电脑上（`link`，principal 是那台电脑，`kind: 'agent'`，它的 `user` 是本人）。加入 `via` 之前的站点不带这个字段。 |
 | `link.connect` | `{client {name, harness?, version?}}` | 批准一台电脑连接 |
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
 | `mcp.connect` | `{client {id, name}}` | 批准一个远程 MCP 客户端 |
 | `agent.ask` | `{text, label?}` | 在 Ask 面板向所有者的 Agent 提需求 |
-| `collection.create` | `{collection, title, artifacts, via}`（`artifacts`：建合集时放进去的作品 id；`via`：`site`、`link`） | 新建一个合集，在站点上或从所有者关联的电脑上，在字段和列表检查完之后。没有 `artifact`。 |
-| `collection.share` | `{collection, changes, artifacts, added?, restore?, via}`（`changes` 同 `share.change`；`artifacts`：修改完成后合集里的全部作品） | 任何对“谁能打开合集”的修改（访问权限、人、链接、访客）；往已经分享的合集里加作品（`added`，这时 `changes` 是 `{}`）；把已分享的合集从回收站恢复（`restore: true`，`changes` 是 `{}`）。没有 `artifact`。之后对每个被覆盖的作品再问 `share.change`。 |
 
 拒绝时返回 403 和你写的那句话（`{"code":"not_granted","message":"<你的那句话>"}`），并在审计日志里记 `plugin.denied`。
-合集覆盖到的某个作品被 `share.change` 拒绝时，`fix` 里还会说明是哪个作品。
 不认识的操作什么都不返回：以后可能会增加新的操作。
 
 ### `ctx` 的每个成员

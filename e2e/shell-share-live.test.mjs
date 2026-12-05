@@ -156,7 +156,7 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
       discovery: origin => ({
         open_artifacts: 1,
         site: { name: 'Open Artifacts', account_url: `${origin}/account` },
-        snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, collections: true },
+        snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true },
         live: { protocol: 1, api: `${ctx.host.url}/api/open-artifacts.link.`, ...LIVE_CAPS },
       }),
     });

@@ -60,9 +60,8 @@ export interface LinkServices {
   /** After the artifact's access changed (unpublished): drops the page connections that lost it. */
   refreshAccess(artifactId: string): Promise<void>;
   /**
-   * After the access of many artifacts changed at once (a collection put, shared or deleted from the computer), as
-   * `AppServices.refreshAccessMany`: one call that has every open page re-checked soon after, instead of a room call
-   * per artifact in the request. Absent: `refreshAccess` for each, a few at a time.
+   * After the access of many artifacts changed at once, as `AppServices.refreshAccessMany`: one call that has every
+   * open page re-checked soon after, instead of a room call per artifact in the request. Absent: `refreshAccess` for each, a few at a time.
    */
   refreshAccessMany?(artifactIds: string[]): Promise<void>;
   presence: LinkPresenceRegistry;

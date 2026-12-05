@@ -142,7 +142,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
   if (site.configError) throw site.configError;
   const catalog: Catalog = await site.ready();
   // A refresh of every room (a plugin forgot every role) is recorded as `*`, as the core fixture does.
-  // A collection's change reaches the rooms through the hub (`refreshAccessMany` → `refreshMany`), which refreshes only
+  // An access change of many artifacts reaches the rooms through the hub (`refreshAccessMany` → `refreshMany`), which refreshes only
   // live rooms: here every artifact's room counts as live (the core's tests expect each one re-checked), and each
   // refresh the hub makes is recorded as the room's own `refresh` call is.
   hub = new SiteHub({

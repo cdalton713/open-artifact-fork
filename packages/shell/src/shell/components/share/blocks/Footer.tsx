@@ -1,6 +1,7 @@
 /**
- * A card's footer: Stop sharing (which asks first; a snapshot in collections asks whether to keep it in them), who this
- * computer is signed in as there (for each way, where they differ), the site's own page of every share, and Sign out. This network's card says instead that its links travel as plain HTTP.
+ * A card's footer: Stop sharing (which asks first), who this computer is signed in as there (for each way, where they
+ * differ), the site's own page of every share, and Sign out. This network's card says instead that its links travel as
+ * plain HTTP.
  */
 
 import type { ShareSiteView } from '@openartifactsai/protocol';
@@ -9,7 +10,7 @@ import { useContext } from 'react';
 import { Button } from '@openartifactsai/ui';
 import { t } from '../../../../lib/i18n.ts';
 import { hostLabel } from '../../../../lib/publish.ts';
-import { accountLines, isLocal, siteName, stopChoices } from '../../../../lib/share-targets.ts';
+import { accountLines, isLocal, siteName } from '../../../../lib/share-targets.ts';
 import { signOutSite, stopShare } from '../../../share-actions.ts';
 import { useShell } from '../../../store.ts';
 import { LayersContext, OutLink } from '../parts.tsx';
@@ -24,25 +25,13 @@ export function CardFooter({ card }: { card: ShareSiteView }) {
   const host = card.site.url ? hostLabel(card.site.url) : name;
   const stopping = busy === `${site}:stop`;
   const accounts = !local ? accountLines(card.site) : [];
-  const choices = stopChoices(target);
   const ask = (): void =>
     layers.ask(
       local
         ? { title: t('stopLocalTitle'), body: t('stopLocalBody'), ok: t('wsStop'), run: () => void stopShare(site) }
         : target?.sync === 'live'
           ? { title: t('stopTitleSite', { site: name }), body: t('unpubBody', { host }), ok: t('wsStop'), run: () => void stopShare(site) }
-          : choices.includes('keep')
-            ? // In collections, with a link of its own: stop everywhere, or keep it in its collections.
-              {
-                title: t('stopTitleSite', { site: name }),
-                body: t('stopMemberBody', { site: name }),
-                ok: t('stopEverywhere'),
-                run: () => void stopShare(site),
-                alt: { label: t('stopKeep'), run: () => void stopShare(site, true) },
-              }
-            : target?.collections?.length
-              ? { title: t('stopTitleSite', { site: name }), body: t('stopOnlyInCollections', { site: name }), ok: t('stopEverywhere'), run: () => void stopShare(site) }
-              : { title: t('stopTitleSite', { site: name }), body: t('wsStopBody'), ok: t('wsStop'), run: () => void stopShare(site) },
+          : { title: t('stopTitleSite', { site: name }), body: t('wsStopBody'), ok: t('wsStop'), run: () => void stopShare(site) },
     );
   const way = (sync: 'snapshot' | 'live' | null, who: string): string => (sync ? t('wsAccountWay', { way: t(sync === 'snapshot' ? 'syncSnapshot' : 'syncLive'), name: who }) : who);
   const signedInAs =

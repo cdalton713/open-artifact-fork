@@ -23,8 +23,6 @@
 
 套餐变了、站点把实时分享设为只读时，卡片会说明，并提供**改回快照**和**升级**。在没有实时功能的套餐上实时分享，会说明需要升级套餐，并附**升级**。这台电脑是在站点允许它修改分享之前批准的，卡片会说**重新登录后才能在这里管理访问权限**，并附一个按钮直接去做。
 
-快照所在的合集分享在这个站点上时，卡片会写**在“<合集>”中**（以及另外还有几个），点开就是首页上的这个合集；还有一个**独立链接**开关：关掉后，只能从所在的合集打开它。它的“停止分享”会问**全部停止**还是**保留在合集中**。卡片下面的**添加到合集…**列出你的合集，作品所在的合集是勾选的，还有**新建合集…**：见[合集](collections.zh-CN.md)。
-
 失败会用一句话说明，并告诉你该怎么做（重新登录、过几分钟再试、删掉大文件）。分享被服务撤下，或者你在另一台电脑上停止了它，它的卡片会说明。分享按钮和首页（作品库页面）会标出已分享的作品。
 
 ## 站点
@@ -179,10 +177,6 @@ open-artifacts config set sharing.autoShare auto
 
 在作品到达之前，作品分享面板上默认站点的卡片会说明它正在自动分享，或者上一次尝试失败了以及原因；之后会自动再试。
 
-### 合集
-
-几个作品可以作为一个**合集**一起分享，一条链接打开全部：在分享服务上作为快照，或者在实时作品支持合集的站点上，作为站点自己的实时作品合集。开着自动更新分享时，你往里加的作品会自动发过去。见[合集](collections.zh-CN.md)。
-
 ## 第一次分享前：登录
 
 ```bash
@@ -292,7 +286,7 @@ open-artifacts config unset sharing.defaultSite
 
 ## 只有你能分享
 
-分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`site <name> --agent-may-publish`、`share`（分享、更新、停止、换成另一种方式或改设置，带不带 `--site` 都一样）、`collection share`（[合集](collections.zh-CN.md)），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
+分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`site <name> --agent-may-publish`、`share`（分享、更新、停止、换成另一种方式或改设置，带不带 `--site` 都一样），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
 
 ## 给 agent
 

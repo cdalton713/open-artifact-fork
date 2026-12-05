@@ -719,7 +719,7 @@ at a file that exists in this repository.
   `OA_CONTENT_SAME_SITE` the engine is off. The site MCP's `publish` takes `capabilities` for a page (owner only);
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
 
-- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE`, `OA_SHARE_PEOPLE` (`live.people`) and `OA_COLLECTIONS` (`live.collections`); `link.hello` gives the same name as `site: {name}` (`siteNameOf`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
+- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE` and `OA_SHARE_PEOPLE` (`live.people`); `link.hello` gives the same name as `site: {name}` (`siteNameOf`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
 - **Sharing from the linked computer** (`link.share`, `packages/host/src/core/link/routes.ts`): `GET ?id=` answers the
   `ShareView` the site's own Share panel reads, `POST` a `ShareRequest` changes it, for the token user's own artifacts
   only. Both run the panel's code in `core/app/share.ts` (`shareViewOf`, `changeShare`: the same checks, `OA_LINK_MAX_ROLE`
@@ -731,47 +731,15 @@ at a file that exists in this repository.
   `features.share` (registered only with `LinkServices.share`, which the Node host gives from `rooms.connected` and the
   Worker from `ctx.connected`; the hub, which serves only the event stream, has none). MCP tokens never carry `link`, so
   the site's MCP still cannot change sharing.
-- **Collections** (`packages/host/src/core/app/collections.ts`, catalog migration 14): tables `collections` and
-  `collection_items` (owner's own artifacts only, at most 500, ordered, optional sections; `workspace_id` is not
-  used); a collection's sharing lives in `grants`, `links` and `guests` keyed by its `col_…` id (`object_kind`
-  `collection`). `effectiveRole` (`authz/roles.ts`) takes the highest of the artifact's own `sharedRole` and each
-  holding collection's (not in the trash, same owner), with the same caps; the plugins' `authz.role` runs after it in
-  `AccessCache`. The collection rows come from `Catalog.collectionAccessRows` (one query when nothing holds the
-  artifacts, four otherwise), in `computeAccess`, the Library list and the collection view. Every collection change
-  bumps the `grants_version` of each artifact it holds or held in the same batch (`bumps()` in the catalog), and the
-  routes then call `refreshAccess` and emit `access-changed` for those artifacts (`refreshArtifacts` in
-  `app/share.ts`; on Node, eight rooms at a time; on the Worker, one call to the hub's refresh queue, `refreshAccessMany`). A collection link's guests
-  carry `collection` in their principal and the cookie `oa_cguest_<id>`; `authenticate` picks the higher of an
-  artifact guest and a collection guest that holds the artifact. Routes: `site.collections*` / `site.collection*` on the
-  app origin (`SITE_COLLECTION_ROUTES`), `link.collections`, `link.collections.delete`, `link.collection.share` on the
-  Link API (`share` scope for writes and the sharing; `hello.features.collections`). Guards `collection.create` and
-  `collection.share` (also asked for artifacts added to a shared collection and for a shared one restored from the
-  trash, with `artifacts`, `added`, `restore`), then `share.change` once per artifact reached (`collection` in the
-  detail; `guardCollectionSharing`), so a plugin's rule on artifacts holds through a collection. Every change to an
-  existing collection (items, restore, fields, and the Link's whole put) goes through `changeCollection`: checked and
-  guarded whole, then written in one `Catalog.changeCollection` batch. A non-manager sees a non-empty collection (its
-  page, their list) only while at least one artifact in it is open to them after `authz.role`; its share view is for
-  managers only. A grant on a collection is a sign-up invitation (`OA_SIGNUP=invite`) only while collections are on and
-  it is not in the trash; the Library stream takes collection guest cookies. Audit `collection.*`. `OA_COLLECTIONS=false`
-  makes the routes answer 400 `unsupported` and `effectiveRole` ignore collections. The collection page
-  (`core/app/collection-page.ts`, called first by `pageRoutes`, so both adapters serve it): `/c/<id>[/<artifact id>]`
-  decides access with `collectionAsSeen` (the same check as `GET site.collection`), answers like `/a/<id>` when it
-  says no (sign-in or the no-access page; trash and `OA_COLLECTIONS=false` included), 302s (`no-store`) an item that
-  is not visible back to `/c/<id>`, and otherwise serves the Shell's own document for the open item, built as
-  `/a/<id>` builds it, with a server-written rail (and, below 720 px, a bar and a `popover` drawer) put into its body.
-  It is not a frame around the Shell, so `X-Frame-Options: DENY` and `frame-ancestors 'none'` hold and the CSP still
-  allows only the hashed boot script; the rail is HTML and CSS only.
-- **Guests switch** (`OA_GUESTS`, default on): off, `/s/<token>` (artifact and collection links) answers 303 to sign
+- **Guests switch** (`OA_GUESTS`, default on): off, `/s/<token>` (an artifact's link) answers 303 to sign
   in with `return_to` the same link, for GET and the name form's POST, writing no guest and no cookie; `authenticate`,
   the Library stream and `sharedRole`'s guest line ignore guests (`guestsOn` in `core/auth/session.ts`); a role for a
   guest without an account is refused 400 `unsupported` while such guests stay listed (inactive) and removable.
   Discovery says `live.guests: false` and forces it on a plugin's `capabilities.live`.
 - **People switch** (`OA_SHARE_PEOPLE`, default `email,domain,group`; empty or `none`: none; `HostConfig.sharePeople`):
-  `checkChange` (`core/app/share.ts`, behind `artifact.share`, `site.collection.share`, `link.share` and
-  `link.collection.share`) refuses a grant or role change of a kind that is off, 403 `not_granted` with a sentence,
+  `checkChange` (`core/app/share.ts`, behind `artifact.share` and `link.share`) refuses a grant or role change of a kind that is off, 403 `not_granted` with a sentence,
   before anything is written (a `user` subject counts as `email`, `peopleKindOf`); removing one is allowed.
-  `sharedRole` skips grants of a kind that is off (`peopleKindOn`), so they stay listed but give nothing, and
-  `sharingOf` (`core/app/collections.ts`) leaves them out of what a collection guard is told it reaches. Discovery
+  `sharedRole` skips grants of a kind that is off (`peopleKindOn`), so they stay listed but give nothing. Discovery
   lists only the kinds that are on (none: no `people`), and `accountCapsOf` drops the others from a plugin's
   `capabilities.live.people`.
 - **Sign-in through plugins only** (`OA_AUTH=[]`, `core/config.ts`): no built-in provider, so no owner key
@@ -1059,24 +1027,6 @@ and `record.remote` on the same site) shows as the live share with `ShareTarget.
 snapshot first. Each conversion is an `audit:` line. An artifact waiting for automatic sharing (`LinkHub.autoState`)
 shows as `ShareSiteView.autoShare` on the card of the site it goes to; a failed try tells the panel
 (`LinkHubOptions.autoChanged` → `artifacts/changed`).
-
-**Collections** (`packages/daemon/src/collections.ts`, `cli-collections.ts`; protocol `collections.ts`): the person's
-collections in `<home>/collections.json`, routes `collections*` (`COLLECTIONS_ROUTES`, `Daemon.collectionsCall`), gated
-like `shares.*`: every change refused from another origin, and sharing, stopping, `follow: auto` and deleting a shared
-one refused to an agent's session (an agent's `add` to a shared one goes to `pending`). On a share service a collection
-is a `WebCollection` (`/collections`, `web-share-client.ts`) whose members are snapshot shares. On a site whose Link
-says `features.collections`, `sync: 'live'` makes it the site's own under the same `col_` id
-(`link.collections`, with the `share` scope; a scope the computer lacks is `scope_missing`, fixed by `site login`): the
-members not live there yet are published first, then the whole list is put; access is changed through
-`link.collection.share` (`CollectionShareView.live[site].manage`: `here`, `reconnect` or `site`). Items are kept and
-answered in the order shown (`shownOrder`: before the first section, then each section's). Every send records what it
-had (`CollectionShare.sent`, stripped from the view); `CollectionSiteShare.behind`/`behindBy` compare it with what a send
-would have now (`wanted`, `+<id>` for an artifact not there yet) and each snapshot member's `WebShareHub.status().behind`.
-A person's change to a collection shared with `auto` is sent by itself after `autoDelayMs` (`sendChanges` → `later`,
-never sharing anew; a refusal before the send is put in the progress). Every write emits `collections/changed`, every
-progress step `collections/progress` (`CollectionsLibraryEvent`, `Daemon.libraryEvent`: the Library stream only). Tests:
-`packages/daemon/test/collections.test.ts`, `collections-updates.test.ts`, `two-way-site.test.ts` (with
-`test/fake-host.ts`), `e2e/collections.test.mjs`.
 
 **A copy from a copy link** (`packages/daemon/src/share-copy.ts`; the link's parser `parseWebShareCopyLink` and the
 shapes in `packages/protocol/src/share.ts`). Anyone may make one, an agent included: it reads a share, it shares

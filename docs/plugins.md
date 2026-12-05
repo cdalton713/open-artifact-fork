@@ -881,10 +881,7 @@ export default {
     role({ principal, role }, ctx) { /* the department's role, never lower than the site's own */ },
   },
   guard({ action, detail }) {
-    // Asked for an artifact's own sharing, and for each artifact a collection's sharing reaches (`detail.collection`).
-    if (action === 'share.change' && detail.changes.access === 'public') {
-      return { deny: detail.collection ? 'Public links are turned off here, for collections too: …' : 'Public links are turned off here: share with people or departments instead.' };
-    }
+    if (action === 'share.change' && detail.changes.access === 'public') return { deny: 'Public links are turned off here: share with people or departments instead.' };
     return undefined;
   },
   routes: [{ method: 'GET', path: '/me', handler: ({ principal }) => Response.json({ department: departmentOf(principal) }) }],
@@ -1053,13 +1050,8 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 
 An identity is `{subject, email?, emailVerified?, name?, avatar?, groups?}`. A principal is `{kind: 'user', id,
 name, email?, groups?, siteRole}`, `{kind: 'guest', …}`, `{kind: 'agent', label, user}` or `{kind: 'anonymous'}`;
-answer nothing for a kind you do not know. A guest of a collection's link has `collection` (its id, also in
-`artifact`). An artifact is `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`. Roles are
-`owner`, `editor`, `commenter`, `viewer`. The `role` that `authz.role` gets already counts the collections the
-artifact is in (the highest of its own sharing and theirs). What `authz.role` answers also decides who sees a
-collection: someone who does not manage it (its owner, a site admin) sees it, in its page and in their list, only
-while they can open at least one artifact in it (an empty one stays as its sharing says); and only those who manage
-it read its sharing (who it is shared with).
+answer nothing for a kind you do not know. An artifact is `{id, type, title, owner, generalAccess, createdAt,
+updatedAt, trashedAt}`. Roles are `owner`, `editor`, `commenter`, `viewer`.
 
 **A sign-in button of your own** (`auth.signIn`). The site shows `label` on its sign-in page; the button runs `start`,
 which usually redirects to your login page with `callbackUrl` to come back to; the site calls `finish` with the request
@@ -1156,18 +1148,15 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `artifact.import` | `{type: null, bytes, via: 'library'}` | an upload on the home page, before it is unpacked (a computer's publish is `link.publish`) |
 | `artifact.delete` | `{permanent}` | to the trash, deleting from the trash, unpublishing, an agent's delete |
 | `artifact.export` | `{format}` | downloading the artifact's `.zip` (from the site, or by a computer) |
-| `share.change` | `{changes, via, collection?}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. Also asked once for each artifact a collection's sharing comes to reach, after `collection.share`, with `collection` (its id) and `artifact` the artifact reached: a change to the collection's sharing (`changes` is that change), an artifact added to a shared collection, or a shared collection restored from the trash (`changes` is the collection's sharing as it stands: its access, people and working links). So a rule written for an artifact's own sharing holds through a collection too; the first refusal stops the whole collection change. |
+| `share.change` | `{changes, via}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
 | `mcp.connect` | `{client {id, name}}` | approving a remote MCP client |
 | `agent.ask` | `{text, label?}` | a request to the owner's agent from the Ask pane |
-| `collection.create` | `{collection, title, artifacts, via}` (`artifacts`: the ids it is made with; `via`: `site`, `link`) | a new collection, on the site or from the owner's linked computer, once its fields and list are checked. No `artifact`. |
-| `collection.share` | `{collection, changes, artifacts, added?, restore?, via}` (`changes` as in `share.change`; `artifacts`: every artifact it holds once the change is made) | any change to who may open a collection (its access, people, links, guests); artifacts `added` to a collection that is already shared (then `changes` is `{}`); a shared collection restored from the trash (`restore: true`, `changes` is `{}`). No `artifact`. `share.change` follows for each artifact reached. |
 
 A refusal answers 403 with your sentence (`{"code":"not_granted","message":"<your sentence>"}`) and writes
-`plugin.denied` to the audit log. A `share.change` refused for an artifact a collection reaches also says, in `fix`,
-which artifact it was about. Answer nothing for an action you do not know: new ones may be added.
+`plugin.denied` to the audit log. Answer nothing for an action you do not know: new ones may be added.
 
 ### `ctx`, member by member
 

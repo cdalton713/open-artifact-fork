@@ -139,9 +139,6 @@ export type PersonAct =
   | 'share-auto'
   | 'share-settings'
   | 'share-stop'
-  | 'collection-share'
-  | 'collection-stop'
-  | 'collection-follow'
   | 'daemon-restart';
 
 /** What each act is, in the refusal. */
@@ -181,10 +178,6 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   'share-auto': { what: 'Turning automatic updates of a shared artifact on or off', panel: 'run the command' },
   'share-settings': { what: 'Changing a shared artifact’s settings on the web', panel: 'run the command' },
   'share-stop': { what: 'Stopping sharing an artifact to the web', panel: 'run the command' },
-  // A shared collection is a link to many artifacts at once; `auto` adds new ones to it by themselves.
-  'collection-share': { what: 'Sharing a collection to the web (anyone with the link can see its artifacts)', panel: 'share it from the Library' },
-  'collection-stop': { what: 'Stopping sharing a collection to the web', panel: 'stop it from the Library' },
-  'collection-follow': { what: 'Letting a collection add new artifacts by itself (follow auto)', panel: 'run the command' },
   // Every harness's connection drops and every open page reconnects: the person's call, not one session's.
   'daemon-restart': { what: 'Restarting the Open Artifacts daemon (every connected app and open page reconnects)', panel: 'restart it' },
 };

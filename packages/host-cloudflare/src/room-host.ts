@@ -100,7 +100,7 @@ export interface HubLink {
   forget?(room: string): Promise<void>;
   /**
    * The room has (or is about to have) an event connection open: the hub counts it among the live rooms, which are
-   * the only ones an access change of many artifacts at once (a collection's) asks to refresh (`hub.ts`).
+   * the only ones an access change of many artifacts at once asks to refresh (`hub.ts`).
    */
   live?(room: string): Promise<void>;
   /**
@@ -388,7 +388,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
   /**
    * A refresh: the connections that lost access or whose role moved are closed. One that leaves none open lets the hub
    * forget the room (it answers `connections: 0`), so the room forgets it told the hub: the next page that connects
-   * says so again (else a room relisted by no one would miss the next change of a collection).
+   * says so again (else a room relisted by no one would miss the next access change of many artifacts).
    */
   async function refresh(room: RoomConnections, id: string): Promise<{ dropped: number }> {
     const answer = await refreshConnections(room, id);

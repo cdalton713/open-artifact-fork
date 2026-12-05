@@ -570,7 +570,7 @@ and pages' debounce timers while they run, and the room's calls to the site hub 
 Seen under `wrangler dev` (local workerd; `e2e/cloudflare-idle.test.mjs` and `e2e/cloudflare-hibernation.test.mjs`
 assert it): with only WebSockets open and nothing happening for 20–60 s, a new instance of the object took the sockets
 over (`instance` in the debug stats) and wrote no row doing so; a write after that woke the object and reached the
-sockets; a person removed by name, or through a collection set to restricted while the object slept, had their socket
+sockets; a person removed by name while the object slept had their socket
 closed (1000) within a second; and a page joining after a sleep heard everyone's presence as it was. One difference
 from `accept()`: when the object closes a hibernatable socket, the Close frame reaches the page at once, but under
 `wrangler dev` the connection under it ends only some 10–13 s later (measured with a raw client; with `accept()` both
@@ -590,10 +590,9 @@ call (`refreshAccessMany`), then answers. The hub keeps, in its own SQLite, the 
 with none or it went idle) and a queue (`oa_refresh_queue`). Its alarm takes up to 40 due rooms, refreshes 8 at a time
 (each call has 10 s to answer, else it counts as failed), and sets itself again; a failed room is tried again after 1,
 2, 4, 8, 15, 15 and 15 s, then given up and logged. A room that answers with no connection left is dropped from the
-live list. The Link API's collection routes (a put, a sharing change, a delete from a computer) go the same way. When
-the call to the hub fails, the Worker tries it once more a second after it answered (`waitUntil`), then logs a warning
-that names how many artifacts were not refreshed. A collection of 500 artifacts is one hub call in the request and, from the alarm,
-one room call per room with a page open.
+live list. When the call to the hub fails, the Worker tries it once more a second after it answered (`waitUntil`), then
+logs a warning that names how many artifacts were not refreshed. However many artifacts a change reaches, it is one hub
+call in the request and, from the alarm, one room call per room with a page open.
 
 Behind the queue: each write a page makes is checked against the catalog (cached 2 s at most), and a running room reads
 its artifact's access again before the next request when 30 s have passed since it last did, and closes connections

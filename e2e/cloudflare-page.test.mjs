@@ -9,7 +9,7 @@
 //   folder. A db document written in the local folder shows on the open cloud page (pushed, then told to the object's
 //   open core).
 // - The page host reads files only: no API there, and its opaque part opens nothing of another artifact.
-// - The Link says pages run (`hello.features.pages`, with `types`, `share` and `collections`) and takes a page's capabilities (`link.capabilities`); a change
+// - The Link says pages run (`hello.features.pages`, with `types` and `share`) and takes a page's capabilities (`link.capabilities`); a change
 //   made over remote MCP (OAuth) reaches the computer's `.artifact.json`; an uploaded zip that is a page's marker alone
 //   is a page.
 // - A second person joins by the viewer share link: their own page host, they vote (the db rules let every level), do
@@ -262,8 +262,8 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const link = (name, body) =>
       fetch(`${app}/api/open-artifacts.link.${name}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${linkToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const hello = await (await link('hello')).json();
-    // The product Worker runs pages and published types, and shares from the computer (collections are on by default).
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, collections: 1 }, JSON.stringify(hello));
+    // The product Worker runs pages and published types, and shares from the computer.
+    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1 }, JSON.stringify(hello));
     const declared = () => JSON.parse(local('.artifact.json') ?? '{}').capabilities;
     const now = declared();
     assert.equal((await link('capabilities', { id, capabilities: now })).status, 200);

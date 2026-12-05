@@ -343,8 +343,7 @@ describe('the menu bar', () => {
     await app.chrome.evaluate<boolean>(`${card}.querySelector('.oa-act').click(), true`);
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.oa-menu-item[data-action=reveal]')", 5000), 'no Show in Finder in the card menu');
     const labels = await app.chrome.evaluate<string[]>("[...document.querySelectorAll('.oa-menu-item')].map((b) => b.textContent.trim())");
-    // After Share…: Add to collection… (the home page's), then the app's own.
-    assert.deepEqual(labels.slice(4, 7), ['Add to collection…', 'Show in Finder', 'Move To…'], JSON.stringify(labels));
+    assert.deepEqual(labels.slice(4, 6), ['Show in Finder', 'Move To…'], JSON.stringify(labels));
     const reveals = () => app.lines.filter((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)).length;
     let was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('.oa-menu-item[data-action=reveal]').click(), true");

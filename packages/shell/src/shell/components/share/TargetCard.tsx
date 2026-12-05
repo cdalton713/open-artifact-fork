@@ -8,7 +8,7 @@
  *    Share… and its confirmation, and one line for what is locked (a paid feature, coming soon);
  * 3. shared: people with access, general access and the links (changed here, read-only, or managed on the site), and
  *    a notice when the site keeps a live share read-only (`locked`);
- * 4. the content (a snapshot's revision and its collections, a live share's sync and the earlier link that leads to it);
+ * 4. the content (a snapshot's revision, a live share's sync and the earlier link that leads to it);
  * 5. the footer (Stop sharing, the accounts, Sign out).
  */
 

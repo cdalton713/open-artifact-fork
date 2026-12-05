@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, CollectionView, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
 import type { DataPublishInfo } from '../lib/api.ts';
 import type { CloudInfo, ConnectStart, RemoteInfo } from '../lib/publish.ts';
 import type { FailureAction } from '../lib/share-targets.ts';
@@ -146,17 +146,7 @@ export interface SharingState {
   signIns: Record<string, SiteSignIn>;
   confirm: ShareConfirm | null;
   add: AddSite;
-  /** "Add to collection…" under the cards. */
-  collections: CollectionsPicker;
 }
-
-/** The collections picker: closed, loading, the daemon's collections, or a daemon without them (the entry hides). */
-export type CollectionsPicker =
-  | { step: 'closed' }
-  | { step: 'loading' }
-  | { step: 'open'; list: CollectionView[]; busy: string | null; error: string }
-  | { step: 'failed'; error: string }
-  | { step: 'missing' };
 
 /** State of the Shell. */
 export interface ShellState {
@@ -281,7 +271,7 @@ export interface ShellActions {
 
 const EMPTY_SHARE: ShareState = { view: null, unsupported: false, error: '', exports: null, copied: null };
 const EMPTY_WEB_SHARE: WebShareState = { account: null, status: null, signIn: { step: 'idle' }, confirm: { step: 'closed' }, busy: null, error: '' };
-const EMPTY_SHARING: SharingState = { view: null, missing: false, open: null, picked: {}, busy: null, errors: {}, actions: {}, notices: {}, signIns: {}, confirm: null, add: { step: 'closed' }, collections: { step: 'closed' } };
+const EMPTY_SHARING: SharingState = { view: null, missing: false, open: null, picked: {}, busy: null, errors: {}, actions: {}, notices: {}, signIns: {}, confirm: null, add: { step: 'closed' } };
 const EMPTY_PUBLISH: PublishState = { remotes: null, cloud: null, missing: false, connect: { step: 'closed' }, busy: null, error: '', data: null };
 
 /** The Shell's store. */

@@ -338,43 +338,6 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX request_states_outbox ON request_states (outbox_id)',
     ],
   },
-  {
-    version: 14,
-    name: 'collections',
-    // Collections (`app/collections.ts`): several artifacts of one owner under one name, shared together. A collection
-    // has its own general access and `grants_version`; its people, links and guests are rows of `grants`, `links` and
-    // `guests` whose `artifact_id` is the collection's id (`col_…`, which no artifact id can be), told apart by
-    // `object_kind` too (`artifact`, the default, or `collection`). `collection_items` keeps the members in order
-    // (`position` from 0), each with its section (null: before the first); an artifact in the trash keeps its row.
-    statements: [
-      `CREATE TABLE collections (
-        id TEXT PRIMARY KEY,
-        owner_user TEXT NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        sections_json TEXT NOT NULL DEFAULT '[]',
-        cover_artifact_id TEXT,
-        general_access TEXT NOT NULL DEFAULT 'restricted',
-        grants_version INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        trashed_at TEXT
-      )`,
-      'CREATE INDEX collections_owner ON collections (owner_user)',
-      `CREATE TABLE collection_items (
-        collection_id TEXT NOT NULL,
-        artifact_id TEXT NOT NULL,
-        position INTEGER NOT NULL,
-        section TEXT,
-        added_at TEXT NOT NULL,
-        PRIMARY KEY (collection_id, artifact_id)
-      )`,
-      'CREATE INDEX collection_items_artifact ON collection_items (artifact_id)',
-      "ALTER TABLE grants ADD COLUMN object_kind TEXT NOT NULL DEFAULT 'artifact'",
-      "ALTER TABLE links ADD COLUMN object_kind TEXT NOT NULL DEFAULT 'artifact'",
-      "ALTER TABLE guests ADD COLUMN object_kind TEXT NOT NULL DEFAULT 'artifact'",
-    ],
-  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

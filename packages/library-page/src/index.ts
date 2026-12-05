@@ -34,18 +34,3 @@ export { ago, useNow } from './time.ts';
 export { Action, UpdatePanel } from './updates.tsx';
 export * from './settings/index.ts';
 export * from './library/index.ts';
-export { CollectionsView } from './collections/CollectionsView.tsx';
-export { COLLECTIONS_EN, COLLECTIONS_ZH, type CollectionsKey } from './i18n.ts';
-export {
-  collectionsByArtifact,
-  coverOf,
-  groupBySection,
-  itemsBody,
-  moveItem,
-  moveStep,
-  shareCardState,
-  sharedSites,
-  type ItemInput,
-  type SectionGroup,
-  type ShareCardState,
-} from './collections/logic.ts';
