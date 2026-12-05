@@ -132,6 +132,12 @@ export interface ArtifactArgs {
    */
   location?: 'home' | 'workspace';
   /**
+   * publish without url: the library folder to file the new artifact in (`fld_…`, `folders.ts`): how the person
+   * organizes the library page, not where its files go (`folder`). Only when the person or the prompt gave the id; a
+   * folder that is not there is refused (`not_found`) before anything is made. Other calls ignore it.
+   */
+  library_folder?: string;
+  /**
    * import: the copy link of an artifact shared to the web (`https://<host>/a/<id>/copy`), or its share page
    * (`https://<host>/a/<id>`); or the link of a design canvas shared on claude.ai (`https://claude.ai/artifact/<id>`).
    */
@@ -393,6 +399,11 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       enum: ['home', 'workspace'],
       description:
         "publish without url, import: where the new artifact's folder goes when the person asked: workspace (in the project, under the working folder) or home (the person's Open Artifacts folder). Omitted: what the person's settings say. The folder is named from the title either way.",
+    },
+    library_folder: {
+      type: 'string',
+      description:
+        'publish without url: the library folder (fld_..., a folder of the library page that organizes artifacts) to file the new artifact in. Not a folder on disk: that is folder. Only when the person or the prompt gave a folder id; never guess one or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made.',
     },
     source: {
       type: 'string',

@@ -823,6 +823,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       settings: () => this.settings,
       workspaceFoldersOnly: options.workspaceFoldersOnly === true,
       viewUrl: (id) => this.viewUrl(id),
+      libraryFolder: (id) => this.folders.get(id) !== null,
       // The library page, or the home page when this build has none.
       homeUrl: () => `${this.origin}${existsSync(join(this.homeDir, 'library', 'index.html')) ? LIBRARY_PATH : '/'}`,
       openPage: (record) => this.openPage(record),

@@ -6,6 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
@@ -215,4 +216,39 @@ test('folders: an artifact put back from the trash returns to its folder, or to 
   const again = await post<ArtifactView>('artifacts.restore', { id: made.id });
   assert.equal(again.body.folderId, null);
   assert.equal(daemon.store.get(made.id)!.folderId, a.id, 'the record keeps it');
+});
+
+test('Artifact publish files a new artifact in the library folder library_folder names; one that is not there makes nothing', async () => {
+  const caller = { harness: 'myide', session: 'folders-tool', workspace: home };
+  const into = await folder('From the agent');
+  const made = (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Filed by the agent', library_folder: into.id, open: 'never' }, caller)) as { url?: string; error?: unknown };
+  assert.ok(made.url, JSON.stringify(made));
+  const id = made.url!.replace('open-artifacts://artifact/', '');
+  assert.equal(daemon.store.get(id)?.folderId, into.id);
+  assert.equal(daemon.artifactView(daemon.store.get(id)!).folderId, into.id);
+  assert.equal((await listed(id))?.folderId, into.id);
+
+  const plain = (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Not filed', open: 'never' }, caller)) as { url?: string };
+  const plainId = plain.url!.replace('open-artifacts://artifact/', '');
+  assert.equal(daemon.store.get(plainId)?.folderId, undefined, 'without it, as before');
+  assert.equal(daemon.artifactView(daemon.store.get(plainId)!).folderId, null);
+
+  const count = daemon.store.list().length;
+  for (const wrong of ['fld_0000000000nothere', 'Projects', '/tmp/somewhere', 42]) {
+    const target = join(home, `refused-${++n}`);
+    const refused = (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Refused', folder: target, library_folder: wrong }, caller)) as {
+      url?: string;
+      error?: { code: string; message: string };
+    };
+    assert.equal(refused.url, undefined);
+    assert.equal(refused.error?.code, 'not_found', JSON.stringify(wrong));
+    assert.match(refused.error!.message, /library folder/);
+    assert.equal(existsSync(target), false, 'no folder made on disk');
+  }
+  assert.equal(daemon.store.list().length, count, 'no record made');
+
+  // On a call that makes nothing it is ignored, as location is.
+  const wrote = (await daemon.tools.call('Artifact', { action: 'publish', url: plain.url, files: { 'notes.md': 'hi' }, library_folder: 'fld_0000000000nothere' }, caller)) as { error?: unknown };
+  assert.equal(wrote.error, undefined, JSON.stringify(wrote));
+  assert.equal(daemon.store.get(plainId)?.folderId, undefined);
 });

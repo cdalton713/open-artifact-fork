@@ -12,11 +12,14 @@ import { isDshKey, type DshTranslate } from './words.ts';
 
 /**
  * What the input of a new session holds: the `/open-artifacts` skill word with the type, which makes the app load the
- * skill (src/server/skill.ts), then the start of a sentence for the person to finish.
+ * skill (src/server/skill.ts), then the start of a sentence for the person to finish. Made from a library folder's
+ * page (`into`), it also tells the agent to file the artifact there (`library_folder`): before the sentence, so the
+ * sentence still ends where the person goes on typing.
  */
-export function promptFor(typeId: string, title: string, t: DshTranslate): string {
+export function promptFor(typeId: string, title: string, t: DshTranslate, into?: string | null): string {
   const key = `prompt.${typeId}`;
-  return `/open-artifacts ${typeId} ${isDshKey(key) ? t(key) : t('prompt.generic', { type: title })}`;
+  const sentence = isDshKey(key) ? t(key) : t('prompt.generic', { type: title });
+  return `/open-artifacts ${typeId} ${into ? `${t('prompt.folder', { folder: into })} ` : ''}${sentence}`;
 }
 
 /** Copies text, with the old way when the page is not focused or the app refuses the clipboard. */
@@ -59,12 +62,12 @@ export function pageHost(ctx: Pick<ClientContext, 'get'>, t: DshTranslate): Page
   }
   return {
     canCreate: () => typeof nav()?.startSession === 'function',
-    create(type) {
+    create(type, into) {
       const workspace = nav();
       if (typeof workspace?.startSession !== 'function') return;
       // Added after anything already typed in the new session's input, as the app's own prompts are.
       if (type === undefined) workspace.startSession();
-      else workspace.startSession(undefined, { prompt: promptFor(type.id, type.title, t), whenDraftExists: 'append' });
+      else workspace.startSession(undefined, { prompt: promptFor(type.id, type.title, t, into), whenDraftExists: 'append' });
     },
     away: onAnotherDevice,
     pendingWindow,

@@ -183,6 +183,16 @@ describe('words', () => {
     assert.ok(dshEn['prompt.motion'] && dshZh['prompt.motion']);
     assert.equal(promptFor('motion', 'Motion', t), `/open-artifacts motion ${dshEn['prompt.motion']}`);
     assert.equal(promptFor('poster', 'Poster', t), `/open-artifacts poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
+    assert.equal(promptFor('motion', 'Motion', t, null), `/open-artifacts motion ${dshEn['prompt.motion']}`, 'no folder: as before');
+  });
+
+  it("made from a library folder's page, tells the agent to pass library_folder, before the sentence the person finishes", () => {
+    const folder = 'fld_00000000001234567890';
+    const en = promptFor('motion', 'Motion', dshTranslator(undefined), folder);
+    assert.equal(en, `/open-artifacts motion (When you create it, pass library_folder: "${folder}" to file it in this library folder.) ${dshEn['prompt.motion']}`);
+    const zh = promptFor('docs', 'Docs', dshTranslator((key) => (dshZh as Record<string, string>)[key] ?? key), folder);
+    assert.equal(zh, `/open-artifacts docs （新建时传 library_folder: "${folder}"，放进作品库的这个文件夹。） ${dshZh['prompt.docs']}`);
+    assert.ok(en.endsWith(dshEn['prompt.motion']) && zh.endsWith(dshZh['prompt.docs']));
   });
 });
 
