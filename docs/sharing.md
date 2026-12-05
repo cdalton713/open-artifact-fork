@@ -37,10 +37,17 @@ what it offers your account).
    and for a snapshot **Update now**, **Automatic updates** and **Allow copies**; then **Stop sharing** (it asks first).
    The account row names who is signed in (for each way, when they differ), with Sign out and **Manage all shares**.
 
+This network's card, for a type that cannot be shared on the network yet, stays one row that says so ("Can't be shared
+on the network yet: Page stays on this computer"), with no Share. The people field takes only the kinds of people the
+site shares with: on a site that shares by email address only, it says so under the field and refuses a whole domain
+before anything is sent. Someone the artifact was shared with whose kind the site no longer allows (a whole domain, a
+group) is greyed, says they no longer have access, and offers only Remove. The site's own Share panel (a site you run,
+`OA_SHARE_PEOPLE`) does the same.
+
 On a shared card, picking the other way turns the share into it, after one confirmation that says what happens
 ([below](#turning-a-share-into-the-other-way)). A snapshot turned live keeps one card: the live artifact, with the
 earlier link and **Copy** (it leads to the live one). What was done but not finished is said under the card; a step that
-failed says where it stopped, in the daemon's words.
+failed says which step it stopped at and which were done before it.
 
 When the site keeps a live share read-only because your plan changed, the card says so, with **Turn back into a
 snapshot** and **Upgrade**. Sharing live on a plan without it says that it needs another plan, with **Upgrade**. When
@@ -271,7 +278,12 @@ offers. The built-in sites are refused (turn `official` off instead). A site whe
 naming the artifacts: stop them first. A site connected through the Link that still has published artifacts is refused too,
 unless `--force`, which leaves them local only (as `remote remove --force` does). Removing the default site while
 [automatic sharing](#automatic-sharing) is on turns automatic sharing off, and the command says so: the site that is the
-default now does not start receiving every new artifact without you deciding it.
+default now does not start receiving every new artifact without you deciding it. Settings → Sharing on the home page
+says the same before you remove it, and after.
+
+On the home page, Settings → Sharing lists the sites with what each offers and who this computer is signed in as: on a
+site with both ways, one line per way when they are different accounts. Signed in for one way only, the row offers
+**Sign in for live** (or for the version you update), which is its own approval, at the site's live address for live.
 
 ### Automatic sharing
 

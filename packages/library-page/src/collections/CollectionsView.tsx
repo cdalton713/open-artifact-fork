@@ -40,15 +40,16 @@ import {
   sharedSites,
   toSection,
 } from './logic.ts';
+import { typeNameOf } from '../settings/logic/usage.ts';
 import { AskDialog, CollectionCover, errorText, NameDialog, useArtifactsById, useCollectionsApi } from './shared.tsx';
 
 /** The drag's data type: an artifact of the collection being moved. */
 const DRAG_TYPE = 'application/x-open-artifacts-collection-item';
 
-/** A type's name: the page's word for it, else the library's title. */
+/** A type's short name: the page's word for it, else the library's title without its bracketed part ("Page"). */
 function typeName(t: Translate, id: string, title?: string): string {
   const key = `type.${id}`;
-  return isKey(key) ? t(key) : title || id;
+  return typeNameOf(isKey(key) ? t(key) : title, id);
 }
 
 /** Where a site is called in the page's words. */
@@ -417,6 +418,15 @@ function CollectionPage({ t, id }: { t: Translate; id: string }) {
   useEffect(() => {
     void load();
   }, [load, changes]);
+  // The daemon's word of this collection: read it again when it changed, take a send's progress as it comes. One that
+  // was removed is not read again (its status answers 404); the page that removed it has left it already.
+  const collectionEvent = usePage((s) => s.collectionEvent);
+  useEffect(() => {
+    const event = collectionEvent?.event;
+    if (!event || event.id !== id) return;
+    if (event.type === 'collections/progress') setAnswer((now) => (now ? { ...now, progress: { ...now.progress, [event.site]: event.progress } } : now));
+    else if (!event.removed) void load();
+  }, [collectionEvent, id, load]);
 
   useLayoutEffect(() => {
     const page = root.current?.closest('.oa-page') ?? root.current;
@@ -550,7 +560,7 @@ function CollectionPage({ t, id }: { t: Translate; id: string }) {
     const items = [...collection.items, ...ids.filter((a) => !collection.items.some((item) => item.artifact === a)).map((artifact) => ({ artifact, added_at: at, summary: summaryOf(artifact), ...(section ? { section } : {}) }))];
     void change({ ...collection, items, suggested: collection.suggested.filter((s) => !ids.includes(s.id)) }, () =>
       api.call('collections.items', { body: { id, add: ids, ...(section ? { section } : {}) } }),
-    ).then(() => sites.length && setSaid(addedNote(t, sites, label(t))));
+    ).then(() => sites.length && setSaid(addedNote(t, sites, label(t), (site) => collection.shares[site]?.auto === true)));
   };
   const dismiss = (ids: string[]) => {
     void change({ ...collection, suggested: collection.suggested.filter((s) => !ids.includes(s.id)) }, () => api.call('collections.items', { body: { id, dismiss: ids } }));
@@ -558,11 +568,8 @@ function CollectionPage({ t, id }: { t: Translate; id: string }) {
   const addSection = (name: string) => update({ sections: [...sections, cleanSection(name)] }, { sections: [...sections, cleanSection(name)] });
   const renameTo = (from: string, to: string) => {
     const plan = renameSection(collection.items, sections, from, to);
-    // Two calls: the sections (the daemon moves the old one's items to no section), then the items back in it.
-    void change(withItems(plan.items, { sections: plan.sections }), async () => {
-      await api.call('collections.update', { body: { id, sections: plan.sections } });
-      return api.call<{ collection: CollectionView }>('collections.items', { body: { id, items: itemsBody(plan.items, plan.sections) } });
-    });
+    // One call: the daemon renames it in place, its artifacts staying in it.
+    void change(withItems(plan.items, { sections: plan.sections }), () => api.call('collections.update', { body: { id, renameSection: { from, to: cleanSection(to) } } }));
   };
   const dropSection = (name: string) => {
     const plan = removeSection(collection.items, sections, name);
@@ -642,11 +649,19 @@ function CollectionPage({ t, id }: { t: Translate; id: string }) {
           <p className="oa-set-hint">{sourceName ? t('col.sugg.bodySource', { source: sourceName }) : t('col.sugg.body')}</p>
           <ul className="oa-col-suggested-list">
             {collection.suggested.map((s) => (
-              <li key={s.id} data-artifact={s.id} style={typeStyle(s.type)}>
+              <li key={s.id} data-artifact={s.id} data-source={(s as { source?: string }).source ?? ''} style={typeStyle(s.type)}>
                 <span className="oa-menu-glyph">
                   <TypeIcon type={s.type} size={16} />
                 </span>
-                <span className="oa-col-choice-label">{s.title}</span>
+                <span className="oa-col-choice-label">
+                  {s.title}
+                  {(s as { source?: string }).source === 'agent' && (
+                    <span className="oa-set-muted" data-testid="collection-suggested-agent">
+                      {' · '}
+                      {t('col.sugg.fromAgent')}
+                    </span>
+                  )}
+                </span>
                 <button type="button" className="oa-set-btn" data-variant="primary" data-testid="collection-suggested-add" onClick={() => add([s.id], null)}>
                   {t('col.sugg.add')}
                 </button>

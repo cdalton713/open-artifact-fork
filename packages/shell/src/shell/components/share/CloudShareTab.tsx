@@ -6,7 +6,7 @@
 
 import type { GeneralAccess, ShareCloudView, ShareView } from '@openartifactsai/protocol';
 import { SwitchInput } from '@openartifactsai/ui';
-import { accessRequest, roleOf, settingRequest, showsRoleLinks } from '../../../lib/cloud.ts';
+import { accessRequest, peopleKindsOf, roleOf, settingRequest, showsRoleLinks } from '../../../lib/cloud.ts';
 import { t } from '../../../lib/i18n.ts';
 import { changeCloudShare, refreshShare } from '../../actions.ts';
 import { useAgentName } from '../../hooks.ts';
@@ -32,6 +32,8 @@ function SettingRow({ label, checked, onChange }: { label: string; checked: bool
 export function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCloudView }) {
   const agent = useAgentName();
   const role = useShell((state) => roleOf(state.boot));
+  // The kinds of people this site shares with by name (`OA_SHARE_PEOPLE`); a host that does not say allows every kind.
+  const kinds = useShell((state) => state.boot?.cloud?.people);
   const change: ShareChange = (request) => changeCloudShare(request);
   const copy = (
     <div className="mt-4 flex justify-end">
@@ -51,7 +53,7 @@ export function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCl
   }
   return (
     <>
-      <PeopleBlock view={view} change={change} />
+      <PeopleBlock view={view} change={change} kinds={peopleKindsOf(kinds)} />
       <AccessBlock>
         <SiteAccess current={cloud.access} choices={ACCESS_LEVELS} onPick={(access) => void change(accessRequest(access))} />
       </AccessBlock>

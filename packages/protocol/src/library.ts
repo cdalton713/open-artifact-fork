@@ -11,13 +11,14 @@ import { OpenArtifactsError } from './errors.ts';
 import type { ResolvedEntry, TypeRuntime, TypeScope } from './manifest.ts';
 import type { LinkSiteType, SiteTypeDetail } from './link.ts';
 import type { ArtifactWebShare, WebShareProgress } from './share.ts';
-import type { ShareTargetSummary } from './sites.ts';
+import type { ShareTargetSummary, SitePeopleKind } from './sites.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { SessionRef } from './refs.ts';
 import type { ArtifactRole, ShareCloudView } from './type-server.ts';
 import type { WorkspaceDirectoryIdentity } from './workspace-files.ts';
 import { SAMPLE_LIBRARY_ROUTES, type SampleLibraryEvent } from './sample.ts';
 import type { PageMcpLibraryEvent } from './page-mcp.ts';
+import type { CollectionsLibraryEvent } from './collections.ts';
 import type { ArtifactRequest, RequestState } from './wake.ts';
 
 /** The record the daemon keeps for one artifact (`artifacts/<id>.json`). */
@@ -418,7 +419,9 @@ export type LibraryEvent =
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
-  | PageMcpLibraryEvent;
+  | PageMcpLibraryEvent
+  /** `collections/changed`, `collections/progress`: a collection changed, or a send of it moved on (collections.ts). */
+  | CollectionsLibraryEvent;
 
 /** `POST /api/open-artifacts.artifacts.create`. */
 export interface CreateArtifactRequest {
@@ -983,6 +986,12 @@ export interface ShellCloud {
    * (`OA_SAMPLE=off`, or a host that predates it).
    */
   sample?: SiteSampleConfig;
+  /**
+   * The kinds of people the site lets an artifact be shared with by name (`OA_SHARE_PEOPLE`): the Share panel's "Add
+   * people" field takes only these, and a member of another kind is shown as having no access. Empty: nobody by name.
+   * Absent: every kind (a host that predates it, or one that allows all three).
+   */
+  people?: SitePeopleKind[];
 }
 
 /** {@link ShellCloud.sample}: the site's `OA_SAMPLE` and `OA_SAMPLE_ENDPOINTS`. */

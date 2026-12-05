@@ -5,7 +5,9 @@
  * for why an artifact is left out of a shared copy. It runs under `node --test`.
  */
 import {
+  accessStanding,
   LOCAL_SITE,
+  roleStanding,
   type CollectionEnded,
   type CollectionItemView,
   type CollectionShare,
@@ -13,6 +15,11 @@ import {
   type CollectionShareProgress,
   type CollectionShareView,
   type CollectionView,
+  type GeneralAccess,
+  type OptionStanding,
+  type ShareRequest,
+  type ShareRole,
+  type ShareView,
   type SitesView,
   type SiteView,
 } from '@openartifactsai/protocol';
@@ -264,6 +271,11 @@ export type ShareCardState =
       waiting: number;
       /** Something here is not on the site yet (members added or changed, the list changed). */
       behind: boolean;
+      /**
+       * What is behind, when the daemon says (`CollectionSiteShare.behindBy`): the list, and how many artifacts have a
+       * revision here newer than the one people see. `null`: the daemon does not say.
+       */
+      behindBy: { list: boolean; members: number } | null;
       /** The last send ended with a failure (some artifacts left out, or the list not sent). */
       failed: CollectionShareProgress | null;
     };
@@ -271,8 +283,8 @@ export type ShareCardState =
 /**
  * A card's state from the daemon's `collections.share.status` (or a share route's answer): a send under way, shared
  * (with its counts, what is left out and whether an update would send anything), ended by the site, or not shared.
- * `behind` is a member waiting or changed, or the collection changed here after the list was last sent (its
- * `updatedAt` past the share's `updated_at`: both are this computer's and the site's clocks, close enough here).
+ * `behind` is the daemon's (`CollectionSiteShare.behind`); from a daemon that does not say it, a member waiting or changed,
+ * or the collection changed here after the list was last sent (its `updatedAt` past the share's `updated_at`).
  */
 export function shareCardState(answer: Pick<CollectionShareView, 'collection' | 'progress'>, site: string): ShareCardState {
   const { collection } = answer;
@@ -297,7 +309,9 @@ export function shareCardState(answer: Pick<CollectionShareView, 'collection' | 
     } else if (state.state === 'waiting') waiting++;
     else leftOut.push({ artifact: item.artifact, title, code: state.reason?.code ?? '', message: state.reason?.message ?? '' });
   }
-  const listChanged = Date.parse(collection.updatedAt) > Date.parse(share.updated_at);
+  const said = (share as { behind?: unknown }).behind;
+  const by = (share as { behindBy?: { list?: unknown; members?: unknown } }).behindBy;
+  const behind = typeof said === 'boolean' ? said : waiting > 0 || changed || Date.parse(collection.updatedAt) > Date.parse(share.updated_at);
   return {
     kind: 'on',
     share,
@@ -305,9 +319,93 @@ export function shareCardState(answer: Pick<CollectionShareView, 'collection' | 
     total: collection.items.length,
     leftOut,
     waiting,
-    behind: waiting > 0 || changed || listChanged,
+    behind,
+    behindBy: behind && by && typeof by === 'object' ? { list: by.list === true, members: Array.isArray(by.members) ? by.members.length : 0 } : null,
     failed: progress?.phase === 'failed' ? progress : null,
   };
+}
+
+/** What is behind, in words ("the list and 2 artifacts"); '' when the daemon does not say or it is nothing. */
+export function behindText(t: Translate, by: { list: boolean; members: number } | null): string {
+  if (!by) return '';
+  const parts = [by.list ? t('col.share.behindList') : '', by.members === 1 ? t('col.share.behindOne') : by.members > 1 ? t('col.share.behindMany', { count: String(by.members) }) : ''].filter(Boolean);
+  return parts.length ? t('col.share.behindWhat', { what: parts.join(t('col.share.and')) }) : '';
+}
+
+// ---- a live collection's sharing ----------------------------------------------------------------------------------------
+
+/** How an option of a live collection's sharing stands on a site: offered, or why not (`upgrade`, `upcoming`, `unavailable`). */
+export interface LiveChoice<T extends string> {
+  value: T;
+  standing: OptionStanding;
+}
+
+/** The general access a live collection on the site can have, each with its standing; those the site never names left out. */
+export function liveAccessChoices(site: Pick<SiteView, 'caps'>): LiveChoice<GeneralAccess>[] {
+  return (['restricted', 'link', 'public'] as const)
+    .map((value) => ({ value, standing: accessStanding(site.caps, 'live', value) }))
+    .filter((choice) => choice.standing === 'available' || choice.standing === 'upgrade' || choice.standing === 'upcoming');
+}
+
+/** The roles a live collection's link can give on the site, each with its standing; those the site never names left out. */
+export function liveRoleChoices(site: Pick<SiteView, 'caps'>): LiveChoice<ShareRole>[] {
+  return (['viewer', 'commenter', 'editor'] as const)
+    .map((value) => ({ value, standing: roleStanding(site.caps, 'live', value) }))
+    .filter((choice) => choice.standing === 'available' || choice.standing === 'upgrade' || choice.standing === 'upcoming');
+}
+
+/** The words for a general access: `link` reads "Anyone signed in with the link" where a link works only for people signed in. */
+export function accessKey(access: GeneralAccess, site: Pick<SiteView, 'caps'>): Key {
+  if (access === 'restricted') return 'col.access.restricted';
+  if (access === 'public') return 'col.access.public';
+  return site.caps.live?.guests === false ? 'col.access.linkSignedIn' : 'col.access.link';
+}
+
+/** A choice's label with why it cannot be picked: "· Paid feature · Upgrade", "· Coming soon". */
+export function choiceLabel(t: Translate, label: string, standing: OptionStanding): string {
+  if (standing === 'upgrade') return `${label} · ${t('col.lock.upgrade')}`;
+  if (standing === 'upcoming') return `${label} · ${t('col.lock.upcoming')}`;
+  return label;
+}
+
+/** The role the collection's link gives now: the highest whose link is on; `viewer` when none says. */
+export function linkRoleOf(sharing: Pick<ShareView, 'links'> | null | undefined): ShareRole {
+  for (const role of ['editor', 'commenter', 'viewer'] as const) if (sharing?.links?.[role]?.on) return role;
+  return 'viewer';
+}
+
+/** The sharing change that makes the link give `role`: its link on, the other roles' links the site offers off. */
+export function linkRoleChange(site: Pick<SiteView, 'caps'>, role: ShareRole): Pick<ShareRequest, 'links'> {
+  const offered = site.caps.live?.roles ?? [];
+  const links: Partial<Record<ShareRole, boolean>> = { [role]: true };
+  for (const other of offered) if (other !== role) links[other] = false;
+  return { links };
+}
+
+/** Whether the site lets a live collection be shared with people by email address (`SyncCaps.people`). */
+export const sharesByEmail = (site: Pick<SiteView, 'caps'>): boolean => !!site.caps.live?.people?.includes('email');
+
+const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+/** Email addresses typed into the people field (split at commas, semicolons and spaces), and what is not one. */
+export function parseEmails(text: string): { emails: string[]; invalid: string[] } {
+  const emails: string[] = [];
+  const invalid: string[] = [];
+  for (const entry of text.split(/[\s,;]+/).map((part) => part.trim()).filter(Boolean)) {
+    if (EMAIL.test(entry)) {
+      const email = entry.toLowerCase();
+      if (!emails.includes(email)) emails.push(email);
+    } else invalid.push(entry);
+  }
+  return { emails, invalid };
+}
+
+/** A failure of a send in the page's words: its title, and why (the page's sentence for a known code, else the daemon's). */
+export function failureLines(t: Translate, progress: Pick<CollectionShareProgress, 'failures' | 'error' | 'code'> | null, titleOf: (id: string) => string): Array<{ artifact: string; text: string }> {
+  if (!progress) return [];
+  const failures = Array.isArray(progress.failures) ? progress.failures : [];
+  if (failures.length) return failures.map((failure) => ({ artifact: failure.artifact, text: `${failure.title ?? titleOf(failure.artifact)} — ${leftOutReason(t, failure.code ?? '', failure.message)}` }));
+  return progress.error ? [{ artifact: '', text: progress.error }] : [];
 }
 
 /** The account's share places a send would use, from the facts: whether it fits, and how many would be left after. */
@@ -341,6 +439,8 @@ export function sizeText(bytes: number, lang: string): string {
 /** The page's words for why an artifact is left out of a shared copy, by the daemon's code. */
 const REASONS: Record<string, Key> = {
   hidden: 'col.reason.hidden',
+  quota_exceeded: 'col.reason.quota',
+  upgrade_required: 'col.reason.upgrade',
   missing: 'col.reason.missing',
   conflict: 'col.reason.conflict',
   unsupported_type: 'col.reason.unsupportedType',
@@ -359,8 +459,18 @@ export function leftOutReason(t: Translate, code: string, message: string): stri
 /** "1 artifact", "3 artifacts". */
 export const countText = (t: Translate, count: number): string => (count === 1 ? t('col.count.one') : t('col.count.many', { count: String(count) }));
 
-/** The words under a new item when the collection is shared: it goes up at the next update. Empty when shared nowhere. */
-export function addedNote(t: Translate, sites: readonly string[], label: (site: string) => string): string {
+/**
+ * The words under a new item when the collection is shared: it goes up at the next update, or in a moment where the
+ * share updates by itself (`auto`: the daemon sends a person's change after a short delay). Empty when shared nowhere.
+ */
+export function addedNote(t: Translate, sites: readonly string[], label: (site: string) => string, auto: (site: string) => boolean = () => false): string {
   if (!sites.length) return '';
-  return t('col.addedNote', { sites: sites.map(label).join(t('col.listSep')) });
+  const soon = sites.filter(auto);
+  const later = sites.filter((site) => !auto(site));
+  return [
+    soon.length ? t('col.addedNoteSoon', { sites: soon.map(label).join(t('col.listSep')) }) : '',
+    later.length ? t('col.addedNote', { sites: later.map(label).join(t('col.listSep')) }) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }

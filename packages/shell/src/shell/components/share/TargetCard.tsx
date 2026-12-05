@@ -12,10 +12,10 @@
  * 5. the footer (Stop sharing, the accounts, Sign out).
  */
 
-import { type GeneralAccess, type ShareRole, type ShareSiteView, type SyncMode, type WebShareEnded } from '@openartifactsai/protocol';
+import { type GeneralAccess, type ShareRole, type ShareSiteView, type SitePeopleKind, type SyncMode, type WebShareEnded } from '@openartifactsai/protocol';
 import { ChevronDown, ChevronRight, Globe, LoaderCircle, Lock, Network, TriangleAlert } from 'lucide-react';
 import { Button, cn } from '@openartifactsai/ui';
-import { accessRequest } from '../../../lib/cloud.ts';
+import { accessRequest, peopleKindsOf } from '../../../lib/cloud.ts';
 import { locale, t } from '../../../lib/i18n.ts';
 import { hostLabel } from '../../../lib/publish.ts';
 import {
@@ -36,6 +36,7 @@ import {
   type LockedPart,
   type SyncOption,
 } from '../../../lib/share-targets.ts';
+import { typeNameOf } from '../../../lib/usage.ts';
 import { endedText } from '../../../lib/web-share.ts';
 import { shellLink } from '../../actions.ts';
 import { openExternal } from '../../bridge.ts';
@@ -169,12 +170,21 @@ function LocalCannot() {
         </Circle>
         <div className="min-w-0 flex-1">
           <div>{t('onlyThisComputer')}</div>
-          <div className="text-xs text-fg-muted">{t('cannotShare', { type: boot.typeTitle })}</div>
+          <div className="text-xs text-fg-muted">{t('cannotShare', { type: typeNameOf(boot.typeTitle, boot.type) })}</div>
         </div>
         <CopyButton which="page" url={shellLink()} />
       </div>
     </AccessBlock>
   );
+}
+
+/**
+ * The kinds of people the site lets an artifact shared as `sync` be shared with by name: what it says for that way
+ * (none when it names none), every kind for a site that says nothing of that way.
+ */
+function siteKinds(card: ShareSiteView, sync: SyncMode | null): SitePeopleKind[] {
+  const caps = sync ? card.site.caps[sync] : undefined;
+  return caps ? peopleKindsOf(caps.people ?? []) : peopleKindsOf(undefined);
 }
 
 /** A shared card's people, general access and links, for the way it shares. */
@@ -210,7 +220,7 @@ function SharingBlocks({ card, sync }: { card: ShareSiteView; sync: SyncMode | n
   const copy = (which: string, url: string): void => void copySiteLink(which, url);
   return (
     <>
-      {blocks.people && editable ? <PeopleBlock view={editable} change={change} roles={offeredRoles} /> : null}
+      {blocks.people && editable ? <PeopleBlock view={editable} change={change} roles={offeredRoles} kinds={siteKinds(card, sync)} /> : null}
       {blocks.access && choices.length ? (
         <AccessBlock>
           <SiteAccess current={shown} choices={choices} signedIn={signedIn} onPick={blocks.editable ? (access: GeneralAccess) => void change(accessRequest(access)) : undefined} />
@@ -399,7 +409,8 @@ export function TargetCard({ card, enabled, ended }: { card: ShareSiteView; enab
   const blocks = blocksOf(card, picked);
   const name = local ? t('siteLocal') : siteName(card.site);
   const host = card.site.url ? hostLabel(card.site.url) : name;
-  const summary = cardSummary(card);
+  const boot = useBoot();
+  const summary = cardSummary(card, typeNameOf(boot.typeTitle, boot.type));
   const options = local ? null : syncOptions(card);
   const shared = !!card.target;
   const endedSaid = !shared && ended ? endedText(ended) : null;
@@ -437,7 +448,7 @@ export function TargetCard({ card, enabled, ended }: { card: ShareSiteView; enab
           <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-2">
             <SiteIcon card={card} />
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1" title={local && card.refusal ? card.refusal.message : undefined}>
             <span className="flex items-center gap-1.5">
               <span className="truncate font-medium" data-share-name="">
                 {name}

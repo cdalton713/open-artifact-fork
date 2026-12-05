@@ -495,11 +495,50 @@ export function blocksOf(card: ShareSiteView, picked?: SyncMode | null): CardBlo
 
 // ---- a card's one line, collapsed -----------------------------------------------------------------------------------
 
-/** What a collapsed card says beside its name. */
-export function cardSummary(card: ShareSiteView): Said {
+/** Automatic sharing's state on an unshared card (`ShareSiteView.autoShare`), read with care; null when it says none. */
+export function autoShareOf(card: Pick<ShareSiteView, 'target'>): { state: 'pending' | 'failed'; message: string; code: string } | null {
+  const value = (card as { autoShare?: { state?: unknown; message?: unknown; code?: unknown } }).autoShare;
+  if (card.target || !value || (value.state !== 'pending' && value.state !== 'failed')) return null;
+  return { state: value.state, message: typeof value.message === 'string' ? value.message : '', code: typeof value.code === 'string' ? value.code : '' };
+}
+
+/** The steps of turning a share into the other way, in words (`ShareConvertStep`). */
+const CONVERT_STEPS: Record<string, MessageKey> = {
+  publish: 'convertStepPublish',
+  redirect: 'convertStepRedirect',
+  pull: 'convertStepPull',
+  send: 'convertStepSend',
+  unredirect: 'convertStepUnredirect',
+  unpublish: 'convertStepUnpublish',
+};
+
+/**
+ * Where turning a share into the other way stopped (`ShareConvertFailure`, the refusal's `current`), in words: the step
+ * it stopped at and those done before it. Null when the refusal does not say, or names a step the page does not know.
+ */
+export function convertStopped(current: unknown, error: string): Said | null {
+  if (!current || typeof current !== 'object') return null;
+  const { step, done } = current as { step?: unknown; done?: unknown };
+  const at = typeof step === 'string' ? CONVERT_STEPS[step] : undefined;
+  if (!at) return null;
+  const before = (Array.isArray(done) ? done : []).map((one) => (typeof one === 'string' ? CONVERT_STEPS[one] : undefined)).filter((key): key is MessageKey => !!key);
+  return { key: before.length ? 'convertStoppedAfter' : 'convertStoppedAt', vars: { step: at, done: before.join('|'), error } };
+}
+
+/** The codes of `SharesView.warningDetails` the page has its own words for. */
+export const WARNING_WORDS: Record<string, MessageKey> = {
+  redirect_unsupported: 'warnRedirectUnsupported',
+  redirect_failed: 'warnRedirectFailed',
+};
+
+/**
+ * What a collapsed card says beside its name. This network's card for a type that cannot be shared on it says why
+ * (`type`: the type's short name), as that card stays one row.
+ */
+export function cardSummary(card: ShareSiteView, type?: string): Said {
   const target = card.target;
   if (isLocal(card)) {
-    if (card.refusal) return { key: 'shareCardCannot' };
+    if (card.refusal) return card.refusal.code === 'unsupported' && type ? { key: 'shareCardCannotType', vars: { type } } : { key: 'shareCardCannot' };
     const view = card.local;
     if (!view?.lan) return { key: 'onlyThisComputer' };
     const joined = view.guests?.length ?? 0;
@@ -513,6 +552,9 @@ export function cardSummary(card: ShareSiteView): Said {
     if (target.sync === 'snapshot') return { key: 'shareCardSnapshot' };
     return { key: 'shareCardLive' };
   }
+  // Automatic sharing has not got it here yet: being shared by itself, or its last try failed.
+  const auto = autoShareOf(card);
+  if (auto) return auto.state === 'pending' ? { key: 'shareCardAutoPending' } : { key: 'shareCardAutoFailed', vars: { error: auto.message || auto.code || '' } };
   if (card.site.state === 'offline') return { key: 'shareCardOffline' };
   if (card.site.state === 'unsupported') return { key: 'shareCardUnsupported' };
   if (card.site.state === 'signed_out') return { key: 'shareCardSignedOut' };
@@ -523,8 +565,9 @@ export function cardSummary(card: ShareSiteView): Said {
 
 /**
  * Which cards are open, by site. The first time the panel has the view: the cards with a share; with none anywhere,
- * the default site's and this network's (where the panel always had its network sharing). After that a card that
- * becomes shared opens, and nothing closes by itself: what the person opened or closed stays so.
+ * the default site's and this network's (where the panel always had its network sharing), unless the artifact cannot
+ * be shared on the network (that card stays one row that says why). After that a card that becomes shared opens, and
+ * nothing closes by itself: what the person opened or closed stays so.
  */
 export function openCards(previous: Readonly<Record<string, boolean>> | null, view: Pick<SharesView, 'sites'>): Record<string, boolean> {
   if (previous) {
@@ -538,7 +581,7 @@ export function openCards(previous: Readonly<Record<string, boolean>> | null, vi
     for (const card of shared) open[card.site.id] = true;
     return open;
   }
-  for (const card of view.sites) if (card.site.isDefault || isLocal(card)) open[card.site.id] = true;
+  for (const card of view.sites) if (card.site.isDefault || (isLocal(card) && !card.refusal)) open[card.site.id] = true;
   return open;
 }
 

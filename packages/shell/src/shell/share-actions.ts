@@ -10,9 +10,9 @@ import { LOCAL_SITE, type CollectionView, type ShareRequest, type WebShareProgre
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
 import { copyText } from '../lib/format.ts';
-import { t } from '../lib/i18n.ts';
+import { t, type MessageKey } from '../lib/i18n.ts';
 import { checkHostAddress, connectFailure, publishFailure, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
-import { failureAction, openCards, sharesRouteMissing, siteName, type FailureAction } from '../lib/share-targets.ts';
+import { convertStopped, failureAction, openCards, sharesRouteMissing, siteName, WARNING_WORDS, type FailureAction } from '../lib/share-targets.ts';
 import { webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { copyShareLink, refreshArtifact, refreshDataPublish, refreshRemotes, refreshShare, refreshWebShare } from './actions.ts';
 import { openExternal } from './bridge.ts';
@@ -52,7 +52,13 @@ function failureText(site: string, error: unknown, what: Kind = 'other'): string
   if (failure.code === 'upgrade_required') return t('shareUpgradeRequired', { site: card ? siteName(card.site) : site });
   if (failure.code === 'scope_missing') return t('shareScopeMissing');
   // Turning a share into the other way stops where it failed, and the daemon says where: its words.
-  if (what === 'convert' && failure.status !== 0) return t('convertFailed', { error: failure.message });
+  if (what === 'convert' && failure.status !== 0) {
+    const stopped = convertStopped(failure.current, failure.message);
+    if (!stopped) return t('convertFailed', { error: failure.message });
+    const vars = stopped.vars as { step: MessageKey; done: string; error: string };
+    const done = vars.done ? vars.done.split('|').map((key) => t(key as MessageKey)).join(t('convertStepSep')) : '';
+    return t(stopped.key, { step: t(vars.step), done, error: vars.error });
+  }
   const sync = card?.target?.sync ?? useShell.getState().sharing.picked[site] ?? card?.offers[0] ?? 'snapshot';
   if (sync === 'live') {
     const plain: Failure = { code: failure.code, message: failure.message, status: failure.status };
@@ -77,6 +83,13 @@ function setError(site: string, message: string, action: FailureAction | null = 
 function fail(site: string, error: unknown, what: Kind = 'other'): void {
   const action = error instanceof ApiError && site !== LOCAL_SITE ? failureAction(error) : null;
   setError(site, failureText(site, error, what), action);
+}
+
+/** What a change did not do, in the page's words where the daemon gives a code it knows (`warningDetails`), else its own. */
+function warningsOf(view: Pick<SharesView, 'warnings' | 'warningDetails'>): string[] | undefined {
+  const details = Array.isArray(view.warningDetails) ? view.warningDetails : null;
+  if (!details?.length) return view.warnings;
+  return details.map((detail) => (WARNING_WORDS[detail.code] ? t(WARNING_WORDS[detail.code]!) : detail.message));
 }
 
 /** What a change did not do (`warnings`), on its card until the next change there; or nothing. */
@@ -150,7 +163,7 @@ async function run(site: string, what: string, call: (id: string) => Promise<Sha
   try {
     const view = await call(idOf());
     take(view);
-    setNotices(site, view.warnings);
+    setNotices(site, warningsOf(view));
     void refreshArtifact();
     return true;
   } catch (error) {

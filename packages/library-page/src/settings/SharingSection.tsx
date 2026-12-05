@@ -5,7 +5,7 @@
  * the list the default site, automatic sharing and sharing to the web as a whole. Every change is one of the daemon's
  * `sites.*` routes (`SITES_ROUTES`), which refuse a caller inside an agent's session: sharing stays the person's click.
  */
-import { LOCAL_SITE, type SiteProbe, type SiteSignInResult, type SiteSignInStart, type SitesView, type SiteView } from '@openartifactsai/protocol';
+import { LOCAL_SITE, type SiteProbe, type SiteSignInResult, type SiteSignInStart, type SitesView, type SiteView, type SyncMode } from '@openartifactsai/protocol';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
 import { Menu } from '../components/Menu.tsx';
@@ -14,13 +14,17 @@ import { errorCode } from '../library/routes.ts';
 import { Icon, ICON } from '../look.tsx';
 import { usePage } from '../store.ts';
 import {
+  accountLines,
   autoShareOf,
   defaultChoices,
   mayAskPlainHttp,
   offByPreset,
   offersNone,
+  removeTurnsAutoOff,
+  secondSignIn,
   siteAddressOf,
   siteHost,
+  signInHost,
   siteOffers,
   turnOffPlan,
   type TurnOffPlan,
@@ -31,8 +35,8 @@ import { errorText, Loading, Tag, useSettings } from './shared.tsx';
 /** How long one `sites.add.wait` waits, ms (the daemon waits at most a minute). */
 const WAIT_MS = 15_000;
 
-/** A device approval under way, as the row (or the add dialog) shows it. */
-export type SignIn = Pick<SiteSignInStart, 'site' | 'user_code' | 'verification_uri' | 'verification_uri_complete'> & { opened: boolean };
+/** A device approval under way, as the row (or the add dialog) shows it; `sync`: the way it signs in for, when it says. */
+export type SignIn = Pick<SiteSignInStart, 'site' | 'user_code' | 'verification_uri' | 'verification_uri_complete'> & { opened: boolean; sync?: SyncMode };
 
 /** `sites.settings` with `stopShares` answers what it stopped and what it could not. */
 type SettingsAnswer = SitesView & { stopped?: string[]; failed?: { id: string; message: string }[] };
@@ -95,7 +99,7 @@ function SiteRow({
   signIn: SignIn | null;
   onSwitch(on: boolean): void;
   onMenu(anchor: HTMLElement): void;
-  onSignIn(): void;
+  onSignIn(sync?: SyncMode): void;
   onCancelSignIn(): void;
 }) {
   const local = site.id === LOCAL_SITE;
@@ -103,8 +107,11 @@ function SiteRow({
   const locked = offByPreset(site);
   const offers = siteOffers(site, t);
   const shared = site.shared === 0 ? t('sharingSharedNone') : site.shared === 1 ? t('sharingSharedOne') : t('sharingSharedMany', { count: String(site.shared) });
-  const account = local ? '' : site.account ? t('sharingSignedInAs', { name: site.account.email && site.account.email !== site.account.name ? `${site.account.name} (${site.account.email})` : site.account.name }) : t('sharingSignedOut');
+  // One line per way when the two accounts differ; the line of the shares there goes after the last.
+  const accounts = accountLines(site, t);
   const canSignIn = !local && site.enabled && !site.account && site.state !== 'unsupported' && !signIn;
+  // Signed in for one way of a site with both: the other is its own approval (at the live origin for live).
+  const second = !signIn && site.account ? secondSignIn(site) : null;
   const labelId = `oa-set-site-${site.id}`;
   return (
     <SettingsRow
@@ -131,24 +138,42 @@ function SiteRow({
       hint={offers.length ? <span data-site-offers="">{offers.join(' · ')}</span> : <span data-site-offers="">{t('sharingOffersNothing')}</span>}
       detail={
         <>
-          <span className="oa-set-hint" data-site-account="">
-            {[account, shared].filter(Boolean).join(' · ')}
-          </span>
+          {local ? (
+            <span className="oa-set-hint" data-site-account="">
+              {shared}
+            </span>
+          ) : (
+            accounts.map((line, i) => (
+              <span key={i} className="oa-set-hint" data-site-account="" data-account-line={String(i)}>
+                {i === accounts.length - 1 ? [line, shared].join(' · ') : line}
+              </span>
+            ))
+          )}
+          {second && (
+            <span className="oa-set-hint" data-site-second-signin={second.sync}>
+              {t(second.sync === 'live' ? 'sharingSignInLiveHint' : 'sharingSignInSnapshotHint', { host: second.host })}
+            </span>
+          )}
           {(site.state === 'offline' || site.state === 'unsupported') && (
             <SettingsNote tone="warning" data-site-problem="">
               {t(site.state === 'offline' ? 'sharingOffline' : 'sharingUnsupported', { problem: site.problem ?? '' })}
             </SettingsNote>
           )}
           {locked && <SettingsNote data-site-preset="">{t('sharingPresetOff')}</SettingsNote>}
-          {signIn && <ApprovalBox signIn={signIn} host={host} t={t} onCancel={onCancelSignIn} />}
+          {signIn && <ApprovalBox signIn={signIn} host={signInHost(site, signIn.sync) || host} t={t} onCancel={onCancelSignIn} />}
         </>
       }
     >
       {!local && (
         <>
           {canSignIn && (
-            <SettingsButton data-site-signin="" disabled={busy} onClick={onSignIn}>
+            <SettingsButton data-site-signin="" disabled={busy} onClick={() => onSignIn()}>
               {t('sharingSignIn')}
+            </SettingsButton>
+          )}
+          {second && (
+            <SettingsButton data-site-signin={second.sync} disabled={busy} onClick={() => onSignIn(second.sync)}>
+              {t(second.sync === 'live' ? 'sharingSignInLive' : 'sharingSignInSnapshot')}
             </SettingsButton>
           )}
           {site.account_url && (
@@ -260,7 +285,7 @@ function TurnOffDialog({ plan, t, onClose, onConfirm }: { plan: TurnOffPlan; t: 
 }
 
 /** Removing an added site: how many artifacts are still shared there first, then the daemon's refusal if it refuses. */
-function RemoveDialog({ site, t, onClose, onRemove }: { site: SiteView; t: Translate; onClose(): void; onRemove(force: boolean): Promise<{ text: string; code: string } | null> }) {
+function RemoveDialog({ site, autoOff, t, onClose, onRemove }: { site: SiteView; autoOff: boolean; t: Translate; onClose(): void; onRemove(force: boolean): Promise<{ text: string; code: string } | null> }) {
   const [refusal, setRefusal] = useState<{ text: string; mayForce: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const title = t('sharingRemoveTitle', { name: site.name });
@@ -276,6 +301,7 @@ function RemoveDialog({ site, t, onClose, onRemove }: { site: SiteView; t: Trans
     <Dialog label={title} onClose={onClose} testId="site-remove-dialog">
       <h2>{title}</h2>
       <p>{site.shared === 0 ? t('sharingRemoveNone') : site.shared === 1 ? t('sharingRemoveOne') : t('sharingRemoveMany', { count: String(site.shared) })}</p>
+      {autoOff && <p data-testid="site-remove-auto">{t('sharingRemoveAuto')}</p>}
       {refusal && (
         <SettingsNote tone="danger" data-testid="site-remove-refusal">
           {refusal.text}
@@ -682,11 +708,11 @@ export function SharingSection() {
     }
   }, [view, waitFor, adding]);
 
-  const signIn = async (site: SiteView) => {
+  const signIn = async (site: SiteView, sync?: SyncMode) => {
     setError('');
     setSaid('');
     try {
-      const started = await api.call<SiteSignInStart>('sites.signin', { body: { site: site.id } });
+      const started = await api.call<SiteSignInStart>('sites.signin', { body: { site: site.id, ...(sync ? { sync } : {}) } });
       void waitFor({ ...started }, true);
     } catch (failure) {
       setError(t('sharingCouldNotSignIn', { error: errorText(failure) }));
@@ -721,12 +747,12 @@ export function SharingSection() {
   const remove = async (site: SiteView, force: boolean): Promise<{ text: string; code: string } | null> => {
     setError('');
     try {
-      const out = await api.call<SitesView>('sites.remove', { body: { site: site.id, ...(force ? { force: true } : {}) } });
+      const out = await api.call<SitesView & { autoShareOff?: boolean }>('sites.remove', { body: { site: site.id, ...(force ? { force: true } : {}) } });
       latest.current++;
       if (isView(out)) setView(out);
       else void load();
       setRemoving(null);
-      setSaid(t('sharingRemoved', { name: site.name }));
+      setSaid(t(out?.autoShareOff ? 'sharingRemovedAutoOff' : 'sharingRemoved', { name: site.name }));
       return null;
     } catch (failure) {
       return { text: errorText(failure), code: errorCode(failure) };
@@ -778,7 +804,7 @@ export function SharingSection() {
             signIn={signIns[site.id] ?? null}
             onSwitch={(on) => turn(site, on)}
             onMenu={(anchor) => setMenu(menu?.site === site.id ? null : { site: site.id, anchor })}
-            onSignIn={() => void signIn(site)}
+            onSignIn={(sync) => void signIn(site, sync)}
             onCancelSignIn={() => cancelSignIn(site.id)}
           />
         ))}
@@ -801,7 +827,7 @@ export function SharingSection() {
       <SharingSettings view={view} t={t} busy={busy} change={(route, body) => void run(route, body)} />
       {menu && menuSite && <SiteMenu site={menuSite} view={view} anchor={menu.anchor} t={t} onClose={() => setMenu(null)} onPick={(action) => pick(menuSite, action)} />}
       {turningOff && <TurnOffDialog plan={turningOff} t={t} onClose={() => setTurningOff(null)} onConfirm={(stop, next) => void turnOff(turningOff, stop, next)} />}
-      {removing && <RemoveDialog site={removing} t={t} onClose={() => setRemoving(null)} onRemove={(force) => remove(removing, force)} />}
+      {removing && <RemoveDialog site={removing} autoOff={removeTurnsAutoOff(view, removing)} t={t} onClose={() => setRemoving(null)} onRemove={(force) => remove(removing, force)} />}
       {adding && (
         <AddSiteDialog
           t={t}

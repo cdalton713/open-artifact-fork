@@ -18,11 +18,13 @@ import { useBoot, useShell } from '../../store.ts';
 function sharedLine(collection: CollectionView, id: string): string | null {
   const sites = Object.keys(collection.shares ?? {});
   if (!sites.length) return null;
+  // Where it updates by itself, the daemon sends a person's change a moment later.
+  const soon = sites.some((site) => collection.shares[site]?.auto === true);
   const item = collection.items.find((one) => one.artifact === id);
-  if (!item) return t('collectionShared');
+  if (!item) return t(soon ? 'collectionSharedSoon' : 'collectionShared');
   const states = sites.map((site) => item.shared?.[site]?.state);
   if (states.some((state) => state === 'on')) return t('collectionMemberOn');
-  return t('collectionMemberWaiting');
+  return t(soon ? 'collectionMemberWaitingSoon' : 'collectionMemberWaiting');
 }
 
 function Row({ collection, id }: { collection: CollectionView; id: string }) {

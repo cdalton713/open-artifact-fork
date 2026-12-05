@@ -5,7 +5,7 @@
  * `node --test`.
  */
 
-import { LOCAL_SITE, OFFICIAL_SITE, type ShareRole, type SiteCaps, type SiteLock, type SitesView, type SiteView } from '@openartifactsai/protocol';
+import { LOCAL_SITE, OFFICIAL_SITE, type ShareRole, type SiteCaps, type SiteLock, type SitesView, type SiteView, type SyncMode } from '@openartifactsai/protocol';
 import type { Say } from './usage.ts';
 
 const ROLE_WORD: Record<ShareRole, 'sharingRoleView' | 'sharingRoleComment' | 'sharingRoleEdit'> = {
@@ -69,6 +69,50 @@ export function siteHost(site: Pick<SiteView, 'url'>): string {
     return site.url;
   }
 }
+
+/** An account as a line names it: its name, and its email when that says more. */
+const accountName = (account: { name: string; email?: string }): string => (account.email && account.email !== account.name ? `${account.name} (${account.email})` : account.name || account.email || '');
+
+/** Whether a site shares both ways (the version I update, and live). */
+const twoWays = (site: Pick<SiteView, 'caps'>): boolean => !!site.caps.snapshot && !!site.caps.live;
+
+/**
+ * Who this computer is signed in as on a site, in words: one line per way when the site has both and the two accounts
+ * differ (or only one way is signed in: that way is named); else one line; "Not signed in" when neither. Empty for this
+ * computer's network.
+ */
+export function accountLines(site: Pick<SiteView, 'id' | 'account' | 'accounts' | 'caps' | 'signedIn'>, say: Say): string[] {
+  if (site.id === LOCAL_SITE) return [];
+  const snapshot = site.accounts?.snapshot ? accountName(site.accounts.snapshot) : '';
+  const live = site.accounts?.live ? accountName(site.accounts.live) : '';
+  const named = (sync: SyncMode, name: string): string => say(sync === 'snapshot' ? 'sharingSignedInSnapshot' : 'sharingSignedInLive', { name });
+  if (snapshot && live) return snapshot === live ? [say('sharingSignedInAs', { name: snapshot })] : [named('snapshot', snapshot), named('live', live)];
+  if (twoWays(site) && (snapshot || live)) return [snapshot ? named('snapshot', snapshot) : named('live', live)];
+  const one = snapshot || live || (site.account ? accountName(site.account) : '');
+  return [one ? say('sharingSignedInAs', { name: one }) : say('sharingSignedOut')];
+}
+
+/**
+ * On a site with both ways that this computer is signed in to for one way only: the other way, which is signed in on
+ * its own (its own approval, at the Link endpoint for live where the site keeps live artifacts elsewhere), and the host
+ * that approval is at. `null` otherwise.
+ */
+export function secondSignIn(site: Pick<SiteView, 'id' | 'url' | 'liveUrl' | 'caps' | 'signedIn' | 'enabled' | 'state'>): { sync: SyncMode; host: string } | null {
+  if (site.id === LOCAL_SITE || !site.enabled || site.state === 'unsupported' || !twoWays(site)) return null;
+  const has = (sync: SyncMode) => site.signedIn.includes(sync);
+  if (has('snapshot') === has('live')) return null;
+  const sync: SyncMode = has('snapshot') ? 'live' : 'snapshot';
+  return { sync, host: signInHost(site, sync) };
+}
+
+/** The host a sign-in for `sync` is approved at: the Link endpoint for live where the site has one of its own. */
+export function signInHost(site: Pick<SiteView, 'url' | 'liveUrl'>, sync: SyncMode | null | undefined): string {
+  return siteHost({ url: sync === 'live' ? (site.liveUrl ?? site.url) : site.url });
+}
+
+/** Whether removing the site turns automatic sharing off: it is the default site and new artifacts go to it by themselves. */
+export const removeTurnsAutoOff = (view: Pick<SitesView, 'autoShare' | 'defaultSite'>, site: Pick<SiteView, 'id' | 'isDefault'>): boolean =>
+  view.autoShare === 'auto' && (site.isDefault || view.defaultSite === site.id);
 
 /** The official site turned off by this computer's install preset: shown off, and it cannot be turned on here. */
 export const offByPreset = (site: Pick<SiteView, 'id' | 'preset' | 'enabled'>): boolean => site.id === OFFICIAL_SITE && site.preset === true && !site.enabled;

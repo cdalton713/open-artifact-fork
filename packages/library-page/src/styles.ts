@@ -496,6 +496,8 @@ export const PAGE_CSS = `
 .oa-col-signin{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;background:var(--oa-page-hover-bg)}
 .oa-col-reasons{margin:4px 0 0;padding-left:18px;color:var(--oa-page-text-secondary);font-size:13px;line-height:20px}
 .oa-col-reasons li{overflow-wrap:anywhere}
+.oa-col-people-add{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.oa-col-people-add .oa-set-input{flex:1 1 180px;min-width:0}
 .oa-col-reason-title{color:var(--oa-page-text-primary);font-weight:500}
 .oa-col-options .oa-set-row{padding:10px 12px}
 .oa-col-progress{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}

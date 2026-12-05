@@ -10,7 +10,9 @@ import type { ShareSiteView, SharesView, ShareTarget, ShareView, SiteCaps, SiteV
 import {
   accessChoices,
   blocksOf,
+  autoShareOf,
   cardSummary,
+  convertStopped,
   cardSync,
   currentAccess,
   editableView,
@@ -288,6 +290,9 @@ describe('a collapsed card’s line', () => {
     const joined = network({ lan: true, guests: [{ id: 'g', name: 'Gus' }] as ShareView['guests'] });
     assert.equal(cardSummary(card(site('local'), { local: joined })).key, 'shareCardJoinedOne');
     assert.equal(cardSummary(card(site('local'), { refusal: { code: 'unsupported', message: '' } })).key, 'shareCardCannot');
+    // With the type's name: why, in the row (the card stays one row).
+    assert.deepEqual(cardSummary(card(site('local'), { refusal: { code: 'unsupported', message: '' } }), 'Motion'), { key: 'shareCardCannotType', vars: { type: 'Motion' } });
+    assert.equal(cardSummary(card(site('local'), { refusal: { code: 'error', message: 'no' } }), 'Motion').key, 'shareCardCannot');
     assert.equal(cardSummary(card(site('official'), { target: snapshotTarget('official') })).key, 'shareCardSnapshot');
     assert.equal(cardSummary(card(site('official'), { target: snapshotTarget('official', { state: 'working' }) })).key, 'shareCardWorking');
     assert.equal(cardSummary(card(site('official'), { target: snapshotTarget('official', { state: 'failed' }) })).key, 'shareCardFailed');
@@ -296,6 +301,11 @@ describe('a collapsed card’s line', () => {
     assert.equal(cardSummary(card(site('team', { state: 'unsupported' }))).key, 'shareCardUnsupported');
     assert.equal(cardSummary(card(site('team', { state: 'signed_out' }))).key, 'shareCardSignedOut');
     assert.equal(cardSummary(card(site('team', { state: 'ready' }))).key, 'shareCardNotShared');
+    // Automatic sharing on its way, or failed: said on the unshared card; gone once it is shared.
+    assert.equal(cardSummary({ ...card(site('team', { state: 'ready' })), autoShare: { state: 'pending' } } as ShareSiteView).key, 'shareCardAutoPending');
+    assert.deepEqual(cardSummary({ ...card(site('team', { state: 'ready' })), autoShare: { state: 'failed', message: 'No room.', code: 'quota_exceeded' } } as ShareSiteView), { key: 'shareCardAutoFailed', vars: { error: 'No room.' } });
+    assert.equal(autoShareOf({ ...card(site('team'), { target: liveTarget('team') }), autoShare: { state: 'pending' } } as ShareSiteView), null);
+    assert.equal(autoShareOf({ target: null, autoShare: { state: 'odd' } } as never), null);
   });
 });
 
@@ -306,6 +316,11 @@ describe('which cards are open', () => {
     assert.deepEqual(openCards(null, view), { local: true, official: true });
     const shared = sites(card(site('local'), { local: network() }), card(site('official', { isDefault: true })), card(site('team'), { target: liveTarget('team') }));
     assert.deepEqual(openCards(null, shared), { team: true });
+  });
+
+  it('this network stays one row when the artifact cannot be shared on it', () => {
+    const view = sites(card(site('local'), { refusal: { code: 'unsupported', message: 'Not for this type.' } }), card(site('official', { isDefault: true })));
+    assert.deepEqual(openCards(null, view), { official: true });
   });
 
   it('later: a card that becomes shared opens; nothing closes by itself', () => {
@@ -503,5 +518,14 @@ describe('collections on a snapshot card', () => {
     assert.deepEqual(stopChoices({ ...member, visibility: 'collection' }), ['everywhere']);
     assert.deepEqual(stopChoices(snapshotTarget('official')), ['everywhere']);
     assert.deepEqual(stopChoices(null), []);
+  });
+});
+
+describe('where turning a share into the other way stopped', () => {
+  it("names the step it stopped at and those done before, from the refusal's current", () => {
+    assert.deepEqual(convertStopped({ step: 'pull', done: [] }, 'Offline.'), { key: 'convertStoppedAt', vars: { step: 'convertStepPull', done: '', error: 'Offline.' } });
+    assert.deepEqual(convertStopped({ step: 'redirect', done: ['publish'] }, 'No.'), { key: 'convertStoppedAfter', vars: { step: 'convertStepRedirect', done: 'convertStepPublish', error: 'No.' } });
+    assert.equal(convertStopped({ step: 'something_new' }, 'x'), null);
+    assert.equal(convertStopped(undefined, 'x'), null);
   });
 });

@@ -472,6 +472,7 @@ it. Nothing calls claude.ai.
 - An artifact shared only on the official site (`shares.start`): the library's Sharing filter offers **On Open Artifacts** with its count; **Shared** lists that artifact only, and the list view's mark says `Shared on Open Artifacts`.
 - Turning the official site off while it is the default and has a share asks first: the next default (Team Share) and **Only hide it** leave the share at the site; on again with nothing asked; off again with **Also stop this share** stops the share at the site and the count goes to nothing.
 - With a live site added (the fake Link host), automatic sharing stays disabled for the snapshot-only default (Team Share, with the reason) and can be turned on once the live site is the default (`sharing.autoShare`); **Allow sharing to the web** off shows the note and writes `sharing.enabled: false`, then on again.
+- Automatic sharing on again, **Remove** on the live default site: the dialog says removing it turns automatic sharing off; removed, the page says it is off (`sites.remove` answers `autoShareOff`), and `sharing.autoShare` is no longer `auto`.
 - Screenshots of each step go to the folder `OA_E2E_SHOTS` names, when it is set.
 
 **The Collections tab on the home page** (`home-collections.test.mjs`, Chrome only)
@@ -642,16 +643,42 @@ it. Nothing calls claude.ai.
 **The Share panel and a site with both ways of sharing** (`shell-share-live.test.mjs`, Chrome only)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` on a free port. Its official site is the fake share service, whose discovery document names the fake Link host of the daemon's unit tests (`packages/daemon/test/fake-host.ts`, on another origin, with `share` and `pages` on and `guests: false`) as its live API; a second fake service is added as `team` and signed in through the API.
-- Three sites, nothing shared: this network's card and the default site's are open, the third is one row with Share; a card opened by the person stays open across the panel's polls.
-- The two-way card: "The version I update" and "Live", a line each. Signed in for snapshots from the card; picking Live says signing in for live is a second approval at the live origin, whose address the code box names; approved at the Link host, the account row names both people.
+- Three sites, nothing shared: the default site's card is open; this network (a page cannot be shared on it) is one row that says why ("Can’t be shared on the network yet: Page stays on this computer"), with no Share; the third is one row with Share; a card opened by the person stays open across the panel's polls.
+- Every page of this suite opens menus with the mouse; one opened while the Shell's tab is behind the sign-in page (`scope_missing`) used to open nothing (see `shell-share-menus.test.mjs`).
+- The two-way card: "The version I update" and "Live", a line each. Signed in for snapshots from the card; picking Live says signing in for live is a second approval at the live origin, whose address the code box names; approved at the Link host, the account row names both people. The home page's Settings → Sharing then shows one account line per way ("The version I update: signed in as Pat", "Live: signed in as Kim").
 - Sharing live: the confirmation says only people signed in can open it with the link; general access "Anyone signed in with the link" (picked from the menu) reaches the host, and the links say people must sign in.
 - `scope_missing` (the host takes the `share` scope away while the access menu is open): "Sign in again to manage access from here", nothing changed on the site; its button signs in again (approved at the host) and access changes from here again.
 - A snapshot turned live: the confirmation's three lines from `ShareFacts.convert` (the original, the earlier link leading to the live artifact, signing in); then one live card with "The earlier link leads here" and the snapshot's address, which the fake service redirects. Back: the confirmation's three lines; then a snapshot again at the same link, nothing left on the host.
-- The service refuses `live_url` once: the live share stands, said under the card as "Done, with one thing left:", not as an error. With the host offline, turning back stops before anything changed and says so ("It stopped part way: …"); once it answers, it goes through.
+- The service refuses `live_url` once: the live share stands, said under the card as "Done, with one thing left:" in the page's own words for the warning's code (`warningDetails`), not as an error. With the host offline, turning back stops before anything changed and says where, from the refusal's `current` ("It stopped at reading the latest from the site: …"); once it answers, it goes through.
 - `upgrade_required` (the host's plan for the account changes while the confirmation is open): "Sharing live on Open Artifacts needs another plan." with Upgrade to the site's page; nothing is published, and Live is greyed with Upgrade.
 - The plan ended on a live share: the card says the site keeps it read-only, with the daemon's words, Upgrade and "Turn back into a snapshot", whose confirmation says it is shared at a new link; confirmed, it is a snapshot and gone from the host.
 - In Chinese (`--lang=zh-CN`): 我更新的版本 / 实时, and the conversion's 改为实时？.
 - With `OA_E2E_SHOTS=<folder>`, pictures of the panel at each step go there.
+
+**The Share panel's menus, and people by email only** (`shell-share-menus.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home, the built-in site off; the fake Link host (`share`, `pages`) added as `lab`, whose live sharing takes people by email address only (`capabilities.live.people: ['email']`). A page shared live there with `ann@example.com`, and a whole domain added to it at the host (a kind the site no longer shares with).
+- The general access menu, a member's role menu and the role of the people added: each opened with the mouse 20 times (pressed and let go at once, after 8, 16, 40 and 120 ms, and as `page.click` sends it; at the middle, the edges and the corners), open and still open 350 ms later, closed with Escape. Then the access menu once more with the Shell's tab behind another one (a tab that draws no frames): the press opens it. Before the fix that press opened nothing: the menu library opens on the press inside an animation frame, which a hidden tab never runs.
+- The people field: placeholder "Email address", "This site shares with people by email address only." under it; `@example.com` refused in the panel with nothing asked of the host; `bob@example.com` added, and the host has him.
+- In Chinese: 邮箱地址, the line under it and the refusal, and the domain member's line.
+- The domain member: greyed, "No longer has access: this site does not share with whole domains now", no role menu, only Remove; Remove (asked) takes them off at the host.
+- With `OA_E2E_SHOTS=<folder>`, pictures of the panel go there.
+
+**A collection shared live from the home page** (`home-collection-live.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home, the built-in site off; the fake Link host with the site's collections (`collections`), links only for people signed in (`guests: false`) and people by email only, added as `lab`. Two pages, one of them already live there, in a collection.
+- In Chinese first: the confirmation's line about what is published (这些作品会现在实时发布到 …) and 登录后凭链接.
+- The confirmation: "These are published live on … now: the copy there becomes the original, and the folder here a working copy." with the one page, the other under "Already live …"; no upload, copies or share places; general access "Anyone signed in with the link", the link's role Commenter. Shared: the host's collection has both pages, access `link`, the commenter link on.
+- The card: "Live · …", the link's role and general access changed from here (Restricted hides the role), `@example.com` refused in the page, `ann@example.com` added and removed, each checked at the host.
+- At 800 and 420 pixels wide nothing on the collection page runs past the right edge.
+- Stop sharing says its artifacts stay live; stopped, the host's collection is in the trash and both pages are still live.
+- With `OA_E2E_SHOTS=<folder>`, screenshots go there.
+
+**The cloud host's Share panel with people by email only** (`host-share-people.test.mjs`, Chrome only)
+
+- The real Node host with `OA_SHARE_PEOPLE=email` and one imported doc; the owner signs in with the printed address. The Shell's boot says `cloud.people: ['email']`.
+- The Share panel's field says it takes email addresses only; `@example.com` is refused with no request but GETs sent; `bob@example.com` is added.
+- With `OA_E2E_SHOTS=<folder>`, a screenshot goes there.
 
 **The Share panel and collections** (`shell-share-collections.test.mjs`, Chrome only)
 

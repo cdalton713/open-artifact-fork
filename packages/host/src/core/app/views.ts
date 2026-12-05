@@ -139,6 +139,15 @@ function siteSample(sample: HostConfig['sample']): Pick<ShellCloud, 'sample'> {
   return { sample: { mode: 'viewer-key', ...(sample?.endpoints?.length ? { endpoints: [...sample.endpoints] } : {}) } };
 }
 
+/**
+ * {@link ShellCloud.people} from `OA_SHARE_PEOPLE`: said only when the site leaves out a kind, so a site that allows
+ * every kind boots as before (absent reads as every kind).
+ */
+function sitePeople(people: HostConfig['sharePeople']): Pick<ShellCloud, 'people'> {
+  if (!people || (['email', 'domain', 'group'] as const).every((kind) => people.includes(kind))) return {};
+  return { people: [...people] };
+}
+
 /** The home page's boot (`returnTo`: where signing in comes back to; a type's page passes its own path). */
 export function homeBoot(ctx: AppCtx, principal: Principal, returnTo = '/'): HomeBoot {
   return {
@@ -200,6 +209,12 @@ export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: P
     agentName: await agentNameOf(ctx, artifact.ownerUser),
     userName: owner?.name ?? 'Owner',
     version: ctx.version,
-    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: await cloudAgent(ctx, artifact.ownerUser) },
+    cloud: {
+      ...cloudAccount(ctx, principal, shellPath(artifact.id)),
+      role,
+      settings: { ...artifact.settings },
+      agent: await cloudAgent(ctx, artifact.ownerUser),
+      ...sitePeople(ctx.config.sharePeople),
+    },
   };
 }

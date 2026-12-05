@@ -6,12 +6,12 @@
  * site's own Shell's `artifact.share`): the block does not know which.
  */
 
-import type { CloudMember, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
+import type { CloudMember, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
 import { Building2, ChevronDown, Trash2, Users } from 'lucide-react';
 import { useContext, useState } from 'react';
 import { Button, IconButton, TextInput, cn } from '@openartifactsai/ui';
 import { Avatar } from '../../../../components/Account.tsx';
-import { addMembersRequest, memberRoleRequest, parseMembers } from '../../../../lib/cloud.ts';
+import { ALL_PEOPLE_KINDS, addMembersRequest, fieldKinds, memberOff, memberRoleRequest, parseMembers, peopleFieldWords } from '../../../../lib/cloud.ts';
 import { ago, avatarColor, initials } from '../../../../lib/format.ts';
 import { t } from '../../../../lib/i18n.ts';
 import { ROLES, sortedGuests } from '../../../model.ts';
@@ -116,27 +116,40 @@ export function CloudOwnerRow({ cloud }: { cloud: ShareCloudView }) {
   );
 }
 
-/** One person, address, domain or group it is shared with: their role menu and Remove access. */
-export function MemberRow({ member, canManage, change }: { member: CloudMember; canManage: boolean; change: ShareChange }) {
+/**
+ * One person, address, domain or group it is shared with: their role menu and Remove access. One of a kind the site no
+ * longer shares with (`kinds`) is greyed, says so, and offers Remove only: the site keeps them and gives them nothing.
+ */
+export function MemberRow({ member, canManage, change, kinds = ALL_PEOPLE_KINDS }: { member: CloudMember; canManage: boolean; change: ShareChange; kinds?: readonly SitePeopleKind[] }) {
   const layers = useContext(LayersContext);
   const me = useShell((state) => state.boot?.cloud?.user?.id);
   const label = member.kind === 'domain' ? t('memberDomain', { domain: member.label.replace(/^@/, '') }) : member.label;
-  const sub = member.pending ? t('memberPending') : member.kind === 'group' ? t('memberGroup') : member.email && member.email !== member.label ? member.email : '';
+  const off = memberOff(member, kinds);
+  const sub = off ? t(off) : member.pending ? t('memberPending') : member.kind === 'group' ? t('memberGroup') : member.email && member.email !== member.label ? member.email : '';
   const picture =
-    member.kind === 'domain' ? <Circle><Building2 className="size-4" /></Circle>
-    : member.kind === 'group' ? <Circle><Users className="size-4" /></Circle>
-    : <span className={cn(member.pending && 'opacity-55')}><Avatar id={member.id} name={member.label} avatar={member.avatar} size={36} /></span>;
+    member.kind === 'domain' ? <Circle dim={!!off}><Building2 className="size-4" /></Circle>
+    : member.kind === 'group' ? <Circle dim={!!off}><Users className="size-4" /></Circle>
+    : <span className={cn((member.pending || off) && 'opacity-55 grayscale')}><Avatar id={member.id} name={member.label} avatar={member.avatar} size={36} /></span>;
+  const remove = () =>
+    layers.ask({
+      title: t('removeTitle', { name: label }),
+      body: t('removeMemberBody'),
+      ok: t('remove'),
+      run: () => void change(memberRoleRequest(member.id, null)),
+    });
   return (
-    <div className={ROW} data-share-member={member.id}>
+    <div className={ROW} data-share-member={member.id} data-share-member-off={off ? 'true' : undefined}>
       {picture}
-      <div className="min-w-0 flex-1">
-        <div className="truncate">
+      <div className={cn('min-w-0 flex-1', off && 'text-fg-muted')}>
+        <div className={cn('truncate', off && 'line-through decoration-fg-subtle')}>
           {label}
           {me && member.id === `user:${me}` ? <span className="text-fg-muted"> {t('you')}</span> : null}
         </div>
-        {sub ? <div className="truncate text-xs text-fg-muted">{sub}</div> : null}
+        {sub ? <div className={cn('text-xs', off ? 'text-warning' : 'truncate text-fg-muted')} data-share-member-sub="">{sub}</div> : null}
       </div>
-      {canManage ? (
+      {off && canManage ? (
+        <IconButton label={t('removeGuest', { name: label })} title={t('remove')} noTooltip size="lg" icon={<Trash2 className="size-4" />} data-share-member-remove={member.id} onClick={remove} />
+      ) : off ? null : canManage ? (
         <PanelMenu
           trigger={selectTrigger(t(ROLE_NAME[member.role]), { 'aria-label': t('changeRole', { name: label }) })}
           items={[
@@ -153,13 +166,7 @@ export function MemberRow({ member, canManage, change }: { member: CloudMember; 
               key: 'remove',
               label: t('removeAccess'),
               danger: true,
-              run: () =>
-                layers.ask({
-                  title: t('removeTitle', { name: label }),
-                  body: t('removeMemberBody'),
-                  ok: t('remove'),
-                  run: () => void change(memberRoleRequest(member.id, null)),
-                }),
+              run: remove,
             },
           ]}
         />
@@ -170,15 +177,29 @@ export function MemberRow({ member, canManage, change }: { member: CloudMember; 
   );
 }
 
-/** "Add people": email addresses or `@domain`s, the role they get, and Add. `roles`: the ones the site offers. */
-export function AddPeople({ change, roles = ROLES }: { change: ShareChange; roles?: readonly ShareRole[] }) {
+/**
+ * "Add people": email addresses or `@domain`s, as far as the site allows them (`kinds`), the role they get, and Add.
+ * `roles`: the ones the site offers. An entry of a kind the site does not share with is refused here, before anything
+ * is asked of the site; a site that shares with nobody by name has no field, one line instead.
+ */
+export function AddPeople({ change, roles = ROLES, kinds = ALL_PEOPLE_KINDS }: { change: ShareChange; roles?: readonly ShareRole[]; kinds?: readonly SitePeopleKind[] }) {
   const [text, setText] = useState('');
   const [role, setRole] = useState<ShareRole>(roles[0] ?? 'viewer');
   const [invalid, setInvalid] = useState('');
   const [busy, setBusy] = useState(false);
+  const field = fieldKinds(kinds);
+  const words = peopleFieldWords(field);
+  if (field === 'none') {
+    return (
+      <p data-share-people-none="" className="mb-0 mt-3 text-xs text-fg-muted">
+        {t('peopleNone')}
+      </p>
+    );
+  }
   const submit = async (): Promise<void> => {
-    const { members, invalid: bad } = parseMembers(text);
-    if (bad.length) return setInvalid(t('addInvalid', { entries: bad.join(', ') }));
+    const { members, invalid: bad, refused } = parseMembers(text, kinds);
+    if (bad.length) return setInvalid(t(words.invalid, { entries: bad.join(', ') }));
+    if (refused.length) return setInvalid(t(words.refused, { entries: refused.join(', ') }));
     if (!members.length || busy) return;
     setInvalid('');
     setBusy(true);
@@ -202,7 +223,8 @@ export function AddPeople({ change, roles = ROLES }: { change: ShareChange; role
           autoComplete="off"
           spellCheck={false}
           aria-label={t('addPeople')}
-          placeholder={t('addPeoplePlaceholder')}
+          data-share-add-people={field}
+          placeholder={t(words.placeholder)}
           className="h-8 min-w-0 flex-1 text-[13px]"
           onChange={(event) => {
             setText(event.target.value);
@@ -218,8 +240,12 @@ export function AddPeople({ change, roles = ROLES }: { change: ShareChange; role
         </Button>
       </div>
       {invalid ? (
-        <div role="alert" className="mt-1.5 text-xs text-danger">
+        <div role="alert" data-share-add-error="" className="mt-1.5 text-xs text-danger">
           {invalid}
+        </div>
+      ) : words.hint ? (
+        <div data-share-add-hint="" className="mt-1.5 text-xs text-fg-muted">
+          {t(words.hint)}
         </div>
       ) : null}
     </form>
@@ -242,7 +268,7 @@ function Guests({ view, change, empty }: { view: ShareView; change: ShareChange;
  * The people block. On this network: the owner here and who joined. On a site (`view.cloud`): Add people when this
  * computer may change it, the owner, the people and groups by name, and who joined.
  */
-export function PeopleBlock({ view, change, roles }: { view: ShareView; change: ShareChange; roles?: readonly ShareRole[] }) {
+export function PeopleBlock({ view, change, roles, kinds }: { view: ShareView; change: ShareChange; roles?: readonly ShareRole[]; kinds?: readonly SitePeopleKind[] }) {
   const cloud = view.cloud;
   if (!cloud) {
     return (
@@ -255,11 +281,11 @@ export function PeopleBlock({ view, change, roles }: { view: ShareView; change: 
   }
   return (
     <section data-share-block="people">
-      {cloud.canManage ? <AddPeople change={change} {...(roles ? { roles } : {})} /> : null}
+      {cloud.canManage ? <AddPeople change={change} {...(roles ? { roles } : {})} {...(kinds ? { kinds } : {})} /> : null}
       <Label>{t('peopleWithAccess')}</Label>
       <CloudOwnerRow cloud={cloud} />
       {cloud.members.map((member) => (
-        <MemberRow key={member.id} member={member} canManage={cloud.canManage} change={change} />
+        <MemberRow key={member.id} member={member} canManage={cloud.canManage} change={change} {...(kinds ? { kinds } : {})} />
       ))}
       {!cloud.members.length ? <div className="pb-0.5 pt-1.5 text-xs text-fg-muted">{t('noMembers')}</div> : null}
       <Guests view={view} change={change} empty={false} />

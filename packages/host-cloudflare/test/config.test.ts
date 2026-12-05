@@ -98,3 +98,10 @@ test("OA_GUESTS is the core's: on by default, off by a vars entry, refused when 
   assert.equal(parseCloudflareConfig({ ...BASE, OA_GUESTS: 'false' }).guests, false);
   refused({ ...BASE, OA_GUESTS: 'sometimes' }, 'OA_GUESTS');
 });
+
+test("OA_SHARE_PEOPLE is the core's: every kind by default, fewer by a vars entry, refused for an unknown word", () => {
+  assert.deepEqual(parseCloudflareConfig(BASE).sharePeople, ['email', 'domain', 'group']);
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_SHARE_PEOPLE: 'email' }).sharePeople, ['email']);
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_SHARE_PEOPLE: 'none' }).sharePeople, []);
+  refused({ ...BASE, OA_SHARE_PEOPLE: 'email,friends' }, 'OA_SHARE_PEOPLE');
+});

@@ -12,6 +12,10 @@ import type {
   CollectionShareFacts,
   CollectionShareView,
   CollectionView,
+  GeneralAccess,
+  ShareRequest,
+  ShareRole,
+  ShareView,
   SiteSignInStart,
   SitesView,
   SiteView,
@@ -21,29 +25,190 @@ import { Dialog } from '../components/Dialog.tsx';
 import type { Translate } from '../i18n.ts';
 import { errorCode } from '../library/routes.ts';
 import { Icon, ICON } from '../look.tsx';
-import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSwitch } from '../settings/primitives.tsx';
+import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSelect, SettingsSwitch } from '../settings/primitives.tsx';
 import { siteHost } from '../settings/logic/sharing.ts';
 import { ApprovalBox, waitForApproval, type SignIn } from '../settings/SharingSection.tsx';
 import { Loading, whenText } from '../settings/shared.tsx';
 import { usePage } from '../store.ts';
 import { useNow } from '../time.ts';
-import { collectionSiteCards, leftOutReason, placesOf, shareCardState, sizeText, uploadBytes, type CollectionSiteCard, type ShareCardState } from './logic.ts';
+import {
+  accessKey,
+  behindText,
+  choiceLabel,
+  collectionSiteCards,
+  failureLines,
+  leftOutReason,
+  linkRoleChange,
+  linkRoleOf,
+  liveAccessChoices,
+  liveRoleChoices,
+  parseEmails,
+  placesOf,
+  sharesByEmail,
+  shareCardState,
+  sizeText,
+  uploadBytes,
+  type CollectionSiteCard,
+  type ShareCardState,
+} from './logic.ts';
 import { AskDialog, copyText, errorText, useCollectionsApi } from './shared.tsx';
 
-/** How often the card reads where a send stands while it runs, ms. */
+/** How often the card reads where a send stands while it runs, ms; slower while the daemon's events say it. */
 const POLL_MS = 400;
+const POLL_HEARD_MS = 3000;
+
+/** Who can open a live collection: the general access choices and, past restricted, the role its link gives. */
+function AccessPickers({ t, site, access, role, disabled, onAccess, onRole }: { t: Translate; site: SiteView; access: GeneralAccess; role: ShareRole; disabled?: boolean; onAccess(next: GeneralAccess): void; onRole(next: ShareRole): void }) {
+  const accesses = liveAccessChoices(site);
+  const roles = liveRoleChoices(site);
+  const upgrade = site.caps.upgrade?.url && [...accesses, ...roles].some((choice) => choice.standing === 'upgrade') ? site.caps.upgrade.url : '';
+  return (
+    <>
+      <SettingsRow label={t('col.share.access')} labelId={`oa-col-access-${site.id}`}>
+        <SettingsSelect
+          aria-labelledby={`oa-col-access-${site.id}`}
+          data-testid="collection-share-access"
+          value={access}
+          disabled={disabled}
+          options={accesses.map((choice) => ({ value: choice.value, label: choiceLabel(t, t(accessKey(choice.value, site)), choice.standing), disabled: choice.standing !== 'available' }))}
+          onChange={(next) => onAccess(next as GeneralAccess)}
+        />
+      </SettingsRow>
+      {access !== 'restricted' && roles.length > 1 && (
+        <SettingsRow label={t('col.share.linkRole')} labelId={`oa-col-role-${site.id}`}>
+          <SettingsSelect
+            aria-labelledby={`oa-col-role-${site.id}`}
+            data-testid="collection-share-role"
+            value={role}
+            disabled={disabled}
+            options={roles.map((choice) => ({ value: choice.value, label: choiceLabel(t, t(`col.role.${choice.value}`), choice.standing), disabled: choice.standing !== 'available' }))}
+            onChange={(next) => onRole(next as ShareRole)}
+          />
+        </SettingsRow>
+      )}
+      {upgrade && (
+        <SettingsRow
+          detail={
+            <a className="oa-set-ext" href={upgrade} target="_blank" rel="noopener noreferrer" data-testid="collection-share-upgrade">
+              {t('col.lock.upgrade')}
+              <Icon d={ICON.external} size={12} />
+            </a>
+          }
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A live collection's sharing on its site, where the site lets this computer change it (`manage: 'here'`): general
+ * access, the role of its link, and the people it is shared with by email where the site allows it. Elsewhere, where it
+ * is changed.
+ */
+function LiveSharing({ t, site, view, busy, onChange }: { t: Translate; site: SiteView; view: CollectionShareView['live'] extends infer L ? (L extends Record<string, infer V> ? V | undefined : never) : never; busy: boolean; onChange(sharing: Omit<ShareRequest, 'id' | 'settings' | 'lan'>): void }) {
+  const [text, setText] = useState('');
+  const [invalid, setInvalid] = useState('');
+  const cloud = view?.sharing?.cloud;
+  if (!view || view.manage !== 'here' || !cloud) {
+    return (
+      <SettingsRow
+        detail={
+          <p className="oa-set-hint" data-testid="collection-share-manage" data-manage={view?.manage ?? 'site'}>
+            {view?.manage === 'reconnect' ? t('col.share.manageReconnect', { site: site.name }) : t('col.share.manageSite', { site: site.name })}
+          </p>
+        }
+      />
+    );
+  }
+  const sharing = view.sharing as ShareView;
+  const role = linkRoleOf(sharing);
+  const email = sharesByEmail(site);
+  const add = () => {
+    const parsed = parseEmails(text);
+    if (parsed.invalid.length) {
+      setInvalid(t('col.share.peopleInvalid', { entries: parsed.invalid.join(', ') }));
+      return;
+    }
+    if (!parsed.emails.length) return;
+    setInvalid('');
+    setText('');
+    onChange({ members: Object.fromEntries(parsed.emails.map((address) => [`email:${address}`, 'viewer' as ShareRole])) });
+  };
+  const members = cloud.members.filter((member) => member.kind === 'email' || member.kind === 'user');
+  return (
+    <div data-testid="collection-share-live" data-access={cloud.access} data-role={role}>
+      <AccessPickers t={t} site={site} access={cloud.access} role={role} disabled={busy} onAccess={(access) => onChange({ access })} onRole={(next) => onChange(linkRoleChange(site, next))} />
+      {email && (
+        <SettingsRow
+          label={t('col.share.people')}
+          detail={
+            <div className="oa-col-people" data-testid="collection-share-people">
+              {members.length === 0 ? (
+                <p className="oa-set-hint">{t('col.share.peopleNone')}</p>
+              ) : (
+                <ul className="oa-col-reasons">
+                  {members.map((member) => (
+                    <li key={member.id} data-member={member.id}>
+                      <span className="oa-col-reason-title">{member.label}</span>
+                      {member.pending && <span className="oa-set-muted"> · {t('col.share.peoplePending')}</span>}{' '}
+                      <button type="button" className="oa-col-link-btn" data-testid="collection-share-people-remove" disabled={busy} onClick={() => onChange({ members: { [member.id]: null } })}>
+                        {t('col.share.peopleRemove')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <form
+                className="oa-col-people-add"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  add();
+                }}
+              >
+                <input
+                  className="oa-set-input"
+                  type="text"
+                  inputMode="email"
+                  data-testid="collection-share-people-field"
+                  placeholder={t('col.share.peoplePlaceholder')}
+                  aria-label={t('col.share.peoplePlaceholder')}
+                  value={text}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setInvalid('');
+                  }}
+                />
+                <SettingsButton type="submit" data-testid="collection-share-people-add" disabled={busy || !text.trim()}>
+                  {t('col.share.peopleAdd')}
+                </SettingsButton>
+              </form>
+              {invalid && (
+                <SettingsNote tone="danger" data-testid="collection-share-people-error">
+                  {invalid}
+                </SettingsNote>
+              )}
+            </div>
+          }
+        />
+      )}
+    </div>
+  );
+}
 
 /** What a card is doing now, started from this page. */
 type Busy = 'share' | 'update' | 'settings' | 'stop';
 
 /** The confirmation before sharing to a site: the facts, signing in, copies and automatic updates. */
-function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; collection: CollectionView; site: SiteView; onClose(): void; onShare(body: { allow_copy: boolean; auto: boolean }): void }) {
+function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; collection: CollectionView; site: SiteView; onClose(): void; onShare(body: Record<string, unknown>): void }) {
   const api = useCollectionsApi();
   const lang = t('time.locale');
   const [facts, setFacts] = useState<CollectionShareFacts | null>(null);
   const [error, setError] = useState('');
   const [copies, setCopies] = useState(true);
   const [auto, setAuto] = useState(false);
+  const [access, setAccess] = useState<GeneralAccess | null>(null);
+  const [role, setRole] = useState<ShareRole>('viewer');
   const [signIn, setSignIn] = useState<SignIn | null>(null);
   const [signInError, setSignInError] = useState('');
   const alive = useRef(true);
@@ -98,12 +263,12 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
   };
   const title = t('col.share.ask', { title: collection.title, site: site.name });
   const titleOf = (id: string) => collection.items.find((item) => item.artifact === id)?.summary?.title ?? id;
-  // What stays off the site: the hidden artifacts (the person's choice, which the daemon does not count as skipped), then
-  // what the daemon skips and why.
-  const leftOut = [
-    ...collection.items.filter((item) => item.hidden && !facts?.skipped.some((skip) => skip.artifact === item.artifact)).map((item) => ({ artifact: item.artifact, code: 'hidden', message: '' })),
-    ...(facts?.skipped ?? []),
-  ];
+  // What stays off the site and why, the hidden ones among them (the daemon lists them, code `hidden`).
+  const leftOut = facts?.skipped ?? [];
+  const live = facts?.sync === 'live';
+  // A live share's general access: the link where the site offers it, else the first it offers.
+  const accesses = liveAccessChoices(site).filter((choice) => choice.standing === 'available');
+  const chosen = access ?? (accesses.some((choice) => choice.value === 'link') ? 'link' : (accesses[0]?.value ?? 'restricted'));
   const places = facts ? placesOf(facts) : null;
   const refusal = facts?.refusal;
   return (
@@ -135,6 +300,34 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
               {signInError && <SettingsNote tone="danger">{t('sharingCouldNotSignIn', { error: signInError })}</SettingsNote>}
             </div>
           )}
+          {live ? (
+            <>
+              {(facts.publishes ?? []).length > 0 && (
+                <div data-testid="collection-share-publishes">
+                  <p>{t('col.share.publishes', { site: site.name })}</p>
+                  <ul className="oa-col-reasons">
+                    {(facts.publishes ?? []).map((id) => (
+                      <li key={id} data-artifact={id}>
+                        {titleOf(id)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {facts.reused.length > 0 && (
+                <div data-testid="collection-share-reused">
+                  <p>{t('col.share.liveReused', { site: site.name })}</p>
+                  <ul className="oa-col-reasons">
+                    {facts.reused.map((id) => (
+                      <li key={id} data-artifact={id}>
+                        {titleOf(id)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
           <p data-testid="collection-share-uploads">
             {facts.uploads.length === 0
               ? t('col.share.uploadsNone', { site: site.name })
@@ -143,6 +336,7 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
                 : t('col.share.uploads', { count: String(facts.uploads.length), size: sizeText(uploadBytes(facts), lang) })}
             {facts.reused.length > 0 && ` ${facts.reused.length === 1 ? t('col.share.reusedOne', { site: site.name }) : t('col.share.reused', { count: String(facts.reused.length), site: site.name })}`}
           </p>
+          )}
           {leftOut.length > 0 && (
             <div data-testid="collection-share-skipped">
               <p>{t('col.share.skipped')}</p>
@@ -155,6 +349,12 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
               </ul>
             </div>
           )}
+          {live ? (
+            <div className="oa-set-card oa-col-options" data-testid="collection-share-live-options">
+              <AccessPickers t={t} site={site} access={chosen} role={role} onAccess={setAccess} onRole={setRole} />
+            </div>
+          ) : (
+          <>
           <p data-testid="collection-share-link">{t('col.share.link')}</p>
           <div className="oa-set-card oa-col-options">
             {site.caps.snapshot?.copy !== false && (
@@ -166,7 +366,9 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
               <SettingsSwitch checked={auto} aria-labelledby="oa-col-share-auto" data-testid="collection-share-auto" onChange={setAuto} />
             </SettingsRow>
           </div>
-          {places && facts.signedIn && (
+          </>
+          )}
+          {!live && places && facts.signedIn && (
             <p data-testid="collection-share-places" {...(!places.fits ? { 'data-kind': 'error' } : {})}>
               {!places.fits
                 ? t('col.share.placesOver', { needed: String(places.needed), left: String(places.left ?? 0) })
@@ -202,7 +404,7 @@ function ShareDialog({ t, collection, site, onClose, onShare }: { t: Translate; 
         <button type="button" className="oa-btn" onClick={onClose}>
           {t('dialog.cancel')}
         </button>
-        <button ref={confirm} type="button" className="oa-btn" data-primary="true" data-testid="collection-share-confirm" disabled={!ready} onClick={() => onShare({ allow_copy: copies, auto })}>
+        <button ref={confirm} type="button" className="oa-btn" data-primary="true" data-testid="collection-share-confirm" disabled={!ready} onClick={() => onShare(live ? { sync: 'live', access: chosen, ...(chosen !== 'restricted' ? { role } : {}) } : { sync: 'snapshot', allow_copy: copies, auto })}>
           {t('col.share.confirm')}
         </button>
       </div>
@@ -246,7 +448,7 @@ function SiteCard({
   error: string;
   onShare(): void;
   onUpdate(): void;
-  onSettings(change: { auto?: boolean; allow_copy?: boolean }): void;
+  onSettings(change: { auto?: boolean; allow_copy?: boolean; sharing?: Omit<ShareRequest, 'id' | 'settings' | 'lan'> }): void;
   onStop(): void;
 }) {
   const api = useCollectionsApi();
@@ -328,15 +530,19 @@ function SiteCard({
   }
   const { share } = state;
   const failed = state.failed;
+  const live = share.sync === 'live';
+  const titleOf = (id: string) => answer.collection.items.find((item) => item.artifact === id)?.summary?.title ?? id;
+  const failures = failureLines(t, failed, titleOf);
+  const behindWhat = behindText(t, state.behindBy);
   return (
-    <div className="oa-col-site-on" data-site={site.id} data-state="on" data-behind={String(state.behind)}>
+    <div className="oa-col-site-on" data-site={site.id} data-state="on" data-sync={live ? 'live' : 'snapshot'} data-behind={String(state.behind)}>
       <SettingsRow
         className="oa-col-site"
         labelId={labelId}
         label={head}
         hint={
           <span data-testid="collection-share-summary">
-            {[whenText(share.updated_at, lang, t, now) && t('col.share.updated', { time: whenText(share.updated_at, lang, t, now) }), t('col.share.count', { on: String(state.on), total: String(state.total) })].filter(Boolean).join(' · ')}
+            {[live && t('col.share.live'), whenText(share.updated_at, lang, t, now) && t('col.share.updated', { time: whenText(share.updated_at, lang, t, now) }), t('col.share.count', { on: String(state.on), total: String(state.total) })].filter(Boolean).join(' · ')}
           </span>
         }
         detail={
@@ -362,16 +568,28 @@ function SiteCard({
         </a>
       </SettingsRow>
       <SettingsRow
-        hint={state.behind ? t('col.share.behind') : t('col.share.upToDate')}
+        hint={state.behind ? [t('col.share.behind'), behindWhat].filter(Boolean).join(' ') : t('col.share.upToDate')}
         data-testid="collection-share-update-row"
         detail={
           <>
             {state.waiting > 0 && <span className="oa-set-hint">{state.waiting === 1 ? t('col.share.waitingOne') : t('col.share.waiting', { count: String(state.waiting) })}</span>}
-            {failed && (
-              <SettingsNote tone="danger" data-testid="collection-share-failed">
-                {t('col.share.failedSome', { error: failed.error ?? '' })}
-              </SettingsNote>
-            )}
+            {failed &&
+              (failures.length > 1 || failures[0]?.artifact ? (
+                <div data-testid="collection-share-failed">
+                  <SettingsNote tone="danger">{t('col.share.failures')}</SettingsNote>
+                  <ul className="oa-col-reasons">
+                    {failures.map((line, i) => (
+                      <li key={line.artifact || i} data-artifact={line.artifact}>
+                        {line.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <SettingsNote tone="danger" data-testid="collection-share-failed">
+                  {t('col.share.failedSome', { error: failed.error ?? '' })}
+                </SettingsNote>
+              ))}
             {errorNote}
           </>
         }
@@ -381,10 +599,13 @@ function SiteCard({
           {busy === 'update' ? t('col.share.updating') : t('col.share.update')}
         </SettingsButton>
       </SettingsRow>
-      <SettingsRow label={t('col.share.auto')} labelId={`${labelId}-auto`} hint={t('col.share.autoHint')}>
-        <SettingsSwitch checked={share.auto} disabled={busy !== null} aria-labelledby={`${labelId}-auto`} data-testid="collection-share-auto-switch" onChange={(on) => onSettings({ auto: on })} />
-      </SettingsRow>
-      {site.caps.snapshot?.copy !== false && (
+      {live && <LiveSharing t={t} site={site} view={answer.live?.[site.id]} busy={busy !== null} onChange={(sharing) => onSettings({ sharing })} />}
+      {!live && (
+        <SettingsRow label={t('col.share.auto')} labelId={`${labelId}-auto`} hint={t('col.share.autoHint')}>
+          <SettingsSwitch checked={share.auto} disabled={busy !== null} aria-labelledby={`${labelId}-auto`} data-testid="collection-share-auto-switch" onChange={(on) => onSettings({ auto: on })} />
+        </SettingsRow>
+      )}
+      {!live && site.caps.snapshot?.copy !== false && (
         <SettingsRow label={t('col.share.copies')} labelId={`${labelId}-copies`} hint={t('col.share.copiesHint')}>
           <SettingsSwitch checked={share.allow_copy} disabled={busy !== null} aria-labelledby={`${labelId}-copies`} data-testid="collection-share-copies-switch" onChange={(on) => onSettings({ allow_copy: on })} />
         </SettingsRow>
@@ -430,6 +651,12 @@ export function CollectionSharing({ t, answer, onAnswer, refresh }: { t: Transla
   const [dialog, setDialog] = useState<{ kind: 'share' | 'stop'; site: SiteView } | null>(null);
   const mounted = useRef(true);
   const id = answer.collection.id;
+  // When the daemon last said how a send of this collection stands (its events): the reading meanwhile slows down.
+  const heard = useRef(0);
+  const collectionEvent = usePage((s) => s.collectionEvent);
+  useEffect(() => {
+    if (collectionEvent?.event.type === 'collections/progress' && collectionEvent.event.id === id) heard.current = Date.now();
+  }, [collectionEvent, id]);
   useEffect(
     () => () => {
       mounted.current = false;
@@ -470,7 +697,10 @@ export function CollectionSharing({ t, answer, onAnswer, refresh }: { t: Transla
     // A send runs until every upload is done: where it stands is read meanwhile.
     let polling: ReturnType<typeof setInterval> | undefined;
     if (route === 'collections.share') {
+      let last = 0;
       polling = setInterval(() => {
+        if (Date.now() - heard.current < POLL_HEARD_MS && Date.now() - last < POLL_HEARD_MS) return;
+        last = Date.now();
         api.call<CollectionShareView>('collections.share.status', { query: { id } }).then(
           (out) => mounted.current && onAnswer(out),
           () => undefined,
@@ -561,7 +791,7 @@ export function CollectionSharing({ t, answer, onAnswer, refresh }: { t: Transla
             void run(site, 'stop', 'collections.share.stop', {});
           }}
         >
-          <p>{t('col.share.stopBody')}</p>
+          <p>{answer.collection.shares[dialog.site.id]?.sync === 'live' ? t('col.share.liveStopBody', { site: dialog.site.name }) : t('col.share.stopBody')}</p>
         </AskDialog>
       )}
     </SettingsGroup>

@@ -27,6 +27,7 @@ import {
   type RemoteState,
 } from '../../../lib/publish.ts';
 import { networkStatus, shareLayout } from '../../../lib/share-layout.ts';
+import { typeNameOf } from '../../../lib/usage.ts';
 import { autoNote, endedText, factsLine, isRunning, leftOutLines, manageUrl, progressShare, progressText, refusalText, webShareStage } from '../../../lib/web-share.ts';
 import {
   cancelWebShareSignIn,
@@ -844,7 +845,7 @@ export function LanSharing({ view, unsupported }: { view: ShareView | null; unsu
               </Circle>
               <div className="min-w-0 flex-1">
                 <div>{t('onlyThisComputer')}</div>
-                <div className="text-xs text-fg-muted">{t('cannotShare', { type: boot.typeTitle })}</div>
+                <div className="text-xs text-fg-muted">{t('cannotShare', { type: typeNameOf(boot.typeTitle, boot.type) })}</div>
               </div>
               <CopyButton which="page" url={shellLink()} />
             </div>

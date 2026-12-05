@@ -14,7 +14,7 @@ import { NO_FILTERS, type Filters } from './filters.ts';
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
 import type { ImportedArtifact, OpenAnswer, PageArtifact, TypeTile } from './library/routes.ts';
-import type { CollectionView } from '@openartifactsai/protocol';
+import type { CollectionsLibraryEvent, CollectionView } from '@openartifactsai/protocol';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -94,6 +94,23 @@ export interface PageState {
   collectionsError: string;
   /** Counts the asks to read the collections again ({@link PageActions.askCollections}); the page reads them when it moves. */
   collectionsAsked: number;
+  /**
+   * The last collections event of the library's events (`collections/changed`, `collections/progress`), with a count
+   * that moves with each: a collection's page reads it again, or takes the progress of a send; null before any.
+   */
+  collectionEvent: { seq: number; event: CollectionsLibraryEvent } | null;
+}
+
+
+/** A collections event of the library's events, read with care (an older daemon sends none). */
+export function collectionEventOf(event: unknown): CollectionsLibraryEvent | null {
+  if (!event || typeof event !== 'object') return null;
+  const e = event as { type?: unknown; id?: unknown; site?: unknown; progress?: unknown; removed?: unknown };
+  if (typeof e.id !== 'string') return null;
+  if (e.type === 'collections/changed') return { type: 'collections/changed', id: e.id, ...(e.removed === true ? { removed: true as const } : {}) };
+  if (e.type === 'collections/progress' && typeof e.site === 'string' && e.progress && typeof e.progress === 'object')
+    return { type: 'collections/progress', id: e.id, site: e.site, progress: e.progress as Extract<CollectionsLibraryEvent, { type: 'collections/progress' }>['progress'] };
+  return null;
 }
 
 /** What the store does. */
@@ -283,6 +300,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       collectionList: null,
       collectionsError: '',
       collectionsAsked: 0,
+      collectionEvent: null,
 
       reload() {
         if (loading) return loading;
@@ -409,7 +427,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       watchEvents() {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const stop = api.events(
-          () => {
+          (event) => {
+            // A collection's: its page and the list read it again; the artifacts are not read for it.
+            const collection = collectionEventOf(event);
+            if (collection) {
+              set({ collectionEvent: { seq: (get().collectionEvent?.seq ?? 0) + 1, event: collection }, ...(get().live ? {} : { live: true }) });
+              if (collection.type === 'collections/changed') get().askCollections();
+              return;
+            }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
             clearTimeout(timer);
             timer = setTimeout(() => void get().reload(), eventDelayMs);

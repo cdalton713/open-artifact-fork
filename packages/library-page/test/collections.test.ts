@@ -6,7 +6,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CollectionItemView, CollectionShareFacts, CollectionShareView, CollectionView, SiteView } from '@openartifactsai/protocol';
 import {
+  accessKey,
   addedNote,
+  behindText,
+  choiceLabel,
+  failureLines,
+  linkRoleChange,
+  linkRoleOf,
+  liveAccessChoices,
+  liveRoleChoices,
+  parseEmails,
   canStep,
   cleanSection,
   collectionSiteCards,
@@ -235,6 +244,54 @@ describe('collections: sharing', () => {
     assert.equal(memberChanged.kind === 'on' && memberChanged.behind, true);
     const failed = shareCardState(answer({ items: [items[0]!], shares: { official: share } as never }, { official: { phase: 'failed', error: 'no' } as never }), 'official');
     assert.equal(failed.kind === 'on' && failed.failed?.error, 'no');
+  });
+
+  it("takes the daemon's behind and what is behind over the page's guess", () => {
+    const items = [item('a', { shared: { official: { state: 'on' } } })];
+    const said = shareCardState(answer({ items, shares: { official: { ...share, behind: true, behindBy: { list: true, members: ['a', 'b'] } } } as never, updatedAt: '2026-12-01T00:00:00.000Z' }), 'official');
+    assert.equal(said.kind === 'on' && said.behind, true);
+    assert.deepEqual(said.kind === 'on' && said.behindBy, { list: true, members: 2 });
+    assert.equal(behindText(t, said.kind === 'on' ? said.behindBy : null), 'Not on the site yet: the list and 2 artifacts.');
+    // The daemon says it is not behind: the timestamps are not looked at.
+    const not = shareCardState(answer({ items, shares: { official: { ...share, behind: false } } as never, updatedAt: '2026-12-09T00:00:00.000Z' }), 'official');
+    assert.equal(not.kind === 'on' && not.behind, false);
+    assert.equal(not.kind === 'on' && not.behindBy, null);
+    assert.equal(behindText(t, null), '');
+    assert.equal(behindText(t, { list: false, members: 1 }), 'Not on the site yet: one artifact.');
+  });
+
+  it("a live collection's sharing: the choices with their standing, the link's role, emails, failures", () => {
+    const live = { caps: { live: { access: ['restricted', 'link'], roles: ['viewer', 'commenter'], people: ['email'], guests: false }, upgrade: { access: ['public'], roles: ['editor'], url: 'https://x/upgrade' } } } as unknown as SiteView;
+    assert.deepEqual(liveAccessChoices(live), [
+      { value: 'restricted', standing: 'available' },
+      { value: 'link', standing: 'available' },
+      { value: 'public', standing: 'upgrade' },
+    ]);
+    assert.deepEqual(liveRoleChoices(live).map((c) => [c.value, c.standing]), [
+      ['viewer', 'available'],
+      ['commenter', 'available'],
+      ['editor', 'upgrade'],
+    ]);
+    assert.equal(t(accessKey('link', live)), 'Anyone signed in with the link');
+    assert.equal(t(accessKey('link', { caps: { live: { access: ['link'], roles: ['viewer'] } } } as unknown as SiteView)), 'Anyone with the link');
+    assert.equal(choiceLabel(t, 'Public', 'upgrade'), 'Public · Paid feature · Upgrade');
+    assert.equal(choiceLabel(t, 'Public', 'upcoming'), 'Public · Coming soon');
+    assert.equal(linkRoleOf({ links: { viewer: { on: true }, commenter: { on: true } } }), 'commenter');
+    assert.equal(linkRoleOf(null), 'viewer');
+    assert.deepEqual(linkRoleChange(live, 'commenter'), { links: { commenter: true, viewer: false } });
+    assert.deepEqual(parseEmails('Ann@Example.com, bob@example.org; @example.com ann@example.com'), { emails: ['ann@example.com', 'bob@example.org'], invalid: ['@example.com'] });
+    const titleOf = (id: string) => id.toUpperCase();
+    assert.deepEqual(failureLines(t, { failures: [{ artifact: 'a', code: 'too_large', message: 'Too big.' }, { artifact: 'b', title: 'Bee', message: 'Odd.' }], error: 'Too big.', code: 'too_large' }, titleOf), [
+      { artifact: 'a', text: `A — ${t('col.reason.tooLarge')}` },
+      { artifact: 'b', text: 'Bee — Odd.' },
+    ]);
+    assert.deepEqual(failureLines(t, { error: 'The list did not go.', code: null }, titleOf), [{ artifact: '', text: 'The list did not go.' }]);
+    assert.deepEqual(failureLines(t, null, titleOf), []);
+  });
+
+  it('the note under an added artifact: in a moment where the share updates by itself', () => {
+    assert.equal(addedNote(t, ['a'], (s) => s.toUpperCase(), () => true), 'What you add is shared on A in a moment.');
+    assert.equal(addedNote(t, ['a', 'b'], (s) => s.toUpperCase(), (s) => s === 'a'), 'What you add is shared on A in a moment. What you add is shared on B at the next update.');
   });
 
   it('works out share places and sizes', () => {

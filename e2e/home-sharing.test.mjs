@@ -7,7 +7,8 @@
 // approve); signing in from the row and from the `…` menu, and out; making a site the default from the menu and the
 // select; the library's Shared filter finding an artifact shared only on the official site, with its site submenu and
 // the list's mark; turning the official site off (only hidden, then also stopping its share) and on; automatic sharing
-// only when the default site shares live; and sharing to the web turned off and on.
+// only when the default site shares live; sharing to the web turned off and on; removing the default site automatic
+// sharing goes to (the dialog says it turns off, and it does).
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -404,6 +405,19 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
       await clickOn(page, '[data-testid=sharing-enabled]');
       assert.ok(await page.waitFor("document.querySelector('[data-testid=sharing-enabled]').getAttribute('aria-checked') === 'true'", 10000));
       assert.notEqual(sharing().enabled, false);
+
+      // Removing the default site that automatic sharing goes to: the dialog says it turns off, and it does.
+      await clickOn(page, '[data-testid=auto-share]');
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=auto-share]').getAttribute('aria-checked') === 'true'", 10000));
+      await menuAction(page, 'lab', 'remove');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=site-remove-auto]')", 5000), 'the dialog says automatic sharing turns off');
+      assert.equal(await text(page, '[data-testid=site-remove-auto]'), 'It is the default site, where new artifacts are shared automatically: removing it turns automatic sharing off.');
+      await shots(page, 'sharing-11-remove-auto.png');
+      await clickOn(page, '[data-testid=site-remove-confirm]');
+      assert.ok(await page.waitFor(`!document.querySelector(${J(row('lab'))})`, 10000));
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=sharing-said]')", 5000));
+      assert.match(await text(page, '[data-testid=sharing-said]'), /^\S+ was removed\. Automatic sharing is off: new artifacts are no longer shared by themselves\.$/);
+      assert.notEqual(sharing().autoShare, 'auto');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

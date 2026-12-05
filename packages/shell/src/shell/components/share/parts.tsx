@@ -6,7 +6,7 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import type { GeneralAccess, ShareRole } from '@openartifactsai/protocol';
 import { Check, ChevronDown, Eye, Globe, Link, Lock, MessageCircle, Pencil } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import { Button, SwitchInput, cn } from '@openartifactsai/ui';
 import { t, type MessageKey } from '../../../lib/i18n.ts';
 import type { Said } from '../../../lib/publish.ts';
@@ -71,23 +71,52 @@ export interface PanelMenuItem {
   run: () => void;
 }
 
-/** A menu of the panel: under its trigger, its rows with notes. */
+/**
+ * A menu of the panel: under its trigger, its rows with notes.
+ *
+ * Base UI opens a menu on the mouse's press, in the next animation frame. A page that draws no frames (a tab behind
+ * another, such as the Shell's while the site's sign-in page is open in the browser) never gets there, so the press
+ * opened nothing while a key did. The click that ends a press opens it then, and the press's own opening, should it
+ * come later, is passed over: it was done.
+ */
 export function PanelMenu({ trigger, items, align = 'end' }: { trigger: ReactElement<Record<string, unknown>>; items: PanelMenuItem[]; align?: 'start' | 'end' }) {
   const layers = useContext(LayersContext);
   const id = useId();
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  /** The press on the trigger that should open the menu, until its click; then the press the click opened it for. */
+  const press = useRef<Event | null>(null);
+  const done = useRef<Event | null>(null);
   useEffect(() => () => layers.menu(id, false), [layers, id]);
   const radio = items.some((item) => item.checked !== undefined);
+  const change = (next: boolean, reason?: string): void => {
+    setOpen(next);
+    layers.menu(id, next, reason);
+  };
   return (
     <BaseMenu.Root
       open={open}
       modal={false}
       onOpenChange={(next, details) => {
-        setOpen(next);
-        layers.menu(id, next, details.reason);
+        // The opening of a press whose click opened the menu already (or that the person has closed since).
+        if (next && details.event && details.event === done.current) return;
+        change(next, details.reason);
       }}
     >
-      <BaseMenu.Trigger render={trigger} />
+      <BaseMenu.Trigger
+        render={trigger}
+        onMouseDown={(event: ReactMouseEvent) => {
+          press.current = event.button === 0 && !openRef.current ? event.nativeEvent : null;
+        }}
+        onClick={(event: ReactMouseEvent) => {
+          const pressed = press.current;
+          press.current = null;
+          if (!pressed || event.detail === 0 || openRef.current) return;
+          done.current = pressed;
+          change(true, 'trigger-press');
+        }}
+      />
       <BaseMenu.Portal>
         <BaseMenu.Positioner side="bottom" align={align} sideOffset={6} collisionPadding={12} className="z-[1001]">
           <BaseMenu.Popup

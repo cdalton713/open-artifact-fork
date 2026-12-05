@@ -12,12 +12,16 @@ import { en, fallbackTranslate, zh, type Key } from '../src/i18n.ts';
 import { pageView } from '../src/library/shape.ts';
 import type { PageArtifact } from '../src/library/routes.ts';
 import {
+  accountLines,
   autoShareOf,
   defaultChoices,
   fallbackDefault,
   mayAskPlainHttp,
   offByPreset,
   offersNone,
+  removeTurnsAutoOff,
+  secondSignIn,
+  signInHost,
   siteAddressOf,
   siteHost,
   siteOffers,
@@ -264,5 +268,46 @@ describe("the library's sharing", () => {
       { site: 'local', sync: 'live', url: null },
     ]);
     assert.equal('shares' in pageView({ id: 'b' }, 'dsh'), false);
+  });
+});
+
+describe('a site with both ways: its accounts, the second sign-in, removing the default site', () => {
+  const BOTH: SiteCaps = { ...SNAPSHOT, ...LIVE };
+  const en_ = say(en);
+  const zh_ = say(zh);
+  const two = (over: Partial<SiteView> = {}) => site('official', { caps: BOTH, liveUrl: 'https://live.example.com', ...over });
+
+  it('one line per way when the two accounts differ; one when they are the same person; "not signed in" for none', () => {
+    const pat = { name: 'Pat', email: 'pat@example.com' };
+    const kim = { name: 'Kim' };
+    assert.deepEqual(accountLines(two({ account: pat, accounts: { snapshot: pat, live: kim }, signedIn: ['snapshot', 'live'] }), en_), [
+      'The version I update: signed in as Pat (pat@example.com)',
+      'Live: signed in as Kim',
+    ]);
+    assert.deepEqual(accountLines(two({ account: pat, accounts: { snapshot: pat, live: pat }, signedIn: ['snapshot', 'live'] }), en_), ['Signed in as Pat (pat@example.com)']);
+    assert.deepEqual(accountLines(two({ account: pat, accounts: { snapshot: pat }, signedIn: ['snapshot'] }), en_), ['The version I update: signed in as Pat (pat@example.com)']);
+    assert.deepEqual(accountLines(two({ account: kim, accounts: { snapshot: pat, live: kim }, signedIn: ['snapshot', 'live'] }), zh_), ['我更新的版本：以 Pat (pat@example.com) 登录', '实时：以 Kim 登录']);
+    assert.deepEqual(accountLines(site('work', { caps: LIVE, account: kim, signedIn: ['live'] }), en_), ['Signed in as Kim']);
+    assert.deepEqual(accountLines(site('work', { caps: LIVE }), en_), [en.sharingSignedOut]);
+    assert.deepEqual(accountLines(site('local'), en_), []);
+  });
+
+  it('signed in for one way only: the other is offered, approved at its own origin (live at the Link endpoint)', () => {
+    assert.deepEqual(secondSignIn(two({ signedIn: ['snapshot'], state: 'ready' })), { sync: 'live', host: 'live.example.com' });
+    assert.deepEqual(secondSignIn(two({ signedIn: ['live'], state: 'ready' })), { sync: 'snapshot', host: 'open-artifacts.ai' });
+    assert.equal(secondSignIn(two({ signedIn: ['snapshot', 'live'] })), null, 'both');
+    assert.equal(secondSignIn(two({ signedIn: [] })), null, 'neither: the ordinary sign-in');
+    assert.equal(secondSignIn(site('work', { caps: LIVE, signedIn: ['live'] })), null, 'one way only');
+    assert.equal(secondSignIn(two({ signedIn: ['snapshot'], enabled: false })), null, 'turned off');
+    assert.equal(signInHost(two(), 'live'), 'live.example.com');
+    assert.equal(signInHost(site('official', { caps: BOTH }), 'live'), 'open-artifacts.ai');
+    assert.equal(signInHost(two(), undefined), 'open-artifacts.ai');
+  });
+
+  it('removing the default site that automatic sharing goes to turns it off; any other removal does not', () => {
+    const def = site('work', { caps: LIVE, isDefault: true });
+    assert.equal(removeTurnsAutoOff({ autoShare: 'auto', defaultSite: 'work' }, def), true);
+    assert.equal(removeTurnsAutoOff({ autoShare: 'manual', defaultSite: 'work' }, def), false);
+    assert.equal(removeTurnsAutoOff({ autoShare: 'auto', defaultSite: 'official' }, site('work', { caps: LIVE })), false);
   });
 });

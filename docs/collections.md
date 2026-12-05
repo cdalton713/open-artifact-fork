@@ -69,6 +69,25 @@ published live, keeps that share.
 A site whose plan for you has no live artifacts answers `upgrade_required` with its address; the command says so and
 sends nothing.
 
+## On the home page
+
+The Collections tab shows a collection with a sharing card per site that takes collections.
+
+- **Share…** asks first. For snapshots: what is uploaded, what is left out and why (hidden ones included), copies,
+  automatic updates and the account's share places. For live artifacts: the artifacts published live there now (the
+  site's copy becomes the original, the folder here a working copy), those already live there, and who may open it:
+  general access ("Anyone signed in with the link" where the site's links work only for people signed in to it) and
+  the role its link gives. A choice the site offers only on another plan reads "Paid feature · Upgrade", with the site's
+  page; one it has not built yet, "Coming soon".
+- Shared, the card has its link and whether the shared copy is behind and what (the list, or how many artifacts).
+  Each artifact a send could not take is listed with why. A live collection's card changes its general access, the
+  link's role and the people it is shared with by email address (where the site shares with people by email), from
+  here where the site lets this computer; else it says where to change it. **Stop sharing** on a live site moves the
+  collection to your trash there; its artifacts stay live.
+- What you add to a collection shared with automatic updates goes there in a moment; without, at the next update.
+- The page follows the daemon: a collection changed elsewhere (the command line, an agent) or a send under way shows as
+  it happens.
+
 ## From an artifact's Share panel
 
 - **Add to collection…**, under the cards, lists your collections with this artifact ticked where it is; ticking adds it

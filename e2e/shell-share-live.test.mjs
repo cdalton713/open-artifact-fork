@@ -3,12 +3,15 @@
 // document names a fake Link host (`packages/daemon/test/fake-host.ts`, on another origin) as its live API, as the
 // official site keeps its live artifacts on another origin; a second fake share service is a third site.
 //
-//  (a) Three sites, nothing shared: this network's card and the default site's are open, the third is one row.
+//  (a) Three sites, nothing shared: the default site's card is open; this network's is one row that says a page cannot
+//      be shared on the network (it stays open for a type that can); the third is one row.
 //  (b) The two-way card: the choice between "The version I update" and "Live" with a line each; signed in for
 //      snapshots only, picking Live says signing in for live is a second approval at the live origin; signed in there.
+//      The home page's Settings → Sharing then has one account line per way (different people).
 //  (c) Sharing live on a site whose links work only for people signed in (`guests: false`): the confirmation says so;
 //      general access "link" reads "Anyone signed in with the link", and the links say people must sign in.
 //  (d) `scope_missing` from changing access: "Sign in again to manage access from here", whose button signs in again.
+//      General access is picked with the mouse each time, also while the Shell's tab is behind the sign-in page.
 //  (e) A snapshot turned live: one confirmation from `ShareFacts.convert`, then one live card with the earlier link,
 //      which leads there; and back into the version I update, after its own confirmation.
 //  (f) `upgrade_required` on sharing live with a plan that has none: the sentence and Upgrade (never a raw error).
@@ -124,12 +127,10 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
   const shared = (page, site) => page.evaluate(`${q(inCard(site))}?.dataset.shared ?? null`);
   /** General access on the official site's card, picked from its menu as a person does. */
   const pickAccess = async (page, label, beforeClick) => {
-    // Opened from the keyboard: the press of a mouse opens the menu, and its release can land on the item it opens
-    // with under the pointer, which closes it again.
+    // Opened with the mouse, as a person does; also while the Shell's tab is behind the site's sign-in page.
     const trigger = q(inCard('official', 'button[aria-label="General access"]'));
     assert.ok(await page.waitFor(`!!${trigger}`, 10000), `no General access: ${await body(page)}`);
-    await page.evaluate(`${trigger}.focus()`);
-    await page.press('Enter');
+    await clickOn(page, trigger, 'General access');
     assert.ok(await page.waitFor(`!!${byText(label)}`, 5000), `no ${label} in the menu: ${await body(page)}`);
     await new Promise(done => setTimeout(done, 250));
     await beforeClick?.();
@@ -198,14 +199,17 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
     removeTmp(ctx.tmp);
   });
 
-  it('three sites, nothing shared: this network and the default site are open, the third is one row', T, async () => {
+  it('three sites, nothing shared: the default site is open; this network and the third are one row', T, async () => {
     const page = await openPanel(ctx.liveDeck);
     try {
       assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('[data-share-targets] > [data-share-card]')].map(c => [c.dataset.shareCard, c.dataset.open])`), [
-        ['local', 'true'],
+        ['local', 'false'],
         ['official', 'true'],
         ['team', 'false'],
       ]);
+      // A page cannot be shared on the network: one row that says why, no Share.
+      assert.equal(await text(page, inCard('local', '[data-share-summary]')), 'Can’t be shared on the network yet: Page stays on this computer');
+      assert.equal(await page.evaluate(`!!${q('[data-share-begin="local"]')}`), false);
       // The third: its name, its state, Share; nothing else until it is opened.
       assert.match(await text(page, inCard('team')), /Team Share/);
       assert.ok(await page.evaluate(`!!${q(inCard('team', '[data-share-begin="team"]'))}`), 'a Share button on the row');
@@ -251,6 +255,30 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
     // Signed in for each way, as different people there.
     assert.ok(await page.waitFor(`${q('[data-share-account="official"]')}?.textContent.includes('Pat') && ${q('[data-share-account="official"]')}?.textContent.includes('Kim')`, 10000), await text(page, '[data-share-account="official"]'));
     await panelShot(page, 'two-way-unshared.png');
+  });
+
+  it('Settings → Sharing on the home page: one account line per way, as they are different people', T, async () => {
+    const home = await ctx.browser.load(`${ctx.daemon.origin}/#settings/sharing`, {
+      ready: "!!document.querySelector('[data-testid=sharing-settings][data-state=ready] .oa-set-site[data-site=official]')",
+      ignore: IGNORE,
+    });
+    try {
+      const lines = `[...document.querySelectorAll('.oa-set-site[data-site=official] [data-site-account]')].map(e => e.textContent)`;
+      assert.ok(await home.waitFor(`${lines}.length === 2`, 10000), await home.evaluate('document.body.innerText'));
+      const [snapshot, live] = await home.evaluate(lines);
+      assert.equal(snapshot, 'The version I update: signed in as Pat');
+      assert.match(live, /^Live: signed in as Kim/);
+      // Signed in both ways: no second sign-in to offer.
+      assert.equal(await home.evaluate(`!!document.querySelector('.oa-set-site[data-site=official] [data-site-second-signin]')`), false);
+      if (shots.dir) {
+        const { data } = await home.cdp('Page.captureScreenshot', { format: 'png' });
+        fs.mkdirSync(shots.dir, { recursive: true });
+        fs.writeFileSync(path.join(shots.dir, 'home-two-accounts.png'), Buffer.from(data, 'base64'));
+      }
+    } finally {
+      await home.close();
+      await ctx.page.cdp('Page.bringToFront');
+    }
   });
 
   it('shares live where only people signed in can open it: “Anyone signed in with the link”', T, async () => {
@@ -352,7 +380,8 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
       assert.ok(await page.waitFor(`!!${q('[data-share-convert="live"]')}`, 15000), await body(page));
       await click(page, '[data-share-convert-ok="live"]');
       assert.ok(await page.waitFor(`!!${q('[data-share-warnings="official"]')}`, 30000), await body(page));
-      assert.match(await text(page, '[data-share-warnings="official"]'), /^Done, with one thing left: .*older than redirecting/);
+      // The page's own sentence for the warning's code (`warningDetails`).
+      assert.equal(await text(page, '[data-share-warnings="official"]'), 'Done, with one thing left: The site’s share service cannot point the old link to the live artifact: the live share stands, and the old link still opens the snapshot.');
       assert.equal(await page.evaluate(`!!${q('[data-share-error="official"]')}`), false);
       assert.equal(await shared(page, 'official'), 'live');
       // Back, with the latest not to be had from the site: it stops before anything changed, and says so.
@@ -362,7 +391,8 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
       await click(page, '[data-share-convert-ok="snapshot"]');
       assert.ok(await page.waitFor(`!!${q('[data-share-error="official"]')}`, 30000), await body(page));
       ctx.host.setOffline(false);
-      assert.match(await text(page, '[data-share-error="official"]'), /^It stopped part way: .*Nothing was changed/);
+      // Where it stopped, in the page's words (the refusal's `current`), and the daemon's sentence.
+      assert.match(await text(page, '[data-share-error="official"]'), /^It stopped at reading the latest from the site: .*Nothing was changed/);
       assert.equal(await shared(page, 'official'), 'live');
       // The same again, once the site answers: done.
       await click(page, '[data-share-sync-option="snapshot"]');
