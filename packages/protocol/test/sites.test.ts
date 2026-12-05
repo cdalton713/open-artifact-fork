@@ -85,8 +85,11 @@ test('readSiteDiscovery: the site\'s own addresses are its origin or a subdomain
   // A site read from a subdomain does not get its parent or a sibling.
   assert.equal(at(`https://${host}/x`, `https://app.${host}`), null);
   assert.equal(at(`https://other.${host}/x`, `https://app.${host}`), null);
-  // A site on this computer (plain http) has no subdomains.
-  assert.equal(at('http://app.localhost:4900/x', 'http://localhost:4900'), null);
+  // A site on this computer (plain http, while developing): another port of it, or a subdomain of it, and no other host.
+  assert.equal(at('http://localhost:4901/x', 'http://localhost:4900')?.api, 'http://localhost:4901/x');
+  assert.equal(at('http://app.localhost:4901/x', 'http://localhost:4900')?.api, 'http://app.localhost:4901/x');
+  for (const api of ['http://localhost.example.com:4900/x', 'http://192.168.1.5:4900/x', 'http://nas.lan:4900/x']) assert.equal(at(api, 'http://localhost:4900'), null, api);
+  assert.equal(at('http://localhost:4900/x', 'http://app.localhost:4900'), null);
 });
 
 test('readSiteDiscovery: hostile and broken documents are refused or cut down to what is safe', () => {

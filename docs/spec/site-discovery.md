@@ -90,7 +90,9 @@ Every address in the document must be:
 - for `live.api`, `snapshot.api`, `site.account_url`, `auth.device` and `upgrade.url`: **the site's own**: on the origin
   the document was read from, or, for an `https` site, on an `https` subdomain of that origin's host (a site at
   `example.com` may keep its live artifacts on `app.example.com`; not the other way round, and not a sibling host). A
-  document that names an API or an account page anywhere else is not used;
+  document that names an API or an account page anywhere else is not used. For a site run on this computer while
+  developing (`http://localhost:4900`), another port of it or a subdomain of it (`http://app.localhost:4901`) is its
+  own too;
 - for `site.icon`, `site.terms_url` and `site.privacy_url`: any origin.
 
 A site run on a private network over plain `http` (`http://nas.lan:4900`) cannot give a document a client accepts. The

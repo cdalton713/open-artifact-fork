@@ -74,7 +74,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 文档里的每个地址都必须：
 
 - 是 `https`（只有本机，即 `localhost` 之类，在开发时可以用明文 `http`），且不带用户名和密码；
-- `live.api`、`snapshot.api`、`site.account_url`、`auth.device` 和 `upgrade.url`：**是站点自己的**：在读这份文档的那个源上，或者，对 `https` 的站点，在这个源的主机名的 `https` 子域名上（`example.com` 的站点可以把实时作品放在 `app.example.com`；反过来不行，兄弟主机也不行）。把 API 或账号页写在别处的文档不会被使用；
+- `live.api`、`snapshot.api`、`site.account_url`、`auth.device` 和 `upgrade.url`：**是站点自己的**：在读这份文档的那个源上，或者，对 `https` 的站点，在这个源的主机名的 `https` 子域名上（`example.com` 的站点可以把实时作品放在 `app.example.com`；反过来不行，兄弟主机也不行）。把 API 或账号页写在别处的文档不会被使用。开发时在本机运行的站点（`http://localhost:4900`），它的另一个端口或子域名（`http://app.localhost:4901`）也算它自己的；
 - `site.icon`、`site.terms_url` 和 `site.privacy_url`：任何源都可以。
 
 在私有网络里用明文 `http` 运行的站点（`http://nas.lan:4900`）给不出客户端接受的文档。Open Artifacts 主机在那里回答 `404`，等同于没有文档（见下一节）。

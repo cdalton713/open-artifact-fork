@@ -192,7 +192,14 @@ function onOrigin(address: unknown, origin: string): string | null {
   const site = new URL(origin);
   const other = new URL(found);
   const own = site.protocol === 'https:' && other.protocol === 'https:' && other.hostname.endsWith(`.${site.hostname}`);
-  const samePlace = site.protocol === 'http:' && other.protocol === 'http:' && other.hostname === site.hostname && isLoopbackHostName(site.hostname);
+  // On this computer, while developing: another port of the same loopback host, or a subdomain of it (`app.localhost`
+  // beside `localhost`, as `app.example.com` beside `example.com`).
+  const samePlace =
+    site.protocol === 'http:' &&
+    other.protocol === 'http:' &&
+    isLoopbackHostName(site.hostname) &&
+    isLoopbackHostName(other.hostname) &&
+    (other.hostname === site.hostname || other.hostname.endsWith(`.${site.hostname}`));
   return own || samePlace ? String(address).trim() : null;
 }
 
