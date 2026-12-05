@@ -104,8 +104,8 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 | `projects` | 不设 | 你对单个项目的设置，按项目文件夹：`{"~/code/shop": {"artifactsLocation": "home"}}`。由 `config set --local` 写入。这里的 `artifactsDir` 相对于项目的文件夹。 |
 
 其余的键（类型、信任的项目、站点、端口、运行时）各有自己的命令，见[自己做作品类型](custom-types.zh-CN.md)、
-[连接你的电脑和 Agent](connecting-agents.zh-CN.md) 和[运行时与更新](integrating/runtime.zh-CN.md)；`share`（分享服务，以及是否允许分享到网上）见
-[把作品分享到网上](sharing.zh-CN.md#设置)。安装预设
+[连接你的电脑和 Agent](connecting-agents.zh-CN.md) 和[运行时与更新](integrating/runtime.zh-CN.md)；`sharing`（作品分享到哪些站点、默认站点、是否允许分享到网上、自动分享）见
+[把作品分享到网上](sharing.zh-CN.md#设置)；它取代的旧键 `share`、`cloud` 和 `remotes` 仍然会被读取。安装预设
 （`preset.json`）是另一回事：它在安装时给电脑指定站点，不设置这一页里的任何东西。
 
 ### 项目的文件
@@ -155,7 +155,7 @@ open-artifacts config set artifactsDir docs/artifacts --project   # 写进这个
 open-artifacts config unset artifactsLocation [--local | --project]
 ```
 
-- **键：**`artifactsLocation`、`artifactsDir`、`homeWorkspace`、`serverPort`、`share.endpoint`、`share.enabled`。`--project` 和 `--local` 只接受前两个。`share.*` 两个键见[把作品分享到网上](sharing.zh-CN.md#设置)。
+- **键：**`artifactsLocation`、`artifactsDir`、`homeWorkspace`、`serverPort`、`sharing.enabled`、`sharing.defaultSite`、`sharing.autoShare`，以及旧的 `share.endpoint` 和 `share.enabled`（会写成取代它们的 `sharing` 键）。`--project` 和 `--local` 只接受前两个。`sharing` 各键见[把作品分享到网上](sharing.zh-CN.md#设置)，只有你自己的文件里才有。
 - **哪个项目：**当前文件夹所在的项目；`--workspace <dir>` 指定另一个。`--harness <name>` 让 `list` 和 `get` 按那个
   应用的会话来回答（`--harness claude-code`）。
 - `list` 给每个值一个 `source`：`local`（你，对这个项目）、`project`（项目的文件）、`user`（你）、`environment`、

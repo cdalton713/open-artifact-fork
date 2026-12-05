@@ -114,8 +114,8 @@ every app and project on this computer. Only what you changed is in it. The keys
 
 Its other keys (types, trusted projects, sites, the port, the runtime) have commands of their own: see
 [Making your own artifact types](custom-types.md), [Connecting your computers and agents](connecting-agents.md) and
-[Runtime and updates](integrating/runtime.md); `share` (the share service and whether sharing to the web is on) is in
-[Sharing an artifact to the web](sharing.md#settings). An install preset (`preset.json`) is a different thing: it gives a
+[Runtime and updates](integrating/runtime.md); `sharing` (the sites artifacts are shared to, the default site, whether sharing to the web is on, automatic sharing) is in
+[Sharing an artifact to the web](sharing.md#settings); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
 computer its site at install time and sets nothing on this page.
 
 ### The project's file
@@ -168,9 +168,10 @@ open-artifacts config set artifactsDir docs/artifacts --project   # in this proj
 open-artifacts config unset artifactsLocation [--local | --project]
 ```
 
-- **Keys:** `artifactsLocation`, `artifactsDir`, `homeWorkspace`, `serverPort`, `share.endpoint`, `share.enabled`.
-  `--project` and `--local` take the first two. The `share.*` keys are about
-  [sharing an artifact to the web](sharing.md#settings).
+- **Keys:** `artifactsLocation`, `artifactsDir`, `homeWorkspace`, `serverPort`, `sharing.enabled`,
+  `sharing.defaultSite`, `sharing.autoShare`, and the older `share.endpoint` and `share.enabled` (written as the
+  `sharing` keys that replaced them). `--project` and `--local` take the first two. The `sharing` keys are about
+  [sharing an artifact to the web](sharing.md#settings), and only your own file has them.
 - **Which project:** the one the current folder is in; `--workspace <dir>` names another. `--harness <name>` makes
   `list` and `get` answer for that app's sessions (`--harness claude-code`).
 - `list` gives each value a `source`: `local` (you, for this project), `project` (its file), `user` (you),

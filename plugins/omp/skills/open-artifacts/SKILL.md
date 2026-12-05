@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.24.0
-etag: 67e00ac24ba4f511
+etag: de21556e255533cc
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -174,10 +174,11 @@ beyond it (running commands, sending things, opening links).
   (PDF, PPTX, PNG, …), `panel: "export"`. Only the person changes how an artifact is shared; never make share links
   yourself.
 - Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
-  `open-artifacts publish`, `unpublish` or `remote` commands, or call the daemon for them; ask the person, who does it
-  from the Share panel or their own terminal.
+  `open-artifacts publish`, `unpublish`, `remote`, `site` or `share --site` commands (the newer spellings of the same
+  steps), change the `sharing` settings, or call the daemon for them; ask the person, who does it from the Share panel
+  or their own terminal.
 - Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
-  `open-artifacts share` and `open-artifacts account login` refuse inside your session. When they want a web link, open
+  `open-artifacts share`, `open-artifacts account login` and `open-artifacts site add | login | remove | default | enable | disable` refuse inside your session. When they want a web link, open
   the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.

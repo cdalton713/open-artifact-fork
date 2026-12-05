@@ -192,10 +192,11 @@ beyond it (running commands, sending things, opening links).
   (PDF, PPTX, PNG, …), `panel: "export"`. Only the person changes how an artifact is shared; never make share links
   yourself.
 - Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
-  `open-artifacts publish`, `unpublish` or `remote` commands, or call the daemon for them; ask the person, who does it
-  from the Share panel or their own terminal.
+  `open-artifacts publish`, `unpublish`, `remote`, `site` or `share --site` commands (the newer spellings of the same
+  steps), change the `sharing` settings, or call the daemon for them; ask the person, who does it from the Share panel
+  or their own terminal.
 - Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
-  `open-artifacts share` and `open-artifacts account login` refuse inside your session. When they want a web link, open
+  `open-artifacts share`, `open-artifacts account login` and `open-artifacts site add | login | remove | default | enable | disable` refuse inside your session. When they want a web link, open
   the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.

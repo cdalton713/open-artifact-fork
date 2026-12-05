@@ -20,6 +20,8 @@
 **用词。** “连接站点”在命令行里是 `remote add`：一个 **remote** 就是这台电脑连接的一个站点，用你起的短名字称呼（`work`、
 `home`）。这个连接在代码和日志里叫 **Link**。你电脑上的 Open Artifacts 就是 **daemon**。
 
+**站点。**你连接的站点是作品可以分享到的**站点**之一（见[分享](sharing.zh-CN.md#站点)）：同一份列表里有本网络、官方分享服务和你添加的站点。本指南里这些命令的新写法是：`open-artifacts site add <url> --name <name>` 对应 `remote add <name> <url>`，`site list | status | remove | default` 对应 `remote list | status | remove | default`，`share <id> --site <name> --sync live` 对应 `publish <id>`，`share <id> --stop --site <name>` 对应 `unpublish <id>`，`config set sharing.autoShare auto|manual` 对应 `remote auto on|off`。两种写法都能用，做的是同一件事；用哪种添加的站点，在 `remote list` 和 `site list` 里都有。下面的步骤用的是旧写法，它们的输出是实际运行过的。
+
 **命令。** 下文的 `open-artifacts` 是每个插件和 skill 都带的命令行工具。怎么运行它，看你在哪里：
 
 | 在哪里 | 运行 | 检查过 |
@@ -261,7 +263,7 @@ open-artifacts unpublish art_0mwrwt1jtf8c269e185698c2e
 ### 在 Agent 的会话里，这些命令会被拒绝
 
 有 shell 的 Agent 也能运行这个命令行，所以命令行会查找 Agent 应用给 Agent 的命令设置的变量，只要设了其中一个，就拒绝
-`publish`、`unpublish`、`remote add`、`remote remove`、`remote default` 和 `remote auto`。完整列表
+`publish`、`unpublish`、`remote add`、`remote remove`、`remote default` 和 `remote auto`（以及它们的新写法：`site add | login | logout | remove | default | enable | disable`，和带 `--site` 的 `share`）。完整列表
 （`packages/daemon/src/agent-session.ts`）：
 
 | 变量 | 由谁设置 |
@@ -290,7 +292,7 @@ Ask the person to unpublish it from the artifact’s Share panel, or to run `ope
 等着。不要取消那个变量、不要改 `settings.json`、也不要直接调用 daemon 的接口来绕过它。人说做好了之后，用
 `open-artifacts remote status` 检查（在 Agent 会话里可以运行）。
 
-`agentMayPublish`（见下文）只对那一个站点放行 `publish` 和 `unpublish`；其他几个没有办法放行。这是护栏，不是锁：Agent 以
+`agentMayPublish`（见下文）只对那一个站点放行 `publish` 和 `unpublish`（以及对实时分享的 `share <id> --site <site>` 和它的 `--stop`）；其他几个没有办法放行。这是护栏，不是锁：Agent 以
 这个人自己的系统用户运行。每次发布、取消发布、数据确认和站点变更，daemon 都会连同是谁要求的一起记进日志
 （`asked by the open-artifacts command line, route …`）。
 
@@ -307,7 +309,7 @@ Its live data was not published: the page there shows no figures until the perso
 
 ## 默认站点和自动发布
 
-- **默认站点**是 `publish` 和分享面板在没有指定时用的站点。第一个添加的站点就是默认站点；只有一个站点时，永远是它。
+- **默认站点**是 `publish` 和分享面板在没有指定时用的站点。你还没选过时，第一个添加的站点就是默认站点；只有一个站点时，永远是它。它在设置里是 `sharing.defaultSite`（旧的 `cloud.default` 仍然会被读取）；`site default <site>` 是下面这条命令的新写法，`site default --clear` 表示你不想选。
 
   ```bash
   open-artifacts remote default work
@@ -327,11 +329,11 @@ Its live data was not published: the page there shows no figures until the perso
   `remote auto off` 回答 `New artifacts are published only when you publish them.`
 
   分享面板里有同样的开关 **自动发布新建的作品**，连了不止一个站点时还有 **默认站点** 选择框。没有哪个 Agent 工具能改
-  这两项。
+  这两项。这个开关在设置里是 `sharing.autoShare`（`auto` 或 `manual`）；旧的 `cloud.publish` 仍然会被读取，`config set sharing.autoShare auto` 和 `remote auto on` 做的是同一件事。
 
 - **允许 Agent 发布。** 默认情况下，`Artifact {action: "share", url, cloud: "<site>"}` 会被拒绝，提示
   “Only the person publishes an artifact to the cloud”。人可以在 `<OPEN_ARTIFACTS_HOME>/settings.json` 里为某一个站点允许：
-  `{"remotes": {"work": {"agentMayPublish": true}}}`。在这里没有运行。
+  `{"sharing": {"sites": {"work": {"agentMayPublish": true}}}}`；旧的 `{"remotes": {"work": {"agentMayPublish": true}}}` 仍然会被读取。在这里没有运行。
 
 ## 提前配置电脑
 
@@ -344,6 +346,8 @@ Its live data was not published: the page there shows no figures until the perso
 | `OPEN_ARTIFACTS_REMOTE_TOKEN` | 一个 Link 令牌：不用浏览器批准，直接登录一次。没有它时，daemon 发起一次批准，把链接显示在 `remote status`、分享面板和 Agent 下一次工具调用的结果里。 |
 | `OPEN_ARTIFACTS_PUBLISH` | `auto`（自动发布新建的作品）或 `manual`。 |
 | `OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP` | `1`：即使地址不是内网的，也允许这个地址用 http。 |
+| `OPEN_ARTIFACTS_DEFAULT_SITE` | 默认站点的名字（`official` 或某个站点的名字）：你还没选过时作为 `sharing.defaultSite`。 |
+| `OPEN_ARTIFACTS_OFFICIAL_SITE` | `0`、`false`、`no` 或 `off`：这台电脑根本不提供官方站点，它处于关闭状态且不能被打开，适合作品只能发到自己站点的团队。 |
 | `OPEN_ARTIFACTS_PLUGIN_REMOTE` | 由插件自己的设置填写（Claude Code、Cursor）；只在没设 `OPEN_ARTIFACTS_REMOTE` 时使用。 |
 
 `<OPEN_ARTIFACTS_HOME>/preset.json` 接受同样的键，给不传递环境变量的应用用：
