@@ -8,7 +8,9 @@
  *    - `owners-only`: only `config.owners` emails;
  *    - `invite`: owners, or an email with an unexpired `email` grant on some
  *      artifact, or one a `domain` grant matches, or (for providers that send
- *      groups) a member of a group with a `group` grant;
+ *      groups) a member of a group with a `group` grant (a grant on a
+ *      collection counts only while the site offers collections and the
+ *      collection is not in the trash);
  *    - `domain:<d>`: owners, or an email at `<d>`;
  *    - `open`: anyone.
  *    Every email test needs the provider to have verified the address.
@@ -24,6 +26,7 @@
  * `user.created`, every completed sign-in as `user.signed_in`.
  */
 
+import { COLLECTION_ID } from '@openartifactsai/protocol';
 import type { BaseCtx } from '../http.ts';
 import { emitEvent } from '../plugins/hooks.ts';
 import type { UserRecord } from '../types.ts';
@@ -54,7 +57,14 @@ async function mayCreate(identity: ExternalIdentity, ctx: BaseCtx): Promise<bool
     if (!email && groups.length === 0) return false;
     // No user has id '' so only email, domain and group grants match.
     const grants = await ctx.catalog.grantsMatching({ id: '', ...(email ? { email, emailVerified: true } : {}), groups });
-    return grants.length > 0;
+    if (grants.some((grant) => !COLLECTION_ID.test(grant.artifactId))) return true;
+    // A grant on a collection invites only while the site offers collections and the collection is not in the trash.
+    if (ctx.config.collections === false) return false;
+    for (const id of new Set(grants.map((grant) => grant.artifactId))) {
+      const collection = await ctx.catalog.getCollection(id);
+      if (collection && collection.trashedAt === null) return true;
+    }
+    return false;
   }
   const domain = signup.slice('domain:'.length);
   return email !== undefined && email.endsWith(`@${domain}`);

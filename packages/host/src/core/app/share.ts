@@ -498,16 +498,23 @@ export async function changeShare(ctx: ShareCtx, artifact: ArtifactRow, by: Shar
 
 /**
  * {@link changeShare} for a collection: the same checks (`settings` refused: a collection has none) and the same
- * steps on the collection's grants, links and guests, asking `guard` with the changes whether or not the site runs
- * plugins' (the caller passes the `collection.share` guard), then the audit entry (`collection.share`) and a re-check
- * of the open pages of every artifact the collection holds. The plugins' `share.changed` and `share.invited` events
- * are an artifact's only: they are not sent for a collection. The caller has checked that `by` may manage it.
+ * steps on the collection's grants, links and guests, asking `guard` with the changes and the ids of every artifact
+ * the collection holds when the site runs plugins (the caller passes `guardCollectionSharing`: `collection.share`,
+ * then `share.change` for each of them), then the audit entry (`collection.share`) and a re-check of the open pages
+ * of every artifact the collection holds. The plugins' `share.changed` and `share.invited` events are an artifact's
+ * only: they are not sent for a collection. The caller has checked that `by` may manage it.
  */
-export async function changeCollectionShare(ctx: ShareCtx, collection: CollectionRow, by: ShareActor, body: Record<string, unknown>, guard: (changes: ShareChanges) => Promise<void>): Promise<void> {
+export async function changeCollectionShare(
+  ctx: ShareCtx,
+  collection: CollectionRow,
+  by: ShareActor,
+  body: Record<string, unknown>,
+  guard: (changes: ShareChanges, artifacts: string[]) => Promise<void>,
+): Promise<void> {
   const steps = await checkChange(ctx, { kind: 'collection', row: collection }, body as Record<string, unknown> & Partial<ShareRequest>);
   if (steps.length === 0) return;
   const person = by.via === 'link' ? by.principal.user : by.principal;
-  if (ctx.plugins) await guard(shareChangesOf(steps));
+  if (ctx.plugins) await guard(shareChangesOf(steps), await memberIds(ctx, collection.id));
   await applyChange(ctx, collection, steps, person.id);
   const detail = { ...auditDetail(body), collection: collection.id };
   await ctx.catalog.appendAudit(

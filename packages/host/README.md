@@ -391,7 +391,14 @@ the role each collection it is in gives (a collection in the trash gives nothing
 caps apply (`OA_LINK_MAX_ROLE`, `OA_PUBLIC_ACCESS`), and the plugins' `authz.role` is asked last. A change to a
 collection's list, trash state or sharing raises the access stamp of every artifact it holds or held in the same
 write, and their open pages are checked again at once. A collection guest's cookie is `oa_cguest_<id>` (`__Host-` on
-https), separate from an artifact guest's.
+https), separate from an artifact guest's; the Library's event stream takes it too.
+
+The plugins' `collection.share` guard is asked before a collection's sharing changes, before artifacts are added to a
+shared one, and before a shared one leaves the trash; then their `share.change` guard is asked once for each artifact
+that change lets the collection reach, as for a change to the artifact's own sharing (with `collection` in the
+detail). A change is checked and asked about whole, then written in one transaction. Someone who does not manage a
+collection sees it only while they can open at least one artifact in it after `authz.role` (an empty one as its
+sharing says), and only its managers read its sharing.
 
 The app origin's routes, for a signed-in person (writes are the owner's or a site admin's):
 `site.collections` (`GET`, `?trashed=1`), `site.collection` (`GET ?id=`), `site.collections.create`,

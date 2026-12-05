@@ -68,7 +68,16 @@ export default {
     },
   },
   guard({ action, detail }) {
-    if (action === 'share.change' && detail.changes.access === 'public') return { deny: 'Public links are turned off here: share with people or departments instead.' };
+    // `share.change` is asked for a change to an artifact's own sharing, and also once for each artifact a collection's
+    // sharing comes to reach (`detail.collection` set: the collection made public, an artifact added to a public
+    // collection, a public collection restored from the trash). One rule covers both.
+    if (action === 'share.change' && detail.changes.access === 'public') {
+      return {
+        deny: detail.collection
+          ? 'Public links are turned off here, for collections too: share the collection with people or departments instead.'
+          : 'Public links are turned off here: share with people or departments instead.',
+      };
+    }
     return undefined;
   },
   routes: [

@@ -333,7 +333,8 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **Site admins** are the emails in `OA_OWNERS`, plus whoever signs in with the **owner key**, a secret sign-in address
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
-  `domain:<name>` or `open`.
+  `domain:<name>` or `open`. With `invite`, being named on a collection's sharing (by address, domain or group) is an
+  invitation only while the site offers collections and the collection is not in the trash.
 
 ## Collections
 
@@ -355,7 +356,12 @@ A collection puts several artifacts of one owner under one name, to share them t
 - **Who changes it**: the owner (or a site admin) on the site, or the owner's linked computer (`link.collections`,
   `link.collection.share`; only a computer approved to change sharing). The site's MCP tools cannot. Each change is
   in the audit log (`collection.*`), and plugins can refuse a new collection or a sharing change (the
-  `collection.create` and `collection.share` guards).
+  `collection.create` and `collection.share` guards). A plugin's `share.change` guard is asked too, for each artifact
+  a collection's sharing comes to reach (a sharing change, an artifact added to a shared collection, a shared one
+  restored from the trash), so a rule on artifacts cannot be got around through a collection. A change is checked
+  whole before any of it is written.
+- **Who sees it**: someone it is shared with who can open none of its artifacts (a plugin's `authz.role` may keep them
+  out) is answered as if it did not exist; who it is shared with is shown to its owner and the site's admins only.
 - This version has the server side only: the site's routes and the Link API. There is no collection page yet: a
   collection's address (`/c/<id>`) and its links lead nowhere useful until there is.
 - With `OA_COLLECTIONS=false` the collection routes answer `unsupported`, the site's discovery document does not offer

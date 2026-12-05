@@ -737,7 +737,14 @@ at a file that exists in this repository.
   artifact guest and a collection guest that holds the artifact. Routes: `site.collections*` / `site.collection*` on the
   app origin (`SITE_COLLECTION_ROUTES`), `link.collections`, `link.collections.delete`, `link.collection.share` on the
   Link API (`share` scope for writes and the sharing; `hello.features.collections`). Guards `collection.create` and
-  `collection.share` (also asked for artifacts added to a shared collection); audit `collection.*`. `OA_COLLECTIONS=false`
+  `collection.share` (also asked for artifacts added to a shared collection and for a shared one restored from the
+  trash, with `artifacts`, `added`, `restore`), then `share.change` once per artifact reached (`collection` in the
+  detail; `guardCollectionSharing`), so a plugin's rule on artifacts holds through a collection. Every change to an
+  existing collection (items, restore, fields, and the Link's whole put) goes through `changeCollection`: checked and
+  guarded whole, then written in one `Catalog.changeCollection` batch. A non-manager sees a non-empty collection (its
+  page, their list) only while at least one artifact in it is open to them after `authz.role`; its share view is for
+  managers only. A grant on a collection is a sign-up invitation (`OA_SIGNUP=invite`) only while collections are on and
+  it is not in the trash; the Library stream takes collection guest cookies. Audit `collection.*`. `OA_COLLECTIONS=false`
   makes the routes answer 400 `unsupported` and `effectiveRole` ignore collections. No `/c/<id>` page yet.
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,

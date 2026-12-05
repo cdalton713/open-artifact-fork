@@ -82,6 +82,14 @@ interface RequestStateRow {
   state_at: string;
 }
 
+/** A change to a collection's own fields (not who may open it, not what it holds). */
+export interface CollectionPatch {
+  title?: string;
+  description?: string;
+  sections?: readonly string[];
+  coverArtifactId?: string | null;
+}
+
 /** Who to match grants against: a user's id, verified email and groups. */
 export interface GrantSubjectQuery {
   id: string;
@@ -1141,7 +1149,13 @@ export class Catalog {
   }
 
   /** Changes a collection's title, description, sections or cover (not who may open it); an item whose section is no longer listed moves before the first. */
-  async updateCollection(id: string, patch: { title?: string; description?: string; sections?: readonly string[]; coverArtifactId?: string | null }): Promise<CollectionRow | undefined> {
+  async updateCollection(id: string, patch: CollectionPatch): Promise<CollectionRow | undefined> {
+    await this.driver.batch(this.#updateStatements(id, patch));
+    return this.getCollection(id);
+  }
+
+  /** The statements of {@link updateCollection}. */
+  #updateStatements(id: string, patch: CollectionPatch): SqlStatement[] {
     const sets = ['updated_at = ?'];
     const params: SqlValue[] = [this.#iso()];
     if (patch.title !== undefined) sets.push('title = ?'), params.push(patch.title);
@@ -1155,8 +1169,7 @@ export class Catalog {
         params: [id, JSON.stringify(patch.sections)],
       });
     }
-    await this.driver.batch(statements);
-    return this.getCollection(id);
+    return statements;
   }
 
   /**
@@ -1165,10 +1178,16 @@ export class Catalog {
    * or now is in it, and the collection's, in one transaction.
    */
   async setCollectionItems(id: string, items: ReadonlyArray<{ artifactId: string; section: string | null }>): Promise<CollectionRow | undefined> {
+    await this.driver.batch(await this.#itemsStatements(id, items));
+    return this.getCollection(id);
+  }
+
+  /** The statements of {@link setCollectionItems}. */
+  async #itemsStatements(id: string, items: ReadonlyArray<{ artifactId: string; section: string | null }>): Promise<SqlStatement[]> {
     const kept = await this.driver.all<{ artifact_id: string; added_at: string }>('SELECT artifact_id, added_at FROM collection_items WHERE collection_id = ?', [id]);
     const addedAt = new Map(kept.map((row) => [row.artifact_id, row.added_at]));
     const now = this.#iso();
-    await this.driver.batch([
+    return [
       bumpMembers(id),
       { sql: 'DELETE FROM collection_items WHERE collection_id = ?', params: [id] },
       this.#insertItems(id, items, addedAt, now),
@@ -1177,7 +1196,23 @@ export class Catalog {
         sql: 'UPDATE collections SET updated_at = ?, grants_version = grants_version + 1, cover_artifact_id = CASE WHEN cover_artifact_id IN (SELECT artifact_id FROM collection_items WHERE collection_id = ?) THEN cover_artifact_id ELSE NULL END WHERE id = ?',
         params: [now, id, id],
       },
-    ]);
+    ];
+  }
+
+  /**
+   * Several changes to one collection in one transaction, in this order: its items replaced ({@link setCollectionItems}),
+   * out of the trash (`untrash`), its fields changed ({@link updateCollection}, after the items: a cover is checked
+   * against the new list). Either all of it is written or none of it.
+   */
+  async changeCollection(
+    id: string,
+    change: { items?: ReadonlyArray<{ artifactId: string; section: string | null }>; untrash?: boolean; patch?: CollectionPatch },
+  ): Promise<CollectionRow | undefined> {
+    const statements: SqlStatement[] = [];
+    if (change.items) statements.push(...(await this.#itemsStatements(id, change.items)));
+    if (change.untrash) statements.push({ sql: 'UPDATE collections SET trashed_at = NULL WHERE id = ?', params: [id] }, ...bumps(id));
+    if (change.patch && Object.keys(change.patch).length > 0) statements.push(...this.#updateStatements(id, change.patch));
+    if (statements.length > 0) await this.driver.batch(statements);
     return this.getCollection(id);
   }
 

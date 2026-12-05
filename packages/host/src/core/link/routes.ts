@@ -34,7 +34,7 @@ import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '
 import type { AgentPrincipal, ArtifactRow, CollectionRow, OutboxRecord } from '../types.ts';
 import { accountCapsOf } from '../app/discovery.ts';
 import { changeCollectionShare, changeShare, collectionShareViewOf, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
-import { checkItems, cleanSections, collectionsOn, collectionView, createCollection, setCollectionItems, trashCollection, updateCollection, COLLECTION_BODY_BYTES } from '../app/collections.ts';
+import { changeCollection, checkCollectionPatch, checkItems, cleanSections, collectionsOn, collectionView, createCollection, guardCollectionSharing, trashCollection, COLLECTION_BODY_BYTES } from '../app/collections.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
@@ -414,28 +414,14 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
           return json(result, { status: 201 });
         }
         // Everything is checked before anything is written: the sections, then the list against them (owned artifacts,
-        // limits), then the cover against the list.
+        // limits), then the title, description and cover (against the new list); then the plugins are asked (artifacts
+        // added to a shared collection, or a shared one leaving the trash), and only then is all of it written, in one
+        // transaction: a refused or malformed put leaves the collection as it was, in the trash or not.
         const sections = body.sections === undefined ? existing.sections : cleanSections(body.sections);
         const items = await checkItems(context, existing.ownerUser, body.items, sections);
-        const members = new Set(items.map((item) => item.artifactId));
-        if (body.cover !== undefined && body.cover !== null && (typeof body.cover !== 'string' || !members.has(body.cover))) {
-          throw invalid("cover is one of the collection's artifacts, or null.");
-        }
-        // The list first (the guard on added artifacts is asked before any change), then out of the trash, then the rest.
-        let collection = await setCollectionItems(
-          context,
-          by,
-          existing,
-          body.items,
-          (added) => guards.collectionShare(ctx, agent, { collection: existing.id, changes: {}, added, via: 'link' }),
-          { sections },
-        );
-        if (collection.trashedAt !== null) {
-          await trashCollection(context, by, collection, false);
-          collection = (await ctx.catalog.getCollection(collection.id)) ?? collection;
-        }
         const { items: _items, id: _id, ...fields } = body;
-        collection = await updateCollection(context, by, collection, fields);
+        const patch = await checkCollectionPatch(context, existing, fields, new Set(items.map((item) => item.artifactId)));
+        const collection = await changeCollection(context, by, existing, { items, restore: true, patch });
         const result: LinkCollectionPutResult = { collection: await collectionView(context, collection, agent.user, 'owner'), created: false };
         return json(result);
       }),
@@ -472,9 +458,8 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         if (!isRecord(body) || typeof body.id !== 'string') throw invalid('The body is {id, …changes} (a ShareRequest).');
         const collection = await ownedCollection(ctx, agent, body.id);
         const context = shareCtx(ctx);
-        await changeCollectionShare(context, collection, { via: 'link', principal: agent }, body, (changes) =>
-          guards.collectionShare(ctx, agent, { collection: collection.id, changes, via: 'link' }),
-        );
+        const by = { via: 'link', principal: agent } as const;
+        await changeCollectionShare(context, collection, by, body, (changes, artifacts) => guardCollectionSharing(context, by, collection, { changes, artifacts }, { ids: artifacts, changes }));
         const after = await ctx.catalog.getCollection(collection.id);
         if (!after || after.trashedAt !== null) throw httpError('not_found', 'The collection is gone.', { status: 404 });
         return json(await collectionShareViewOf(context, after, owner));

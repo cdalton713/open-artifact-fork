@@ -30,7 +30,16 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
   'artifact.import': ['POST /api/open-artifacts.artifacts.import'],
   'artifact.delete': ['POST /api/open-artifacts.artifacts.delete', 'POST /api/open-artifacts.artifacts.purge', 'POST /api/open-artifacts.link.unpublish', 'MCP Artifact delete'],
   'artifact.export': ['GET /api/open-artifacts.artifact.archive', 'GET /api/open-artifacts.link.export'],
-  'share.change': ['POST /api/open-artifacts.artifact.share', 'POST /api/open-artifacts.link.share'],
+  'share.change': [
+    'POST /api/open-artifacts.artifact.share',
+    'POST /api/open-artifacts.link.share',
+    // Once per artifact a collection's sharing comes to reach (`collection` in the detail), after `collection.share`.
+    'POST /api/open-artifacts.site.collection.share',
+    'POST /api/open-artifacts.link.collection.share',
+    'POST /api/open-artifacts.site.collections.items (artifacts added to a shared collection)',
+    'POST /api/open-artifacts.site.collections.restore (a shared collection)',
+    'POST /api/open-artifacts.link.collections (artifacts added to a shared collection, or a shared one restored)',
+  ],
   'link.connect': ['POST /link/device (approve)'],
   'link.publish': ['POST /api/open-artifacts.link.import'],
   'type.publish': ['POST /api/open-artifacts.link.types.import'],
@@ -41,7 +50,8 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
     'POST /api/open-artifacts.site.collection.share',
     'POST /api/open-artifacts.link.collection.share',
     'POST /api/open-artifacts.site.collections.items (artifacts added to a shared collection)',
-    'POST /api/open-artifacts.link.collections (artifacts added to a shared collection)',
+    'POST /api/open-artifacts.site.collections.restore (a shared collection)',
+    'POST /api/open-artifacts.link.collections (artifacts added to a shared collection, or a shared one restored)',
   ],
 };
 

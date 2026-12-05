@@ -40,14 +40,14 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'artifact.import': { type: 'null', bytes: 'number', via: ['library'] },
   'artifact.delete': { permanent: 'boolean' },
   'artifact.export': { format: 'string' },
-  'share.change': { changes: 'object', via: ['site', 'link'] },
+  'share.change': { changes: 'object', via: ['site', 'link'], collection: 'string?' },
   'link.connect': { client: 'object' },
   'link.publish': { type: 'string', bytes: 'number', replaces: 'boolean' },
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
   'collection.create': { collection: 'string', title: 'string', artifacts: 'array', via: ['site', 'link'] },
-  'collection.share': { collection: 'string', changes: 'object', added: 'array?', via: ['site', 'link'] },
+  'collection.share': { collection: 'string', changes: 'object', artifacts: 'array', added: 'array?', restore: [undefined, true], via: ['site', 'link'] },
 };
 
 /** `PluginEventMap`, field by field (nested objects by their own shape). */
@@ -189,10 +189,13 @@ test('every guarded action is asked, and every event sent, on each promised path
     // Sharing from the computer (share.change via link, share.changed).
     await ok(fetch(link('share'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId, access: 'link' }) }));
     // Collections: one made on the site (collection.create via site), shared (collection.share via site), then an
-    // artifact added to it while shared (collection.share with added); the same three from the computer.
+    // artifact added to it while shared (collection.share with added, then share.change for that artifact), then to
+    // the trash and back (collection.share with restore, share.change); the first three from the computer too.
     const site = (await (await ok(api('site.collections.create', { title: 'Site set' }), 201)).json()) as { collection: { id: string } };
     await ok(api('site.collection.share', { id: site.collection.id, access: 'link' }));
     await ok(api('site.collections.items', { id: site.collection.id, items: [{ artifact: linkId }] }));
+    await ok(api('site.collections.trash', { id: site.collection.id }));
+    await ok(api('site.collections.restore', { id: site.collection.id }));
     const linkPost = (name: string, body: unknown) => fetch(link(name), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const put = (await (await ok(linkPost('collections', { title: 'Computer set', items: [] }), 201)).json()) as { collection: { id: string } };
     await ok(linkPost('collection.share', { id: put.collection.id, access: 'link' }));
@@ -240,15 +243,24 @@ test('every guarded action is asked, and every event sent, on each promised path
     assert.deepEqual(vias('artifact.import'), new Set(['library']));
     assert.deepEqual(vias('share.change'), new Set(['site', 'link']), 'share.change on the Share panel and from the linked computer');
     assert.deepEqual(
-      asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),
+      asked.filter((a) => a.action === 'share.change' && a.detail.collection === undefined).map((a) => a.principal.kind),
       ['user', 'agent'],
       'the person on the site, their linked computer through the Link',
     );
+    assert.deepEqual(
+      asked.filter((a) => a.action === 'share.change' && a.detail.collection !== undefined).map((a) => [a.detail.via, a.principal.kind, (a.artifact as { id: string }).id, a.detail.collection]),
+      [
+        ['site', 'user', linkId, site.collection.id],
+        ['site', 'user', linkId, site.collection.id],
+        ['link', 'agent', linkId, put.collection.id],
+      ],
+      'share.change for the artifact a collection comes to reach: added on the site, restored on the site, added from the computer',
+    );
     assert.deepEqual(vias('collection.create'), new Set(['site', 'link']), 'collection.create on the site and from the linked computer');
     assert.deepEqual(
-      asked.filter((a) => a.action === 'collection.share').map((a) => [a.detail.via, a.principal.kind, Array.isArray(a.detail.added) ? a.detail.added.length : 0]),
-      [['site', 'user', 0], ['site', 'user', 1], ['link', 'agent', 0], ['link', 'agent', 1]],
-      'collection.share on a sharing change and on an artifact added to a shared collection, on the site and from the computer',
+      asked.filter((a) => a.action === 'collection.share').map((a) => [a.detail.via, a.principal.kind, Array.isArray(a.detail.added) ? a.detail.added.length : 0, a.detail.restore === true]),
+      [['site', 'user', 0, false], ['site', 'user', 1, false], ['site', 'user', 0, true], ['link', 'agent', 0, false], ['link', 'agent', 1, false]],
+      'collection.share on a sharing change, on an artifact added to a shared collection and on a restore, on the site and from the computer',
     );
     assert.deepEqual(new Set(asked.filter((a) => a.action === 'artifact.delete').map((a) => a.detail.permanent)), new Set([false, true]));
     assert.equal(asked.filter((a) => a.action === 'artifact.delete').length, 5, 'trash (twice), purge, unpublish, MCP delete');

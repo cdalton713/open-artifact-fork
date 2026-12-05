@@ -555,12 +555,19 @@ test('GUARD_PATHS: every guarded action has its helper, and the code calls each 
   const root = fileURLToPath(new URL('../src/core', import.meta.url));
   const files = (await readdir(root, { recursive: true })).filter((name) => name.endsWith('.ts') && !name.startsWith('plugins'));
   const source = (await Promise.all(files.map((name) => readFile(join(root, name), 'utf8')))).join('\n');
+  // The paths that make a collection's sharing reach artifacts ask through one function, `guardCollectionSharing`
+  // (`collection.share`, then `share.change` per artifact): called by the two sharing routes and by the one function
+  // every other collection change goes through (`changeCollection`). plugins-coverage.test.ts asks each path for real.
+  const throughCollection = (path: string): boolean => /collection/.test(path);
+  const sharingCalls = source.split('guardCollectionSharing(').length - 1 - 1; // less its definition
+  assert.ok(sharingCalls >= 3, `guardCollectionSharing is called ${sharingCalls} times`);
   for (const [action, paths] of Object.entries(GUARD_PATHS) as Array<[keyof typeof GUARD_PATHS, readonly string[]]>) {
     const helper = helperOf[action];
     assert.equal(typeof guards[helper], 'function', action);
     const calls = source.split(`guards.${helper}(`).length - 1;
+    const counted = action === 'share.change' || action === 'collection.share' ? paths.filter((path) => !throughCollection(path)) : paths;
     // link.publish is asked twice on one path (before replacing, and again once the real type is known).
-    assert.ok(calls >= paths.length, `${action}: ${calls} calls of guards.${helper} for ${paths.length} paths`);
+    assert.ok(calls >= Math.max(1, counted.length), `${action}: ${calls} calls of guards.${helper} for ${counted.length} paths`);
   }
 });
 

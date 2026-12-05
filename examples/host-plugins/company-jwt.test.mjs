@@ -67,6 +67,20 @@ test('public links are refused; other sharing is not', async () => {
   assert.deepEqual(await h.guard('artifact.export', { principal, detail: { format: 'zip' } }), { allowed: true });
 });
 
+test('a collection cannot make an artifact public either: share.change for each artifact it reaches is refused', async () => {
+  const h = setup();
+  const owner = h.addUser();
+  const principal = h.userPrincipal(owner);
+  const artifact = h.addArtifact({ owner: owner.id });
+  // The host asks collection.share first (allowed here), then share.change for each artifact the collection holds.
+  assert.deepEqual(await h.guard('collection.share', { principal, detail: { collection: 'col_aaaaaaaaaaaa', changes: { access: 'public' }, artifacts: [artifact.id], via: 'site' } }), { allowed: true });
+  assert.deepEqual(await h.guard('share.change', { principal, artifact, detail: { changes: { access: 'public' }, via: 'site', collection: 'col_aaaaaaaaaaaa' } }), {
+    allowed: false,
+    reason: 'Public links are turned off here, for collections too: share the collection with people or departments instead.',
+  });
+  assert.deepEqual(await h.guard('share.change', { principal, artifact, detail: { changes: { access: 'link' }, via: 'site', collection: 'col_aaaaaaaaaaaa' } }), { allowed: true });
+});
+
 test('/me tells a person their department', async () => {
   const h = setup();
   const principal = h.userPrincipal(h.addUser(), ['plugin:company-jwt:dept:design']);

@@ -281,6 +281,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 - **站点管理员**是 `OA_OWNERS` 里的邮箱，加上用 **owner key** 登录的人。owner key 是给运行站点的人用的一个秘密登录地址。
   `OA_OWNERS` 为空时，第一个创建的账号也是管理员。
 - **谁可以注册**（`OA_SIGNUP`）：`invite`（默认：有作品分享给他的人）、`owners-only`、`domain:<域名>` 或 `open`。
+  用 `invite` 时，在某个合集的分享里被点名（按邮箱、域名或群组）只在站点提供合集、且这个合集不在回收站里时才算邀请。
 
 ## 合集
 
@@ -296,7 +297,11 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   链接的访客也能打开之后加进合集的作品。回收站里的作品在它所在的合集里不显示，恢复后重新出现。
 - **谁能改**：所有者（或站点管理员）在站点上改，或者所有者关联的电脑（`link.collections`、`link.collection.share`；只限
   批准过可以更改分享的电脑）。站点的 MCP 工具不能。每次修改都记在审计日志里（`collection.*`），插件可以拒绝新建合集或更改
-  合集的分享（`collection.create` 和 `collection.share` 两个 guard）。
+  合集的分享（`collection.create` 和 `collection.share` 两个 guard）。插件的 `share.change` guard 也会被问到：合集的分享
+  要覆盖到哪个作品（修改合集的分享、往已分享的合集里加作品、把已分享的合集从回收站恢复），就对哪个作品问一次，所以针对作品的
+  规则没法借合集绕开。一次修改会先整体检查，再写入任何内容。
+- **谁能看到**：合集分享给了某人，但他一个作品都打不开（插件的 `authz.role` 可能把他挡在外面）时，答复和合集不存在一样；
+  合集分享给了谁，只有所有者和站点管理员能看到。
 - 这个版本只有服务端：站点的路由和 Link API。还没有合集页面：在有页面之前，合集的地址（`/c/<id>`）和它的链接打开后没有
   可用的内容。
 - `OA_COLLECTIONS=false` 时，合集的路由回答 `unsupported`，站点的发现文档不再说提供合集，已经建好的合集保留，但不给任何人

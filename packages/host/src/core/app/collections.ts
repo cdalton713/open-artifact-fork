@@ -15,11 +15,16 @@
  *   then re-checks their open pages ({@link refreshArtifacts}).
  * - Reading needs a role on the collection: its owner and the site's admins, a person it is shared with by name or
  *   through a link they opened, a guest of its link (its cookie), anyone when it is public. A reader sees the artifacts
- *   in it they can open: every one not in the trash, unless a plugin's `authz.role` says otherwise for one.
+ *   in it they can open: every one not in the trash, unless a plugin's `authz.role` says otherwise for one; someone
+ *   who does not manage it and can open none of the artifacts it holds is answered as if it were not there. Its
+ *   sharing (who it is shared with) is read by those who manage it only.
  * - Every write is the owner's (or a site admin's), signed in as a person, from the app origin; the owner's linked
  *   computer makes the same writes through the Link API (`link/routes.ts`), with the same functions here. The plugins'
- *   `collection.create` guard is asked for a new collection, and `collection.share` for a sharing change and for
- *   artifacts added to a collection that is already shared. Each write has an audit entry (`collection.*`).
+ *   `collection.create` guard is asked for a new collection, and `collection.share` for a sharing change, for
+ *   artifacts added to a collection that is already shared, and for a shared collection restored from the trash; each
+ *   of these then asks `share.change` once for every artifact it lets the collection's sharing reach
+ *   ({@link guardCollectionSharing}). A change is checked and asked about whole before any of it is written. Each
+ *   write has an audit entry (`collection.*`).
  * - With `OA_COLLECTIONS=false` every route here answers 400 `unsupported` ({@link collectionsOn}).
  */
 
@@ -38,10 +43,12 @@ import {
   type SiteCollectionItem,
   type SiteCollectionSummary,
 } from '@openartifactsai/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
+import type { ShareChanges } from '@openartifactsai/host-plugin';
 import { guestPrincipal } from '../authz/access.ts';
-import { collectionRole, effectiveRole, type CollectionAccess } from '../authz/roles.ts';
+import { collectionRole, effectiveRole, roleAtLeast, type CollectionAccess } from '../authz/roles.ts';
 import { authenticate, collectionGuestCookie, SESSION_TOUCH_MS } from '../auth/session.ts';
-import type { GrantSubjectQuery } from '../catalog/catalog.ts';
+import type { CollectionPatch, GrantSubjectQuery } from '../catalog/catalog.ts';
 import { randomBytes } from '../crypto.ts';
 import { httpError, json, parseCookies, readJson, type Router } from '../http.ts';
 import { guards } from '../plugins/hooks.ts';
@@ -285,6 +292,11 @@ function summaryOf(ctx: CollectionCtx, collection: CollectionRow, role: Artifact
  * in the trash never, nor one another person owns now).
  */
 export async function collectionView(ctx: CollectionCtx, collection: CollectionRow, principal: Principal, role: ArtifactRole): Promise<SiteCollection> {
+  return (await viewOf(ctx, collection, principal, role)).view;
+}
+
+/** {@link collectionView}, with how many artifacts it holds that anyone could open (not in the trash, its owner's). */
+async function viewOf(ctx: CollectionCtx, collection: CollectionRow, principal: Principal, role: ArtifactRole): Promise<{ view: SiteCollection; held: number }> {
   const [members, owners] = await Promise.all([ctx.catalog.listCollectionItems(collection.id), ctx.catalog.getUsers([collection.ownerUser])]);
   const live = members.filter(({ artifact }) => artifact.trashedAt === null && artifact.ownerUser === collection.ownerUser);
   const roles = await memberRoles(ctx, principal, collection, live.map(({ artifact }) => artifact));
@@ -304,12 +316,23 @@ export async function collectionView(ctx: CollectionCtx, collection: CollectionR
     });
   }
   const { count: _count, ...summary } = summaryOf(ctx, collection, role, owners.get(collection.ownerUser)?.name ?? 'Owner', live.length);
-  return { ...summary, items };
+  return { view: { ...summary, items }, held: live.length };
+}
+
+/**
+ * Whether someone who does not manage a collection may see it at all: an empty one (nothing in it anyone could open)
+ * as its sharing says; otherwise only while they can open at least one artifact in it once the plugins' `authz.role`
+ * had its say (`held`: how many it holds anyone could open; `visible`: how many of those they can).
+ */
+function seesCollection(role: ArtifactRole, held: number, visible: number): boolean {
+  return role === 'owner' || held === 0 || visible > 0;
 }
 
 /**
  * The collections a person lists: their own (or their own in the trash) and those shared with them by name or through
- * a link they opened, while that still gives them a role (and only while the site offers collections).
+ * a link they opened, while that still gives them a role (and only while the site offers collections). While a plugin
+ * decides roles (`authz.role`), one of someone else's is listed only when they can open one of its artifacts (or it
+ * is empty), and its count is of the artifacts they can open.
  */
 export async function collectionsListOf(ctx: CollectionCtx, person: UserPrincipal, principal: Principal, options: { trashed?: boolean } = {}): Promise<SiteCollectionSummary[]> {
   const rows = await ctx.catalog.listCollectionsFor(queryOf(person), { ...(options.trashed ? { trashed: true } : {}), limit: SITE_COLLECTION_LIST_MAX });
@@ -318,7 +341,14 @@ export async function collectionsListOf(ctx: CollectionCtx, person: UserPrincipa
   const out: SiteCollectionSummary[] = [];
   for (const row of rows) {
     const role = roles.get(row.id);
-    if (role) out.push(summaryOf(ctx, row, role, owners.get(row.ownerUser)?.name ?? 'Owner', row.count));
+    if (!role) continue;
+    let count = row.count;
+    if (role !== 'owner' && row.count > 0 && ctx.access?.hasPluginRoles) {
+      const { view, held } = await viewOf(ctx, row, principal, role);
+      if (!seesCollection(role, held, view.items.length)) continue;
+      count = view.items.length;
+    }
+    out.push(summaryOf(ctx, row, role, owners.get(row.ownerUser)?.name ?? 'Owner', count));
   }
   return out;
 }
@@ -330,9 +360,68 @@ function actorOf(by: CollectionActor): { person: UserPrincipal; audit: { actorKi
   return { person: by.principal, audit: { actorKind: 'user', actorId: by.principal.id, via: {} } };
 }
 
-/** Whether anyone but its owner may open a collection now: its access past `restricted`, or anyone named. */
-async function isSharedCollection(ctx: Pick<CollectionCtx, 'catalog'>, collection: CollectionRow): Promise<boolean> {
-  return collection.generalAccess !== 'restricted' || (await ctx.catalog.listGrants(collection.id)).length > 0;
+/**
+ * A collection's sharing as it stands, as the share change that would set it: its general access, its people (unexpired
+ * grants), and its links that let anyone in (on, within the site's link role, while the access is not `restricted`).
+ * `shared`: whether anyone but its owner may open it now (its access past `restricted`, or anyone named).
+ */
+async function sharingOf(ctx: Pick<CollectionCtx, 'catalog' | 'config' | 'now'>, collection: CollectionRow): Promise<{ shared: boolean; changes: ShareChanges }> {
+  const open = collection.generalAccess !== 'restricted';
+  const [grants, links] = await Promise.all([ctx.catalog.listGrants(collection.id), open ? ctx.catalog.listLinks(collection.id) : Promise.resolve([])]);
+  const now = ctx.now().getTime();
+  const people = grants.filter((grant) => grant.expiresAt === null || Date.parse(grant.expiresAt) > now);
+  const working = links.filter((link) => link.enabled && roleAtLeast(ctx.config.linkMaxRole, link.role));
+  return {
+    shared: open || people.length > 0,
+    changes: {
+      access: collection.generalAccess,
+      ...(people.length > 0 ? { grants: people.map((grant) => ({ subjectKind: grant.subjectKind, subject: grant.subject, role: grant.role })) } : {}),
+      ...(working.length > 0 ? { links: working.map((link) => ({ role: link.role, enabled: true })) } : {}),
+    },
+  };
+}
+
+/**
+ * The plugins' questions before a change lets a collection's sharing reach artifacts (nothing is asked without
+ * plugins). `collection.share` first, with every artifact the collection holds once the change is made
+ * (`detail.artifacts`); then, so that a plugin written for artifacts refuses through a collection what it refuses on
+ * the artifact itself, the `share.change` guard once for each artifact reached (`reach.ids`), with the detail an
+ * artifact's own sharing change gives it (`reach.changes`, `via`) and the collection's id. The first refusal stops it
+ * (403 `not_granted`, the plugin's sentence, the artifact it is about in `fix`); nothing has been written then.
+ */
+export async function guardCollectionSharing(
+  ctx: Pick<CollectionCtx, 'catalog' | 'plugins'>,
+  by: CollectionActor,
+  collection: Pick<CollectionRow, 'id'>,
+  detail: { changes: ShareChanges; artifacts: readonly string[]; added?: readonly string[]; restore?: boolean },
+  reach: { ids: readonly string[]; changes: ShareChanges },
+): Promise<void> {
+  if (!ctx.plugins) return;
+  await guards.collectionShare(ctx, by.principal, {
+    collection: collection.id,
+    changes: detail.changes,
+    artifacts: [...detail.artifacts],
+    ...(detail.added && detail.added.length > 0 ? { added: [...detail.added] } : {}),
+    ...(detail.restore ? { restore: true as const } : {}),
+    via: by.via,
+  });
+  if (reach.ids.length === 0) return;
+  const rows = await ctx.catalog.getArtifacts(reach.ids);
+  for (const id of reach.ids) {
+    const row = rows.get(id);
+    if (!row) continue;
+    try {
+      await guards.share(ctx, by.principal, row, { changes: reach.changes, via: by.via, collection: collection.id });
+    } catch (error) {
+      if (error instanceof OpenArtifactsError && error.code === 'not_granted' && error.fix === undefined) {
+        throw httpError('not_granted', error.message, {
+          status: 403,
+          fix: `This is about "${row.title}" (${row.id}) in the collection: take it out of the collection, or share the collection differently.`,
+        });
+      }
+      throw error;
+    }
+  }
 }
 
 /** The plugins' `collection.create` guard, as the route asks it (the details worked out from the checked body). */
@@ -359,61 +448,103 @@ export async function createCollection(ctx: CollectionCtx, by: CollectionActor, 
 }
 
 /**
- * Changes a collection's title, description, sections or cover (`body` as {@link SiteCollectionUpdate}). Who may
- * open it does not change.
+ * A collection's title, description, sections or cover (`body` as {@link SiteCollectionUpdate}), checked, as the
+ * change to write; nothing is written. `members` is the list the cover is checked against (the current one when
+ * absent).
  */
-export async function updateCollection(ctx: CollectionCtx, by: CollectionActor, collection: CollectionRow, body: Record<string, unknown>): Promise<CollectionRow> {
-  const { audit } = actorOf(by);
+export async function checkCollectionPatch(ctx: Pick<CollectionCtx, 'catalog'>, collection: CollectionRow, body: Record<string, unknown>, members?: ReadonlySet<string>): Promise<CollectionPatch> {
   const patch: { title?: string; description?: string; sections?: string[]; coverArtifactId?: string | null } = {};
   if (body.title !== undefined) patch.title = cleanCollectionTitle(body.title);
   if (body.description !== undefined) patch.description = body.description === null ? '' : cleanCollectionDescription(body.description);
   if (body.sections !== undefined) patch.sections = cleanSections(body.sections);
-  if (body.cover !== undefined) patch.coverArtifactId = checkCover(body.cover, new Set(await memberIds(ctx, collection.id)));
+  if (body.cover !== undefined) patch.coverArtifactId = checkCover(body.cover, members ?? new Set(await memberIds(ctx, collection.id)));
+  return patch;
+}
+
+/** A checked change to an existing collection: its new list, out of the trash, its fields. */
+export interface CollectionChange {
+  items?: ReadonlyArray<{ artifactId: string; section: string | null }>;
+  restore?: boolean;
+  patch?: CollectionPatch;
+}
+
+/**
+ * Makes a checked change to an existing collection, whole or not at all: the plugins are asked first (when artifacts
+ * are added to it while it is shared, or it leaves the trash while shared: {@link guardCollectionSharing}), then
+ * everything is written in one transaction (`Catalog.changeCollection`); then the audit entries (`collection.items`,
+ * `collection.restore`, `collection.update`) and the re-check of the open pages of every artifact whose access
+ * changed. A list that is the same (order and sections), a restore of one not in the trash and an empty patch change
+ * nothing, not even the cache stamps.
+ */
+export async function changeCollection(ctx: CollectionCtx, by: CollectionActor, collection: CollectionRow, change: CollectionChange): Promise<CollectionRow> {
+  const { audit } = actorOf(by);
+  const restoring = change.restore === true && collection.trashedAt !== null;
+  const current = change.items !== undefined || restoring ? (await ctx.catalog.listCollectionItems(collection.id)).map(({ item }) => item) : [];
+  const items = change.items;
+  const itemsChanged =
+    items !== undefined && !(current.length === items.length && current.every((item, i) => item.artifactId === items[i]!.artifactId && item.section === items[i]!.section));
+  const patch = change.patch ?? {};
   const changed = Object.keys(patch);
-  if (changed.length === 0) return collection;
-  const updated = (await ctx.catalog.updateCollection(collection.id, patch)) ?? collection;
-  await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.update', detail: { collection: collection.id, changed, ...audit.via } });
+  if (!itemsChanged && !restoring && changed.length === 0) return collection;
+
+  const before = current.map((item) => item.artifactId);
+  const after = itemsChanged ? items!.map((item) => item.artifactId) : before;
+  const added = itemsChanged ? after.filter((id) => !before.includes(id)) : [];
+  const removed = itemsChanged ? before.filter((id) => !after.includes(id)) : [];
+  if (ctx.plugins && (added.length > 0 || restoring)) {
+    const sharing = await sharingOf(ctx, collection);
+    if (sharing.shared) {
+      await guardCollectionSharing(ctx, by, collection, { changes: {}, artifacts: after, added, restore: restoring }, { ids: restoring ? after : added, changes: sharing.changes });
+    }
+  }
+
+  const updated =
+    (await ctx.catalog.changeCollection(collection.id, {
+      ...(itemsChanged ? { items: items! } : {}),
+      ...(restoring ? { untrash: true } : {}),
+      ...(changed.length > 0 ? { patch } : {}),
+    })) ?? collection;
+  if (itemsChanged) {
+    await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.items', detail: { collection: collection.id, items: after.length, added, removed, ...audit.via } });
+  }
+  if (restoring) await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.restore', detail: { collection: collection.id, ...audit.via } });
+  if (changed.length > 0) await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.update', detail: { collection: collection.id, changed, ...audit.via } });
+  if (restoring) await refreshArtifacts(ctx, [...before, ...after]);
+  else if (itemsChanged) await refreshArtifacts(ctx, [...removed, ...added]);
   return updated;
 }
 
 /**
- * Replaces a collection's items with a complete ordered list (idempotent). Artifacts added to a collection that is
- * shared are asked about first (`guardAdded`: the `collection.share` guard with `added`); the open pages of the artifacts that left are
- * re-checked at once, and the Library streams hear of every artifact that came or went. `options.sections` checks the
- * items against the sections the caller is about to set instead of the current ones (the Link's whole put).
+ * Changes a collection's title, description, sections or cover (`body` as {@link SiteCollectionUpdate}). Who may
+ * open it does not change.
  */
-export async function setCollectionItems(
-  ctx: CollectionCtx,
-  by: CollectionActor,
-  collection: CollectionRow,
-  rawItems: unknown,
-  guardAdded: (added: string[]) => Promise<void>,
-  options: { sections?: readonly string[] } = {},
-): Promise<CollectionRow> {
-  const { audit } = actorOf(by);
-  const items = await checkItems(ctx, collection.ownerUser, rawItems, options.sections ?? collection.sections);
-  const current = (await ctx.catalog.listCollectionItems(collection.id)).map(({ item }) => item);
-  const same = current.length === items.length && current.every((item, i) => item.artifactId === items[i]!.artifactId && item.section === items[i]!.section);
-  // The same list (order and sections) again changes nothing, not even the cache stamps.
-  if (same) return collection;
-  const before = new Set(current.map((item) => item.artifactId));
-  const after = new Set(items.map((item) => item.artifactId));
-  const added = [...after].filter((id) => !before.has(id));
-  const removed = [...before].filter((id) => !after.has(id));
-  if (added.length > 0 && (await isSharedCollection(ctx, collection))) {
-    await guardAdded(added);
-  }
-  const updated = (await ctx.catalog.setCollectionItems(collection.id, items)) ?? collection;
-  await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.items', detail: { collection: collection.id, items: items.length, added, removed, ...audit.via } });
-  await refreshArtifacts(ctx, [...removed, ...added]);
-  return updated;
+export async function updateCollection(ctx: CollectionCtx, by: CollectionActor, collection: CollectionRow, body: Record<string, unknown>): Promise<CollectionRow> {
+  return changeCollection(ctx, by, collection, { patch: await checkCollectionPatch(ctx, collection, body) });
 }
 
-/** Moves a collection to the trash, or out of it: in the trash it gives nobody anything (re-checked at once). */
+/**
+ * Replaces a collection's items with a complete ordered list (idempotent). Artifacts added to a collection that is
+ * shared are asked about first (`collection.share` with `added`, then `share.change` for each added artifact: see
+ * {@link changeCollection}); the open pages of the artifacts that came or went are re-checked, and the Library streams
+ * hear of them.
+ */
+export async function setCollectionItems(ctx: CollectionCtx, by: CollectionActor, collection: CollectionRow, rawItems: unknown): Promise<CollectionRow> {
+  const items = await checkItems(ctx, collection.ownerUser, rawItems, collection.sections);
+  return changeCollection(ctx, by, collection, { items });
+}
+
+/**
+ * Moves a collection to the trash, or out of it: in the trash it gives nobody anything (re-checked at once). Out of
+ * it, a shared collection reaches its artifacts again: the plugins are asked first ({@link changeCollection}).
+ */
 export async function trashCollection(ctx: CollectionCtx, by: CollectionActor, collection: CollectionRow, trashed: boolean): Promise<void> {
+  if (!trashed) {
+    await changeCollection(ctx, by, collection, { restore: true });
+    return;
+  }
   const { audit } = actorOf(by);
-  if (!(await ctx.catalog.setCollectionTrashed(collection.id, trashed))) return;
-  await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: trashed ? 'collection.trash' : 'collection.restore', detail: { collection: collection.id, ...audit.via } });
+  if (!(await ctx.catalog.setCollectionTrashed(collection.id, true))) return;
+  await ctx.catalog.appendAudit({ actorKind: audit.actorKind, actorId: audit.actorId, action: 'collection.trash', detail: { collection: collection.id, ...audit.via } });
   await refreshArtifacts(ctx, await memberIds(ctx, collection.id));
 }
 
@@ -508,7 +639,10 @@ export function collectionRoutes(router: Router<AppCtx>): void {
     const { principal, collection, role } = await reachCollection(request, ctx, id);
     // Only its owner (and the site's admins) see a collection in the trash.
     if (collection.trashedAt !== null && role !== 'owner') throw noCollection(principal);
-    return json({ collection: await collectionView(ctx, collection, principal, role) });
+    const { view, held } = await viewOf(ctx, collection, principal, role);
+    // Anyone else sees it only while they can open something in it (a plugin's `authz.role` may say they cannot).
+    if (!seesCollection(role, held, view.items.length)) throw noCollection(principal);
+    return json({ collection: view });
   });
 
   router.post(route(R.create), async (request, ctx) => {
@@ -531,9 +665,7 @@ export function collectionRoutes(router: Router<AppCtx>): void {
     collectionsOn(ctx.config);
     const body = await bodyOf(request);
     const { person, collection } = await managedCollection(request, ctx, body.id);
-    await setCollectionItems(ctx, { via: 'site', principal: person }, collection, body.items, (added) =>
-      guards.collectionShare(ctx, person, { collection: collection.id, changes: {}, added, via: 'site' }),
-    );
+    await setCollectionItems(ctx, { via: 'site', principal: person }, collection, body.items);
     return json({ collection: await viewAfter(ctx, person, collection.id) });
   });
 
@@ -565,15 +697,18 @@ export function collectionRoutes(router: Router<AppCtx>): void {
     collectionsOn(ctx.config);
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { principal, collection, role } = await reachCollection(request, ctx, id);
-    if (collection.trashedAt !== null && role !== 'owner') throw noCollection(principal);
-    return json(await collectionShareViewOf(ctx, collection, { role, manager: principal.kind === 'user' && role === 'owner' }));
+    // A collection's sharing (its owner's and invitees' addresses, its guests) is for those who manage it only: anyone
+    // else is answered as for a collection that is not there.
+    if (principal.kind !== 'user' || role !== 'owner') throw noCollection(principal);
+    return json(await collectionShareViewOf(ctx, collection, { role, manager: true }));
   });
 
   router.post(route(R.share), async (request, ctx) => {
     collectionsOn(ctx.config);
     const body = await bodyOf(request, SHARE_BODY_BYTES);
     const { person, collection } = await managedCollection(request, ctx, body.id);
-    await changeCollectionShare(ctx, collection, { via: 'site', principal: person }, body, (changes) => guards.collectionShare(ctx, person, { collection: collection.id, changes, via: 'site' }));
+    const by = { via: 'site', principal: person } as const;
+    await changeCollectionShare(ctx, collection, by, body, (changes, artifacts) => guardCollectionSharing(ctx, by, collection, { changes, artifacts }, { ids: artifacts, changes }));
     const after = await ctx.catalog.getCollection(collection.id);
     if (!after) throw httpError('not_found', 'The collection is gone.', { status: 404 });
     return json(await collectionShareViewOf(ctx, after, { role: 'owner', manager: true }));

@@ -135,10 +135,10 @@ export function collectionGuestCookie(config: Pick<HostConfig, 'appOrigin'>, col
   return { name, options: { path: '/', secure, httpOnly: true, sameSite: 'Lax', maxAge: GUEST_COOKIE_MAX_AGE } };
 }
 
-/** A collection guest cookie's name → the collection id (null for any other cookie). */
-const COLLECTION_GUEST_COOKIE = /^(?:__Host-)?oa_cguest_col-([a-z0-9]{12})$/;
+/** A collection guest cookie's name → the collection id's 12 characters after `col_` (no match for any other cookie). */
+export const COLLECTION_GUEST_COOKIE = /^(?:__Host-)?oa_cguest_col-([a-z0-9]{12})$/;
 /** The most collection guest cookies one request is checked for (each is a lookup). */
-const MAX_COLLECTION_GUEST_COOKIES = 16;
+export const MAX_COLLECTION_GUEST_COOKIES = 16;
 
 const RANK = { viewer: 1, commenter: 2, editor: 3 } as const;
 
