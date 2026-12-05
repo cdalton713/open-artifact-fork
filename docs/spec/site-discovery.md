@@ -70,12 +70,13 @@ Each is an object with the same fields:
 | Field | Meaning |
 | --- | --- |
 | `protocol` | The version of the protocol, a whole number from 1. For `live`, the Link protocol's (`openArtifacts: 1` in `link.hello`). Required. |
-| `api` | The protocol's address: for `live`, the Link API's prefix, the site's origin followed by `/api/open-artifacts.link.` (a route name follows it); for `snapshot`, the share service's API base. On the site's own origin. Required. |
+| `api` | The protocol's address: for `live`, the Link API's prefix, the site's origin followed by `/api/open-artifacts.link.` (a route name follows it); for `snapshot`, the share service's API base. On the site's own origin or a subdomain of its host (see Addresses). Required. |
 | `access` | The general-access levels an artifact can have: `restricted` (only the people named), `link` (anyone with the link, at the role the link gives), `public` (anyone with the address can view). At least one. |
 | `roles` | The roles a link can give: `viewer`, `commenter`, `editor`. At least one. The Open Artifacts host lists the roles up to `OA_LINK_MAX_ROLE`; people named one by one can still hold any role there. |
 | `people` | The kinds of people an artifact can be shared with by name: `email`, `domain`, `group`. Absent or empty: none. |
 | `copy` | `snapshot` only: the owner can let people make a copy. |
 | `collections` | The site can share collections (several artifacts under one link). Absent: no. The Open Artifacts host says it for `live` unless `OA_COLLECTIONS=false`; its Link API then has the collection routes (`link.hello` says `features.collections`). |
+| `guests` | `live` only: `false` when a link works only for people signed in to the site, so nobody joins by giving a name. Absent: a link also lets a guest in. The panel then says "anyone signed in with the link". |
 
 The document says which options exist and how far they go. Sizes, types and other details are still answered by each
 protocol's own calls (`GET /api/v1/meta`, `link.hello`), not repeated here.
@@ -86,8 +87,10 @@ Every address in the document must be:
 
 - `https` (plain `http` only for this computer, `localhost` and the like, when a site is run here while developing),
   with no user name or password in it;
-- for `live.api`, `snapshot.api`, `site.account_url`, `auth.device` and `upgrade.url`: **on the site's own origin**, the
-  one the document was read from. A document that names an API or an account page on another origin is not used;
+- for `live.api`, `snapshot.api`, `site.account_url`, `auth.device` and `upgrade.url`: **the site's own**: on the origin
+  the document was read from, or, for an `https` site, on an `https` subdomain of that origin's host (a site at
+  `example.com` may keep its live artifacts on `app.example.com`; not the other way round, and not a sibling host). A
+  document that names an API or an account page anywhere else is not used;
 - for `site.icon`, `site.terms_url` and `site.privacy_url`: any origin.
 
 A site run on a private network over plain `http` (`http://nas.lan:4900`) cannot give a document a client accepts. The

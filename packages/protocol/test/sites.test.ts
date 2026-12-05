@@ -67,6 +67,28 @@ test('readSiteDiscovery: a good document is read whole, and siteCapsOf draws wha
   assert.deepEqual(syncModesOf(caps), ['live', 'snapshot']);
 });
 
+test('readSiteDiscovery: the site\'s own addresses are its origin or a subdomain of its host, and nothing else', () => {
+  const at = (api: string, site = SITE) => {
+    const read = readSiteDiscovery({ open_artifacts: 1, site: { name: 'S' }, live: { protocol: 1, api, access: ['link'], roles: ['viewer'], guests: false } }, site);
+    return 'discovery' in read ? read.discovery.live : null;
+  };
+  const host = new URL(SITE).hostname;
+  // A subdomain of the site's host, over https: the site's own.
+  assert.equal(at(`https://app.${host}/api/open-artifacts.link.`)?.api, `https://app.${host}/api/open-artifacts.link.`);
+  assert.equal(at(`https://a.b.${host}/x`)?.api, `https://a.b.${host}/x`);
+  // `guests: false` is kept; anything else is absent.
+  assert.equal(at(`${SITE}/x`)?.guests, false);
+  // Not its own: a host that only ends with the same letters, the parent, a sibling, plain http, credentials, a port.
+  for (const api of [`https://evil${host}/x`, `https://${host}.evil.example/x`, `https://${host.split('.').slice(1).join('.')}/x`, `http://app.${host}/x`, `https://u:p@app.${host}/x`]) {
+    assert.equal(at(api), null, api);
+  }
+  // A site read from a subdomain does not get its parent or a sibling.
+  assert.equal(at(`https://${host}/x`, `https://app.${host}`), null);
+  assert.equal(at(`https://other.${host}/x`, `https://app.${host}`), null);
+  // A site on this computer (plain http) has no subdomains.
+  assert.equal(at('http://app.localhost:4900/x', 'http://localhost:4900'), null);
+});
+
 test('readSiteDiscovery: hostile and broken documents are refused or cut down to what is safe', () => {
   // Not a document.
   for (const value of [null, 'text', 42, [], [good()]]) assert.ok('problem' in readSiteDiscovery(value, SITE), JSON.stringify(value));

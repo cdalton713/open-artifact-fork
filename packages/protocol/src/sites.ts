@@ -73,6 +73,11 @@ export interface SyncCaps {
   copy?: boolean;
   /** Collections (several artifacts under one link) can be shared. */
   collections?: boolean;
+  /**
+   * `live`: `false` when a link works only for people signed in to the site: nobody joins by giving a name. Absent:
+   * a link also lets a guest in.
+   */
+  guests?: boolean;
 }
 
 /** Options a site names without offering them: not built yet ({@link SiteCaps.upcoming}) or not on this account ({@link SiteCaps.upgrade}). */
@@ -114,9 +119,9 @@ export interface SiteDiscovery {
     terms_url?: string;
     privacy_url?: string;
   };
-  /** Snapshots over the share protocol: its version and API base (the site's own origin). Absent or `null`: none. */
+  /** Snapshots over the share protocol: its version and API base (the site's own origin, or a subdomain of its host). Absent or `null`: none. */
   snapshot?: (SyncCaps & { protocol: number; api: string }) | null;
-  /** Live artifacts over the Link protocol: its version and API prefix (the site's own origin). Absent or `null`: none. */
+  /** Live artifacts over the Link protocol: its version and API prefix (the site's own origin, or a subdomain of its host). Absent or `null`: none. */
   live?: (SyncCaps & { protocol: number; api: string }) | null;
   upcoming?: SiteLock;
   /** One device approval that signs a computer in for both protocols (a site that offers both). */
@@ -173,9 +178,19 @@ export function siteOrigin(address: unknown): string | null {
   }
 }
 
-/** `address` when it is an `https` address (or `http` on this computer) on `origin` itself, else `null`. */
+/**
+ * `address` when it is the site's own: an `https` address (or `http` on this computer) on `origin` itself, or an
+ * `https` address on a subdomain of an `https` site's host (a site that keeps its live artifacts on
+ * `app.example.com` and says so at `example.com`). Else `null`.
+ */
 function onOrigin(address: unknown, origin: string): string | null {
-  return siteOrigin(address) === origin ? String(address).trim() : null;
+  const found = siteOrigin(address);
+  if (!found) return null;
+  if (found === origin) return String(address).trim();
+  const site = new URL(origin);
+  const other = new URL(found);
+  const own = site.protocol === 'https:' && other.protocol === 'https:' && other.hostname.endsWith(`.${site.hostname}`);
+  return own ? String(address).trim() : null;
 }
 
 /** `address` when it is an `https` address anywhere (or `http` on this computer), else `null`. */
@@ -195,6 +210,7 @@ function readSyncCaps(value: unknown): SyncCaps | null {
     ...(people.length ? { people } : {}),
     ...(value.copy === true ? { copy: true } : {}),
     ...(value.collections === true ? { collections: true } : {}),
+    ...(value.guests === false ? { guests: false } : {}),
   };
 }
 
@@ -220,7 +236,8 @@ function readUpgrade(value: unknown, origin: string): SiteCaps['upgrade'] {
 
 /**
  * Reads a discovery document fetched from `siteUrl`: every address is checked (`https`, or `http` on this computer;
- * the APIs, the account page and the device approval on the site's own origin), unknown values are dropped, and a
+ * the APIs, the account page and the device approval on the site's own origin or a subdomain of its host), unknown
+ * values are dropped, and a
  * document that offers nothing is a problem. The result is safe to keep and to draw.
  */
 export function readSiteDiscovery(value: unknown, siteUrl: string): { discovery: SiteDiscovery } | { problem: string } {
@@ -275,7 +292,7 @@ export function buildSiteDiscovery(origin: string, input: Omit<SiteDiscovery, 'o
   const read = readSiteDiscovery({ ...input, open_artifacts: SITE_DISCOVERY_VERSION }, origin);
   if ('problem' in read) throw new Error(`site discovery: ${read.problem}`);
   for (const mode of SYNC_MODES) {
-    if (input[mode] && !read.discovery[mode]) throw new Error(`site discovery: ${mode} is not valid (its api must be on ${origin}, with access and roles)`);
+    if (input[mode] && !read.discovery[mode]) throw new Error(`site discovery: ${mode} is not valid (its api must be on ${origin} or a subdomain of its host, with access and roles)`);
   }
   return read.discovery;
 }

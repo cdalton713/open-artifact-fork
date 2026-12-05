@@ -59,12 +59,13 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 | 字段 | 含义 |
 | --- | --- |
 | `protocol` | 协议版本，从 1 起的整数。`live` 指 Link 协议（`link.hello` 里的 `openArtifacts: 1`）。必填。 |
-| `api` | 协议的地址：`live` 是 Link API 的前缀，即站点的源后面接 `/api/open-artifacts.link.`（后面再接路由名）；`snapshot` 是分享服务的 API 根。在站点自己的源上。必填。 |
+| `api` | 协议的地址：`live` 是 Link API 的前缀，即站点的源后面接 `/api/open-artifacts.link.`（后面再接路由名）；`snapshot` 是分享服务的 API 根。在站点自己的源上，或它的主机名的子域名上（见“地址”）。必填。 |
 | `access` | 作品可以有的一般访问级别：`restricted`（只有点名的人）、`link`（有链接的人，按链接给的角色）、`public`（知道地址的人都能查看）。至少一个。 |
 | `roles` | 链接可以给的角色：`viewer`、`commenter`、`editor`。至少一个。Open Artifacts 主机列出到 `OA_LINK_MAX_ROLE` 为止的角色；逐个点名的人在那里仍然可以是任何角色。 |
 | `people` | 可以按名字分享给哪几类人：`email`、`domain`、`group`。没有或为空：不能。 |
 | `copy` | 仅 `snapshot`：所有者可以让人做副本。 |
 | `collections` | 站点能分享合集（一条链接下有几个作品）。没有：不能。Open Artifacts 主机在 `live` 里写上它，除非 `OA_COLLECTIONS=false`；这时它的 Link API 有合集的路由（`link.hello` 里有 `features.collections`）。 |
+| `guests` | 仅 `live`：`false` 表示链接只对登录了这个站点的人有效，没有人能填个名字就进来。没有：链接也让访客进来。面板这时写“登录后凭链接”。 |
 
 文档只说有哪些选项、各到什么程度。大小上限、类型这些细节，仍然由各协议自己的调用回答（`GET /api/v1/meta`、`link.hello`），这里不重复。
 
@@ -73,7 +74,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 文档里的每个地址都必须：
 
 - 是 `https`（只有本机，即 `localhost` 之类，在开发时可以用明文 `http`），且不带用户名和密码；
-- `live.api`、`snapshot.api`、`site.account_url`、`auth.device` 和 `upgrade.url`：**在站点自己的源上**，也就是读这份文档的那个源。把 API 或账号页写在别的源上的文档不会被使用；
+- `live.api`、`snapshot.api`、`site.account_url`、`auth.device` 和 `upgrade.url`：**是站点自己的**：在读这份文档的那个源上，或者，对 `https` 的站点，在这个源的主机名的 `https` 子域名上（`example.com` 的站点可以把实时作品放在 `app.example.com`；反过来不行，兄弟主机也不行）。把 API 或账号页写在别处的文档不会被使用；
 - `site.icon`、`site.terms_url` 和 `site.privacy_url`：任何源都可以。
 
 在私有网络里用明文 `http` 运行的站点（`http://nas.lan:4900`）给不出客户端接受的文档。Open Artifacts 主机在那里回答 `404`，等同于没有文档（见下一节）。
