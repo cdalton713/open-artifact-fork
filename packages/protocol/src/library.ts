@@ -11,6 +11,7 @@ import { OpenArtifactsError } from './errors.ts';
 import type { ResolvedEntry, TypeRuntime, TypeScope } from './manifest.ts';
 import type { LinkSiteType, SiteTypeDetail } from './link.ts';
 import type { ArtifactWebShare, WebShareProgress } from './share.ts';
+import type { ShareTargetSummary } from './sites.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { SessionRef } from './refs.ts';
 import type { ArtifactRole, ShareCloudView } from './type-server.ts';
@@ -202,6 +203,12 @@ export interface ArtifactView {
    * or `null`. Its upload and automatic updates are `webshare.status`'s. A cloud host leaves it out.
    */
   webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy'> | null;
+  /**
+   * Set by the daemon: every site the artifact is shared on now, this computer's network among them (`sites.ts`), in
+   * the sites' fixed order; empty when it is shared nowhere. It replaces {@link shared}, {@link remote} and
+   * {@link webShare}, which are still set. A cloud host leaves it out.
+   */
+  shares?: ShareTargetSummary[];
   /**
    * Where the requests and comment threads sent to the agent about this artifact stand, by id: those not settled and
    * those settled in the last minutes, oldest first. Left out when there are none, and by a host that keeps no such

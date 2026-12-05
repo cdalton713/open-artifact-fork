@@ -4,6 +4,8 @@
  * daemon merges the file over {@link DEFAULT_SETTINGS}.
  */
 
+import type { SharingSettings } from './sites.ts';
+
 /**
  * Where the artifacts a session makes go when the call names no folder: `home`, under the person's Open Artifacts
  * folder ({@link OpenArtifactsSettings.homeWorkspace}), one folder per project; `workspace`, in the session's own
@@ -149,8 +151,18 @@ export interface OpenArtifactsSettings {
    * agent opens that would go to this computer's browser goes to the app instead. Off when unset.
    */
   openInDesktop?: boolean;
-  /** Sharing to the web (the share service, `share.ts`): where, and whether at all. */
+  /**
+   * Sharing to the web (the share service, `share.ts`): where, and whether at all. Read where {@link sharing} does
+   * not set the same thing (`sharingOf`); a change is written to {@link sharing}.
+   */
   share?: ShareSettings;
+  /**
+   * Where artifacts are shared to (`sites.ts`): the sites, the default one, automatic sharing, and whether this
+   * computer shares to the web at all. It replaces {@link share}, {@link cloud}'s `default` and `publish`, and
+   * {@link remotes}, which are still read (`sharingOf`). Only a person changes it (the settings page, the Share panel,
+   * `open-artifacts site`), never an agent's tool, and only the person's own settings file is read for it.
+   */
+  sharing?: SharingSettings;
 }
 
 /** {@link OpenArtifactsSettings.share}. */
