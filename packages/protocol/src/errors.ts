@@ -78,6 +78,8 @@ export type OpenArtifactsErrorCode =
   | 'folder_not_empty'
   | 'folder_stale'
   | 'moved_elsewhere'
+  | 'move_preview_required'
+  | 'move_preview_stale'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'

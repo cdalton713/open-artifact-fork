@@ -392,12 +392,19 @@ export interface DeleteFolderResult {
 /**
  * `POST /api/open-artifacts.folders.move`: an artifact or a folder moved to another folder, or to the top level
  * (`to: null`). With `from`, refused (`moved_elsewhere`) when it is not there now. Moving it where it is is done.
+ *
+ * On a site, a move that changes who can open what is moved (it joins or leaves shared folders) is answered with
+ * `move_preview_required` and a {@link FolderMovePreview} (the error's `preview`) until the request carries that
+ * preview's `digest` as `confirm`; a `confirm` that is no longer the preview's is answered with `move_preview_stale`
+ * and the preview as it is now. This computer's own library shares nothing and never asks.
  */
 export interface MoveToFolderRequest {
   kind: 'artifact' | 'folder';
   id: string;
   to: string | null;
   from?: string | null;
+  /** A site's library only: the `digest` of the {@link FolderMovePreview} the person confirmed. */
+  confirm?: string;
 }
 
 /** What `folders.move` answers: where it is now, and a moved folder as it is now. */
@@ -433,6 +440,10 @@ export const FOLDER_ERRORS = {
   stale: 'folder_stale',
   /** 409: the `from` given is not where it is now. */
   movedElsewhere: 'moved_elsewhere',
+  /** 409, a site's library only: the move changes who can open it; the error's `preview` says how ({@link FolderMovePreview}). */
+  movePreviewRequired: 'move_preview_required',
+  /** 409, a site's library only: the `confirm` given is not the preview's digest now; the error's `preview` is the new one. */
+  movePreviewStale: 'move_preview_stale',
 } as const;
 
 export type FolderErrorCode = (typeof FOLDER_ERRORS)[keyof typeof FOLDER_ERRORS];
