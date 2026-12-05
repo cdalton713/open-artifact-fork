@@ -1,7 +1,7 @@
 /**
  * A searchable model picker for a tier model: a field that opens a list under it with a search box, the count, the
  * "default" row, and "Use “typed”" for a model the list does not have yet. Arrow keys move, Enter picks, Escape
- * closes. The logic is `pickerRows` (logic/model-picker.ts).
+ * closes; either gives the keyboard back to the field. The logic is `pickerRows` (logic/model-picker.ts).
  */
 import type { ModelCatalogEntry } from '@openartifactsai/protocol';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -27,11 +27,19 @@ export interface ModelPickerProps {
   onRefresh?(): void;
   /** On the trigger, for tests (`data-model-picker`). */
   name?: string;
+  /** The field's id, for its `<label htmlFor>`. */
+  id?: string;
 }
 
-export function ModelPicker({ value, onChange, label, models, defaultLabel, loading, error, onRefresh, name }: ModelPickerProps) {
+export function ModelPicker({ value, onChange, label, models, defaultLabel, loading, error, onRefresh, name, id }: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLButtonElement>(null);
+  /** Closes the list from its keys or a pick: the keyboard goes back to the field (a press outside keeps where it went). */
+  const closeToField = () => {
+    setOpen(false);
+    field.current?.focus();
+  };
   const entry = value ? models.find((m) => m.id === value) : undefined;
   const text = value ? (entry?.label ?? value) : (defaultLabel ?? '');
 
@@ -48,6 +56,8 @@ export function ModelPicker({ value, onChange, label, models, defaultLabel, load
   return (
     <div className="oa-set-picker" ref={box}>
       <button
+        ref={field}
+        id={id}
         type="button"
         className="oa-set-picker-field"
         aria-label={`${label}: ${text}`}
@@ -73,10 +83,10 @@ export function ModelPicker({ value, onChange, label, models, defaultLabel, load
           loading={loading}
           error={error}
           onRefresh={onRefresh}
-          onClose={() => setOpen(false)}
+          onClose={closeToField}
           onPick={(next) => {
             onChange(next);
-            setOpen(false);
+            closeToField();
           }}
         />
       )}
@@ -192,7 +202,6 @@ function ModelList({
             id={optionId(index)}
             role="option"
             aria-selected={index === active}
-            aria-checked={index === selected}
             data-index={index}
             data-active={index === active}
             data-model-option={valueOf(row)}
