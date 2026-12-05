@@ -59,6 +59,14 @@ import {
   type AskRequest,
   type BlankArtifactRequest,
   type CreateArtifactRequest,
+  type CreateFolderRequest,
+  type DeleteFolderRequest,
+  type FolderResponse,
+  type FoldersResponse,
+  type MoveToFolderRequest,
+  type MoveToFolderResult,
+  type UpdateFolderRequest,
+  FOLDER_LIMITS,
   type RelocateArtifactRequest,
   type DaemonHealth,
   type DataRefreshResult,
@@ -159,6 +167,7 @@ import { startDaemonProcess } from '@openartifactsai/harness-kit';
 import { configSet } from './config.ts';
 import { loadSettings, saveCloudSettings, saveSettings } from './settings.ts';
 import { ArtifactStore, sessionKeyOf, userEditsAfter, type StoreChange } from './store.ts';
+import { FolderStore } from './folders.ts';
 import { ModelService, SAMPLE_BODY_LIMIT, type SampleArtifact } from './models/service.ts';
 import { PageMcpService, routePageMcp, type McpArtifact } from './page-mcp.ts';
 import { HarnessSources } from './models/harness-sources.ts';
@@ -393,6 +402,15 @@ function statusOf(error: unknown): number {
       return 403;
     case 'unsupported':
     case 'conflict':
+    // Library folders (FOLDER_ERRORS): the request is sound, the library's state refuses it. A bad name is a 400.
+    case 'folder_limit':
+    case 'folder_full':
+    case 'folder_depth_limit':
+    case 'folder_cycle':
+    case 'folder_closed':
+    case 'folder_not_empty':
+    case 'folder_stale':
+    case 'moved_elsewhere':
       return 409;
     case 'too_large':
       return 413;
@@ -581,6 +599,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private readonly preset: CloudPreset;
   readonly types: TypeRegistry;
   readonly store: ArtifactStore;
+  /** The library's folders (`folders.json`): how the person organizes the library. */
+  readonly folders: FolderStore;
   readonly inbox: Inbox;
   /** Where what pages sent to the agent stands, by request (`requests.ts`). */
   readonly requests: RequestLedger;
@@ -660,6 +680,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const log = (line: string): void => this.log(line);
     this.types = new TypeRegistry(() => this.settings, options.builtinTypesDir !== undefined ? { builtinDir: options.builtinTypesDir } : {});
     this.store = new ArtifactStore(options.workspaceFoldersOnly === true);
+    this.folders = new FolderStore(this.store);
     this.harnessSources = new HarnessSources({
       // The hub is made below; it is there before any call asks.
       adapters: () =>
@@ -911,6 +932,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       } else this.webShare?.recordChanged(record);
       this.broadcast({ type: 'artifacts/changed', id: record.id, ...(record.removed ? { removed: true } : {}) });
     });
+    this.folders.on('changed', () => this.broadcast({ type: 'folders/changed' }));
     this.types.on('changed', () => {
       this.servers.typesChanged(
         (id, old) =>
@@ -1886,6 +1908,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const inherited = {
       type: record.type, typeSource: record.typeSource, typeRelease: record.typeRelease, typeUid: record.typeUid ?? null, owner: record.owner,
       project: record.project ?? null,
+      // The copy is filed where the original is.
+      folderId: this.folders.liveId(record.folderId),
       ...(workspace ? { workspaceDirectory: workspace } : {}),
     };
     if (record.type === 'docs') {
@@ -2034,6 +2058,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       // Moved or renamed outside Open Artifacts (or deleted): the record still names the old place.
       folderMissing: !existsSync(record.root),
       project: record.project ?? null,
+      folderId: this.folders.liveId(record.folderId),
       view_url: this.viewUrl(record.id),
       page_url: this.pages.get(record.id)?.page_url ?? this.viewUrl(record.id),
       owner: record.owner
@@ -3349,6 +3374,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (!typeId) throw new OpenArtifactsError('invalid_argument', 'type: the type id (or open-artifacts://type/<id>) to create from.');
         const folder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : undefined;
         if (folder && !isAbsolute(folder) && !folder.startsWith('~')) throw new OpenArtifactsError('invalid_argument', 'folder: an absolute path (or ~/...).');
+        // Checked before anything is made: a folder that is not there makes nothing.
+        const folderId = typeof body.folderId === 'string' && body.folderId ? body.folderId : null;
+        if (folderId && !this.folders.get(folderId)) throw new OpenArtifactsError('not_found', `No folder ${JSON.stringify(folderId)} to file it in.`);
         const caller: SessionRef = { harness: HOME_HARNESS, session: null, workspace: this.settings.homeWorkspace };
         const blank = body.blank === true;
         const made = await this.tools.call(
@@ -3363,7 +3391,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           caller,
         );
         if (made.error) return sendJson(res, statusOf(new OpenArtifactsError(made.error.code, made.error.message)), made.error);
-        let record = this.store.update(artifactIdOf(made.url)!, { owner: null, createdBy: null });
+        let record = this.store.update(artifactIdOf(made.url)!, { owner: null, createdBy: null, ...(folderId ? { folderId } : {}) });
         if (blank) {
           try {
             record = await this.startBlank(record, req);
@@ -3628,6 +3656,45 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim().slice(0, 200);
         if (typeof body.pinned === 'boolean') patch.pinnedAt = body.pinned ? new Date().toISOString() : null;
         return sendJson(res, 200, this.artifactView(this.store.update(record.id, patch)));
+      }
+      case R.folders: {
+        const answer: FoldersResponse = { folders: this.folders.views(), limits: { ...FOLDER_LIMITS } };
+        return sendJson(res, 200, answer);
+      }
+      case R.foldersCreate: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersCreate} is a write (POST).`, { status: 405 });
+        const body = await readJsonBody<CreateFolderRequest>(req);
+        const parentId = typeof body.parentId === 'string' && body.parentId ? body.parentId : null;
+        const answer: FolderResponse = { folder: this.folders.view(this.folders.create(body.name, parentId)) };
+        return sendJson(res, 201, answer);
+      }
+      case R.foldersUpdate: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersUpdate} is a write (POST).`, { status: 405 });
+        const body = await readJsonBody<UpdateFolderRequest>(req);
+        const record = this.folders.update(String(body.id ?? ''), { name: body.name, pinned: body.pinned }, body.etag);
+        const answer: FolderResponse = { folder: this.folders.view(record) };
+        return sendJson(res, 200, answer);
+      }
+      case R.foldersDelete: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersDelete} is a write (POST).`, { status: 405 });
+        const body = await readJsonBody<DeleteFolderRequest>(req);
+        return sendJson(res, 200, this.folders.remove(String(body.id ?? ''), { etag: body.etag, contents: body.contents }));
+      }
+      case R.foldersMove: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersMove} is a write (POST).`, { status: 405 });
+        const body = await readJsonBody<MoveToFolderRequest>(req);
+        if (body.kind !== 'artifact' && body.kind !== 'folder') throw new OpenArtifactsError('invalid_argument', "kind: 'artifact' or 'folder'.");
+        const to = typeof body.to === 'string' && body.to ? body.to : null;
+        const from = body.from === undefined ? undefined : typeof body.from === 'string' && body.from ? body.from : null;
+        if (body.kind === 'artifact') {
+          const { artifact } = this.folders.moveArtifact(body.id, to, from);
+          const answer: MoveToFolderResult = { kind: 'artifact', id: artifact.id, folderId: this.folders.liveId(artifact.folderId) };
+          return sendJson(res, 200, answer);
+        }
+        const { folder } = this.folders.move(String(body.id ?? ''), to, from);
+        const view = this.folders.view(folder);
+        const answer: MoveToFolderResult = { kind: 'folder', id: folder.id, folderId: view.parentId, folder: view };
+        return sendJson(res, 200, answer);
       }
       case R.duplicate: {
         const body = await readJsonBody<{ id: string; url: string; name?: string }>(req);

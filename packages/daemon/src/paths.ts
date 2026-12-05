@@ -102,6 +102,8 @@ export const files = {
   lock: (): string => join(openArtifactsHome(), 'daemon.lock'),
   settings: (): string => join(openArtifactsHome(), 'settings.json'),
   artifacts: (): string => join(openArtifactsHome(), 'artifacts'),
+  /** The library's folders, all in one file so a move or a delete that changes several lands at once (`folders.ts`). */
+  folders: (): string => join(openArtifactsHome(), 'folders.json'),
   inbox: (): string => join(openArtifactsHome(), 'inbox'),
   /** The request ledger: where what pages sent to the agent stands, a file per artifact (`requests.ts`). */
   requests: (): string => join(openArtifactsHome(), 'requests'),

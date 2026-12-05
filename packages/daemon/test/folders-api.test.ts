@@ -1,0 +1,218 @@
+/**
+ * The Library API's folder routes (`folders`, `folders.create|update|delete|move`): answers, refusals and their HTTP
+ * statuses, the events, and the artifact side: `folderId` in lists, `artifacts.create` into a folder, a copy filed
+ * beside its original, and a move that is not an edit.
+ */
+
+import { tempDir } from './helpers.ts';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import {
+  FOLDER_LIMITS,
+  type ArtifactView,
+  type DaemonState,
+  type DeleteFolderResult,
+  type FolderResponse,
+  type FoldersResponse,
+  type LibraryEvent,
+  type MoveToFolderResult,
+} from '@openartifactsai/protocol';
+import { readDaemon } from '../src/client.ts';
+import { startDaemon, type Daemon } from '../src/daemon.ts';
+
+let daemon: Daemon;
+let state: DaemonState;
+const home = tempDir('open-artifacts-folders-ws-');
+const events: LibraryEvent[] = [];
+let n = 0;
+
+before(async () => {
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
+  state = (await readDaemon())!;
+  const broadcast = daemon.broadcast.bind(daemon);
+  daemon.broadcast = (event) => {
+    events.push(event);
+    broadcast(event);
+  };
+});
+
+after(() => daemon.close());
+
+async function post<T>(name: string, body: unknown, headers: Record<string, string> = { origin: state.url }): Promise<{ status: number; body: T }> {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: (await response.json()) as T };
+}
+
+async function get<T>(name: string): Promise<T> {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`);
+  assert.equal(response.status, 200);
+  return (await response.json()) as T;
+}
+
+/**
+ * The library changes a call says, as `folders/changed` or `artifacts/changed:<id>`: not a file write an artifact's
+ * watcher reports (`paths`), which comes when a page settles, not from the call.
+ */
+async function eventsOf(work: () => Promise<unknown>): Promise<string[]> {
+  const from = events.length;
+  await work();
+  return events.slice(from).flatMap((event) => {
+    if (event.type === 'folders/changed') return [event.type];
+    if (event.type === 'artifacts/changed' && !event.paths?.length) return [`${event.type}:${event.id}`];
+    return [];
+  });
+}
+
+async function folder(name: string, parentId?: string | null): Promise<FolderResponse['folder']> {
+  const made = await post<FolderResponse>('folders.create', { name, ...(parentId !== undefined ? { parentId } : {}) });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  return made.body.folder;
+}
+
+async function artifact(title: string, folderId?: string): Promise<ArtifactView> {
+  const made = await post<ArtifactView>('artifacts.create', { type: 'design', title, folder: join(home, `a-${++n}`), ...(folderId ? { folderId } : {}) });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  return made.body;
+}
+
+const listed = async (id: string): Promise<ArtifactView | undefined> =>
+  (await get<{ artifacts: ArtifactView[] }>('artifacts')).artifacts.find((a) => a.id === id);
+
+test('folders: listed with the limits; made, renamed, pinned, moved and deleted, one folders/changed each', async () => {
+  const empty = await get<FoldersResponse>('folders');
+  assert.deepEqual(empty.limits, FOLDER_LIMITS);
+  let top!: FolderResponse['folder'];
+  assert.deepEqual(await eventsOf(async () => (top = await folder('Work'))), ['folders/changed']);
+  assert.equal(top.etag, '1');
+  assert.deepEqual(top.path, []);
+  assert.equal(top.shared, false);
+  assert.ok(!top.can.includes('share'));
+  const child = await folder('Drafts', top.id);
+  assert.deepEqual(child.path, [{ id: top.id, name: 'Work' }]);
+  assert.ok((await get<FoldersResponse>('folders')).folders.some((f) => f.id === child.id && f.parentId === top.id));
+
+  let renamed!: { status: number; body: FolderResponse };
+  assert.deepEqual(await eventsOf(async () => (renamed = await post<FolderResponse>('folders.update', { id: child.id, name: 'Final', etag: '1' }))), ['folders/changed']);
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.folder.name, 'Final');
+  assert.equal(renamed.body.folder.etag, '2');
+  const pinned = await post<FolderResponse>('folders.update', { id: child.id, pinned: true });
+  assert.equal(pinned.body.folder.pinned, true);
+  assert.equal(pinned.body.folder.updatedAt, renamed.body.folder.updatedAt);
+  assert.deepEqual(await eventsOf(() => post('folders.update', { id: child.id, name: ' Final ' })), [], 'nothing changed, nothing said');
+
+  let moved!: { status: number; body: MoveToFolderResult };
+  assert.deepEqual(await eventsOf(async () => (moved = await post<MoveToFolderResult>('folders.move', { kind: 'folder', id: child.id, to: null, from: top.id }))), ['folders/changed']);
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.folderId, null);
+  assert.equal(moved.body.folder?.parentId, null);
+  assert.deepEqual(await eventsOf(() => post('folders.move', { kind: 'folder', id: child.id, to: null })), [], 'there already');
+
+  let deleted!: { status: number; body: DeleteFolderResult };
+  assert.deepEqual(await eventsOf(async () => (deleted = await post<DeleteFolderResult>('folders.delete', { id: child.id, etag: moved.body.folder!.etag }))), ['folders/changed']);
+  assert.deepEqual(deleted.body, { moved: { artifacts: 0, folders: 0 } });
+  assert.ok(!(await get<FoldersResponse>('folders')).folders.some((f) => f.id === child.id));
+});
+
+test('folders: each refusal has its code and status, and changes nothing', async () => {
+  const a = await folder('A');
+  const inner = await folder('Inner', a.id);
+  const refusals: [string, unknown, string, number][] = [
+    ['folders.create', { name: '  ' }, 'folder_name_invalid', 400],
+    ['folders.create', { name: 'X', parentId: 'fld_0000000000nothere' }, 'not_found', 404],
+    ['folders.update', { id: a.id, name: 'Late', etag: '99' }, 'folder_stale', 409],
+    ['folders.update', { id: 'fld_0000000000nothere', name: 'X' }, 'not_found', 404],
+    ['folders.delete', { id: a.id }, 'folder_not_empty', 409],
+    ['folders.delete', { id: a.id, etag: '99', contents: 'up' }, 'folder_stale', 409],
+    ['folders.move', { kind: 'folder', id: a.id, to: inner.id }, 'folder_cycle', 409],
+    ['folders.move', { kind: 'folder', id: a.id, to: a.id }, 'folder_cycle', 409],
+    ['folders.move', { kind: 'folder', id: inner.id, to: null, from: null }, 'moved_elsewhere', 409],
+    ['folders.move', { kind: 'folder', id: inner.id, to: 'fld_0000000000nothere' }, 'not_found', 404],
+    ['folders.move', { kind: 'artifact', id: 'art_0000000000000000000000000', to: a.id }, 'not_found', 404],
+    ['folders.move', { kind: 'thing', id: a.id, to: null }, 'invalid_argument', 400],
+  ];
+  const before = JSON.stringify(await get<FoldersResponse>('folders'));
+  for (const [route, body, code, status] of refusals) {
+    const out = await post<{ code: string }>(route, body);
+    assert.equal(out.status, status, `${route} ${JSON.stringify(body)}`);
+    assert.equal(out.body.code, code, `${route} ${JSON.stringify(body)}`);
+  }
+  assert.equal(JSON.stringify(await get<FoldersResponse>('folders')), before);
+
+  // Eight levels deep is as deep as it goes.
+  let parent = inner.id;
+  for (let level = 3; level <= FOLDER_LIMITS.depth; level++) parent = (await folder(`L${level}`, parent)).id;
+  const deep = await post<{ code: string }>('folders.create', { name: 'Too deep', parentId: parent });
+  assert.deepEqual([deep.status, deep.body.code], [409, 'folder_depth_limit']);
+  const full = { ...FOLDER_LIMITS };
+  const count = (await get<FoldersResponse>('folders')).folders.length;
+  try {
+    Object.assign(FOLDER_LIMITS, { children: 1 });
+    const out = await post<{ code: string }>('folders.create', { name: 'Second', parentId: a.id });
+    assert.deepEqual([out.status, out.body.code], [409, 'folder_full']);
+    Object.assign(FOLDER_LIMITS, { children: 1000, folders: count });
+    const over = await post<{ code: string }>('folders.create', { name: 'Over' });
+    assert.deepEqual([over.status, over.body.code], [409, 'folder_limit']);
+  } finally {
+    Object.assign(FOLDER_LIMITS, full);
+  }
+  // A write from another origin is refused as every Library write is.
+  const foreign = await post<{ code: string }>('folders.create', { name: 'Foreign' }, { origin: 'https://example.com' });
+  assert.equal(foreign.status, 403);
+});
+
+test('folders: an artifact made in a folder, moved without its updatedAt changing, listed with its folderId', async () => {
+  const a = await folder('Projects');
+  const b = await folder('Archive');
+  const missing = await post<{ code: string }>('artifacts.create', { type: 'design', title: 'Nowhere', folder: join(home, 'nowhere'), folderId: 'fld_0000000000nothere' });
+  assert.deepEqual([missing.status, missing.body.code], [404, 'not_found']);
+  assert.ok(!daemon.store.list().some((r) => r.title === 'Nowhere'), 'nothing made');
+
+  const made = await artifact('Plan', a.id);
+  assert.equal(made.folderId, a.id);
+  assert.equal((await listed(made.id))?.folderId, a.id);
+  const loose = await artifact('Loose');
+  assert.equal(loose.folderId, null);
+
+  const updatedAt = daemon.store.get(made.id)!.updatedAt;
+  await new Promise((done) => setTimeout(done, 5));
+  let moved!: { status: number; body: MoveToFolderResult };
+  const said = await eventsOf(async () => (moved = await post<MoveToFolderResult>('folders.move', { kind: 'artifact', id: made.id, to: b.id, from: a.id })));
+  assert.deepEqual(said, [`artifacts/changed:${made.id}`]);
+  assert.deepEqual(moved.body, { kind: 'artifact', id: made.id, folderId: b.id });
+  assert.equal(daemon.store.get(made.id)!.updatedAt, updatedAt, 'filing is not an edit');
+  assert.equal((await listed(made.id))?.folderId, b.id);
+  const late = await post<{ code: string }>('folders.move', { kind: 'artifact', id: made.id, to: null, from: a.id });
+  assert.deepEqual([late.status, late.body.code], [409, 'moved_elsewhere']);
+  assert.deepEqual(await eventsOf(() => post('folders.move', { kind: 'artifact', id: made.id, to: b.id })), [], 'there already');
+
+  // A copy is filed beside its original.
+  const copy = await post<ArtifactView>('artifacts.duplicate', { id: made.id });
+  assert.equal(copy.status, 201, JSON.stringify(copy.body));
+  assert.equal(copy.body.folderId, b.id);
+
+  // Deleting the folder with what it holds: both artifacts go up, each said; the folder once.
+  const up = await eventsOf(() => post('folders.delete', { id: b.id, contents: 'up' }));
+  assert.deepEqual([...up].sort(), [`artifacts/changed:${copy.body.id}`, `artifacts/changed:${made.id}`, 'folders/changed'].sort());
+  assert.equal((await listed(made.id))?.folderId, null);
+  assert.equal(daemon.store.get(made.id)!.updatedAt, updatedAt);
+});
+
+test('folders: an artifact put back from the trash returns to its folder, or to the top level when it is gone', async () => {
+  const a = await folder('Keep');
+  const made = await artifact('Back', a.id);
+  assert.equal((await post('artifacts.delete', { id: made.id })).status, 200);
+  const back = await post<ArtifactView>('artifacts.restore', { id: made.id });
+  assert.equal(back.body.folderId, a.id);
+  assert.equal((await post('artifacts.delete', { id: made.id })).status, 200);
+  const emptied = await post<DeleteFolderResult>('folders.delete', { id: a.id });
+  assert.deepEqual(emptied.body, { moved: { artifacts: 0, folders: 0 } }, 'the trash does not count');
+  const again = await post<ArtifactView>('artifacts.restore', { id: made.id });
+  assert.equal(again.body.folderId, null);
+  assert.equal(daemon.store.get(made.id)!.folderId, a.id, 'the record keeps it');
+});
