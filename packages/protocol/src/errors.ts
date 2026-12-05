@@ -64,6 +64,20 @@ export type OpenArtifactsErrorCode =
   | 'removed'
   | 'copy_not_allowed'
   | 'checksum_mismatch'
+  /**
+   * Library folders (`folders.ts`, `FOLDER_ERRORS`): a name that cannot be a folder's, too many folders in all, in one
+   * folder or in depth, a folder moved into itself, a target that does not take it, deleting a folder that holds
+   * something, an `etag` or a `from` that is not the folder's or the item's now.
+   */
+  | 'folder_name_invalid'
+  | 'folder_limit'
+  | 'folder_full'
+  | 'folder_depth_limit'
+  | 'folder_cycle'
+  | 'folder_closed'
+  | 'folder_not_empty'
+  | 'folder_stale'
+  | 'moved_elsewhere'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'

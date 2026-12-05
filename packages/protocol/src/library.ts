@@ -87,6 +87,13 @@ export interface ArtifactRecord {
    * revision is committed; an upload that did not finish leaves nothing here.
    */
   share?: ArtifactWebShare | null;
+  /**
+   * The library folder it is filed in (`folders.ts`), or `null` (absent) at the top level. Only here, never in
+   * `.artifact.json`: an archive or a share of the artifact does not carry how this computer's library is organized.
+   * A folder that is gone reads as `null`. Kept while the artifact is in the trash: restored, it goes back there if the
+   * folder still is. Not where its files are ({@link root}): filing it moves no file.
+   */
+  folderId?: string | null;
 }
 
 /** Where an artifact is published on a cloud host, as {@link ArtifactRecord.remote}. */
@@ -179,6 +186,11 @@ export interface ArtifactView {
   openedAt: string | null;
   /** Last change of the content files. */
   contentAt: string | null;
+  /**
+   * Set by the daemon: the library folder it is filed in (`folders.ts`), or `null` at the top level. Not where its files
+   * are ({@link root}). A cloud host leaves it out.
+   */
+  folderId?: string | null;
   /** Thumbnail URL: the picture the person chose, else one captured of the page; `null` when there is neither. */
   thumbnail: string | null;
   /**
@@ -411,7 +423,12 @@ export type LibraryEvent =
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
-  | PageMcpLibraryEvent;
+  | PageMcpLibraryEvent
+  /**
+   * A library folder was made, renamed, pinned or unpinned, moved or deleted: read `folders` again. An artifact filed
+   * in another folder comes as `artifacts/changed`.
+   */
+  | { type: 'folders/changed' };
 
 /** `POST /api/open-artifacts.artifacts.create`. */
 export interface CreateArtifactRequest {
@@ -428,6 +445,11 @@ export interface CreateArtifactRequest {
    * and is made as without it.
    */
   blank?: boolean;
+  /**
+   * The library folder to file it in (`folders.ts`); absent for the top level. Not where its files go ({@link folder}).
+   * A folder that is not there is refused (`not_found`, nothing made).
+   */
+  folderId?: string;
 }
 
 /** `POST /api/open-artifacts.artifacts.blank`: an empty artifact (made, nothing written) started blank. */
@@ -725,6 +747,18 @@ export const LIBRARY_ROUTES = {
   sessionModels: 'harnesses.models',
   update: 'artifacts.update',
   duplicate: 'artifacts.duplicate',
+  /**
+   * Library folders (`folders.ts`): how the person organizes the library, apart from where artifacts' files are. `GET
+   * folders` answers every folder and the limits ({@link FoldersResponse}); `folders.create` ({@link CreateFolderRequest}),
+   * `folders.update` ({@link UpdateFolderRequest}: rename, pin), `folders.delete` ({@link DeleteFolderRequest}) and
+   * `folders.move` ({@link MoveToFolderRequest}: an artifact or a folder, into a folder or to the top level) are `POST`s.
+   * An agent session may call them all: organizing the library publishes nothing.
+   */
+  folders: 'folders',
+  foldersCreate: 'folders.create',
+  foldersUpdate: 'folders.update',
+  foldersDelete: 'folders.delete',
+  foldersMove: 'folders.move',
   delete: 'artifacts.delete',
   ask: 'artifacts.ask',
   adopt: 'artifacts.adopt',

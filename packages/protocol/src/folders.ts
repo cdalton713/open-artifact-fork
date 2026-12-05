@@ -1,0 +1,423 @@
+/**
+ * Library folders: how the person organizes their library, nested up to {@link FolderLimits.depth} levels.
+ *
+ * A library folder is not a folder on disk. An artifact's files stay where they are (`ArtifactRecord.root`); its
+ * record names the library folder it is filed in (`ArtifactRecord.folderId`), and the folders themselves are kept in
+ * `<home>/folders.json`. Moving an artifact into a folder moves no file, so a path an agent session holds stays good.
+ * ("Folder" alone already means an artifact's folder on disk in this protocol, hence `folderId` and `folders.*`.)
+ *
+ * The rules here (names, order, levels, where something may move) are shared by the daemon, which refuses a request
+ * that breaks them, and by pages, which say why a target cannot be chosen. Every walk of the tree stands bad data: a
+ * `parentId` naming no folder counts as the top level, and a cycle is walked once.
+ *
+ * Platform neutral: no Node or DOM APIs.
+ */
+
+/** A library folder's id: `fld_` and the same kind of suffix as an artifact id's. */
+export const FOLDER_ID = /^fld_[0-9a-z]{10,40}$/;
+
+/** One library folder as the daemon keeps it (`folders[]` of `<home>/folders.json`). */
+export interface FolderRecord {
+  id: string;
+  /** Trimmed and checked ({@link folderName}). Two folders may have the same name. */
+  name: string;
+  /** The folder it is in; `null` at the top level. */
+  parentId: string | null;
+  createdAt: string;
+  /** ISO; changes when the folder itself is renamed, pinned or moved (not when what is in it changes). */
+  updatedAt: string;
+  pinnedAt: string | null;
+  /** One more on every write of this record: what `etag` in a request is checked against. */
+  etag: number;
+}
+
+/**
+ * What can be done with a folder: put an artifact in it (`add_artifact`), put a folder in it (`add_child`), delete it
+ * (`delete`), delete it and move what it holds up a level (`delete_keeps`), move it, rename it, share it.
+ */
+export type FolderCan = 'add_artifact' | 'add_child' | 'delete' | 'delete_keeps' | 'move' | 'rename' | 'share';
+
+/** One library folder as lists show it (`GET /api/open-artifacts.folders`). */
+export interface FolderView {
+  id: string;
+  name: string;
+  parentId: string | null;
+  /** The folders it is in, from the top level down to its parent; empty at the top level. */
+  path: { id: string; name: string }[];
+  createdAt: string;
+  updatedAt: string;
+  pinned: boolean;
+  /** {@link FolderRecord.etag} as a string: given back in `folders.update` and `folders.delete` to refuse a stale write. */
+  etag: string;
+  /** Shared with other people. Always `false` on this computer's own library. */
+  shared: boolean;
+  /** What can be done with it; this computer's own library allows everything but `share`. */
+  can: FolderCan[];
+}
+
+/**
+ * The library's limits: levels of folders (the top level is 1), folders in all, folders in one folder (or at the top
+ * level; artifacts are not counted), code points in a name.
+ */
+export interface FolderLimits {
+  depth: number;
+  folders: number;
+  children: number;
+  name: number;
+}
+
+export const FOLDER_LIMITS: FolderLimits = { depth: 8, folders: 1000, children: 1000, name: 200 };
+
+/**
+ * What the rules below need of a folder: both {@link FolderRecord} and {@link FolderView} are one. Without `can`, a
+ * folder allows everything.
+ */
+export interface FolderNode {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  can?: readonly FolderCan[];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Names
+
+/** Why a name cannot be a folder's: nothing left once trimmed, a character it cannot hold, more than 200 code points. */
+export type FolderNameProblem = 'empty' | 'characters' | 'too_long';
+
+/**
+ * Characters a folder name cannot hold: control characters (C0, C1), lone surrogates, private use, noncharacters, the
+ * line and paragraph separators, the blank braille pattern, the object replacement and replacement characters, two
+ * symbols that draw nothing (U+16FE4, U+1D159), and format and default-ignorable characters but the variation
+ * selectors, ZWNJ and ZWJ (which emoji and some scripts need). Such characters come in with a paste and make names
+ * that look alike but differ, or that show as nothing.
+ */
+const FORBIDDEN = /[\x00-\x1f\x7f-\x9f\p{Cs}\p{Co}\p{Noncharacter_Code_Point}\u2028\u2029\u2800\ufffc\ufffd\u{16fe4}\u{1d159}]/u;
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const KEPT_INVISIBLE = /^[\p{Variation_Selector}\u200c\u200d]$/u;
+
+function forbidden(name: string): boolean {
+  if (FORBIDDEN.test(name)) return true;
+  if (!INVISIBLE.test(name)) return false;
+  for (const char of name) if (INVISIBLE.test(char) && !KEPT_INVISIBLE.test(char)) return true;
+  return false;
+}
+
+/** The name trimmed, or what is wrong with it. Its length counts code points, at most {@link FOLDER_LIMITS}`.name`. */
+export function folderName(raw: string): { name: string } | { problem: FolderNameProblem } {
+  const name = raw.trim();
+  if (!name) return { problem: 'empty' };
+  if (forbidden(name)) return { problem: 'characters' };
+  let length = 0;
+  for (const _ of name) if (++length > FOLDER_LIMITS.name) return { problem: 'too_long' };
+  return { name };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Order and search
+
+const collators = new Map<string, Intl.Collator>();
+
+function collator(locale: string | undefined): Intl.Collator {
+  const key = locale ?? '';
+  let found = collators.get(key);
+  if (!found) {
+    found = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+    collators.set(key, found);
+  }
+  return found;
+}
+
+/**
+ * The order of folders: by name (case ignored, numbers by value), an empty name last; folders of the same name newest
+ * first, then by id, so the order never depends on the list's.
+ */
+export function compareFolders(a: FolderNode, b: FolderNode, locale?: string): number {
+  if (!a.name !== !b.name) return a.name ? -1 : 1;
+  const byName = collator(locale).compare(a.name, b.name);
+  if (byName) return byName;
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function fold(text: string): string {
+  return text.normalize('NFKC').toLowerCase();
+}
+
+/** The name holds the query, case and Unicode forms aside (a folder search). An empty query matches every name. */
+export function folderMatches(name: string, query: string): boolean {
+  return fold(name).includes(fold(query.trim()));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The tree
+
+interface Index {
+  byId: Map<string, FolderNode>;
+  /** Children by parent id; the top level's under `null`. */
+  children: Map<string | null, FolderNode[]>;
+}
+
+function index(folders: readonly FolderNode[]): Index {
+  const byId = new Map<string, FolderNode>();
+  for (const folder of folders) if (!byId.has(folder.id)) byId.set(folder.id, folder);
+  const children = new Map<string | null, FolderNode[]>();
+  for (const folder of byId.values()) {
+    const parent = effectiveParent(byId, folder);
+    const list = children.get(parent);
+    if (list) list.push(folder);
+    else children.set(parent, [folder]);
+  }
+  return { byId, children };
+}
+
+/** The folder's parent, or `null` at the top level, or when its parent is gone (or is itself). */
+function effectiveParent(byId: Map<string, FolderNode>, folder: FolderNode): string | null {
+  const parent = folder.parentId;
+  return parent !== null && parent !== folder.id && byId.has(parent) ? parent : null;
+}
+
+function levelIn(byId: Map<string, FolderNode>, id: string): number {
+  let node = byId.get(id);
+  if (!node) return 0;
+  const seen = new Set<string>();
+  let level = 0;
+  while (node && !seen.has(node.id)) {
+    seen.add(node.id);
+    level++;
+    const parent = effectiveParent(byId, node);
+    node = parent === null ? undefined : byId.get(parent);
+  }
+  return level;
+}
+
+function heightIn(tree: Index, id: string): number {
+  if (!tree.byId.has(id)) return 0;
+  const seen = new Set<string>([id]);
+  let height = 0;
+  let level: string[] = [id];
+  while (level.length) {
+    height++;
+    const next: string[] = [];
+    for (const parent of level) {
+      for (const child of tree.children.get(parent) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        next.push(child.id);
+      }
+    }
+    level = next;
+  }
+  return height;
+}
+
+function descendantsIn(tree: Index, id: string): Set<string> {
+  const found = new Set<string>();
+  const queue = [id];
+  while (queue.length) {
+    for (const child of tree.children.get(queue.pop()!) ?? []) {
+      if (child.id === id || found.has(child.id)) continue;
+      found.add(child.id);
+      queue.push(child.id);
+    }
+  }
+  return found;
+}
+
+/** The folder's level: 1 at the top level, 2 in a top-level folder, and so on; 0 for an id no folder has. */
+export function folderLevel(folders: readonly FolderNode[], id: string): number {
+  return levelIn(index(folders).byId, id);
+}
+
+/** The height of the tree the folder tops: 1 with no folder in it; 0 for an id no folder has. */
+export function folderHeight(folders: readonly FolderNode[], id: string): number {
+  return heightIn(index(folders), id);
+}
+
+/** The ids of every folder inside the folder, at any level (not the folder itself). */
+export function folderDescendants(folders: readonly FolderNode[], id: string): Set<string> {
+  return descendantsIn(index(folders), id);
+}
+
+/**
+ * Every folder once, depth first, each level in {@link compareFolders} order, with its level: the list "Move to"
+ * shows. Folders a cycle keeps from the top level come last, each cycle from its first folder in that order.
+ */
+export function folderTree(folders: readonly FolderNode[], locale?: string): { folder: FolderNode; level: number }[] {
+  const tree = index(folders);
+  const order = (list: readonly FolderNode[]) => [...list].sort((a, b) => compareFolders(a, b, locale));
+  const out: { folder: FolderNode; level: number }[] = [];
+  const seen = new Set<string>();
+  const walk = (folder: FolderNode, level: number) => {
+    const stack: { folder: FolderNode; level: number }[] = [{ folder, level }];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (seen.has(next.folder.id)) continue;
+      seen.add(next.folder.id);
+      out.push(next);
+      const children = order(tree.children.get(next.folder.id) ?? []);
+      for (let i = children.length - 1; i >= 0; i--) stack.push({ folder: children[i]!, level: next.level + 1 });
+    }
+  };
+  for (const top of order(tree.children.get(null) ?? [])) walk(top, 1);
+  if (seen.size < tree.byId.size) for (const rest of order([...tree.byId.values()])) if (!seen.has(rest.id)) walk(rest, 1);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Moving
+
+/**
+ * Why something cannot move to a target: it is there already (`here`, which a move answers as done), a folder cannot
+ * go into itself (`self`) or into a folder inside it (`inside`), the folder and what is in it would go deeper than
+ * {@link FolderLimits.depth} (`too_deep`), the target holds {@link FolderLimits.children} folders already (`full`, for
+ * a folder only), or the target does not take it (`closed`: its `can` lacks `add_child`, or for an artifact both
+ * `add_artifact` and `add_child`; also a target no folder has).
+ */
+export type MoveRefusal = 'here' | 'self' | 'inside' | 'too_deep' | 'full' | 'closed';
+
+/** What is moved: an artifact (with the folder it is in now) or a folder. */
+export type FolderMoveSubject = { kind: 'artifact'; folderId: string | null } | { kind: 'folder'; id: string };
+
+/**
+ * Whether `what` can move to `to` (a folder's id, or `null` for the top level): the first reason it cannot, checked in
+ * the order of {@link MoveRefusal}, or `null` when it can. The top level takes anything but too many folders. An
+ * artifact in a folder that is gone is at the top level.
+ */
+export function moveRefusal(
+  folders: readonly FolderNode[],
+  limits: FolderLimits,
+  what: FolderMoveSubject,
+  to: string | null,
+): MoveRefusal | null {
+  const tree = index(folders);
+  let current: string | null;
+  if (what.kind === 'artifact') current = what.folderId !== null && tree.byId.has(what.folderId) ? what.folderId : null;
+  else {
+    const moved = tree.byId.get(what.id);
+    current = moved ? effectiveParent(tree.byId, moved) : null;
+  }
+  if (to === current) return 'here';
+  const target = to === null ? null : tree.byId.get(to);
+  if (what.kind === 'folder') {
+    if (to === what.id) return 'self';
+    if (to !== null && descendantsIn(tree, what.id).has(to)) return 'inside';
+  }
+  if (target === undefined) return 'closed';
+  if (what.kind === 'folder') {
+    const level = target === null ? 0 : levelIn(tree.byId, target.id);
+    if (level + Math.max(1, heightIn(tree, what.id)) > limits.depth) return 'too_deep';
+    if ((tree.children.get(to)?.length ?? 0) >= limits.children) return 'full';
+  }
+  if (target?.can) {
+    const takes = target.can.includes('add_child') || (what.kind === 'artifact' && target.can.includes('add_artifact'));
+    if (!takes) return 'closed';
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The Library API's bodies (routes `folders*` of `LIBRARY_ROUTES`)
+
+/** `GET /api/open-artifacts.folders`: every folder, and the limits. */
+export interface FoldersResponse {
+  folders: FolderView[];
+  limits: FolderLimits;
+}
+
+/** `POST /api/open-artifacts.folders.create`. Answers {@link FolderResponse}. */
+export interface CreateFolderRequest {
+  name: string;
+  /** The folder to make it in; absent or `null` for the top level. */
+  parentId?: string | null;
+}
+
+/** What `folders.create` and `folders.update` answer. */
+export interface FolderResponse {
+  folder: FolderView;
+}
+
+/**
+ * `POST /api/open-artifacts.folders.update`: rename, pin or unpin. With `etag`, refused (`folder_stale`) when the
+ * folder changed since. A name that is the same once checked answers the folder as it is. Answers {@link FolderResponse}.
+ */
+export interface UpdateFolderRequest {
+  id: string;
+  name?: string;
+  pinned?: boolean;
+  etag?: string;
+}
+
+/**
+ * `POST /api/open-artifacts.folders.delete`. Without `contents` only an empty folder is deleted (`folder_not_empty`
+ * otherwise); with `'up'`, what it holds (folders and artifacts) moves to its parent, or to the top level, first. No
+ * artifact is deleted either way. With `etag`, refused (`folder_stale`) when the folder changed since.
+ */
+export interface DeleteFolderRequest {
+  id: string;
+  etag?: string;
+  contents?: 'up';
+}
+
+/** What `folders.delete` answers: how many artifacts and folders moved up a level. */
+export interface DeleteFolderResult {
+  moved: { artifacts: number; folders: number };
+}
+
+/**
+ * `POST /api/open-artifacts.folders.move`: an artifact or a folder moved to another folder, or to the top level
+ * (`to: null`). With `from`, refused (`moved_elsewhere`) when it is not there now. Moving it where it is is done.
+ */
+export interface MoveToFolderRequest {
+  kind: 'artifact' | 'folder';
+  id: string;
+  to: string | null;
+  from?: string | null;
+}
+
+/** What `folders.move` answers: where it is now, and a moved folder as it is now. */
+export interface MoveToFolderResult {
+  kind: 'artifact' | 'folder';
+  id: string;
+  folderId: string | null;
+  folder?: FolderView;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Errors
+
+/** The codes the folder routes answer a refusal with (HTTP status beside each). */
+export const FOLDER_ERRORS = {
+  /** 400: a name that is empty, holds a character it cannot, or is too long. */
+  nameInvalid: 'folder_name_invalid',
+  /** 404: the folder, the artifact, the target or the parent is not there. */
+  notFound: 'not_found',
+  /** 409: the library holds {@link FolderLimits.folders} folders already. */
+  limit: 'folder_limit',
+  /** 409: the target (or the parent) holds {@link FolderLimits.children} folders already. */
+  full: 'folder_full',
+  /** 409: deeper than {@link FolderLimits.depth} levels. */
+  depthLimit: 'folder_depth_limit',
+  /** 409: a folder moved into itself or a folder inside it. */
+  cycle: 'folder_cycle',
+  /** 409: the target folder does not take it (its `can`). */
+  closed: 'folder_closed',
+  /** 409: deleting a folder that holds something, without `contents: 'up'`. */
+  notEmpty: 'folder_not_empty',
+  /** 409: the `etag` given is not the folder's now. */
+  stale: 'folder_stale',
+  /** 409: the `from` given is not where it is now. */
+  movedElsewhere: 'moved_elsewhere',
+} as const;
+
+export type FolderErrorCode = (typeof FOLDER_ERRORS)[keyof typeof FOLDER_ERRORS];
+
+/** The code a {@link MoveRefusal} is answered with (`here` is not refused: the move is done). */
+export const MOVE_REFUSAL_ERRORS: Record<Exclude<MoveRefusal, 'here'>, FolderErrorCode> = {
+  self: FOLDER_ERRORS.cycle,
+  inside: FOLDER_ERRORS.cycle,
+  too_deep: FOLDER_ERRORS.depthLimit,
+  full: FOLDER_ERRORS.full,
+  closed: FOLDER_ERRORS.closed,
+};
