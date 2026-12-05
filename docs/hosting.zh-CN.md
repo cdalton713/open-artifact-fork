@@ -279,6 +279,32 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   `OA_OWNERS` 为空时，第一个创建的账号也是管理员。
 - **谁可以注册**（`OA_SIGNUP`）：`invite`（默认：有作品分享给他的人）、`owners-only`、`domain:<域名>` 或 `open`。
 
+## 客户端看到的你的站点
+
+用户按地址把你的站点添加到 Open Artifacts。还没登录时，他们的电脑先到应用源上的 `GET /.well-known/open-artifacts` 问站点提供什么，分享面板按回答显示。主机根据自己的设置生成这份回答，不用手写：
+
+| 回答里说的 | 来自 |
+| --- | --- |
+| 站点的名字 | `OA_SITE_NAME`（最多 80 个字符；默认：应用源的主机名，如 `artifacts.example.com`） |
+| 站点的图片 | `OA_SITE_ICON`，一个 `https` 地址（默认：没有） |
+| 用户在哪里管理自己分享的东西 | 站点的主页 |
+| 提供实时作品，以及 Link API 在哪里 | `OA_APP_ORIGIN` |
+| `restricted`、`link`，以及（没关闭时的）`public` | `OA_PUBLIC_ACCESS` |
+| 链接能给的角色，到最高的那个为止 | `OA_LINK_MAX_ROLE` |
+| 按邮箱、邮箱域名或登录群组分享 | 一直有：上面的角色对三者都适用 |
+
+它不提快照和合集：你托管的站点只提供实时作品。你自己的登录方式（`OA_AUTH`、插件）和谁可以注册（`OA_SIGNUP`）决定谁能用这个站点，它们不在这份文档里。
+
+文档是公开的，不需要登录。应用源回答它，内容主机从不回答。查看：
+
+```sh
+curl https://artifacts.example.com/.well-known/open-artifacts
+```
+
+两点要知道。在私有网络里用明文 `http` 的站点（`http://nas.lan:4900`）没有这份文档，因为客户端在那里只接受 `https`；它按旧办法被读成"有所有选项的 Open Artifacts 主机"。设置改了之后，已经认识这个站点的电脑要过一阵才会看到，不是马上。
+
+想对不同账号说不同的话（只有付费套餐才有实时分享、给出升级页面），用插件的 [`capabilities` 钩子](plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)；这份文档的完整参考是[站点发现](spec/site-discovery.zh-CN.md)。
+
 ## 站点不做的事
 
 - **从不运行浏览器。** 作品的图片、PDF、视频都在某个人自己的电脑上生成：人在自己的浏览器里导出（文档的 PDF 走浏览器的

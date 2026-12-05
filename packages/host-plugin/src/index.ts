@@ -25,7 +25,7 @@
  *
  * Failure policy: every hook call has a time limit (5 s unless the operator sets `timeoutMs`). Sign-in, permission
  * and guard hooks fail CLOSED (an error, a timeout or an answer of the wrong shape means: not signed in, no access,
- * denied). Event handlers and `wake.deliver` fail OPEN (the host logs it and carries on as if the plugin were absent).
+ * denied). Event handlers, `capabilities` and `wake.deliver` fail OPEN (the host logs it and carries on as if the plugin were absent).
  *
  * A time limit stops waiting, not running: it cannot interrupt a plugin stuck in synchronous code (a busy loop, a
  * huge regular expression). Such a plugin holds up the whole host process (or Worker isolate), so keep hooks
@@ -376,6 +376,46 @@ export interface ArtifactsInput {
   principal: Principal;
 }
 
+/** The general-access levels an artifact can have, as `capabilities` names them. */
+export type CapabilityAccess = 'restricted' | 'link' | 'public';
+
+/** What live sharing offers an account: the access levels, the roles a link can give, and who can be named. */
+export interface LiveCapabilities {
+  access: CapabilityAccess[];
+  roles: ShareRole[];
+  /** The kinds of people an artifact can be shared with by name (`email`, `domain`, `group`); absent or empty: none. */
+  people?: Array<'email' | 'domain' | 'group'>;
+}
+
+/** What `capabilities` says this account would have after an upgrade. */
+export interface UpgradeCapabilities {
+  /** Live sharing as a whole. */
+  live?: boolean;
+  roles?: ShareRole[];
+  access?: CapabilityAccess[];
+  /** Sharing with named people. */
+  people?: boolean;
+  /** The page to do it on: an `https` address on the site's own origin. The client opens it in a browser. */
+  url: string;
+}
+
+/** `capabilities`'s input. */
+export interface CapabilitiesInput {
+  /** The signed-in account a linked computer is asking for (the person its Link token belongs to). */
+  principal: Principal;
+}
+
+/**
+ * `capabilities`'s answer: what this account has of the site's live sharing, in the Share panel of the computer it is
+ * linked from. A key that is there replaces what the site's discovery document says (`live: null`: this account does
+ * not have live sharing); a key left out leaves it. It only informs the panel: the host still enforces what the
+ * account may do in `guard`.
+ */
+export interface CapabilitiesResult {
+  live?: LiveCapabilities | null;
+  upgrade?: UpgradeCapabilities;
+}
+
 /** What `wake.deliver` receives: a request meant for the owner's agent. */
 export interface WakeInput {
   artifact: ArtifactInfo;
@@ -652,6 +692,13 @@ export interface HostPlugin<Config = Record<string, unknown>> {
   authz?: PluginAuthz<Config>;
   /** A veto before an action happens (see {@link GuardAction}). Plugins run in order; the first `{deny}` wins. */
   guard?(input: GuardInput, ctx: PluginContext<Config>): Awaitable<GuardResult>;
+  /**
+   * What the signed-in account has of the site's live sharing, as a linked computer's Share panel draws it (see
+   * {@link CapabilitiesResult}); in `link.hello`. Informs only: refuse the action itself in `guard`. Plugins run in
+   * order and each key an answer has replaces an earlier plugin's. Fails open: an error, a timeout or an answer of the
+   * wrong shape leaves the site's own offer standing.
+   */
+  capabilities?(input: CapabilitiesInput, ctx: PluginContext<Config>): Awaitable<CapabilitiesResult | null | void | undefined>;
   on?: PluginEventHandlers<Config>;
   wake?: {
     /** Delivers a request meant for the owner's agent elsewhere (a cloud agent runner). */

@@ -13,6 +13,7 @@ import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
 import { Router, sessionCookie, type BaseCtx } from '../src/core/http.ts';
+import { pluginServices, startSitePlugins } from '../src/core/plugins/index.ts';
 import { LinkPresenceCounter } from '../src/core/link/presence.ts';
 import { linkApiRoutes } from '../src/core/link/routes.ts';
 import { startLinkFeed } from '../src/core/link/outbox.ts';
@@ -51,12 +52,22 @@ export interface LinkHost {
   close(): Promise<void>;
 }
 
-export async function makeLinkHost(options: { action?: LinkServices['action']; deviceRate?: { limit: number; windowMs: number }; pages?: LinkServices['pages'] } = {}): Promise<LinkHost> {
+export async function makeLinkHost(
+  options: {
+    action?: LinkServices['action'];
+    deviceRate?: { limit: number; windowMs: number };
+    pages?: LinkServices['pages'];
+    /** Settings, as the host reads them from its environment (`OA_SITE_NAME`, `OA_LINK_MAX_ROLE`, …). */
+    env?: Record<string, string>;
+    /** Host plugins to run (each `{plugin}`, its `use` its id). */
+    plugins?: Array<{ plugin: unknown; config?: Record<string, unknown> }>;
+  } = {},
+): Promise<LinkHost> {
   const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-link-'));
   const dataDir = join(dir, 'data');
   await mkdir(join(dataDir, 'artifacts'), { recursive: true });
   const driver = openSqlite(join(dir, 'catalog.db'));
-  const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY });
+  const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY, ...options.env });
   let clock = new Date('2026-06-01T00:00:00.000Z');
   const now = (): Date => clock;
   const catalog = await Catalog.open(driver, { signingKeys: config.signingKeys, now });
@@ -114,7 +125,14 @@ export async function makeLinkHost(options: { action?: LinkServices['action']; d
     ...(options.pages ? { pages: options.pages } : {}),
   };
   const stopFeed = startLinkFeed({ catalog, events, log: (line) => logs.push(line) });
-  const ctx: BaseCtx = { config, catalog, now, log: (line) => logs.push(line) };
+  const started = startSitePlugins({
+    loaded: (options.plugins ?? []).map(({ plugin, ...rest }) => ({ entry: { use: (plugin as { id?: string }).id ?? 'plugin', ...rest }, plugin })),
+    env: options.env ?? {},
+    catalog,
+    log: (line) => logs.push(line),
+    services: pluginServices({ catalog, config, version: '0.0.0-test', invalidateAccess: async () => undefined }),
+  });
+  const ctx: BaseCtx = { config, catalog, now, log: (line) => logs.push(line), ...(started.active ? { plugins: started.active } : {}) };
   const router = linkApiRoutes(new Router(), services, options.deviceRate ? { deviceRate: options.deviceRate } : {});
   const session = sessionCookie(config).name;
 

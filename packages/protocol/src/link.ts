@@ -72,6 +72,7 @@
 
 import { archiveIncludes } from './archive-paths.ts';
 import { ARTIFACT_ID } from './refs.ts';
+import type { SiteAccountCaps } from './sites.ts';
 import type { ArtifactRole } from './type-server.ts';
 import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from './wake.ts';
 
@@ -361,6 +362,13 @@ export interface LinkHello {
   features?: { pages?: 1; types?: 1; requests?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
+  /**
+   * What this host says for the signed-in account where it differs from the site's discovery document (a plan
+   * without live sharing, with the page to upgrade on): a key that is here replaces the document's, `live: null`
+   * meaning this account does not have live sharing. It only informs the Share panel; the host still enforces what the
+   * account may do. Absent: the document stands.
+   */
+  capabilities?: SiteAccountCaps;
 }
 
 /** `POST link.capabilities`: a page artifact's capabilities as its `.artifact.json` declares them. */

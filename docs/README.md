@@ -64,6 +64,7 @@ its agent to make artifacts, show their pages in the app, and get people's comme
 | [Lending your app's connectors to pages](integrating/connectors.md) | Pages calling your app's MCP servers as `host:<name>`: `mcp.listTools` and `mcp.callTool` (feature `mcp.proxy`). |
 | [Security](integrating/security.md), [Testing](integrating/testing.md), [Known limits](integrating/limits.md) | Trust boundaries, the fake daemon and `doctor`, what does not work yet. |
 | [Harness API](spec/harness-api.md), [Embed](spec/embed.md), [Profile](spec/profile.md) references | Every method, message and field. |
+| [Site discovery](spec/site-discovery.md) | What a site tells the computers that link to it (`/.well-known/open-artifacts`): its name, live or snapshot sharing, access levels, roles, and what an account has or can upgrade to. |
 | [Sharing to the web: routes and service](spec/share-service.md) | The daemon's `webshare.*` routes and events a Shell drives, and the share service's API the daemon calls. |
 
 Runnable code: [examples/](../examples/README.md).

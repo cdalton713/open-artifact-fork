@@ -29,6 +29,7 @@
 | 有东西分享给某人时给他发邮件 | `on.share.invited` | `invite-email.mjs` |
 | 在站点页面上加一个链接或公司名称 | `ui` | `company-jwt.mjs`（账户菜单里的“My department”） |
 | 插件自己的网址（接收 Webhook、一个小页面） | `routes` | `http-authz.mjs`（`/plugins/http-authz/invalidate`） |
+| 在已连接电脑的分享面板里说明这个账号有什么（只有付费套餐才有实时分享、给出升级页面） | `capabilities`，再用 `guard` 来强制执行 | `plan-limits.mjs` |
 | 把发给所有者 Agent 的请求交给你自己的执行器 | `wake.deliver` | 暂无 |
 
 插件目前做不到的事见[插件做不到的事](#插件做不到的事)。
@@ -186,6 +187,7 @@ Cloudflare 上没有 `plugin` 命令。Worker 的每个部分（站点本身，�
 | 权限（`authz.role`） | 这个人对这个作品**没有访问权限**，这个结果不缓存。包括作品的所有者和被分享的人：插件出错，站点一律当作“不行”。已登录的人看到的是“权限检查暂时没能完成。请稍后再试；如果一直这样，站点的管理员可以在审计日志里看到原因。”（API 返回 403 `not_granted`，英文是 “A permission check could not be completed just now. Try again in a moment; if it persists, the site's operator can see why in the audit log.”），而不是“没有分享给你”。 | 权限检查失败不能打开任何东西。 |
 | 受守卫的操作（`guard`） | 拒绝：“This could not be checked just now (<插件名>). Try again in a moment.” | 同上。 |
 | 事件（`on.*`）、`wake.deliver` | 记日志后忽略；操作已经完成。发给 Agent 的请求照常进入所有者的发件箱。 | 通知 Slack 失败不能耽误正事。 |
+| 账号有什么（`capabilities`） | 记日志后忽略：这个插件对该账号什么都没说，站点自己的提供保持不变。 | 它只是告诉分享面板；真正拒绝的仍是守卫。 |
 | 插件自己的网址（`routes`） | 只有这个请求得到一个错误答复。 | |
 
 所以，权限服务挂了，权限插件会把大家挡在外面，直到服务恢复。让这个服务和站点一样可靠，给插件设一个能覆盖短暂中断的
@@ -984,6 +986,7 @@ export default {
 | `authz.artifacts` | `{principal}` | 要额外列在他首页上的作品 id | 开放 |
 | `guard` | `{action, principal, artifact?, detail}` | 什么都不返回，或 `{deny: 一句话}` | 关闭（拒绝） |
 | `on.<event>` | 事件（见下） | 什么都不返回；事后在后台运行 | 开放 |
+| `capabilities` | `{principal}`，已连接电脑登录所用的账号（`{kind: 'agent', user}`） | 这个账号有什么实时分享，`{live?, upgrade?}`（见下），或什么都不返回 | 开放（站点自己的提供保持不变） |
 | `wake.deliver` | `{artifact, owner, payload, from}`，一个从 Ask 面板发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
 | `routes` | 一组 `{method, path, public?, handler({request, principal, params}, ctx)}` | 一个 `Response` | 错误答复 |
 | `ui` | （一个对象）`{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
@@ -995,6 +998,29 @@ groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` �
 
 `wake.deliver` 只用于 Ask 面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
 电脑上、在那条评论里回复的。
+
+### 已连接电脑的分享面板显示什么（`capabilities`）
+
+连接到你站点的电脑，按站点提供什么（[站点发现](spec/site-discovery.zh-CN.md)）来画分享面板：对所有人一样。`capabilities` 让插件对某一个账号说点不同的，站点在那台电脑登录时通过 `link.hello` 发给它。典型的用法是套餐：这个账号没有实时分享，申请去哪个页面。
+
+```js
+capabilities({ principal }, ctx) {
+  if (hasPlan(principal)) return undefined;            // 没什么要说的：站点自己的提供保持不变
+  return {
+    live: null,                                        // 这个账号没有实时分享
+    upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: `${ctx.host.appOrigin}/upgrade` },
+  };
+},
+```
+
+答复是 `{live?, upgrade?}`：
+
+- `live`：这个账号有什么，写法和站点文档里站点的 `live` 一样：`{access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['email', 'domain', 'group']}`。它替换站点对这个账号的 `live`（给更少的访问级别、角色或人的种类）；`null` 表示完全没有实时分享。不写就保持站点的。
+- `upgrade`：升级后这个账号会有什么，`{live?, roles?, access?, people?, url}`：面板在这些选项上标“付费功能”，并在用户的浏览器里打开 `url`。`url` 必须是你站点自己的源上的 `https` 地址；面板不显示价格、不经手付款，那个页面由你来做。
+
+主机会像客户端那样检查这个答复，丢掉客户端会拒绝的部分：地址在别的源上的 `upgrade`、没有访问级别或角色的 `live`、其他任何键。有多个插件时，后面的插件答复里的每个键替换前面插件的。这个钩子出错时放行：出错、超时或答复形状不对，都只记日志并忽略。`principal` 是这个账号（更多信息用 `ctx.host.users`）；没有意见的插件什么都不返回。
+
+**`capabilities` 只是告诉面板。**它不阻止任何事：没有实时分享套餐的人，照样能运行发布的命令，忽略面板的电脑也能。同样的规则要在 `guard` 里再执行一遍（`link.publish`，以及管谁能被授予访问的 `share.change`），这样拒绝来自站点，用户能看到一句话。`examples/host-plugins/plan-limits.mjs` 在一个很短的文件里同时做了这两件事。
 
 ### 事件
 
@@ -1209,7 +1235,7 @@ test('the service makes Ann an editor', async () => {
 
 | 文件 | 是什么 |
 | --- | --- |
-| `examples/host-plugins/` | 六个示例插件，以及 `company-jwt.test.mjs`。 |
+| `examples/host-plugins/` | 七个示例插件，以及 `company-jwt.test.mjs`。 |
 | `packages/host-plugin/README.md` | 插件 API 简介，写给插件作者（英文）。 |
 | `packages/host-plugin/src/index.ts` | 类型定义，每个字段都有注释。 |
 | `deploy/cloudflare/plugins.mjs` | 打包进 Worker 的插件。 |

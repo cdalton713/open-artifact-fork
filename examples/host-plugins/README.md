@@ -1,6 +1,6 @@
 # Example host plugins
 
-Six plugins for an Open Artifacts host (Node or Cloudflare), each one file. The guide that walks through them, with
+Seven plugins for an Open Artifacts host (Node or Cloudflare), each one file. The guide that walks through them, with
 real output, is [docs/plugins.md](../../docs/plugins.md). A plugin is listed in the operator's plugin list
 (`OA_PLUGINS`, or `plugins.json` in the data directory on Node):
 
@@ -14,8 +14,8 @@ Copy any of them anywhere (the data directory too). `header-auth`, `http-authz` 
 `@openartifactsai/host-plugin`, which is not on npm and need not be installed: the host hands every plugin its own copy
 (on Node when the plugin loads, on Cloudflare when the Worker is built).
 
-Tests: `company-jwt.test.mjs` here (`node --test examples/host-plugins/company-jwt.test.mjs`); the other five in
-`packages/host-plugin/test/examples.test.ts`. Both use the test kit (`@openartifactsai/host-plugin/testing`). The five
+Tests: `company-jwt.test.mjs` here (`node --test examples/host-plugins/company-jwt.test.mjs`); the other six in
+`packages/host-plugin/test/examples.test.ts`. Both use the test kit (`@openartifactsai/host-plugin/testing`). Five of them
 also run together in a real Node host in `packages/host/test/plugins-node.test.ts`.
 
 **On Node**, from the Open Artifacts folder (`open-artifacts-host` in the messages is
@@ -100,3 +100,10 @@ Imports nothing.
 
 E-mails people an artifact is shared with, through any HTTP mail API (`apiUrl`, `apiKey`), from a template with the
 title, role and link. Imports nothing.
+
+## plan-limits.mjs
+
+Live sharing for the accounts in `paid` (e-mail addresses and `@domains`), and what everyone else's Share panel says: the
+`capabilities` hook tells a linked computer "no live sharing on this account; upgrade at `/upgrade`" (`upgradePath`,
+a page on your site that you serve), and `guard` refuses the publish (`link.publish`) with the same sentence, so a
+script that ignores the panel is stopped too. Only verified addresses count. Imports nothing.

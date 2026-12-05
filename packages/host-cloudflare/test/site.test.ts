@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
-import { LINK_API_PREFIX, LINK_ROUTES, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { ARTIFACT_HEADER } from '../src/room.ts';
@@ -201,6 +201,39 @@ test('health answers on any host without a session; HEAD has no body', async () 
     assert.equal((await app.fetch(HEALTH_PATH, { method: 'HEAD' })).status, 200);
     const onContent = await app.fetch(`http://art-0000000000.content.localhost:4900${HEALTH_PATH}`);
     assert.equal(onContent.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the discovery document: on the app origin only, public, built from the site\'s settings', async () => {
+  const app = await makeApp({
+    env: { OA_APP_ORIGIN: 'https://oa.someone.workers.dev', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_SITE_NAME: 'Acme', OA_SITE_ICON: 'https://example.com/icon.png', OA_PUBLIC_ACCESS: 'false', OA_LINK_MAX_ROLE: 'commenter' },
+  });
+  try {
+    const ada = await app.person('Ada');
+    for (const cookie of [undefined, ada.cookie]) {
+      const response = await app.fetch(SITE_DISCOVERY_PATH, cookie ? { cookie } : {});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*');
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
+      assert.equal(response.headers.get('set-cookie'), null);
+      const read = readSiteDiscovery(await response.json(), 'https://oa.someone.workers.dev');
+      assert.ok('discovery' in read, 'problem' in read ? read.problem : '');
+      assert.equal(read.discovery.site.name, 'Acme');
+      assert.equal(read.discovery.site.icon, 'https://example.com/icon.png');
+      assert.deepEqual(read.discovery.live?.access, ['restricted', 'link']);
+      assert.deepEqual(read.discovery.live?.roles, ['viewer', 'commenter']);
+      assert.equal(read.discovery.live?.api, `https://oa.someone.workers.dev${LINK_API_PREFIX}`);
+      assert.equal(read.discovery.snapshot, undefined);
+    }
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'HEAD' })).status, 200);
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'POST', body: '{}', origin: null })).status, 405);
+    // Not on a content host, and not on another name of the zone.
+    const content = await app.fetch(`https://art-0000000000000000.example.com${SITE_DISCOVERY_PATH}`);
+    assert.equal(content.status, 404);
+    assert.doesNotMatch(await content.text(), /open_artifacts/);
+    assert.equal((await app.fetch(`https://login.example.com${SITE_DISCOVERY_PATH}`)).status, 421);
   } finally {
     await app.close();
   }

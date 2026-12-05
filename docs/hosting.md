@@ -332,6 +332,39 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
   `domain:<name>` or `open`.
 
+## What clients see of your site
+
+A person adds your site in Open Artifacts by its address. Before they sign in, their computer asks the site what it
+offers, at `GET /.well-known/open-artifacts` on the app origin, and the Share panel shows what the answer says. The host
+builds the answer from its settings, so there is nothing to write by hand:
+
+| The answer says | It comes from |
+| --- | --- |
+| The site's name | `OA_SITE_NAME` (at most 80 characters; default: the app origin's host name, `artifacts.example.com`) |
+| A picture for it | `OA_SITE_ICON`, an `https` address (default: none) |
+| Where people manage what they shared | The site's home page |
+| Live artifacts, and where the Link API is | `OA_APP_ORIGIN` |
+| `restricted`, `link`, and `public` unless it is off | `OA_PUBLIC_ACCESS` |
+| The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
+| Sharing with an email, an email domain or a sign-in group | Always: the roles above apply to all three |
+
+It says nothing about snapshots or collections: a site you host offers live artifacts only. Your own sign-in
+(`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.
+
+The document is public and needs no sign-in. The app origin answers it, a content host never does. To see it:
+
+```sh
+curl https://artifacts.example.com/.well-known/open-artifacts
+```
+
+Two things to know. A site on a private network over plain `http` (`http://nas.lan:4900`) gives no document, because a
+client accepts only `https` there, and is read the older way, as an Open Artifacts host with every option. And a change
+of settings reaches computers that already know the site after a while, not at once.
+
+To tell an account something different (live sharing only on a paid plan, an upgrade page to show) use a plugin's
+[`capabilities` hook](plugins.md#what-a-linked-computers-share-panel-shows-capabilities); the full reference for the
+document is [Site discovery](spec/site-discovery.md).
+
 ## What the site does not do
 
 - **It never runs a browser.** Pictures, PDFs and videos of an artifact are made on someone's own computer: people

@@ -21,7 +21,7 @@
  *
  * The harness checks the plugin and its settings with the host's own rules (`./contract.ts`): it throws what the
  * host would refuse to start with. Each hook is then called as the host calls it: in order, under the time limit,
- * with the same failure policy (sign-in, permission and guard hooks fail closed, events and `wake.deliver` open) and
+ * with the same failure policy (sign-in, permission and guard hooks fail closed, events, `capabilities` and `wake.deliver` open) and
  * the same answer checks. Failures are kept in `failures`; `ctx.log`, `ctx.host.audit` and `ctx.fetch` calls in
  * `logs`, `audits` and `fetches`.
  */
@@ -141,6 +141,8 @@ export interface PluginHarness<Config = Record<string, unknown>> {
   role(input: { principal: Principal; artifact: ArtifactInfo; role: ArtifactRole | null }): Promise<{ role: ArtifactRole | null; cacheSeconds: number | null }>;
   /** `authz.artifacts`. */
   artifactsFor(principal: Principal): Promise<string[]>;
+  /** `capabilities`: what the plugin says for the account, as it answered (nothing: null, also after a failure). */
+  capabilitiesFor(principal: Principal): Promise<Record<string, unknown> | null>;
   /** `guard`: allowed, or the sentence the person would see. */
   guard<A extends GuardAction>(action: A, input: { principal: Principal; artifact?: ArtifactInfo; detail: GuardDetails[A] }): Promise<{ allowed: true } | { allowed: false; reason: string }>;
   /** Sends an event and waits for the handler (the host does not wait; a failure lands in `failures`). */
@@ -419,6 +421,12 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       if (!has('authz.artifacts')) return [];
       const outcome = await call('authz.artifacts', (ctx) => (source.authz!.artifacts as AnyHook).call(source.authz, { principal: structuredClone(principal) }, ctx), answers.artifacts);
       return outcome.ok ? outcome.value : [];
+    },
+
+    async capabilitiesFor(principal) {
+      if (!has('capabilities')) return null;
+      const outcome = await call('capabilities', (ctx) => (source.capabilities as AnyHook).call(source, { principal: structuredClone(principal) }, ctx), answers.capabilities);
+      return outcome.ok ? outcome.value : null;
     },
 
     async guard(action, input) {

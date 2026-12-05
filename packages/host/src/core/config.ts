@@ -14,6 +14,8 @@
  * | `OA_SIGNUP` | `invite` (`owners-only`, `invite`, `domain:<name>`, `open`) |
  * | `OA_LINK_MAX_ROLE` | `editor` |
  * | `OA_PUBLIC_ACCESS` | `true` |
+ * | `OA_SITE_NAME` | the app origin's host: the name a client shows for the site (at most 80 characters) |
+ * | `OA_SITE_ICON` | none: an https address of a picture for it |
  * | `OA_OWNER_KEY` | none: the owner-key sign-in secret, at least 24 characters (without it the host generates one) |
  * | `OA_OWNER_NAME` | none: the name the owner-key user starts with (`Owner`) |
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
@@ -91,6 +93,8 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const ownerKey = value('OA_OWNER_KEY');
   if (ownerKey !== undefined && ownerKey.length < MIN_OWNER_KEY_LENGTH) throw new ConfigError('OA_OWNER_KEY', `must be at least ${MIN_OWNER_KEY_LENGTH} characters (leave it unset and the host generates one).`);
   const ownerName = value('OA_OWNER_NAME');
+  const siteName = parseSiteName(value('OA_SITE_NAME'));
+  const siteIcon = parseSiteIcon(value('OA_SITE_ICON'));
   const typesPublish = parseTypesPublish(value('OA_TYPES_PUBLISH'), contentSameSite);
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
@@ -106,11 +110,37 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     publicAccess,
     typesPublish,
     sample,
+    ...(siteName !== undefined ? { siteName } : {}),
+    ...(siteIcon !== undefined ? { siteIcon } : {}),
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };
+}
+
+/** The longest `OA_SITE_NAME`: what a client keeps of a site's name. */
+export const MAX_SITE_NAME_LENGTH = 80;
+
+/** `OA_SITE_NAME`: one line of at most {@link MAX_SITE_NAME_LENGTH} characters, no control characters. */
+function parseSiteName(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new ConfigError('OA_SITE_NAME', 'must be one line of text.');
+  if (text.length > MAX_SITE_NAME_LENGTH) throw new ConfigError('OA_SITE_NAME', `must be at most ${MAX_SITE_NAME_LENGTH} characters.`);
+  return text;
+}
+
+/** `OA_SITE_ICON`: an https address (a picture, on any host), without a sign-in in it. */
+function parseSiteIcon(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ConfigError('OA_SITE_ICON', `"${text}" is not a URL.`);
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new ConfigError('OA_SITE_ICON', `must be an https address of a picture (https://example.com/icon.png), not ${text}`);
+  return url.href;
 }
 
 /**

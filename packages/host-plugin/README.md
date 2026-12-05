@@ -37,6 +37,7 @@ Every hook is `(input, ctx)` and optional.
 - `authz.role`: a person's role on an artifact, after the host's own shares; `authz.cacheSeconds` how long it may be reused (default 30); fails closed (no access).
 - `authz.artifacts`: more artifact ids to list on someone's home page.
 - `guard`: `{deny: sentence}` before an action (create, import, delete, export, share, link, type publish, MCP, agent ask); fails closed.
+- `capabilities`: what the signed-in account has of live sharing (`{live: null, upgrade: {…}}` for a plan without it), sent to a linked computer's Share panel in `link.hello`; informs only, so enforce the same rule in `guard`; fails open.
 - `on[event]`: after the fact, in the background (`user.created`, `artifact.created`, `share.invited`, `audit`, …); fails open.
 - `wake.deliver`: deliver a request for the owner's agent elsewhere; fails open (it goes to the outbox).
 - `routes`: HTTP routes at `/plugins/<id>/<path>`; `public: true` for webhooks from other servers.
@@ -188,5 +189,5 @@ const { role } = await h.role({ principal: h.userPrincipal(h.addUser({ email: 'a
 The harness checks the plugin and its settings with the host's rules, and calls each hook as the host does (time
 limit, failure policy, answer checks). It records `logs`, `audits`, `fetches`, `failures` and `invalidated`, and has an
 in-memory `kv`. `h.request('POST', '/invalidate', {body})` calls a route. See `examples/host-plugins/` in the
-repository for six plugins; their tests are `examples/host-plugins/company-jwt.test.mjs` and
+repository for seven plugins; their tests are `examples/host-plugins/company-jwt.test.mjs` and
 `packages/host-plugin/test/examples.test.ts`.

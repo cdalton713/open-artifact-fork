@@ -111,6 +111,13 @@ export interface HostConfig {
   linkMaxRole: ShareRole;
   /** Whether `general_access = 'public'` takes effect on this site. */
   publicAccess: boolean;
+  /**
+   * `OA_SITE_NAME`: what the site is called in a client's list of sites and on its Share panel (its discovery
+   * document, `GET /.well-known/open-artifacts`). Absent: the app origin's host.
+   */
+  siteName?: string;
+  /** `OA_SITE_ICON`: an `https` address of a picture for it. Absent: none. */
+  siteIcon?: string;
   /** The owner-key sign-in secret (`OA_OWNER_KEY`); without it the host generates one and keeps only its hash. */
   ownerKey?: string;
   /** The name the owner-key user is created with (`OA_OWNER_NAME`, default `Owner`). */

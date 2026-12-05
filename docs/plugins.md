@@ -34,6 +34,7 @@ this page. The second half is for people who **write** one.
 | E-mail people when something is shared with them | `on.share.invited` | `invite-email.mjs` |
 | A link or the company's name on the site's pages | `ui` | `company-jwt.mjs` ("My department" in the account menu) |
 | A web address of its own (a webhook, a small page) | `routes` | `http-authz.mjs` (`/plugins/http-authz/invalidate`) |
+| Say what an account has in a linked computer's Share panel (live sharing only on a paid plan, an upgrade page) | `capabilities`, with `guard` to enforce it | `plan-limits.mjs` |
 | Hand requests for the owner's agent to your own runner | `wake.deliver` | none yet |
 
 What a plugin cannot do yet is listed under [What a plugin cannot do](#what-a-plugin-cannot-do).
@@ -197,6 +198,7 @@ depends on what was asked:
 | Permissions (`authz.role`) | **No access**, for that person and artifact, not cached. This includes the artifact's owner and people it is shared with: the site treats a failing plugin as "no". A signed-in person is told "A permission check could not be completed just now. Try again in a moment; if it persists, the site's operator can see why in the audit log." (403 `not_granted` from the API) instead of "not shared with you". | A failing permission check must not open anything. |
 | A guarded action (`guard`) | Refused: "This could not be checked just now (<plugin name>). Try again in a moment." | Same. |
 | Events (`on.*`), `wake.deliver` | Logged and ignored; the action has already happened. A request for an agent goes to the owner's outbox as usual. | Telling Slack must not stop the work. |
+| What an account has (`capabilities`) | Logged and ignored: that plugin says nothing for the account, and the site's own offer stands. | It only informs the Share panel; the guards still decide. |
 | Its own web address (`routes`) | An error answer to that request only. | |
 
 So a permission plugin whose service is down locks people out until the service is back. Keep such a service as
@@ -1039,6 +1041,7 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | `authz.artifacts` | `{principal}` | more artifact ids for their home page | open |
 | `guard` | `{action, principal, artifact?, detail}` | nothing, or `{deny: sentence}` | closed (refused) |
 | `on.<event>` | the event (below) | nothing; runs after the fact, in the background | open |
+| `capabilities` | `{principal}`, the account a linked computer signed in as (a `{kind: 'agent', user}`) | what the account has of live sharing, `{live?, upgrade?}` (below), or nothing | open (the site's own offer stands) |
 | `wake.deliver` | `{artifact, owner, payload, from}`, a request for the owner's agent from the Ask pane | `{delivered: true}`, or nothing (it goes to the outbox) | open |
 | `routes` | a list of `{method, path, public?, handler({request, principal, params}, ctx)}` | a `Response` | error answer |
 | `ui` | (an object) `{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
@@ -1050,6 +1053,43 @@ updatedAt, trashedAt}`. Roles are `owner`, `editor`, `commenter`, `viewer`.
 
 `wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
 owner's outbox, because the agent answers in the comment thread from the owner's computer.
+
+### What a linked computer's Share panel shows (`capabilities`)
+
+A computer linked to your site (`open-artifacts remote add`) draws its Share panel from what the site offers
+([Site discovery](spec/site-discovery.md)): the same for everyone. `capabilities` lets a plugin say something different
+for one account, which the site sends in `link.hello` when that computer signs in. The typical use is a plan: this
+account does not have live sharing, and here is the page to ask for it.
+
+```js
+capabilities({ principal }, ctx) {
+  if (hasPlan(principal)) return undefined;            // nothing to say: the site's offer stands
+  return {
+    live: null,                                        // this account does not have live sharing
+    upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: `${ctx.host.appOrigin}/upgrade` },
+  };
+},
+```
+
+The answer is `{live?, upgrade?}`:
+
+- `live`: what the account has, as the site's document says it for the site: `{access: ['restricted', 'link', 'public'],
+  roles: ['viewer', 'commenter', 'editor'], people: ['email', 'domain', 'group']}`. It replaces the site's own `live`
+  offer for this account (give fewer levels, roles or kinds of people); `null` means no live sharing at all. Leave it
+  out to keep the site's.
+- `upgrade`: what the account would have after an upgrade, `{live?, roles?, access?, people?, url}`: the panel marks
+  those options "paid feature" and opens `url` in the person's browser. `url` must be an `https` address on your site's
+  own origin; the panel shows no price and takes no payment, so the page is yours.
+
+The host checks the answer as a client would and drops what it would refuse: an `upgrade` whose address is on another
+origin, a `live` without access levels or roles, any other key. With several plugins, each key of a later answer replaces
+an earlier plugin's. The hook fails open: an error, a timeout or an answer of the wrong shape is logged and ignored.
+`principal` is the account (`ctx.host.users` has the rest); a plugin that has no opinion answers nothing.
+
+**`capabilities` only informs.** It does not stop anything: a person on a plan without live sharing can still run the
+command that publishes, and a computer that ignores the panel can too. Enforce the same rule in `guard` (`link.publish`,
+and `share.change` for who may be given access), so the refusal is the site's, with a sentence the person sees.
+`examples/host-plugins/plan-limits.mjs` does both in one short file.
 
 ### Events
 
@@ -1280,7 +1320,7 @@ In API version 1, a plugin cannot:
 
 | File | What it is |
 | --- | --- |
-| `examples/host-plugins/` | The six example plugins, and `company-jwt.test.mjs`. |
+| `examples/host-plugins/` | The seven example plugins, and `company-jwt.test.mjs`. |
 | `packages/host-plugin/README.md` | The plugin API in short, for plugin authors. |
 | `packages/host-plugin/src/index.ts` | The types, with a comment on every field. |
 | `deploy/cloudflare/plugins.mjs` | The plugins built into the Worker. |

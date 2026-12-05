@@ -711,6 +711,7 @@ at a file that exists in this repository.
   `OA_CONTENT_SAME_SITE` the engine is off. The site MCP's `publish` takes `capabilities` for a page (owner only);
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
 
+- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS` and `OA_LINK_MAX_ROLE`; the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,
   publisher, visibility, sha256, capabilities, network, `unpublished`). `SiteTypes` holds the rules, pure over a

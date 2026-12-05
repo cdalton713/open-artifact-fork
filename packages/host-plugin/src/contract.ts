@@ -70,6 +70,7 @@ export const HOOK_NAMES = [
   'authz.role',
   'authz.artifacts',
   'guard',
+  'capabilities',
   'wake.deliver',
   'routes',
   'ui',
@@ -259,7 +260,7 @@ export interface PluginCheck {
   warnings: string[];
 }
 
-const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'on', 'wake', 'routes', 'ui'];
+const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'capabilities', 'on', 'wake', 'routes', 'ui'];
 const AUTH_KEYS = ['authenticate', 'recheck', 'signIn', 'identity', 'signOutUrl'];
 const SIGN_IN_KEYS = ['label', 'start', 'finish'];
 const AUTHZ_KEYS = ['role', 'cacheSeconds', 'artifacts'];
@@ -416,6 +417,7 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
   }
 
   mustBeFunction('guard', value.guard, 'guard');
+  mustBeFunction('capabilities', value.capabilities, 'capabilities');
 
   if (value.on !== undefined) {
     if (!isRecord(value.on)) errors.push(`${named}: on must be an object of event handlers ({'share.invited': handler}).`);
@@ -972,6 +974,11 @@ export const answers = {
       return sentence ? good({ deny: sentence }) : bad('answered {deny} without a sentence');
     }
     return bad('must answer nothing (allowed) or {deny: sentence}');
+  },
+  /** `capabilities`: an object of what the account has (the host reads it), or nothing (null). */
+  capabilities(answer: unknown): Checked<Record<string, unknown> | null> {
+    if (answer === undefined || answer === null) return good(null);
+    return isRecord(answer) ? good(answer) : bad('must answer {live?, upgrade?} or nothing');
   },
   /** `wake.deliver`: `{delivered: true}` (true), or nothing (false). */
   deliver(answer: unknown): Checked<boolean> {

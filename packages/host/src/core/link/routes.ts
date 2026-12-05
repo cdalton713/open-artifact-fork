@@ -21,6 +21,7 @@ import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUES
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
+import { accountCapsOf } from '../app/discovery.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
@@ -115,6 +116,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
       };
+      const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
         openArtifacts: 1,
         version: services.version,
@@ -122,6 +124,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         limits: { maxBodyBytes: LINK_MAX_BODY_BYTES, maxFileBytes: LINK_MAX_FILE_BYTES },
         ...(Object.keys(features).length ? { features } : {}),
         ...(services.siteTypes ? { typesPublish: ctx.config.typesPublish ?? 'admins' } : {}),
+        ...(capabilities ? { capabilities } : {}),
       };
       // Both markers: a daemon from before the rename checks `openArtifact === 1`.
       return json(withLegacyMarker(hello));

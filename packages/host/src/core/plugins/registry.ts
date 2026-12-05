@@ -5,7 +5,7 @@
  *
  * - `auth.*`, `authz.*` and `guard` fail CLOSED: an error, a timeout or an answer of the wrong shape means not
  *   signed in, no access, denied. The failure is logged and audited (`plugin.failed`).
- * - Event handlers and `wake.deliver` fail OPEN: logged; the host carries on as if the plugin were absent.
+ * - Event handlers, `capabilities` and `wake.deliver` fail OPEN: logged; the host carries on as if the plugin were absent.
  *
  * Methods take the host's own types (`Principal`, `ArtifactRow`) and hand plugins the plugin API's views of them,
  * a fresh copy for each plugin, so one plugin cannot change what the next one sees. Every answer is plain data the
@@ -173,6 +173,8 @@ export interface Plugins {
   readonly hasRoleHook: boolean;
   /** Whether any plugin has `authz.artifacts`. */
   readonly hasArtifactsHook: boolean;
+  /** Whether any plugin has `capabilities`. */
+  readonly hasCapabilitiesHook: boolean;
   /** Whether any plugin handles the event (the host may skip building its payload otherwise). */
   listens(event: PluginEventName): boolean;
 
@@ -209,6 +211,12 @@ export interface Plugins {
   role(input: { principal: Principal; artifact: ArtifactRow; role: ArtifactRole | null }, trace?: RoleStep[]): Promise<{ role: ArtifactRole | null; cacheSeconds: number | null; failed?: string }>;
   /** Artifact ids plugins add to a person's list (each still to be checked with {@link Plugins.role}). */
   extraArtifacts(principal: Principal): Promise<string[]>;
+  /**
+   * What the plugins' `capabilities` say for an account, merged in the list's order (each key of an answer replaces an
+   * earlier plugin's), as the plugins gave it: the caller checks it. Null when no plugin answers. A plugin that fails
+   * is left out (logged), so the site's own offer stands.
+   */
+  capabilities(principal: Principal): Promise<Record<string, unknown> | null>;
   /** Asks every plugin's `guard`; throws the host's `not_granted` (403) with the plugin's sentence on a denial. */
   guard<A extends GuardAction>(action: A, input: { principal: Principal; artifact?: ArtifactRow; detail: GuardDetails[A] }): Promise<void>;
   /**
@@ -520,6 +528,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
   const roleHooks = having('authz.role');
   const artifactsHooks = having('authz.artifacts');
   const guards = having('guard');
+  const capabilityHooks = having('capabilities');
   const delivers = having('wake.deliver');
   const byId = new Map(running.map((p) => [p.id, p]));
 
@@ -547,6 +556,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
     hasIdentityHook: identityHooks.length > 0,
     hasRoleHook: roleHooks.length > 0,
     hasArtifactsHook: artifactsHooks.length > 0,
+    hasCapabilitiesHook: capabilityHooks.length > 0,
     listens: (event) => having(`on.${event}`).length > 0,
 
     async authenticate(request, options = {}) {
@@ -638,6 +648,17 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
         }
       }
       return [...out];
+    },
+
+    async capabilities(principal) {
+      if (capabilityHooks.length === 0) return null;
+      const who = pluginPrincipal(principal);
+      let merged: Record<string, unknown> | null = null;
+      for (const p of capabilityHooks) {
+        const outcome = await call(p, 'capabilities', (ctx) => (p.plugin.source.capabilities as AnyHook).call(p.plugin.source, { principal: clone(who) }, ctx), answers.capabilities);
+        if (outcome.ok && outcome.value) merged = { ...(merged ?? {}), ...clone(outcome.value) };
+      }
+      return merged;
     },
 
     async guard(action, input) {

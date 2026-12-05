@@ -12,6 +12,9 @@
  * - a request that carries one of the app's cookies twice (cookie tossing from a sibling host) is handled without
  *   them, its sessions ended and the copies deleted ({@link guardAppOrigin}).
  *
+ * `GET /.well-known/open-artifacts` (the site's discovery document, `discovery.ts`) is answered before all of this: public,
+ * no cookie read or set.
+ *
  * A site's plugins answer `/plugins/<id>/…` ({@link answerPluginRoute}) before any of this: their routes take a
  * webhook's own `Authorization` header, and a route the plugin did not mark `public` refuses a write from another
  * origin; the security headers and a body cap ({@link PLUGIN_ROUTE_MAX_BYTES}) apply to them too.
@@ -25,6 +28,7 @@ import type { ProviderDeps } from '../auth/provider.ts';
 import { LINK_SCOPE } from '../link/services.ts';
 import { assertSameOrigin, errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
+import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
 import { asPageWhenNavigating } from './error-page.ts';
 import { libraryRoutes } from './library.ts';
 import { pageRoutes } from './pages.ts';
@@ -169,7 +173,7 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
 /** The app origin's handler: {@link appRouter} behind the origin rules of the module comment. */
 export function createAppHandler(options: { providers?: ProviderDeps; router?: Router<AppCtx> } = {}): Handler<AppCtx> {
   const router = options.router ?? appRouter(options);
-  return guardAppOrigin<AppCtx>(async (request, ctx) => {
+  const guarded = guardAppOrigin<AppCtx>(async (request, ctx) => {
     let response: Response;
     const plugin = await answerPluginRoute(request, ctx);
     if (plugin) return plugin;
@@ -188,4 +192,6 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     }
     return withAppHeaders(await asPageWhenNavigating(request, response), ctx.config);
   });
+  // The site's discovery document is public and cookie-free: answered ahead of the app's rules and its cookie guard.
+  return async (request, ctx) => (isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx));
 }

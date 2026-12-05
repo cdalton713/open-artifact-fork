@@ -91,6 +91,25 @@ test('role: no opinion keeps the role; cacheSeconds as declared', async () => {
   assert.deepEqual(await h.role({ principal: { kind: 'anonymous' }, artifact, role: 'editor' }), { role: 'editor', cacheSeconds: 5 });
 });
 
+test('capabilities: what the plugin says for an account; nothing when it has no hook; it fails open', async () => {
+  const noLive = { live: null, upgrade: { live: true, url: 'https://x.test/upgrade' } };
+  const h = createPluginHarness({ id: 'caps', apiVersion: 1, capabilities: ({ principal }: { principal: { kind: string } }) => (principal.kind === 'anonymous' ? undefined : noLive) });
+  assert.deepEqual(await h.capabilitiesFor(h.userPrincipal(h.addUser())), noLive);
+  assert.equal(await h.capabilitiesFor({ kind: 'anonymous' }), null);
+  assert.equal(await createPluginHarness({ id: 'none', apiVersion: 1 }).capabilitiesFor({ kind: 'anonymous' }), null);
+  // An error, a timeout or an answer that is not an object: no capabilities, never a refusal.
+  for (const answer of [() => { throw new Error('down'); }, () => new Promise(() => undefined), () => 'free', () => [1]]) {
+    const flaky = createPluginHarness({ id: 'flaky', apiVersion: 1, capabilities: answer }, { timeoutMs: 20 });
+    assert.equal(await flaky.capabilitiesFor(flaky.userPrincipal(flaky.addUser())), null);
+    assert.equal(flaky.failures.length, 1);
+  }
+  assert.throws(() => createPluginHarness({ id: 'caps', apiVersion: 1, capabilities: 'yes' }), (e: unknown) => e instanceof PluginRefusedError && /capabilities must be a function/.test(e.message));
+  // A plugin can ask whether the host it runs on has the hook.
+  const seen: boolean[] = [];
+  await createPluginHarness({ id: 'ask', apiVersion: 1, guard: (_: unknown, ctx: PluginContext) => void seen.push(ctx.host.supports('capabilities')) }).guard('agent.ask', { principal: { kind: 'anonymous' }, detail: { text: 'x' } });
+  assert.deepEqual(seen, [true]);
+});
+
 test('a missing fetch stub fails the hook with a message saying what to pass', async () => {
   const h = createPluginHarness({ id: 'f', apiVersion: 1, guard: async (_: unknown, ctx: PluginContext) => void (await ctx.fetch('https://x.test/')) });
   await h.guard('artifact.export', { principal: { kind: 'anonymous' }, detail: { format: 'zip' } });

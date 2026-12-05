@@ -112,6 +112,11 @@ app's own host name (421 for any other).
 In the content host name, `{id}` is the artifact id with `_` turned into `-`. For example `art_0mwr…` is served at
 `art-0mwr….oa-content.example.net`.
 
+The app origin also answers `GET /.well-known/open-artifacts`, the site's discovery document: its name (`OA_SITE_NAME`,
+`OA_SITE_ICON`), live sharing and where the Link API is, the access levels (`OA_PUBLIC_ACCESS`) and the roles
+(`OA_LINK_MAX_ROLE`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
+A plugin's `capabilities` hook adds what one account has, in `link.hello`. See [Site discovery](../../docs/spec/site-discovery.md).
+
 DNS needs two records, both pointing at your server:
 
 ```
@@ -264,6 +269,8 @@ naming the variable and what is wrong with it.
 | `OA_SIGNING_KEYS` | required, except on localhost or a private network, where `<OA_DATA_DIR>/keys.json` is made | Comma-separated secrets of at least 32 characters each. The first one signs and encrypts; all of them verify. |
 | `OA_OWNER_KEY` | none: the host makes one and prints it once | The owner-key sign-in secret, at least 24 characters. When it is set, `owner-key` refuses to run; change the variable instead. |
 | `OA_OWNER_NAME` | `Owner` | The name the owner-key user starts with. |
+| `OA_SITE_NAME` | the app origin's host | What a client calls this site in its list of sites and on its Share panel (its [discovery document](../../docs/spec/site-discovery.md)); at most 80 characters, one line. |
+| `OA_SITE_ICON` | none | An `https` address of a picture for it, in the same document. |
 
 To make a signing key:
 

@@ -63,6 +63,7 @@
 | [把你的应用的连接器借给页面](integrating/connectors.zh-CN.md) | 页面以 `host:<名字>` 调用你的应用的 MCP 服务器：`mcp.listTools` 和 `mcp.callTool`（特性 `mcp.proxy`）。 |
 | [安全](integrating/security.zh-CN.md)、[测试](integrating/testing.zh-CN.md)、[已知限制](integrating/limits.zh-CN.md) | 信任边界、假 daemon 与 `doctor`、目前还不能用的部分。 |
 | [Harness API](spec/harness-api.zh-CN.md)、[Embed](spec/embed.zh-CN.md)、[Profile](spec/profile.zh-CN.md) 参考 | 每个方法、消息和字段。 |
+| [站点发现](spec/site-discovery.zh-CN.md) | 站点告诉连接它的电脑什么（`/.well-known/open-artifacts`）：名字、实时还是快照分享、访问级别、角色，以及账号有什么、能升级到什么。 |
 | [分享到网上：路由和服务](spec/share-service.zh-CN.md) | Shell 驱动的 daemon `webshare.*` 路由和事件，以及 daemon 调用的分享服务 API。 |
 
 可运行的代码：[examples/](../examples/README.md)。
