@@ -513,8 +513,8 @@ object's own SQLite statements and its live timers):
 | SQLite statements / rows read | 1671 / 2277 | 0 / 0 |
 | Live timers | a 10 s storage check, the 25 s keep-alive, a 3 s status poll, the 1 s heartbeat | the 25 s keep-alive, the 1 s heartbeat |
 
-Over a WebSocket, the object now hibernates during those 60 s: the counters read after them are a new instance's
-(the e2e's comparison of two readings no longer applies, see [Hibernation](#hibernation)). With `OA_ROOM_IDLE_CLOSE_MS=3000`, the
+Over a WebSocket, the object hibernates during those 60 s (the suite asserts it): the stats read after them come from a
+new instance (`instance.id` in the stats) that took the socket over and wrote no row ([Hibernation](#hibernation)). With `OA_ROOM_IDLE_CLOSE_MS=3000`, the
 artifact closed about 3.1 s after the last page left. Nothing was open, no timers were left, and no statements ran in
 the next 5 s. A later request opened it again with its files intact.
 
@@ -532,12 +532,17 @@ Durable Object WebSocket Hibernation API (`state.acceptWebSocket`, the object's 
 take the object out of memory with the sockets still open, and bills no duration meanwhile.
 
 Each socket's attachment (at most 16 KiB; Cloudflare's limit) holds what is needed to take it up again: the request's
-URL and the few headers the check reads (host, origin, `sec-fetch-site`, user agent), the page's client id, the
-session ref and role it was accepted with, the accept time, and the page's presence (when it fits in 8 KiB). After a
-wake the object takes every socket up again before it handles anything: it runs the same access check as a new
+URL (at most 4 KiB: a handshake with a longer one is refused with 414), the few headers the check reads (host, origin,
+`sec-fetch-site`, user agent, 512 bytes each), the page's client id, the session ref and role it was accepted with
+(and, for a page artifact, the viewer id the frame core names in `peers`), the accept time, and the page's presence
+(when it fits in 8 KiB and the whole attachment stays under the limit; else it is left out). After a wake the object
+takes every socket up again before it handles anything, as one step: a request, a room call (a refresh too), a socket
+message or close that arrives meanwhile waits until every socket is placed again, so none is handled for a socket not
+yet checked and a refresh never counts a room as empty while it resumes: it runs the same access check as a new
 connection, judging a page token's expiry at the accept time (a token that ran out while its socket was open is not
 cut, as before), closes a socket whose person or role changed (1000 for the type server, 4001 for a page artifact),
-connects the rest to the type server or the frame core, and restores their presence. A write made before the sleep is
+connects the rest to the type server or the frame core, and restores their presence (every page gets one `peers` list
+after all of it, not one per restore). A write made before the sleep is
 already in SQLite (the stores write through), so nothing waits in memory to be lost.
 
 What is in memory, and what happens to it across a sleep:
@@ -550,28 +555,51 @@ What is in memory, and what happens to it across a sleep:
 | A page artifact's frame cores and `brokerGen` | cores reopened from storage; `brokerGen` kept in the object's SQLite, so pages do not reload |
 | The agent's status | asked of the site hub again |
 | The last access check (`REVALIDATE_MS`, 30 s) | reset: the first request after a wake reads the artifact's access |
+| A doc's writing sessions (`DocHost.sessions`) | lost: a page's next write is answered `not_your_session`, it takes a new session and sends again (no prompt; the page re-reads the tab first) |
+| A doc's replay table (`DocHost.replays`: the first answer of a call, by `opId`) | lost: a call whose answer was lost and that is sent again after a sleep is not answered from it; it gets `not_your_session` first (no session is held), and the page then re-reads the tab and sends its queued ops under a new `opId`. Ops that had landed and are not refused on the re-read tab could land twice; see Risks below |
+| A doc's decision journal (`DecisionJournal`: decisions a page may still take back) | lost: undoing an accept or reject made before the sleep restores nothing on the server; the page's own undo list still shows it |
+| The type server's `usedAt` (which of the owner's pages was used last) | lost: a walkthrough the agent starts goes to whichever of the owner's pages reconnects or speaks first |
 
 What still keeps an object in memory (no hibernation while it runs): an open event stream (SSE heartbeats), an open
-spreadsheet (its 60 s clock), an artifact of a published type with pages open (its 30 s type check), and the type
-server's idle-close timer for `OA_ROOM_IDLE_CLOSE_MS` after the last page leaves.
+spreadsheet (its 60 s clock), an artifact of a published type with pages open (its 30 s type check), the type server's
+idle-close timer for `OA_ROOM_IDLE_CLOSE_MS` after the last page leaves, a snapshot viewer's expiry `setTimeout`, the
+events-mode status deadline (`scheduleStatusDeadline`: the next agent status change that comes with time), the stores'
+and pages' debounce timers while they run, and the room's calls to the site hub that are not awaited (`hub.live`,
+`hub.forget`) until they answer. All but the first three end on their own; the object hibernates after them.
 
-Seen under `wrangler dev` (local workerd): with one WebSocket open and nothing happening for 25 s, the object's
-counters started again from a new instance, the socket stayed open, a write after that woke the object and reached the
-socket (a `resync`, then the change), and a new socket could connect after the old one closed.
+Seen under `wrangler dev` (local workerd; `e2e/cloudflare-idle.test.mjs` and `e2e/cloudflare-hibernation.test.mjs`
+assert it): with only WebSockets open and nothing happening for 20–60 s, a new instance of the object took the sockets
+over (`instance` in the debug stats) and wrote no row doing so; a write after that woke the object and reached the
+sockets; a person removed by name, or through a collection set to restricted while the object slept, had their socket
+closed (1000) within a second; and a page joining after a sleep heard everyone's presence as it was. One difference
+from `accept()`: when the object closes a hibernatable socket, the Close frame reaches the page at once, but under
+`wrangler dev` the connection under it ends only some 10–13 s later (measured with a raw client; with `accept()` both
+within 25 ms). Browsers act on the Close frame; whether the deployed runtime keeps the connection that long was not
+checked.
+
+Risks: a doc page whose write landed, whose answer was lost, and whose retry comes after a sleep could have ops land
+twice (the replay table is in memory in the type server; keeping it in the object's storage is a change to
+`packages/type-server`). A page reconnecting after a wake gets a database `resync` even when nothing changed (the
+database's epoch is in memory in the type server: keeping it is the same kind of change).
 
 ### Access changes
 
 A change to who can open an artifact must reach its open pages. The Worker hands the artifacts to the site hub in one
 call (`refreshAccessMany`), then answers. The hub keeps, in its own SQLite, the rooms that said they have a page open
-(`oa_live_rooms`; a room says so on its first event connection, and forgets it when its last one leaves) and a queue
-(`oa_refresh_queue`). Its alarm takes up to 40 due rooms, refreshes 8 at a time, and sets itself again; a failed room
-is tried again after 1, 2, 4, 8, 15, 15 and 15 s, then given up and logged. A room that answers with no connection
-left is dropped from the live list. A collection of 500 artifacts is one hub call in the request and, from the alarm,
+(`oa_live_rooms`; a room says so on its first event connection, and again on the next one after a refresh left it
+with none or it went idle) and a queue (`oa_refresh_queue`). Its alarm takes up to 40 due rooms, refreshes 8 at a time
+(each call has 10 s to answer, else it counts as failed), and sets itself again; a failed room is tried again after 1,
+2, 4, 8, 15, 15 and 15 s, then given up and logged. A room that answers with no connection left is dropped from the
+live list. The Link API's collection routes (a put, a sharing change, a delete from a computer) go the same way. When
+the call to the hub fails, the Worker tries it once more a second after it answered (`waitUntil`), then logs a warning
+that names how many artifacts were not refreshed. A collection of 500 artifacts is one hub call in the request and, from the alarm,
 one room call per room with a page open.
 
 Behind the queue: each write a page makes is checked against the catalog (cached 2 s at most), and a running room reads
 its artifact's access again before the next request when 30 s have passed since it last did, and closes connections
-that lost it.
+that lost it. That check runs only when a request (or a room call) reaches the room, and it notices only a change of the
+artifact's `grants_version` or trash state: a role a plugin's `authz.role` takes away is noticed only by a refresh (as
+before this version).
 
 No binding, cron trigger or migration is needed: the hub was already a SQLite-backed class, and its tables are made on
 first use.

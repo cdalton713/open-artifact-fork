@@ -185,9 +185,12 @@ Then change these parts of `wrangler.local.jsonc` and leave the rest as it is:
 
 You may not know `<your-subdomain>` yet: it is shown after the first deploy (step 6). Leave the placeholder for now.
 
-The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
+The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_ACCOUNT_LINKING`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
 `vars` with the same meanings as on Node ([hosting-server.md](hosting-server.md#decide)). `OA_AUTH` holds client
-secrets: set it as a secret (step 7), not in `vars`. `OA_ALLOW_HTTP` is refused on Cloudflare.
+secrets: set it as a secret (step 7), not in `vars`. `OA_AUTH=[]` (sign-in through plugins only) needs no
+`OA_OWNER_KEY`, but a plugin in `OA_PLUGINS` that offers `auth.signIn` or `auth.authenticate`: without one, every
+request answers `Open Artifacts is not configured: OA_AUTH: …` ([hosting.md](hosting.md#roles-and-sharing)).
+`OA_ALLOW_HTTP` is refused on Cloudflare.
 
 **Check:**
 
@@ -544,6 +547,9 @@ a small attachment (which page, whose session, its role, its presence), so the o
 the same identity, and checks it against the catalog before it sends anything. What a page sees after that: the
 messages a new connection starts with (the agent's status, who is here, and for a database a `resync`), then the
 changes as usual. Presence larger than 8 KiB is not kept across a sleep (the page sends it again on its next change).
+A doc page also takes a new writing session on its next write after a sleep, and a decision accepted or rejected before
+the sleep can no longer be taken back on the server. A page's address longer than 4 KiB cannot open its connection
+(414).
 
 These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
 spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
@@ -552,13 +558,17 @@ spreadsheet (its clock ticks every minute), and an artifact of a published type 
 makes one call to the site hub and answers. The hub keeps a list of the rooms that have pages open and a queue in its
 own storage; its alarm refreshes those rooms 40 at a time, at most 8 at once. A refresh closes every connection whose access or
 role changed; a page that still has access connects again with its new role. A room that does not answer is tried again after 1, 2, 4, 8 and then
-15 seconds, for about a minute, then given up and logged. A collection of 500 artifacts is one queue entry per room
-with a page open, never 500 calls in the request, on any plan.
+15 seconds, for about a minute, then given up and logged; a room that takes over 10 seconds to answer counts as not
+answering. A collection of 500 artifacts is one queue entry per room with a page open, never 500 calls in the request,
+on any plan, whether it changes on the site or from a connected computer. If the hub itself cannot be reached, the
+Worker tries once more a second later, then logs a warning with the number of artifacts.
 
 Two checks hold whatever happens to the queue: every write a page makes is checked again against the catalog (an
 answer is cached for 2 seconds at most), so a person whose access was removed cannot write after that; and a room
 whose object is running reads its artifact's access again when it has not done so for 30 seconds, before it handles
-the next request, and closes connections that lost access.
+the next request, and closes connections that lost access. That second check runs only when a request reaches the
+room, and it sees only a change of the artifact's sharing or its move to the trash: a role that a plugin's
+`authz.role` takes away is noticed only by a refresh, as before.
 
 Nothing to configure: no binding, cron trigger or migration is added. The hub's tables are created in its own storage
 on first use.

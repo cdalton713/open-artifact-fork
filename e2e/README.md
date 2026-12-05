@@ -56,7 +56,7 @@ lists the requests made there (`contentRequests`). It keeps collections as the s
 only the caller's own live shares in order, `/c/<id>` and `/c/<id>/<share id>`, the `collections` limit, a share with
 no page of its own answering 404 at `/a/<id>` and revoked once no live collection lists it); `addForeignShare` adds
 another person's share and `takeDownCollection` removes a collection. The daemon's unit tests, `shell-web-share.test.mjs`,
-`share-copy.test.mjs`, `collections.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
+`share-copy.test.mjs`, `collections.test.mjs`, `home-collections.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
 A test can give it a discovery document to serve (`discovery`, as a site that says what it offers) and the
 `capabilities` its `/api/v1/me` sends (`setCapabilities` changes them later: a plan that changed); by default it has
 neither, as the share service today. It keeps where a snapshot's page redirects (`live_url`, set with a `PATCH` when a
@@ -473,6 +473,18 @@ it. Nothing calls claude.ai.
 - Turning the official site off while it is the default and has a share asks first: the next default (Team Share) and **Only hide it** leave the share at the site; on again with nothing asked; off again with **Also stop this share** stops the share at the site and the count goes to nothing.
 - With a live site added (the fake Link host), automatic sharing stays disabled for the snapshot-only default (Team Share, with the reason) and can be turned on once the live site is the default (`sharing.autoShare`); **Allow sharing to the web** off shows the note and writes `sharing.enabled: false`, then on again.
 - Screenshots of each step go to the folder `OA_E2E_SHOTS` names, when it is set.
+
+**The Collections tab on the home page** (`home-collections.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home, whose official site is a fake share service with collections (`OPEN_ARTIFACTS_OFFICIAL_SITE_URL`); three artifacts of one project (`harbour-guide`) and one of another, made as an agent makes them.
+- With no collections the tabs read Artifacts, Collections, Settings; the Collections tab says what a collection is and offers **New collection**, which asks for a title before it makes anything.
+- The filter's Project submenu, one project picked, has **Make a collection from this project**: the collection opens, named after the project, following it (`source`, `follow: suggest`), holding its three artifacts, with a card for the official site, not shared. Its title and description are edited in their dialog.
+- **Add section**, then **Move to section** in a row's menu; **Hide** (its tooltip: never on a shared copy) marks the row and the daemon's item; the row's menu opened and used with the keyboard (**Move down**, past the end of no section into the next section; the focus comes back to the row); a row dragged by its handle above another. Each change is checked in the daemon's `collections.get`.
+- An artifact made in the project afterwards waits among the suggestions and is added; **Add artifacts** searches and adds the one from the other project; the library's card of it shows the collection's mark (`In collections: Harbour guide`).
+- **Share…** for the official site: the sign-in (approved at the fake), what goes up (`4 artifacts will be uploaded`), what is left out and why (the hidden one), who can see it, the share places, the terms; the progress while the fake holds the uploads; then the link, `4 of 5 shared`, up to date. The fake's collection holds the members in the page's order, by section, without the hidden one; its link and each member's answer 200. The grid's card says where it is shared.
+- In Chinese (Chrome with `--lang=zh-CN`): the tab is 合集, and the shared collection's card shows 停止分享.
+- Moving an artifact makes the card behind; **Update now** sends the new order. **Delete** while shared is refused with the daemon's words and a button to the sharing card (the focus goes to **Stop sharing**); **Stop sharing** asks, then the link no longer answers 200; **Delete** then goes back to the empty grid.
+- Screenshots of each step, a dark one of the shared collection and two in Chinese, go to the folder `OA_E2E_SHOTS` names, when it is set.
 
 **The MCP App view in a host on a public address** (`mcp-app.test.mjs`, Chrome only)
 
@@ -920,3 +932,15 @@ suite becomes a source and the first dialog has none.
 - Three daemons on a Node host that holds the synthetic `team-poll`: its publisher's, a member's, and a third whose own type has the same id.
 - The member's Settings → Types (the home page at `/#settings/types`) shows the site's section with the type, its publisher and a link to its page; Install opens the consent dialog on the page's address, nothing is installed before the confirm, and the row then says installed.
 - After the publisher publishes 1.1.0 the member's row offers the update; the third home's row is a clash and installs under another id; the publisher's own home shows the type as published from this computer.
+
+**Cloudflare: an artifact's object goes quiet** (`cloudflare-idle.test.mjs`, no browser; `wrangler dev` with `OA_DEBUG_STATS=1`)
+
+- One page left alone for 60 s: over an event stream the object stays the same instance, runs no SQL and only the two keep-alive timers. Over a WebSocket it must hibernate: the room's stats after the 60 s come from a new instance (`instance.id`) that took the socket over (`instance.resumedSockets` 1) and wrote no row, and no timer runs.
+- After the last page leaves, the artifact closes within `OA_ROOM_IDLE_CLOSE_MS` and stops every timer; a request opens it again with the write made before. A page is closed in a `finally`, so one failed case does not leave a connection that the next case counts.
+
+**Cloudflare: pages connected while the object hibernates** (`cloudflare-hibernation.test.mjs`, no browser; `wrangler dev` with `OA_DEBUG_STATS=1`)
+
+- (i) A whiteboard shared by name; the owner's and the editor's WebSockets open; the object hibernates and a new instance takes both over. Removing the editor closes their socket (1000) at once, from that same instance; their write is refused; the owner's socket stays open and hears a write.
+- (ii) Someone in only through a collection's viewer link; the collection is set to restricted while the object sleeps. The site hub's refresh queue and alarm wake the room, and that person's socket is closed (1000) within seconds; the owner's stays, and is the only one the new instance took over.
+- (iii) Two pages say where they are; the object hibernates; a third page joins and hears both states as they were said.
+- A case whose object did not hibernate in its tries skips and says so. When the room closes a hibernatable socket, the Close frame comes at once but `wrangler dev` ends the connection under it 10–13 s later, so the cases wait for the client to leave OPEN (the room acted), then for the close event's code.

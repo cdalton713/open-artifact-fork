@@ -33,6 +33,15 @@ import type { HostedSocket, WorkersWebSocket } from './bridge/ws.ts';
 
 /** The most of one connection's presence an attachment keeps, bytes of JSON. */
 export const MAX_PRESENCE_BYTES = 8 * 1024;
+/** The longest handshake URL a socket's attachment keeps; a longer one is refused at the handshake (414). */
+export const MAX_URL_BYTES = 4 * 1024;
+/** What the platform keeps per attachment, serialized (Cloudflare's limit is 16 KiB; a margin for its encoding). */
+export const MAX_ATTACHMENT_BYTES = 16 * 1024 - 512;
+
+/** Whether a handshake's URL fits an attachment (else the handshake is refused with 414). */
+export function urlFits(url: string): boolean {
+  return Buffer.byteLength(url) <= MAX_URL_BYTES;
+}
 /** The attachment's own version: an attachment of another shape is not resumed (its socket is closed, the page reconnects). */
 export const ATTACHMENT_VERSION = 1;
 /** The close code of a socket that cannot be resumed (the page reconnects at once, as after a restart). */
@@ -56,8 +65,18 @@ export interface SocketAttachment {
   role: string;
   /** When it was let in, ms (the token's expiry is read at this time on a resume). */
   at: number;
+  /**
+   * A page artifact's viewer id as the frame core names it in `peers` (`by`): two viewers may use the same client id
+   * there (the core keys its clients by viewer and client), so a broadcast's state is kept only for its own viewer.
+   */
+  viewer?: string;
   /** Its client's last presence state as the engine broadcast it (absent: none, or too large to keep). */
   presence?: Record<string, unknown>;
+}
+
+/** An attachment's size as the platform serializes it (JSON is close enough, and larger for most values). */
+export function attachmentBytes(attachment: SocketAttachment): number {
+  return Buffer.byteLength(JSON.stringify(attachment));
 }
 
 /** The headers kept in an attachment. */
@@ -111,6 +130,7 @@ class Entry implements RoomSocket {
     this.hosted = {
       sendText: (text) => {
         if (this.ended) return;
+        if (this.#owner.muted(text)) return;
         try {
           ws.send(text);
         } catch {
@@ -170,8 +190,15 @@ class Entry implements RoomSocket {
     }
   }
 
-  /** Keeps a new attachment (in memory, and on the socket where the platform keeps it). */
+  /**
+   * Keeps a new attachment (in memory, and on the socket where the platform keeps it). One that would not fit is
+   * kept without its presence (the page says it again on its next change).
+   */
   keep(attachment: SocketAttachment): void {
+    if (attachment.presence !== undefined && attachmentBytes(attachment) > MAX_ATTACHMENT_BYTES) {
+      const { presence: _dropped, ...rest } = attachment;
+      attachment = rest;
+    }
     this.attachment = attachment;
     try {
       this.ws.serializeAttachment?.(attachment);
@@ -181,28 +208,51 @@ class Entry implements RoomSocket {
   }
 }
 
-/** A peer of a `peers` broadcast: its client id and state, in either engine's shape. */
-function peersOf(text: string): Map<string, Record<string, unknown>> | null {
+/** A peer of a `peers` broadcast: its client id, its viewer (a frame core's `by`; null: not said), its state. */
+interface BroadcastPeer {
+  id: string;
+  by: string | null;
+  state: Record<string, unknown>;
+}
+
+/** The peers of a `peers` broadcast, in either engine's shape, or null when it is not one. */
+function peersOf(text: string): BroadcastPeer[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return null;
   }
-  const out = new Map<string, Record<string, unknown>>();
-  // The type server: `{ event: 'peers', data: [{ id, kind, name, state }] }`.
+  // The type server: `{ event: 'peers', data: [{ id, kind, name, state }] }` (a client id has one holder there).
   const typePeers = (parsed as { event?: unknown; data?: unknown }).event === 'peers' ? (parsed as { data?: unknown }).data : undefined;
-  // A frame core: `{ t: 'peers', peers: [{ peer, by, name, presence }] }`.
+  // A frame core: `{ t: 'peers', peers: [{ peer, by, name, presence }] }` (`by` null unless the page declares `user`).
   const framePeers = (parsed as { t?: unknown; peers?: unknown }).t === 'peers' ? (parsed as { peers?: unknown }).peers : undefined;
   const list = Array.isArray(typePeers) ? typePeers : Array.isArray(framePeers) ? framePeers : null;
   if (!list) return null;
+  const out: BroadcastPeer[] = [];
   for (const peer of list) {
     if (!peer || typeof peer !== 'object') continue;
     const id = (peer as { id?: unknown; peer?: unknown }).id ?? (peer as { peer?: unknown }).peer;
+    const by = (peer as { by?: unknown }).by;
     const state = (peer as { state?: unknown }).state ?? (peer as { presence?: unknown }).presence;
-    if (typeof id === 'string' && state && typeof state === 'object' && !Array.isArray(state)) out.set(id, state as Record<string, unknown>);
+    if (typeof id === 'string' && state && typeof state === 'object' && !Array.isArray(state)) out.push({ id, by: typeof by === 'string' ? by : null, state: state as Record<string, unknown> });
   }
   return out;
+}
+
+/**
+ * The state a broadcast gives `attachment`'s own page, or undefined: none, or not surely its own. On the type server a
+ * client id has one holder; on a frame core two viewers may share one, so the peer must name this socket's viewer, or
+ * be the only one with that client id when the core names no viewer.
+ */
+function stateFor(attachment: SocketAttachment, peers: BroadcastPeer[]): Record<string, unknown> | undefined {
+  const same = peers.filter((p) => p.id === attachment.client);
+  if (attachment.engine === 'type') return same.length === 1 ? same[0]!.state : undefined;
+  if (same.some((p) => p.by !== null)) {
+    const own = same.filter((p) => attachment.viewer !== undefined && p.by === attachment.viewer);
+    return own.length === 1 ? own[0]!.state : undefined;
+  }
+  return same.length === 1 ? same[0]!.state : undefined;
 }
 
 /** The room's sockets: accepted for hibernation, their attachments, and the platform's events handed to them. */
@@ -212,6 +262,24 @@ export class RoomSockets {
   /** Sockets that ended (the platform may still list one while its close is handled): never resumed. */
   readonly #gone = new WeakSet<object>();
   #lastPeers = '';
+  #mutePeers = false;
+
+  /**
+   * While a wake gives presence back page by page, each restore would send everyone a `peers` list (N restores × N
+   * pages): those lists are held back until {@link unmutePeers}, before the last restore, whose list has them all.
+   */
+  mutePeers(): void {
+    this.#mutePeers = true;
+  }
+
+  unmutePeers(): void {
+    this.#mutePeers = false;
+  }
+
+  /** @internal Whether a message is one held back now. */
+  muted(text: string): boolean {
+    return this.#mutePeers && (text.startsWith('{"event":"peers"') || text.startsWith('{"t":"peers"'));
+  }
 
   constructor(state: HibernationState) {
     this.#state = state;
@@ -322,7 +390,7 @@ export class RoomSockets {
     const peers = peersOf(text);
     if (!peers) return;
     for (const entry of this.#live.values()) {
-      const state = peers.get(entry.attachment.client);
+      const state = stateFor(entry.attachment, peers);
       if (!state) continue;
       const json = JSON.stringify(state);
       if (JSON.stringify(entry.attachment.presence ?? null) === json) continue;

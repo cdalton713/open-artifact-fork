@@ -382,10 +382,21 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
   /** What the room last knew of the artifact's access (`grants_version` and trash state), and when it read it. */
   const known = new Map<string, { key: string; at: number }>();
   const accessKey = (artifact: ArtifactRow | null | undefined): string => (artifact ? `${artifact.grantsVersion}:${artifact.trashedAt ?? ''}` : 'gone');
-  /** Rooms the hub was told are live (once per instance; `idle` forgets). */
+  /** Rooms the hub was told are live (once while they have pages; `idle`, and a refresh that leaves none, forget). */
   const live = new Set<string>();
 
+  /**
+   * A refresh: the connections that lost access or whose role moved are closed. One that leaves none open lets the hub
+   * forget the room (it answers `connections: 0`), so the room forgets it told the hub: the next page that connects
+   * says so again (else a room relisted by no one would miss the next change of a collection).
+   */
   async function refresh(room: RoomConnections, id: string): Promise<{ dropped: number }> {
+    const answer = await refreshConnections(room, id);
+    if (room.holders().length === 0) live.delete(id);
+    return answer;
+  }
+
+  async function refreshConnections(room: RoomConnections, id: string): Promise<{ dropped: number }> {
     invalidate(id);
     const artifact = await catalog.getArtifact(id);
     known.set(id, { key: accessKey(artifact), at: now().getTime() });

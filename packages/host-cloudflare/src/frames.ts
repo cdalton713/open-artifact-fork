@@ -46,7 +46,7 @@ import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartif
 import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
 import type { TypeApiLike } from '@openartifactsai/type-server';
 import type { HostedSocket, WebSocketPairFactory } from './bridge/ws.ts';
-import { ATTACHMENT_VERSION, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
+import { ATTACHMENT_VERSION, urlFits, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
 import { ROOM_CHECK_MS, type CatalogFrameTypes } from './site-types.ts';
 
 /** The type a page artifact names in its `.artifact.json`. */
@@ -564,7 +564,9 @@ export class RoomFrames {
       ref: placed.ref,
       role: placed.role,
       at: Date.now(),
+      viewer: placed.viewer.id,
     };
+    if (!urlFits(attachment.url)) return refuse(414, 'The address is too long.');
     const socket = this.#o.sockets.accept(server, attachment);
     this.#wire(socket.hosted, core, frame, client, placed);
     // The inner shell asks for this subprotocol (an SSE-shaped stream over a socket): the answer must name it.

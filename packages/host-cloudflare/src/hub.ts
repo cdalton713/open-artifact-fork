@@ -37,7 +37,7 @@
  *   artifacts at once (a collection's sharing, list or trash state: `POST /rooms/refresh-many`, one call from the
  *   Worker) queues a refresh for each of them that is live, in the same SQLite, and the hub's alarm works the queue a
  *   batch at a time ({@link REFRESH_BATCH} rooms per alarm, {@link REFRESH_AT_ONCE} at once), retrying a room that
- *   failed ({@link REFRESH_RETRY_MS}, about a minute in all) before it gives up and leaves it to the room's own
+ *   failed ({@link REFRESH_RETRY_MS}, about a minute in all; a call not answered in {@link REFRESH_TIMEOUT_MS} counts as failed) before it gives up and leaves it to the room's own
  *   check (`revalidate` in `room-host.ts`). The queue outlives the request, the hub's eviction and a failed call: the
  *   user's request makes one call, and no Worker invocation makes more calls than its plan allows. A room that is not
  *   running is never woken for it.
@@ -84,6 +84,8 @@ export const REFRESH_BATCH = 40;
 export const REFRESH_AT_ONCE = 8;
 /** The waits before each retry of a room whose refresh failed, ms; after the last, it is given up (logged). */
 export const REFRESH_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000];
+/** How long one room's refresh may take before it counts as a failed attempt (one stuck room holds no batch up), ms. */
+export const REFRESH_TIMEOUT_MS = 10_000;
 /** The hub's tables: the live rooms, and the refreshes still to make. */
 export const LIVE_ROOMS_TABLE = 'oa_live_rooms';
 export const REFRESH_QUEUE_TABLE = 'oa_refresh_queue';
@@ -123,6 +125,8 @@ export interface SiteHubOptions {
   storage?: HubStorage;
   /** Clock for the queue (tests), ms. */
   clock?: () => number;
+  /** {@link REFRESH_TIMEOUT_MS} (tests). */
+  refreshTimeoutMs?: number;
 }
 
 /** What the hub reports. */
@@ -428,7 +432,7 @@ export class SiteHub {
     const work = async (): Promise<void> => {
       for (let row = rows[next++]; row !== undefined; row = rows[next++]) {
         try {
-          const answer = refresh ? ((await refresh(row.room)) as { connections?: unknown } | undefined) : undefined;
+          const answer = refresh ? ((await this.#timed(refresh(row.room), row.room)) as { connections?: unknown } | undefined) : undefined;
           // A newer change queued it again meanwhile: that one stays.
           sql?.exec(`DELETE FROM ${REFRESH_QUEUE_TABLE} WHERE room = ? AND due = ?`, row.room, row.due);
           if (answer && answer.connections === 0) this.unlive(row.room, started);
@@ -445,6 +449,20 @@ export class SiteHub {
       }
     };
     await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, rows.length) }, work));
+  }
+
+  /** `call`, or a failure once {@link REFRESH_TIMEOUT_MS} has passed without an answer. */
+  async #timed<T>(call: Promise<T>, room: string): Promise<T> {
+    const ms = this.#options.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`the room ${room} did not answer within ${ms} ms`)), ms);
+    });
+    try {
+      return await Promise.race([call, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Sets the alarm for the queue's next due refresh (now, when one is due), unless one is set earlier. */

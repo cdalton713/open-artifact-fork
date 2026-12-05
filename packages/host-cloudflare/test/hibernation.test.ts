@@ -172,6 +172,8 @@ describe('page sockets on the hibernation API', { skip: POSIX_ROOM }, () => {
   type UserRecord = import('@openartifactsai/host').UserRecord;
   type ArtifactRow = import('@openartifactsai/host').ArtifactRow;
   let ada: UserRecord, eve: UserRecord, bob: UserRecord;
+  /** The catalog's D1 (its `delayMs` makes every query wait, so a wake's awaits can be interleaved with). */
+  let db: ReturnType<typeof fakeD1>;
   let pagesOn: { types: import('../src/frames.ts').RoomFrameTypes; network: 'self' };
   /** The rooms' clock: the room host and its access cache read it. */
   let offsetMs = 0;
@@ -246,7 +248,8 @@ describe('page sockets on the hibernation API', { skip: POSIX_ROOM }, () => {
       publicAccess: true,
     };
     pagesOn = { types: frames.bundledFrameTypes(frameBuild(), (r) => assets.fetch(r)), network: 'self' };
-    const driver = d1.d1Driver(fakeD1());
+    db = fakeD1();
+    const driver = d1.d1Driver(db);
     await d1.ensureMigrated(driver, {});
     catalog = new core.Catalog(driver, { signingKeys: KEYS });
     ada = await catalog.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
@@ -344,6 +347,107 @@ describe('page sockets on the hibernation API', { skip: POSIX_ROOM }, () => {
     assert.deepEqual(bobWs.closed, { code: 1000, reason: '' });
     assert.equal(adaWs.closed, null);
     assert.deepEqual(second.room.connected().map((r) => r.id), [ada.id]);
+  });
+
+  it('type server pages: a socket resumed after a wake is closed by a later refresh when its access goes', async () => {
+    offsetMs = 0;
+    const { artifact, state, first } = await slidesRoom('Later deck');
+    const adaWs = await openTypeSocket(first.room, state, artifact, await tokenOf(artifact, ada, 'owner'), 'adaclient06');
+    const eveWs = await openTypeSocket(first.room, state, artifact, await tokenOf(artifact, eve, 'editor'), 'eveclient06');
+    const second = instance(state);
+    const refreshCall = () => calls.handleRoomCall(second.room, { refresh: (room, id) => second.host.refresh(room, id) }, new Request(`https://room.internal/refresh?id=${artifact.id}`, { method: 'POST', headers: { [calls.ROOM_CALL_HEADER]: '1' } }));
+    // Woken by something else first (a stats call): both are taken over.
+    assert.equal((await calls.handleRoomCall(second.room, { refresh: (room, id) => second.host.refresh(room, id) }, new Request(`https://room.internal/stats?id=${artifact.id}`, { headers: { [calls.ROOM_CALL_HEADER]: '1' } }))).status, 200);
+    assert.equal((await second.room.stats()).connections, 2);
+    // Then Eve is removed, and the hub's refresh comes.
+    await catalog.removeGrant(artifact.id, 'user', eve.id);
+    const body = (await (await refreshCall()).json()) as { dropped: number; connections: number };
+    assert.deepEqual(eveWs.closed, { code: 1000, reason: '' });
+    assert.equal(adaWs.closed, null);
+    assert.equal(body.connections, 1);
+  });
+
+  it('a refresh that leaves no page open lets the room say it is live again when the next page connects', async () => {
+    offsetMs = 0;
+    const { artifact, state, first } = await slidesRoom('Relist deck');
+    const eveWs = await openTypeSocket(first.room, state, artifact, await tokenOf(artifact, eve, 'editor'), 'eveclient07');
+    const told = () => live.filter((id) => id === artifact.id).length;
+    assert.equal(told(), 1);
+    await catalog.removeGrant(artifact.id, 'user', eve.id);
+    const answer = await calls.handleRoomCall(first.room, { refresh: (room, id) => first.host.refresh(room, id) }, new Request(`https://room.internal/refresh?id=${artifact.id}`, { method: 'POST', headers: { [calls.ROOM_CALL_HEADER]: '1' } }));
+    // The hub forgets a room that answers no connection.
+    assert.equal(((await answer.json()) as { connections: number }).connections, 0);
+    assert.deepEqual(eveWs.closed, { code: 1000, reason: '' });
+    // A page connects again to the same instance (before its idle close): the hub hears of it again.
+    await openTypeSocket(first.room, state, artifact, await tokenOf(artifact, ada, 'owner'), 'adaclient07');
+    assert.equal(told(), 2);
+  });
+
+  it('a wake gives every presence back with one peers list to each page, not one per restore', async () => {
+    offsetMs = 0;
+    const { artifact, state, first } = await slidesRoom('Crowd deck');
+    const people = [[ada, 'owner'], [eve, 'editor'], [bob, 'viewer'], [ada, 'owner']] as const;
+    const sockets: FakeSocket[] = [];
+    for (const [i, [who, role]] of people.entries()) {
+      const token = await tokenOf(artifact, who, role);
+      sockets.push(await openTypeSocket(first.room, state, artifact, token, `crowd0${i}`));
+      assert.equal((await presence(first.room, artifact, token, `crowd0${i}`, { cursor: { slide: i } })).status, 200);
+    }
+    await until(() => sockets.every((ws) => (ws.deserializeAttachment() as { presence?: unknown }).presence !== undefined));
+    const from = sockets.map((ws) => ws.sent.length);
+    const second = instance(state);
+    await second.room.enter();
+    for (const [i, ws] of sockets.entries()) {
+      const lists = ws.events('peers', from[i]);
+      // The list a page gets as it connects, and the one after every presence is back.
+      assert.ok(lists.length <= 2, `page ${i} got ${lists.length} peers lists`);
+      const last = lists.at(-1)!.data as Array<{ id: string; state: { cursor?: { slide: number } } }>;
+      assert.deepEqual(last.map((p) => [p.id, p.state.cursor?.slide]).sort(), people.map((_, j) => [`crowd0${j}`, j]).sort());
+    }
+  });
+
+  it('a wake is one step: a request, a held client id, a close, a message and a refresh during the resume wait for all of it', async () => {
+    offsetMs = 0;
+    const { artifact, state, first } = await slidesRoom('Race deck');
+    const adaToken = await tokenOf(artifact, ada, 'owner');
+    const eveToken = await tokenOf(artifact, eve, 'editor');
+    const adaWs = await openTypeSocket(first.room, state, artifact, adaToken, 'adaclient05');
+    const eveWs = await openTypeSocket(first.room, state, artifact, eveToken, 'eveclient05');
+    const bobWs = await openTypeSocket(first.room, state, artifact, await tokenOf(artifact, bob, 'viewer'), 'bobclient05');
+    const second = instance(state);
+    const adaFrom = adaWs.sent.length;
+    const room = second.room;
+    const roomCall = (call: string, init: RequestInit = {}) => calls.handleRoomCall(room, { refresh: (r, id) => second.host.refresh(r, id) }, new Request(`https://room.internal/${call}?id=${artifact.id}`, { method: 'POST', ...init, headers: { [calls.ROOM_CALL_HEADER]: '1', ...((init.headers as Record<string, string>) ?? {}) } }));
+    // Every catalog read of the wake takes a while: what follows arrives while the sockets are being checked again.
+    db.delayMs = 5;
+    try {
+      const entering = room.enter();
+      const write = roomCall('files', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ writes: [{ path: 'project/race.txt', content: Buffer.from('race').toString('base64') }], author: 'agent' }) });
+      // Eve tries to take Ada's client id while Ada's socket is not placed yet.
+      const hijack = room.fetch(request(artifact.id, `/slides/${encodeURIComponent(eveToken)}/_api/events?client=adaclient05`, { headers: upgrade }));
+      const refresh = roomCall('refresh');
+      const message = room.webSocketMessage(adaWs, '{"ping":1}');
+      bobWs.close(1001, 'gone');
+      const close = room.webSocketClose(bobWs);
+      const [, written, taken, refreshed] = await Promise.all([entering, write, hijack, refresh, message, close]);
+      assert.equal(written.status, 200);
+      // (A) The held client id is Ada's: Eve is refused, Ada's socket is hers.
+      assert.notEqual(taken.headers.get('x-upgraded'), '1', 'Eve took Ada\'s client id during the wake');
+      assert.equal(taken.status, 403);
+      assert.equal(adaWs.closed, null);
+      // (B) The refresh answered after the resume: it counts the pages still there (never 0, which would unlist the room).
+      const body = (await refreshed.json()) as { connections: number };
+      assert.ok(body.connections >= 2, `the refresh counted ${body.connections} connections`);
+      // (C) The write was made once every socket was connected again: Ada hears it.
+      await until(() => adaWs.events('files', adaFrom).some((m) => JSON.stringify(m.data).includes('race.txt')));
+      // (D) Bob, who left meanwhile, is not counted; Eve and Ada are.
+      assert.deepEqual(new Set(room.connected().map((r) => r.id)), new Set([ada.id, eve.id]));
+      assert.equal((await room.stats()).connections, 2);
+      await until(() => adaWs.events('peers', adaFrom).some((m) => !m.data.some((p: any) => p.id === 'bobclient05')));
+      assert.equal(eveWs.closed, null);
+    } finally {
+      db.delayMs = 0;
+    }
   });
 
   it('a page that closed while the object slept is set aside; the others hear it left; the last one tells the hub', async () => {

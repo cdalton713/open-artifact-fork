@@ -336,6 +336,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       ...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
       events: services.events,
       refreshAccess: (id) => services.refreshAccess(id),
+      ...(services.refreshAccessMany ? { refreshAccessMany: (ids: string[]) => services.refreshAccessMany!(ids) } : {}),
       connected: (id) => share.connected(id),
     });
     /** The token must carry the `share` scope too: one approved before the site offered sharing does not. */

@@ -173,9 +173,11 @@ cp wrangler.jsonc wrangler.local.jsonc
 
 你现在可能还不知道 `<your-subdomain>`：第一次部署后才会显示（第 6 步）。先留着占位符。
 
-其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_COLLECTIONS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
+其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_ACCOUNT_LINKING`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_COLLECTIONS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
 Node 版相同（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#先决定)）。`OA_AUTH` 里有客户端密钥：把它设成 secret
-（第 7 步），不要放在 `vars` 里。Cloudflare 上不接受 `OA_ALLOW_HTTP`。
+（第 7 步），不要放在 `vars` 里。`OA_AUTH=[]`（只通过插件登录）不需要 `OA_OWNER_KEY`，但 `OA_PLUGINS` 里要有一个提供
+`auth.signIn` 或 `auth.authenticate` 的插件：没有的话，每个请求都回答 `Open Artifacts is not configured: OA_AUTH: …`
+（[hosting.zh-CN.md](hosting.zh-CN.md#角色和分享)）。Cloudflare 上不接受 `OA_ALLOW_HTTP`。
 
 **检查：**
 
@@ -508,17 +510,23 @@ await (await fetch('/api/open-artifacts.admin.link-tokens.revoke', { method: 'PO
 socket 带一个小附件（哪个页面、谁的会话、什么角色、在线状态），所以对象能用同样的身份重新接管每个 socket，并在发出任何
 内容之前先对照目录库核对。之后页面看到的是：新连接开始时的那几条消息（agent 的状态、谁在这里，数据库还会有一条
 `resync`），然后照常收到变化。超过 8 KiB 的在线状态不会跨休眠保留（页面下一次变化时会重新发送）。
+休眠之后，文档页面的下一次写入会先换一个新的写入会话；休眠之前接受或拒绝的修改，在服务器上不能再撤回。地址超过 4 KiB
+的页面打不开它的连接（414）。
 
 下面这些仍会像以前一样让对象留在内存里：打开着的事件流（WebSocket 用不了时的后备方式）、打开着的电子表格（它的时钟每
 分钟走一次），以及发布的类型的作品（它每 30 秒检查一次自己的类型）。
 
 **权限变化几秒内到达打开的页面。** 分享、链接、授权或合集变化时，Worker 只调用一次站点中枢就返回。中枢记着哪些 room
 有页面打开，在自己的存储里放一个队列；它的 alarm 每次刷新 40 个 room，同时最多 8 个。刷新会关闭每个权限或角色变了的
-连接；仍有权限的页面会用新角色重新连接。没有回应的 room 会在 1、2、4、8 秒之后再试，之后每 15 秒一次，大约一分钟后放弃并记日志。一个有 500
-个作品的合集，只给每个有页面打开的 room 排一项，请求里从不发出 500 次调用，在任何套餐上都一样。
+连接；仍有权限的页面会用新角色重新连接。没有回应的 room 会在 1、2、4、8 秒之后再试，之后每 15 秒一次，大约一分钟后放弃并记日志；
+超过 10 秒没有回应的 room 按没有回应算。一个有 500 个作品的合集，只给每个有页面打开的 room 排一项，请求里从不发出 500 次
+调用，在任何套餐上都一样，不管是在站点上改的还是从连接的电脑上改的。如果连中枢本身都调不通，Worker 会在一秒后再试一次，
+然后记一条警告，写明涉及多少个作品。
 
 不管队列怎样，有两道检查始终成立：页面的每次写入都会对照目录库重新检查（结果最多缓存 2 秒），所以被移除权限的人在那之后
-无法写入；运行中的 room 如果 30 秒内没有重新读过作品的权限，会在处理下一个请求之前读一次，并关闭失去权限的连接。
+无法写入；运行中的 room 如果 30 秒内没有重新读过作品的权限，会在处理下一个请求之前读一次，并关闭失去权限的连接。第二道
+检查只在有请求到达 room 时才运行，而且只看得到作品分享设置的变化或它被移进废纸篓：插件的 `authz.role` 收回的角色，只有
+刷新才会发现，和以前一样。
 
 不需要配置：不增加绑定、cron 触发器或迁移。中枢的表在第一次用到时在它自己的存储里建好。
 

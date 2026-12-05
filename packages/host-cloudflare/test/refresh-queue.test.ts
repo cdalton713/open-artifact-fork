@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Catalog, refreshArtifacts, memberIds, type HostConfig } from '@openartifactsai/host';
 import { d1Driver, ensureMigrated } from '../src/d1.ts';
-import { HUB_CALL_HEADER, REFRESH_BATCH, REFRESH_QUEUE_TABLE, REFRESH_RETRY_MS, SiteHub, type HubStorage } from '../src/hub.ts';
+import { HUB_CALL_HEADER, REFRESH_BATCH, REFRESH_QUEUE_TABLE, REFRESH_RETRY_MS, REFRESH_TIMEOUT_MS, SiteHub, type HubStorage } from '../src/hub.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { Site } from '../src/site.ts';
 import { fakeD1 } from './d1-fake.ts';
@@ -163,6 +163,29 @@ describe('the hub refreshes live rooms from a queue', () => {
     assert.ok(logs.some((line) => /refreshing x failed .* times/.test(line)), logs.join('\n'));
   });
 
+  it('a room call that never answers counts as a failed attempt after its timeout; the others in the batch are made', async () => {
+    assert.equal(REFRESH_TIMEOUT_MS, 10_000);
+    const clock = 3_000_000;
+    const storage = hubStorage();
+    const refreshed: string[] = [];
+    const hub = new SiteHub({ config, catalog, linkFeed: false, log: () => undefined, storage, clock: () => clock, refreshTimeoutMs: 50, refreshRoom: async (id) => {
+      if (id.startsWith('hang')) return new Promise(() => {});
+      refreshed.push(id);
+      return { dropped: 1, connections: 1 };
+    } });
+    const ids = [...Array.from({ length: 8 }, (_, i) => `hang${i}`), 'victim'];
+    for (const id of ids) hub.live(id, clock);
+    await hub.refreshMany(ids);
+    storage.alarm = null;
+    // (Without a timeout the alarm never ends: it is given 2 s here.)
+    const ended = await Promise.race([hub.alarm().then(() => true), new Promise<false>((done) => setTimeout(() => done(false), 2000))]);
+    assert.ok(ended, 'the alarm waited on the stuck rooms');
+    assert.deepEqual(refreshed, ['victim']);
+    // The stuck ones wait for their retry, as a failure does.
+    assert.equal(storage.queued(), 8);
+    assert.equal(storage.alarm, clock + REFRESH_RETRY_MS[0]!);
+  });
+
   it('a refresh queued again while one is being made is kept', async () => {
     const clock = 1;
     const storage = hubStorage();
@@ -184,90 +207,148 @@ describe('the hub refreshes live rooms from a queue', () => {
   });
 });
 
+/** The product Worker over the D1 fake, its hub (with storage and a fake alarm) and rooms that record each call. */
+async function workerSite(options: { failFirstRefresh?: boolean; hubFails?: number } = {}) {
+  const db = fakeD1();
+  const state = { clock: 20_000_000, hubCalls: 0, failOnce: options.failFirstRefresh === true, hubFails: options.hubFails ?? 0 };
+  const logs: string[] = [];
+  const storage = hubStorage();
+  const roomCalls: string[] = [];
+  let hub: SiteHub | null = null;
+  const site = new Site(
+    {
+      OA_SIGNING_KEYS: KEYS[0],
+      OA_OWNER_KEY: 'o'.repeat(40),
+      OA_APP_ORIGIN: config.appOrigin,
+      OA_CONTENT_ORIGIN: config.contentOrigin,
+      DB: db,
+      ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+      HUB: {
+        idFromName: (name: string) => ({ toString: () => name, name }),
+        get: () => ({
+          fetch: (request: Request) => {
+            if (request.headers.get(HUB_CALL_HEADER) === '1') state.hubCalls++;
+            if (new URL(request.url).pathname === '/rooms/refresh-many' && state.hubFails > 0) {
+              state.hubFails--;
+              return Promise.resolve(Response.json({ code: 'unavailable', message: 'the hub is restarting' }, { status: 503 }));
+            }
+            return hub!.fetch(request);
+          },
+        }),
+      },
+      ROOMS: {
+        idFromName: (name: string) => ({ toString: () => name, name }),
+        get: (objectId: { toString(): string }) => ({
+          async fetch(request: Request): Promise<Response> {
+            assert.equal(request.headers.get(ROOM_CALL_HEADER), '1');
+            const call = new URL(request.url).pathname.slice(1);
+            roomCalls.push(`${call}:${objectId.toString()}`);
+            if (call === 'refresh' && state.failOnce) {
+              state.failOnce = false;
+              return Response.json({ code: 'unavailable', message: 'overloaded' }, { status: 503 });
+            }
+            return Response.json({ dropped: 1, connections: 1 });
+          },
+        }),
+      },
+    },
+    { version: '0.0.0-test', types: [{ id: 'whiteboard', title: 'Whiteboard' }], shellHtml: '', homeHtml: '' },
+    { log: (line) => logs.push(line) },
+  );
+  if (site.configError) throw site.configError;
+  const catalog = await site.ready();
+  hub = new SiteHub({
+    config: site.config,
+    catalog: async () => catalog,
+    linkFeed: false,
+    log: () => undefined,
+    storage,
+    clock: () => state.clock,
+    // As the product hub calls a room (`worker.ts`).
+    refreshRoom: (id) => site.room(id).refresh(),
+  });
+  const owner = await catalog.createUser({ name: 'Ada' });
+  const members: string[] = [];
+  for (let i = 0; i < 500; i++) members.push((await catalog.createArtifact({ type: 'whiteboard', title: `Board ${i}`, ownerUser: owner.id })).id);
+  return { site, catalog, hub, storage, state, roomCalls, owner, members, logs };
+}
+
 describe("the Worker's side: a collection of 500 artifacts changes", () => {
   it('makes one hub call and no room call in the request; every live room is refreshed by the alarm, a failed one on its retry', async () => {
-    const db = fakeD1();
-    let clock = 20_000_000;
-    const storage = hubStorage();
-    const roomCalls: string[] = [];
-    let hubCalls = 0;
-    let failOnce = true;
-    let hub: SiteHub | null = null;
-    const site = new Site(
-      {
-        OA_SIGNING_KEYS: KEYS[0],
-        OA_OWNER_KEY: 'o'.repeat(40),
-        OA_APP_ORIGIN: config.appOrigin,
-        OA_CONTENT_ORIGIN: config.contentOrigin,
-        DB: db,
-        ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
-        HUB: {
-          idFromName: (name: string) => ({ toString: () => name, name }),
-          get: () => ({
-            fetch: (request: Request) => {
-              if (request.headers.get(HUB_CALL_HEADER) === '1') hubCalls++;
-              return hub!.fetch(request);
-            },
-          }),
-        },
-        ROOMS: {
-          idFromName: (name: string) => ({ toString: () => name, name }),
-          get: (objectId: { toString(): string }) => ({
-            async fetch(request: Request): Promise<Response> {
-              assert.equal(request.headers.get(ROOM_CALL_HEADER), '1');
-              const call = new URL(request.url).pathname.slice(1);
-              roomCalls.push(`${call}:${objectId.toString()}`);
-              if (call === 'refresh' && failOnce) {
-                failOnce = false;
-                return Response.json({ code: 'unavailable', message: 'overloaded' }, { status: 503 });
-              }
-              return Response.json({ dropped: 1, connections: 1 });
-            },
-          }),
-        },
-      },
-      { version: '0.0.0-test', types: [{ id: 'whiteboard', title: 'Whiteboard' }], shellHtml: '', homeHtml: '' },
-      { log: () => undefined },
-    );
-    if (site.configError) throw site.configError;
-    const catalog = await site.ready();
-    hub = new SiteHub({
-      config: site.config,
-      catalog: async () => catalog,
-      linkFeed: false,
-      log: () => undefined,
-      storage,
-      clock: () => clock,
-      // As the product hub calls a room (`worker.ts`).
-      refreshRoom: (id) => site.room(id).refresh(),
-    });
-    const owner = await catalog.createUser({ name: 'Ada' });
-    const members: string[] = [];
-    for (let i = 0; i < 500; i++) members.push((await catalog.createArtifact({ type: 'whiteboard', title: `Board ${i}`, ownerUser: owner.id })).id);
+    const { site, catalog, hub, storage, state, roomCalls, owner, members } = await workerSite({ failFirstRefresh: true });
     const collection = await catalog.createCollection({ id: 'col_0123456789ab', ownerUser: owner.id, title: 'Big', description: '', sections: [], coverArtifactId: null, items: members.map((artifactId) => ({ artifactId, section: null })) });
     // Three of them have pages open: their rooms said so.
     const open = [members[3]!, members[250]!, members[499]!];
-    for (const id of open) hub.live(id, clock);
+    for (const id of open) hub.live(id, state.clock);
 
     const pending: Promise<unknown>[] = [];
-    const ctx = { config: site.config, catalog, now: () => new Date(clock), log: () => undefined, ...site.services({ waitUntil: (promise) => void pending.push(promise) }) };
+    const ctx = { config: site.config, catalog, now: () => new Date(state.clock), log: () => undefined, ...site.services({ waitUntil: (promise) => void pending.push(promise) }) };
     const ids = await memberIds(ctx, collection.id);
     assert.equal(ids.length, 500);
-    hubCalls = 0;
+    state.hubCalls = 0;
     await refreshArtifacts(ctx, ids);
     // What the request handed `waitUntil` (the 500 `access-changed` events) is done too.
     await Promise.all(pending);
-    assert.equal(hubCalls, 2, 'one call to queue the refreshes, one with the 500 events');
+    assert.equal(state.hubCalls, 2, 'one call to queue the refreshes, one with the 500 events');
     assert.equal(roomCalls.length, 0, 'no room call in the request');
 
     // The alarm refreshes the three live rooms; the first call fails and is retried.
-    await fireAlarms(hub, storage, () => clock);
+    await fireAlarms(hub, storage, () => state.clock);
     assert.equal(roomCalls.length, 3);
     assert.equal(storage.queued(), 1);
-    clock += REFRESH_RETRY_MS[0]!;
-    await fireAlarms(hub, storage, () => clock);
+    state.clock += REFRESH_RETRY_MS[0]!;
+    await fireAlarms(hub, storage, () => state.clock);
     assert.equal(storage.queued(), 0);
     assert.deepEqual(new Set(roomCalls.map((c) => c.split(':')[1])), new Set(open));
     assert.ok(roomCalls.every((c) => c.startsWith('refresh:')));
+  });
+
+  it('from the computer (the Link API): a put, a sharing change and a delete of a 500-item collection make no room call in the request', async () => {
+    const { site, catalog, hub, storage, state, roomCalls, owner, members } = await workerSite();
+    const { accessToken } = await catalog.issueAgentToken({ userId: owner.id, label: 'Ada laptop', harness: 'claude-code', scopes: ['link', 'share'], accessTtlMs: 3600_000 });
+    const open = [members[7]!, members[400]!];
+    for (const id of open) hub.live(id, state.clock);
+    const pending: Promise<unknown>[] = [];
+    const exec = { waitUntil: (promise: Promise<unknown>) => void pending.push(promise) };
+    const link = async (name: string, body: unknown) => {
+      const response = await site.fetch(new Request(`${config.appOrigin}/api/open-artifacts.link.${name}`, { method: 'POST', headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), exec);
+      while (pending.length) await pending.shift();
+      return response;
+    };
+    const put = await link('collections', { title: 'Big', items: members.map((artifact) => ({ artifact })) });
+    assert.equal(put.status, 201, await put.clone().text());
+    const id = ((await put.json()) as { collection: { id: string } }).collection.id;
+    const shared = await link('collection.share', { id, access: 'link', links: { viewer: true } });
+    assert.equal(shared.status, 200, await shared.clone().text());
+    const fewer = await link('collections', { id, title: 'Big', items: members.slice(0, 250).map((artifact) => ({ artifact })) });
+    assert.equal(fewer.status, 200, await fewer.clone().text());
+    const deleted = await link('collections.delete', { id });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    assert.equal(roomCalls.length, 0, `no room call in the requests: ${roomCalls.slice(0, 5).join(', ')}`);
+    // The changes reached the live rooms through the queue.
+    await fireAlarms(hub, storage, () => state.clock);
+    assert.ok(roomCalls.length >= 2 && roomCalls.every((c) => c.startsWith('refresh:')), roomCalls.join(', '));
+    assert.deepEqual(new Set(roomCalls.map((c) => c.split(':')[1])), new Set(open));
+  });
+
+  it('a hub call that fails is made once more after the answer; one that fails twice is logged as a warning with the count', async () => {
+    for (const fails of [1, 2]) {
+      const { site, catalog, hub, storage, state, roomCalls, members, logs } = await workerSite({ hubFails: fails });
+      hub.live(members[1]!, state.clock);
+      const pending: Promise<unknown>[] = [];
+      const services = site.services({ waitUntil: (promise) => void pending.push(promise) });
+      await services.refreshAccessMany!(members);
+      assert.equal(pending.length, 1, 'the second try is kept alive past the answer');
+      await Promise.all(pending);
+      void catalog;
+      await fireAlarms(hub, storage, () => state.clock);
+      if (fails === 1) {
+        assert.deepEqual(roomCalls, [`refresh:${members[1]}`], 'the second try queued the live room');
+        assert.ok(!logs.some((line) => line.includes('warning')), logs.join('\n'));
+      } else {
+        assert.equal(roomCalls.length, 0);
+        assert.ok(logs.some((line) => line.startsWith('warning:') && line.includes('500 artifact(s)')), logs.join('\n'));
+      }
+    }
   });
 });

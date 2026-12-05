@@ -75,7 +75,7 @@ import { openDescriptors } from './fs/sync.ts';
 import { watcherCount } from './fs/watch.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
 import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
-import { ATTACHMENT_VERSION, keptHeaders, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
+import { ATTACHMENT_VERSION, keptHeaders, urlFits, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
 
 /** Where the editors are mounted (read-only, fetched from the assets binding). */
 export const ASSETS_ROOT = '/_assets';
@@ -193,6 +193,11 @@ export interface RoomStats {
    * descriptors.
    */
   isolate: { timers: LiveTimer[] | null; watchers: number; descriptors: number };
+  /**
+   * This instance of the object: a random id and when it was made (a new instance after an eviction or a hibernation
+   * has new ones, and its `storage` counters start at 0), and how many sockets it took over from a previous instance.
+   */
+  instance: { id: string; startedAt: number; resumedSockets: number };
 }
 
 /** A previous instance's teardown per artifact (an evicted object's successor runs it). */
@@ -244,6 +249,8 @@ export class ArtifactRoom {
   /** Whom a socket's handshake was placed as (what its attachment keeps). */
   private readonly socketWho = new WeakMap<Request, { ref: PrincipalRef | null; role: string }>();
   private resuming: Promise<void> | null = null;
+  /** For `stats()`: this instance, and the sockets it took over. */
+  private readonly instance = { id: crypto.randomUUID(), startedAt: Date.now(), resumedSockets: 0 };
 
   constructor(state: RoomState, env: RoomEnv, options: RoomOptions) {
     this.state = state;
@@ -289,6 +296,11 @@ export class ArtifactRoom {
       const { req, res, response } = bridgeRequest(request, { heartbeatMs: this.sseHeartbeatMs });
       this.requests.set(req, request);
       if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        // Its attachment keeps the URL (to take the socket over after a hibernation): one too long to keep is refused.
+        if (!urlFits(request.url)) {
+          res.destroy();
+          return new Response('The address is too long.', { status: 414 });
+        }
         // The server admits it (or answers the refusal's status); the platform does the handshake.
         const pending = deferredSocket();
         const status = await server.connect(req, pending.socket);
@@ -601,6 +613,7 @@ export class ArtifactRoom {
       connections: this.viewers().length + (this.frames?.connections ?? 0),
       open: open + (this.frames?.open ? 1 : 0),
       isolate: { timers: this.tracking ? liveTimers() : null, watchers: watcherCount(), descriptors: openDescriptors() },
+      instance: { ...this.instance },
     };
   }
 
@@ -649,6 +662,13 @@ export class ArtifactRoom {
    * resumed at all is closed with {@link RESUME_FAILED_CODE} (the page reconnects). True when any was taken.
    */
   async resume(): Promise<boolean> {
+    // A resume under way has already taken every socket into this instance (`orphans()` lists them at once), so the
+    // count below is 0 for its whole length: wait for it first, or a request, a message or a close that comes while
+    // it awaits the catalog would run before the sockets it has not placed yet are checked and connected.
+    if (this.resuming) {
+      await this.resuming;
+      return true;
+    }
     if (this.sockets.orphanCount() === 0) return false;
     this.resuming ??= this.resumeOrphans().finally(() => {
       this.resuming = null;
@@ -682,8 +702,10 @@ export class ArtifactRoom {
           }
           const frames = this.framesOf(pages);
           const placed = await frames.resume(socket, attachment);
+          if (placed) this.instance.resumedSockets++;
           if (placed && attachment.presence) restores.push(() => frames.restorePresence(placed, attachment.client, attachment.presence!));
         } else if (await this.resumeTypeSocket(server, socket, attachment)) {
+          this.instance.resumedSockets++;
           if (attachment.presence) restores.push(() => this.restoreTypePresence(server, attachment));
         }
       } catch (error) {
@@ -691,7 +713,16 @@ export class ArtifactRoom {
         socket.hosted.close(1011, '');
       }
     }
-    for (const restore of restores) await restore().catch((error: unknown) => this.log(`[room ${id}] restoring presence failed: ${error instanceof Error ? error.message : String(error)}`));
+    // Presence back, one `peers` list for everyone at the end (the last restore's has every state), not one per restore.
+    if (restores.length > 1) this.sockets.mutePeers();
+    try {
+      for (const [i, restore] of restores.entries()) {
+        if (i === restores.length - 1) this.sockets.unmutePeers();
+        await restore().catch((error: unknown) => this.log(`[room ${id}] restoring presence failed: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    } finally {
+      this.sockets.unmutePeers();
+    }
   }
 
   /** A type server page's socket, handed to the server again as its handshake was (its checks run again). */
@@ -735,6 +766,8 @@ export class ArtifactRoom {
    * when nothing is left open the host hears the room went idle (as the engine's idle close would have said).
    */
   async webSocketClose(ws: unknown): Promise<void> {
+    // One being resumed is closed after its resume, so its engine hears it leave (not before it joins).
+    if (this.resuming) await this.resuming;
     if (this.sockets.holds(ws)) {
       this.sockets.closed(ws);
       return;
