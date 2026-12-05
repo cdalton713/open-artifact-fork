@@ -3,7 +3,10 @@
  * (the page's are `@openartifactsai/library-page`'s).
  */
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
+import { errorCode } from '@openartifactsai/library-page/library';
+import { httpApi, httpFolders } from '../src/client/api.ts';
+import { PATHS } from '../src/shared/routes.ts';
 import { LEGACY_WAKE_SOURCE_KIND, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import { cardData, isShellMessage, isWakeEvent, selectionOf, threadUrl } from '../src/client/cards.ts';
 import { MAX_VIEWS, ShellViews } from '../src/client/host-open.ts';
@@ -180,5 +183,41 @@ describe('words', () => {
     assert.ok(dshEn['prompt.motion'] && dshZh['prompt.motion']);
     assert.equal(promptFor('motion', 'Motion', t), `/open-artifacts motion ${dshEn['prompt.motion']}`);
     assert.equal(promptFor('poster', 'Poster', t), `/open-artifacts poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
+  });
+});
+
+describe('folder calls', () => {
+  const realFetch = globalThis.fetch;
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const stub = (status: number, body: unknown) => {
+    calls.length = 0;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), ...(init ? { init } : {}) });
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+  };
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('is on the page api and posts what a folder call needs', async () => {
+    assert.equal(httpApi.folders, httpFolders);
+    stub(200, { id: 'fld_aaaaaaaaaa' });
+    await httpFolders.create('Work', null);
+    await httpFolders.update('fld_aaaaaaaaaa', { pinned: true }, '3');
+    await httpFolders.remove('fld_aaaaaaaaaa', { contents: 'up' });
+    await httpFolders.move({ kind: 'artifact', id: 'a1' }, null, 'fld_aaaaaaaaaa');
+    assert.deepEqual(calls.map((c) => c.url.replace(/\?$/, '')), [PATHS.foldersCreate, PATHS.foldersUpdate, PATHS.foldersDelete, PATHS.foldersMove].map((p) => p.slice(1)));
+    assert.deepEqual(calls.map((c) => JSON.parse(String(c.init!.body))), [
+      { name: 'Work', parentId: null },
+      { id: 'fld_aaaaaaaaaa', pinned: true, etag: '3' },
+      { id: 'fld_aaaaaaaaaa', contents: 'up' },
+      { kind: 'artifact', id: 'a1', to: null, from: 'fld_aaaaaaaaaa' },
+    ]);
+  });
+
+  it("throws the daemon's code on a refusal", async () => {
+    stub(409, { error: 'Full.', code: 'folder_full' });
+    await assert.rejects(httpFolders.create('x', null), (error: unknown) => errorCode(error) === 'folder_full' && (error as Error).message === 'Full.');
   });
 });

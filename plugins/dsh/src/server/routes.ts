@@ -5,8 +5,8 @@
  * opened times and the thumbnails are the daemon's, so every harness's page sees the same.
  */
 import { ensureDaemon, type EnsureDaemonOptions } from '@openartifactsai/harness-kit';
-import { LIBRARY_ROUTES, hostToShellOf, type ArtifactView, type DaemonState, type HostToShell, type TypeView } from '@openartifactsai/protocol';
-import { artifactList, deleteAnswer, importedView, openAnswer, pageView as shapeView, SETTINGS_ROUTES, settingsRouteOf, thumbnailStamp, type ChangelogAnswer, type PageArtifact } from '@openartifactsai/library-page/library';
+import { LIBRARY_ROUTES, hostToShellOf, type ArtifactView, type DaemonState, type FolderView, type HostToShell, type TypeView } from '@openartifactsai/protocol';
+import { artifactList, deleteAnswer, folderList, importedView, openAnswer, pageView as shapeView, SETTINGS_ROUTES, settingsRouteOf, thumbnailStamp, type ChangelogAnswer, type PageArtifact } from '@openartifactsai/library-page/library';
 import { PATHS, SHELL_EVENT, type UpdateCheck } from '../shared/routes.ts';
 import type { DshRoute } from './dsh.ts';
 import type { HostOpens } from './host-open.ts';
@@ -209,6 +209,25 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
     if (typeof input?.url !== 'string' || !input.url) return json({ error: 'A url is needed.', code: 'invalid_argument' }, 400);
     return json(importedView(await api<ArtifactView & { notes?: unknown }>(LIBRARY_ROUTES.import, { body: { url: input.url } }), HARNESS));
   });
+
+  // The library's folders: the fields a page may send go to the daemon, which checks them and answers its own codes.
+  const body = async (request: Request) => ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const pick = (input: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
+  const folderOf = (answer: { folder?: FolderView }) => folderList({ folders: answer.folder ? [answer.folder] : [] }).folders[0] ?? null;
+
+  route(PATHS.folders, ['GET'], async () => json(folderList(await api<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders))));
+
+  route(PATHS.foldersCreate, ['POST'], async (request) =>
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { body: pick(await body(request), ['name', 'parentId']) }))),
+  );
+
+  route(PATHS.foldersUpdate, ['POST'], async (request) =>
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'etag']) }))),
+  );
+
+  route(PATHS.foldersDelete, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersDelete, { body: pick(await body(request), ['id', 'etag', 'contents']) })));
+
+  route(PATHS.foldersMove, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersMove, { body: pick(await body(request), ['kind', 'id', 'to', 'from']) })));
 
   route(PATHS.events, ['GET'], async (request) => {
     const response = await send(LIBRARY_ROUTES.events, { signal: request.signal });

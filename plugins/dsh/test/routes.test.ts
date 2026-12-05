@@ -283,6 +283,86 @@ describe('routes', () => {
   });
 });
 
+describe('folder routes', () => {
+  const folder = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name: `Folder ${id}`,
+    parentId: null,
+    path: [],
+    createdAt: '2026-11-01T10:00:00.000Z',
+    updatedAt: '2026-11-02T10:00:00.000Z',
+    pinned: false,
+    etag: '1',
+    shared: false,
+    can: ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'],
+    ...over,
+  });
+  const sent = (path: string) => JSON.parse(seen.find((s) => s.path === path)!.body.toString());
+
+  it('lists the folders in the page shape', async () => {
+    answers['/api/open-artifacts.folders'] = () => ({ json: { folders: [folder('fld_aaaaaaaaaa')] } });
+    const { call } = routesWith(TOKEN);
+    const response = await call(PATHS.folders);
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { folders: { id: string; name: string }[]; limits: object };
+    assert.deepEqual(body.folders.map((f) => f.id), ['fld_aaaaaaaaaa']);
+    assert.ok(body.limits);
+    assert.equal(seen[0]!.auth, `Bearer ${TOKEN}`);
+  });
+
+  it('creates, renames, deletes and moves with only the fields a page may send', async () => {
+    answers['/api/open-artifacts.folders.create'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { name: 'New' }) } });
+    answers['/api/open-artifacts.folders.update'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { name: 'Renamed', etag: '2' }) } });
+    answers['/api/open-artifacts.folders.delete'] = () => ({ json: { moved: { artifacts: 2, folders: 0 } } });
+    answers['/api/open-artifacts.folders.move'] = () => ({ json: { kind: 'artifact', id: 'a1', folderId: 'fld_bbbbbbbbbb' } });
+    const { call } = routesWith(TOKEN);
+    const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+
+    const made = await post(PATHS.foldersCreate, { name: 'New', parentId: null, evil: 1 });
+    assert.equal(((await made.json()) as { name: string }).name, 'New');
+    assert.deepEqual(sent('/api/open-artifacts.folders.create'), { name: 'New', parentId: null });
+
+    const renamed = await post(PATHS.foldersUpdate, { id: 'fld_bbbbbbbbbb', name: 'Renamed', etag: '1', root: '/x' });
+    assert.equal(((await renamed.json()) as { name: string }).name, 'Renamed');
+    assert.deepEqual(sent('/api/open-artifacts.folders.update'), { id: 'fld_bbbbbbbbbb', name: 'Renamed', etag: '1' });
+
+    const deleted = await post(PATHS.foldersDelete, { id: 'fld_bbbbbbbbbb', contents: 'up' });
+    assert.deepEqual(await deleted.json(), { moved: { artifacts: 2, folders: 0 } });
+    assert.deepEqual(sent('/api/open-artifacts.folders.delete'), { id: 'fld_bbbbbbbbbb', contents: 'up' });
+
+    const moved = await post(PATHS.foldersMove, { kind: 'artifact', id: 'a1', to: 'fld_bbbbbbbbbb', from: null });
+    assert.equal(moved.status, 200);
+    assert.deepEqual(sent('/api/open-artifacts.folders.move'), { kind: 'artifact', id: 'a1', to: 'fld_bbbbbbbbbb', from: null });
+  });
+
+  it("answers a refusal with the daemon's status, code and words", async () => {
+    answers['/api/open-artifacts.folders.create'] = () => ({ status: 409, json: { code: 'folder_limit', message: 'Too many folders.' } });
+    answers['/api/open-artifacts.folders.move'] = () => ({ status: 409, json: { code: 'moved_elsewhere', message: 'It moved.' } });
+    const { call } = routesWith(TOKEN);
+    const created = await call(PATHS.foldersCreate, { method: 'POST', body: JSON.stringify({ name: 'x' }) });
+    assert.equal(created.status, 409);
+    assert.deepEqual(await created.json(), { error: 'Too many folders.', code: 'folder_limit' });
+    const moved = await call(PATHS.foldersMove, { method: 'POST', body: JSON.stringify({ kind: 'folder', id: 'f', to: null }) });
+    assert.deepEqual(await moved.json(), { error: 'It moved.', code: 'moved_elsewhere' });
+    const missing = await call(PATHS.foldersUpdate, { method: 'POST', body: JSON.stringify({ id: 'fld_zzzzzzzzzz', name: 'x' }) });
+    assert.equal(missing.status, 404);
+    assert.equal(((await missing.json()) as { code: string }).code, 'not_found');
+  });
+
+  it("streams the daemon's folders/changed event as it is", async () => {
+    const event = `data: ${JSON.stringify({ type: 'folders/changed' })}\n\n`;
+    answers['/api/open-artifacts.events'] = () => ({ type: 'text/event-stream', body: event });
+    const { call } = routesWith(TOKEN);
+    assert.equal(await (await call(PATHS.events)).text(), event);
+  });
+
+  it('answers POST only on the write routes', () => {
+    const { routes } = routesWith(TOKEN);
+    for (const path of [PATHS.foldersCreate, PATHS.foldersUpdate, PATHS.foldersDelete, PATHS.foldersMove]) assert.deepEqual(routes.get(path)!.methods, ['POST']);
+    assert.deepEqual(routes.get(PATHS.folders)!.methods, ['GET']);
+  });
+});
+
 describe('settings route', () => {
   const ask = (call: ReturnType<typeof routesWith>['call'], route: string, input?: unknown, method = 'POST') =>
     call(PATHS.settings, {

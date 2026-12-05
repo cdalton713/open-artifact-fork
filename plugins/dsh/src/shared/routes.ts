@@ -51,6 +51,16 @@ export const PATHS = Object.freeze({
    * `notes` when it left something out ({@link ImportedArtifact}). A failure has the daemon's `code`.
    */
   importLink: `${ROUTE_BASE}.import-link`,
+  /** GET: the library's folders and the limits (`FolderList`, `@openartifactsai/library-page/library`). */
+  folders: `${ROUTE_BASE}.folders`,
+  /** POST with `{ name, parentId? }`: a new folder (`PageFolder`). A failure has the daemon's `code`. */
+  foldersCreate: `${ROUTE_BASE}.folders-create`,
+  /** POST with `{ id, name?, pinned?, etag? }`: renames, pins or unpins a folder (`PageFolder`). */
+  foldersUpdate: `${ROUTE_BASE}.folders-update`,
+  /** POST with `{ id, etag?, contents? }`: deletes a folder (`contents: 'up'` moves what it holds to its parent first). */
+  foldersDelete: `${ROUTE_BASE}.folders-delete`,
+  /** POST with `{ kind, id, to, from? }`: moves an artifact or a folder into a folder, or to the top level (`to: null`). */
+  foldersMove: `${ROUTE_BASE}.folders-move`,
 });
 
 /** This plugin's newer release, which the browser half installs over it. */
