@@ -113,6 +113,7 @@ function SiteRow({
       data-state={site.state}
       data-enabled={String(site.enabled)}
       data-default={String(site.isDefault)}
+      data-signin-pending={site.signIn ? 'true' : undefined}
       labelId={labelId}
       label={
         <>
@@ -301,7 +302,7 @@ function RemoveDialog({ site, t, onClose, onRemove }: { site: SiteView; t: Trans
 }
 
 /** Adding a site: its address, what it offers (`sites.probe`), a name, then the approval in the browser. */
-function AddSiteDialog({ t, onClose, onAdded }: { t: Translate; onClose(): void; onAdded(name: string): void }) {
+function AddSiteDialog({ t, onClose, onAdded }: { t: Translate; onClose(): void; onAdded(name: string, code: string): void }) {
   const { api } = useSettings();
   const [address, setAddress] = useState('');
   const [insecureHttp, setInsecureHttp] = useState(false);
@@ -354,7 +355,7 @@ function AddSiteDialog({ t, onClose, onAdded }: { t: Translate; onClose(): void;
       const out = await waitForApproval((route, body) => api.call(route, { body }), started.site, () => alive.current && flow.current === started.site);
       if (out === 'done') {
         flow.current = null;
-        onAdded(started.site);
+        onAdded(started.site, started.user_code);
       }
     } catch (failure) {
       if (alive.current) {
@@ -586,6 +587,11 @@ export function SharingSection() {
   const [signIns, setSignIns] = useState<Record<string, SignIn>>({});
   /** The sign-ins this page is waiting on, by site: a wait ends when its site's entry is no longer the same object. */
   const waits = useRef(new Map<string, object>());
+  /**
+   * The codes of the sign-ins this page has seen end (the add dialog's, and each one waited on here). A list read while
+   * one was under way still names it in `site.signIn`; such a list must not start a second wait on it.
+   */
+  const ended = useRef(new Set<string>());
   const latest = useRef(0);
   const mounted = useRef(true);
   useEffect(
@@ -641,17 +647,19 @@ export function SharingSection() {
   };
 
   const waitFor = useCallback(
-    async (signIn: SignIn) => {
+    async (signIn: SignIn, own: boolean) => {
       const token = {};
       waits.current.set(signIn.site, token);
       setSignIns((all) => ({ ...all, [signIn.site]: signIn }));
       const alive = () => mounted.current && waits.current.get(signIn.site) === token;
       try {
         const out = await waitForApproval((route, body) => api.call(route, { body }), signIn.site, alive);
-        if (out === 'done' && alive()) setSaid(t('sharingSignedIn'));
+        if (out === 'done' && alive() && own) setSaid(t('sharingSignedIn'));
       } catch (failure) {
-        if (alive()) setError(t('sharingCouldNotSignIn', { error: errorText(failure) }));
+        // A sign-in another window started (or one that ended meanwhile) is the list's to show, not an error here.
+        if (alive() && own) setError(t('sharingCouldNotSignIn', { error: errorText(failure) }));
       }
+      ended.current.add(signIn.user_code);
       if (waits.current.get(signIn.site) === token) {
         waits.current.delete(signIn.site);
         if (mounted.current) {
@@ -668,8 +676,8 @@ export function SharingSection() {
     // The add dialog waits on the site it adds itself.
     if (adding) return;
     for (const site of view?.sites ?? []) {
-      if (site.signIn && !waits.current.has(site.id)) {
-        void waitFor({ site: site.id, user_code: site.signIn.user_code, verification_uri: site.signIn.verification_uri, verification_uri_complete: site.signIn.verification_uri_complete, opened: false });
+      if (site.signIn && !waits.current.has(site.id) && !ended.current.has(site.signIn.user_code)) {
+        void waitFor({ site: site.id, user_code: site.signIn.user_code, verification_uri: site.signIn.verification_uri, verification_uri_complete: site.signIn.verification_uri_complete, opened: false }, false);
       }
     }
   }, [view, waitFor, adding]);
@@ -679,7 +687,7 @@ export function SharingSection() {
     setSaid('');
     try {
       const started = await api.call<SiteSignInStart>('sites.signin', { body: { site: site.id } });
-      void waitFor({ ...started });
+      void waitFor({ ...started }, true);
     } catch (failure) {
       setError(t('sharingCouldNotSignIn', { error: errorText(failure) }));
     }
@@ -798,8 +806,11 @@ export function SharingSection() {
         <AddSiteDialog
           t={t}
           onClose={() => setAdding(false)}
-          onAdded={(name) => {
+          onAdded={(name, code) => {
+            // The list on screen may have been read while the approval waited: it still names this sign-in.
+            ended.current.add(code);
             setAdding(false);
+            setError('');
             setSaid(t('sharingAdded', { name }));
             void load(true);
           }}

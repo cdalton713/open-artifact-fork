@@ -216,13 +216,22 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
       assert.equal(code, ctx.team.devices().at(-1).user_code);
       assert.match(await page.evaluate("document.querySelector('[data-testid=site-add-dialog] [data-testid=site-signin-page]').href"), new RegExp(`^${ctx.team.origin}/`));
       await shots(page, 'sharing-3-add-approve.png');
+      // The library changes while the approval waits: the list is read again, with the site's sign-in under way.
+      ctx.third = await make('Pier log');
+      assert.ok(await page.waitFor(`document.querySelector(${J(row('team'))})?.dataset.signinPending === 'true'`, 10000), 'the list was not read again during the approval');
       await approveAt(ctx.team);
       assert.ok(await page.waitFor("!document.querySelector('[data-testid=site-add-dialog]')", 15000), 'the dialog closes once approved');
       assert.ok(await page.waitFor(`${ROWS}.length === 3`, 10000));
       assert.deepEqual((await page.evaluate(ROWS)).map(([id]) => id), ['local', 'official', 'team'], 'three kinds of site, in order');
       assert.ok(await page.waitFor(`document.querySelector(${J(row('team', '[data-site-account]'))})?.textContent.includes('Signed in as Robin')`, 10000), await text(page, row('team', '[data-site-account]')));
       assert.match(await text(page, row('team')), /Team Share/);
-      assert.match(await text(page, '[data-testid=sharing-said]'), /team/);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=sharing-said]')", 5000), `no confirmation; the page says: ${await text(page, '[data-testid=sharing-error]')}`);
+      assert.match(await text(page, '[data-testid=sharing-said]'), /team was added/);
+      // Nothing else waits on the sign-in the dialog finished: no second code in the row, no error, and the line stays.
+      await new Promise(done => setTimeout(done, 1500));
+      assert.equal(await page.evaluate(`!!document.querySelector(${J(row('team', '[data-testid=site-signin]'))})`), false, 'the row waits on a sign-in that is done');
+      assert.equal(await page.evaluate("!!document.querySelector('[data-testid=sharing-error]')"), false, await text(page, '[data-testid=sharing-error]'));
+      assert.match(await text(page, '[data-testid=sharing-said]') ?? '', /team was added/);
       assert.equal(sharing().sites.team.url, ctx.team.origin);
       await shots(page, 'sharing-4-added.png');
       assert.deepEqual(page.problems, []);
@@ -280,7 +289,7 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
     await call('shares.start', { id: ctx.shared.id, site: 'official' });
     const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: LIBRARY, ignore: IGNORE });
     try {
-      assert.ok(await page.waitFor("document.querySelectorAll('.oa-item').length === 2", 10000));
+      assert.ok(await page.waitFor("document.querySelectorAll('.oa-item').length === 3", 10000));
       await clickOn(page, '.oa-tool[aria-label="Sort and filter"]');
       await hoverOn(page, '[role=menu] [role=menuitem][aria-haspopup=menu]', 'Sharing');
       assert.ok(await page.waitFor("document.querySelectorAll('.oa-submenu [role=menuitemradio]').length >= 4", 5000), 'the Sharing choices');
