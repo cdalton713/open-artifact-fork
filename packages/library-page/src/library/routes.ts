@@ -24,6 +24,16 @@ export function isNewer(a: string, b: string): boolean {
 export const latestOf = (updates: readonly { latest: string }[]): string =>
   updates.reduce((best, u) => (best === '' || isNewer(u.latest, best) ? u.latest : best), '');
 
+/** One site an artifact is shared on, as a list shows it (the daemon's `ShareTargetSummary`). */
+export interface PageShare {
+  /** The site's id: `local` (this computer's network), `official` (the built-in site), or the name the person gave it. */
+  site: string;
+  /** `snapshot` (people see the revision last sent) or `live`. */
+  sync: 'snapshot' | 'live';
+  /** The link to give people; null when there is none (this network with its links off). */
+  url: string | null;
+}
+
 /** One artifact as the list route answers with it. */
 export interface PageArtifact {
   /** The artifact's id in the library (`open-artifacts://artifact/<id>`): what the routes take. */
@@ -53,6 +63,12 @@ export interface PageArtifact {
   pinned: boolean;
   /** Open to the local network. */
   shared: boolean;
+  /**
+   * Every site it is shared on now ({@link PageShare}), this computer's network among them, in the sites' fixed order;
+   * empty when it is shared nowhere. Left out by a host that cannot say (an older daemon, a cloud host): then
+   * {@link shared} and {@link webShare} are all there is.
+   */
+  shares?: PageShare[];
   /**
    * Shared to the web through the share service: its link, and the service's site where every share is managed. Left
    * out or null: not shared there (or a host that cannot).

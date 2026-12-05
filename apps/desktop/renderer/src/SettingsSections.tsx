@@ -11,7 +11,8 @@ import type { WordsProps } from './types.ts';
 // ones: General (the look, at once; the language, when the app opens again), Artifacts (where new ones go, the default
 // server, whether agents' artifacts open in this app), Service & updates (the shared service and its panel, the
 // runtime and Check, the "check for updates" setting, this app's own updates) and Advanced (the profile folder, the
-// versions). The service panel, the servers switcher and the update window stay dialogs: buttons here open them.
+// versions). The sites are the shared Settings → Sharing; the service panel and the update window stay dialogs:
+// buttons here open them.
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, SettingsSwitch } from '@openartifactsai/library-page';
 import { useEffect, useState } from 'react';
 import { AppUpdateSettings } from './AppUpdate.tsx';
@@ -20,7 +21,7 @@ import { defaultOf, serversDo } from './ServerSwitcher.tsx';
 import { runtimeDo, runtimeLine, runtimeVersion } from './service.ts';
 
 /** The sections in the order the view lists them: this app's own, with the shared ones (by id) in between. */
-export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'models', 'access', 'usage', 'types', 'service', 'advanced'] as const;
+export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'] as const;
 export type DesktopSettingsSection = (typeof SETTINGS_SECTION_IDS)[number];
 
 /** What this app's sections show and open. `settings`: the app's settings (`desktop.settings.get()`, kept current). */
@@ -32,8 +33,8 @@ export interface DesktopSettingsData extends WordsProps {
   servers: ServersView | null;
   /** The service panel. */
   onService(): void;
-  /** The servers switcher. */
-  onServers(): void;
+  /** Settings → Sharing (the sites: adding, removing, signing in, the default). */
+  onSharing(): void;
 }
 
 const LOOKS = ['system', 'light', 'dark'] as const;
@@ -117,7 +118,7 @@ function GeneralSection({ t, settings }: DesktopSettingsData) {
   );
 }
 
-function ArtifactsSection({ t, settings, servers, onServers }: DesktopSettingsData) {
+function ArtifactsSection({ t, settings, servers, onSharing }: DesktopSettingsData) {
   const { attempt, line } = useFailure(t);
   const folder = settings.artifactsFolder;
   const target = defaultOf(servers);
@@ -148,7 +149,7 @@ function ArtifactsSection({ t, settings, servers, onServers }: DesktopSettingsDa
           </SettingsButton>
         </SettingsRow>
         <SettingsRow label={t('settings.server')} hint={<span data-testid="server-line">{serverLine}</span>} data-testid="settings-server">
-          <SettingsButton data-testid="settings-servers" onClick={onServers}>
+          <SettingsButton data-testid="settings-servers" onClick={onSharing}>
             {t('settings.serversManage')}
           </SettingsButton>
         </SettingsRow>
@@ -325,5 +326,5 @@ export function settingsSections(data: DesktopSettingsData): SettingsSectionEntr
     service: { id: 'service', label: t('settings.serviceUpdates'), description: t('settings.serviceSub'), icon: <ServiceIcon />, render: () => <ServiceSection {...data} /> },
     advanced: { id: 'advanced', label: t('settings.advanced'), description: t('settings.advancedSub'), icon: <AdvancedIcon />, render: () => <AdvancedSection {...data} /> },
   };
-  return SETTINGS_SECTION_IDS.map((id) => (id === 'models' || id === 'access' || id === 'usage' || id === 'types' ? id : own[id]));
+  return SETTINGS_SECTION_IDS.map((id) => (id === 'sharing' || id === 'models' || id === 'access' || id === 'usage' || id === 'types' ? id : own[id]));
 }

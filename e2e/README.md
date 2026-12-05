@@ -52,10 +52,13 @@ The real mouse (`page.click`, `clickTimes`, `rightClick`, `hover`, `dragMouse`, 
 "Anyone with the link" (on `127.0.0.1`, with `approve` for a sign-in, `failNext` to make one request fail, `holdUploads` to keep an upload
 under way, `takeDown` for a share the service removes and `restore` for one it brings back). It serves the copy links too
 (`/a/<id>/copy`, `/a/<id>/copy.json`), each live revision's files from a content origin of its own on `127.0.0.1`, and
-lists the requests made there (`contentRequests`). The daemon's unit tests, `shell-web-share.test.mjs`,
-`share-copy.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service. A test can give it a
-discovery document to serve (`discovery`, as a site that says what it offers) and the `capabilities` its `/api/v1/me`
-sends; by default it has neither, as the share service today.
+lists the requests made there (`contentRequests`). It keeps collections as the service does (`/api/v1/collections`:
+only the caller's own live shares in order, `/c/<id>` and `/c/<id>/<share id>`, the `collections` limit, a share with
+no page of its own answering 404 at `/a/<id>` and revoked once no live collection lists it); `addForeignShare` adds
+another person's share and `takeDownCollection` removes a collection. The daemon's unit tests, `shell-web-share.test.mjs`,
+`share-copy.test.mjs`, `collections.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
+A test can give it a discovery document to serve (`discovery`, as a site that says what it offers) and the
+`capabilities` its `/api/v1/me` sends; by default it has neither, as the share service today.
 
 `lib/fake-claude-server.mjs` is a fake of claude.ai's shared artifacts, what `open-artifacts import` reads to copy a
 design canvas shared there (on `127.0.0.1`). `add` serves an artifact: its page (`/artifact/<id>`) names a content
@@ -440,13 +443,25 @@ it. Nothing calls claude.ai.
 **The daemon's home page and its settings** (`home-settings.test.mjs`, Chrome only)
 
 - A real daemon, started in the test's own process from source in a temporary home, with two artifacts made as two apps' agents make them (two harnesses).
-- `/` (and `/index.html`) is the library page, listing both, under its title and two tabs: Artifacts (on screen, the library's tools at the tabs' end) and Settings; there is no gear. The Settings tab opens Settings on the first section (Models), the title and tabs staying and the library's tools gone, and the address becomes `/#settings/models` in a new history entry; another section takes that entry's place (`#settings/types`).
+- `/` (and `/index.html`) is the library page, listing both, under its title and two tabs: Artifacts (on screen, the library's tools at the tabs' end) and Settings; there is no gear. The Settings tab opens Settings on the first section (Sharing), the title and tabs staying and the library's tools gone, and the address becomes `/#settings/sharing` in a new history entry; another section takes that entry's place (`#settings/types`).
 - `/#models` opens on Settings → Models, the address then `/#settings/models`; `/#settings/types` opens on Types. Opened that way, the Artifacts tab shows the library in the same entry (the address `/`, the history no longer).
 - From the library: the Artifacts tab returns there and drops the hash; the browser's Back (the tab's history, from another section) returns there too, and Forward opens the section again.
 - Settings → Access: new limits and **Save limits** write `limits` into `models.json` (`perArtifactPerHour`, `maxOutputTokens`), and a reload shows them.
 - Settings → Types: a built-in type's switch turns it off (`settings.json`'s `disabledTypes`) and on again.
 - The old home page's address: `/_open-artifacts/home/?from=bookmark#settings/types` lands on `/?from=bookmark#settings/types` (the daemon's redirect keeps the query, the browser the fragment) and shows Types; `/_open-artifacts/home/index.html` lands on `/`.
 - An app that frames `/` with harness-kit's `embedLibrary` (bundled from source with esbuild, in a page on another origin; `harness`, `onOpenSession`, `onOpenArtifact`, `onReady`): `onReady` runs once (`home_ready`), the page lists only the artifact of the app's harness (its hello's `library`), and a click on that card calls `onOpenSession` with the owner session and the harness, then `onOpenArtifact` with the artifact.
+
+**Settings → Sharing on the home page** (`home-sharing.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home, whose official site is a fake share service (`OPEN_ARTIFACTS_OFFICIAL_SITE_URL`; its discovery document offers read-only snapshots and collections, with comments and edits to come), a second fake share service (Team Share), and a fake Link host (a live site).
+- `/#settings/sharing` is the first section; it lists this network (no switch, no menu) and the official site (the default, signed out), each with what it offers in words (`Read-only snapshots · Collections · Coming soon: comment, edit`), the official site's **Manage my shares** link, and below the list the default site, automatic sharing (off and disabled: the default site takes snapshots only) and sharing to the web.
+- **Add a site**: the fake's address, then its name, what it offers, its terms and privacy links and the upload sentence from its discovery document; a name of the person's own; the code to approve, the same one the fake holds; once the fake approves it the dialog closes and the site is listed third, signed in, and kept in `settings.json` (`sharing.sites.team.url`).
+- The official site's **Sign in** shows the code in its row and, approved at the fake, the account; **Sign out** and **Sign in** from the `…` menu do the same.
+- **Make default** in the menu, and the Default site select (the sites one can share to), move the Default mark and write `sharing.defaultSite`.
+- An artifact shared only on the official site (`shares.start`): the library's Sharing filter offers **On Open Artifacts** with its count; **Shared** lists that artifact only, and the list view's mark says `Shared on Open Artifacts`.
+- Turning the official site off while it is the default and has a share asks first: the next default (Team Share) and **Only hide it** leave the share at the site; on again with nothing asked; off again with **Also stop this share** stops the share at the site and the count goes to nothing.
+- With a live site added (the fake Link host), automatic sharing stays disabled for the snapshot-only default (Team Share, with the reason) and can be turned on once the live site is the default (`sharing.autoShare`); **Allow sharing to the web** off shows the note and writes `sharing.enabled: false`, then on again.
+- Screenshots of each step go to the folder `OA_E2E_SHOTS` names, when it is set.
 
 **The MCP App view in a host on a public address** (`mcp-app.test.mjs`, Chrome only)
 
@@ -582,19 +597,33 @@ it. Nothing calls claude.ai.
 - From a browser whose user agent names another system, the same row is the browser's own download, and nothing lands in the computer's folder.
 - A second daemon started with `OPEN_ARTIFACTS_DOWNLOADS=browser`: the browser downloads on the daemon's own system too.
 
-**Sharing to the web from the Share panel** (`shell-web-share.test.mjs`, Chrome only)
+**Sharing from the Share panel's site cards** (`shell-web-share.test.mjs`, Chrome only)
 
-- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, its `share.endpoint` the fake share service (`lib/fake-share-server.mjs`) and its automatic updates a moment after an edit (`OPEN_ARTIFACTS_SHARE_AUTO_MS`); a host connects with `createHarness` and makes two decks, one with a file over the fake's per-file limit.
-- `webshare.start` with the agent header is refused (`not_granted`), and nothing reaches the service.
-- Signing in from the panel: the device code shows, the test approves it at the fake, and the panel shows who is signed in. No token is in the page.
-- The confirmation shows the daemon's facts (the file count, the terms and privacy links, the allow-copy box). Sharing with the box unticked: while the upload is held at the fake, the panel says how many bytes of the whole have gone ("Sending 1.2 KB of 9.8 KB…", not files); then the link shows, the fake holds exactly the files the facts counted (no history, no agent files) with copies off, and the link answers 200.
-- An edit: the panel says the share is behind; Update now sends the changed slide alone.
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, its official site the fake share service (`lib/fake-share-server.mjs`, through `OPEN_ARTIFACTS_OFFICIAL_SITE_URL`; its discovery document names commenting as `upcoming`, and its `GET /api/v1/me` names editing as an `upgrade` with a plans page), a second fake as a site to add, and automatic updates a moment after an edit (`OPEN_ARTIFACTS_SHARE_AUTO_MS`); a host connects with `createHarness` and makes three decks, one with a file over the fake's per-file limit.
+- `webshare.start` and `shares.start` with the agent header are refused (`not_granted`), and nothing reaches the service.
+- The cards: this network first, then the official site marked Default; with nothing shared both are open, and the official card offers Sign in.
+- This network from the first card: general access "Anyone on your network" (real mouse), the viewer link has its address, the Share button counts one place and its tooltip names it, the plain-HTTP note shows; Stop sharing, confirmed, takes it back and the count goes.
+- Signing in on the official card: the device code shows, the test approves it at the fake, and the card shows who is signed in and the site's page of every share. No token is in the page. Its links: viewer available, commenter "Coming soon", editor "Paid feature" with Upgrade to the plans page.
+- Share…: the confirmation shows the daemon's facts (the file count, the terms and privacy links, the allow-copy box). Sharing with the box unticked: while the upload is held at the fake, the card says how many bytes of the whole have gone ("Sending 1.2 KB of 9.8 KB…", not files); then the link shows, the fake holds exactly the files the facts counted (no history, no agent files) with copies off, the link answers 200, and the Share button counts it.
+- An edit: the card says the share is behind; Update now sends the changed slide alone.
 - Both kinds of upload written into the folder (a bare `_blobs/<id>` with its record `<id>.json`, and `_blobs/<id>.mp4`): after Update now the fake holds each at `_blob/<id>` with its folder path as `source` and its media type (`image/png`, `video/mp4`), and the record at its own path. The fake refuses a manifest whose `_blob/<id>` has no `content_type`.
-- The automatic-update switch: a later edit reaches the fake by itself. The allow-copy switch changes the share at the fake.
+- Update automatically: a later edit reaches the fake by itself. Allow copies changes the share at the fake.
 - Delete from the title menu (real mouse): the confirmation says, in a paragraph of its own, that the link stays live; cancelled.
-- Stop, confirmed in the panel: the link answers 404, and the Share button's mark goes.
+- Stop sharing, confirmed: the link answers 404, and the Share button's count goes.
 - The deck with the large file: the confirmation says it is too large, with no Share button, and nothing is shared.
-- `open-artifacts config set share.enabled false`: an artifact that is not shared shows no offer; the shared one keeps its link and Stop (no switches), and Stop still takes the link down.
+- Add a site…: the second fake's address, Check: its name, what it offers, the sentence that artifacts go to its host and are kept by whoever runs it, and its terms; Add and sign in, the code approved at that fake: its card comes third.
+- A deck shared on the added site, then the site turned off through `sites.settings`: its card goes, a "Still shared on Team Share" line stays (Copy link, Stop sharing) and the Share button still counts it; Stop sharing on the line takes the link down.
+- `open-artifacts config set share.enabled false`: an artifact that is not shared has no Share… and no Sign in; the shared one keeps its link and Stop (no switches), and Stop still takes the link down.
+- With `OA_E2E_SHOTS=<folder>`, screenshots of the panel at each step go there.
+
+**Collections from the command line** (`collections.test.mjs`, no browser)
+
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, with the built Slides type, against the fake share service with collections (its discovery document says `collections`), added as the site `team` (`open-artifacts site add`); a host connects with `createHarness` and makes two decks in its workspace.
+- `collection create <title> --project`: both decks, in order. `collection share <id> --site team --yes`: one collection at the fake listing both shares in order; each has no page of its own (`/a/<id>` answers 404) and opens at its address inside the collection (200); `collection show` says the link, and the daemon log has the audit line.
+- A third deck of the project is suggested; `collection add`, then `collection share` again: only the new deck is uploaded, the same collection lists all three.
+- `share <id> --own-link on`: that member's own page answers 200. `share <id> --stop` on another: its share is revoked, its address in the collection answers 404, and it is hidden in the collection (`left_out`).
+- Inside an agent's session (`CLAUDECODE=1`): `collection share` is refused with the person's-decision message, an add to the shared collection answers `waiting` (the deck is not added), and `remove` and `delete` fail.
+- `collection share <id> --stop`: the collection's link answers 404, the member with no page of its own is revoked and forgotten in its record, the one with its own link stays live; `collection delete` then forgets it.
 
 **Making a copy from a copy link** (`share-copy.test.mjs`; the last case in Chrome)
 

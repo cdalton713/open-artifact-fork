@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { SHARES_ROUTES, SITES_ROUTES } from '@openartifactsai/protocol';
 import type { PageApi } from '../src/api.ts';
 import { en, zh } from '../src/i18n.ts';
 import { SETTINGS_ROUTES, settingsRouteOf } from '../src/library/index.ts';
@@ -29,6 +30,16 @@ describe('settings routes', () => {
       'runtime.check',
       'runtime.status',
       'runtime.update',
+      'sites',
+      'sites.add',
+      'sites.add.cancel',
+      'sites.add.wait',
+      'sites.default',
+      'sites.probe',
+      'sites.remove',
+      'sites.settings',
+      'sites.signin',
+      'sites.signout',
       'types',
       'types.disable',
       'types.enable',
@@ -42,8 +53,14 @@ describe('settings routes', () => {
       'usage.summary',
     ]);
     const reads = Object.entries(SETTINGS_ROUTES).filter(([, method]) => method === 'GET').map(([name]) => name).sort();
-    assert.deepEqual(reads, ['grants.list', 'models.catalog', 'models.list', 'runtime.status', 'types', 'types.sites', 'usage.summary']);
+    assert.deepEqual(reads, ['grants.list', 'models.catalog', 'models.list', 'runtime.status', 'sites', 'types', 'types.sites', 'usage.summary']);
     assert.ok(Object.values(SETTINGS_ROUTES).every((method) => method === 'GET' || method === 'POST'));
+  });
+
+  it("has every route of the daemon's sites, and none of an artifact's shares (the Shell's own)", () => {
+    for (const name of Object.values(SITES_ROUTES)) assert.ok(settingsRouteOf(name), name);
+    assert.equal(SETTINGS_ROUTES[SITES_ROUTES.list], 'GET');
+    for (const name of Object.values(SHARES_ROUTES)) assert.equal(settingsRouteOf(name), null, name);
   });
 
   it("takes only the table's names", () => {

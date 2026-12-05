@@ -265,7 +265,7 @@ describe('the types on the connected sites, on the local home page in Chrome', {
     const loneHome = await typesTab(lone);
     try {
       assert.ok(await loneHome.waitFor("!!document.querySelector('[data-connected-sites=none]')", 15000), 'no line for a computer without sites');
-      assert.match(await loneHome.evaluate("document.querySelector('[data-connected-sites=none]').textContent"), /Connect a site/);
+      assert.match(await loneHome.evaluate("document.querySelector('[data-connected-sites=none]').textContent"), /Add a site in Settings → Sharing/);
     } finally {
       await loneHome.close();
     }

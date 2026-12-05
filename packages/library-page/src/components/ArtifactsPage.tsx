@@ -28,10 +28,10 @@
  * field) or dropped on it opens the dialog with the link in it; the person still starts the copy. A copy that left
  * something out keeps the dialog open, saying what, until the person opens the copy.
  */
-import { type CSSProperties, Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageArtifact, TypeTile } from '../library/routes.ts';
 import { usePageEnv, useSessionTitle } from '../env.tsx';
-import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, SHARINGS, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
+import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, sharedOn, sharingSites, SHARINGS, siteLabel, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
 import { isKey, type Translate } from '../i18n.ts';
 import { dragOffersLink, droppedLink, isEditableTarget, sharedLinkIn } from '../import-link.ts';
 import { ArtifactsIcon, BETA, Doodle, Drawn, Icon, ICON, inTypeOrder, svg, TypeIcon, typeStyle } from '../look.tsx';
@@ -40,6 +40,7 @@ import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBa
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { Dialog } from './Dialog.tsx';
+import { ITEMS, Menu, menuKeys } from './Menu.tsx';
 import { ago, useNow } from '../time.ts';
 
 /** A type's name: the page's word for it, else the daemon's title. */
@@ -75,80 +76,6 @@ function Preview({ artifact }: { artifact: PageArtifact }) {
 }
 
 // ---------- menus and dialogs ----------
-
-const ITEMS = '[role^=menuitem]';
-
-/** Up and down move among a menu's items; right and left go in and out of a submenu; Escape closes. */
-function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => void): void {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    return;
-  }
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  event.preventDefault();
-  event.stopPropagation();
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)].filter((item) => item.closest('[role=menu]') === event.currentTarget);
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
-}
-
-/** A menu that hangs from the button that opened it, right edges together, or above it when there is no room below. */
-function Menu({ anchor, label, onClose, onKey, children }: { anchor: HTMLElement; label: string; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
-  useLayoutEffect(() => {
-    const box = anchor.getBoundingClientRect();
-    const height = ref.current?.offsetHeight ?? 0;
-    const width = ref.current?.offsetWidth ?? 0;
-    const right = Math.max(8, window.innerWidth - box.right);
-    const fits = box.bottom + 6 + height <= window.innerHeight - 8;
-    setPlace({
-      right: window.innerWidth - right - width < 8 ? window.innerWidth - width - 8 : right,
-      ...(fits ? { top: box.bottom + 6 } : { bottom: Math.max(8, window.innerHeight - box.top + 6) }),
-    });
-  }, [anchor]);
-  // Once it is placed (a hidden element takes no focus), so its keys work however it was opened.
-  const placed = place.visibility !== 'hidden';
-  useEffect(() => {
-    if (placed) ref.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true });
-  }, [placed]);
-  useEffect(() => {
-    const away = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!ref.current?.contains(target) && !anchor.contains(target)) onClose();
-    };
-    const gone = () => onClose();
-    document.addEventListener('pointerdown', away, true);
-    window.addEventListener('resize', gone);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('resize', gone);
-    };
-  }, [anchor, onClose]);
-  return (
-    <div
-      ref={ref}
-      className="oa-menu"
-      role="menu"
-      aria-label={label}
-      style={place}
-      onKeyDown={(event) => {
-        if (onKey && !event.metaKey && !event.ctrlKey && !event.altKey && onKey(event.key.toLowerCase())) {
-          event.preventDefault();
-          return;
-        }
-        menuKeys(event, () => {
-          onClose();
-          anchor.focus();
-        });
-      }}
-    >
-      {children}
-    </div>
-  );
-}
 
 function ChoiceItem({ label, on, count, onPick }: { label: string; on: boolean; count?: number; onPick(): void }) {
   return (
@@ -222,7 +149,7 @@ function SubMenu({ id, label, value, open, setOpen, children }: { id: string; la
   );
 }
 
-function FilterMenu({ anchor, filters, setFilters, types, counts, projects, t, onClose }: {
+function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose }: {
   anchor: HTMLElement;
   filters: Filters;
   setFilters(next: Filters): void;
@@ -230,6 +157,8 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, t, o
   counts: Map<string, number>;
   /** The projects the library has artifacts of; empty: no project menu. */
   projects: readonly ProjectChoice[];
+  /** The sites the library's artifacts are shared on, with how many each ({@link sharingSites}). */
+  sites: Map<string, number>;
   t: Translate;
   onClose(): void;
 }) {
@@ -299,9 +228,26 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, t, o
           <ChoiceItem key={date} label={t(`date.${date}`)} on={filters.date === date} onPick={() => setFilters({ ...filters, date })} />
         ))}
       </SubMenu>
-      <SubMenu id="sharing" label={t('filter.sharing')} value={t(`sharing.${filters.sharing}`)} open={open} setOpen={setOpen}>
+      <SubMenu
+        id="sharing"
+        label={t('filter.sharing')}
+        value={filters.sharing === 'shared' && filters.site !== null ? siteLabel(t, filters.site) : t(`sharing.${filters.sharing}`)}
+        open={open}
+        setOpen={setOpen}
+      >
         {SHARINGS.map((sharing) => (
-          <ChoiceItem key={sharing} label={t(`sharing.${sharing}`)} on={filters.sharing === sharing} onPick={() => setFilters({ ...filters, sharing })} />
+          <ChoiceItem key={sharing} label={t(`sharing.${sharing}`)} on={filters.sharing === sharing && filters.site === null} onPick={() => setFilters({ ...filters, sharing, site: null })} />
+        ))}
+        {/* Shared on one site: each site an artifact is shared on, with how many. */}
+        {sites.size > 0 && <div className="oa-menu-rule" role="separator" />}
+        {[...sites].map(([site, count]) => (
+          <ChoiceItem
+            key={site}
+            label={t('sharing.on', { site: siteLabel(t, site) })}
+            count={count}
+            on={filters.sharing === 'shared' && filters.site === site}
+            onPick={() => setFilters({ ...filters, sharing: 'shared', site })}
+          />
         ))}
       </SubMenu>
       <div className="oa-menu-rule" role="separator" />
@@ -680,20 +626,39 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
         </span>
       </button>
       <div className="oa-row-tools">
-        {artifact.shared && (
-          <span className="oa-shared" title={t('card.shared')} aria-label={t('card.shared')}>
-            <Icon d={ICON.people} />
-          </span>
-        )}
-        {artifact.webShare && (
-          <span className="oa-shared" data-webshare="" title={`${t('card.webShared')}: ${artifact.webShare.url}`} aria-label={t('card.webShared')}>
-            <Icon d={ICON.globe} />
-          </span>
-        )}
+        <SharedMarks artifact={artifact} t={t} />
         <PinButton artifact={artifact} t={t} onPin={onPin} />
         <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
       </div>
     </li>
+  );
+}
+
+/**
+ * The marks of where an artifact is shared: people for this computer's network, a globe for the web (every site there
+ * in one mark, its tooltip naming them). From `shares` when the host gives them, else the older fields.
+ */
+function SharedMarks({ artifact, t }: { artifact: PageArtifact; t: Translate }) {
+  const sites = sharedOn(artifact);
+  const web = sites.filter((site) => site !== 'local');
+  const webTitle = artifact.shares
+    ? t('card.sharedOn', { sites: web.map((site) => siteLabel(t, site)).join(', ') })
+    : artifact.webShare
+      ? `${t('card.webShared')}: ${artifact.webShare.url}`
+      : t('card.webShared');
+  return (
+    <>
+      {sites.includes('local') && (
+        <span className="oa-shared" data-shared-on="local" title={t('card.shared')} aria-label={t('card.shared')}>
+          <Icon d={ICON.people} />
+        </span>
+      )}
+      {web.length > 0 && (
+        <span className="oa-shared" data-webshare="" data-shared-on={web.join(' ')} title={webTitle} aria-label={webTitle}>
+          <Icon d={ICON.globe} />
+        </span>
+      )}
+    </>
   );
 }
 
@@ -901,6 +866,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
 
   const counts = useMemo(() => countByType(artifacts), [artifacts]);
   const projects = useMemo(() => projectChoices(artifacts, t('time.locale')), [artifacts, t]);
+  const sites = useMemo(() => sharingSites(artifacts), [artifacts]);
   
   const tiles = useMemo(() => inTypeOrder(types.map((type) => type.id)).map((id) => types.find((type) => type.id === id)!), [types]);
   // A type shows in the filter when it is installed or something listed is of it.
@@ -1211,7 +1177,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           )}
         </div>
       </div>
-      {popup?.kind === 'filter' && <FilterMenu anchor={popup.anchor} filters={filters} setFilters={(next) => setFilters(next)} types={filterTypes} counts={counts} projects={projects} t={t} onClose={closePopup} />}
+      {popup?.kind === 'filter' && <FilterMenu anchor={popup.anchor} filters={filters} setFilters={(next) => setFilters(next)} types={filterTypes} counts={counts} projects={projects} sites={sites} t={t} onClose={closePopup} />}
       {popup?.kind === 'create' && (
         <CreateMenu
           anchor={popup.anchor}

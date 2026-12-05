@@ -27,6 +27,17 @@ export const SETTINGS_ROUTES = Object.freeze({
   'types.install': 'POST',
   'types.uninstall': 'POST',
   'types.update': 'POST',
+  // Settings → Sharing: the sites artifacts are shared to (`SITES_ROUTES` in the protocol).
+  sites: 'GET',
+  'sites.probe': 'POST',
+  'sites.add': 'POST',
+  'sites.add.wait': 'POST',
+  'sites.add.cancel': 'POST',
+  'sites.signin': 'POST',
+  'sites.signout': 'POST',
+  'sites.remove': 'POST',
+  'sites.default': 'POST',
+  'sites.settings': 'POST',
 } as const);
 
 /** A route the settings view calls. */

@@ -1,9 +1,9 @@
 # @openartifactsai/library-page
 
 The Open Artifacts library page as a React component: the list of artifacts (grid or list, search, filters by type,
-project and date), new artifacts from the type tiles, rename, pin, copy link, delete with undo, thumbnails, an update panel,
-"What's new", the changelog, and the settings view (model sources, access and limits, usage, types, the version and its
-updates). Three hosts mount it: the DSH plugin (`plugins/dsh`) in DSH's sidebar, bundled into
+project, date and sharing), new artifacts from the type tiles, rename, pin, copy link, delete with undo, thumbnails, an
+update panel, "What's new", the changelog, and the settings view (the sites artifacts are shared to, model sources,
+access and limits, usage, types, the version and its updates). Three hosts mount it: the DSH plugin (`plugins/dsh`) in DSH's sidebar, bundled into
 its `lib/client.js`; Open Artifacts Desktop (`apps/desktop`) as its home tab, bundled into the window's page; and the
 daemon's library page (`packages/shell/src/home/library/`, built into `dist/daemon/home/library/` and served at
 `/_open-artifacts/home/library/`), which an agent app's MCP Apps view (Antigravity's sidebar) frames. The
@@ -67,7 +67,7 @@ const store = createPageStore({ api, host, t });
 | `tileGroups` | one row | `TileGroup[]` (`{ id, title, types }`): the type tiles in groups, each under its own heading, in the order `types` lists; a group's element carries `data-group="<id>"`. A type no group names goes at the end of the last group; a group with no installed type is left out. |
 | `headingTools` | none | A node the host puts first among the heading's tools (before filter and layout), such as a status button of its own. |
 | `cardActions` | none | The host's own items in each card's More menu, after Share: `{ id, label, icon?, run(artifact) }` (a desktop app's Show in Finder and Move To…). |
-| `settingsSections` | `DEFAULT_SETTINGS_SECTIONS` | The settings view's sections, in order: a shared one by id (`models`, `access`, `usage`, `types`, `about`), or a host's own, `{ id, label, icon?, description?, render() }`, drawn with the `Settings*` blocks. |
+| `settingsSections` | `DEFAULT_SETTINGS_SECTIONS` | The settings view's sections, in order: a shared one by id (`sharing`, `models`, `access`, `usage`, `types`, `about`), or a host's own, `{ id, label, icon?, description?, render() }`, drawn with the `Settings*` blocks. |
 
 The store's `focusSearch()` (in `PageActions`) asks the page to show its search box and put the keyboard in it; each
 call counts up `searchFocus` in `PageState`, so the page focuses it again even when the box is already showing.
@@ -107,8 +107,21 @@ host can keep its address in step with it. `PageState.changes` counts the librar
 routes again when it moves. Installing, uninstalling and the like ask in the page's own dialogs, and every result is a
 line in the section, never a toast.
 
-The view calls no route outside `SETTINGS_ROUTES`: `models.*`, `grants.*`, `usage.summary`, `runtime.status`,
-`runtime.check`, `types` and `types.*`, plus `runtime.update` for a host whose update offer runs through it. The host's
+The view calls no route outside `SETTINGS_ROUTES`: `sites` and `sites.*`, `models.*`, `grants.*`, `usage.summary`,
+`runtime.status`, `runtime.check`, `types` and `types.*`, plus `runtime.update` for a host whose update offer runs
+through it. A host that forwards the view's calls through `settingsRouteOf` forwards the `sites.*` routes with no change
+of its own. The `shares.*` routes are not in the table: the Share panel is the Shell's, which calls the daemon itself.
+
+Settings → Sharing (`sharing`, the first shared section) lists the sites in the daemon's order (this network, the
+built-in site, the added ones), each with what it offers in words, the account signed in there or Sign in (the device
+code, a link to the approval page, Cancel), how many artifacts are shared there, a link to manage them on the site, a
+`…` menu (sign in or out, make default, remove an added site) and its switch. Turning off a site that is the default
+asks for the next default first; one with shares asks whether to only hide it or stop them too. **Add a site** reads
+the address (`sites.probe`), shows what the site offers, its terms and a name, then waits for the approval. Below the
+list: the default site, automatic sharing (only to a default site that shares live) and sharing to the web as a whole.
+
+The Sharing filter and the list's mark read `PageArtifact.shares` (every site an artifact is shared on, from the
+daemon's `shares`), else the older `shared` (this network) and `webShare` fields; the filter adds a choice per site. The host's
 update offer (`PageEnv.updates`) and its release notes (`PageEnv.changelog`) show in About as well.
 `TypeIcon` is the type glyph the page draws on cards and menus, for a host that lists artifacts around the page.
 
