@@ -39,11 +39,11 @@ export function FolderMark({ size = 28 }: { size?: number }) {
 function CellPicture({ cell }: { cell: Cell }) {
   const { api } = usePageEnv();
   const [broken, setBroken] = useState(false);
-  if (cell.kind === 'free') return <span className="oa-cell" data-free="" />;
-  if (cell.kind === 'more') return <span className="oa-cell" data-more="">+{cell.count}</span>;
+  if (cell.kind === 'free') return <span className="oa-folder-cell" data-free="" />;
+  if (cell.kind === 'more') return <span className="oa-folder-cell" data-more="">+{cell.count}</span>;
   if (cell.kind === 'folder') {
     return (
-      <span className="oa-cell" data-kind="folder">
+      <span className="oa-folder-cell" data-kind="folder">
         <FolderMark size={22} />
       </span>
     );
@@ -51,11 +51,11 @@ function CellPicture({ cell }: { cell: Cell }) {
   const { artifact } = cell;
   const url = artifact.thumbnail === null ? null : api.thumbnailUrl(artifact.id, artifact.thumbnail);
   return (
-    <span className="oa-cell" data-kind="artifact" style={typeStyle(artifact.type)}>
+    <span className="oa-folder-cell" data-kind="artifact" style={typeStyle(artifact.type)}>
       {url !== null && !broken ? (
         <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
       ) : (
-        <span className="oa-cell-glyph">
+        <span className="oa-folder-cell-glyph">
           <TypeIcon type={artifact.type} size={16} />
         </span>
       )}
@@ -74,6 +74,8 @@ type Attrs = Record<string, unknown>;
 export interface MoveDrag {
   /** What is dragged, once the pointer has gone far enough to count. */
   dragging: MoveSubject | null;
+  /** A drag of a card or a row is under way, however far it has gone: the page hides its hover buttons. */
+  active: boolean;
   /** A card's or a row's attributes that let it be dragged (`link`: an artifact's, for another app to take). */
   source(what: MoveSubject, link?: string): Attrs;
   /** A place's attributes that take a drop: a folder, or the top level (null). */
@@ -130,6 +132,7 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
 
   return {
     dragging: drag?.away ? drag.what : null,
+    active: drag !== null,
     source(what, link) {
       const faded = drag?.away && drag.what.kind === what.kind && drag.what.id === what.id;
       return {
@@ -259,7 +262,7 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
       }}
     >
       <button type="button" className="oa-card oa-folder-card" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
-        <span className="oa-cells" aria-hidden="true">
+        <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
             <CellPicture key={i} cell={cell} />
           ))}

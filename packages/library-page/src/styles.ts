@@ -211,15 +211,17 @@ export const PAGE_CSS = `
 .oa-info>.oa-folder-mark{width:36px;height:36px}
 .oa-empty .oa-folder-mark{margin-bottom:4px}
 .oa-folder-card{position:relative}
-.oa-cells{box-sizing:border-box;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:6px;width:100%;aspect-ratio:2/1;padding:12px;background:color-mix(in srgb,var(--oa-page-text-primary) 4%,var(--oa-page-bg))}
-.oa-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;border-radius:8px;overflow:hidden;background:var(--oa-page-bg);box-shadow:0 0 0 .5px var(--oa-page-border)}
-.oa-cell img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top;user-select:none}
-.oa-cell[data-free]{background:none;box-shadow:none;border:1px dashed var(--oa-page-border-strong)}
-.oa-cell[data-more]{background:color-mix(in srgb,var(--oa-page-text-primary) 5%,var(--oa-page-bg));color:var(--oa-page-text-secondary);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
-.oa-cell-glyph{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:var(--oa-wash);color:var(--oa-ink)}
-:where(.oa-page)[data-theme=dark] .oa-cell-glyph{background:color-mix(in srgb,var(--oa-ink) 36%,var(--oa-page-bg));color:var(--oa-wash)}
-:where(.oa-page)[data-theme=dark] .oa-cells{background:color-mix(in srgb,var(--oa-page-text-primary) 6%,var(--oa-page-bg))}
+.oa-folder-cells{box-sizing:border-box;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:6px;width:100%;aspect-ratio:2/1;padding:12px;background:color-mix(in srgb,var(--oa-page-text-primary) 4%,var(--oa-page-bg))}
+.oa-folder-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;border-radius:8px;overflow:hidden;background:var(--oa-page-bg);box-shadow:0 0 0 .5px var(--oa-page-border)}
+.oa-folder-cell img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top;user-select:none}
+.oa-folder-cell[data-free]{background:none;box-shadow:none;border:1px dashed var(--oa-page-border-strong)}
+.oa-folder-cell[data-more]{background:color-mix(in srgb,var(--oa-page-text-primary) 5%,var(--oa-page-bg));color:var(--oa-page-text-secondary);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.oa-folder-cell-glyph{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:var(--oa-wash);color:var(--oa-ink)}
+:where(.oa-page)[data-theme=dark] .oa-folder-cell-glyph{background:color-mix(in srgb,var(--oa-ink) 36%,var(--oa-page-bg));color:var(--oa-wash)}
+:where(.oa-page)[data-theme=dark] .oa-folder-cells{background:color-mix(in srgb,var(--oa-page-text-primary) 6%,var(--oa-page-bg))}
 :where(.oa-page)[data-theme=dark] .oa-folder-mark{color:color-mix(in srgb,var(--oa-page-accent) 70%,var(--oa-page-bg))}
+/* While a card is dragged the pointer's hover shows no buttons, on it or on what it passes; a pinned mark stays. */
+.oa-page[data-dragging=true] .oa-act:not([data-on=true]){opacity:0;pointer-events:none}
 .oa-item[data-faded=true],.oa-item[data-drop=shut],.oa-crumb[data-drop=shut]{opacity:.4}
 .oa-item[data-drop=over] .oa-card{box-shadow:inset 0 0 0 2px var(--oa-page-accent)}
 .oa-item[data-drop=over] .oa-folder-card::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 24px -2px color-mix(in srgb,var(--oa-page-accent) 20%,transparent);pointer-events:none;animation:oa-glow .12s ease-out .1s both}

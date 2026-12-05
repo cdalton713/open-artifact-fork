@@ -1167,6 +1167,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       data-testid="open-artifacts-page"
       data-theme={theme}
       data-platform={platform}
+      {...(drag.active ? { 'data-dragging': 'true' } : {})}
       // A dragged link may land (files are left to the host): its text is readable only once dropped.
       onDragOver={(event) => {
         if (!linkLands || !dragOffersLink([...event.dataTransfer.types]) || isEditableTarget(event.target) || modalOpen()) return;

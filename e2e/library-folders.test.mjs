@@ -10,13 +10,15 @@
 //      folder's.
 //  (d) A folder's menu, Move to…: a dialog where the folder itself and the folders inside it are off; another one
 //      takes it.
-//  (e) An artifact dragged with the real mouse (Chrome's own drag and drop) onto a folder's card is moved into it;
-//      dropped on the page, nowhere in particular, it stays, and the page's link import does not open.
+//  (e) An artifact dragged with the real mouse (Chrome's own drag and drop) onto a folder's card is moved into it,
+//      no card showing its hover buttons on the way; dropped on the page, nowhere in particular, it stays, and the
+//      page's link import does not open.
 //  (f) On a folder's page, an artifact dragged onto "Artifacts" in the path above the heading leaves the folder.
 //  (g) Rename and Pin from the folder's menu (the path's current folder, and the card's More).
 //  (h) A search is flat: matching folders and artifacts from every folder, each saying the folder it is in.
 //  (i) `#folder/<id>` opened directly shows that folder; Back goes to the page before.
 //  (j) Deleting a folder that holds things moves them up to the folder it was in.
+//  A folder's card is as tall as an artifact's beside it, in the light theme and the dark.
 //
 // `OA_E2E_SHOTS=<folder>` saves screenshots of the home page, a folder's page, the Move to submenu, a drag and the dark
 // theme.
@@ -163,6 +165,14 @@ describe('library folders on the home page', { skip: skip() }, () => {
     await clickOn(page, `${item} .oa-actions .oa-act[aria-haspopup=menu]`);
     assert.ok(await page.waitFor(`!!document.querySelector('.oa-menu')`, 5000), `the menu of ${item} opens`);
   };
+  /** A folder's card and an artifact's in the grid's first row are as tall as each other. */
+  const sameHeight = async page => {
+    const heights = await page.evaluate(`({
+      folder: document.querySelector('.oa-grid [data-folder-card]').getBoundingClientRect().height,
+      artifact: document.querySelector('.oa-grid [data-artifact]').getBoundingClientRect().height,
+    })`);
+    assert.equal(heights.folder, heights.artifact, `the cards are as tall: ${JSON.stringify(heights)}`);
+  };
   const selectAll = page => page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
   /** Names a folder in the open New folder or Rename dialog, with Enter. */
   const nameIt = async (page, name) => {
@@ -282,11 +292,15 @@ describe('library folders on the home page', { skip: skip() }, () => {
         steps: 8,
         over: async () => {
           await page.waitFor(`${q(folderCard(ids.archive))}.dataset.drop === 'over'`, 2000);
-          seen = await page.evaluate(`({ drop: ${q(folderCard(ids.archive))}.dataset.drop, faded: ${q(card(ids.beta))}.dataset.faded ?? null })`);
+          seen = await page.evaluate(`({
+            drop: ${q(folderCard(ids.archive))}.dataset.drop,
+            faded: ${q(card(ids.beta))}.dataset.faded ?? null,
+            buttons: [...document.querySelectorAll('.oa-act')].filter(e => e.closest('[data-artifact], [data-folder-card]') && getComputedStyle(e).opacity !== '0').length,
+          })`);
           await shots(page, 'folders-dragging.png');
         },
       });
-      assert.deepEqual(seen, { drop: 'over', faded: 'true' }, 'the folder shows it takes the drop, the card fades');
+      assert.deepEqual(seen, { drop: 'over', faded: 'true', buttons: 0 }, 'the folder shows it takes the drop, the card fades, no card shows its hover buttons');
       assert.ok(await until(async () => (await filedIn(ids.beta)) === ids.archive, 10000), 'the daemon files it in Archive');
       assert.ok(await page.waitFor(`!${q(card(ids.beta))}`, 10000), 'gone from the home page');
       assert.equal(await page.evaluate(`!!${q(IMPORT_DIALOG)}`), false, 'no link import');
@@ -328,6 +342,7 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await clickOn(page, '.oa-menu [data-act=pin]');
       assert.ok(await until(async () => (await folders()).find(f => f.id === ids.archive)?.pinned === true, 10000), 'the daemon has it pinned');
       assert.ok(await page.waitFor(`!!${q(`${folderCard(ids.archive)} .oa-act[data-static]`)}`, 5000), 'the card shows it is pinned');
+      await sameHeight(page);
       await shots(page, 'folders-home.png');
       assert.deepEqual(page.problems, []);
     } finally {
@@ -399,12 +414,13 @@ describe('library folders on the home page', { skip: skip() }, () => {
     }
   });
 
-  it('the dark theme', T, async () => {
-    if (!shots.dir) return;
+  it('the dark theme: a folder\'s card is as tall as an artifact\'s', T, async () => {
     const page = await loadHome();
     try {
       await page.colorScheme('dark');
+      assert.ok(await page.waitFor(`${q('.oa-page')}?.dataset.theme === 'dark'`, 5000), 'the page is dark');
       await sleep(300);
+      await sameHeight(page);
       await shots(page, 'folders-home-dark.png');
     } finally {
       await page.close();
