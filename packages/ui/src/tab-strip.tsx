@@ -70,6 +70,11 @@ export type TabStripMenuItem =
       /** `data-*` attributes put on the item. */
       attrs?: Record<`data-${string}`, string | undefined>;
       disabled?: boolean;
+      /**
+       * It opens a dialog that takes the keyboard: its menu leaves the keyboard there when it closes, instead of giving
+       * it back to what opened the menu.
+       */
+      opensDialog?: boolean;
       onSelect(): void;
     }
   | 'separator'
@@ -186,6 +191,20 @@ export function TabStrip(props: TabStripProps) {
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const [popup, setPopup] = useState<Popup | null>(null);
+  /** An item that opens a dialog was picked (`opensDialog`): the menu closing leaves the keyboard to the dialog. */
+  const toDialog = useRef(false);
+  useEffect(() => {
+    if (popup) toDialog.current = false;
+  }, [popup]);
+  /** Where the keyboard goes when a menu closes: `to`, unless a picked item's dialog has it. */
+  const finalFocus = (to: () => HTMLElement | boolean | null) => () => {
+    if (!toDialog.current) return to();
+    toDialog.current = false;
+    return false;
+  };
+  const picked = (item: { opensDialog?: boolean }) => {
+    if (item.opensDialog) toDialog.current = true;
+  };
   const [dragId, setDragId] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
   const moreWidth = useRef(28);
@@ -725,8 +744,9 @@ export function TabStrip(props: TabStripProps) {
                 className={cn(POPUP_CLASS, SCROLLING_POPUP, 'max-h-[min(520px,var(--available-height))] w-60')}
                 data-testid="tab-new-menu"
                 aria-label={words.newTab}
+                finalFocus={finalFocus(() => true)}
               >
-                <MenuLines entries={newMenu} />
+                <MenuLines entries={newMenu} onPick={picked} />
               </BaseMenu.Popup>
             </BaseMenu.Positioner>
           </BaseMenu.Portal>
@@ -753,9 +773,9 @@ export function TabStrip(props: TabStripProps) {
               data-testid="tab-menu"
               data-tab-menu={menuTab?.id}
               aria-label={menuTab ? words.menu(menuTab.title) : undefined}
-              finalFocus={() => (menuTab ? (tabEls.current.get(menuTab.id) ?? null) : null)}
+              finalFocus={finalFocus(() => (menuTab ? (tabEls.current.get(menuTab.id) ?? null) : null))}
             >
-              {menuTab && <MenuLines entries={menuEntries(menuTab)} />}
+              {menuTab && <MenuLines entries={menuEntries(menuTab)} onPick={picked} />}
             </BaseMenu.Popup>
           </BaseMenu.Positioner>
         </BaseMenu.Portal>
@@ -765,7 +785,7 @@ export function TabStrip(props: TabStripProps) {
 }
 
 /** A menu's lines: its items, rules and group names. */
-function MenuLines({ entries }: { entries: TabStripMenuItem[] }) {
+function MenuLines({ entries, onPick }: { entries: TabStripMenuItem[]; onPick?(item: { opensDialog?: boolean }): void }) {
   return entries.map((item, i) => {
     if (item === 'separator') return <MenuSeparator key={`rule-${i}`} />;
     if ('heading' in item) return <MenuLabel key={`heading-${i}`}>{item.heading}</MenuLabel>;
@@ -777,7 +797,10 @@ function MenuLines({ entries }: { entries: TabStripMenuItem[] }) {
         {...item.attrs}
         disabled={item.disabled}
         title={item.detail ? `${item.label} — ${item.detail}` : undefined}
-        onClick={() => item.onSelect()}
+        onClick={() => {
+          onPick?.(item);
+          item.onSelect();
+        }}
       >
         {item.icon && (
           <span className="flex size-4 flex-none items-center justify-center" aria-hidden="true">

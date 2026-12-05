@@ -181,16 +181,18 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
-  it('the New button at the end of the tab row lists the types only (no New session here); one of them makes it as its tile does', T, async () => {
+  it('the New button at the end of the tab row lists the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
     const page = await loadHome();
     try {
       assert.deepEqual(page.problems, []);
       await clickOn(page, '.oa-tabbar .oa-tools .oa-tool[aria-label=New]');
       assert.ok(await page.waitFor("!!document.querySelector('.oa-menu [role=menuitem]')", 10000), 'the New menu opens');
-      const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.textContent.trim())");
+      const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid ?? b.textContent.trim())");
       const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tile[data-type]')].map(b => b.dataset.type)");
-      assert.deepEqual(items, tiles, 'the menu is the types, as the tiles are');
-      assert.equal(await page.evaluate("!!document.querySelector('.oa-menu .oa-menu-rule')"), false);
+      assert.deepEqual(items, [...tiles, 'import-link'], 'the menu is the types, as the tiles are, then Import from link');
+      // One rule, between the types and Import from link.
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 1);
+      assert.equal(await page.evaluate("document.querySelector('.oa-menu .oa-menu-rule').nextElementSibling.dataset.testid"), 'import-link');
       await clickOn(page, '.oa-menu [role=menuitem][data-type=sheets]');
       assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate('location.href')}`);
       const record = ctx.daemon.store.require(await page.evaluate("location.pathname.split('/')[2]"));

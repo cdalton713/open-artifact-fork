@@ -41,8 +41,9 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
 - **Tab bar** (`TabStrip` of `packages/ui`): the Library tab first (it cannot be closed or moved), then one tab per artifact (its type's icon in the
   type's color, title, close, a dot in place of × while it has unsaved work, reconnecting, stopped, "reload", "saving…"
   while a close waits for the save, and "folder not found" states), and `+`. `+` opens a menu: New, one line per
-  installed type (a pick makes it at once, with no name, and opens it in a tab; ⌘N still opens the new dialog), then
-  the artifacts made for the same project as the tab in front that are not open (with none, the ones opened last; six
+  installed type (a pick makes it at once, with no name, and opens it in a tab; ⌘N still opens the new dialog), Import
+  from link… (the home page's dialog, as File > Import from Link…), then the artifacts made for the same project as
+  the tab in front that are not open (with none, the ones opened last; six
   at most). Tabs are dragged to
   change their order (`desktop.move`; the main process keeps it, so ⌘⇧[ / ⌘⇧] follow it); ⌘⇧← / ⌘⇧→ (Ctrl+Shift
   elsewhere) moves the focused tab. A middle click, Delete or Backspace closes a tab. Tabs that do not fit go into the
@@ -142,7 +143,8 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   (About, Settings… `⌘,`, Services, Hide, Quit); File (New ▸ each type in the new dialog's two groups, New… `⌘N`,
   Open Folder… `⌘O` adds a folder that holds an artifact (`artifacts.add`), Import… `⇧⌘O` a `.zip` of one
   (`artifacts.import`), Import from Link… opens the home tab's dialog for the link of an artifact shared to the web
-  or of a design canvas shared on claude.ai (the library page's Import from link; the page sends `{ url }` to
+  or of a design canvas shared on claude.ai (the library page's Import from link, as the tab bar's + menu does; the
+  home tab comes to the front first, then the dialog opens with its input taking the keyboard; the page sends `{ url }` to
   `artifacts.import` over IPC as `library:import-link`, the copy goes where the daemon puts new ones, as Import…'s
   does, and the daemon's `notes` on what a copy left out come back with it, for the dialog to say), Show in Finder `⌥⌘R`,
   Move To…, Close Tab `⌘W`); Edit (the standard items, sent to the tab in
@@ -430,7 +432,9 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   forward), `--open`, and the refusal of port 4800 and the default home.
 - `home.test.ts`: the sidebar, the tab bar and the home page in the running app: the list and its live updates,
   opening a card, pin and fold, rename, delete and undo, the new dialog (a blank doc whose typing reaches its folder,
-  an empty design with the Shell's prompt, a failed create that says why), back and forward, folding the sidebar,
+  an empty design with the Shell's prompt, a failed create that says why), the tab bar's + menu (its types, then Import
+  from link…, which opens the home tab's dialog with the keyboard in its input; the home page's heading has no button
+  for it), back and forward, folding the sidebar,
   search, that the page never sees the token or reaches the daemon itself, and that artifacts two agent sessions made
   (kept in the Open Artifacts folder) say their project under the title and in the sidebar row's tooltip, with the
   filter menu's Project submenu narrowing the library to one project or two.
@@ -486,7 +490,7 @@ npm test         # builds, then runs test/*.test.ts one file at a time
 - `menu.test.ts`: the menu bar's structure, shortcuts and greyed-out items, and each command by name: New by type,
   the Edit items, previous and next tab, Close Tab, Reload, the sidebar, zoom, Show in Finder, Move To… (the folder
   moved, the artifact opening from there), Open Folder…, Import…, Import from Link… (from Settings: the home tab in
-  front with the dialog, and a link the share service took down said in it), the logs, doctor, About, Settings, and
+  front with the dialog, its input with the keyboard, and a link the share service took down said in it), the logs, doctor, About, Settings, and
   the card's and the sidebar row's menus.
 - `offline.test.ts`: with `--offline`, and the daemon and the type servers sent to a proxy of the test's that
   refuses everything: Docs, Sheets, Slides and Whiteboard each made new, edited, quit, opened again with the edit,

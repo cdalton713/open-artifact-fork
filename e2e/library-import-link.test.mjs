@@ -5,11 +5,12 @@
 //
 // A page is shared the way a person shares it (`open-artifacts account login`, `open-artifacts share <id> --yes`).
 //
-//  (a) The library's Import from link: the dialog's input has the keyboard, Make a copy is off until the text is such
-//      a link (a hint says so for other text), and Enter makes the copy: a new artifact with the page's files, byte for
-//      byte, and a marker of its own, which then opens in the page's place (`/a/<id>`).
+//  (a) Import from link, the last item of the heading's New menu (+), after a rule; the heading has no button of its
+//      own for it. The dialog's input has the keyboard, Make a copy is off until the text is such a link (a hint says
+//      so for other text), and Enter makes the copy: a new artifact with the page's files, byte for byte, and a marker
+//      of its own, which then opens in the page's place (`/a/<id>`).
 //  (b) Copies turned off (`share <id> --no-copy`): the dialog says the owner does not allow copies, as an alert, and
-//      gives the input back; nothing is written; Escape closes it.
+//      gives the input back; nothing is written; Escape closes it, and the keyboard is back on the New button.
 //  (c) A share page link pasted on the page (nothing focused) opens the dialog with the link in it; text that is not
 //      such a link does nothing. The same link dropped on the page opens it too.
 //
@@ -43,8 +44,12 @@ const T = { timeout: 90000 };
 const IGNORE = [/favicon\.ico/];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const idOf = url => url.slice('open-artifacts://artifact/'.length);
+/** The heading's New button (+), whose menu has Import from link. */
+const NEW = '.oa-tools .oa-tool[aria-label=New]';
 /** The library is on screen, its tiles drawn. */
-const LIBRARY = "!!document.querySelector('.oa-tile[data-type]') && !!document.querySelector('[data-testid=import-link]')";
+const LIBRARY = `!!document.querySelector('.oa-tile[data-type]') && !!document.querySelector(${JSON.stringify(NEW)})`;
+/** Import from link in the New menu. */
+const IMPORT_ITEM = '.oa-menu [role=menuitem][data-testid=import-link]';
 const DIALOG = '[data-testid=import-link-dialog]';
 const INPUT = `${DIALOG} input`;
 const PRIMARY = `${DIALOG} button[type=submit]`;
@@ -244,9 +249,10 @@ describe('importing a shared artifact from its link on the home page', { skip: s
     await page.press('Delete');
   };
 
-  /** Opens the dialog with the library's Import from link and waits until its input has the keyboard. */
+  /** Opens the dialog with Import from link in the New menu and waits until its input has the keyboard. */
   const openDialog = async page => {
-    await clickOn(page, '[data-testid=import-link]');
+    await clickOn(page, NEW);
+    await clickOn(page, IMPORT_ITEM);
     assert.ok(await page.waitFor(`!!${q(DIALOG)} && document.activeElement === ${q(INPUT)}`, 10000), 'the dialog is open, its input focused');
   };
 
@@ -266,7 +272,18 @@ describe('importing a shared artifact from its link on the home page', { skip: s
     assert.ok(ctx.copyLink, 'the page is shared');
     const page = await ctx.browser.load(`${ctx.state.url}/`, { ready: LIBRARY, ignore: IGNORE });
     try {
-      assert.equal(await page.evaluate(`${q('[data-testid=import-link]')}.getAttribute('aria-label')`), 'Import from link');
+      // No button of its own in the heading: the New menu's last item, after a rule.
+      assert.equal(await page.evaluate(`!!document.querySelector('.oa-tools [data-testid=import-link]')`), false, 'no Import from link button in the heading');
+      await clickOn(page, NEW);
+      assert.ok(await page.waitFor(`!!${q(IMPORT_ITEM)}`, 10000), 'the New menu has Import from link');
+      const lines = await page.evaluate(
+        "[...document.querySelector('.oa-menu').children].map(el => el.getAttribute('role') === 'separator' ? '-' : el.dataset.type ? 'type' : el.dataset.testid ?? el.textContent.trim())",
+      );
+      assert.deepEqual(lines.slice(-2), ['-', 'import-link'], JSON.stringify(lines));
+      assert.ok(lines.slice(0, -2).every(line => line === 'type'), JSON.stringify(lines));
+      assert.equal(await page.evaluate(`${q(IMPORT_ITEM)}.textContent.trim()`), 'Import from link…');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!document.querySelector('.oa-menu')`, 5000), 'Escape closes the menu');
       await openDialog(page);
       assert.equal(await page.evaluate(`${q(PRIMARY)}.disabled`), true, 'Make a copy is off with no link');
       assert.equal(await page.evaluate(`${q(PRIMARY)}.textContent`), 'Make a copy');
@@ -331,6 +348,8 @@ describe('importing a shared artifact from its link on the home page', { skip: s
       assert.equal(await page.evaluate('location.pathname'), '/');
       await page.press('Escape');
       assert.ok(await page.waitFor(`!${q(DIALOG)}`, 5000), 'Escape closes the dialog');
+      // The menu's item is gone with the menu: the keyboard goes back to the button that opened it.
+      assert.ok(await page.waitFor(`document.activeElement === ${q(NEW)}`, 5000), 'the New button has the keyboard again');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
