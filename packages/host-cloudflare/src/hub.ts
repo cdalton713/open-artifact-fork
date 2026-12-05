@@ -68,7 +68,7 @@ export const EVENTS_PATH = '/api/open-artifacts.events';
 export const LINK_EVENTS_PATH = `${LINK_API_PREFIX}${LINK_ROUTES.events}`;
 const BASE = 'https://hub.internal/';
 
-const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'outbox', 'agent-changed', 'request-state']);
+const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
 
 export interface SiteHubOptions {
   config: HostConfig;

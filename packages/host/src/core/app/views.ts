@@ -5,6 +5,7 @@
 
 import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
+import { folderRoles } from '../authz/folders.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import { httpError } from '../http.ts';
@@ -78,8 +79,11 @@ export function artifactUrl(ctx: AppCtx, id: string): string {
   return ctx.config.appOrigin + shellPath(id);
 }
 
-/** A Library list item of an artifact, as the viewer sees it. */
-export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean }): ArtifactView {
+/**
+ * A Library list item of an artifact, as the viewer sees it. `folderId` is the library folder it is in when the viewer
+ * may see that folder, else `null` (an artifact shared with them by itself is at their top level).
+ */
+export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folderId?: string | null }): ArtifactView {
   const type = ctx.typeInfo(row.type);
   const url = artifactUrl(ctx, row.id);
   return {
@@ -103,15 +107,25 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     shared: extra.shared,
     open: false,
     role,
+    folderId: extra.folderId ?? null,
     // Only a trashed one says when it went (the trash list): a live artifact's view is unchanged.
     ...(row.trashedAt !== null ? { trashedAt: row.trashedAt } : {}),
   };
 }
 
-/** {@link artifactView} with the pin and shared flags read for this person. */
+/** {@link artifactView} with the pin, shared flag and folder read for this person. */
 export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
-  const pinned = person ? (await ctx.catalog.pinnedBy(person.id)).has(row.id) : false;
-  return artifactView(ctx, row, role, { pinned, shared: await isShared(ctx, row) });
+  const [pinned, shared, folderId] = await Promise.all([person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false, isShared(ctx, row), visibleFolderOf(ctx, row.id, person)]);
+  return artifactView(ctx, row, role, { pinned, shared, folderId });
+}
+
+/** The library folder an artifact is in when the person has a role on that folder, else null (nobody but a person has one). */
+export async function visibleFolderOf(ctx: AppCtx, artifactId: string, person: UserPrincipal | null): Promise<string | null> {
+  if (!person) return null;
+  const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
+  const { folderId, facts } = await ctx.catalog.folderAccessFor(artifactId, query);
+  if (folderId === null) return null;
+  return folderRoles(person, facts, ctx.config, ctx.now())(folderId).role ? folderId : null;
 }
 
 /** Whether anyone but the owner may open it: access past `restricted`, or anyone named. */

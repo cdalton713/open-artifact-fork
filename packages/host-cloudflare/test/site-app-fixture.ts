@@ -69,7 +69,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
   if (options.router) throw new Error('The Cloudflare fixture serves the Worker\'s own router.');
   const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-site-app-'));
   const db = fakeD1(join(dir, 'catalog.db'));
-  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
+  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], 'folders-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
   const refreshed: string[] = [];
   const created: SiteTestApp['created'] = [];
   const online = new Map<string, PrincipalRef[]>();

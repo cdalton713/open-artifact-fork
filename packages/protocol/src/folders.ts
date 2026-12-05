@@ -13,7 +13,7 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
-import type { ArtifactRole } from './type-server.ts';
+import type { ArtifactRole, CloudMember, ShareCloudView, ShareRole, ShareView } from './type-server.ts';
 
 /** A library folder's id: `fld_` and the same kind of suffix as an artifact id's. */
 export const FOLDER_ID = /^fld_[0-9a-z]{10,40}$/;
@@ -413,6 +413,63 @@ export interface MoveToFolderResult {
   id: string;
   folderId: string | null;
   folder?: FolderView;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Sharing a folder (a site's library only: `GET` / `POST` `folder.share` of `LIBRARY_ROUTES`)
+
+/**
+ * Who may open a folder on a site besides the people it is shared with: nobody else (`restricted`), or a signed-in
+ * person who opens one of its links (`link`). There is no `public` folder.
+ */
+export type FolderGeneralAccess = 'restricted' | 'link';
+
+/**
+ * `POST folder.share`: a change of a folder's sharing, checked whole before any of it is applied (as an artifact's
+ * {@link ShareRequest}, without its local-network, guest and settings parts). Only the folder's owner (or a site admin)
+ * changes it. Whatever is in the folder, at any depth, follows.
+ */
+export interface FolderShareRequest {
+  id: string;
+  access?: FolderGeneralAccess;
+  /** {@link CloudMember.id} → a new role, or `null` to remove them. */
+  members?: Record<string, ShareRole | null>;
+  /** Turn each role's link on or off. */
+  links?: Partial<Record<ShareRole, boolean>>;
+  /** Roles whose link gets a new address: the old one stops working and the people who opened it lose what it gave. */
+  reset?: ShareRole[];
+}
+
+/** {@link FolderShareView.cloud}: as an artifact's {@link ShareCloudView}, without its settings. */
+export interface FolderShareCloudView extends Omit<ShareCloudView, 'access' | 'settings'> {
+  /** The folder's page on the site (`/f/<id>`). */
+  url: string;
+  access: FolderGeneralAccess;
+}
+
+/**
+ * A folder above this one that is shared by itself (a share, or an open link while its general access is `link`):
+ * what everything in it, this folder included, gets from it. Its members are listed as {@link FolderShareCloudView}'s.
+ */
+export interface FolderShareInherited {
+  id: string;
+  name: string;
+  access: FolderGeneralAccess;
+  members: CloudMember[];
+}
+
+/**
+ * `GET folder.share?id=`: a folder's sharing as the asker may see it, shaped as an artifact's {@link ShareView}: the
+ * links by role (every address for its owner; for anyone else only a link that works and gives no more than their own
+ * role), the share itself (`cloud`), and the shared folders above it (`inherited`, the nearest first; only those the
+ * asker has a role on).
+ */
+export interface FolderShareView {
+  id: string;
+  name: string;
+  links: ShareView['links'];
+  cloud: FolderShareCloudView;
+  inherited: FolderShareInherited[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------

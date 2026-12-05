@@ -46,6 +46,8 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
+  'folder.share': { folder: 'object', changes: 'object' },
+  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object' },
 };
 
 /** `PluginEventMap`, field by field (nested objects by their own shape). */
@@ -169,6 +171,13 @@ test('every guarded action is asked, and every event sent, on each promised path
     await ok(api('artifact.share', { id, members: { 'email:bob@example.com': 'editor' } })); // share.change, share.changed, share.invited
     await ok(api('artifacts.ask', { id, text: 'tidy up', label: 'Tidy' })); // agent.ask, agent.requested
     await ok(fetch(`${app}/api/open-artifacts.artifact.archive?id=${id}`, { headers: { cookie } })); // artifact.export
+    // A library folder: shared (folder.share), then the artifact moved into it, confirmed (folder.move).
+    const folder = ((await (await ok(api('folders.create', { name: 'Team' }), 201)).json()) as { folder: { id: string } }).folder;
+    await ok(api('folder.share', { id: folder.id, members: { 'email:bob@example.com': 'viewer' } }));
+    const unconfirmed = await api('folders.move', { kind: 'artifact', id, to: folder.id });
+    assert.equal(unconfirmed.status, 409, 'the move changes who can open it');
+    const { preview } = (await unconfirmed.json()) as { preview: { digest: string } };
+    await ok(api('folders.move', { kind: 'artifact', id, to: folder.id, confirm: preview.digest }));
     await ok(api('artifacts.delete', { id })); // artifact.delete (to the trash), artifact.trashed
     await ok(api('artifacts.restore', { id })); // artifact.restored
     await ok(api('artifacts.delete', { id }));

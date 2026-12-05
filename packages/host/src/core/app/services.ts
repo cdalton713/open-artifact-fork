@@ -25,6 +25,11 @@ export interface AppServices {
   pageFor(artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<{ url: string; pageUrl: string }>;
   /** After a sharing change: drops the page connections whose holder's role moved. */
   refreshAccess(artifactId: string): Promise<void>;
+  /**
+   * After a change of who may open many artifacts at once (a folder's): every open page connection of the site works
+   * its role out again. Left out: each artifact is refreshed with {@link refreshAccess}.
+   */
+  refreshAllAccess?(): Promise<void>;
   /** A known type's title, or null when the type is not installed. */
   typeInfo(type: string): { title: string } | null;
   /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */

@@ -759,6 +759,12 @@ export const LIBRARY_ROUTES = {
   foldersUpdate: 'folders.update',
   foldersDelete: 'folders.delete',
   foldersMove: 'folders.move',
+  /**
+   * A site's library only: `GET ?id=` reads a folder's sharing ({@link FolderShareView}), `POST`
+   * ({@link FolderShareRequest}) changes it (its owner only) and answers it as it is then. This computer's own library
+   * shares no folder.
+   */
+  folderShare: 'folder.share',
   delete: 'artifacts.delete',
   ask: 'artifacts.ask',
   adopt: 'artifacts.adopt',
@@ -1049,6 +1055,11 @@ export interface HomeBoot {
    * the addresses is its publisher's, shown as text.
    */
   typePage?: SiteTypeDetail;
+  /**
+   * The page is a library folder's page on a site (`/f/<id>`): the home page opened in that folder. Only its id: the
+   * page reads the folder (`GET folders`) as on the home page; the asker has a role on it.
+   */
+  folderPage?: { id: string };
 }
 
 /** `~/.agents/open-artifacts/daemon.json`: how clients find the running daemon. */

@@ -1,0 +1,294 @@
+/**
+ * Sharing a library folder on the site (Node's SQLite here, D1 when the Cloudflare suite runs this file):
+ * `folder.share` read and changed (who may do which), the shared folders above one (`inherited`), its links at
+ * `/s/<token>` (signed in, anonymous, a link that does not work, one reset), a folder's page `/f/<id>`, and the guards
+ * `folder.share` and `folder.move`.
+ */
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { FolderMovePreview, FolderShareView, FolderView, HomeBoot } from '@openartifactsai/protocol';
+import { SIGN_IN_PATH } from '../src/core/auth/routes.ts';
+import { bootOf, makeApp, type TestApp } from './app-fixture.ts';
+
+type Answer = { status: number; body: Record<string, unknown> };
+
+async function call(app: TestApp, route: string, cookie: string | undefined, body?: unknown): Promise<Answer> {
+  const response = await app.fetch(`/api/open-artifacts.${route}`, { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { body }) });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+function expect(answer: Answer, status: number, code?: string): Record<string, unknown> {
+  assert.equal(answer.status, status, JSON.stringify(answer.body));
+  if (code) assert.equal(answer.body.code, code);
+  return answer.body;
+}
+
+async function create(app: TestApp, cookie: string, name: string, parentId?: string): Promise<FolderView> {
+  return expect(await call(app, 'folders.create', cookie, { name, ...(parentId ? { parentId } : {}) }), 201).folder as FolderView;
+}
+
+const share = async (app: TestApp, cookie: string | undefined, id: string): Promise<Answer> => call(app, `folder.share?id=${encodeURIComponent(id)}`, cookie);
+const change = async (app: TestApp, cookie: string, id: string, body: Record<string, unknown>): Promise<FolderShareView> => expect(await call(app, 'folder.share', cookie, { id, ...body }), 200) as unknown as FolderShareView;
+
+/** The token of a link address. */
+const tokenOf = (url: string | undefined): string => {
+  assert.ok(url, 'a link address');
+  return url.slice(url.lastIndexOf('/') + 1);
+};
+
+async function opens(app: TestApp, cookie: string, id: string): Promise<boolean> {
+  return (await app.fetch(`/api/open-artifacts.artifact?id=${id}`, { cookie })).status === 200;
+}
+
+test("folder.share: every role reads it, only the owner changes it, a stranger finds nothing; the folder's lists say it is shared", async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const eve = await app.person('Eve');
+    const team = await create(app, ada.cookie, 'Team');
+
+    // The owner's first look makes the links (off while the folder is restricted).
+    const first = expect(await share(app, ada.cookie, team.id), 200) as unknown as FolderShareView;
+    assert.equal(first.id, team.id);
+    assert.equal(first.name, 'Team');
+    assert.equal(first.cloud.access, 'restricted');
+    assert.equal(first.cloud.canManage, true);
+    assert.equal(first.cloud.url, `${app.config.appOrigin}/f/${team.id}`);
+    assert.deepEqual(first.cloud.owner, { id: ada.user.id, name: 'Ada', email: 'ada@example.com' });
+    assert.deepEqual(first.cloud.members, []);
+    assert.deepEqual(first.inherited, []);
+    assert.deepEqual(Object.keys(first.links).sort(), ['commenter', 'editor', 'viewer']);
+    for (const link of Object.values(first.links)) assert.match(link!.url ?? '', new RegExp(`^${app.config.appOrigin}/s/[A-Za-z0-9_-]{16,64}$`));
+
+    // A change: Bob as a viewer, an invited address, the general access to `link` and the viewer link on.
+    const changed = await change(app, ada.cookie, team.id, { members: { 'email:bob@example.com': 'viewer', 'email:new@example.com': 'commenter' }, access: 'link', links: { viewer: true, editor: false } });
+    assert.equal(changed.cloud.access, 'link');
+    assert.deepEqual(
+      // Members made in the same millisecond have no order of their own.
+      changed.cloud.members.map((m) => [m.id, m.role, m.pending ?? false]).sort((a, b) => (a[0]! < b[0]! ? -1 : 1)),
+      [
+        ['email:new@example.com', 'commenter', true],
+        [`user:${bob.user.id}`, 'viewer', false],
+      ],
+    );
+    assert.equal(changed.links.editor?.on, false);
+    assert.equal((await app.catalog.listAudit({ actionPrefix: 'folder.share' })).length, 1);
+    assert.equal(((await call(app, 'folders', ada.cookie)).body.folders as FolderView[]).find((f) => f.id === team.id)?.shared, true);
+
+    // Bob reads it: no way to manage, no address above his own role, no email of others.
+    const bobs = expect(await share(app, bob.cookie, team.id), 200) as unknown as FolderShareView;
+    assert.equal(bobs.cloud.canManage, false);
+    assert.ok(bobs.links.viewer?.url, 'the viewer link works and is not above his role');
+    assert.equal(bobs.links.editor?.url, undefined);
+    assert.equal(bobs.links.commenter?.url, undefined);
+    expect(await call(app, 'folder.share', bob.cookie, { id: team.id, access: 'restricted' }), 403, 'not_granted');
+
+    // A stranger: nothing there; signed out: 401.
+    expect(await share(app, eve.cookie, team.id), 404, 'not_found');
+    expect(await call(app, 'folder.share', eve.cookie, { id: team.id, access: 'restricted' }), 404, 'not_found');
+    expect(await share(app, undefined, team.id), 401, 'unauthorized');
+
+    // A change is checked whole: nothing applies when one part is wrong.
+    expect(await call(app, 'folder.share', ada.cookie, { id: team.id, access: 'public' }), 400, 'invalid_argument');
+    expect(await call(app, 'folder.share', ada.cookie, { id: team.id, members: { 'email:cy@example.com': 'viewer', [`user:${ada.user.id}`]: 'viewer' } }), 400, 'invalid_argument');
+    expect(await call(app, 'folder.share', ada.cookie, { id: team.id, settings: { viewersCanExport: true } }), 400, 'invalid_argument');
+    assert.equal((await change(app, ada.cookie, team.id, {})).cloud.members.length, 2);
+
+    // Removing Bob takes the folder away from him.
+    await change(app, ada.cookie, team.id, { members: { [`user:${bob.user.id}`]: null } });
+    expect(await share(app, bob.cookie, team.id), 404, 'not_found');
+  } finally {
+    await app.close();
+  }
+});
+
+test('inherited: the shared folders above one, nearest first, only those the reader has a role on', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const cy = await app.person('Cy');
+    const top = await create(app, ada.cookie, 'Top');
+    const middle = await create(app, ada.cookie, 'Middle', top.id);
+    const leaf = await create(app, ada.cookie, 'Leaf', middle.id);
+    await change(app, ada.cookie, top.id, { members: { [`user:${bob.user.id}`]: 'viewer' } });
+    await change(app, ada.cookie, middle.id, { access: 'link', links: { viewer: true } });
+    await change(app, ada.cookie, leaf.id, { members: { [`user:${cy.user.id}`]: 'editor' } });
+
+    const view = expect(await share(app, ada.cookie, leaf.id), 200) as unknown as FolderShareView;
+    assert.deepEqual(
+      view.inherited.map((i) => [i.id, i.name, i.access, i.members.map((m) => m.id)]),
+      [
+        [middle.id, 'Middle', 'link', []],
+        [top.id, 'Top', 'restricted', [`user:${bob.user.id}`]],
+      ],
+    );
+    // Bob has his role from Top: he sees both above.
+    assert.equal((expect(await share(app, bob.cookie, leaf.id), 200) as unknown as FolderShareView).inherited.length, 2);
+    // Cy has hers on Leaf only: nothing above it is shown to her.
+    const cys = expect(await share(app, cy.cookie, leaf.id), 200) as unknown as FolderShareView;
+    assert.deepEqual(cys.inherited, []);
+    assert.deepEqual(cys.cloud.members.map((m) => m.id), [`user:${cy.user.id}`]);
+    expect(await share(app, cy.cookie, top.id), 404, 'not_found');
+  } finally {
+    await app.close();
+  }
+});
+
+test("a folder's link: a signed-in person joins and goes to the folder's page, an anonymous one signs in first; off, restricted or reset, it does not work", async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const dan = await app.person('Dan');
+    const box = await create(app, ada.cookie, 'Box');
+    const board = await app.artifact(ada.user);
+    expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: box.id }), 200);
+    const view = await change(app, ada.cookie, box.id, { access: 'link', links: { commenter: true } });
+    const token = tokenOf(view.links.commenter?.url);
+
+    // Anonymous: to the sign-in, which comes back here.
+    const anonymous = await app.fetch(`/s/${token}`);
+    assert.equal(anonymous.status, 303);
+    assert.equal(anonymous.headers.get('location'), `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/s/${token}` })}`);
+
+    // A request that is not the person's own visit asks first and joins nobody.
+    const framed = await app.fetch(`/s/${token}`, { cookie: dan.cookie, headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate' } });
+    assert.equal(framed.status, 200);
+    assert.match(await framed.text(), /<form method="post">/);
+    assert.equal(await opens(app, dan.cookie, board.id), false);
+
+    // Signed in: joins, lands on the folder's page, and opens what is in it with the link's role.
+    const joined = await app.fetch(`/s/${token}`, { cookie: dan.cookie });
+    assert.equal(joined.status, 303);
+    assert.equal(joined.headers.get('location'), `/f/${box.id}`);
+    assert.deepEqual((await app.catalog.listFolderGuests(box.id)).map((g) => g.userId), [dan.user.id]);
+    assert.equal(((await call(app, `artifact?id=${board.id}`, dan.cookie)).body as { role?: string }).role, 'commenter');
+    const dans = ((await call(app, 'folders', dan.cookie)).body.folders as FolderView[]).find((f) => f.id === box.id);
+    assert.equal(dans?.role, 'commenter');
+    assert.ok(app.heard['access-changed'].some((e) => e.id === board.id));
+    assert.equal((await app.catalog.listAudit({ actionPrefix: 'folder.join' })).length, 1);
+    // Again: straight to the page.
+    assert.equal((await app.fetch(`/s/${token}`, { cookie: dan.cookie })).headers.get('location'), `/f/${box.id}`);
+
+    const dead = async (path: string, cookie?: string): Promise<void> => {
+      const response = await app.fetch(path, { ...(cookie ? { cookie } : {}) });
+      assert.equal(response.status, 404, path);
+      assert.match(await response.text(), /This link does not work/);
+    };
+    // The link off: it does not work, and Dan's role through it is gone.
+    await change(app, ada.cookie, box.id, { links: { commenter: false } });
+    await dead(`/s/${token}`, dan.cookie);
+    assert.equal(await opens(app, dan.cookie, board.id), false);
+    // On again but the folder restricted: still not.
+    await change(app, ada.cookie, box.id, { links: { commenter: true }, access: 'restricted' });
+    await dead(`/s/${token}`, dan.cookie);
+    await dead(`/s/${token}`);
+    assert.equal(await opens(app, dan.cookie, board.id), false);
+    await change(app, ada.cookie, box.id, { access: 'link' });
+    assert.ok(await opens(app, dan.cookie, board.id), 'Dan is back while the link works');
+    // Reset: the old address is dead, the people who opened it are out, the new one works.
+    const reset = await change(app, ada.cookie, box.id, { reset: ['commenter'] });
+    const fresh = tokenOf(reset.links.commenter?.url);
+    assert.notEqual(fresh, token);
+    await dead(`/s/${token}`, dan.cookie);
+    assert.equal(await opens(app, dan.cookie, board.id), false);
+    assert.equal((await app.fetch(`/s/${fresh}`, { cookie: dan.cookie })).headers.get('location'), `/f/${box.id}`);
+    assert.ok(await opens(app, dan.cookie, board.id));
+    // An artifact's link still works as before beside them.
+    await app.catalog.setGeneralAccess(board.id, 'link');
+    const artifactLink = await app.catalog.createLink(board.id, 'viewer');
+    assert.equal((await app.fetch(`/s/${artifactLink.token}`, { cookie: (await app.person('Fay')).cookie })).headers.get('location'), `/a/${board.id}`);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a folder's page /f/<id>: the home page in that folder for whoever has a role; sign in first; the same page for no role and no folder", async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const box = await create(app, ada.cookie, 'Box');
+
+    const page = await app.fetch(`/f/${box.id}`, { cookie: ada.cookie });
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+    const boot = bootOf(await page.text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
+    assert.deepEqual(boot.folderPage, { id: box.id });
+    assert.equal(boot.cloud?.user?.id, ada.user.id);
+    assert.match(boot.cloud?.signInUrl ?? '', new RegExp(encodeURIComponent(`/f/${box.id}`)));
+
+    const anonymous = await app.fetch(`/f/${box.id}`);
+    assert.equal(anonymous.status, 303);
+    assert.equal(anonymous.headers.get('location'), `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/f/${box.id}` })}`);
+
+    const stranger = await app.fetch(`/f/${box.id}`, { cookie: bob.cookie });
+    const nowhere = await app.fetch('/f/fld_0000000000nothere0000', { cookie: bob.cookie });
+    assert.equal(stranger.status, 403);
+    assert.equal(nowhere.status, 403, 'a folder that is not there answers as one that is not shared');
+    const text = await stranger.text();
+    assert.match(text, /This folder is not shared with you/);
+    assert.doesNotMatch(text, /Box/);
+    assert.equal((await nowhere.text()).replace(/fld_[0-9a-z]+/g, ''), text.replace(/fld_[0-9a-z]+/g, ''));
+
+    await change(app, ada.cookie, box.id, { members: { [`user:${bob.user.id}`]: 'viewer' } });
+    const shared = await app.fetch(`/f/${box.id}`, { cookie: bob.cookie });
+    assert.equal(shared.status, 200);
+    assert.deepEqual((bootOf(await shared.text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot).folderPage, { id: box.id });
+  } finally {
+    await app.close();
+  }
+});
+
+test('the guards folder.share and folder.move refuse with their sentence, and nothing changes', async () => {
+  const asked: Array<{ action: string; detail: Record<string, unknown>; artifact?: { id: string } }> = [];
+  const app = await makeApp({
+    plugins: [
+      {
+        plugin: {
+          id: 'folders',
+          apiVersion: 1,
+          guard: (input: (typeof asked)[number]) => {
+            asked.push(input);
+            if (input.action === 'folder.share' && (input.detail.changes as { access?: string }).access === 'link') return { deny: 'No links here.' };
+            if (input.action === 'folder.move' && (input.detail.gains as { people: number }).people > 1) return { deny: 'Not to so many.' };
+            return undefined;
+          },
+        },
+      },
+    ],
+  });
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const cy = await app.person('Cy');
+    const box = await create(app, ada.cookie, 'Box');
+    const board = await app.artifact(ada.user);
+
+    const refused = expect(await call(app, 'folder.share', ada.cookie, { id: box.id, access: 'link' }), 403, 'not_granted');
+    assert.equal(refused.message, 'No links here.');
+    assert.equal((await app.catalog.getFolder(box.id))?.generalAccess, 'restricted');
+    const share = asked.find((a) => a.action === 'folder.share')!;
+    assert.deepEqual(share.detail.folder, { id: box.id, name: 'Box', owner: ada.user.id });
+
+    await change(app, ada.cookie, box.id, { members: { [`user:${bob.user.id}`]: 'viewer', [`user:${cy.user.id}`]: 'viewer' } });
+    const preview = expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: box.id }), 409, 'move_preview_required').preview as FolderMovePreview;
+    assert.equal(asked.filter((a) => a.action === 'folder.move').length, 0, 'asked only once the move is confirmed');
+    const denied = expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: box.id, confirm: preview.digest }), 403, 'not_granted');
+    assert.equal(denied.message, 'Not to so many.');
+    assert.equal(await app.catalog.artifactFolderId(board.id), null);
+    assert.equal(await opens(app, bob.cookie, board.id), false);
+    const move = asked.find((a) => a.action === 'folder.move')!;
+    assert.deepEqual(move.detail, { kind: 'artifact', id: board.id, from: null, to: box.id, gains: { people: 2, link: false }, loses: { people: 0, link: false } });
+    assert.equal(move.artifact?.id, board.id);
+    // A move that changes nothing is not asked.
+    const other = await create(app, ada.cookie, 'Other');
+    const before = asked.length;
+    expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: other.id }), 200);
+    assert.equal(asked.length, before);
+  } finally {
+    await app.close();
+  }
+});

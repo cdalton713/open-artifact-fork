@@ -301,6 +301,32 @@ export interface GuardDetails {
   'mcp.connect': { client: { id: string; name: string } };
   /** A request to the owner's agent from the Ask pane. */
   'agent.ask': { text: string; label?: string };
+  /**
+   * A change of who may open a library folder on the site, and so everything in it (`changes` as an artifact's
+   * `share.change`; `access` is `restricted` or `link`). `folder.owner` is the user id of the tree's owner.
+   */
+  'folder.share': { folder: FolderRef; changes: ShareChanges };
+  /**
+   * Moving an artifact or a folder into or out of shared folders, asked only when that changes who may open it, once
+   * the person confirmed it: the folder ids it leaves and joins (`null`: the top level), and how many people (a person,
+   * an address, a domain or a group each) and whether open links it gains and loses through them. An artifact moved
+   * comes as the guard's `artifact` too.
+   */
+  'folder.move': {
+    kind: 'artifact' | 'folder';
+    id: string;
+    from: string | null;
+    to: string | null;
+    gains: { people: number; link: boolean };
+    loses: { people: number; link: boolean };
+  };
+}
+
+/** A library folder as guards see it: its id, its name, and the user id of its tree's owner. */
+export interface FolderRef {
+  id: string;
+  name: string;
+  owner: string;
 }
 
 /** A guarded action's name. */

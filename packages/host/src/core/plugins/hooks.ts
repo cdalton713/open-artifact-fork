@@ -36,6 +36,8 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
   'type.publish': ['POST /api/open-artifacts.link.types.import'],
   'mcp.connect': ['POST /oauth/authorize (approve)'],
   'agent.ask': ['POST /api/open-artifacts.artifacts.ask'],
+  'folder.share': ['POST /api/open-artifacts.folder.share'],
+  'folder.move': ['POST /api/open-artifacts.folders.move (a move that changes who can open it, once confirmed)'],
 };
 
 async function ask<A extends keyof GuardDetails>(ctx: GuardCtx, action: A, principal: Principal, artifact: ArtifactRow | undefined, detail: GuardDetails[A]): Promise<void> {
@@ -56,6 +58,8 @@ export const guards = {
   typePublish: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['type.publish']) => ask(ctx, 'type.publish', principal, undefined, detail),
   mcpConnect: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['mcp.connect']) => ask(ctx, 'mcp.connect', principal, undefined, detail),
   ask: (ctx: GuardCtx, principal: Principal, artifact: ArtifactRow, detail: GuardDetails['agent.ask']) => ask(ctx, 'agent.ask', principal, artifact, detail),
+  folderShare: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['folder.share']) => ask(ctx, 'folder.share', principal, undefined, detail),
+  folderMove: (ctx: GuardCtx, principal: Principal, artifact: ArtifactRow | undefined, detail: GuardDetails['folder.move']) => ask(ctx, 'folder.move', principal, artifact, detail),
 };
 
 /**

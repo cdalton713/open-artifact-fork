@@ -113,6 +113,11 @@ export function eventRoutes<C extends EventStreamCtx>(router: Router<C>): void {
           ctx.events.on('artifact-touched', ({ id, author, paths }) => offer(id, { type: 'artifacts/changed', id, author, paths })),
           ctx.events.on('artifact-changed', ({ id }) => offer(id, { type: 'artifacts/changed', id })),
           ctx.events.on('access-changed', ({ id }) => offer(id, { type: 'artifacts/changed', id })),
+          // A folder changed: a signed-in person's page reads its folders again (it lists only those it may see). Not
+          // told to a stream without a person: a guest or an anonymous visitor has no folders.
+          ctx.events.on('folders-changed', () => {
+            if (person) send(`data: ${JSON.stringify({ type: 'folders/changed' } satisfies LibraryEvent)}\n\n`);
+          }),
           // Where a request sent from the artifact stands on its owner's computer: the Ask pane follows its own by id.
           ctx.events.on('request-state', ({ id, request, kind, state }) => offer(id, { type: 'request/state', artifactId: id, id: request, kind, state })),
           // The owner's computer came or went: their artifacts this stream knows change (their `agent`, the Ask pane's

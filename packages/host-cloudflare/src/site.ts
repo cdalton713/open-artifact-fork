@@ -61,6 +61,8 @@ import {
   purgeExpiredTrash,
   Router,
   shareRoutes,
+  folderRoutes,
+  folderShareRoutes,
   signPageToken,
   json,
   emitEvent,
@@ -159,7 +161,9 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   libraryRoutes(library);
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
+  folderRoutes(router);
   shareRoutes(router);
+  folderShareRoutes(router);
   linkRoutes(router);
   connectedAppRoutes(router);
   cloudflareLinkRoutes(router, site);
@@ -356,6 +360,10 @@ export class Site {
       refreshAccess: async (id) => {
         this.access.invalidate(id);
         await this.room(id).refresh();
+      },
+      refreshAllAccess: async () => {
+        this.access.invalidate();
+        await this.hub.refreshRooms();
       },
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {

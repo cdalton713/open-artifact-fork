@@ -21,6 +21,7 @@ import type { ShareChanges } from '@openartifactsai/host-plugin';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import type { AppCtx } from './services.ts';
 import { personOf, reach } from './views.ts';
+import { folderLinkVisit } from './folder-share.ts';
 
 /** The link roles, most powerful first. */
 export const SHARE_ROLES: readonly ShareRole[] = ['editor', 'commenter', 'viewer'];
@@ -37,7 +38,7 @@ const GROUP_PART = /^[A-Za-z0-9._@-][A-Za-z0-9._@ /-]{0,127}$/;
 const LINK_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 const DOCS_TARGET = /^[a-zA-Z0-9_-]{1,128}$/;
 
-const isShareRole = (value: unknown): value is ShareRole => value === 'editor' || value === 'commenter' || value === 'viewer';
+export const isShareRole = (value: unknown): value is ShareRole => value === 'editor' || value === 'commenter' || value === 'viewer';
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
 
@@ -55,12 +56,12 @@ export function mayManage(access: Pick<CachedAccess, 'principal' | 'role'>): boo
 // ---- the view ------------------------------------------------------------------------------------------------------
 
 /** The share link address of a token. */
-function linkUrl(ctx: AppCtx, token: string): string {
+export function linkUrl(ctx: AppCtx, token: string): string {
   return `${ctx.config.appOrigin}/s/${token}`;
 }
 
 /** The roles a link may have on this host (at most `linkMaxRole`). */
-function linkRoles(ctx: AppCtx): ShareRole[] {
+export function linkRoles(ctx: AppCtx): ShareRole[] {
   return SHARE_ROLES.filter((role) => roleAtLeast(ctx.config.linkMaxRole, role));
 }
 
@@ -86,8 +87,8 @@ async function linksOf(ctx: AppCtx, artifactId: string, create: boolean): Promis
   return byRole;
 }
 
-/** A grant as a Share panel member. */
-function memberOf(grant: GrantRecord, users: ReadonlyMap<string, UserRecord>, manager: boolean): CloudMember | null {
+/** A grant (an artifact's or a folder's) as a Share panel member. */
+export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'role'>, users: ReadonlyMap<string, UserRecord>, manager: boolean): CloudMember | null {
   switch (grant.subjectKind) {
     case 'user': {
       const user = users.get(grant.subject);
@@ -185,8 +186,11 @@ type Step =
   | { kind: 'reset'; role: ShareRole }
   | { kind: 'guest'; id: string; role: ShareRole | null };
 
-/** A member id (`user:`, `email:`, `domain:`, `group:<provider>:<name>`) as a grant subject, checked. */
-async function subjectOf(ctx: AppCtx, artifact: ArtifactRow, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
+/**
+ * A member id (`user:`, `email:`, `domain:`, `group:<provider>:<name>`) as a grant subject, checked. `artifact` is what
+ * is shared (an artifact, or a folder by its tree's owner): its owner is never a member.
+ */
+export async function subjectOf(ctx: AppCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
   const at = id.indexOf(':');
   const kind = at > 0 ? id.slice(0, at) : '';
   const value = at > 0 ? id.slice(at + 1) : '';
@@ -449,15 +453,13 @@ const LINK_WORDS = {
 } satisfies Record<PageLanguage, unknown>;
 
 /** The link page for a link that does not let anyone in. */
-async function goneLink(lang: PageLanguage): Promise<Response> {
+export async function goneLink(lang: PageLanguage): Promise<Response> {
   const w = LINK_WORDS[lang];
   return htmlPage({ title: w.goneTitle, lang, status: 404, body: `<h1>${escapeHtml(w.goneTitle)}</h1><p>${escapeHtml(w.gone)}</p>` });
 }
 
 /** The link and its artifact while the link lets people in (on, its artifact there and not restricted), else null. */
-async function workingLink(ctx: AppCtx, token: string): Promise<{ link: LinkRecord; artifact: ArtifactRow } | null> {
-  if (!LINK_TOKEN.test(token)) return null;
-  const link = await ctx.catalog.findLinkByToken(token);
+async function workingLink(ctx: AppCtx, link: LinkRecord | undefined): Promise<{ link: LinkRecord; artifact: ArtifactRow } | null> {
   if (!link || !link.enabled || !roleAtLeast(ctx.config.linkMaxRole, link.role)) return null;
   const artifact = await ctx.catalog.getArtifact(link.artifactId);
   if (!artifact || artifact.trashedAt !== null || artifact.generalAccess === 'restricted') return null;
@@ -479,7 +481,7 @@ function destinationOf(request: Request, artifact: ArtifactRow): string {
 }
 
 /**
- * `/s/<token>`. A signed-in person joins at once (decision 20: a guest row with their user id, no cookie) unless
+ * `/s/<token>` (a folder's link is `folder-share.ts`'s). A signed-in person joins at once (decision 20: a guest row with their user id, no cookie) unless
  * they already have at least the link's role. Anyone else: `GET` shows the name form (straight in for a guest
  * already in through this link); `POST` joins and sets the guest cookie (decision 18). A link that is off, reset,
  * over the host's maximum, or whose artifact is restricted, trashed or gone, "does not work".
@@ -487,7 +489,14 @@ function destinationOf(request: Request, artifact: ArtifactRow): string {
 export function linkRoutes(router: Router<AppCtx>): void {
   const handle = async (request: Request, ctx: AppCtx & { params: Record<string, string> }): Promise<Response> => {
     const lang = pageLanguage(request);
-    const found = await workingLink(ctx, ctx.params.token ?? '');
+    const token = ctx.params.token ?? '';
+    const artifactLink = LINK_TOKEN.test(token) ? await ctx.catalog.findLinkByToken(token) : undefined;
+    // Not an artifact's link: maybe a library folder's (`folder-share.ts`).
+    if (!artifactLink && LINK_TOKEN.test(token)) {
+      const folderLink = await ctx.catalog.findFolderLinkByToken(token);
+      if (folderLink) return folderLinkVisit(request, ctx, folderLink, lang);
+    }
+    const found = await workingLink(ctx, artifactLink);
     if (!found) return goneLink(lang);
     const { link, artifact } = found;
     const to = destinationOf(request, artifact);

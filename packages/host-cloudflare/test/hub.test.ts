@@ -96,7 +96,7 @@ test('a stream that leaves releases its listeners; an idle one is written a hear
   await stream.close();
   const deadline = Date.now() + 2000;
   while (hub.stats().streams !== 0 && Date.now() < deadline) await tick(20);
-  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0 });
+  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, 'folders-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0 });
   assert.equal(hub.stats().streams, 0);
 });
 
