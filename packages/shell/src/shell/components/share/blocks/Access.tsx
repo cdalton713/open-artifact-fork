@@ -1,0 +1,86 @@
+/**
+ * A card's general access: who can open it without being named.
+ *
+ * - This network keeps its two choices: this computer only, or anyone on the network with a link (and where it can
+ *   be opened).
+ * - A site offers exactly the levels it has (`accessChoices`): a select of those, or the level as text where it is
+ *   read-only here.
+ */
+
+import type { GeneralAccess, ShareView } from '@openartifactsai/protocol';
+import { Lock, Network } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { cn } from '@openartifactsai/ui';
+import { t } from '../../../../lib/i18n.ts';
+import { shownAddresses } from '../../../model.ts';
+import { ACCESS_ICON, ACCESS_NAME, ACCESS_NOTE, Circle, Label, PanelMenu, ROW, selectTrigger } from '../parts.tsx';
+import type { ShareChange } from './People.tsx';
+
+/** This network: only this computer, or anyone on the network with a link; where it can be opened. */
+export function NetworkAccess({ view, change }: { view: ShareView; change: ShareChange }) {
+  const addresses = shownAddresses(view);
+  const where = view.lan ? (view.addresses?.length ? t('onNetworkAt', { addresses: addresses.join(' · ') }) : t('noAddress')) : t('whereOff');
+  const port = view.port ? `:${view.port}` : '';
+  return (
+    <div className={cn(ROW, 'items-start')}>
+      <Circle>{view.lan ? <Network className="size-4" /> : <Lock className="size-4" />}</Circle>
+      <div className="min-w-0 flex-1">
+        <PanelMenu
+          align="start"
+          trigger={selectTrigger(view.lan ? t('onLan') : t('onlyThisComputer'), { 'aria-label': t('generalAccess') }, true)}
+          items={[
+            { key: 'here', label: t('onlyThisComputer'), sub: t('onlyHereSub'), checked: !view.lan, run: () => view.lan && void change({ lan: false }) },
+            { key: 'lan', label: t('onLan'), sub: t('onLanSub'), checked: view.lan, run: () => !view.lan && void change({ lan: true }) },
+          ]}
+        />
+        <div className="break-words text-xs text-fg-muted">{where}</div>
+        {view.lan && view.tailnet ? <div className="mt-0.5 break-words text-xs text-fg-muted">{t('onTailnet', { address: `${view.tailnet.address}${port}` })}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A site's general access: a select of `choices` (the levels the site offers), or, with `onPick` absent, the level
+ * as text. A level the site does not offer is never in the list.
+ */
+export function SiteAccess({ current, choices, onPick }: { current: GeneralAccess; choices: readonly GeneralAccess[]; onPick?: ((access: GeneralAccess) => void) | undefined }) {
+  const pickable = !!onPick && choices.length > 1;
+  return (
+    <div className={cn(ROW, 'items-start')} data-share-access={current}>
+      <Circle>{ACCESS_ICON[current]}</Circle>
+      <div className="min-w-0 flex-1">
+        {pickable ? (
+          <PanelMenu
+            align="start"
+            trigger={selectTrigger(t(ACCESS_NAME[current]), { 'aria-label': t('generalAccess') }, true)}
+            items={choices.map((access) => ({
+              key: access,
+              label: t(ACCESS_NAME[access]),
+              sub: t(ACCESS_NOTE[access]),
+              checked: access === current,
+              run: () => {
+                if (access !== current) onPick(access);
+              },
+            }))}
+          />
+        ) : (
+          <div className="flex min-h-8 items-center font-medium" aria-label={t('generalAccess')}>
+            {t(ACCESS_NAME[current])}
+          </div>
+        )}
+        <div className="break-words text-xs text-fg-muted">{t(ACCESS_NOTE[current])}</div>
+      </div>
+    </div>
+  );
+}
+
+/** The block: its label and one of the two above. */
+export function AccessBlock({ children }: { children: ReactNode }) {
+  return (
+    <section data-share-block="access">
+      <Label>{t('generalAccess')}</Label>
+      {children}
+    </section>
+  );
+}

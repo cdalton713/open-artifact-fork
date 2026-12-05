@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareView, ShellBoot, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
 import type { DataPublishInfo } from '../lib/api.ts';
 import type { CloudInfo, ConnectStart, RemoteInfo } from '../lib/publish.ts';
 import { withAsk, withoutAsks } from './grant.ts';
@@ -106,6 +106,43 @@ export interface WebShareState {
   error: string;
 }
 
+/** Signing this computer in to one site from its card. */
+export type SiteSignIn = { step: 'starting' } | { step: 'code'; start: SiteSignInStart } | { step: 'failed'; error: string };
+
+/** The confirmation before a first share to a site: its facts loading, or shown. */
+export type ShareConfirm = { step: 'loading'; site: string; sync: SyncMode } | { step: 'open'; site: string; facts: ShareFacts };
+
+/** Adding a site from the panel's last row, step by step. */
+export type AddSite =
+  | { step: 'closed' }
+  | { step: 'form'; address: string; error: string }
+  | { step: 'probing'; address: string }
+  | { step: 'probed'; address: string; probe: SiteProbe; insecure: boolean; error: string }
+  | { step: 'starting'; address: string; probe: SiteProbe }
+  | { step: 'code'; start: SiteSignInStart }
+  | { step: 'done'; site: string; name: string }
+  | { step: 'failed'; address: string; error: string };
+
+/** The Share tab's site cards (`GET shares`), from a daemon that has sites. */
+export interface SharingState {
+  /** `GET shares?id=`; `null` until read. */
+  view: SharesView | null;
+  /** The daemon has no `shares` (an older one): the panel shows its older sections. */
+  missing: boolean;
+  /** Which cards are open, by site; `null` until the first view (`openCards`). */
+  open: Record<string, boolean> | null;
+  /** The way of sharing the person picked on a card not shared yet, by site. */
+  picked: Record<string, SyncMode>;
+  /** What runs now: `<site>:<what>`. */
+  busy: string | null;
+  /** The last failure on each card, by site, in plain words. */
+  errors: Record<string, string>;
+  /** Sign-ins started from a card, by site. */
+  signIns: Record<string, SiteSignIn>;
+  confirm: ShareConfirm | null;
+  add: AddSite;
+}
+
 /** State of the Shell. */
 export interface ShellState {
   /** What the daemon injected; `null` until known. */
@@ -144,6 +181,7 @@ export interface ShellState {
   share: ShareState;
   publish: PublishState;
   webShare: WebShareState;
+  sharing: SharingState;
   /** The "Ask agent" pane is open. */
   askOpen: boolean;
   /** The person opened the pane themselves (not the Shell, by itself): its message box takes the focus. */
@@ -205,6 +243,7 @@ export interface ShellActions {
   patchShare(patch: Partial<ShareState>): void;
   patchPublish(patch: Partial<PublishState>): void;
   patchWebShare(patch: Partial<WebShareState>): void;
+  patchSharing(patch: Partial<SharingState>): void;
   setAskOpen(open: boolean, options?: { byPerson?: boolean }): void;
   setSent(sent: SentMessage[]): void;
   setAskStatus(status: string): void;
@@ -227,6 +266,7 @@ export interface ShellActions {
 
 const EMPTY_SHARE: ShareState = { view: null, unsupported: false, error: '', exports: null, copied: null };
 const EMPTY_WEB_SHARE: WebShareState = { account: null, status: null, signIn: { step: 'idle' }, confirm: { step: 'closed' }, busy: null, error: '' };
+const EMPTY_SHARING: SharingState = { view: null, missing: false, open: null, picked: {}, busy: null, errors: {}, signIns: {}, confirm: null, add: { step: 'closed' } };
 const EMPTY_PUBLISH: PublishState = { remotes: null, cloud: null, missing: false, connect: { step: 'closed' }, busy: null, error: '', data: null };
 
 /** The Shell's store. */
@@ -250,6 +290,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   share: EMPTY_SHARE,
   publish: EMPTY_PUBLISH,
   webShare: EMPTY_WEB_SHARE,
+  sharing: EMPTY_SHARING,
   askOpen: false,
   askByPerson: false,
   sent: [],
@@ -324,6 +365,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   patchShare: (patch) => set((state) => ({ share: { ...state.share, ...patch } })),
   patchPublish: (patch) => set((state) => ({ publish: { ...state.publish, ...patch } })),
   patchWebShare: (patch) => set((state) => ({ webShare: { ...state.webShare, ...patch } })),
+  patchSharing: (patch) => set((state) => ({ sharing: { ...state.sharing, ...patch } })),
   setAskOpen: (askOpen, options) => set({ askOpen, askByPerson: askOpen && !!options?.byPerson }),
   setSent: (sent) => set({ sent }),
   setAskStatus: (askStatus) => set({ askStatus }),

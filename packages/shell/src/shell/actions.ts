@@ -39,6 +39,7 @@ import { command, filesChanged, openExternal, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
+import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
 const notify = (title: string): void => {
@@ -1150,6 +1151,8 @@ export function startEvents(): () => void {
         void refreshRemotes();
         // Shared to the web or stopped (here or from the command line).
         if (useShell.getState().webShare.status) void refreshWebShare();
+        // The Share tab's site cards, while they show.
+        if (useShell.getState().shareOpen && useShell.getState().sharing.view) void refreshShares();
         // A static entry's files changed: the page applies them itself or the frame loads again.
         if (event.paths?.length && boot.pageKind === 'static') filesChanged(event.paths);
         break;
@@ -1183,12 +1186,18 @@ export function startEvents(): () => void {
         if (event.id !== boot.id) return;
         const status = useShell.getState().webShare.status;
         if (status) useShell.getState().patchWebShare({ status: { ...status, progress: event.progress } });
-        if (event.progress.phase === 'done' || event.progress.phase === 'failed') void refreshWebShare();
+        // The site card that shows the snapshot.
+        showSnapshotProgress(event.progress);
+        if (event.progress.phase === 'done' || event.progress.phase === 'failed') {
+          void refreshWebShare();
+          void refreshShares();
+        }
         break;
       }
       case 'webshare/account':
         // Signed in or out (here, in another tab, or from the command line).
         void refreshWebShare();
+        void refreshShares();
         break;
       default:
         break;
