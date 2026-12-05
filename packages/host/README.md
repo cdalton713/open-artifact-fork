@@ -287,7 +287,8 @@ made with it is still needed.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OA_AUTH` | `[{"kind":"owner-key"}]` | A JSON array of sign-in methods; see [Sign-in](#sign-in). |
+| `OA_AUTH` | `[{"kind":"owner-key"}]` | A JSON array of sign-in methods; `[]` for none, so people sign in only through plugins; see [Sign-in](#sign-in). |
+| `OA_ACCOUNT_LINKING` | `email` | `email`: a first sign-in whose verified email an existing account has signs in as that account. `off`: only the same provider and subject find an account; see [Accounts and sharing](#accounts-and-sharing). |
 | `OA_OWNERS` | none | Site admins, as comma-separated emails. They can open and manage every artifact. |
 | `OA_SIGNUP` | `invite` | Who can create an account: `owners-only`, `invite`, `domain:<name>` or `open`. |
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
@@ -360,6 +361,20 @@ GitHub and the owner key together:
 OA_AUTH='[{"kind":"owner-key"},{"kind":"github","clientId":"Iv1.…","clientSecret":"…"}]'
 ```
 
+**Only plugins** (`OA_AUTH=[]`). No built-in method at all: people sign in through a plugin's `auth.signIn` button,
+or a plugin's `auth.authenticate` recognises them (see [Plugins](../../docs/plugins.md)). `OA_OWNER_KEY` is not
+needed, `POST /auth/owner-key` answers 404 like any unknown route, and the sign-in page shows only the plugins'
+buttons. At least one running plugin must offer `auth.signIn` or `auth.authenticate`: otherwise the host refuses to
+start (`OA_AUTH: is [] (no built-in sign-in), but no plugin that runs offers …`), `plugin check` says the same, and a
+Worker answers that sentence to every request. Make someone an admin with `OA_OWNERS`, and let people in with
+`OA_SIGNUP`, as for any other method.
+
+**Straight to the provider.** When the site has exactly one sign-in method and it is a redirect (one OIDC or GitHub
+provider, or one plugin's `auth.signIn`), `GET /auth/sign-in?return_to=…` answers 303 to that method's start, with
+`return_to` kept, for someone who is not signed in. `GET /auth/sign-in?choose=1` shows the page anyway. A failed or
+refused sign-in does not go round again: the callback answers the sign-in page with the reason and a "Try again with …"
+button. The owner key and Cloudflare Access are never redirected to.
+
 ## Accounts and sharing
 
 `OA_SIGNUP` decides who gets an account the first time they sign in:
@@ -371,6 +386,18 @@ OA_AUTH='[{"kind":"owner-key"},{"kind":"github","clientId":"Iv1.…","clientSecr
 
 The site admins are the `OA_OWNERS` emails, plus the owner-key user. If `OA_OWNERS` is empty, the first user ever
 created is also an admin.
+
+**Linking by email** (`OA_ACCOUNT_LINKING`). By default (`email`), a sign-in the site has not seen before (a new
+provider and subject) whose verified email an existing account has is linked to that account: one person, several
+ways in. Turn it off (`off`) when your identity provider can give an address to someone else over time (an address
+freed by a deleted account and taken by a new person): then only the same provider and subject find an account, and
+a new identity always makes a new account, even when its address is in use. Addresses stay unique among accounts, so
+the address moves to whoever last signed in proving it: the account that had it keeps everything else, its email is
+emptied, and the move is audited (`user.email_moved`). What follows an address follows the person who proves it now:
+email shares and invitations that are still addressed to the email, and admin by `OA_OWNERS` (an account made admin
+earlier stays admin until an admin changes it). A share made to an address after someone signed in with it went to
+that account and stays with it. The cost: one person who signs in two ways (or two providers) gets two accounts, and
+the address goes back and forth between them as they sign in.
 
 Sharing works like this:
 

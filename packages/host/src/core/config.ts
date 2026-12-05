@@ -9,7 +9,8 @@
  * | `OA_APP_ORIGIN` | `http://localhost:4900` |
  * | `OA_CONTENT_ORIGIN` | `http://{id}.content.localhost:4900` |
  * | `OA_SIGNING_KEYS` | required: comma-separated, each at least 32 characters; the first signs |
- * | `OA_AUTH` | `[{"kind":"owner-key"}]` (JSON array of `AuthConfig`) |
+ * | `OA_AUTH` | `[{"kind":"owner-key"}]` (JSON array of `AuthConfig`; `[]`: no built-in sign-in, plugins only) |
+ * | `OA_ACCOUNT_LINKING` | `email` (`email`, `off`): whether a new sign-in links to the user with its verified e-mail address |
  * | `OA_OWNERS` | none (comma-separated emails) |
  * | `OA_SIGNUP` | `invite` (`owners-only`, `invite`, `domain:<name>`, `open`) |
  * | `OA_LINK_MAX_ROLE` | `editor` |
@@ -36,7 +37,7 @@
  */
 
 import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
-import type { AuthConfig, HostConfig, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
+import type { AccountLinking, AuthConfig, HostConfig, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
 export const DEFAULT_APP_ORIGIN = 'http://localhost:4900';
@@ -84,6 +85,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   if (signingKeys.some((key) => key.length < MIN_SIGNING_KEY_LENGTH)) throw new ConfigError('OA_SIGNING_KEYS', `every key must be at least ${MIN_SIGNING_KEY_LENGTH} characters.`);
 
   const auth = parseAuth(value('OA_AUTH'));
+  const accountLinking = parseAccountLinking(value('OA_ACCOUNT_LINKING'));
   const owners = (value('OA_OWNERS') ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
   for (const email of owners) if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ConfigError('OA_OWNERS', `"${email}" is not an email address.`);
 
@@ -108,6 +110,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     contentOrigin,
     signingKeys,
     auth,
+    accountLinking,
     owners,
     signup,
     linkMaxRole,
@@ -276,7 +279,17 @@ function siteOf(url: URL): string {
   return `${url.protocol}//${labels.slice(-take).join('.')}`;
 }
 
-/** `OA_AUTH`: a JSON array of sign-in methods. */
+/** `OA_ACCOUNT_LINKING`: `email` (the default) or `off`. */
+function parseAccountLinking(text: string | undefined): AccountLinking {
+  const v = (text ?? 'email').toLowerCase();
+  if (v === 'email' || v === 'off') return v;
+  throw new ConfigError('OA_ACCOUNT_LINKING', `must be email or off, not "${text}".`);
+}
+
+/**
+ * `OA_AUTH`: a JSON array of sign-in methods. `[]` is no built-in method at all: people then sign in only through
+ * plugins, which the platform checks once the plugins are loaded ({@link signInMethodsProblem}).
+ */
 function parseAuth(text: string | undefined): AuthConfig[] {
   const variable = 'OA_AUTH';
   if (!text) return [{ kind: 'owner-key' }];
@@ -286,7 +299,7 @@ function parseAuth(text: string | undefined): AuthConfig[] {
   } catch {
     throw new ConfigError(variable, 'is not JSON (expected an array such as [{"kind":"owner-key"}]).');
   }
-  if (!Array.isArray(value) || value.length === 0) throw new ConfigError(variable, 'must be a non-empty JSON array of sign-in methods.');
+  if (!Array.isArray(value)) throw new ConfigError(variable, 'must be a JSON array of sign-in methods ([] for none: sign-in through plugins only).');
   const ids = new Set<string>();
   return value.map((entry: unknown, index): AuthConfig => {
     const where = `entry ${index}`;
@@ -351,6 +364,17 @@ function parseAuth(text: string | undefined): AuthConfig[] {
     ids.add(key);
     return out;
   });
+}
+
+/**
+ * Why the site has no way to sign in, or null when it has one (a sentence for a {@link ConfigError} on `OA_AUTH`): with `OA_AUTH=[]` (no built-in method) at least one
+ * running plugin must offer `auth.signIn` or `auth.authenticate`. Asked once the plugins are loaded: the Node host
+ * refuses to start on it, and the app handler answers every request with it (a Worker reports it there).
+ */
+export function signInMethodsProblem(config: Pick<HostConfig, 'auth'>, plugins: { hasSignIn?: boolean; hasAuthenticate?: boolean } | null | undefined): string | null {
+  if (config.auth.length > 0) return null;
+  if (plugins?.hasSignIn || plugins?.hasAuthenticate) return null;
+  return 'is [] (no built-in sign-in), but no plugin that runs offers auth.signIn or auth.authenticate, so nobody could sign in. List such a plugin in the plugin list (OA_PLUGINS), or give OA_AUTH a sign-in method.';
 }
 
 /**

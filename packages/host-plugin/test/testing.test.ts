@@ -164,6 +164,51 @@ test('sign-in round trip and sign-out', async () => {
   assert.equal(h.failures[0]!.reason, 'shape');
 });
 
+test('auth.signIn.state and {reject}: checked as the host checks them; the kit hands out and checks the state', async () => {
+  const signIn = (extra: Record<string, unknown>) => ({ id: 'sso', apiVersion: 1, auth: { signIn: { label: 'SSO', start: () => new Response(null, { status: 302 }), finish: () => ({ identity: { subject: 'a' } }), ...extra } } });
+  assert.throws(() => createPluginHarness(signIn({ state: 'yes' })), (e: unknown) => e instanceof PluginRefusedError && /auth\.signIn\.state must be true or false/.test(e.message));
+  assert.equal(createPluginHarness(signIn({})).plugin.signInState, false);
+
+  const given: Array<string | undefined> = [];
+  const h = createPluginHarness(
+    signIn({
+      state: true,
+      start: ({ state }: { state?: string }) => (given.push(state), Response.redirect(`https://sso.test/?state=${state}`, 302)),
+      finish: ({ request, state }: { request: Request; state?: string }) => {
+        given.push(state);
+        const who = new URL(request.url).searchParams.get('who');
+        return who === 'closed' ? { reject: '  Closed account.  ' } : who === 'blank' ? { reject: ' ' } : { identity: { subject: who } };
+      },
+    }),
+  );
+  await h.signInStart({ state: 'fixed-state' });
+  assert.equal(h.signInState, 'fixed-state');
+  const cb = (query: string) => new Request(`https://artifacts.example.test/auth/plugin:sso/callback?${query}`);
+  await assert.rejects(h.signInFinish(cb('state=other&who=ann')), /state does not match/);
+  assert.deepEqual(await h.signInFinish(cb('state=fixed-state&who=ann')), { identity: { subject: 'ann' } });
+  assert.equal(h.signInState, null, 'single use');
+  await assert.rejects(h.signInFinish(cb('state=fixed-state&who=ann')), /state does not match/);
+  await h.signInStart();
+  assert.deepEqual(await h.signInFinish(cb(`state=${h.signInState}&who=closed`)), { reject: 'Closed account.' });
+  await h.signInStart();
+  await assert.rejects(h.signInFinish(cb(`state=${h.signInState}&who=blank`)), /without a sentence/);
+  assert.deepEqual(given.slice(0, 2), ['fixed-state', 'fixed-state']);
+});
+
+test('ctx.host.users.bySubject, endSessions and usage in the kit', async () => {
+  const h = createPluginHarness({ id: 'probe', apiVersion: 1 });
+  const ann = h.addUser({ email: 'ann@example.com' });
+  h.bindSubject('plugin:probe', 's-1', ann);
+  assert.equal((await h.ctx.host.users.bySubject('plugin:probe', 's-1'))?.id, ann.id);
+  assert.equal(await h.ctx.host.users.bySubject('github', 's-1'), null);
+  h.addArtifact({ owner: ann.id });
+  h.addArtifact({ owner: ann.id, trashedAt: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(await h.ctx.host.usage(ann.id), { artifacts: 1, bytes: null });
+  assert.deepEqual(await h.ctx.host.users.endSessions(ann.id), { sessions: 0, tokens: 0 });
+  assert.deepEqual(h.endedSessions, [ann.id]);
+  assert.equal(h.audits.at(-1)!.action, 'user.sessions_ended');
+});
+
 test('definePlugin types ctx.config from the schema', () => {
   const plugin = definePlugin({
     id: 'typed',

@@ -94,6 +94,9 @@ export type AuthConfig =
   /** People signed in by Cloudflare Access in front of the site: `teamDomain` is `https://<team>.cloudflareaccess.com`, `aud` the application's AUD tag. */
   | { kind: 'cloudflare-access'; teamDomain: string; aud: string };
 
+/** {@link HostConfig.accountLinking}: link a new sign-in to the user with its verified e-mail address, or never. */
+export type AccountLinking = 'email' | 'off';
+
 /** Who may create an account. */
 export type SignupPolicy = 'owners-only' | 'invite' | `domain:${string}` | 'open';
 
@@ -105,7 +108,16 @@ export interface HostConfig {
   contentOrigin: string;
   /** HMAC secrets. The first signs; all verify. */
   signingKeys: string[];
+  /**
+   * The built-in sign-in methods (`OA_AUTH`). Empty (`OA_AUTH=[]`): none, so people sign in only through plugins
+   * (`auth.signIn`, `auth.authenticate`); a site where no running plugin offers either is a configuration error.
+   */
   auth: AuthConfig[];
+  /**
+   * `OA_ACCOUNT_LINKING`: whether a sign-in whose verified e-mail address an existing user has signs in as that user
+   * (`email`, the default) or only the same provider and subject finds a user (`off`). Absent reads as `email`.
+   */
+  accountLinking?: AccountLinking;
   /** Site admins, by (lower-case) email. */
   owners: string[];
   signup: SignupPolicy;

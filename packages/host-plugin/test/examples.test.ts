@@ -278,6 +278,30 @@ test('plan-limits: capabilities tells an account without live sharing how to get
   assert.deepEqual(h.failures, []);
 });
 
+test('plan-limits: freeArtifacts caps what an unpaid account keeps, counted by ctx.host.usage', async () => {
+  const h = createPluginHarness(await load('plan-limits'), { config: { paid: 'ann@example.com', freeArtifacts: 2 }, appOrigin: 'https://artifacts.example.test' });
+  const cy = h.addUser({ email: 'cy@example.net' });
+  const ann = h.addUser({ email: 'ann@example.com' });
+  const create = (user: typeof cy) => h.guard('artifact.create', { principal: h.userPrincipal(user), detail: { type: 'docs', title: 'Plan', via: 'mcp' } });
+  h.addArtifact({ owner: cy.id });
+  assert.deepEqual(await create(cy), { allowed: true });
+  h.addArtifact({ owner: cy.id });
+  h.addArtifact({ owner: cy.id, trashedAt: '2026-01-01T00:00:00.000Z' }); // the trash does not count
+  assert.deepEqual(await create(cy), { allowed: false, reason: 'Your plan keeps 2 artifacts: move one to the trash, or ask for more at https://artifacts.example.test/upgrade.' });
+  assert.deepEqual(await h.guard('artifact.import', { principal: h.userPrincipal(cy), detail: { type: null, bytes: 10, via: 'library' } }), {
+    allowed: false,
+    reason: 'Your plan keeps 2 artifacts: move one to the trash, or ask for more at https://artifacts.example.test/upgrade.',
+  });
+  // A paid account has no cap; a site that cannot count does not limit.
+  for (let i = 0; i < 3; i++) h.addArtifact({ owner: ann.id });
+  assert.deepEqual(await create(ann), { allowed: true });
+  const old = createPluginHarness(await load('plan-limits'), { config: { freeArtifacts: 1 }, features: [] });
+  const dee = old.addUser({ email: 'dee@example.net' });
+  old.addArtifact({ owner: dee.id });
+  assert.deepEqual(await old.guard('artifact.create', { principal: old.userPrincipal(dee), detail: { type: 'docs', title: 'Plan', via: 'mcp' } }), { allowed: true });
+  assert.deepEqual(h.failures, []);
+});
+
 test('plan-limits: an upgradePath that leaves the site is refused when the host starts', async () => {
   const plugin = await load('plan-limits');
   assert.throws(() => createPluginHarness(plugin, { config: { upgradePath: '//elsewhere.test/x' } }), /upgradePath/);

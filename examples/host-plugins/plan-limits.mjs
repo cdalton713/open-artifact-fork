@@ -13,6 +13,10 @@
  * - `guard` refuses the publish itself (`link.publish`), so a computer that ignores the panel (an older client, a
  *   script) is stopped too, with the same sentence.
  *
+ * `freeArtifacts` (default 0: no limit) caps how many artifacts an account not in `paid` keeps outside the trash:
+ * `guard` refuses a new one on the site (`artifact.create`, `artifact.import`) once the account has that many, counted
+ * by the site (`ctx.host.usage`). A site too old to count is not limited.
+ *
  * Only verified addresses count. Imports nothing.
  */
 
@@ -39,17 +43,27 @@ export default {
   config: {
     paid: { type: 'string', default: '', description: 'E-mail addresses and @domains with live sharing, comma-separated.' },
     upgradePath: { type: 'string', default: '/upgrade', description: 'The path on this site where an account asks for live sharing.' },
+    freeArtifacts: { type: 'number', default: 0, description: 'How many artifacts an account not in paid may keep (0: no limit).' },
   },
   validate(c) {
     if (!c.upgradePath.startsWith('/') || c.upgradePath.startsWith('//')) return 'upgradePath is a path on this site, starting with a single "/".';
+    if (!Number.isInteger(c.freeArtifacts) || c.freeArtifacts < 0) return 'freeArtifacts is a whole number, 0 or more.';
     return undefined;
   },
   capabilities({ principal }, ctx) {
     if (listed(emailOf(principal), ctx.config.paid)) return undefined;
     return { live: null, upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: upgradeUrl(ctx) } };
   },
-  guard({ action, principal }, ctx) {
-    if (action !== 'link.publish' || listed(emailOf(principal), ctx.config.paid)) return undefined;
-    return { deny: `Live sharing is not part of your plan. Ask for it at ${upgradeUrl(ctx)}.` };
+  async guard({ action, principal }, ctx) {
+    if (listed(emailOf(principal), ctx.config.paid)) return undefined;
+    if (action === 'link.publish') return { deny: `Live sharing is not part of your plan. Ask for it at ${upgradeUrl(ctx)}.` };
+    const limit = ctx.config.freeArtifacts;
+    if ((action === 'artifact.create' || action === 'artifact.import') && limit > 0 && ctx.host.supports('ctx.host.usage')) {
+      const userId = principal.kind === 'user' ? principal.id : principal.kind === 'agent' ? principal.user.id : null;
+      if (userId && (await ctx.host.usage(userId)).artifacts >= limit) {
+        return { deny: `Your plan keeps ${limit} artifact${limit === 1 ? '' : 's'}: move one to the trash, or ask for more at ${upgradeUrl(ctx)}.` };
+      }
+    }
+    return undefined;
   },
 };

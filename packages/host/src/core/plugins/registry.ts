@@ -33,6 +33,7 @@ import type {
   Principal as PluginPrincipal,
   UserInfo,
   UserPrincipal as PluginUserPrincipal,
+  Usage,
   WakePayload,
 } from '@openartifactsai/host-plugin';
 import {
@@ -75,7 +76,13 @@ export interface PluginServices {
   users: {
     get(id: string): Promise<UserInfo | null>;
     findByEmail(email: string): Promise<UserInfo | null>;
+    /** The user bound to a provider's subject, or null. */
+    bySubject(provider: string, subject: string): Promise<UserInfo | null>;
+    /** Ends every session and agent token of a user: how many of each (the registry audits it as the plugin). */
+    endSessions(userId: string): Promise<{ sessions: number; tokens: number }>;
   };
+  /** What a user owns: artifacts outside the trash, and their bytes when known (null: not recorded). */
+  usage(userId: string): Promise<Usage>;
   artifacts: {
     get(id: string): Promise<ArtifactInfo | null>;
     /** A page of the site's artifacts outside the trash, in id order (options already checked and capped). */
@@ -164,6 +171,8 @@ export interface Plugins {
   readonly size: number;
   /** Whether any plugin has `auth.authenticate` (the host may skip {@link Plugins.authenticate} otherwise). */
   readonly hasAuthenticate: boolean;
+  /** Whether any plugin has `auth.signIn` (a sign-in button). */
+  readonly hasSignIn: boolean;
   /** Whether any plugin has `auth.identity`. */
   readonly hasIdentityHook: boolean;
   /**
@@ -191,10 +200,19 @@ export interface Plugins {
   recheck(provider: string, request: Request): Promise<{ kind: 'answer'; identity: Identity | null } | { kind: 'failed' } | { kind: 'skip' }>;
   /** The sign-in buttons plugins add, in order. */
   signInButtons(): PluginSignInButton[];
-  /** Starts a plugin's sign-in (`id`: `plugin:<id>` or `<id>`). Throws a `SignInError` (`unknown_provider`, `provider_error`). */
-  startSignIn(id: string, request: Request, returnTo: string, callbackUrl: string): Promise<Response>;
-  /** Completes it. Throws a `SignInError` (`unknown_provider`, `provider_error`). */
-  finishSignIn(id: string, request: Request): Promise<{ identity: Identity; provider: string; returnTo?: string }>;
+  /** Whether a plugin's sign-in round-trips the host's `state` (`auth.signIn.state: true`). Throws `unknown_provider`. */
+  signInUsesState(id: string): boolean;
+  /**
+   * Starts a plugin's sign-in (`id`: `plugin:<id>` or `<id>`); `state` (only for a plugin with `auth.signIn.state`)
+   * is handed to its `start`. Throws a `SignInError` (`unknown_provider`, `provider_error`).
+   */
+  startSignIn(id: string, request: Request, returnTo: string, callbackUrl: string, state?: string): Promise<Response>;
+  /**
+   * Completes it (`state`: the one the caller already checked against the browser, handed to `finish`). Throws a
+   * `SignInError`: `unknown_provider`, `provider_error`, or `plugin_refused` with the plugin's sentence when `finish`
+   * answered `{reject}`.
+   */
+  finishSignIn(id: string, request: Request, state?: string): Promise<{ identity: Identity; provider: string; returnTo?: string }>;
   /** Runs `auth.identity` of every plugin over an identity from any provider: the identity to sign in, or a refusal. */
   identity(identity: Identity, provider: string): Promise<{ identity: Identity } | { reject: string; plugin: string }>;
   /** Where to send a signed-out person (the first plugin that says), or null. */
@@ -432,7 +450,24 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
       version: services.version,
       appOrigin: services.appOrigin,
       supports: (name: string) => features.has(name),
-      users: { get: (userId) => services.users.get(userId), findByEmail: (email) => services.users.findByEmail(email) },
+      users: {
+        get: (userId) => services.users.get(userId),
+        findByEmail: (email) => services.users.findByEmail(email),
+        bySubject: async (provider, subject) => {
+          if (typeof provider !== 'string' || typeof subject !== 'string') throw new TypeError('users.bySubject takes (provider, subject), two strings.');
+          return services.users.bySubject(provider, subject);
+        },
+        endSessions: async (userId) => {
+          if (typeof userId !== 'string' || userId === '') throw new TypeError('users.endSessions takes a user id.');
+          const ended = await services.users.endSessions(userId);
+          await services.audit({ pluginId: id, action: 'user.sessions_ended', detail: { user: userId, ...ended } });
+          return ended;
+        },
+      },
+      usage: async (userId) => {
+        if (typeof userId !== 'string' || userId === '') throw new TypeError('usage takes a user id.');
+        return services.usage(userId);
+      },
       artifacts: {
         get: (artifactId) => services.artifacts.get(artifactId),
         list: async (options) => services.artifacts.list(artifactListOptions(options)),
@@ -553,6 +588,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
   const plugins: Plugins = {
     size: running.length,
     hasAuthenticate: authenticators.length > 0,
+    hasSignIn: signIns.length > 0,
     hasIdentityHook: identityHooks.length > 0,
     hasRoleHook: roleHooks.length > 0,
     hasArtifactsHook: artifactsHooks.length > 0,
@@ -579,20 +615,28 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
       return signIns.map((p) => ({ id: `plugin:${p.id}`, label: p.plugin.source.auth!.signIn!.label.trim() }));
     },
 
-    async startSignIn(id, request, returnTo, callbackUrl) {
+    signInUsesState(id) {
+      return signInPlugin(id).plugin.signInState;
+    },
+
+    async startSignIn(id, request, returnTo, callbackUrl, state) {
       const p = signInPlugin(id);
       const signIn = p.plugin.source.auth!.signIn!;
-      const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, { request, returnTo, callbackUrl }, ctx), answers.signInStart);
+      const given = { request, returnTo, callbackUrl, ...(p.plugin.signInState && state !== undefined ? { state } : {}) };
+      const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, given, ctx), answers.signInStart);
       if (!outcome.ok) throw new SignInError('provider_error', `plugin ${p.id}: start ${outcome.reason}`);
       return outcome.value;
     },
 
-    async finishSignIn(id, request) {
+    async finishSignIn(id, request, state) {
       const p = signInPlugin(id);
       const signIn = p.plugin.source.auth!.signIn!;
-      const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request }, ctx), answers.signInFinish);
+      const given = { request, ...(p.plugin.signInState && state !== undefined ? { state } : {}) };
+      const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, given, ctx), answers.signInFinish);
       if (!outcome.ok) throw new SignInError('provider_error', `plugin ${p.id}: finish ${outcome.reason}`);
-      return { ...outcome.value, provider: `plugin:${p.id}` };
+      const value = outcome.value;
+      if ('reject' in value) throw new SignInError('plugin_refused', `plugin ${p.id}: ${value.reject}`, { plugin: { id: p.id, sentence: value.reject } });
+      return { ...value, provider: `plugin:${p.id}` };
     },
 
     async identity(identity, provider) {

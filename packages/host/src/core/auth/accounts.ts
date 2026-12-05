@@ -3,7 +3,10 @@
  *
  * 1. A known `(provider, subject)` is its user.
  * 2. Otherwise a *verified* email that a user already has links the identity
- *    to that user (an unverified one never does).
+ *    to that user (an unverified one never does). Not with
+ *    `OA_ACCOUNT_LINKING=off` ({@link HostConfig.accountLinking}): there only
+ *    step 1 finds a user, and a verified address belongs to whichever user
+ *    last signed in proving it (see {@link claimEmail}).
  * 3. Otherwise a new user, when the signup policy allows it:
  *    - `owners-only`: only `config.owners` emails;
  *    - `invite`: owners, or an email with an unexpired `email` grant on some
@@ -29,7 +32,7 @@
 import { COLLECTION_ID } from '@openartifactsai/protocol';
 import type { BaseCtx } from '../http.ts';
 import { emitEvent } from '../plugins/hooks.ts';
-import type { UserRecord } from '../types.ts';
+import type { HostConfig, UserRecord } from '../types.ts';
 import { SignInError } from './errors.ts';
 import { OWNER_KEY_PROVIDER } from './owner-key.ts';
 import type { ExternalIdentity } from './provider.ts';
@@ -37,6 +40,24 @@ import type { ExternalIdentity } from './provider.ts';
 /** The verified, lower-case email of an identity, or undefined. */
 function verifiedEmail(identity: ExternalIdentity): string | undefined {
   return identity.email && identity.emailVerified ? identity.email.trim().toLowerCase() : undefined;
+}
+
+/** Whether a sign-in may find a user by its verified e-mail address (`OA_ACCOUNT_LINKING`, `email` unless `off`). */
+export function linksByEmail(config: Pick<HostConfig, 'accountLinking'>): boolean {
+  return config.accountLinking !== 'off';
+}
+
+/**
+ * With `OA_ACCOUNT_LINKING=off`: a verified address belongs to the user who last signed in proving it. Addresses are
+ * unique among users, so another user that holds it gives it up (their `email` becomes empty); what follows the
+ * address (email grants, `OA_OWNERS`, an invitation) then follows the person who proves it now. Nothing to do when
+ * nobody else holds it.
+ */
+async function claimEmail(ctx: BaseCtx, email: string, userId: string | null): Promise<void> {
+  const holder = await ctx.catalog.findUserByEmail(email);
+  if (!holder || holder.id === userId) return;
+  await ctx.catalog.updateUser(holder.id, { email: null, emailVerified: false });
+  await ctx.catalog.appendAudit({ actorKind: 'system', action: 'user.email_moved', detail: { email, from: holder.id, ...(userId ? { to: userId } : {}) } });
 }
 
 /** `<provider>:<group>` for each group the identity carries. */
@@ -83,13 +104,16 @@ export async function signInWith(identity: ExternalIdentity, ctx: BaseCtx): Prom
   let user: UserRecord | undefined;
   const known = await catalog.findIdentity(identity.provider, identity.subject);
   if (known) user = await catalog.getUser(known.userId);
-  if (!user && email) {
+  const linking = linksByEmail(config);
+  if (!user && email && linking) {
     user = await catalog.findUserByEmail(email);
     if (user) await catalog.linkIdentity(identity.provider, identity.subject, user.id);
   }
 
   if (!user) {
     if (!(await mayCreate(identity, ctx))) throw new SignInError('not_invited', `${identity.provider} ${identity.subject}`);
+    // Not linked by address: a new user, who takes the verified address from whoever held it.
+    if (email && !linking) await claimEmail(ctx, email, null);
     const firstEver = (await catalog.countUsers()) === 0;
     const admin = isOwnerKey || (email !== undefined && config.owners.includes(email)) || (config.owners.length === 0 && firstEver);
     // An unverified address is kept only when nobody else has it (emails are unique).
@@ -109,7 +133,11 @@ export async function signInWith(identity: ExternalIdentity, ctx: BaseCtx): Prom
     const patch: { name?: string; avatar?: string | null; email?: string; emailVerified?: boolean } = {};
     if (identity.name && identity.name !== user.name) patch.name = identity.name;
     if (identity.avatar !== undefined && identity.avatar !== user.avatar) patch.avatar = identity.avatar;
-    if (email && (user.email === null || (user.email === email && !user.emailVerified))) {
+    if (email && !linking && user.email !== email) {
+      // The address is this person's now (they prove it): it moves here from whoever held it.
+      await claimEmail(ctx, email, user.id);
+      Object.assign(patch, { email, emailVerified: true });
+    } else if (email && (user.email === null || (user.email === email && !user.emailVerified))) {
       const holder = user.email === email ? user : await catalog.findUserByEmail(email);
       if (!holder || holder.id === user.id) Object.assign(patch, { email, emailVerified: true });
     }

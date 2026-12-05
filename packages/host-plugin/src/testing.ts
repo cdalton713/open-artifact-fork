@@ -129,10 +129,23 @@ export interface PluginHarness<Config = Record<string, unknown>> {
 
   /** `auth.authenticate`: the identity, or null (also after a failure). */
   authenticate(request: Request): Promise<Identity | null>;
-  /** `auth.signIn.start`. Throws when it fails (the host shows a sign-in error). */
-  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string }): Promise<Response>;
-  /** `auth.signIn.finish`. Throws when it fails. */
-  signInFinish(request: Request): Promise<{ identity: Identity; returnTo?: string }>;
+  /**
+   * `auth.signIn.start`. Throws when it fails (the host shows a sign-in error). With `auth.signIn.state: true` it is
+   * given a fresh `state` (or `input.state`), kept in {@link PluginHarness.signInState} for `signInFinish`.
+   */
+  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string; state?: string }): Promise<Response>;
+  /**
+   * `auth.signIn.finish`: who signed in, or `{reject}` (the plugin's sentence). Throws when it fails. With
+   * `auth.signIn.state: true` it throws, as the host refuses the callback without calling `finish`, unless the
+   * request's `state` query parameter is the last `signInStart`'s.
+   */
+  signInFinish(request: Request): Promise<{ identity: Identity; returnTo?: string } | { reject: string }>;
+  /** The `state` the last `signInStart` gave (with `auth.signIn.state: true`), or null. */
+  readonly signInState: string | null;
+  /** The users whose sessions `ctx.host.users.endSessions` ended, in order. */
+  endedSessions: string[];
+  /** The bindings `ctx.host.users.bySubject` reads: `<provider> <subject>` → user id. Add with {@link PluginHarness.bindSubject}. */
+  bindSubject(provider: string, subject: string, user: UserInfo): void;
   /** `auth.identity`: the identity to sign in, or a refusal (also after a failure). */
   identity(identity: Identity, provider?: string): Promise<{ identity: Identity } | { reject: string }>;
   /** `auth.signOutUrl`. */
@@ -168,6 +181,12 @@ export class PluginRefusedError extends Error {
 }
 
 const DEFAULT_NOW = new Date('2026-01-01T00:00:00.000Z');
+
+/** A random `state`, as the host makes one (base64url of 24 random bytes). */
+function randomState(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 type AnyHook = (input: unknown, ctx: PluginContext) => unknown;
 
 function memoryKv(now: () => Date): PluginKv & { dump(): Record<string, unknown> } {
@@ -244,6 +263,9 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
   const artifacts = new Map<string, ArtifactInfo>();
   const kv = memoryKv(now);
   let counter = 0;
+  let signInState: string | null = null;
+  const subjects = new Map<string, string>();
+  const endedSessions: string[] = [];
 
   const host: PluginHost = {
     apiVersion: p.apiVersion,
@@ -253,7 +275,19 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
     users: {
       get: async (id) => users.get(id) ?? null,
       findByEmail: async (email) => [...users.values()].find((u) => u.email === email.trim().toLowerCase()) ?? null,
+      bySubject: async (provider, subject) => {
+        const id = subjects.get(`${provider} ${subject}`);
+        return (id && users.get(id)) || null;
+      },
+      // As the host: every session and token ends, audited as the plugin. The fake site has none, so the counts are 0.
+      endSessions: async (userId) => {
+        endedSessions.push(userId);
+        audits.push({ action: 'user.sessions_ended', detail: { user: userId, sessions: 0, tokens: 0 } });
+        return { sessions: 0, tokens: 0 };
+      },
     },
+    // As the hosts answer: the artifacts the user owns outside the trash; sizes are not recorded.
+    usage: async (userId) => ({ artifacts: [...artifacts.values()].filter((a) => a.owner === userId && a.trashedAt === null).length, bytes: null }),
     artifacts: {
       get: async (id) => artifacts.get(id) ?? null,
       // As the hosts answer: outside the trash, in id order, a page at a time (the same cap).
@@ -320,6 +354,14 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
     invalidated,
     users,
     artifacts,
+    endedSessions,
+    get signInState() {
+      return signInState;
+    },
+
+    bindSubject(provider, subject, user) {
+      subjects.set(`${provider} ${subject}`, user.id);
+    },
 
     addUser(user = {}) {
       const id = user.id ?? `user_${++counter}`;
@@ -381,7 +423,9 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       if (!has('auth.signIn')) throw new Error('The plugin has no auth.signIn.');
       const signIn = source.auth!.signIn!;
       const request = input.request ?? new Request(`${appOrigin}/auth/plugin:${p.id}/start`);
-      const outcome = await call('auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback` }, ctx), answers.signInStart);
+      signInState = p.signInState ? (input.state ?? randomState()) : null;
+      const given = { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback`, ...(signInState !== null ? { state: signInState } : {}) };
+      const outcome = await call('auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, given, ctx), answers.signInStart);
       if (!outcome.ok) throw new Error(`auth.signIn.start failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },
@@ -389,7 +433,15 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
     async signInFinish(request) {
       if (!has('auth.signIn')) throw new Error('The plugin has no auth.signIn.');
       const signIn = source.auth!.signIn!;
-      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request }, ctx), answers.signInFinish);
+      let state: string | undefined;
+      if (p.signInState) {
+        // The host's check: the callback must carry the state of the sign-in this browser started.
+        const sent = new URL(request.url).searchParams.get('state');
+        if (signInState === null || sent !== signInState) throw new Error('auth.signIn: the callback\'s state does not match the sign-in started (the host shows "start again" and does not call finish).');
+        state = signInState;
+        signInState = null;
+      }
+      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request, ...(state !== undefined ? { state } : {}) }, ctx), answers.signInFinish);
       if (!outcome.ok) throw new Error(`auth.signIn.finish failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },

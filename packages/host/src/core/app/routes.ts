@@ -22,6 +22,7 @@
 
 import { LINK_API_PREFIX } from '@openartifactsai/protocol';
 import { authRoutes, signInRefusedAnswer } from '../auth/routes.ts';
+import { signInMethodsProblem } from '../config.ts';
 import { authenticate, hasBearer } from '../auth/session.ts';
 import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
@@ -196,5 +197,11 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     return withAppHeaders(await asPageWhenNavigating(request, response), ctx.config);
   });
   // The site's discovery document is public and cookie-free: answered ahead of the app's rules and its cookie guard.
-  return async (request, ctx) => (isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx));
+  return async (request, ctx) => {
+    // `OA_AUTH=[]` and no plugin that signs anyone in: a site nobody could enter says so on every request (the Node
+    // host refuses to start on it; this is where a Worker, which starts per request, reports it).
+    const problem = signInMethodsProblem(ctx.config, ctx.plugins);
+    if (problem) return new Response(`Open Artifacts is not configured: OA_AUTH: ${problem}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    return isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx);
+  };
 }

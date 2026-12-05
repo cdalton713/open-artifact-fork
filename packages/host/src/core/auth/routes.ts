@@ -3,8 +3,8 @@
  *
  * | Route | |
  * |---|---|
- * | `GET /auth/sign-in?return_to=` | the sign-in page: one button per provider, the owner-key form |
- * | `POST /auth/owner-key` | the owner-key form |
+ * | `GET /auth/sign-in?return_to=` | the sign-in page: one button per provider, the owner-key form (`&choose=1`: always the page) |
+ * | `POST /auth/owner-key` | the owner-key form (an unknown route on a site without the owner-key sign-in) |
  * | `GET /auth/:provider/start?return_to=` | starts a redirect sign-in |
  * | `GET /auth/:provider/callback` | the provider's callback |
  * | `POST /auth/sign-out` | ends the session (same origin only) |
@@ -16,13 +16,23 @@
  * default `/`) with the session cookie. A refused one shows the sign-in page
  * with the reason. Sign-ins (done or refused), sign-outs and revocations go
  * to the audit log.
+ *
+ * When the site has exactly one sign-in method and it is a redirect (one OAuth or OIDC provider, or one plugin's
+ * `auth.signIn`), `GET /auth/sign-in` goes straight to it (303, `return_to` kept) for someone not signed in, unless
+ * `choose=1`. A failed or refused sign-in never comes back through that redirect: the callback answers the page itself,
+ * with the reason and a "try again" button, so a provider that keeps failing cannot loop.
+ *
+ * A plugin's sign-in with `auth.signIn.state: true` is bound to the browser by the host: `start` gets a random
+ * `state` sealed in the flow cookie (as the OAuth providers' own), and the callback calls `finish` only when its
+ * `state` query parameter matches that cookie, which it then clears (single use, within the flow cookie's 10 minutes).
  */
 
 import { httpError, isTopLevelNavigation, json, readJson, assertSameOrigin, type BaseCtx, type Router } from '../http.ts';
 import type { Principal } from '../types.ts';
 import { signInWith } from './accounts.ts';
 import { SignInError, statusOfFailure, type SignInFailure } from './errors.ts';
-import { clearFlow, redirect, safeReturnTo } from './flow.ts';
+import { clearFlow, openFlow, redirect, safeReturnTo, sealFlow } from './flow.ts';
+import { randomToken } from '../crypto.ts';
 import { accessLogoutUrl, CLOUDFLARE_ACCESS_PROVIDER } from './cloudflare-access.ts';
 import { OWNER_KEY_PROVIDER } from './owner-key.ts';
 import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from './pages.ts';
@@ -87,6 +97,8 @@ interface Words {
   or: string;
   signedInAs(name: string): string;
   continue: string;
+  /** The one sign-in method's button after it failed. */
+  tryAgainWith(name: string): string;
   none: string;
   /** Cloudflare Access: who signs people in, and how to leave. */
   access: string;
@@ -107,6 +119,7 @@ const EN: Words = {
   or: 'or',
   signedInAs: (name) => `You are signed in as ${name}.`,
   continue: 'Continue',
+  tryAgainWith: (name) => `Try again with ${name}`,
   none: 'This site has no sign-in method. Its operator sets one with OA_AUTH.',
   access: 'This site signs people in through Cloudflare Access. Open the site’s address and sign in there.',
   accessSignedOut: 'You are signed out of this site, but Cloudflare Access keeps its own session: the next visit signs you in again. To sign out for good, sign out of Access.',
@@ -136,6 +149,7 @@ const ZH: Words = {
   or: '或',
   signedInAs: (name) => `你已登录为 ${name}。`,
   continue: '继续',
+  tryAgainWith: (name) => `再试一次（${name}）`,
   none: '这个站点没有配置登录方式。请站点管理员用 OA_AUTH 配置。',
   access: '这个站点通过 Cloudflare Access 登录。请打开站点地址，在那里登录。',
   accessSignedOut: '你已退出这个站点，但 Cloudflare Access 有自己的会话：下次访问会自动重新登录。要彻底退出，请退出 Access。',
@@ -184,13 +198,15 @@ async function signInPage(request: Request, ctx: BaseCtx, deps: ProviderDeps, op
     parts.push(`<p>${escapeHtml(w.signedInAs(options.principal.name))}</p><a class="button secondary" href="${escapeHtml(options.returnTo)}">${escapeHtml(w.continue)}</a>`);
   }
   const redirects = providers.filter((p) => p.id !== OWNER_KEY_PROVIDER && p.start);
-  for (const provider of redirects) {
-    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(provider.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(w.continueWith(provider.name))}</a>`);
-  }
   // A plugin's sign-in button (`auth.signIn`): its label as the plugin wrote it.
   const pluginButtons = ctx.plugins?.signInButtons() ?? [];
+  // After a failure, the only way in says so: the page is where a failed straight-to-provider sign-in lands.
+  const only = options.failure && soleRedirect(ctx, deps) !== null;
+  for (const provider of redirects) {
+    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(provider.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(provider.name) : w.continueWith(provider.name))}</a>`);
+  }
   for (const button of pluginButtons) {
-    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(button.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(button.label)}</a>`);
+    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(button.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(button.label) : button.label)}</a>`);
   }
   const ownerKey = providers.some((p) => p.id === OWNER_KEY_PROVIDER);
   if (ownerKey) {
@@ -217,6 +233,20 @@ async function signInPage(request: Request, ctx: BaseCtx, deps: ProviderDeps, op
     scripts: ownerKey ? [KEY_FRAGMENT_SCRIPT] : [],
     headers,
   });
+}
+
+/**
+ * The site's one sign-in method when it has exactly one and it is a redirect (an OAuth or OIDC provider, or a plugin's
+ * `auth.signIn`): its id, else null. The owner key and Cloudflare Access are not redirects; a plugin's
+ * `auth.authenticate` is no button, so it does not count.
+ */
+export function soleRedirect(ctx: BaseCtx, deps: ProviderDeps = {}): string | null {
+  const providers = providersOf(ctx.config, deps);
+  const buttons = ctx.plugins?.signInButtons() ?? [];
+  if (providers.length + buttons.length !== 1) return null;
+  if (buttons.length === 1) return buttons[0]!.id;
+  const provider = providers[0]!;
+  return provider.id !== OWNER_KEY_PROVIDER && provider.id !== CLOUDFLARE_ACCESS_PROVIDER && provider.start ? provider.id : null;
 }
 
 /**
@@ -300,15 +330,24 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
   }
 
   router.get(SIGN_IN_PATH, async (request, ctx) => {
-    const returnTo = safeReturnTo(new URL(request.url).searchParams.get('return_to'), ctx.config);
+    const query = new URL(request.url).searchParams;
+    const returnTo = safeReturnTo(query.get('return_to'), ctx.config);
     const auth = await authenticate(request, ctx);
+    // One way in, and it is a redirect: go there (someone signed in still sees the page, and `choose=1` asks for it).
+    const sole = auth.principal.kind === 'user' || query.get('choose') === '1' ? null : soleRedirect(ctx, deps);
+    if (sole) {
+      const headers = new Headers({ location: `/auth/${encodeURIComponent(sole)}/start?return_to=${encodeURIComponent(returnTo)}`, 'cache-control': 'no-store' });
+      if (auth.setCookie) headers.append('set-cookie', auth.setCookie);
+      return new Response(null, { status: 303, headers });
+    }
     return signInPage(request, ctx, deps, { returnTo, principal: auth.principal });
   });
 
   router.post('/auth/owner-key', async (request, ctx) => {
-    assertSameOrigin(request, ctx.config);
     const provider = providerById(ctx.config, OWNER_KEY_PROVIDER, deps);
-    if (!provider?.finish) return refused(request, ctx, OWNER_KEY_PROVIDER, new SignInError('unknown_provider'), '/', []);
+    // A site without the owner-key sign-in has no such route.
+    if (!provider?.finish) throw httpError('not_found', `No route for POST ${new URL(request.url).pathname}.`);
+    assertSameOrigin(request, ctx.config);
     // Read the form once here so a refusal can still return to `return_to`.
     const body = await request.clone().text().catch(() => '');
     const returnTo = safeReturnTo(new URLSearchParams(body).get('return_to'), ctx.config);
@@ -327,7 +366,15 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
       const id = ctx.params.provider!;
       if (!ctx.plugins) return refused(request, ctx, id, new SignInError('unknown_provider'), returnTo, []);
       try {
-        return await ctx.plugins.startSignIn(id, request, returnTo, `${ctx.config.appOrigin}/auth/${id}/callback`);
+        const callbackUrl = `${ctx.config.appOrigin}/auth/${id}/callback`;
+        if (!ctx.plugins.signInUsesState(id)) return await ctx.plugins.startSignIn(id, request, returnTo, callbackUrl);
+        // The host binds the round trip to this browser: the state goes to the plugin and into the flow cookie.
+        const state = randomToken(24);
+        const cookie = await sealFlow({ p: id, s: state, r: returnTo }, ctx.config, ctx.now());
+        const answer = await ctx.plugins.startSignIn(id, request, returnTo, callbackUrl, state);
+        const headers = new Headers(answer.headers);
+        headers.append('set-cookie', cookie);
+        return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
       } catch (error) {
         return refused(request, ctx, id, error, returnTo, []);
       }
@@ -348,8 +395,17 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
       const id = ctx.params.provider!;
       if (!ctx.plugins) return refused(request, ctx, id, new SignInError('unknown_provider'), '/', clear);
       try {
-        const { identity, provider, returnTo } = await ctx.plugins.finishSignIn(id, request);
-        return await complete(request, ctx, { ...identity, provider }, safeReturnTo(returnTo ?? '/', ctx.config), clear);
+        let state: string | undefined;
+        let flowReturnTo = '/';
+        if (ctx.plugins.signInUsesState(id)) {
+          // `finish` runs only for the browser that started this sign-in, once, within the flow's time.
+          const flow = await openFlow(request, id, new URL(request.url).searchParams.get('state'), ctx.config, ctx.now());
+          if (!flow) throw new SignInError('bad_state', `${id}: the callback's state does not match a sign-in started in this browser`);
+          state = flow.s;
+          flowReturnTo = flow.r;
+        }
+        const { identity, provider, returnTo } = await ctx.plugins.finishSignIn(id, request, state);
+        return await complete(request, ctx, { ...identity, provider }, safeReturnTo(returnTo ?? flowReturnTo, ctx.config), clear);
       } catch (error) {
         return refused(request, ctx, id, error, '/', clear);
       }

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ConfigError, parseConfig } from '../src/core/config.ts';
+import { ConfigError, parseConfig, signInMethodsProblem } from '../src/core/config.ts';
 import { dataDirOf } from '../src/node/env.ts';
 
 const KEY = 'k'.repeat(32);
@@ -21,6 +21,7 @@ test('defaults', () => {
     contentOrigin: 'http://{id}.content.localhost:4900',
     signingKeys: [KEY],
     auth: [{ kind: 'owner-key' }],
+    accountLinking: 'email',
     owners: [],
     signup: 'invite',
     linkMaxRole: 'editor',
@@ -118,7 +119,7 @@ test('app and content origins must be different sites', () => {
 
 test('OA_AUTH, OA_OWNERS, OA_SIGNUP, OA_LINK_MAX_ROLE and OA_PUBLIC_ACCESS are validated', () => {
   fails({ OA_AUTH: 'nope' }, 'OA_AUTH', /JSON/);
-  fails({ OA_AUTH: '[]' }, 'OA_AUTH');
+  fails({ OA_AUTH: '{}' }, 'OA_AUTH', /array/);
   fails({ OA_AUTH: '[{"kind":"saml"}]' }, 'OA_AUTH', /unknown kind/);
   fails({ OA_AUTH: '[{"kind":"github","clientId":"x"}]' }, 'OA_AUTH', /clientSecret/);
   fails({ OA_AUTH: '[{"kind":"oidc","id":"g","name":"G","issuer":"http://idp.example.com","clientId":"c"}]' }, 'OA_AUTH', /issuer/);
@@ -128,6 +129,25 @@ test('OA_AUTH, OA_OWNERS, OA_SIGNUP, OA_LINK_MAX_ROLE and OA_PUBLIC_ACCESS are v
   fails({ OA_SIGNUP: 'domain:' }, 'OA_SIGNUP');
   fails({ OA_LINK_MAX_ROLE: 'owner' }, 'OA_LINK_MAX_ROLE');
   fails({ OA_PUBLIC_ACCESS: 'maybe' }, 'OA_PUBLIC_ACCESS');
+});
+
+test('OA_AUTH=[]: no built-in sign-in, so no owner key needed; a site needs a plugin that signs people in', () => {
+  const config = parseConfig({ OA_SIGNING_KEYS: KEY, OA_AUTH: ' [] ' });
+  assert.deepEqual(config.auth, []);
+  assert.equal(config.ownerKey, undefined);
+  assert.match(signInMethodsProblem(config, undefined) ?? '', /no plugin that runs offers auth\.signIn or auth\.authenticate/);
+  assert.match(signInMethodsProblem(config, { hasSignIn: false, hasAuthenticate: false }) ?? '', /nobody could sign in/);
+  assert.equal(signInMethodsProblem(config, { hasSignIn: true, hasAuthenticate: false }), null);
+  assert.equal(signInMethodsProblem(config, { hasSignIn: false, hasAuthenticate: true }), null);
+  // With any built-in method the plugins are not asked.
+  assert.equal(signInMethodsProblem(parseConfig({ OA_SIGNING_KEYS: KEY }), undefined), null);
+});
+
+test('OA_ACCOUNT_LINKING: email (the default) or off', () => {
+  assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY }).accountLinking, 'email');
+  assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_ACCOUNT_LINKING: 'OFF' }).accountLinking, 'off');
+  assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_ACCOUNT_LINKING: 'email' }).accountLinking, 'email');
+  fails({ OA_ACCOUNT_LINKING: 'subject' }, 'OA_ACCOUNT_LINKING', /email or off/);
 });
 
 test('OA_DATA_DIR: as given, else ~/.open-artifacts-host, else a host from before the rename keeps ~/.open-artifact-host', () => {

@@ -216,6 +216,53 @@ test('ctx.host.artifacts.list: outside the trash, in id order, by owner, a page 
   }
 });
 
+test('ctx.host.users.bySubject, ctx.host.users.endSessions (audited) and ctx.host.usage over the catalog', async () => {
+  type Host = {
+    users: { bySubject(p: string, s: string): Promise<{ id: string } | null>; endSessions(id: string): Promise<{ sessions: number; tokens: number }> };
+    usage(id: string): Promise<{ artifacts: number; bytes: number | null }>;
+    supports(name: string): boolean;
+  };
+  let host: Host | null = null;
+  const app = await makeApp({ plugins: [plugin('closer', { routes: [{ method: 'GET', path: '/x', handler: (_input: unknown, ctx: { host: Host }) => ((host = ctx.host), new Response('ok')) }] })] });
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    assert.equal((await app.fetch('/plugins/closer/x', { cookie: bob.cookie })).status, 200);
+    const h = host!;
+    for (const name of ['ctx.host.users.bySubject', 'ctx.host.users.endSessions', 'ctx.host.usage', 'auth.signIn.state', 'auth.signIn.reject']) assert.ok(h.supports(name), name);
+
+    await app.catalog.linkIdentity('plugin:closer', 'acct-7', ada.user.id);
+    assert.equal((await h.users.bySubject('plugin:closer', 'acct-7'))?.id, ada.user.id);
+    assert.equal(await h.users.bySubject('plugin:closer', 'acct-8'), null);
+    assert.equal(await h.users.bySubject('github', 'acct-7'), null);
+
+    await app.artifact(ada.user);
+    await app.artifact(ada.user);
+    const gone = await app.artifact(ada.user);
+    await app.catalog.trashArtifact(gone.id);
+    await app.artifact(bob.user);
+    assert.deepEqual(await h.usage(ada.user.id), { artifacts: 2, bytes: null });
+    assert.deepEqual(await h.usage('usr_nobody'), { artifacts: 0, bytes: null });
+
+    // Ada has a second session and a linked computer: all end at once; Bob's stay.
+    await app.catalog.createSession({ userId: ada.user.id, ttlMs: 3600_000 });
+    const { accessToken } = await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'laptop', scopes: ['link'], accessTtlMs: 3600_000 });
+    assert.deepEqual(await h.users.endSessions(ada.user.id), { sessions: 2, tokens: 1 });
+    assert.equal((await app.catalog.listSessions(ada.user.id)).length, 0);
+    assert.equal(await app.catalog.findAgentTokenByAccess(accessToken), undefined);
+    assert.equal((await app.catalog.listSessions(bob.user.id)).length, 1);
+    const me = (await (await app.fetch('/api/open-artifacts.auth.me', { cookie: ada.cookie })).json()) as { principal: { kind: string } };
+    assert.equal(me.principal.kind, 'anonymous');
+    assert.equal((await app.catalog.getUser(ada.user.id))!.disabledAt, null, 'the account stays');
+    const audit = await app.catalog.listAudit({ actionPrefix: 'user.sessions_ended' });
+    assert.equal(audit[0]!.actorId, 'plugin:closer');
+    assert.deepEqual(audit[0]!.detail, { user: ada.user.id, sessions: 2, tokens: 1 });
+    await assert.rejects(h.users.endSessions(''), TypeError);
+  } finally {
+    await app.close();
+  }
+});
+
 test('static-groups on the home list: its artifacts are listed once per cacheSeconds, and the list costs what it did', async () => {
   const staticGroups = ((await import(new URL('../../../examples/host-plugins/static-groups.mjs', import.meta.url).href)) as { default: unknown }).default;
   const app = await makeApp({ plugins: [{ plugin: staticGroups, config: { groups: { staff: '@example.com' }, roles: { staff: 'viewer' } } }] });

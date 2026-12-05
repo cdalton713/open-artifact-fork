@@ -135,3 +135,43 @@ test('a disabled user is refused, whether found by identity or by email', async 
     await refused(signInWith({ provider: 'github', subject: 'd', email: 'd@x.example', emailVerified: true }, host.ctx), 'disabled');
   });
 });
+
+test('OA_ACCOUNT_LINKING=off: only provider and subject find a user; a new identity is a new user and the verified address moves to it', async () => {
+  await withHost({ OA_SIGNUP: 'invite', OA_OWNERS: 'boss@x.example', OA_ACCOUNT_LINKING: 'off' }, async (host) => {
+    const id = await artifact(host);
+    await host.catalog.upsertGrant({ artifactId: id, subjectKind: 'email', subject: 'reused@x.example', role: 'viewer', createdBy: 'x' });
+    // The first holder of the address (invited by it).
+    const first = await signInWith(person('old-account', 'reused@x.example'), host.ctx);
+    // The provider later gives the address to someone else (another subject): a new user, not the first one.
+    const second = await signInWith(person('new-account', 'reused@x.example'), host.ctx);
+    assert.notEqual(second.id, first.id);
+    assert.equal(second.email, 'reused@x.example');
+    assert.equal(second.emailVerified, true);
+    // The address (and what follows it: the email grant) is the new person's now; the first keeps their account.
+    const before = (await host.catalog.getUser(first.id))!;
+    assert.equal(before.email, null);
+    assert.equal(before.emailVerified, false);
+    assert.deepEqual((await host.catalog.grantsMatching({ id: second.id, email: 'reused@x.example', emailVerified: true })).map((g) => g.artifactId), [id]);
+    const moved = await host.catalog.listAudit({ actionPrefix: 'user.email_moved' });
+    assert.deepEqual(moved[0]!.detail, { email: 'reused@x.example', from: first.id });
+    // Each identity keeps coming back to its own user; the one signing in proving the address takes it back.
+    assert.equal((await signInWith(person('old-account', 'reused@x.example'), host.ctx)).id, first.id);
+    assert.equal((await host.catalog.getUser(first.id))!.email, 'reused@x.example');
+    assert.equal((await host.catalog.getUser(second.id))!.email, null);
+    // Another provider with the same verified address is another user too.
+    const github = await signInWith({ provider: 'github', subject: '42', email: 'reused@x.example', emailVerified: true }, host.ctx);
+    assert.ok(![first.id, second.id].includes(github.id));
+    // OA_OWNERS still makes whoever proves the address an admin.
+    const boss = await signInWith(person('boss-1', 'boss@x.example'), host.ctx);
+    const boss2 = await signInWith(person('boss-2', 'boss@x.example'), host.ctx);
+    assert.notEqual(boss2.id, boss.id);
+    assert.equal(boss2.siteRole, 'admin');
+  });
+});
+
+test('OA_ACCOUNT_LINKING=email (the default) links a new identity to the user with its verified address, as before', async () => {
+  await withHost({ OA_SIGNUP: 'open' }, async (host) => {
+    const first = await signInWith(person('a', 'same@x.example'), host.ctx);
+    assert.equal((await signInWith(person('b', 'same@x.example'), host.ctx)).id, first.id);
+  });
+});

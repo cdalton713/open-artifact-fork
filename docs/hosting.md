@@ -340,6 +340,22 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
   `domain:<name>` or `open`. With `invite`, being named on a collection's sharing (by address, domain or group) is an
   invitation only while the site offers collections and the collection is not in the trash.
+- **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
+  [plugins](plugins.md). `OA_AUTH=[]` turns every built-in method off, the owner key included (`OA_OWNER_KEY` is then
+  not needed and its route does not exist): people sign in only through a plugin's sign-in button (`auth.signIn`) or
+  are recognised by one (`auth.authenticate`). A site with `OA_AUTH=[]` and no running plugin that does either would
+  let nobody in, so it refuses to start (on Cloudflare every request answers "Open Artifacts is not configured:
+  OA_AUTH: …").
+- **Straight to the one way in.** When the site has exactly one sign-in method and it sends people elsewhere (one OIDC
+  or GitHub provider, or one plugin's button), its sign-in page goes straight there and comes back to where the person
+  was going. `/auth/sign-in?choose=1` shows the page anyway. A sign-in that fails lands on the sign-in page with the
+  reason and a "Try again" button, never on another round trip.
+- **Linking accounts by email** (`OA_ACCOUNT_LINKING`). By default (`email`), the first sign-in of a new identity whose
+  verified address an existing account has joins that account. With `off`, only the same provider and subject find an
+  account, and a new identity always makes a new one: use it when your identity provider can hand an address to
+  someone else later (a deleted account's address reused). The address then belongs to whoever last signed in proving
+  it, and moves to them from the account that had it (audited); shares still addressed to the email, invitations, and
+  admin by `OA_OWNERS` follow it (an account already made admin stays one until an admin changes it). The cost: one person who signs in two ways gets two accounts.
 
 ## Collections
 

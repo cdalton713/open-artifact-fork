@@ -357,17 +357,35 @@ export interface SignInStartInput {
   returnTo: string;
   /** Where your sign-in must come back to: the host calls `finish` there. */
   callbackUrl: string;
+  /**
+   * With `auth.signIn.state: true` only: a random value the host bound to this browser (in its own short-lived,
+   * single-use sign-in cookie). Send it through your round trip and have it come back as the `state` query parameter
+   * of `callbackUrl`: the host calls `finish` only when it matches, so a callback started in another browser (a forged
+   * link) never reaches you. Without `state: true` it is absent and nothing is checked.
+   */
+  state?: string;
 }
 
 /** `auth.signIn.finish`'s input: the request that arrived at `callbackUrl`. */
 export interface SignInFinishInput {
   request: Request;
+  /** With `auth.signIn.state: true`: the `state` the host gave `start`, already checked against this browser. */
+  state?: string;
 }
 
 /** `auth.signIn.finish`'s answer. `returnTo` must be a path on the host; anything else goes to `/`. */
 export interface SignInResult {
   identity: Identity;
   returnTo?: string;
+}
+
+/**
+ * `auth.signIn.finish` refusing the person with a sentence they see on the sign-in page (plain text, at most 500
+ * characters, inside the host's own words), as `auth.identity`'s `{reject}`: "Your account is closed." A thrown error
+ * shows only the host's general "the sign-in provider could not be reached" (and is logged).
+ */
+export interface SignInRefusal {
+  reject: string;
 }
 
 /** `auth.identity`'s input: who a sign-in method (`provider`) says someone is, possibly changed by earlier plugins. */
@@ -540,7 +558,20 @@ export interface PluginHost {
   users: {
     get(id: string): Promise<UserInfo | null>;
     findByEmail(email: string): Promise<UserInfo | null>;
+    /**
+     * The user a sign-in method's account is bound to, or null: `provider` as the host names it (`plugin:<id>` for
+     * yours, `oidc:<id>`, `github`, `owner-key`, `cloudflare-access`) and the `subject` it gave.
+     */
+    bySubject(provider: string, subject: string): Promise<UserInfo | null>;
+    /**
+     * Ends every session and every agent token (linked computers, MCP clients) of a user at once, audited as this
+     * plugin (`user.sessions_ended`): how many of each ended. The account stays: the person can sign in again unless
+     * a hook refuses them (`auth.identity`'s `{reject}`), which is how a plugin applies an account closure.
+     */
+    endSessions(userId: string): Promise<{ sessions: number; tokens: number }>;
   };
+  /** What a user owns on the site: see {@link Usage}. */
+  usage(userId: string): Promise<Usage>;
   artifacts: {
     get(id: string): Promise<ArtifactInfo | null>;
     /**
@@ -557,6 +588,14 @@ export interface PluginHost {
   };
   /** Writes an entry to the host's audit log, as this plugin. `action` is short, e.g. `invite.sent`. */
   audit(action: string, detail?: unknown): Promise<void>;
+}
+
+/** `ctx.host.usage`'s answer. */
+export interface Usage {
+  /** The artifacts the user owns that are not in the trash. */
+  artifacts: number;
+  /** Their stored size in bytes, when the site keeps it; null when it does not (sizes are not recorded today). */
+  bytes: number | null;
 }
 
 /** The second argument of every hook. The host may add members; a plugin ignores what it does not know. */
@@ -671,10 +710,19 @@ export interface PluginAuth<Config = Record<string, unknown>> {
   /** An interactive sign-in, shown as a button (`label`) on the sign-in page. */
   signIn?: {
     label: string;
+    /**
+     * Whether the host binds the round trip to the browser (default false): `start` gets a `state`, the callback must
+     * carry it back as its `state` query parameter, and `finish` is called only when it matches (else the person sees
+     * "start again"). Without it, binding the callback to the browser is up to you (a cookie of your own).
+     */
+    state?: boolean;
     /** Starts it: usually a redirect to your sign-in page that comes back to `callbackUrl`. */
     start(input: SignInStartInput, ctx: PluginContext<Config>): Awaitable<Response>;
-    /** Completes it at `callbackUrl`: who signed in. Throw to refuse. */
-    finish(input: SignInFinishInput, ctx: PluginContext<Config>): Awaitable<SignInResult>;
+    /**
+     * Completes it at `callbackUrl`: who signed in, or `{reject: sentence}` to refuse them with your own words. Throw
+     * when something failed (the person sees the host's general provider error).
+     */
+    finish(input: SignInFinishInput, ctx: PluginContext<Config>): Awaitable<SignInResult | SignInRefusal>;
   };
   /** After any sign-in method (built in or a plugin's): add groups, change the name, or refuse. */
   identity?(input: IdentityInput, ctx: PluginContext<Config>): Awaitable<IdentityResult>;

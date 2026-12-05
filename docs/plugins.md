@@ -26,6 +26,8 @@ this page. The second half is for people who **write** one.
 | You want | Hook | Example in `examples/host-plugins/` |
 | --- | --- | --- |
 | People sign in with the company login (a proxy header, your JWT cookie, your SSO) | `auth.authenticate`, `auth.signIn` | `header-auth.mjs`, `company-jwt.mjs` |
+| A "Sign in with …" button to your own login page, refusing closed accounts in your words; the only way in with `OA_AUTH=[]` | `auth.signIn` with `state: true`, `{reject}` | `hosted-login.mjs` |
+| Apply an account closure or a plan limit (end someone's sessions, count what they own) | `ctx.host.users.endSessions`, `ctx.host.usage` | `plan-limits.mjs` (`freeArtifacts`) |
 | Add groups after any sign-in, or refuse some people | `auth.identity` | `company-jwt.mjs` (refuses unlisted departments) |
 | Permissions from your own service | `authz.role` | `http-authz.mjs` |
 | Permissions from a table in the settings ("design edits everything") | `authz.role` | `static-groups.mjs`, `company-jwt.mjs` |
@@ -1036,7 +1038,7 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | --- | --- | --- | --- |
 | `auth.authenticate` | `{request}` (headers and cookies; no body) | an identity, or `null` | closed (nobody) |
 | `auth.recheck` | (a boolean, not a function; default true) | whether the sessions `authenticate` makes are checked again on each request | |
-| `auth.signIn` | `{label, start({request, returnTo, callbackUrl}), finish({request})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}` | closed |
+| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?}), finish({request, state?})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}`, or `{reject: sentence}` | closed |
 | `auth.identity` | `{identity, provider}` after any sign-in | a changed identity, `{reject: sentence}`, or nothing | closed (sign-in refused) |
 | `auth.signOutUrl` | `{principal}` | a URL to send them to after signing out, or nothing | the usual page (they are signed out anyway) |
 | `authz.role` | `{principal, artifact, role}` (`role`: the site's answer or the previous plugin's) | a role, `null` (no access), or nothing (no opinion) | closed (no access) |
@@ -1058,6 +1060,26 @@ artifact is in (the highest of its own sharing and theirs). What `authz.role` an
 collection: someone who does not manage it (its owner, a site admin) sees it, in its page and in their list, only
 while they can open at least one artifact in it (an empty one stays as its sharing says); and only those who manage
 it read its sharing (who it is shared with).
+
+**A sign-in button of your own** (`auth.signIn`). The site shows `label` on its sign-in page; the button runs `start`,
+which usually redirects to your login page with `callbackUrl` to come back to; the site calls `finish` with the request
+that arrives there.
+
+- `state: true` lets the site bind the round trip to the browser, so you keep no cookie of your own: `start` gets a
+  random `state` (also sealed in the site's short-lived sign-in cookie), your login page sends it back as the `state`
+  query parameter of `callbackUrl`, and the site calls `finish` (with the same `state`) only when it matches the
+  browser's, once, within 10 minutes. A mismatch shows "The sign-in took too long or was started elsewhere. Start
+  again." and `finish` is not called. Without `state: true` nothing changes: no `state`, nothing checked.
+- `finish` answers `{reject: 'Your account is closed.'}` to refuse the person in your own words: the sign-in page says
+  "This site does not let this account in. It says: …" with your sentence (plain text, cut to 500 characters), and
+  the refusal is audited (`auth.sign_in_refused`). Anything `finish` throws shows only the site's general "the sign-in
+  provider could not be reached" sentence; the error goes to the log, with secret settings blanked out.
+- `returnTo` from `finish` wins; without it, the person goes back to the `returnTo` that `start` was given (with
+  `state: true`) or to the home page.
+- With `OA_AUTH=[]` and your button the only way in, the site's sign-in page goes straight to `start`
+  ([hosting.md](hosting.md#roles-and-sharing)); `/auth/sign-in?choose=1` still shows the page.
+
+`examples/host-plugins/hosted-login.mjs` is a complete one, with its test.
 
 `wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
 owner's outbox, because the agent answers in the comment thread from the owner's computer.
@@ -1097,7 +1119,9 @@ an earlier plugin's. The hook fails open: an error, a timeout or an answer of th
 **`capabilities` only informs.** It does not stop anything: a person on a plan without live sharing can still run the
 command that publishes, and a computer that ignores the panel can too. Enforce the same rule in `guard` (`link.publish`,
 and `share.change` for who may be given access), so the refusal is the site's, with a sentence the person sees.
-`examples/host-plugins/plan-limits.mjs` does both in one short file.
+`examples/host-plugins/plan-limits.mjs` does both in one short file. Its `freeArtifacts` setting also caps how many
+artifacts an account not on the plan keeps, with `guard` on `artifact.create` and `artifact.import` and
+`ctx.host.usage` to count (on a site that has it: `ctx.host.supports('ctx.host.usage')`).
 
 ### Events
 
@@ -1151,8 +1175,11 @@ which artifact it was about. Answer nothing for an action you do not know: new o
 | `ctx.signal` | Aborts when the call's time runs out. |
 | `ctx.host.apiVersion`, `ctx.host.version` | The plugin API version and the site's release. |
 | `ctx.host.appOrigin` | The site's address (`https://artifacts.example.com`). |
-| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`). |
+| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`), a `ctx` member (`'ctx.host.usage'`), or a part of a hook (`'auth.signIn.state'`, `'auth.signIn.reject'`). |
 | `ctx.host.users.get(id)`, `.findByEmail(email)` | A user `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`, or null. |
+| `ctx.host.users.bySubject(provider, subject)` | The user a sign-in method's account is bound to (`provider`: `plugin:<id>` for yours, `oidc:<id>`, `github`, …), or null. |
+| `ctx.host.users.endSessions(userId)` | Ends every session and agent token (linked computers, MCP clients) of the user at once, audited as `user.sessions_ended` with your plugin as the actor: `{sessions, tokens}`, how many ended. The account stays, so the person can sign in again unless your `auth.identity` refuses them: that pair is how a plugin applies an account closure. |
+| `ctx.host.usage(userId)` | What the user owns: `{artifacts, bytes}`, `artifacts` counting those outside the trash. `bytes` is null: the site does not record artifact sizes (and does not list its storage to find out). |
 | `ctx.host.artifacts.get(id)` | An artifact, or null. |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | A page of the site's artifacts outside the trash, by id: `{artifacts: [{id, title, type, owner, updatedAt}], next}` (pass `next` as `after`; null on the last page). `limit` defaults to 50, at most 200. For small sites: keep what you build from it in `ctx.kv` rather than listing on every request. |
 | `ctx.host.access.invalidate(artifactId?)` | Forget cached role answers: for one artifact, or all. |
@@ -1184,7 +1211,8 @@ throw. It must answer at once: a promise is a problem too. The `description` sho
 
 - `subject` is the stable id of the person in your system (at most 256 characters). Never reuse one for somebody else.
 - The site finds the account by provider and subject. If there is none, it links to an existing account only by an
-  e-mail address you mark `emailVerified: true`, then creates one if the site's sign-up rule (`OA_SIGNUP`) allows.
+  e-mail address you mark `emailVerified: true` (never with `OA_ACCOUNT_LINKING=off`: then a new subject is always a
+  new account, and the address moves to it), then creates one if the site's sign-up rule (`OA_SIGNUP`) allows.
   Say `emailVerified: true` only when your system has checked the address.
 - `OA_OWNERS` makes those addresses site admins, whichever way they sign in.
 - `auth.identity` may add groups or change the name, but not `subject`: a changed subject refuses the sign-in.
@@ -1331,7 +1359,7 @@ In API version 1, a plugin cannot:
 
 | File | What it is |
 | --- | --- |
-| `examples/host-plugins/` | The seven example plugins, and `company-jwt.test.mjs`. |
+| `examples/host-plugins/` | The eight example plugins, `company-jwt.test.mjs` and `hosted-login.test.mjs`. |
 | `packages/host-plugin/README.md` | The plugin API in short, for plugin authors. |
 | `packages/host-plugin/src/index.ts` | The types, with a comment on every field. |
 | `deploy/cloudflare/plugins.mjs` | The plugins built into the Worker. |

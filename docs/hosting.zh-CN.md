@@ -285,6 +285,17 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   `OA_OWNERS` 为空时，第一个创建的账号也是管理员。
 - **谁可以注册**（`OA_SIGNUP`）：`invite`（默认：有作品分享给他的人）、`owners-only`、`domain:<域名>` 或 `open`。
   用 `invite` 时，在某个合集的分享里被点名（按邮箱、域名或群组）只在站点提供合集、且这个合集不在回收站里时才算邀请。
+- **怎么登录**（`OA_AUTH`）：默认是 owner key，还可以用 OIDC、GitHub、Cloudflare Access 和[插件](plugins.zh-CN.md)。
+  `OA_AUTH=[]` 关掉所有内置登录方式，owner key 也在内（这时不需要 `OA_OWNER_KEY`，它的路由也不存在）：人们只能通过插件的
+  登录按钮（`auth.signIn`）登录，或由插件认出（`auth.authenticate`）。设了 `OA_AUTH=[]` 却没有一个运行中的插件做这两件事之一，
+  站点就谁也进不去，所以它拒绝启动（在 Cloudflare 上每个请求都回答 "Open Artifacts is not configured: OA_AUTH: …"）。
+- **只有一种登录方式时直接跳过去。** 站点恰好只有一种登录方式、并且它要把人送到别处（一个 OIDC 或 GitHub 提供方，或者一个插件的
+  按钮）时，登录页直接跳到那里，登录完回到这人原本要去的地方。`/auth/sign-in?choose=1` 仍然显示登录页。登录失败时落在登录页上，
+  写明原因并给一个“再试一次”按钮，不会再自动跳一轮。
+- **按邮箱关联账号**（`OA_ACCOUNT_LINKING`）。默认（`email`）时，一个新身份第一次登录，如果它验证过的邮箱已经属于某个账号，
+  就并入那个账号。设成 `off` 后，只有同一个提供方加同一个 subject 才能找到账号，新身份总是建新账号：如果你的身份提供方以后可能把
+  一个邮箱交给另一个人（已删除账号的邮箱被重新使用），就用它。这时邮箱属于最近一次证明它的人，从原来持有它的账号移过来（记入审计
+  日志）；仍然按这个邮箱发出的分享、邀请，以及 `OA_OWNERS` 给的管理员身份都跟着邮箱走（已经成为管理员的账号仍是管理员，直到管理员改掉）。代价是：同一个人用两种方式登录会得到两个账号。
 
 ## 合集
 

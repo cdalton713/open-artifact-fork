@@ -766,6 +766,25 @@ at a file that exists in this repository.
   the Library stream and `sharedRole`'s guest line ignore guests (`guestsOn` in `core/auth/session.ts`); a role for a
   guest without an account is refused 400 `unsupported` while such guests stay listed (inactive) and removable.
   Discovery says `live.guests: false` and forces it on a plugin's `capabilities.live`.
+- **Sign-in through plugins only** (`OA_AUTH=[]`, `core/config.ts`): no built-in provider, so no owner key
+  (`POST /auth/owner-key` is a 404) and no `OA_OWNER_KEY`. `signInMethodsProblem` needs a running plugin with
+  `auth.signIn` or `auth.authenticate` (`Plugins.hasSignIn`, `.hasAuthenticate`): `startHost` throws a `ConfigError`
+  without one, `plugin check` reports it, and `createAppHandler` answers every request 500 with the sentence (a
+  Worker's report). `soleRedirect` (`core/auth/routes.ts`): with exactly one redirecting method (one OAuth/OIDC
+  provider or one plugin `auth.signIn`), `GET /auth/sign-in` answers 303 to its start with `return_to`, unless
+  `choose=1` or signed in; callbacks answer the sign-in page themselves (reason, "Try again with …"), so a failing
+  provider cannot loop. A plugin with `auth.signIn.state: true` gets a `randomToken` state sealed in the flow cookie
+  (`sealFlow`, provider `plugin:<id>`) at start; the callback opens it with the `state` query parameter (`openFlow`)
+  before calling `finish`, clears the cookie, and falls back to the flow's `return_to`. `finish` may answer
+  `{reject}` (`SignInError` `plugin_refused` with the plugin's sentence).
+- **Account linking** (`OA_ACCOUNT_LINKING`, `core/auth/accounts.ts`): `email` (default) links a new identity to the
+  user holding its verified email; `off` finds users only by `(provider, subject)` and moves a verified address to the
+  user who signs in proving it (`claimEmail`: the old holder's `email` emptied, audited `user.email_moved`), since
+  `users.email` is unique and grants by email, invitations and `OA_OWNERS` follow the address.
+- **Plugin host calls** (`core/plugins/site.ts`, `registry.ts`): `ctx.host.users.bySubject` (`findIdentity`),
+  `ctx.host.users.endSessions` (`Catalog.endUserSessions`: revokes agent tokens, deletes sessions; audited
+  `user.sessions_ended` as the plugin) and `ctx.host.usage` (`countOwnedArtifacts`, outside the trash; `bytes: null`,
+  sizes are not in the catalog).
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,
   publisher, visibility, sha256, capabilities, network, `unpublished`). `SiteTypes` holds the rules, pure over a
