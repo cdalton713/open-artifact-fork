@@ -53,7 +53,9 @@ The real mouse (`page.click`, `clickTimes`, `rightClick`, `hover`, `dragMouse`, 
 under way, `takeDown` for a share the service removes and `restore` for one it brings back). It serves the copy links too
 (`/a/<id>/copy`, `/a/<id>/copy.json`), each live revision's files from a content origin of its own on `127.0.0.1`, and
 lists the requests made there (`contentRequests`). The daemon's unit tests, `shell-web-share.test.mjs`,
-`share-copy.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
+`share-copy.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service. A test can give it a
+discovery document to serve (`discovery`, as a site that says what it offers) and the `capabilities` its `/api/v1/me`
+sends; by default it has neither, as the share service today.
 
 `lib/fake-claude-server.mjs` is a fake of claude.ai's shared artifacts, what `open-artifacts import` reads to copy a
 design canvas shared there (on `127.0.0.1`). `add` serves an artifact: its page (`/artifact/<id>`) names a content
@@ -597,6 +599,7 @@ it. Nothing calls claude.ai.
 **Making a copy from a copy link** (`share-copy.test.mjs`; the last case in Chrome)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, its `share.endpoint` the fake share service; a host connects with `createHarness` (an app that shows pages itself) and makes a deck with a picture whose name has a space and an upload in `_blobs/`. The person shares it (`open-artifacts account login`, `open-artifacts share <id> --yes`), so the copy is made from what the daemon uploaded.
+- The sites see it too: `open-artifacts site list --json` has `local` and `official` first, then the fake's address as a site of its own (from the older `share.endpoint`), the default one, signed in for snapshots, one artifact shared there; `share <id> --status --site <it>` shows the snapshot and its link; `artifacts?sharing=shared` lists the deck with that one share in `shares`.
 - `open-artifacts import <copy link>`: a new artifact with every file of the share, byte for byte (the upload back at `_blobs/<id>.png`), a marker with a new id and nothing else. Every file was asked for with `sec-fetch-dest: empty`, with no token and no cookie, and the daemon log has the audit line naming the link. Its page answers.
 - `open-artifacts import <share page link>/ --folder <dir>`: the copy is made in that folder; a second time the folder exists and the command fails.
 - `Artifact {action: "import", source}` over `/mcp` in the host's session: the result has `open: "now"`, the host is asked to show the copy at its `view_url`, and the session lists it.

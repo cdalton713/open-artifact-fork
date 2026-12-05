@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type ArtifactRecord, type ToolCallResult } from '@openartifactsai/protocol';
+import { artifactIdOf, sharingOf, type ArtifactRecord, type ToolCallResult } from '@openartifactsai/protocol';
 import type { UserRecord } from '../../host/src/core/types.ts';
 import { LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from '../../host/src/core/link/services.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
@@ -69,9 +69,10 @@ test('a preset adds the remote as the default and signs in with its token, with 
   assert.equal(remotes()[0]?.default, true);
   assert.equal(remotes()[0]?.preset, true);
   assert.equal(remotes()[0]?.user?.email, 'ada@example.com');
-  assert.equal(daemon.settings.cloud?.default, 'work');
-  // From the environment: settings.json does not set it.
-  assert.equal(daemon.settings.cloud?.publish, 'auto');
+  assert.equal(sharingOf(daemon.settings).defaultSite, 'work');
+  // From the environment: settings.json does not set it. (The person's choices are kept as sharing.defaultSite and
+  // sharing.autoShare; the older cloud keys are read where those are unset.)
+  assert.equal(sharingOf(daemon.settings).autoShare, 'auto');
   // The token itself is not kept, only its hash, and never written to the log.
   const stored = new RemotesFile().get('work')!;
   assert.notEqual(stored.presetToken, token);
@@ -107,7 +108,7 @@ test('an artifact the person unpublished is never published by itself again', as
 
 test('artifacts made before auto was turned on are left alone; turning it off and on is a person\'s act', async () => {
   daemon.link.setCloud({ publish: 'manual' });
-  assert.equal(daemon.settings.cloud?.publish, 'manual');
+  assert.equal(sharingOf(daemon.settings).autoShare, 'manual');
   const { result, id } = await create('Made by hand');
   assert.equal(result.notes, undefined);
   const status: CloudStatus = daemon.link.setCloud({ publish: 'auto' });
@@ -125,7 +126,7 @@ test('the default remote: an unknown name is refused; the only remote cannot be 
     assert.match(String(error.fix), /remote auto off/);
     return true;
   });
-  assert.equal(daemon.settings.cloud?.default, 'work');
+  assert.equal(sharingOf(daemon.settings).defaultSite, 'work');
   assert.equal(daemon.link.defaultRemote(), 'work');
   assert.equal(daemon.link.cloudStatus().default, 'work');
 });
@@ -144,11 +145,11 @@ test('after a restart the preset token is not sent again, and the remote is not 
 test('a preset remote the person removed is not added again', async () => {
   for (const r of daemon.store.list()) if (r.remote) await daemon.link.unpublish(r);
   const removed = daemon.link.removeRemote('work', true);
-  assert.equal(daemon.settings.cloud?.default, undefined);
+  assert.equal(sharingOf(daemon.settings).defaultSite, null);
   // Automatic publishing went to that site, and no other is left: it is turned off, as the person's choice (a preset's
   // `auto` does not turn it back on), so the next site connected does not start receiving every new artifact.
   assert.equal(removed.autoPublishOff, true);
-  assert.equal(daemon.settings.cloud?.publish, 'manual');
+  assert.equal(sharingOf(daemon.settings).autoShare, 'manual');
   daemon.close();
   daemon = await start();
   await new Promise((done) => setTimeout(done, 300));

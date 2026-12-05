@@ -235,6 +235,8 @@ export class FakeHost {
     };
     const fail = (status: number, code: string, message: string): void => json(status, { code, message });
     const body = (): Record<string, unknown> => (raw.length ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {});
+    // What an Open Artifacts site answers at its health address: what a client reads to know it runs Link.
+    if (url.pathname === '/__open-artifacts/health' && req.method === 'GET') return json(200, { openArtifacts: 1, ok: true });
     const prefix = '/api/open-artifacts.link.';
     if (!url.pathname.startsWith(prefix)) return fail(404, 'not_found', 'no such route');
     const route = url.pathname.slice(prefix.length);

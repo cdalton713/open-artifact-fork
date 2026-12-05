@@ -1579,7 +1579,7 @@ export class Tools {
         });
       }
       record = await this.o.link.publish(record, name);
-      this.o.log(`audit: published ${record.id} to ${name}, asked by the agent's Artifact share (remotes.${name}.agentMayPublish is on)`);
+      this.o.log(`audit: published ${record.id} to ${name}, asked by the agent's Artifact share (the person lets the agent publish to ${name})`);
     }
     if (record.remote) {
       return {

@@ -12,6 +12,10 @@ export interface FakeShareOptions {
   autoApprove?: boolean;
   /** Seconds between polls the device start asks for (default 0.05). */
   interval?: number;
+  /** Serve this as `/.well-known/open-artifacts` (a function is given the server's origin); none by default. */
+  discovery?: unknown | ((origin: string) => unknown);
+  /** Send this as `capabilities` in `GET /api/v1/me`; none by default. */
+  capabilities?: unknown;
 }
 
 export interface FakeShareRequest {

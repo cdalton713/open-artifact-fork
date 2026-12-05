@@ -367,7 +367,8 @@ export interface SharingSettings {
   /**
    * The site used when none is named (the Share panel opens its card, `open-artifacts share <id>`, automatic sharing):
    * a name in {@link sites}, or {@link OFFICIAL_SITE}. Unset: the official site while it is on, else the only added
-   * site. Was `cloud.default`.
+   * site. Was `cloud.default`. An empty string is unset too, and keeps the older key from being read for it (what the
+   * daemon writes when the person clears the default).
    */
   defaultSite?: string;
   /**
@@ -393,6 +394,11 @@ export interface SiteSettings {
   enabled?: boolean;
   /** The agent's `Artifact {action: "share", cloud: "<name>"}` may share an artifact there. Was `remotes.<name>.agentMayPublish`. */
   agentMayPublish?: boolean;
+  /**
+   * When the person added it (ISO), for the fixed order of the sites. Written for a site added by its address alone; a
+   * site this computer is connected to through Link has it in `remotes.json`.
+   */
+  addedAt?: string;
 }
 
 /** {@link SharingSettings} with the older keys read into it: what the daemon, the CLI and the settings page act on. */
@@ -433,12 +439,14 @@ export function sharingOf(settings: Pick<OpenArtifactsSettings, 'share' | 'cloud
       ...(url ? { url } : {}),
       ...(typeof site.enabled === 'boolean' ? { enabled: site.enabled } : {}),
       ...(typeof site.agentMayPublish === 'boolean' ? { agentMayPublish: site.agentMayPublish } : {}),
+      ...(typeof site.addedAt === 'string' && site.addedAt ? { addedAt: site.addedAt } : {}),
     };
   }
   const autoShare = sharing.autoShare ?? settings.cloud?.publish;
   return {
     enabled: (sharing.enabled ?? settings.share?.enabled) !== false,
-    defaultSite: sharing.defaultSite ?? legacyDefault,
+    // An empty `defaultSite` is the person's "none chosen": it stays unset, and the older keys are not read for it.
+    defaultSite: typeof sharing.defaultSite === 'string' ? sharing.defaultSite || null : legacyDefault,
     autoShare: autoShare === 'auto' ? 'auto' : 'manual',
     sites,
   };
@@ -672,6 +680,15 @@ export interface ShareSiteView {
   snapshot?: WebShareStatusView;
   /** `live`: the sync state. */
   live?: ShareLiveDetail;
+  /**
+   * `live` on an added site: where the share's access (general access, links, people) is changed. `here`: on this
+   * computer, through {@link ShareSettingsRequest.sharing} (the site gave it the `share` scope; {@link sharing} is
+   * the state). `reconnect`: the site can let this computer do it, once the person connects it again and approves
+   * that (`sites.signin`). `site`: only on the site's own page.
+   */
+  manage?: 'here' | 'reconnect' | 'site';
+  /** `live`, with `manage: 'here'`: the site's sharing state, as its own Share panel reads it (`link.share`). */
+  sharing?: ShareView;
 }
 
 /** `GET shares?id=` and the answer of every route that changes a share. */

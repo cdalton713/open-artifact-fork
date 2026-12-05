@@ -29,6 +29,9 @@ import {
   withLegacyMarker,
   LIBRARY_ROUTES,
   WEB_SHARE_ROUTES,
+  SITES_ROUTES,
+  SHARES_ROUTES,
+  LOCAL_SITE,
   OpenArtifactsError,
   PROFILE_STARTER_PREFIX,
   SHELL_FRAME_NAME,
@@ -119,6 +122,8 @@ import { Inbox } from './inbox.ts';
 import { RequestLedger } from './requests.ts';
 import { LinkHub } from './link.ts';
 import { WebShareHub } from './web-share.ts';
+import { SiteRegistry } from './sites.ts';
+import { Shares } from './shares.ts';
 import { callerFromRequest, handleMcp, uiFromRequest, type McpMessage, type McpReply } from './mcp.ts';
 import { nudgeReady, nudgeSession } from './nudge.ts';
 import { startOf } from './harness-profiles.ts';
@@ -157,7 +162,7 @@ import { remoteArchiveBytes, remoteErrorBody } from './remote-archive.ts';
 import { ownRuntime } from './client.ts';
 import { startDaemonProcess } from '@openartifactsai/harness-kit';
 import { configSet } from './config.ts';
-import { loadSettings, saveCloudSettings, saveSettings } from './settings.ts';
+import { loadSettings, saveSettings, saveSharingSettings, type SharingPatch } from './settings.ts';
 import { ArtifactStore, sessionKeyOf, userEditsAfter, type StoreChange } from './store.ts';
 import { ModelService, SAMPLE_BODY_LIMIT, type SampleArtifact } from './models/service.ts';
 import { PageMcpService, routePageMcp, type McpArtifact } from './page-mcp.ts';
@@ -594,6 +599,10 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly link: LinkHub;
   /** Sharing artifacts to the web (the share service): the person's, never an agent tool's. */
   readonly webShare: WebShareHub;
+  /** The sites artifacts are shared to: this network, the official site and the ones the person added (`sites.ts`). */
+  readonly sites: SiteRegistry;
+  /** An artifact's shares on those sites (`shares.ts`). */
+  readonly shares: Shares;
   /** Live data of published dashboards: the snapshots this computer takes for their hosts. */
   readonly data: DataRefresher;
   /** The runtimes on this computer and updates (`runtime.ts`). */
@@ -753,10 +762,14 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       browse,
       log,
       version: VERSION,
+      // Written to the new keys (`sharing.defaultSite`, `sharing.autoShare`); the older `cloud` keys stay as they are.
       saveCloud: (patch) => {
-        saveCloudSettings(patch);
-        this.settings = loadSettings(this.preset);
+        this.saveSharing({
+          ...(patch.default !== undefined ? { defaultSite: patch.default || '' } : {}),
+          ...(patch.publish ? { autoShare: patch.publish } : patch.publish === null ? { autoShare: null } : {}),
+        });
       },
+      autoSite: () => this.sites.autoSite(),
       insecureHttp: () => this.preset.insecureHttp === true,
       localOnly: (record) => siteRefusal(this.types.get(record.type, record.owner?.workspace ?? undefined)),
       needsPages: (record) => isBuiltinPage(this.types.get(record.type, record.owner?.workspace ?? undefined)),
@@ -779,6 +792,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       log,
       emit: (event) => this.libraryEvent(event),
       preview: (record) => this.sharePreview(record),
+      defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
+      refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) >= 0 && process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS ? { autoMinIntervalMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) } : {}),
     });
@@ -792,6 +807,37 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       },
       sync: (id) => this.link.syncNow(id),
       owner: (record) => this.link.ownerName(record),
+      log,
+    });
+    this.sites = new SiteRegistry({
+      settings: () => this.settings,
+      store: this.store,
+      link: this.link,
+      webShare: this.webShare,
+      preset: () => this.preset,
+      save: (patch) => this.saveSharing(patch),
+      sharedOnLan: (record) => this.sharedOnLan(record),
+      log,
+    });
+    this.shares = new Shares({
+      store: this.store,
+      sites: this.sites,
+      link: this.link,
+      webShare: this.webShare,
+      local: (record) => this.shareOf(record),
+      localRefusal: (record) => {
+        const type = this.typeOf(record);
+        const entry = type?.entry;
+        return type && entry && entry.kind !== 'static' && entry.share ? null : `${type?.title ?? record.type} pages cannot be shared on the network.`;
+      },
+      sharedOnLan: (record) => this.sharedOnLan(record),
+      dataStatus: (id) => this.data.status(id),
+      confirmData: async (id, on) => void (await this.data.confirm(id, on)),
+      customType: (record) => {
+        const type = this.types.get(record.type, record.owner?.workspace ?? undefined);
+        return !!type && isSiteKindType(type);
+      },
+      changed: (id) => this.broadcast({ type: 'artifacts/changed', id }),
       log,
     });
     this.tools = new Tools({
@@ -2047,6 +2093,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       thumbnail: this.thumbnailUrlOf(record.id),
       ...(this.pickedAt(record.id) !== null ? { thumbnailPicked: true } : {}),
       shared: this.sharedOnLan(record),
+      shares: this.shares.summaries(record),
       open: this.pages.has(record.id),
       remote: record.remote ? { name: record.remote.name, host: record.remote.host, url: record.remote.url, syncedAt: record.remote.syncedAt } : null,
       webShare: record.share ? { url: record.share.url, endpoint: record.share.endpoint, updated_at: record.share.updated_at, auto: record.share.auto, allow_copy: record.share.allow_copy } : null,
@@ -3043,6 +3090,178 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
   }
 
+  /** Writes a person's change to `sharing` and makes the settings in effect follow it. */
+  private saveSharing(patch: SharingPatch): void {
+    saveSharingSettings(patch);
+    this.settings = loadSettings(this.preset);
+  }
+
+  /** The origin check and agent-session refusal the `sites.*` and `shares.*` routes share with `webshare.*`; `null`: go on. */
+  private sharingGate(req: IncomingMessage, name: string, get: boolean, reads: string[], personOnly: Record<string, string>): { status: number; code: string; message: string } | null {
+    const refusal = this.originRefusal(req, name);
+    if (refusal) return { status: 403, code: 'not_granted', message: refusal };
+    if (reads.includes(name) !== get) throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
+    if (personOnly[name] && req.headers['x-open-artifacts-agent']) {
+      return { status: 403, code: 'not_granted', message: `${personOnly[name]} is for the person to decide: they run open-artifacts site or open-artifacts share in their own terminal.` };
+    }
+    return null;
+  }
+
+  /**
+   * `sites.*` (`SITES_ROUTES`): the sites artifacts are shared to, for the person. Gated as `webshare.*`: only from the
+   * command line or this daemon's own Shell and home page; every route that changes something is refused to a caller
+   * that says it runs inside an agent's session, and each change is an `audit:` line. No answer carries a token.
+   */
+  private async sitesCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
+    const S = SITES_ROUTES;
+    const refused = this.sharingGate(req, name, get, [S.list], {
+      [S.add]: 'Adding a site to share to',
+      [S.addWait]: 'Signing this computer in to a site',
+      [S.addCancel]: 'Signing this computer in to a site',
+      [S.signIn]: 'Signing this computer in to a site',
+      [S.signOut]: 'Signing this computer out of a site',
+      [S.remove]: 'Removing a site',
+      [S.setDefault]: 'Choosing the default site',
+      [S.settings]: 'Changing the sharing settings',
+    });
+    if (refused) {
+      req.resume();
+      return sendJson(res, refused.status, { code: refused.code, message: refused.message });
+    }
+    const body = get ? {} : await readJsonBody<Record<string, unknown>>(req);
+    const sites = this.sites;
+    const who = (): string => this.askedBy(req, name);
+    switch (name) {
+      case S.list:
+        return sendJson(res, 200, await sites.list(url.searchParams.get('fresh') === '1'));
+      case S.probe:
+        return sendJson(res, 200, await sites.probe(body.url, body.insecureHttp === true));
+      case S.add: {
+        const started = await sites.add(body);
+        this.log(`audit: adding the site ${started.site} (${started.url}, ${started.sync}${body.insecureHttp === true ? ', --insecure-http' : ''}), asked by ${who()}`);
+        return sendJson(res, 200, started);
+      }
+      case S.addWait: {
+        const ms = Math.min(Math.max(Number(body.ms) || 25_000, 0), 60_000);
+        return sendJson(res, 200, await sites.signInResult(body.site, ms));
+      }
+      case S.addCancel:
+        return sendJson(res, 200, sites.cancelSignIn(body.site));
+      case S.signIn: {
+        const started = await sites.signIn(body);
+        this.log(`audit: signing in to the site ${started.site} (${started.sync}), asked by ${who()}`);
+        return sendJson(res, 200, started);
+      }
+      case S.signOut: {
+        const out = await sites.signOut(body.site);
+        if (out.signedOut) this.log(`audit: signed out of the site ${String(body.site)}, asked by ${who()}`);
+        return sendJson(res, 200, await sites.list());
+      }
+      case S.remove: {
+        const removed = await sites.remove(body.site, body.force === true);
+        this.log(`audit: removed the site ${removed.removed}${removed.unlinked.length ? ` (left local only: ${removed.unlinked.join(', ')})` : ''}, asked by ${who()}`);
+        return sendJson(res, 200, { ...(await sites.list()), unlinked: removed.unlinked });
+      }
+      case S.setDefault: {
+        const site = body.site === null || body.site === '' ? null : body.site;
+        sites.setDefault(site);
+        this.log(`audit: ${site === null ? 'no default site' : `default site ${String(site)}`}, asked by ${who()}`);
+        return sendJson(res, 200, await sites.list());
+      }
+      case S.settings: {
+        const said: string[] = [];
+        if (typeof body.site === 'string' && body.site) {
+          const entry = sites.require(body.site);
+          if (body.autoShare !== undefined) throw new OpenArtifactsError('invalid_argument', 'autoShare is a setting of sharing as a whole: send it without site.');
+          if (body.stopShares !== undefined && typeof body.stopShares !== 'boolean') throw new OpenArtifactsError('invalid_argument', 'stopShares: true or false.');
+          if (body.stopShares === true && body.enabled !== false) throw new OpenArtifactsError('invalid_argument', 'stopShares goes with enabled: false.');
+          // Stopped first, while the site is on: what could not be stopped is said, and the site is turned off all the same.
+          let stopped: { stopped: string[]; failed: { id: string; message: string }[] } | null = null;
+          if (body.stopShares === true && entry.id !== LOCAL_SITE) stopped = await this.shares.stopAll(entry.id);
+          const before = entry.enabled;
+          const after = sites.setSite(entry.id, { enabled: body.enabled, agentMayPublish: body.agentMayPublish });
+          if (after.enabled !== before) said.push(`the site ${entry.id} turned ${after.enabled ? 'on' : 'off'}`);
+          if (typeof body.agentMayPublish === 'boolean') said.push(`the agent ${body.agentMayPublish ? 'may' : 'may not'} share to ${entry.id}`);
+          if (stopped?.stopped.length) said.push(`stopped sharing ${stopped.stopped.join(', ')} there`);
+          if (said.length) this.log(`audit: ${said.join(', ')}, asked by ${who()}`);
+          return sendJson(res, 200, { ...(await sites.list()), ...(stopped ? { stopped: stopped.stopped, failed: stopped.failed } : {}) });
+        }
+        if (body.stopShares !== undefined || body.agentMayPublish !== undefined) throw new OpenArtifactsError('invalid_argument', 'stopShares and agentMayPublish go with a site.');
+        const patch: SharingPatch = {};
+        if (body.enabled !== undefined) {
+          if (typeof body.enabled !== 'boolean') throw new OpenArtifactsError('invalid_argument', 'enabled: true or false.');
+          patch.enabled = body.enabled;
+          said.push(`sharing to the web ${body.enabled ? 'on' : 'off'}`);
+        }
+        if (body.autoShare !== undefined) {
+          if (body.autoShare !== 'auto' && body.autoShare !== 'manual') throw new OpenArtifactsError('invalid_argument', 'autoShare: auto or manual.');
+          patch.autoShare = body.autoShare;
+          said.push(`automatic sharing ${body.autoShare === 'auto' ? 'on' : 'off'}`);
+        }
+        if (Object.keys(patch).length) this.saveSharing(patch);
+        if (said.length) this.log(`audit: ${said.join(', ')}, asked by ${who()}`);
+        return sendJson(res, 200, await sites.list());
+      }
+      default:
+        throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
+    }
+  }
+
+  /**
+   * `shares.*` (`SHARES_ROUTES`): an artifact's shares on the sites, for the person. Gated as `webshare.*`; starting,
+   * updating, stopping and changing a share are refused to a caller inside an agent's session, each an `audit:` line.
+   */
+  private async sharesCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
+    const H = SHARES_ROUTES;
+    const refused = this.sharingGate(req, name, get, [H.get, H.facts, H.list], {
+      [H.start]: 'Sharing an artifact',
+      [H.update]: 'Updating a shared artifact',
+      [H.settings]: "Changing a shared artifact's settings",
+      [H.stop]: 'Stopping sharing an artifact',
+    });
+    if (refused) {
+      req.resume();
+      return sendJson(res, refused.status, { code: refused.code, message: refused.message });
+    }
+    const body = get ? {} : await readJsonBody<Record<string, unknown>>(req);
+    const shares = this.shares;
+    const who = (): string => this.askedBy(req, name);
+    const query = (key: string): string | null => url.searchParams.get(key);
+    switch (name) {
+      case H.get:
+        return sendJson(res, 200, await shares.view(query('id')));
+      case H.facts:
+        return sendJson(res, 200, await shares.facts(query('id'), query('site'), query('sync')));
+      case H.list:
+        return sendJson(res, 200, await shares.list(query('site')));
+      case H.start: {
+        const record = this.store.require(body.id ?? body.url);
+        const done = await shares.start(body);
+        this.log(`audit: shared ${record.id} on ${done.site} (${done.sync}), asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case H.update: {
+        const done = await shares.update(body);
+        this.log(`audit: updated ${done.view.id} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case H.settings: {
+        const done = await shares.settings(body);
+        if (done.said.length) this.log(`audit: ${done.said.join(', ')} for ${done.view.id} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case H.stop: {
+        const done = await shares.stop(body);
+        this.log(`audit: stopped sharing ${done.view.id} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case H.refresh:
+        return sendJson(res, 200, await shares.refresh(body));
+      default:
+        throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
+    }
+  }
+
   // ---- Library API ------------------------------------------------------------------------------------------------
 
   private async api(req: IncomingMessage, res: ServerResponse, name: string, url: URL): Promise<void> {
@@ -3075,7 +3294,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case R.artifacts: {
         const type = url.searchParams.get('type');
         const harness = url.searchParams.get('harness');
-        const list = this.store.list().filter((a) => (!type || a.type === type) && (!harness || a.owner?.harness === harness));
+        // `sharing=shared|private`: shared on any site (this network, a snapshot, a live site) or on none.
+        const sharing = url.searchParams.get('sharing');
+        if (sharing && sharing !== 'shared' && sharing !== 'private') throw new OpenArtifactsError('invalid_argument', 'sharing: shared or private.');
+        const list = this.store
+          .list()
+          .filter((a) => (!type || a.type === type) && (!harness || a.owner?.harness === harness) && (!sharing || this.shares.sharedAnywhere(a) === (sharing === 'shared')));
         return sendJson(res, 200, { artifacts: list.map((a) => this.artifactView(a)) });
       }
       case R.artifact: {
@@ -3866,6 +4090,26 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case WEB_SHARE_ROUTES.refresh:
       case WEB_SHARE_ROUTES.list:
         return this.webShareCall(req, res, name, url, get);
+      case SITES_ROUTES.list:
+      case SITES_ROUTES.probe:
+      case SITES_ROUTES.add:
+      case SITES_ROUTES.addWait:
+      case SITES_ROUTES.addCancel:
+      case SITES_ROUTES.signIn:
+      case SITES_ROUTES.signOut:
+      case SITES_ROUTES.remove:
+      case SITES_ROUTES.setDefault:
+      case SITES_ROUTES.settings:
+        return this.sitesCall(req, res, name, url, get);
+      case SHARES_ROUTES.get:
+      case SHARES_ROUTES.facts:
+      case SHARES_ROUTES.start:
+      case SHARES_ROUTES.update:
+      case SHARES_ROUTES.settings:
+      case SHARES_ROUTES.stop:
+      case SHARES_ROUTES.refresh:
+      case SHARES_ROUTES.list:
+        return this.sharesCall(req, res, name, url, get);
       default:
         throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
     }

@@ -275,6 +275,11 @@ export async function startFakeShareServer(options = {}) {
       }
     };
     if (method === 'GET' && path === '/api/v1/meta') return send(res, 200, meta);
+    // A site's discovery document (`/.well-known/open-artifacts`): served only when the test gives one (a function gets
+    // this server's origin), as an older share service has none.
+    if (method === 'GET' && path === '/.well-known/open-artifacts' && options.discovery) {
+      return send(res, 200, typeof options.discovery === 'function' ? options.discovery(origin) : options.discovery);
+    }
     if (method === 'GET' && path === '/device') {
       const code = String(url.searchParams.get('code') ?? '').replace(/[^0-9A-Z-]/g, '');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Sign in</title><p>Code ${code}</p>`);
@@ -324,7 +329,7 @@ export async function startFakeShareServer(options = {}) {
     }
     if (method === 'GET' && path === '/api/v1/me') {
       const mine = [...shares.values()].filter((s) => s.status === 'live' || s.status === 'pending');
-      return send(res, 200, { user: who.user, device: who.device, limits: accountLimits, usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) } });
+      return send(res, 200, { user: who.user, device: who.device, limits: accountLimits, ...(options.capabilities !== undefined ? { capabilities: options.capabilities } : {}), usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) } });
     }
     if (method === 'POST' && path === '/api/v1/device/revoke') {
       tokens.delete(auth.replace(/^Bearer /, ''));

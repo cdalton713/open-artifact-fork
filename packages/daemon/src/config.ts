@@ -10,7 +10,13 @@ import { existsSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
   DEFAULT_SHARE_ENDPOINT,
+  LOCAL_SITE,
+  OFFICIAL_SITE,
   OpenArtifactsError,
+  SITE_NAME,
+  sharingOf,
+  siteNameFor,
+  siteOrigin,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
   type ArtifactsLocation,
@@ -22,6 +28,7 @@ import {
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { projectMatcher, projectOf, projectPath } from './project.ts';
 import { artifactsLocationOf, artifactsPlacement, loadSettings, projectArtifactsDirOf, savedSettings } from './settings.ts';
+import { sameService } from './web-share.ts';
 import { checkShareEndpoint } from './web-share-client.ts';
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -63,12 +70,76 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
   },
   'share.enabled': {
     project: false,
+    parse: (value) => onOff(value, 'share.enabled'),
+  },
+  'sharing.enabled': {
+    project: false,
+    parse: (value) => onOff(value, 'sharing.enabled'),
+  },
+  'sharing.defaultSite': {
+    project: false,
+    parse: (value) => {
+      const name = value.trim();
+      if (name.toLowerCase() === LOCAL_SITE) fail('sharing.defaultSite is a site on the web, not this network.');
+      return SITE_NAME.test(name) ? name : fail('sharing.defaultSite is the name of a site (open-artifacts site list shows them).');
+    },
+  },
+  'sharing.autoShare': {
+    project: false,
     parse: (value) => {
       const v = value.trim().toLowerCase();
-      return v === 'true' || v === 'on' ? true : v === 'false' || v === 'off' ? false : fail('share.enabled is true or false.');
+      return v === 'auto' || v === 'manual' ? v : fail('sharing.autoShare is auto or manual.');
     },
   },
 };
+
+function onOff(value: string, key: string): boolean {
+  const v = value.trim().toLowerCase();
+  return v === 'true' || v === 'on' ? true : v === 'false' || v === 'off' ? false : fail(`${key} is true or false.`);
+}
+
+/**
+ * The older keys `config set` still takes, written as the keys that replaced them (`sharing`), the older ones left as
+ * they are: `share.enabled` is `sharing.enabled`; `share.endpoint` makes its address the default site (the official
+ * site, or a site of its own). Removing one removes both, so the older value does not come back.
+ */
+function setSharingAlias(saved: Record<string, unknown>, key: string, value: unknown): void {
+  const sharing = isObject(saved.sharing) ? { ...saved.sharing } : {};
+  const put = (): void => {
+    if (Object.keys(sharing).length) saved.sharing = sharing;
+    else delete saved.sharing;
+  };
+  if (key === 'share.enabled') {
+    if (value === null) {
+      delete sharing.enabled;
+      setSaved(saved, 'share.enabled', null);
+    } else sharing.enabled = value;
+    return put();
+  }
+  // share.endpoint
+  if (value === null) {
+    delete sharing.defaultSite;
+    setSaved(saved, 'share.endpoint', null);
+    return put();
+  }
+  const origin = siteOrigin(value) ?? String(value);
+  if (sameService(DEFAULT_SHARE_ENDPOINT).includes(origin)) {
+    sharing.defaultSite = OFFICIAL_SITE;
+    return put();
+  }
+  const sites = isObject(sharing.sites) ? { ...sharing.sites } : {};
+  const known = Object.entries(sharingOf({ ...(saved as object), sharing } as Parameters<typeof sharingOf>[0]).sites).find(([, site]) => site.url === origin)?.[0];
+  const name = known ?? siteNameFor(origin, Object.keys(sharingOf(saved as Parameters<typeof sharingOf>[0]).sites));
+  const site = isObject(sites[name]) ? { ...(sites[name] as Record<string, unknown>) } : {};
+  if (site.url !== origin) {
+    site.url = origin;
+    site.addedAt ??= new Date().toISOString();
+  }
+  sites[name] = site;
+  sharing.sites = sites;
+  sharing.defaultSite = name;
+  return put();
+}
 
 /** Reads a key of `saved`, nested for a dotted one (`share.endpoint`). */
 function savedValue(saved: Record<string, unknown>, key: string): unknown {
@@ -136,7 +207,13 @@ export function configSet(request: ConfigSetRequest): ConfigSetResponse {
   const value = request.value === null || request.value === undefined ? null : KEYS[key]!.parse(String(request.value), scope);
   if (scope === 'user') {
     const saved = savedSettings();
-    setSaved(saved, key, value);
+    if (key === 'share.enabled' || key === 'share.endpoint') setSharingAlias(saved, key, value);
+    else if (key.startsWith('sharing.')) {
+      setSaved(saved, key, value);
+      // Removing the new key removes the older one it replaced, so that one does not come back.
+      if (value === null && key === 'sharing.enabled') setSaved(saved, 'share.enabled', null);
+      if (value === null && key === 'sharing.autoShare' && isObject(saved.cloud)) setSaved(saved, 'cloud.publish', null);
+    } else setSaved(saved, key, value);
     writeJson(files.settings(), saved);
     return { ok: true, key, value, scope, file: files.settings() };
   }
@@ -184,14 +261,23 @@ export function configList(workspace: string | null, harness: string | null, har
   const settings = loadSettings();
   const saved = savedSettings();
   const from = (key: string): 'user' | 'default' => (key in saved ? 'user' : 'default');
+  // Sharing, the older keys read where the new ones are unset (`sharingOf`).
+  const sharing = sharingOf(settings);
+  const chosen = sharing.defaultSite && sharing.defaultSite !== OFFICIAL_SITE ? sharing.sites[sharing.defaultSite]?.url : undefined;
+  const snapshotEndpoint = chosen ?? DEFAULT_SHARE_ENDPOINT;
+  const endpointSet = savedValue(saved, 'sharing.defaultSite') !== undefined || savedValue(saved, 'share.endpoint') !== undefined;
+  const enabledSet = savedValue(saved, 'sharing.enabled') !== undefined || savedValue(saved, 'share.enabled') !== undefined;
   const values: ConfigListResponse['values'] = {
     homeWorkspace: {
       value: settings.homeWorkspace,
       source: typeof saved.homeWorkspace === 'string' ? 'user' : process.env.OPEN_ARTIFACTS_HOME_WORKSPACE ? 'environment' : 'default',
     },
     serverPort: { value: settings.serverPort, source: process.env.OPEN_ARTIFACTS_PORT ? 'environment' : from('serverPort') },
-    'share.endpoint': { value: settings.share?.endpoint ?? DEFAULT_SHARE_ENDPOINT, source: savedValue(saved, 'share.endpoint') !== undefined ? 'user' : 'default' },
-    'share.enabled': { value: settings.share?.enabled !== false, source: savedValue(saved, 'share.enabled') !== undefined ? 'user' : 'default' },
+    'share.endpoint': { value: snapshotEndpoint, source: endpointSet ? 'user' : 'default' },
+    'share.enabled': { value: sharing.enabled, source: enabledSet ? 'user' : 'default' },
+    'sharing.enabled': { value: sharing.enabled, source: enabledSet ? 'user' : 'default' },
+    'sharing.defaultSite': { value: sharing.defaultSite, source: endpointSet || savedValue(saved, 'cloud.default') !== undefined ? 'user' : 'default' },
+    'sharing.autoShare': { value: sharing.autoShare, source: savedValue(saved, 'sharing.autoShare') !== undefined || savedValue(saved, 'cloud.publish') !== undefined ? 'user' : 'default' },
   };
   if (!workspace) {
     const user = artifactsLocationOf(saved.artifactsLocation);
