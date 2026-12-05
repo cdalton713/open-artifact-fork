@@ -359,6 +359,17 @@ export class Site {
         this.access.invalidate(id);
         await this.room(id).refresh();
       },
+      // Many at once (a collection's change, up to its 500 artifacts): one call to the hub, which queues a refresh of
+      // each live room and makes them from its alarm (`hub.ts`). A failure here is logged: every room also checks its
+      // access on its own within a short while (`revalidate` in `room-host.ts`), and every next request is judged afresh.
+      refreshAccessMany: async (ids) => {
+        for (const id of ids) this.access.invalidate(id);
+        try {
+          await this.hub.refreshMany(ids);
+        } catch (error) {
+          this.#log(`refreshing access of ${ids.length} artifact(s) failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      },
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {
         const artifact = await catalog.getArtifact(id);

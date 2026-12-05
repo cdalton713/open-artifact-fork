@@ -20,6 +20,12 @@
  *   owner's outbox with the core's `queueDataRefresh` and tells the hub, as `wake` does; no connector runs here.
  * - `refresh` (after a sharing change) ends only the connections whose holder's role moved, and editors' when whether
  *   they may ask the agent moved.
+ * - `revalidate` is the backstop of a refresh that did not come (a failed fan-out): on the room's first request or call
+ *   after {@link REVALIDATE_MS} with connections open, the artifact's `grants_version` and trash state are read (one
+ *   catalog read) and, when they moved since the room last knew them, the refresh runs before the request is answered.
+ *   A room that just resumed its sockets after an eviction (each placed again against the current grants) only takes
+ *   the current values as known.
+ * - `live` tells the hub once per instance that the room has event connections (dropped by `idle`).
  * - `pages` (when the site runs page artifacts): who a page artifact's request is, as the Node site's frame engine
  *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch, never a
  *   snapshot), or a page host's opaque part (`placeReader`: the principal it was made for, from the object's index or
@@ -74,6 +80,12 @@ export const PRESENCE_MS = 3_000;
 export const OWNER_NAME_MS = 10_000;
 /** The agent name pages show when the owner has never linked one. */
 export const DEFAULT_AGENT_NAME = 'Agent';
+/**
+ * How often, at most, a room with pages connected checks on its own whether the artifact's access moved (its
+ * `grants_version` or trash state), ms: on the next request or call after this long, before it is answered. The
+ * backstop of a refresh that never came (see {@link ProductRoomHost.host}'s `revalidate`).
+ */
+export const REVALIDATE_MS = 30_000;
 
 /** What the room host needs from the site hub. */
 export interface HubLink {
@@ -84,8 +96,13 @@ export interface HubLink {
    * about the user and tells it when the answer changes, until {@link forget}.
    */
   online(userId: string, room?: string): Promise<boolean>;
-  /** The room's artifact closed: stop telling it of presence changes. */
+  /** The room's artifact closed: stop telling it of presence changes, and stop counting it among the live rooms. */
   forget?(room: string): Promise<void>;
+  /**
+   * The room has (or is about to have) an event connection open: the hub counts it among the live rooms, which are
+   * the only ones an access change of many artifacts at once (a collection's) asks to refresh (`hub.ts`).
+   */
+  live?(room: string): Promise<void>;
   /**
    * The room has pages open while a plugin decides roles: the hub keeps its name so a plugin forgetting every role
    * reaches it (`refreshRooms`), until {@link forget}.
@@ -117,6 +134,7 @@ export interface ProductRoomHostOptions {
 }
 
 export interface ProductRoomHost {
+  /** The room's host; its `revalidate` runs {@link refresh} when the artifact's access moved unannounced. */
   host: RoomHost;
   /** Forgets every cached answer about the artifact. */
   invalidate(artifactId: string): void;
@@ -309,11 +327,11 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
         const artifact = await catalog.getArtifact(id);
         return artifact && artifact.trashedAt === null ? { title: artifact.title, type: artifact.type } : null;
       },
-      async placeShell(id, token, use, index) {
+      async placeShell(id, token, use, index, placing) {
         const claims = await verifyPageToken(token, config.signingKeys);
         // A snapshot token: no snapshot of a page here (as on Node).
         if (!claims || claims.s === 1) return null;
-        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: now(), use }).ok) return null;
+        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: placing?.at !== undefined ? new Date(placing.at) : now(), use }).ok) return null;
         if (!pageHostFits(id, config)) throw Object.assign(new Error(`The artifact id ${id} is too long for a page host name.`), { code: 'unsupported', status: 400 });
         const ref: PrincipalRef = { kind: claims.k, id: claims.p };
         const found = await accessOf(id, ref);
@@ -361,11 +379,52 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     };
   }
 
+  /** What the room last knew of the artifact's access (`grants_version` and trash state), and when it read it. */
+  const known = new Map<string, { key: string; at: number }>();
+  const accessKey = (artifact: ArtifactRow | null | undefined): string => (artifact ? `${artifact.grantsVersion}:${artifact.trashedAt ?? ''}` : 'gone');
+  /** Rooms the hub was told are live (once per instance; `idle` forgets). */
+  const live = new Set<string>();
+
+  async function refresh(room: RoomConnections, id: string): Promise<{ dropped: number }> {
+    invalidate(id);
+    const artifact = await catalog.getArtifact(id);
+    known.set(id, { key: accessKey(artifact), at: now().getTime() });
+    let dropped = 0;
+    if (!artifact || artifact.trashedAt !== null) {
+      room.disconnectWhere(() => {
+        dropped++;
+        return false;
+      });
+      return { dropped };
+    }
+    const asked = editorsAsk.get(id);
+    rememberSettings(artifact);
+    const editorsMoved = asked !== undefined && asked !== artifact.settings.editorsCanAskAgent;
+    const refs = new Map<string, PrincipalRef>();
+    for (const { ref } of room.holders()) if (ref) refs.set(refKey(ref), ref);
+    const roles = new Map<string, ArtifactRole | null>();
+    for (const [key, ref] of refs) roles.set(key, (await lookUp(id, ref))?.role ?? null);
+    room.disconnectWhere((ref, role) => {
+      let keep: boolean;
+      if (!ref) keep = false;
+      else {
+        const key = refKey(ref);
+        if (!roles.has(key)) keep = true;
+        else if (editorsMoved && role === 'editor') keep = false;
+        else keep = roles.get(key) === role;
+      }
+      if (!keep) dropped++;
+      return keep;
+    });
+    return { dropped };
+  }
+
   const host: RoomHost = {
-    async resolve(id, token, use) {
+    async resolve(id, token, use, _request, resolving) {
       const claims = await verifyPageToken(token, config.signingKeys);
       if (!claims) return null;
-      if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: now(), use }).ok) return null;
+      // A resumed socket's token is read at the time it was first let in (its expiry cut nothing while it was open).
+      if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: resolving?.at !== undefined ? new Date(resolving.at) : now(), use }).ok) return null;
       const ref: PrincipalRef = { kind: claims.k, id: claims.p };
       const found = await lookUp(id, ref);
       if (!found || found.epoch !== claims.ep) return null;
@@ -417,7 +476,28 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     idle: (id) => {
       presence.clear();
       told.delete(id);
+      live.delete(id);
+      known.delete(id);
       void hub.forget?.(id).catch(() => undefined);
+    },
+    live: (id) => {
+      if (live.has(id) || !hub.live) return;
+      live.add(id);
+      void hub.live(id).catch(() => live.delete(id));
+    },
+    async revalidate(id, room, { fresh }) {
+      const at = now().getTime();
+      const last = known.get(id);
+      if (!fresh && last && at - last.at < REVALIDATE_MS) return;
+      if (room.holders().length === 0) {
+        known.delete(id);
+        return;
+      }
+      const key = accessKey(await catalog.getArtifact(id));
+      known.set(id, { key, at });
+      // Every connection was just placed against the current grants (a resume), or nothing moved: nothing to drop.
+      if (fresh || last?.key === key) return;
+      await refresh(room, id);
     },
   };
 
@@ -425,37 +505,6 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     host,
     access,
     invalidate,
-    async refresh(room, id) {
-      invalidate(id);
-      const artifact = await catalog.getArtifact(id);
-      let dropped = 0;
-      if (!artifact || artifact.trashedAt !== null) {
-        room.disconnectWhere(() => {
-          dropped++;
-          return false;
-        });
-        return { dropped };
-      }
-      const asked = editorsAsk.get(id);
-      rememberSettings(artifact);
-      const editorsMoved = asked !== undefined && asked !== artifact.settings.editorsCanAskAgent;
-      const refs = new Map<string, PrincipalRef>();
-      for (const { ref } of room.holders()) if (ref) refs.set(refKey(ref), ref);
-      const roles = new Map<string, ArtifactRole | null>();
-      for (const [key, ref] of refs) roles.set(key, (await lookUp(id, ref))?.role ?? null);
-      room.disconnectWhere((ref, role) => {
-        let keep: boolean;
-        if (!ref) keep = false;
-        else {
-          const key = refKey(ref);
-          if (!roles.has(key)) keep = true;
-          else if (editorsMoved && role === 'editor') keep = false;
-          else keep = roles.get(key) === role;
-        }
-        if (!keep) dropped++;
-        return keep;
-      });
-      return { dropped };
-    },
+    refresh,
   };
 }

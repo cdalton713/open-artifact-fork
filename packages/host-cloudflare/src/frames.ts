@@ -17,10 +17,13 @@
  *   cannot be worked out again from the catalog (the owner's and user grants' are, as on Node).
  * - Storage: the object's folder on the SQLite file system; the stores use only the synchronous `node:fs` calls it
  *   implements. The guard is a plain one (that file system has no links).
- * - Event connections: WebSockets made with `WebSocketPair` and `accept()` (not the hibernation API, as the type
- *   server's: an object with a socket open stays in memory, the core's rooms and leases with it), or server-sent
- *   events with the bridge's heartbeat. No watcher: the host's own writes (a Link push, the site's MCP, capabilities)
- *   are handed in with {@link RoomFrames.noteChanges}, which does nothing while no core is open.
+ * - Event connections: WebSockets made with `WebSocketPair` and accepted on the hibernation API (`sockets.ts`): an
+ *   object whose pages are quiet may be evicted with them connected. Its successor resumes each ({@link
+ *   RoomFrames.resume}): placed again from its page token against the live role, connected to a new core (the page
+ *   hears `hello` again), its presence handed back. The core's broker generation is kept in the room's storage, so a
+ *   resumed page is not told to rewire (and reload) for nothing. Or server-sent events with the bridge's heartbeat
+ *   (which keeps the object in memory while one is open). No watcher: the host's own writes (a Link push, the site's
+ *   MCP, capabilities) are handed in with {@link RoomFrames.noteChanges}, which does nothing while no core is open.
  * - Going quiet: with no connection and no request for `idleCloseMs`, the core is closed (its timers with it) and the
  *   host is told, as the type server's idle close does. The next request opens it again from the folder.
  * - The type's files: `page` is bundled into the Worker (`open-artifacts:build`: its manifest and `artifact-type/`
@@ -42,7 +45,8 @@ import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
 import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
 import type { TypeApiLike } from '@openartifactsai/type-server';
-import type { WebSocketPairFactory } from './bridge/ws.ts';
+import type { HostedSocket, WebSocketPairFactory } from './bridge/ws.ts';
+import { ATTACHMENT_VERSION, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
 import { ROOM_CHECK_MS, type CatalogFrameTypes } from './site-types.ts';
 
 /** The type a page artifact names in its `.artifact.json`. */
@@ -287,7 +291,7 @@ export interface RoomPages {
   /** The artifact as the catalog has it (null: none, or in the trash). */
   artifact(artifactId: string): Promise<{ title: string; type: string } | null>;
   /** A page token's viewer (`use` as the token is checked), or null: refused. */
-  placeShell(artifactId: string, token: string, use: 'document' | 'socket' | 'api', index: PageHostIndex): Promise<PlacedPage | null>;
+  placeShell(artifactId: string, token: string, use: 'document' | 'socket' | 'api', index: PageHostIndex, options?: { at?: number }): Promise<PlacedPage | null>;
   /** A page host's reader (the principal its opaque part was made for, with their live role), or null. */
   placeReader(artifactId: string, host: string | null, index: PageHostIndex): Promise<PlacedPage | null>;
   /** The people who can reach the artifact (`user.profiles`, `user.search`). */
@@ -372,6 +376,10 @@ export interface RoomFramesOptions {
   sseHeartbeatMs: number;
   /** The core was closed for being idle. */
   onIdle(): void;
+  /** The room's sockets (accepted on the hibernation API where the platform has it). */
+  sockets: RoomSockets;
+  /** Small values the room keeps in its storage across evictions (the core's broker generation). */
+  meta?: { get(key: string): string | null; set(key: string, value: string): void };
 }
 
 /** A refusal as the page reads it: plain text, no cache, no referrer. */
@@ -519,7 +527,7 @@ export class RoomFrames {
     if (!placed) return refuse(403, 'This page address is not valid now: open the artifact again from the site.');
     const core = await this.#open(placed);
     const frame = frameRequest(request, split.rest + url.search, placed);
-    if (socket) return this.#socket(core, frame, split.rest, placed);
+    if (socket) return this.#socket(core, frame, split.rest, placed, `${url.origin}/page/${encodeURIComponent(split.token)}`);
     const reply = await this.#current.run(placed.viewer as TaggedViewer, () => core.request(frame));
     if (!('events' in reply)) return fetchResponse(request, reply);
     return this.#events(request, core, frame, placed);
@@ -541,12 +549,30 @@ export class RoomFrames {
     return placed;
   }
 
-  #socket(core: SiteFrameCore, frame: FrameRequest, rest: string, placed: PlacedPage): Response {
+  /** `shell`: the inner shell's address (`<origin>/page/<token>`), which the socket's attachment keeps. */
+  #socket(core: SiteFrameCore, frame: FrameRequest, rest: string, placed: PlacedPage, shell: string): Response {
     if (rest !== '/api/frame/events' || !core.acceptsStream(frame)) return refuse(403, 'Not an event stream.');
     const client = new URL(frame.url, 'http://local').searchParams.get('c') ?? '';
     if (!FrameCore.validClient(client)) return refuse(400, 'Not a client id.');
     const [peer, server] = this.#o.pair();
-    server.accept();
+    const attachment: SocketAttachment = {
+      v: ATTACHMENT_VERSION,
+      engine: 'frame',
+      url: `${shell}${frame.url}`,
+      headers: Object.fromEntries(Object.entries(frame.headers).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && ['host', 'origin', 'sec-fetch-site', 'user-agent'].includes(entry[0]))),
+      client,
+      ref: placed.ref,
+      role: placed.role,
+      at: Date.now(),
+    };
+    const socket = this.#o.sockets.accept(server, attachment);
+    this.#wire(socket.hosted, core, frame, client, placed);
+    // The inner shell asks for this subprotocol (an SSE-shaped stream over a socket): the answer must name it.
+    return this.#o.upgraded(peer, { 'sec-websocket-protocol': 'baoyu-sse' });
+  }
+
+  /** Connects a socket to the core as one page's event connection; a refresh ends it with 4001. */
+  #wire(socket: HostedSocket, core: SiteFrameCore, frame: FrameRequest, client: string, placed: PlacedPage): void {
     let open = true;
     let closed: () => void = () => undefined;
     let untrack: () => void = () => undefined;
@@ -559,27 +585,15 @@ export class RoomFrames {
       untrack();
     };
     const end = (code = 1000, reason = ''): void => {
-      if (open) {
-        try {
-          server.close(code, reason);
-        } catch {
-          // already closing
-        }
-      }
+      if (open) socket.close(code, reason);
       finish();
     };
-    server.addEventListener('close', finish);
-    server.addEventListener('error', finish);
+    socket.onClose(finish);
     untrack = this.#track(placed, () => end(4001, 'access changed'));
     try {
       closed = core.connect(frame, client, {
         send: (event) => {
-          if (!open) return;
-          try {
-            server.send(JSON.stringify(event));
-          } catch {
-            end();
-          }
+          if (open) socket.sendText(JSON.stringify(event));
         },
         end: () => end(),
       });
@@ -588,8 +602,46 @@ export class RoomFrames {
       throw error;
     }
     if (finished) closed();
-    // The inner shell asks for this subprotocol (an SSE-shaped stream over a socket): the answer must name it.
-    return this.#o.upgraded(peer, { 'sec-websocket-protocol': 'baoyu-sse' });
+  }
+
+  /**
+   * A socket the platform kept across an eviction (`sockets.ts`): its page placed again from its token against the
+   * live role, and connected to the core as when it was let in. Not the same holder and role any more (access moved
+   * meanwhile): closed with 4001, as a refresh closes it. The placed page, or null.
+   */
+  async resume(socket: RoomSocket, attachment: SocketAttachment): Promise<PlacedPage | null> {
+    this.#busy(+1);
+    try {
+      const url = new URL(attachment.url);
+      const split = splitShellPath(url);
+      if (!split || split.rest !== '/api/frame/events') {
+        socket.hosted.close(RESUME_FAILED_CODE, 'resume');
+        return null;
+      }
+      const placed = await this.#place(() => this.#o.pages.placeShell(this.#o.id, split.token, 'socket', this.#o.index, { at: attachment.at }));
+      const same = placed && attachment.ref && placed.ref.kind === attachment.ref.kind && placed.ref.id === attachment.ref.id && placed.role === attachment.role;
+      if (!placed || !same) {
+        socket.hosted.close(4001, 'access changed');
+        return null;
+      }
+      const core = await this.#open(placed);
+      const frame: FrameRequest = { method: 'GET', url: split.rest + url.search, headers: { ...attachment.headers }, peer: placed, body: async () => new Uint8Array(0) };
+      if (!core.acceptsStream(frame)) {
+        socket.hosted.close(4001, 'access changed');
+        return null;
+      }
+      this.#wire(socket.hosted, core, frame, attachment.client, placed);
+      return placed;
+    } finally {
+      this.#busy(-1);
+    }
+  }
+
+  /** A resumed page's presence, handed back to the core as the page said it (`room.presence`). */
+  async restorePresence(placed: PlacedPage, client: string, presence: Record<string, unknown>): Promise<void> {
+    const core = this.#core;
+    if (!core) return;
+    await core.call({ cap: 'room', method: 'presence', args: [{ patch: presence }], client, brokerGen: core.brokerGen }, placed.viewer);
   }
 
   #events(request: Request, core: SiteFrameCore, frame: FrameRequest, placed: PlacedPage): Response {
@@ -686,6 +738,7 @@ export class RoomFrames {
         if (!declaration) throw Object.assign(new Error(`${type.source.label}/index.html has no // artifact.json declaration.`), { status: 500 });
         const env = this.#envOf(type, client, agentName);
         const core = new SiteFrameCore(this.#o.root, declaration, env);
+        this.#keepGeneration(core);
         core.onComments = () => this.#touchComments();
         this.#core = core;
         this.#env = env;
@@ -703,6 +756,26 @@ export class RoomFrames {
       }
     })();
     return this.#opening;
+  }
+
+  /**
+   * The core's broker generation, kept in the room's storage: a core made after an eviction goes on from it, so the
+   * pages it resumes (whose calls carry it) are not told to rewire for nothing.
+   */
+  #keepGeneration(core: SiteFrameCore): void {
+    const meta = this.#o.meta;
+    if (!meta) return;
+    const stored = Number(meta.get('brokerGen'));
+    let generation = Number.isSafeInteger(stored) && stored > 0 ? stored : core.brokerGen;
+    Object.defineProperty(core, 'brokerGen', {
+      configurable: true,
+      enumerable: true,
+      get: () => generation,
+      set: (value: number) => {
+        generation = value;
+        meta.set('brokerGen', String(value));
+      },
+    });
   }
 
   /**

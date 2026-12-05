@@ -20,7 +20,7 @@ import { Catalog, type HostConfig, type Plugins } from '@openartifactsai/host';
 import type { ExecutionContext, ProductEnv } from './bindings.ts';
 import { parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';
 import { d1Driver, ensureMigrated, type D1Driver } from './d1.ts';
-import { HubClient, SiteHub } from './hub.ts';
+import { HubClient, SiteHub, type HubStorage } from './hub.ts';
 import { handleRoomCall, isRoomCall, RoomClient } from './room-calls.ts';
 import { createProductRoomHost, type ProductRoomHost } from './room-host.ts';
 import { ArtifactRoom, type RoomState } from './room.ts';
@@ -124,6 +124,24 @@ export class ArtifactObject {
     }
     return this.#room.fetch(request);
   }
+
+  // The WebSocket Hibernation API's handlers: the room's page sockets (`sockets.ts`). A message or close may be the
+  // first thing a new instance hears (the object was evicted): the room resumes its sockets before it is handled.
+  async webSocketMessage(ws: unknown, message: string | ArrayBuffer): Promise<void> {
+    if (!this.#room) return;
+    await ensureMigrated(this.#driver, this.#env.DB);
+    await this.#room.webSocketMessage(ws, message);
+  }
+
+  async webSocketClose(ws: unknown): Promise<void> {
+    if (!this.#room) return;
+    await ensureMigrated(this.#driver, this.#env.DB);
+    await this.#room.webSocketClose(ws);
+  }
+
+  async webSocketError(ws: unknown): Promise<void> {
+    await this.webSocketClose(ws);
+  }
 }
 
 /** The site hub. */
@@ -131,7 +149,7 @@ export class SiteHubObject {
   readonly #hub: SiteHub | null = null;
   readonly #error: Error | null = null;
 
-  constructor(_state: unknown, env: ProductEnv) {
+  constructor(state: { storage: HubStorage }, env: ProductEnv) {
     const parsed = configOrError(env);
     if ('error' in parsed) {
       this.#error = parsed.error;
@@ -151,7 +169,14 @@ export class SiteHubObject {
       refreshRoom: (id) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id).refresh(),
       // A published type changed: the rooms that run an artifact of it move to what its row says now.
       notifyType: (id, type) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id).typeChanged(type),
+      // The live rooms and the refresh queue, worked by the alarm below.
+      storage: state.storage,
     });
+  }
+
+  /** The refresh queue's alarm (`hub.ts`). */
+  async alarm(): Promise<void> {
+    await this.#hub?.alarm();
   }
 
   fetch(request: Request): Promise<Response> {

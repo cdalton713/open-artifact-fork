@@ -75,6 +75,7 @@ import { openDescriptors } from './fs/sync.ts';
 import { watcherCount } from './fs/watch.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
 import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
+import { ATTACHMENT_VERSION, keptHeaders, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
 
 /** Where the editors are mounted (read-only, fetched from the assets binding). */
 export const ASSETS_ROOT = '/_assets';
@@ -100,6 +101,8 @@ export interface RoomHost {
     token: string,
     use: 'document' | 'socket' | 'api',
     request: Request,
+    /** `at`: a socket resumed after an eviction, let in at that time, ms (its token's expiry is read then). */
+    options?: { at?: number },
   ): Promise<{ title: string; type: string; viewer: Viewer; principal?: PrincipalRef; snapshot?: { until: number } } | null>;
   /**
    * Whether the artifact may be opened without a page (a `/_blob/<id>` request with no page Referer): its title, or
@@ -123,12 +126,19 @@ export interface RoomHost {
   presenceChanged?(artifactId: string): void;
   /** The artifact was closed for being idle (nothing open in the room): stop telling the room of anything. */
   idle?(artifactId: string): void;
+  /** An event connection is being opened in the room (the hub counts it among the live rooms). */
+  live?(artifactId: string): void;
+  /**
+   * Before the room answers a request or call: drops connections whose access moved without a refresh reaching the
+   * room (at most every few seconds, a catalog read). `fresh`: every connection was just placed again (a resume).
+   */
+  revalidate?(artifactId: string, room: { holders(): Array<{ ref: PrincipalRef | null; role: Viewer['role'] }>; disconnectWhere(keep: (ref: PrincipalRef | null, role: Viewer['role']) => boolean): void }, options: { fresh: boolean }): Promise<void>;
   /** Page artifacts (the frame engine): who their requests are, their types and policy. Absent: none run here. */
   pages?: RoomPages;
 }
 
-/** A Durable Object's state, as far as a room uses it. */
-export interface RoomState {
+/** A Durable Object's state, as far as a room uses it (with the WebSocket Hibernation API where the platform has it). */
+export interface RoomState extends HibernationState {
   storage: SyncStorage & { deleteAll?(): Promise<void> };
   id: { toString(): string; readonly name?: string };
 }
@@ -227,6 +237,13 @@ export class ArtifactRoom {
   private title = '';
   /** The Fetch request behind each bridged one (for `RoomHost.resolve`). */
   private readonly requests = new WeakMap<IncomingMessage, Request>();
+  /** The page sockets, on the hibernation API where the platform has it (`sockets.ts`). */
+  private readonly sockets: RoomSockets;
+  /** A request made again for a resumed socket (or its presence): the socket's attachment. */
+  private readonly resumedRequests = new WeakMap<Request, SocketAttachment>();
+  /** Whom a socket's handshake was placed as (what its attachment keeps). */
+  private readonly socketWho = new WeakMap<Request, { ref: PrincipalRef | null; role: string }>();
+  private resuming: Promise<void> | null = null;
 
   constructor(state: RoomState, env: RoomEnv, options: RoomOptions) {
     this.state = state;
@@ -238,6 +255,7 @@ export class ArtifactRoom {
     this.idleCloseMs = Math.max(0, options.idleCloseMs ?? ROOM_IDLE_CLOSE_MS);
     this.sseHeartbeatMs = Math.max(0, options.sseHeartbeatMs ?? HEARTBEAT_MS);
     this.tracking = options.trackTimers === true;
+    this.sockets = new RoomSockets(state);
     if (this.tracking) trackTimers();
     this.state.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${META_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`);
     const known = this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = 'artifact'`).toArray()[0];
@@ -257,10 +275,13 @@ export class ArtifactRoom {
   async fetch(request: Request): Promise<Response> {
     try {
       this.claim(request.headers.get(ARTIFACT_HEADER));
+      await this.enter();
       const server = await this.boot();
+      const url = new URL(request.url);
+      // An event connection (a socket or a stream): the hub counts this room among the live ones.
+      if (/\/(_api\/events|api\/frame\/events)$/.test(url.pathname)) this.host.live?.(this.artifactId!);
       const pages = this.host.pages;
       if (pages) {
-        const url = new URL(request.url);
         // A page host is a page artifact's only: never the type server's.
         if (pages.pageHostOf(url.host)) return await this.framesOf(pages).fetch(request);
         if (url.pathname === `/${PAGE_TYPE}` || url.pathname.startsWith(`/${PAGE_TYPE}/`)) return await this.framesOf(pages).fetch(request);
@@ -278,7 +299,18 @@ export class ArtifactRoom {
           return new Response(null, { status });
         }
         const [client, socket] = this.pair();
-        pending.accept(socket);
+        const who = this.socketWho.get(request);
+        const attachment: SocketAttachment = {
+          v: ATTACHMENT_VERSION,
+          engine: 'type',
+          url: request.url,
+          headers: keptHeaders(request),
+          client: url.searchParams.get('client') ?? '',
+          ref: who?.ref ?? null,
+          role: who?.role ?? 'viewer',
+          at: Date.now(),
+        };
+        pending.attach(this.sockets.accept(socket, attachment).hosted);
         return this.upgraded(client);
       }
       server.handle(req, res);
@@ -576,6 +608,7 @@ export class ArtifactRoom {
   async destroy(): Promise<void> {
     const id = this.artifactId;
     await this.teardown();
+    this.sockets.closeAll();
     if (id) previous.delete(id);
     const backend = this.folder?.backend;
     backend?.drop();
@@ -586,6 +619,130 @@ export class ArtifactRoom {
     this.pageIndex = null;
     await this.state.storage.deleteAll?.();
     this.artifactId = null;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Hibernation                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * What runs before the room answers anything: the sockets the platform kept across an eviction are resumed
+   * ({@link resume}), then the host checks that no connection outlived its access unannounced (`RoomHost.revalidate`,
+   * at most every few seconds; not for a refresh, which does that itself).
+   */
+  async enter(options: { revalidate?: boolean } = {}): Promise<void> {
+    const resumed = await this.resume();
+    const id = this.artifactId;
+    if (!id || options.revalidate === false || !this.host.revalidate) return;
+    try {
+      await this.host.revalidate(id, this, { fresh: resumed });
+    } catch (error) {
+      this.log(`[room ${id}] revalidating access failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Takes back the sockets this instance did not accept (the object was evicted while pages were connected, and made
+   * again): each is placed again from its attachment against the current grants and handed to its engine as a new
+   * connection of the same page (it hears what a page hears when its stream starts), then the presence each had is
+   * handed back. One whose holder lost access or whose role moved is closed as a refresh closes it; one that cannot be
+   * resumed at all is closed with {@link RESUME_FAILED_CODE} (the page reconnects). True when any was taken.
+   */
+  async resume(): Promise<boolean> {
+    if (this.sockets.orphanCount() === 0) return false;
+    this.resuming ??= this.resumeOrphans().finally(() => {
+      this.resuming = null;
+    });
+    await this.resuming;
+    return true;
+  }
+
+  private async resumeOrphans(): Promise<void> {
+    const orphans = this.sockets.orphans();
+    if (orphans.length === 0) return;
+    const id = this.artifactId;
+    let server: TypeServer | null = null;
+    try {
+      if (id) server = await this.boot();
+    } catch (error) {
+      this.log(`[room ${id}] resuming: the room did not start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const restores: Array<() => Promise<unknown>> = [];
+    for (const { socket, attachment } of orphans) {
+      if (!id || !server || !attachment) {
+        socket.hosted.close(RESUME_FAILED_CODE, 'resume');
+        continue;
+      }
+      try {
+        if (attachment.engine === 'frame') {
+          const pages = this.host.pages;
+          if (!pages) {
+            socket.hosted.close(RESUME_FAILED_CODE, 'resume');
+            continue;
+          }
+          const frames = this.framesOf(pages);
+          const placed = await frames.resume(socket, attachment);
+          if (placed && attachment.presence) restores.push(() => frames.restorePresence(placed, attachment.client, attachment.presence!));
+        } else if (await this.resumeTypeSocket(server, socket, attachment)) {
+          if (attachment.presence) restores.push(() => this.restoreTypePresence(server, attachment));
+        }
+      } catch (error) {
+        this.log(`[room ${id}] resuming a socket failed: ${error instanceof Error ? error.message : String(error)}`);
+        socket.hosted.close(1011, '');
+      }
+    }
+    for (const restore of restores) await restore().catch((error: unknown) => this.log(`[room ${id}] restoring presence failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  /** A type server page's socket, handed to the server again as its handshake was (its checks run again). */
+  private async resumeTypeSocket(server: TypeServer, socket: RoomSocket, attachment: SocketAttachment): Promise<boolean> {
+    const request = new Request(attachment.url, { headers: { [ARTIFACT_HEADER]: this.artifactId!, upgrade: 'websocket' } });
+    this.resumedRequests.set(request, attachment);
+    const { req, res } = bridgeRequest(request, { headers: attachment.headers });
+    this.requests.set(req, request);
+    const status = await server.connect(req, socket.hosted);
+    res.destroy();
+    if (status === 101) return true;
+    // As a refresh ends a page the type server let go (`client.end()`).
+    socket.hosted.close(1000, '');
+    return false;
+  }
+
+  /** A resumed type server page's presence, said again for it (`_api/presence`, with its own token). */
+  private async restoreTypePresence(server: TypeServer, attachment: SocketAttachment): Promise<void> {
+    const url = new URL(attachment.url);
+    const at = url.pathname.lastIndexOf('/_api/events');
+    if (at < 0) return;
+    url.pathname = `${url.pathname.slice(0, at)}/_api/presence`;
+    url.search = '';
+    const request = new Request(url, { method: 'POST', headers: { [ARTIFACT_HEADER]: this.artifactId!, 'content-type': 'application/json' }, body: JSON.stringify({ client: attachment.client, patch: attachment.presence }) });
+    this.resumedRequests.set(request, attachment);
+    const { req, res, response } = bridgeRequest(request, { headers: attachment.headers });
+    this.requests.set(req, request);
+    server.handle(req, res);
+    await (await response).body?.cancel();
+  }
+
+  /** `webSocketMessage`: a page's message (the engines read none today), after the room resumed its sockets. */
+  async webSocketMessage(ws: unknown, message: string | ArrayBuffer): Promise<void> {
+    await this.resume();
+    this.sockets.message(ws, message);
+  }
+
+  /**
+   * `webSocketClose` / `webSocketError`: a page's socket ended. One this instance holds tells its engine; one it did not
+   * (it ended while the object was evicted) is set aside, the others are resumed (they hear the peers change), and
+   * when nothing is left open the host hears the room went idle (as the engine's idle close would have said).
+   */
+  async webSocketClose(ws: unknown): Promise<void> {
+    if (this.sockets.holds(ws)) {
+      this.sockets.closed(ws);
+      return;
+    }
+    this.sockets.setAside(ws);
+    await this.resume();
+    const id = this.artifactId;
+    if (id && this.sockets.size === 0 && !this.typeServer && !this.frames?.open) this.host.idle?.(id);
   }
 
   /* ---------------------------------------------------------------------- */
@@ -653,6 +810,11 @@ export class ArtifactRoom {
       idleCloseMs: this.idleCloseMs,
       sseHeartbeatMs: this.sseHeartbeatMs,
       onIdle: () => this.host.idle?.(id),
+      sockets: this.sockets,
+      meta: {
+        get: (key) => this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = ?`, key).toArray()[0]?.value ?? null,
+        set: (key, value) => void this.state.storage.sql.exec(`INSERT OR REPLACE INTO ${META_TABLE} (key, value) VALUES (?, ?)`, key, value),
+      },
     });
     return this.frames;
   }
@@ -688,16 +850,22 @@ export class ArtifactRoom {
       resolve: async (token, type, req, use) => {
         const request = this.requests.get(req);
         if (!request) return null;
-        const resolved = await host.resolve(id, token, use, request);
+        const resumed = this.resumedRequests.get(request);
+        const resolved = await host.resolve(id, token, use, request, resumed ? { at: resumed.at } : undefined);
         if (!resolved || resolved.type !== type) return null;
         const root = this.rootOf(id);
         if (!isDirectory(root)) return null;
         this.ownerName = await host.ownerName(id);
         this.title = resolved.title;
         // A snapshot is nobody among the page's people: no principal tag (it is neither listed nor kept by a refresh).
+        const ref = resolved.snapshot ? null : (resolved.principal ?? { kind: resolved.viewer.kind ?? 'user', id: resolved.viewer.id });
+        // A socket resumed after an eviction keeps only the holder and role it was let in with: one whose role moved
+        // meanwhile is ended, as a refresh ends it.
+        if (resumed && use === 'socket' && (!sameRef(ref, resumed.ref) || resolved.viewer.role !== resumed.role)) return null;
+        if (use === 'socket') this.socketWho.set(request, { ref, role: resolved.viewer.role });
         if (resolved.snapshot) return { id, root, title: resolved.title, viewer: { ...resolved.viewer }, snapshot: resolved.snapshot };
         const viewer: TaggedViewer = { ...resolved.viewer };
-        viewer[PRINCIPAL] = resolved.principal ?? { kind: resolved.viewer.kind ?? 'user', id: resolved.viewer.id };
+        viewer[PRINCIPAL] = ref!;
         return { id, root, title: resolved.title, viewer };
       },
       locate: async (asked) => {
@@ -736,12 +904,15 @@ export class ArtifactRoom {
       log: (line) => this.log(`[room ${id}] ${line}`),
     });
     this.typeServer = server;
-    const teardown = (): Promise<void> => this.teardown();
+    // Run by a later instance of this object (this one was evicted): the sockets are the platform's and that instance
+    // resumes them, so this one lets go of them without closing any.
+    const teardown = (): Promise<void> => this.teardown({ succeeded: true });
     previous.set(id, teardown);
   }
 
-  /** Stops the type server and unmounts the folder (the storage stays). */
-  private async teardown(): Promise<void> {
+  /** Stops the type server and unmounts the folder (the storage stays). `succeeded`: a later instance took over. */
+  private async teardown(options: { succeeded?: boolean } = {}): Promise<void> {
+    if (options.succeeded) this.sockets.detach();
     this.frames?.close();
     this.frames = null;
     const server = this.typeServer;
@@ -758,6 +929,11 @@ export class ArtifactRoom {
     // Unmounted, the storage stays (destroy drops it); a later boot mounts it again.
     this.folder?.();
   }
+}
+
+/** Whether two principals (or none) are the same. */
+function sameRef(a: PrincipalRef | null, b: PrincipalRef | null): boolean {
+  return a === null || b === null ? a === b : a.kind === b.kind && a.id === b.id;
 }
 
 /** The principal a page connection's viewer stands for. */

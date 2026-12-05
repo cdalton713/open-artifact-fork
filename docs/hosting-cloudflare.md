@@ -185,7 +185,7 @@ Then change these parts of `wrangler.local.jsonc` and leave the rest as it is:
 
 You may not know `<your-subdomain>` yet: it is shown after the first deploy (step 6). Leave the placeholder for now.
 
-The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
+The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
 `vars` with the same meanings as on Node ([hosting-server.md](hosting-server.md#decide)). `OA_AUTH` holds client
 secrets: set it as a secret (step 7), not in `vars`. `OA_ALLOW_HTTP` is refused on Cloudflare.
 
@@ -526,12 +526,42 @@ Not measured on a bill. From Cloudflare's pricing pages as read on 2026-11-22 (U
   Workers Free allows 10 ms of CPU per request, which opening and importing artifacts will often pass.
 - **Durable Objects:** an object is billed for time in memory. An artifact's object leaves memory about a minute after
   its last page closes (`OA_ROOM_IDLE_CLOSE_MS`, default 60000). **What keeps a room awake:** an open tab of that
-  artifact, and nothing else. The one poll: while an artifact of a published type has pages open, its object reads
+  artifact, and nothing else; and most tabs not even that: a page's WebSocket is hibernatable, so an object whose pages
+  are all idle leaves memory after about 10 seconds and is not billed for duration while they stay connected
+  ([Open pages and access changes](#open-pages-and-access-changes)). The one poll: while an artifact of a published type has pages open, its object reads
   that type's catalog row from D1 every 30 seconds ([Published types](#published-types)), one D1 query each time. **What keeps the site hub awake:** any open Shell tab, and every
   connected computer (it holds the computer's event stream). A computer left on and connected keeps the hub in memory
   all the time.
 - **D1:** rows read and written. Local counts: the home page 3 queries, the artifact list 10 queries whatever its
   length.
+
+## Open pages and access changes
+
+**Pages stay connected while the object sleeps.** A page's event connection is a WebSocket the object accepts with
+Cloudflare's WebSocket Hibernation API. When nothing happens for about 10 seconds, the platform may take the object
+out of memory and keep the sockets open; the next write, request or access change starts it again. Each socket carries
+a small attachment (which page, whose session, its role, its presence), so the object picks every socket up again, with
+the same identity, and checks it against the catalog before it sends anything. What a page sees after that: the
+messages a new connection starts with (the agent's status, who is here, and for a database a `resync`), then the
+changes as usual. Presence larger than 8 KiB is not kept across a sleep (the page sends it again on its next change).
+
+These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
+spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
+
+**Access changes reach open pages within seconds.** When a share, a link, a grant or a collection changes, the Worker
+makes one call to the site hub and answers. The hub keeps a list of the rooms that have pages open and a queue in its
+own storage; its alarm refreshes those rooms 40 at a time, at most 8 at once. A refresh closes every connection whose access or
+role changed; a page that still has access connects again with its new role. A room that does not answer is tried again after 1, 2, 4, 8 and then
+15 seconds, for about a minute, then given up and logged. A collection of 500 artifacts is one queue entry per room
+with a page open, never 500 calls in the request, on any plan.
+
+Two checks hold whatever happens to the queue: every write a page makes is checked again against the catalog (an
+answer is cached for 2 seconds at most), so a person whose access was removed cannot write after that; and a room
+whose object is running reads its artifact's access again when it has not done so for 30 seconds, before it handles
+the next request, and closes connections that lost access.
+
+Nothing to configure: no binding, cron trigger or migration is added. The hub's tables are created in its own storage
+on first use.
 
 ## Limits
 
@@ -693,7 +723,8 @@ git pull && npm ci && npm run build && cd deploy/cloudflare && npm ci && npm run
 ./node_modules/.bin/wrangler deploy -c wrangler.local.jsonc
 ```
 
-The catalog migrates on the first request after the deploy. A code-only change can be undone with
+The catalog migrates on the first request after the deploy. A deploy restarts every object, so open pages reconnect
+once, as they do on any deploy. A code-only change can be undone with
 `wrangler rollback`. Neither an upgrade nor a rollback was run, here or on the 2026-11-22 deployment.
 
 ## Export and backup

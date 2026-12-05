@@ -8,7 +8,7 @@
  * | --- | --- |
  * | `POST import` (zip bytes) | unpacks a new artifact's folder: `{ type, title }` |
  * | `GET archive?folder=` (`HEAD`: only checks it can be zipped) | the folder as a zip |
- * | `POST refresh` | after a sharing change: drops the connections whose holder's role moved |
+ * | `POST refresh` | after a sharing change: drops the connections whose holder's role moved (`{ dropped, connections }`: those left) |
  * | `GET connected` | who has a page open (principal refs) |
  * | `POST action/<name>` (JSON args) | a type server action |
  * | `GET manifest`, `GET file?path=`, `POST files` (`{ writes, author }`) | files, for the Link and remote MCP |
@@ -63,6 +63,8 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
   const id = url.searchParams.get('id') ?? '';
   const call = url.pathname.slice(1);
   try {
+    // Sockets kept across an eviction are resumed first, and access that moved unannounced is caught (`room.ts`).
+    await room.enter({ revalidate: call !== 'refresh' });
     switch (call) {
       case 'import': {
         const bytes = new Uint8Array(await request.arrayBuffer());
@@ -77,7 +79,7 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
       }
       case 'refresh':
         await room.ready(id);
-        return Response.json(await host.refresh(room, id));
+        return Response.json({ ...(await host.refresh(room, id)), connections: room.holders().length });
       case 'connected':
         await room.ready(id);
         return Response.json(room.connected());
@@ -188,8 +190,8 @@ export class RoomClient {
     return method === 'HEAD' ? null : response.body;
   }
 
-  async refresh(): Promise<{ dropped: number }> {
-    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;
+  async refresh(): Promise<{ dropped: number; connections?: number }> {
+    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number; connections?: number }>;
   }
 
   async connected(): Promise<PrincipalRef[]> {
