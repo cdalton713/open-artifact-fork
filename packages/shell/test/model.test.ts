@@ -344,7 +344,7 @@ describe('home model', () => {
 
 describe('the page report (chrome protocol)', async () => {
   const { CHROME_REQUEST } = await import('@openartifactsai/protocol');
-  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportRequestId, hasExportTab, hasExports, menuActions, normalizeReport, offersArchive, saveIndicator } = await import('../src/shell/model.ts');
+  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportRequestId, hasExportTab, hasExports, menuActions, normalizeReport, offersArchive, renameAnswer, saveIndicator, unansweredRename } = await import('../src/shell/model.ts');
 
   it('keeps v1 reports as they are', () => {
     const v1 = { comments: { available: true, on: false, open: false, count: 2, pageButton: false }, history: true, exports: true };
@@ -451,6 +451,18 @@ describe('the page report (chrome protocol)', async () => {
   it('hides actions the Shell draws itself, and makes request ids the page accepts', () => {
     assert.deepEqual(menuActions({ actions: [{ id: 'chat_toggle' }, { id: 'open_find' }] }).map((a) => a.id), ['open_find']);
     assert.match(exportRequestId(), CHROME_REQUEST);
+  });
+
+  it('counts a rename as saved only when the page says so, or reports the new title when it does not answer', () => {
+    assert.equal(renameAnswer('done'), 'done');
+    assert.equal(renameAnswer('refused'), 'refused');
+    for (const state of ['failed', 'started', undefined, 1]) assert.equal(renameAnswer(state), 'failed');
+    // No answer in time: a page that saves renames without answering has the new title by then.
+    assert.equal(unansweredRename('Field notes, December', 'Field notes, December'), 'done');
+    assert.equal(unansweredRename(' Field notes, December ', 'Field notes, December'), 'done');
+    // The page put the old title back, or never reported one.
+    assert.equal(unansweredRename('Field notes', 'Field notes, December'), 'failed');
+    assert.equal(unansweredRename(undefined, 'Field notes, December'), 'failed');
   });
 });
 

@@ -194,7 +194,7 @@ called again, it replaces what was set, and `null` takes the details card away. 
 | --- | --- |
 | `thumbnail?` | the thumbnail shown at first: an address an `<img>` loads, or `null` for none |
 | `thumbnailPicked?` | that thumbnail was picked in Edit details (Use original is offered) |
-| `rename?(title)` | keeps a new title (trimmed, 1–200 characters). Absent: no title in Edit details. A doc's title is renamed by its page either way |
+| `rename?(title)` | keeps a new title (trimmed, 1–200 characters). Absent: no title in Edit details. A doc's title is renamed by its page either way, and a rename its page could not save is a failed save too |
 | `pickThumbnail?(picture)` | keeps a picked thumbnail (a 1200×630 JPEG `data:` URL), or with `null` goes back to the page's own; returns `{ thumbnail, thumbnailPicked }`, what shows now. Absent: no thumbnail in Edit details, and no Edit thumbnail in the title menu |
 | `viewPicture?({ width, height, hash? })` | a PNG of the current view at that size (CSS pixels) and place: Use current view. Absent: none |
 

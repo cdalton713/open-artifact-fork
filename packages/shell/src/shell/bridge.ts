@@ -6,7 +6,8 @@
  *   every load (with what the Shell draws: save state, page actions,
  *   export formats, the share notice), `chrome_report` back, `chrome_cmd`
  *   from the bar's buttons, `chrome_exports` for a v1 page's Export tab,
- *   `chrome_export` for what became of an `export_format`,
+ *   `chrome_export` for what became of an `export_format`, `chrome_rename`
+ *   for whether a `rename` was saved,
  *   `files_changed` (the frame reloads unless the page answers
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
@@ -36,7 +37,7 @@
 
 import { copyGivenLink, frameDenied } from './actions.ts';
 import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
-import type { ChromeCommand, ChromeExportItem, ChromeExportState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
+import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
 import { mayComment, roleOf } from '../lib/cloud.ts';
@@ -45,9 +46,9 @@ import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, actionOf, exportRequestId, frameDeniedReason,
-  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, sheetPageFragment, showsComments,
-  savedMessage, toHostMessage, type ExportEntry, type HostInfo,
+  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
+  savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { gotoCommand, placeOf } from './place.ts';
 import { onSamplePermission } from './sample-permission.ts';
@@ -84,6 +85,8 @@ const exportsWaiting = new Map<string, (items: ChromeExportItem[]) => void>();
 let exportSeq = 0;
 /** `export_format` requests in flight, by request id: what the toast names, and whether it prints. */
 const formatsWaiting = new Map<string, { label: string; prints: boolean }>();
+/** `rename` requests waiting for `chrome_rename`, by request id. */
+const renamesWaiting = new Map<string, (state: ChromeRenameState) => void>();
 /** The declared-host list for each `host_hello`, in order (`lib/host-origins.ts`). */
 const helloHosts = hostsForHellos();
 /** The page's last reported place, for a host that says hello later or asks for an unknown one. */
@@ -221,6 +224,33 @@ export function exportFormat(entry: ExportEntry): void {
   // A page that never answers leaves nothing behind.
   setTimeout(() => formatsWaiting.delete(request), 15 * 60_000);
   command({ cmd: 'export_format', request, format: entry.format, ...(entry.variant ? { variant: entry.variant } : {}) });
+}
+
+/**
+ * Renames the artifact through its page (one that keeps its own title) and says whether the page saved the new title.
+ * A page that does not answer in time counts as having saved it when the title it reports by then is the new one.
+ */
+export function renameInPage(title: string): Promise<ChromeRenameState> {
+  const request = exportRequestId();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (renamesWaiting.delete(request)) resolve(unansweredRename(useShell.getState().report.title, title));
+    }, RENAME_TIMEOUT_MS);
+    renamesWaiting.set(request, (state) => {
+      clearTimeout(timer);
+      resolve(state);
+    });
+    command({ cmd: 'rename', title, request });
+  });
+}
+
+/** `chrome_rename`: settles the rename it answers. */
+function renameState(request: unknown, state: unknown): void {
+  if (typeof request !== 'string') return;
+  const settle = renamesWaiting.get(request);
+  if (!settle) return;
+  renamesWaiting.delete(request);
+  settle(renameAnswer(state));
 }
 
 const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed'>> = {
@@ -436,6 +466,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'chrome_export':
       exportState(message.request, message.state, message.reason);
+      break;
+    case 'chrome_rename':
+      renameState(message.request, message.state);
       break;
     case 'translate_status':
       if (message.status && typeof message.status === 'object') onTranslateStatus(message.status, message.fresh === true);
