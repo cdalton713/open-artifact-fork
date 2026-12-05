@@ -32,7 +32,7 @@ export interface MenuSnapshot {
  * The words are the app's (`renderer/src/words.ts`, `menu.*`), in the language this run speaks; a type's name in
  * File ▸ New is the one the new-artifact dialog shows, in the dialog's two groups and order.
  *
- * `enabled(name)` says whether a command can run now (no artifact in front: Show in Finder, Move To…, Close Tab and
+ * `enabled(name)` says whether a command can run now (no artifact in front: Show in Finder, Move Files To…, Close Tab and
  * Reload are greyed out); the menu is built again when that changes (`menuKey`), and when the types change.
  */
 import { BUILTIN_START, builtinStartOf } from '@openartifactsai/protocol';

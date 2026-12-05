@@ -1,7 +1,7 @@
 /** The three sandboxed preloads expose data-only APIs, shared with their pages and IPC handlers. */
 import type { EmbedSavedState } from '@openartifactsai/harness-kit/embed';
 import type { AppUpdateAction, AppUpdateView } from './app-update.ts';
-import type { ArtifactList, DeleteAnswer, ImportedArtifact, PageArtifact, SettingsCall } from '@openartifactsai/library-page';
+import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, PageArtifact, PageFolder, SettingsCall } from '@openartifactsai/library-page';
 import type { ChangelogAnswer } from '@openartifactsai/library-page/library';
 import type { ArtifactWindowSnapshot } from './artifact-window.ts';
 import type { InstallOutcome, InstalledAppState, RebuildOptions } from './installed-app-types.ts';
@@ -57,8 +57,12 @@ export type PageCommand =
   /** The home tab's settings view, at `section` (General when none). */
   | { name: 'settings'; arg?: { section: string } }
   | { name: 'install-app'; arg: { id: string } }
-  | { name: 'toast'; arg: { message: string; kind?: 'info' | 'error' } };
-export type LibraryChange = { type: 'connected' | 'disconnected' | 'types/changed' } | { type: 'artifacts/changed'; id: string; removed: boolean };
+  | { name: 'toast'; arg: { message: string; kind?: 'info' | 'error' } }
+  /** The home tab's library at a folder (null: its top level): back and forward over the folders the person opened. */
+  | { name: 'open-folder'; arg: { id: string | null } };
+export type LibraryChange =
+  | { type: 'connected' | 'disconnected' | 'types/changed' | 'folders/changed' }
+  | { type: 'artifacts/changed'; id: string; removed: boolean };
 type Result<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
 export interface ServiceResults {
   restart: Result<Service['restart']>;
@@ -157,6 +161,8 @@ export interface DesktopBridge {
   forward(): Promise<boolean>;
   setSidebarCollapsed(collapsed: boolean): Promise<boolean>;
   setOverlay(on: boolean): Promise<boolean>;
+  /** The library folder the home tab shows (null: the top level), for back and forward. */
+  setHomeFolder(id: string | null): Promise<boolean>;
   settings: {
     get(): Promise<SettingsSnapshot>;
     set<K extends 'theme' | 'locale' | 'artifactsFolder'>(name: K, value: SettingsValues[K]): Promise<SettingsSnapshot>;
@@ -234,7 +240,19 @@ export interface DesktopBridge {
      * daemon's `notes` when it left something out; a failure carries the daemon's code.
      */
     importLink(url: string): Promise<Reply<ImportedArtifact>>;
-    create(type: string, title?: string): Promise<Reply<{ id: string; title: string }>>;
+    /** A new artifact of `type`, filed in the library folder `folderId` when given (the folder the page shows). */
+    create(type: string, title?: string, folderId?: string | null): Promise<Reply<{ id: string; title: string }>>;
+    /**
+     * The library's folders: each answers `{ ok, value }` or `{ ok: false, error, code? }`, the code the daemon's
+     * (`folder_name_invalid`, `not_found`, `folder_stale`, …), which the page says in its own words.
+     */
+    folders: {
+      list(): Promise<Reply<FolderList>>;
+      create(name: string, parentId: string | null): Promise<Reply<PageFolder>>;
+      update(id: string, patch: { name?: string; pinned?: boolean }, etag?: string): Promise<Reply<PageFolder>>;
+      remove(id: string, options?: { etag?: string; contents?: 'up' }): Promise<Reply<boolean>>;
+      move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null): Promise<Reply<boolean>>;
+    };
     capture(id: string, type: string): Promise<Reply<Uint8Array<ArrayBuffer>>>;
     saveThumbnail(id: string, version: string, jpeg: Uint8Array<ArrayBuffer>): Promise<Reply<string | null>>;
     copy(text: string): Promise<Reply<boolean>>;
@@ -276,6 +294,7 @@ export interface DesktopIpc {
   'desktop:forward': DesktopBridge['forward'];
   'desktop:sidebar': DesktopBridge['setSidebarCollapsed'];
   'desktop:overlay': DesktopBridge['setOverlay'];
+  'desktop:home-folder': DesktopBridge['setHomeFolder'];
   'desktop:settings': DesktopBridge['settings']['get'];
   'desktop:setting': DesktopBridge['settings']['set'];
   'desktop:choose-folder': DesktopBridge['settings']['chooseFolder'];
@@ -307,7 +326,12 @@ export interface DesktopIpc {
   'library:remove': DesktopBridge['library']['remove'];
   'library:restore': DesktopBridge['library']['restore'];
   'library:import-link': DesktopBridge['library']['importLink'];
-  'library:create': (request: { type: string; title?: string }) => ReturnType<DesktopBridge['library']['create']>;
+  'library:create': (request: { type: string; title?: string; folderId?: string }) => ReturnType<DesktopBridge['library']['create']>;
+  'library:folders': DesktopBridge['library']['folders']['list'];
+  'library:folders.create': DesktopBridge['library']['folders']['create'];
+  'library:folders.update': DesktopBridge['library']['folders']['update'];
+  'library:folders.delete': DesktopBridge['library']['folders']['remove'];
+  'library:folders.move': DesktopBridge['library']['folders']['move'];
   'library:capture': DesktopBridge['library']['capture'];
   'library:save-thumbnail': DesktopBridge['library']['saveThumbnail'];
   'library:copy': DesktopBridge['library']['copy'];

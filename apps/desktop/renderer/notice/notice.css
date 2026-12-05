@@ -126,7 +126,7 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
-/* A message of how something went (Move To…, Open Folder…, Import…): no file to show; a failure in red. */
+/* A message of how something went (Move Files To…, Open Folder…, Import…): no file to show; a failure in red. */
 .notice-where[hidden],
 .notice-reveal[hidden] {
   display: none;

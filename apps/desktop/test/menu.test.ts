@@ -5,7 +5,7 @@ import type { TestProfile } from './lib/env.ts';
 /**
  * The menu bar, in the app, in test mode: the application menu as built (`Menu.getApplicationMenu()`, read through the
  * test-only bridge), and its commands run by name (`desktop.test.command`, what each item's click runs): File ▸ New by
- * type, Open Folder… (the folder joins the library owned by nobody), Import… (a zip), Show in Finder, Move To… (the
+ * type, Open Folder… (the folder joins the library owned by nobody), Import… (a zip), Show in Finder, Move Files To… (the
  * folder really moves, the artifact still opens, the old folder is not made again), Close Tab, Reload, the sidebar,
  * zoom, previous and next tab, the Edit items on the editor in front (a contenteditable one and a text field), logs,
  * doctor, Settings (the home tab's settings view), Import from Link… (the home page's own dialog, and a code the daemon
@@ -205,7 +205,7 @@ describe('the menu bar', () => {
     assert.ok(app.lines.some((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)));
   });
 
-  it('Move To… moves the folder, the library follows, the artifact opens from there, the old folder stays gone', T, async () => {
+  it('Move Files To… moves the folder, the library follows, the artifact opens from there, the old folder stays gone', T, async () => {
     const from = (await record(doc)).root;
     const into = join(profile.root, 'Moved here');
     mkdirSync(into);
@@ -330,7 +330,7 @@ describe('the menu bar', () => {
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.new-type[data-type=docs]')", 5000), 'the new-artifact dialog did not open');
   });
 
-  it("a card's More menu and a sidebar row's right-click menu have Show in Finder and Move To…", T, async () => {
+  it("a card's More menu and a sidebar row's right-click menu have Show in Finder and Move files to…", T, async () => {
     await app.chrome.evaluate<boolean>(
       "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), document.querySelector('.new-dialog button, [data-testid=new-cancel]'), true",
     );
@@ -344,7 +344,11 @@ describe('the menu bar', () => {
     await app.chrome.evaluate<boolean>(`${card}.querySelector('.oa-act').click(), true`);
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.oa-menu-item[data-action=reveal]')", 5000), 'no Show in Finder in the card menu');
     const labels = await app.chrome.evaluate<string[]>("[...document.querySelectorAll('.oa-menu-item')].map((b) => b.textContent.trim())");
-    assert.deepEqual(labels.slice(4, 6), ['Show in Finder', 'Move To…'], JSON.stringify(labels));
+    // The page's own Move to (into a library folder) comes first, then the app's two: Move files to… moves the folder on disk.
+    const finder = labels.indexOf('Show in Finder');
+    assert.deepEqual(labels.slice(finder, finder + 2), ['Show in Finder', 'Move files to…'], JSON.stringify(labels));
+    const moveTo = labels.findIndex((label) => label.startsWith('Move to') && !label.includes('files'));
+    assert.ok(moveTo >= 0 && moveTo < finder, `no Move to before the app's items: ${JSON.stringify(labels)}`);
     const reveals = () => app.lines.filter((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)).length;
     let was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('.oa-menu-item[data-action=reveal]').click(), true");
@@ -362,13 +366,13 @@ describe('the menu bar', () => {
     assert.ok(box.right <= box.sidebar, `the menu goes past the sidebar: ${JSON.stringify(box)}`);
     assert.deepEqual(
       await app.chrome.evaluate<string[]>("[...document.querySelectorAll('[data-testid=row-menu] [role=menuitem]')].map((b) => b.textContent)"),
-      ['Open', 'Show in Finder', 'Move To…', 'Install as App…'],
+      ['Open', 'Show in Finder', 'Move files to…', 'Install as App…'],
     );
     was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=row-reveal]').click(), true");
     assert.ok(await until(() => reveals() > was, 5000), "the row's Show in Finder did not show the folder");
     assert.equal(await app.chrome.evaluate<boolean>("!!document.querySelector('[data-testid=row-menu]')"), false, 'the menu stayed open');
-    // Move To… from there: test mode shows no dialog, nothing moves.
+    // Move files to… from there: test mode shows no dialog, nothing moves.
     await app.chrome.evaluate<boolean>(
       `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 200, button: 2 })), true`,
     );

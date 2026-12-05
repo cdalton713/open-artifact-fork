@@ -23,8 +23,11 @@ import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
-/** The tab bar's + menu, a line each: `#` and a heading, `-` a rule, `type:<id>`, `import` (Import from link), `open:<id>`. */
-const MENU_LINES = `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.testid === 'tab-import-link' ? 'import' : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`;
+/**
+ * The tab bar's + menu, a line each: `#` and a heading, `-` a rule, `folder` (a library folder), `type:<id>`, `import`
+ * (Import from link), `open:<id>`.
+ */
+const MENU_LINES = `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.testid === 'tab-import-link' ? 'import' : el.dataset.testid === 'tab-new-folder' ? 'folder' : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`;
 const WORDS = 'Tide tables for the crossing.';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 
@@ -211,6 +214,8 @@ describe('the home page, the sidebar and the tab bar', () => {
     // New first, its types in their order; then Import from link; then the artifacts not open.
     const lines = await run<string[]>(MENU_LINES);
     assert.equal(lines[0], '#New', js(lines));
+    // A library folder first, as the library page's New has it, then a rule before the types.
+    assert.deepEqual(lines.slice(1, 3), ['folder', '-'], js(lines));
     const typeLines = lines.filter((line) => line.startsWith('type:'));
     assert.ok(typeLines.indexOf('type:docs') < typeLines.indexOf('type:design'), js(lines));
     const lastType = lines.indexOf(typeLines[typeLines.length - 1]);

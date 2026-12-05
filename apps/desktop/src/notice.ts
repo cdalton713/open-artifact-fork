@@ -14,7 +14,7 @@ export interface NoticeOptions {
  * (a view is drawn over the window's own page, so a notice the page drew would be hidden). It says the file's name and
  * the folder it was saved in, with Show in Finder and Close; it goes by itself after a few seconds, and stays while the
  * pointer rests on it. It is not focused when it shows (the person keeps typing where they were). It also says how a
- * Move To…, Open Folder… or Import… went while an artifact's tab is in front (`say`): no file, no Show in Finder.
+ * Move Files To…, Open Folder… or Import… went while an artifact's tab is in front (`say`): no file, no Show in Finder.
  *
  * Its page (`renderer/notice/`) is the app's own file, sandboxed, with its own preload; it is sent display data only
  * (the id, name and folder name, the words). Show in Finder names the id; `reveal(id)` is the app's.
@@ -114,7 +114,7 @@ export class Notice {
   }
 
   /**
-   * Says how something went (`kind`: info or error), over the tab's view: Move To…, Open Folder… and Import… while an
+   * Says how something went (`kind`: info or error), over the tab's view: Move Files To…, Open Folder… and Import… while an
    * artifact's tab is in front, where the home page's toast cannot be seen.
    */
   async say({ message, kind = 'info' }: { message: string; kind?: 'info' | 'error' }) {

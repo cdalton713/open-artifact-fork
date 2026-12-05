@@ -6,7 +6,7 @@ import { errorInfo } from '../../src/errors.ts';
 // mounted while an artifact's tab is in front (its view covers this part of the window), so its list keeps following
 // the library and the sidebar keeps showing it.
 import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { InstallAppDialog } from './InstallAppDialog.tsx';
 import { NewDialog } from './NewDialog.tsx';
 import { ServerButton, ServerPanel, useServers } from './ServerSwitcher.tsx';
@@ -20,7 +20,7 @@ import { createArtifact, pageApi, pageHost, setTypeWords, settingsApi, tileGroup
 import { runtimeUpdates, useRuntime, useService } from './service.ts';
 import { typeName, wordsFor } from './words.ts';
 
-/** The cards' icons for Show in Finder (a folder) and Move To… (a folder with an arrow), 16×16 paths. */
+/** The cards' icons for Show in Finder (a folder) and Move files to… (a folder with an arrow), 16×16 paths. */
 export const FOLDER_ICON = 'M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5Z';
 /** The cards' icon for Install as App… (an app's square with an arrow into it), 16×16 paths. */
 export const APP_ICON = 'M3.5 3.5h9v9h-9zM8 5.5v4M6.25 7.75 8 9.5l1.75-1.75';
@@ -28,9 +28,12 @@ export const MOVE_ICON = 'M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v6a1
 
 export function App({ initial }: { initial: DesktopState }) {
   const [state, setState] = useState(initial);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The new-artifact dialog, with the library folder what it makes is filed in (null: the top level).
+  const [newDialog, setNewDialog] = useState<{ into: string | null } | null>(null);
+  const dialogOpen = newDialog !== null;
   const [searchWanted, setSearchWanted] = useState(0);
   const [importWanted, setImportWanted] = useState(0);
+  const [folderWanted, setFolderWanted] = useState(0);
   // The service panel (`{ ask }`: opened with a question asked).
   const [servicePanel, setServicePanel] = useState<{ ask: 'restart' | 'stop' | null } | null>(null);
   const [updatesOpen, setUpdatesOpen] = useState(false);
@@ -62,7 +65,7 @@ export function App({ initial }: { initial: DesktopState }) {
       createPageStore({
         api: pageApi,
         host: pageHost({
-          openDialog: () => setDialogOpen(true),
+          openDialog: (into) => setNewDialog({ into }),
           failed: (message) => store.getState().showToast(t('create.failed', { message }), 'error'),
           visible: () => !!stateRef.current.thumbnails && stateRef.current.current === 'home',
         }),
@@ -122,22 +125,73 @@ export function App({ initial }: { initial: DesktopState }) {
     setImportWanted(0);
   }, [importWanted, state.current, store]);
 
+  // The library at a folder (null: its top level), from back and forward: one that is gone since shows the top level.
+  // The settings view gives way only when the folder changes, so back to the library from a tab finds it as it was.
+  const showFolder = useCallback(
+    (id: string | null) => {
+      const page = store.getState();
+      const known = id === null || !page.foldersRead || page.folders.some((folder) => folder.id === id);
+      const to = known ? id : null;
+      if (to === page.folder) return;
+      page.closeSettings();
+      page.openFolder(to);
+    },
+    [store],
+  );
+  // A pinned folder in the sidebar: the library comes to the front (out of the settings view too) at that folder.
+  const openFolder = useCallback(
+    (id: string) => {
+      store.getState().closeSettings();
+      store.getState().openFolder(id);
+      void window.desktop.select('home');
+    },
+    [store],
+  );
+  // The folder the library shows is part of the home tab's entry in back and forward: the main process is told.
+  useEffect(() => {
+    void window.desktop.setHomeFolder(store.getState().folder);
+    return store.subscribe((now, before) => {
+      if (now.folder !== before.folder) void window.desktop.setHomeFolder(now.folder);
+    });
+  }, [store]);
+
+  // New folder (the tab bar's + menu): the library comes to the front (out of the settings view too), then the page's
+  // own dialog opens over it, making the folder where the library is (a folder's page, or the top level).
+  const newFolder = useCallback(() => {
+    store.getState().closeSettings();
+    void window.desktop.select('home');
+    setFolderWanted((n) => n + 1);
+  }, [store]);
+  useEffect(() => {
+    if (!folderWanted || state.current !== 'home') return;
+    void window.desktop.focus().then(() => store.getState().openFolderDialog({ kind: 'new', parentId: store.getState().folder }));
+    setFolderWanted(0);
+  }, [folderWanted, state.current, store]);
+  // A folder's page has the page's own New (its types, New folder, Import from link): what it makes goes in that folder.
+  // The library's top level has none: New is the sidebar's and the tab bar's, as before folders.
+  const inFolder = useSyncExternalStore(
+    store.subscribe,
+    () => store.getState().folder !== null,
+  );
+
   // What the menu bar asks of this page.
   useEffect(
     () =>
       window.desktop.onCommand(({ name, arg }) => {
         if (name === 'settings') openSettings(typeof arg?.section === 'string' && arg.section ? arg.section : 'general');
-        else if (name === 'new-dialog') setDialogOpen(true);
+        else if (name === 'new-dialog') setNewDialog({ into: null });
         else if (name === 'import-link') importLink();
         else if (name === 'service') setServicePanel({ ask: null });
         else if (name === 'servers') setServersOpen(true);
         else if (name === 'install-app' && typeof arg?.id === 'string') setInstallFor({ id: arg.id, title: titleOfId(arg.id) });
         else if (name === 'toast' && typeof arg?.message === 'string') store.getState().showToast(arg.message, arg.kind === 'error' ? 'error' : 'info');
+        else if (name === 'open-folder' && arg && (arg.id === null || typeof arg.id === 'string')) showFolder(arg.id);
       }),
-    [store, openSettings, importLink],
+    [store, openSettings, importLink, showFolder],
   );
 
-  // Show in Finder and Move To… in each card's More menu (and the sidebar's right-click menu): the main process's.
+  // Show in Finder and Move files to… in each card's More menu (and the sidebar's right-click menu): the main
+  // process's. Move files to… moves the artifact's folder on disk; the page's own Move to files it in a library folder.
   const artifactDo = useCallback(
     (act: 'reveal' | 'move' | 'relocate', id: string) =>
       void window.desktop.artifactDo(act, id).then((out) => {
@@ -202,7 +256,7 @@ export function App({ initial }: { initial: DesktopState }) {
     setSearchWanted(0);
   }, [searchWanted, state.current, store]);
 
-  const openDialog = useCallback(() => setDialogOpen(true), []);
+  const openDialog = useCallback(() => setNewDialog({ into: null }), []);
   // A type picked from the tab bar's + menu: made with no name, then opened in its tab (as the dialog does).
   const createOfType = useCallback(
     (type: string) =>
@@ -244,17 +298,28 @@ export function App({ initial }: { initial: DesktopState }) {
               }}
               artifactDo={artifactDo}
               onInstallApp={installApp}
+              onOpenFolder={openFolder}
             />
           )}
           <div className="main">
-            <TabBar t={t} state={state} platform={platform} onCreate={createOfType} onImport={importLink} onInstallApp={installApp} onPopupChange={setTabPopup} />
+            <TabBar
+              t={t}
+              state={state}
+              platform={platform}
+              onCreate={createOfType}
+              onImport={importLink}
+              onNewFolder={newFolder}
+              onInstallApp={installApp}
+              onPopupChange={setTabPopup}
+            />
             <main className="content" data-testid="home" hidden={state.current !== 'home'}>
               <ArtifactsPage
                 canCreate
                 theme={theme}
                 platform={platform}
                 searchButton={false}
-                createButton={false}
+                createButton={inFolder}
+                createSession={false}
                 tileGroups={groups}
                 headingTools={
                   <>
@@ -264,6 +329,7 @@ export function App({ initial }: { initial: DesktopState }) {
                 }
                 cardActions={cardActions}
                 settingsSections={sections}
+                pinToSidebar
               />
             </main>
             {front?.status === 'missing' && (
@@ -273,7 +339,7 @@ export function App({ initial }: { initial: DesktopState }) {
             )}
           </div>
         </div>
-        {dialogOpen && <NewDialog t={t} onClose={() => setDialogOpen(false)} />}
+        {newDialog && <NewDialog t={t} into={newDialog.into} onClose={() => setNewDialog(null)} />}
         {installFor && <InstallAppDialog key={installFor.id} t={t} artifact={installFor} onClose={() => setInstallFor(null)} />}
         {updatesOpen && <AppUpdateDialog t={t} view={appUpdates} onClose={() => setUpdatesOpen(false)} />}
         {serversOpen && !servicePanel && <ServerPanel t={t} view={servers} onClose={() => setServersOpen(false)} />}

@@ -1,11 +1,12 @@
-import type { PageArtifact } from '@openartifactsai/library-page';
+import type { PageArtifact, PageFolder } from '@openartifactsai/library-page';
 import type { ArtifactAction, ArtifactMenu, DialogProps, InstallApp, WindowProps, WordsProps } from './types.ts';
 // The sidebar: the window's controls (room for the macOS window buttons, collapse, back, forward), New, Search, the
-// library, the pinned artifacts and the ones changed last. Its lists are the home page's store: they follow every
-// change the page sees (made, renamed, pinned, deleted), at once.
-import { ArtifactsIcon, TypeIcon, typeStyle, usePage } from '@openartifactsai/library-page';
+// library, the pinned folders and artifacts, and the artifacts changed last. Its lists are the home page's store: they
+// follow every change the page sees (made, renamed, pinned, moved, deleted), at once.
+import { ArtifactsIcon, TypeIcon, folderLabel, typeStyle, usePage } from '@openartifactsai/library-page';
+import { compareFolders } from '@openartifactsai/protocol';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BackIcon, ChevronIcon, ForwardIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from './icons.tsx';
+import { BackIcon, ChevronIcon, FolderIcon, ForwardIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from './icons.tsx';
 import { SidebarUpdateButton } from './AppUpdate.tsx';
 
 /** How many of the artifacts changed last the sidebar lists. */
@@ -61,8 +62,8 @@ export function WindowControls({ t, state, platform }: WindowProps) {
 const MENU_WIDTH = 200;
 
 /**
- * A row's right-click menu: Open, Show in Finder, Move To…, Install as App… (an artifact's view would be drawn over a
- * menu past the sidebar).
+ * A row's right-click menu: Open, Show in Finder, Move files to…, Install as App… (an artifact's view would be drawn
+ * over a menu past the sidebar).
  */
 function RowMenu({ t, menu, onClose, artifactDo, onInstallApp }: DialogProps & { menu: ArtifactMenu; artifactDo: ArtifactAction; onInstallApp: InstallApp }) {
   const box = useRef<HTMLDivElement>(null);
@@ -148,6 +149,32 @@ function ArtifactRow({ artifact, current, t, onMenu }: WordsProps & { artifact: 
   );
 }
 
+/**
+ * A pinned library folder: opens the library at it. Its path (the folders it is in) is its tooltip, so two of one
+ * name are told apart. No menu: the folder's own is the library page's.
+ */
+function FolderRow({ folder, current, t, onOpen }: WordsProps & { folder: PageFolder; current: boolean; onOpen(id: string): void }) {
+  const name = folderLabel(folder, t);
+  const where = folder.path.map((step) => step.name || t('folder.untitled')).join(' / ');
+  return (
+    <li>
+      <button
+        type="button"
+        className="nav-row folder-row"
+        data-folder={folder.id}
+        aria-current={current ? 'page' : undefined}
+        title={where ? `${name}\n${where}` : name}
+        onClick={() => onOpen(folder.id)}
+      >
+        <span className="folder-glyph">
+          <FolderIcon />
+        </span>
+        <span className="row-title">{name}</span>
+      </button>
+    </li>
+  );
+}
+
 export function Sidebar({
   t,
   state,
@@ -159,13 +186,19 @@ export function Sidebar({
   onUpdate,
   artifactDo,
   onInstallApp,
+  onOpenFolder,
 }: WindowProps & { onNew(): void; onSearch(): void; onSettings(): void; appUpdates: import('../../src/app-update.ts').AppUpdateView | null;
-  onUpdate(): void; artifactDo: ArtifactAction; onInstallApp: InstallApp }) {
+  onUpdate(): void; artifactDo: ArtifactAction; onInstallApp: InstallApp; onOpenFolder(id: string): void }) {
   const artifacts = usePage((s) => s.artifacts);
+  const folders = usePage((s) => s.folders);
+  const folderOnScreen = usePage((s) => s.folder);
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [menu, setMenu] = useState<ArtifactMenu | null>(null);
   const closeMenu = useMemo(() => () => setMenu(null), []);
   const pinned = useMemo(() => artifacts.filter((a) => a.pinned).sort(latest('openedAt')), [artifacts]);
+  // Pinned folders first, by name, as the library page puts them; a folder unpinned or deleted leaves with the list.
+  const locale = state.look.locale === 'zh' ? 'zh-CN' : 'en';
+  const pinnedFolders = useMemo(() => folders.filter((f) => f.pinned).sort((a, b) => compareFolders(a, b, locale)), [folders, locale]);
   const recent = useMemo(
     () =>
       artifacts
@@ -177,7 +210,10 @@ export function Sidebar({
   // The home tab shows the library or the settings view: one of the two rows is the page in front.
   const inSettings = usePage((s) => s.settings !== null);
   const closeSettings = usePage((s) => s.closeSettings);
+  const openFolder = usePage((s) => s.openFolder);
   const onHome = state.current === 'home';
+  // The library's row is the page in front unless a pinned folder's row is (the library at that folder).
+  const atPinnedFolder = onHome && !inSettings && pinnedFolders.some((f) => f.id === folderOnScreen);
   return (
     <nav className="sidebar" aria-label={t('sidebar.label')} data-testid="sidebar">
       <div className="sidebar-top drag">
@@ -195,8 +231,10 @@ export function Sidebar({
         type="button"
         className="nav-row"
         data-testid="nav-library"
-        aria-current={onHome && !inSettings ? 'page' : undefined}
+        aria-current={onHome && !inSettings && !atPinnedFolder ? 'page' : undefined}
         onClick={() => {
+          // Already in front at a folder: the library's top level. From another tab: the library as it was left.
+          if (onHome && !inSettings) openFolder(null);
           closeSettings();
           void window.desktop.select('home');
         }}
@@ -205,7 +243,7 @@ export function Sidebar({
         {t('nav.library')}
       </button>
       <div className="sidebar-lists">
-        {pinned.length > 0 && (
+        {pinned.length + pinnedFolders.length > 0 && (
           <section className="nav-section" data-testid="pinned" aria-label={t('nav.pinned')}>
             <button type="button" className="section-head" aria-expanded={pinnedOpen} onClick={() => setPinnedOpen(!pinnedOpen)}>
               {t('nav.pinned')}
@@ -213,6 +251,9 @@ export function Sidebar({
             </button>
             {pinnedOpen && (
               <ul>
+                {pinnedFolders.map((f) => (
+                  <FolderRow key={f.id} folder={f} current={onHome && !inSettings && folderOnScreen === f.id} t={t} onOpen={onOpenFolder} />
+                ))}
                 {pinned.map((a) => (
                   <ArtifactRow key={a.id} artifact={a} current={state.current === a.id} t={t} onMenu={setMenu} />
                 ))}

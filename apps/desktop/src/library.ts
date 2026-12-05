@@ -1,4 +1,16 @@
-import type { ArtifactView, DesktopSettings, HarnessesResponse, TypeServerRestartResult, TypeServersResponse, TypeView } from '@openartifactsai/protocol';
+import type {
+  ArtifactView,
+  DesktopSettings,
+  FolderResponse,
+  FoldersResponse,
+  HarnessesResponse,
+  MoveToFolderResult,
+  TypeServerRestartResult,
+  TypeServersResponse,
+  TypeView,
+  DeleteFolderResult,
+  FolderView,
+} from '@openartifactsai/protocol';
 import { objectOf } from './errors.ts';
 export interface RemoteRecord {
   name: string;
@@ -67,6 +79,11 @@ export interface LibraryResponses {
     };
   };
   'remotes.remove': { removed?: string; unlinked?: string[] };
+  folders: FoldersResponse;
+  'folders.create': FolderResponse;
+  'folders.update': FolderResponse;
+  'folders.delete': DeleteFolderResult;
+  'folders.move': MoveToFolderResult;
 }
 export interface SendOptions {
   query?: Record<string, string | number | null | undefined>;
@@ -86,8 +103,8 @@ export type LibraryClient = ReturnType<typeof libraryClient>;
  * the link "Copy link" copies) carries nothing secret and is passed on as it is. The page's settings view reaches the
  * routes of its table (`SETTINGS_ROUTES`) the same way, by name, never `runtime.update`.
  */
-import { artifactList, deleteAnswer, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { LIBRARY_ROUTES, builtinStartOf, importLinkKind } from '@openartifactsai/protocol';
+import { artifactList, deleteAnswer, folderList, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
+import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, builtinStartOf, importLinkKind } from '@openartifactsai/protocol';
 import { artifactIdOf } from './navigation.ts';
 
 /** The harness this app is to the daemon: an artifact a session of it owns would be its own (it attaches none). */
@@ -142,14 +159,91 @@ export function linkArg(value: unknown) {
   return link;
 }
 
-/** What `create` takes from the page: a type id and an optional title. */
-export function createArg(value: unknown) {
+/**
+ * What `create` takes from the page: a type id, an optional title, and the library folder to file it in (the folder
+ * the page shows) when there is one.
+ */
+export function createArg(value: unknown): { type: string; title: string; folderId?: string } {
   if (!value || typeof value !== 'object') throw new LibraryError('not a request');
   const raw = value as Record<string, unknown>;
   const type = raw.type;
   if (typeof type !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(type)) throw new LibraryError('not a type');
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
-  return { type, title };
+  if (raw.folderId === undefined || raw.folderId === null) return { type, title };
+  return { type, title, folderId: folderIdArg(raw.folderId) };
+}
+
+// ---- the library's folders: what the page may ask, checked field by field ----
+
+/**
+ * The longest name the page may send. The daemon checks a name's own rules (`folderName`: at most 200 code points,
+ * no control or invisible characters) and refuses one with `folder_name_invalid`, which the page says in its words;
+ * this only keeps a name far past that from crossing to the daemon, with the same code.
+ */
+const FOLDER_NAME_MAX = 2000;
+/** A folder's `etag` (the daemon's write count, as a string): what the page read and gives back. */
+const ETAG = /^[A-Za-z0-9._:-]{1,64}$/;
+
+/** A library folder's id the page sent (`fld_…`), or a throw. */
+export function folderIdArg(value: unknown) {
+  if (typeof value !== 'string' || !FOLDER_ID.test(value)) throw new LibraryError('not a folder id');
+  return value;
+}
+
+/** A folder or the top level (null) the page sent, or a throw. */
+export function placeArg(value: unknown): string | null {
+  return value === null ? null : folderIdArg(value);
+}
+
+/** A folder's name the page sent, as it is (the daemon trims and checks it), or a throw. */
+export function folderNameArg(value: unknown) {
+  if (typeof value !== 'string') throw new LibraryError('not a folder name');
+  if (value.length > FOLDER_NAME_MAX) throw new LibraryError('The name is too long.', { code: FOLDER_ERRORS.nameInvalid });
+  return value;
+}
+
+/** An `etag` the page sent, or none; a throw for anything else. */
+export function etagArg(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !ETAG.test(value)) throw new LibraryError('not an etag');
+  return value;
+}
+
+/** The fields a folder's `update` may change (name, pinned), checked; a throw for anything else. */
+export function folderPatchArg(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a change');
+  const out: { name?: string; pinned?: boolean } = {};
+  for (const [key, field] of Object.entries(objectOf(value))) {
+    if (key === 'name') out.name = folderNameArg(field);
+    else if (key === 'pinned' && typeof field === 'boolean') out.pinned = field;
+    else throw new LibraryError(`cannot change ${key}`);
+  }
+  if (!Object.keys(out).length) throw new LibraryError('nothing to change');
+  return out;
+}
+
+/** What a folder's `delete` may carry: its `etag`, and `contents: 'up'` (what it holds moves to its parent first). */
+export function folderDeleteArg(value: unknown): { etag?: string; contents?: 'up' } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a delete');
+  const out: { etag?: string; contents?: 'up' } = {};
+  for (const [key, field] of Object.entries(objectOf(value))) {
+    if (field === undefined) continue;
+    if (key === 'etag') out.etag = etagArg(field);
+    else if (key === 'contents' && field === 'up') out.contents = 'up';
+    else throw new LibraryError(`cannot delete with ${key}`);
+  }
+  return out;
+}
+
+/** What a move moves: an artifact (by its id) or a folder (by its id), nothing else. */
+export function moveSubjectArg(value: unknown): { kind: 'artifact' | 'folder'; id: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a move');
+  const raw = objectOf(value);
+  for (const key of Object.keys(raw)) if (key !== 'kind' && key !== 'id') throw new LibraryError(`cannot move with ${key}`);
+  if (raw.kind === 'artifact') return { kind: 'artifact', id: idArg(raw.id) };
+  if (raw.kind === 'folder') return { kind: 'folder', id: folderIdArg(raw.id) };
+  throw new LibraryError('not something to move');
 }
 
 /**
@@ -254,9 +348,16 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
      * A new artifact of `type`: started blank when the type is one that goes straight to its editor; in `folder`
      * (absolute) when given, else where the daemon puts new artifacts.
      */
-    async create({ type, title, folder }: { type: string; title?: string; folder?: string }) {
+    async create({ type, title, folder, folderId }: { type: string; title?: string; folder?: string; folderId?: string }) {
       const made = await call(LIBRARY_ROUTES.create, {
-        body: { type, ...(title ? { title } : {}), ...(folder ? { folder } : {}), ...(startsBlank(type) ? { blank: true } : {}) },
+        body: {
+          type,
+          ...(title ? { title } : {}),
+          ...(folder ? { folder } : {}),
+          ...(startsBlank(type) ? { blank: true } : {}),
+          // The library folder it is filed in: where the page was when it was made (not where its files go).
+          ...(folderId ? { folderId } : {}),
+        },
       });
       if (typeof made?.id !== 'string' || !made.id) throw new LibraryError('the daemon made no artifact');
       return made;
@@ -287,6 +388,29 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       if (typeof made?.id !== 'string' || !made.id) throw new LibraryError('the daemon imported no artifact');
       return importedView(made, HARNESS);
     },
+    /**
+     * The library's folders (`folders*`), checked by the `folder…Arg` functions first. A refusal throws with the
+     * daemon's code (`folder_stale`, `not_found`, …), which reaches the page over the bridge as it is.
+     */
+    folders: {
+      async list() {
+        return folderList(await call(LIBRARY_ROUTES.folders));
+      },
+      async create(name: string, parentId: string | null) {
+        return folderOf(await call(LIBRARY_ROUTES.foldersCreate, { body: { name, parentId } }));
+      },
+      async update(id: string, patch: { name?: string; pinned?: boolean }, etag?: string) {
+        return folderOf(await call(LIBRARY_ROUTES.foldersUpdate, { body: { id, ...patch, ...(etag ? { etag } : {}) } }));
+      },
+      async remove(id: string, { etag, contents }: { etag?: string; contents?: 'up' } = {}) {
+        await call(LIBRARY_ROUTES.foldersDelete, { body: { id, ...(etag ? { etag } : {}), ...(contents ? { contents } : {}) } });
+        return true;
+      },
+      async move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null) {
+        await call(LIBRARY_ROUTES.foldersMove, { body: { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) } });
+        return true;
+      },
+    },
     /** The artifact's folder was moved to `folder` (`artifacts.relocate`). */
     async relocate(id: string, folder: string) {
       return call(LIBRARY_ROUTES.relocate, { body: { id, folder } });
@@ -305,4 +429,11 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       return send(LIBRARY_ROUTES.thumbnail, { query: { id, v: version } });
     },
   };
+}
+
+/** The folder a `folders.create` or `folders.update` answers, in the page's shape; a throw when it answered none. */
+function folderOf(answer: { folder?: FolderView }): PageFolder {
+  const folder = folderList({ folders: answer?.folder && typeof answer.folder === 'object' ? [answer.folder] : [] }).folders[0];
+  if (!folder) throw new LibraryError('the daemon answered no folder');
+  return folder;
 }

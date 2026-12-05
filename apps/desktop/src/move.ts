@@ -1,7 +1,7 @@
 import { errorInfo } from './errors.ts';
 import type { Log } from './types.ts';
 /**
- * Move To…: an artifact's folder moves into another folder, and the library is told where it went
+ * Move Files To…: an artifact's folder moves into another folder, and the library is told where it went
  * (`artifacts.relocate`: the daemon only updates its record, the folder is the app's to move).
  *
  * The order keeps the folder whole whatever fails:

@@ -14,7 +14,7 @@ import type { InstallApp, WindowProps, WordsProps } from './types.ts';
 import { ArtifactsIcon, TypeIcon, typeStyle, usePage, type PageArtifact } from '@openartifactsai/library-page';
 import { TabStrip, type TabStripMenuItem, type TabStripTab, type TabStripWords } from '@openartifactsai/ui/tab-strip';
 import { useMemo } from 'react';
-import { LinkIcon } from './icons.tsx';
+import { FolderIcon, LinkIcon } from './icons.tsx';
 import { WindowControls } from './Sidebar.tsx';
 import { typeName } from './words.ts';
 
@@ -72,9 +72,10 @@ export function TabBar({
   platform,
   onCreate,
   onImport,
+  onNewFolder,
   onInstallApp,
   onPopupChange,
-}: WindowProps & { onCreate(type: string): void; onImport(): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
+}: WindowProps & { onCreate(type: string): void; onImport(): void; onNewFolder(): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const types = usePage((s) => s.types);
   const collapsed = !!state.sidebarCollapsed;
@@ -129,7 +130,10 @@ export function TabBar({
   const relatedHeading = sameProject.length ? t('tabs.related') : t('tabs.recent');
   const related = sameProject.length ? sameProject : closed;
   const newMenu: TabStripMenuItem[] = [
-    ...(newTypes.length ? [{ heading: t('tabs.newHeading') }] : []),
+    { heading: t('tabs.newHeading') },
+    // A library folder first, as the library page's New has it: made where the library is, in the page's own dialog.
+    { key: 'new-folder', label: t('folder.entry'), icon: <FolderIcon />, testId: 'tab-new-folder', opensDialog: true, onSelect: onNewFolder },
+    ...(newTypes.length ? ['separator' as const] : []),
     ...newTypes.map(
       ({ tile }): TabStripMenuItem => ({
         key: `new:${tile.id}`,
