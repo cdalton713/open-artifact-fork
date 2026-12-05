@@ -25,10 +25,11 @@ import {
   type ChromeExportItem,
   type ChromeExportState,
   type ChromePeer,
+  type ChromeRenameState,
   type ChromeReport,
 } from '@openartifactsai/protocol';
 
-export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeReport };
+export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport };
 export { CHROME_PEER_KEY, MAX_CHROME_PEERS };
 
 /** A connected Shell. */
@@ -57,6 +58,8 @@ export interface ShellConnection {
   writeClipboard(items: Record<string, Blob | PromiseLike<Blob>>): Promise<void>;
   /** Answers an `export_format` command: `started`, then `done` or `declined` (or at once `busy`/`unsupported`). */
   exportState(request: string, state: ChromeExportState, reason?: string): void;
+  /** Answers a `rename` command that carried a `request`: whether the new title was saved. */
+  renameState(request: string, state: ChromeRenameState): void;
   /** Sends the full report; call again whenever any part changes. */
   report(report: ChromeReport): void;
   currentSheetPage(page: string | null): void;
@@ -217,6 +220,9 @@ export function connectShell(): ShellConnection | null {
     },
     exportState(request, state, reason) {
       post({ openArtifacts: 'chrome_export', request, state, ...(reason ? { reason } : {}) });
+    },
+    renameState(request, state) {
+      post({ openArtifacts: 'chrome_rename', request, state });
     },
     requestCommentMode(on, anchor) {
       post({ openArtifacts: 'request_comment_mode', on, ...(anchor ? { anchor } : {}) });

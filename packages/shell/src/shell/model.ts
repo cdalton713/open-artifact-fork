@@ -13,6 +13,7 @@ import {
   type ChromeAction,
   type ChromeFormat,
   type ChromePeer,
+  type ChromeRenameState,
   type ChromeReport,
   type ChromeSaved,
   type ChromeWhy,
@@ -993,6 +994,22 @@ const REQUEST_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 /** A fresh export request id (matches `CHROME_REQUEST`). */
 export function exportRequestId(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
   return [...random(24)].map((b) => REQUEST_ALPHABET[b % REQUEST_ALPHABET.length]).join('');
+}
+
+/** How long Edit details waits for the page to say whether a new title was saved. */
+export const RENAME_TIMEOUT_MS = 15_000;
+
+/**
+ * How a `rename` went that the page did not answer within {@link RENAME_TIMEOUT_MS} (it was reloading, or it saves
+ * renames without answering): saved when the title the page reports by then is the new one, else not.
+ */
+export function unansweredRename(reported: string | undefined, title: string): ChromeRenameState {
+  return reported !== undefined && reported.trim() === title.trim() ? 'done' : 'failed';
+}
+
+/** A page's `chrome_rename` state; anything it does not know counts as not saved. */
+export function renameAnswer(state: unknown): ChromeRenameState {
+  return state === 'done' || state === 'refused' ? state : 'failed';
 }
 
 // ---- page translation ----------------------------------------------------------------------------------------------

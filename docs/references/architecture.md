@@ -1008,7 +1008,11 @@ the main action, whose state machine is `nextRunState`, and the rows of the menu
 with no daemon behind it (`bootAsKept`: `typeServer: { role: 'viewer' }`), and `App` leaves out the Ask pane and the
 usage notice. See [embedding](../integrating/embedding.md#a-read-only-snapshot-for-anyone-with-a-link). A page that mounts it for a type server's
 boot may keep the artifact's title and thumbnail itself (`setDetailsHost`, `shell/details-host.ts`): `detailsRights`
-then gives Edit details what that page keeps, and `saveDetails` saves through it instead of the Library.
+then gives Edit details what that page keeps, and `saveDetails` saves through it instead of the Library. A doc keeps
+its title in its own data, so `saveDetails` renames it through the page (`renameInPage` in `bridge.ts`): a
+`chrome_cmd rename` with a `request`, answered by `chrome_rename` (`done`, `refused` or `failed`; the page then shows
+no toast of its own). A page that does not answer within `RENAME_TIMEOUT_MS` (15 s) has saved it when the title it
+reports by then is the new one.
 
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The Shell covers the frame while its document loads and lifts the cover on the page's

@@ -147,7 +147,7 @@ Shell 读取 `GET /api/open-artifacts.embed`（`hosts`：已连接适配器在 `
 | --- | --- |
 | `thumbnail?` | 一开始显示的缩略图：`<img>` 能加载的地址，没有就是 `null` |
 | `thumbnailPicked?` | 这张缩略图是在编辑详情里选的（会显示“使用原图”） |
-| `rename?(title)` | 保存新标题（去掉首尾空白，1–200 个字符）。没有：编辑详情里没有标题。文档的标题总是由它的页面改 |
+| `rename?(title)` | 保存新标题（去掉首尾空白，1–200 个字符）。没有：编辑详情里没有标题。文档的标题总是由它的页面改，页面没存上的改名也算保存失败 |
 | `pickThumbnail?(picture)` | 保存选好的缩略图（1200×630 的 JPEG `data:` URL），或者用 `null` 回到页面自己的那张；返回 `{ thumbnail, thumbnailPicked }`，即现在显示的。没有：编辑详情里没有缩略图，标题菜单里也没有“编辑缩略图” |
 | `viewPicture?({ width, height, hash? })` | 当前视图按这个尺寸（CSS 像素）和位置拍的 PNG：“使用当前视图”。没有：不提供 |
 
