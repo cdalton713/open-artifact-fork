@@ -1,8 +1,8 @@
 import type { PageArtifact } from '@openartifactsai/library-page';
 import type { ArtifactAction, ArtifactMenu, DialogProps, InstallApp, WindowProps, WordsProps } from './types.ts';
 // The sidebar: the window's controls (room for the macOS window buttons, collapse, back, forward), New, Search, the
-// library, the pinned artifacts and the ones changed last. Its lists are the home page's store: they follow every
-// change the page sees (made, renamed, pinned, deleted), at once.
+// library, the pinned artifacts, the ones changed last and the collections. Its lists are the home page's store: they
+// follow every change the page sees (made, renamed, pinned, deleted, collections read again), at once.
 import { ArtifactsIcon, TypeIcon, typeStyle, usePage } from '@openartifactsai/library-page';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackIcon, ChevronIcon, ForwardIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from './icons.tsx';
@@ -10,6 +10,18 @@ import { SidebarUpdateButton } from './AppUpdate.tsx';
 
 /** How many of the artifacts changed last the sidebar lists. */
 export const RECENT_MAX = 8;
+
+/** How many collections the sidebar lists (the ones changed last); All collections shows every one. */
+export const COLLECTIONS_MAX = 8;
+
+/** A collection's glyph: a stack of cards. */
+function CollectionIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" style={{ display: 'block', flex: 'none' }}>
+      <path d="M2.5 5.5h11v8h-11zM4 3.5h8M5.5 1.5h5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 const latest = (key: 'openedAt' | 'updatedAt') => (a: PageArtifact, b: PageArtifact) => (b[key] || '').localeCompare(a[key] || '');
 
@@ -174,10 +186,23 @@ export function Sidebar({
         .slice(0, RECENT_MAX),
     [artifacts],
   );
-  // The home tab shows the library or the settings view: one of the two rows is the page in front.
+  // The home tab shows the library, the Collections tab or the settings view: one row is the page in front.
   const inSettings = usePage((s) => s.settings !== null);
   const closeSettings = usePage((s) => s.closeSettings);
+  const collectionAt = usePage((s) => (s.settings === null ? s.collection : null));
+  const openCollections = usePage((s) => s.openCollections);
+  const closeCollections = usePage((s) => s.closeCollections);
+  const collectionList = usePage((s) => s.collectionList);
+  const collections = useMemo(
+    () => [...(collectionList ?? [])].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, COLLECTIONS_MAX),
+    [collectionList],
+  );
   const onHome = state.current === 'home';
+  /** The home tab at the Collections tab (`id`: that collection's page), with the keyboard there. */
+  const showCollections = (id?: string) => {
+    openCollections(id);
+    void window.desktop.select('home').then(() => window.desktop.focus());
+  };
   return (
     <nav className="sidebar" aria-label={t('sidebar.label')} data-testid="sidebar">
       <div className="sidebar-top drag">
@@ -195,9 +220,10 @@ export function Sidebar({
         type="button"
         className="nav-row"
         data-testid="nav-library"
-        aria-current={onHome && !inSettings ? 'page' : undefined}
+        aria-current={onHome && !inSettings && collectionAt === null ? 'page' : undefined}
         onClick={() => {
           closeSettings();
+          closeCollections();
           void window.desktop.select('home');
         }}
       >
@@ -227,6 +253,42 @@ export function Sidebar({
               {recent.map((a) => (
                 <ArtifactRow key={a.id} artifact={a} current={state.current === a.id} t={t} onMenu={setMenu} />
               ))}
+            </ul>
+          </section>
+        )}
+        {collections.length > 0 && (
+          <section className="nav-section" data-testid="collections" aria-label={t('nav.collections')}>
+            <span className="section-head">{t('nav.collections')}</span>
+            <ul>
+              {collections.map((collection) => (
+                <li key={collection.id}>
+                  <button
+                    type="button"
+                    className="nav-row collection-row"
+                    data-collection={collection.id}
+                    aria-current={onHome && collectionAt === collection.id ? 'page' : undefined}
+                    title={collection.title}
+                    onClick={() => showCollections(collection.id)}
+                  >
+                    <span className="collection-glyph">
+                      <CollectionIcon />
+                    </span>
+                    <span className="row-title">{collection.title}</span>
+                  </button>
+                </li>
+              ))}
+              <li>
+                <button
+                  type="button"
+                  className="nav-row collection-row"
+                  data-testid="nav-collections"
+                  aria-current={onHome && collectionAt === '' ? 'page' : undefined}
+                  onClick={() => showCollections()}
+                >
+                  <span className="collection-glyph" aria-hidden="true" />
+                  <span className="row-title nav-all">{t('nav.allCollections')}</span>
+                </button>
+              </li>
             </ul>
           </section>
         )}

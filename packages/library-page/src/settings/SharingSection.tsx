@@ -32,7 +32,7 @@ import { errorText, Loading, Tag, useSettings } from './shared.tsx';
 const WAIT_MS = 15_000;
 
 /** A device approval under way, as the row (or the add dialog) shows it. */
-type SignIn = Pick<SiteSignInStart, 'site' | 'user_code' | 'verification_uri' | 'verification_uri_complete'> & { opened: boolean };
+export type SignIn = Pick<SiteSignInStart, 'site' | 'user_code' | 'verification_uri' | 'verification_uri_complete'> & { opened: boolean };
 
 /** `sites.settings` with `stopShares` answers what it stopped and what it could not. */
 type SettingsAnswer = SitesView & { stopped?: string[]; failed?: { id: string; message: string }[] };
@@ -43,7 +43,7 @@ const isView = (value: unknown): value is SitesView => !!value && typeof value =
  * Waits for a device approval to end: `done`, or a throw (refused, ran out, cancelled). `alive()` going false stops the
  * waiting here (the daemon keeps waiting until it is cancelled or runs out).
  */
-async function waitForApproval(call: <T>(route: 'sites.add.wait', body: unknown) => Promise<T>, site: string, alive: () => boolean): Promise<'done' | 'gone'> {
+export async function waitForApproval(call: <T>(route: 'sites.add.wait', body: unknown) => Promise<T>, site: string, alive: () => boolean): Promise<'done' | 'gone'> {
   while (alive()) {
     const out = await call<SiteSignInResult>('sites.add.wait', { site, ms: WAIT_MS });
     if (!alive()) return 'gone';
@@ -52,8 +52,8 @@ async function waitForApproval(call: <T>(route: 'sites.add.wait', body: unknown)
   return 'gone';
 }
 
-/** The code and the approval page of a sign-in under way, a waiting line and Cancel. */
-function ApprovalBox({ signIn, host, t, onCancel }: { signIn: SignIn; host: string; t: Translate; onCancel(): void }) {
+/** The code and the approval page of a sign-in under way, a waiting line and Cancel (the Collections tab's sharing cards use it too). */
+export function ApprovalBox({ signIn, host, t, onCancel }: { signIn: SignIn; host: string; t: Translate; onCancel(): void }) {
   return (
     <div className="oa-set-well oa-set-approval" data-testid="site-signin" data-site={signIn.site}>
       <span className="oa-set-field-label">{t('sharingApproveTitle', { host })}</span>

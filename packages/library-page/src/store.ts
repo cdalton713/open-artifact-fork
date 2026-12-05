@@ -14,6 +14,7 @@ import { NO_FILTERS, type Filters } from './filters.ts';
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
 import type { ImportedArtifact, OpenAnswer, PageArtifact, TypeTile } from './library/routes.ts';
+import type { CollectionView } from '@openartifactsai/protocol';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -31,7 +32,8 @@ export interface Toast {
 
 /** The dialog open over the page, for one artifact. */
 export interface DialogState {
-  kind: 'rename' | 'delete';
+  /** `collect`: Add to collection… */
+  kind: 'rename' | 'delete' | 'collect';
   id: string;
 }
 
@@ -81,6 +83,17 @@ export interface PageState {
   settings: string | null;
   /** Counts the library's events, 0 before any: the settings sections read their routes again when it moves. */
   changes: number;
+  /**
+   * The Collections tab, when it is on screen: `''` the grid of collections, else one collection's id; null: not on
+   * screen. The settings view and the Collections tab are never both open.
+   */
+  collection: string | null;
+  /** The person's collections as the daemon's `collections` route last answered (the page reads it); null before any. */
+  collectionList: CollectionView[] | null;
+  /** Why the collections could not be read the last time ('' when they could). */
+  collectionsError: string;
+  /** Counts the asks to read the collections again ({@link PageActions.askCollections}); the page reads them when it moves. */
+  collectionsAsked: number;
 }
 
 /** What the store does. */
@@ -116,6 +129,14 @@ export interface PageActions {
   openSettings(section?: string): void;
   /** Back to the library. */
   closeSettings(): void;
+  /** Shows the Collections tab: one collection by id, without one the grid. */
+  openCollections(id?: string): void;
+  /** Back to the library from the Collections tab. */
+  closeCollections(): void;
+  /** Keeps the collections the page read (`collections`), for the tab, the library's marks and a host's own lists. */
+  setCollectionList(list: CollectionView[] | null, error?: string): void;
+  /** Asks the page to read the collections again (after a change, or a host's own reason). */
+  askCollections(): void;
   /**
    * Opens the import-from-a-link dialog: with the link being copied while a copy runs, else with `link` (a link pasted
    * or dropped on the page), else empty. Needs the host's `PageApi.importLink`.
@@ -258,6 +279,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       searchFocus: 0,
       settings: null,
       changes: 0,
+      collection: null,
+      collectionList: null,
+      collectionsError: '',
+      collectionsAsked: 0,
 
       reload() {
         if (loading) return loading;
@@ -398,8 +423,12 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         };
       },
 
-      openSettings: (section) => set({ settings: section ?? '', menuFor: null, dialog: null, importDialog: null }),
+      openSettings: (section) => set({ settings: section ?? '', collection: null, menuFor: null, dialog: null, importDialog: null }),
       closeSettings: () => set({ settings: null }),
+      openCollections: (id) => set({ collection: id ?? '', settings: null, menuFor: null, dialog: null, importDialog: null }),
+      closeCollections: () => set({ collection: null }),
+      setCollectionList: (list, error = '') => set(list === null ? { collectionsError: error } : { collectionList: list, collectionsError: '' }),
+      askCollections: () => set({ collectionsAsked: get().collectionsAsked + 1 }),
 
       openImport(link) {
         if (typeof api.importLink !== 'function') return;

@@ -7,7 +7,7 @@ import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Reac
 /** What a menu's items are. */
 export const ITEMS = '[role^=menuitem]';
 
-/** Up and down move among a menu's items; right and left go in and out of a submenu; Escape closes. */
+/** Up and down move among a menu's items (passing over those turned off); right and left go in and out of a submenu; Escape closes. */
 export function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => void): void {
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -18,7 +18,9 @@ export function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => vo
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   event.preventDefault();
   event.stopPropagation();
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)].filter((item) => item.closest('[role=menu]') === event.currentTarget);
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)].filter(
+    (item) => item.closest('[role=menu]') === event.currentTarget && !item.matches(':disabled,[aria-disabled=true]'),
+  );
   const at = items.indexOf(document.activeElement as HTMLElement);
   items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
 }
@@ -41,7 +43,7 @@ export function Menu({ anchor, label, onClose, onKey, children }: { anchor: HTML
   // Once it is placed (a hidden element takes no focus), so its keys work however it was opened.
   const placed = place.visibility !== 'hidden';
   useEffect(() => {
-    if (placed) ref.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true });
+    if (placed) ref.current?.querySelector<HTMLElement>(`${ITEMS}:not(:disabled):not([aria-disabled=true])`)?.focus({ preventScroll: true });
   }, [placed]);
   useEffect(() => {
     const away = (event: PointerEvent) => {
