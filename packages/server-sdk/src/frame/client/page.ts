@@ -132,13 +132,28 @@ import type { FrameBoot } from '../wire.ts';
   function fragmentIsState(fragment: string): boolean {
     const metas = document.querySelectorAll('meta[name="open-artifacts:fragment" i]');
     if (metas[metas.length - 1]?.getAttribute('content')?.trim().toLowerCase() !== 'no-jump') return false;
-    let id = fragment;
+    return fragmentIds(fragment).every((id) => document.getElementById(id) === null && document.getElementsByName(id).length === 0);
+  }
+  /**
+   * The ids a fragment may name, as the browser looks for them: as written, then decoded. A fragment that does not
+   * decode (`#100%`) names only itself.
+   */
+  function fragmentIds(fragment: string): string[] {
     try {
-      id = decodeURIComponent(fragment);
+      const decoded = decodeURIComponent(fragment);
+      return decoded === fragment ? [fragment] : [fragment, decoded];
     } catch {
-      // kept as written
+      return [fragment];
     }
-    return document.getElementById(id) === null && document.getElementsByName(id).length === 0;
+  }
+  /** The element the address's fragment names, if it says where to be and is short enough to keep for a reload. */
+  function fragmentTarget(): Element | null {
+    if (!hasFragment() || location.hash.length > 129) return null;
+    for (const id of fragmentIds(location.hash.slice(1))) {
+      const el = document.getElementById(id);
+      if (el) return el;
+    }
+    return null;
   }
 
   function scrollWindowTo(top: number): void {
@@ -440,7 +455,7 @@ import type { FrameBoot } from '../wire.ts';
     const scrolled = [...document.querySelectorAll('[id]')].filter((el) => el.id.length <= 128 && offset(el).some(Boolean) && !isWindowScroller(el));
     if (scrolled.length) state.boxes = scrolled.slice(0, MAX_BOXES).map((el) => [el.id, ...offset(el)]);
     // Scrolled boxes without an id hold the fragment's target: found again by their steps up from it.
-    const target = hasFragment() && location.hash.length <= 129 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    const target = fragmentTarget();
     const above: [number, string, number, number][] = [];
     let up = target?.parentElement ?? null;
     for (let steps = 1; up && steps <= MAX_UP && above.length < MAX_BOXES; up = up.parentElement, steps++) {
@@ -493,7 +508,7 @@ import type { FrameBoot } from '../wire.ts';
   function restoreBoxes(state: ReloadState, done: WeakSet<Element>, force: boolean): boolean {
     let all = true;
     const wanted: [Element | null, number, number][] = (state.boxes ?? []).map(([id, top, left]) => [document.getElementById(id), top, left]);
-    const target = hasFragment() ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    const target = fragmentTarget();
     for (const [steps, tag, top, left] of state.above ?? []) {
       let up: Element | null = target;
       for (let i = 0; up && i < Math.min(steps, MAX_UP); i++) up = up.parentElement;

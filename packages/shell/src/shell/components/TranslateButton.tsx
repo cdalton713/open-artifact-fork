@@ -1,13 +1,13 @@
 /**
  * Translate in the bar: shown when the page is in another language than the viewer's and can be translated.
  * It reads Translate (Try again after a translator that was not ready), shows the download and the translation as
- * they go, then Show original.
+ * they go, then Show original. Hidden for now: see {@link OFFER_TRANSLATE}.
  */
 
 import { Button } from '@openartifactsai/ui';
 import { locale, t } from '../../lib/i18n.ts';
 import { translateButton } from '../model.ts';
-import { showOriginal, translatePage, useTranslate, viewerLanguage } from '../translate.ts';
+import { OFFER_TRANSLATE, showOriginal, translatePage, useTranslate, viewerLanguage } from '../translate.ts';
 
 /** The name of the language `tag` in the Shell's own language. */
 function languageName(tag: string): string {
@@ -23,7 +23,7 @@ const percentText = (percent: number): string => new Intl.NumberFormat(locale, {
 export function TranslateButton() {
   const view = useTranslate();
   const viewer = viewerLanguage();
-  const button = translateButton(view, viewer);
+  const button = OFFER_TRANSLATE ? translateButton(view, viewer) : null;
   if (!button) return null;
   if (button.kind === 'busy') {
     const label = button.percent === null ? t(button.key) : t(`${button.key}Percent`, { percent: percentText(button.percent) });
