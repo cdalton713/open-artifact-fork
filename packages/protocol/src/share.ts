@@ -24,6 +24,7 @@
 
 import { LEGACY_SHARE_ENDPOINTS } from './legacy-wire.ts';
 import { isLoopbackHostName } from './network.ts';
+import type { SiteAccountCaps } from './sites.ts';
 
 /** The share service's API origin when the settings name none. */
 export const DEFAULT_SHARE_ENDPOINT = 'https://open-artifacts.ai';
@@ -226,6 +227,8 @@ export interface WebShareAccountLimits {
   file_bytes: number;
   files: number;
   new_shares_per_day: number;
+  /** Live collections an account may have (`collections.ts`); absent from a service without collections. */
+  collections?: number;
 }
 
 /** `GET /api/v1/me`. */
@@ -233,10 +236,19 @@ export interface WebShareMe {
   user: WebShareUser;
   device: WebShareDevice | null;
   limits: WebShareAccountLimits;
-  usage: { shares: number; bytes: number };
+  usage: { shares: number; bytes: number; collections?: number };
+  /** What the service says for this account where it differs from its discovery document (`sites.ts`). */
+  capabilities?: SiteAccountCaps;
 }
 
 // ---- shares -------------------------------------------------------------------------------------------------------
+
+/**
+ * Whether a share has a page of its own (`link`, the default) or is reached only through the collections it is in
+ * (`collection`: its own page, copy link and player answer 404 while it stays live; a collection change that leaves
+ * it in no live collection of its owner stops it).
+ */
+export type WebShareVisibility = 'link' | 'collection';
 
 /** Where a share stands. */
 export type WebShareStatus = 'pending' | 'live' | 'revoked' | 'removed';
@@ -253,6 +265,8 @@ export interface WebShare {
   type: string;
   status: WebShareStatus;
   allow_copy: boolean;
+  /** Absent from a service without collections: `link`. */
+  visibility?: WebShareVisibility;
   created_at: string;
   /** When the live content last changed. */
   updated_at: string;
