@@ -16,6 +16,10 @@
 //      waits for the person.
 //  (e) `collection share --stop`: the collection's link answers 404, its member with no page of its own ends, the one
 //      with its own link stays; `collection delete` then forgets it.
+//  (f) A live site whose live artifacts take collections (the fake Link host, `packages/daemon/test/fake-host.ts`):
+//      `collection share --sync live` publishes the deck that is not live there yet and makes the site's own collection
+//      under the same id; `share --status --site` shows that site only; `--stop` moves it to the trash there and the
+//      deck stays live.
 //
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -116,6 +120,7 @@ describe('collections from the command line', { skip: skipFor('slides') }, () =>
     ctx.kill?.();
     if (ctx.kill) process.off('exit', ctx.kill);
     await ctx.fake?.close();
+    ctx.link?.close();
     removeTmp(ctx.root);
   });
 
@@ -232,5 +237,40 @@ describe('collections from the command line', { skip: skipFor('slides') }, () =>
     assert.equal(deleted.code, 0, deleted.stderr);
     const list = await json(['collection', 'list']);
     assert.ok(!list.collections.some(c => c.id === ctx.id));
+  });
+
+  it("(f) a live site's collection: its decks published there, the site's own collection, stopped to the trash there", T, async () => {
+    const { FakeHost } = await import('../packages/daemon/test/fake-host.ts');
+    ctx.link = await new FakeHost().start();
+    ctx.link.share = true;
+    ctx.link.collections = true;
+    ctx.link.capabilities = { live: { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], collections: true } };
+    // Adding it waits for the person's approval at the site: approved there.
+    const adding = cli(['site', 'add', ctx.link.url, '--name', 'lab', '--no-browser']);
+    assert.ok(await until(() => ctx.link.lastDevice()?.state === 'pending', 30000), 'the sign-in starts');
+    ctx.link.lastDevice().state = 'approved';
+    const added = await adding;
+    assert.equal(added.code, 0, added.stderr);
+    const deck = await ctx.deck('Deck live');
+    const made = await json(['collection', 'create', 'Live decks', deck]);
+    const asked = await cli(['collection', 'share', made.id, '--site', 'lab', '--sync', 'live']);
+    assert.equal(asked.code, 1, 'asks first, with no terminal to ask at');
+    assert.match(asked.stderr, /Published there now/);
+    const shared = await json(['collection', 'share', made.id, '--site', 'lab', '--sync', 'live', '--yes']);
+    assert.equal(shared.progress.lab.phase, 'done', JSON.stringify(shared.progress));
+    const kept = shared.collection.shares.lab;
+    assert.equal(kept.sync, 'live');
+    assert.equal(kept.id, made.id, 'the same id on the site');
+    assert.ok(ctx.link.artifacts.has(deck), 'the deck is live there');
+    assert.deepEqual(ctx.link.siteCollections.get(made.id).items.map(i => i.artifact), [deck]);
+    assert.equal(shared.live.lab.manage, 'here');
+    const status = await cli(['share', deck, '--status', '--site', 'lab']);
+    assert.equal(status.code, 0, status.stderr);
+    assert.match(status.stdout, /lab\tlive\tshared/);
+    assert.doesNotMatch(status.stdout, /team|local/, 'that site only');
+    const stopped = await json(['collection', 'share', made.id, '--stop', '--site', 'lab']);
+    assert.equal(stopped.collection.shares.lab, undefined);
+    assert.equal(ctx.link.siteCollections.get(made.id).trashed, true);
+    assert.ok(ctx.link.artifacts.has(deck), 'its decks stay live');
   });
 });

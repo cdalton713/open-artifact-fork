@@ -333,7 +333,7 @@ Its live data was not published: the page there shows no figures until the perso
 
 - **允许 Agent 发布。** 默认情况下，`Artifact {action: "share", url, cloud: "<site>"}` 会被拒绝，提示
   “Only the person publishes an artifact to the cloud”。人可以在 `<OPEN_ARTIFACTS_HOME>/settings.json` 里为某一个站点允许：
-  `{"sharing": {"sites": {"work": {"agentMayPublish": true}}}}`；旧的 `{"remotes": {"work": {"agentMayPublish": true}}}` 仍然会被读取。在这里没有运行。
+  `{"sharing": {"sites": {"work": {"agentMayPublish": true}}}}`（用户在自己的终端里运行 `open-artifacts site <site> --agent-may-publish on` 会写入它）；旧的 `{"remotes": {"work": {"agentMayPublish": true}}}` 仍然会被读取。在这里没有运行。
 
 ## 提前配置电脑
 

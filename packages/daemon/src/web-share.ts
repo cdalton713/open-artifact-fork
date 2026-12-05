@@ -692,6 +692,40 @@ export class WebShareHub {
   }
 
   /**
+   * Tells the service the share moved to a live artifact on its site (`live_url`: its page redirects there), or no
+   * longer did (`null`), and keeps it on the record. Moving it turns its automatic updates off: the live artifact is
+   * the original from then on. A service from before `live_url` refuses it (or does not say it back): `unsupported`,
+   * and nothing is kept.
+   */
+  async setLiveUrl(rawId: unknown, liveUrl: string | null): Promise<WebShareStatusView> {
+    const record = this.record(rawId);
+    const share = record.share;
+    if (!share) throw notShared(record.id);
+    let answer: { share: WebShare };
+    try {
+      answer = await this.client(share.endpoint).patch(share.id, { live_url: liveUrl });
+    } catch (error) {
+      const code = (error as OpenArtifactsError).code;
+      if (code === 'invalid_request' || code === 'invalid_argument' || (error as OpenArtifactsError).status === 400) {
+        throw new OpenArtifactsError('unsupported', `The share service at ${share.endpoint} cannot redirect a snapshot's link to a live artifact (it is older than that).`, { status: 422 });
+      }
+      throw error;
+    }
+    if (liveUrl && answer.share.live_url !== liveUrl) {
+      throw new OpenArtifactsError('unsupported', `The share service at ${share.endpoint} did not take the live artifact's address (it is older than that).`, { status: 422 });
+    }
+    const next: ArtifactWebShare = { ...share, allow_copy: answer.share.allow_copy };
+    if (liveUrl) {
+      next.live_url = liveUrl;
+      next.auto = false;
+      this.disarm(record.id);
+    } else delete next.live_url;
+    this.save(record.id, next);
+    this.o.log(`share: ${record.id}'s link ${liveUrl ? `redirects to ${liveUrl}` : 'no longer redirects'} (${share.url})`);
+    return this.status(record.id);
+  }
+
+  /**
    * Reads the share from the service again. One stopped elsewhere, removed by the service or gone is no longer kept
    * here (`ended` says which); the answer's `remote` is the service's view of it. Works with sharing turned off too.
    */
@@ -737,11 +771,15 @@ export class WebShareHub {
       const title = other || share.title === undefined ? remote.title : share.title;
       // A service without collections says no visibility: the share has a page of its own.
       const visibility: WebShareVisibility = remote.visibility ?? 'link';
-      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || visibility !== (share.visibility ?? 'link')) {
+      // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
+      const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
+      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || visibility !== (share.visibility ?? 'link') || liveUrl !== share.live_url) {
         const { digest: _digest, ...kept } = share;
         const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
         if (visibility === 'collection') next.visibility = 'collection';
         else delete next.visibility;
+        if (liveUrl) next.live_url = liveUrl;
+        else delete next.live_url;
         this.save(record.id, next);
       }
     }
@@ -892,6 +930,9 @@ export class WebShareHub {
           // An update keeps what the share was; a first share is what it was made as (the service's word when it says).
           const visibility = share ? share.visibility : (live.visibility ?? (restored ? undefined : options.visibility));
           if (visibility === 'collection') kept.visibility = 'collection';
+          // An update of a snapshot whose link redirects to a live artifact keeps the redirect (the service's word first).
+          const liveUrl = live.live_url === undefined ? share?.live_url : (live.live_url ?? undefined);
+          if (share && liveUrl) kept.live_url = liveUrl;
           this.save(id, kept);
           this.setEnded(id, null);
           this.o.log(`share: ${share ? 'updated' : restored ? 'shared again (restored)' : 'shared'} ${id} at ${live.url} (${todo.length} file(s) sent, ${progress.files_kept} kept)`);

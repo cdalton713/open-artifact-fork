@@ -20,7 +20,8 @@
  */
 
 import type { WebShareErrorDetail } from './share.ts';
-import type { ShareTargetSummary } from './sites.ts';
+import type { ShareTargetSummary, SyncMode } from './sites.ts';
+import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
 /** What a collection shows of one of its artifacts. */
 export interface CollectionArtifact {
@@ -71,10 +72,15 @@ export const COLLECTION_FOLLOWS: readonly CollectionFollow[] = ['off', 'suggest'
 export interface CollectionShare {
   /** The collection's id at the site. */
   id: string;
-  /** Its link (`<share origin>/c/<id>`). */
+  /** Its link (`<share origin>/c/<id>`; a live site: `<app origin>/c/<id>`). */
   url: string;
-  /** The site's API origin it was shared to. */
+  /** The site's API origin it was shared to (a live site: its Link endpoint). */
   endpoint: string;
+  /**
+   * `live`: the site's own collection, made through the Link (`link.collections`): its members are live artifacts of
+   * the site, and who may open it is the collection's own sharing there. Absent: `snapshot`.
+   */
+  sync?: SyncMode;
   /** New revisions of its artifacts go up by themselves. */
   auto: boolean;
   /** People may make a copy of each artifact. */
@@ -82,8 +88,9 @@ export interface CollectionShare {
   /** When the list was last sent (the site's time). */
   updated_at: string;
   /**
-   * The artifacts that are on the site as members of it, artifact id → share id: what the list sent last had. An
-   * artifact shared only through collections has no page of its own there (`visibility: 'collection'`).
+   * The artifacts that are on the site as members of it, artifact id → share id (a live site: the artifact's id
+   * there): what the list sent last had. An artifact shared only through collections has no page of its own there
+   * (`visibility: 'collection'`).
    */
   members: Record<string, string>;
 }
@@ -212,6 +219,13 @@ export interface CollectionShareFacts {
   skipped: Array<{ artifact: string; code: string; message: string }>;
   /** Places of the account's share limit the uploads would take, and how many are left now. */
   places: { needed: number; left: number | null };
+  /** How it is shared there: `live` on a site whose live artifacts take collections. Absent: `snapshot`. */
+  sync?: SyncMode;
+  /**
+   * `live`: artifacts that are not live on the site yet and would be published there now (each as sharing it live
+   * would: the site's copy becomes the original). Those that cannot go are in {@link skipped}.
+   */
+  publishes?: string[];
   can_share: boolean;
   refusal?: { code: string; message: string } & WebShareErrorDetail;
   terms_url: string;
@@ -229,6 +243,11 @@ export interface CollectionShareRequest {
   auto?: boolean;
   /** Also send a new revision of each member whose folder or title changed since the revision people see. */
   update?: boolean;
+  /** A site that takes collections both ways: which one. Unset: the first the site offers for collections (`live` first). */
+  sync?: SyncMode;
+  /** `live`, a first share: the collection's general access on the site (and, for `link`, the role its link gives). */
+  access?: GeneralAccess;
+  role?: ShareRole;
 }
 
 /** Where sharing or updating a collection stands (the uploads of its artifacts run one after another). */
@@ -248,11 +267,31 @@ export interface CollectionShareView {
   collection: CollectionView;
   /** By site: an upload under way or just ended. */
   progress: Record<string, CollectionShareProgress>;
+  /**
+   * By live site the collection is shared on: where its access is changed (`here`: from this computer, through
+   * `collections.share.settings` with `sharing`; `reconnect`: once the person connects this computer again and allows
+   * it; `site`: only on the site), and with `here` its sharing as the site says it (`link.collection.share`).
+   */
+  live?: Record<string, { manage: 'here' | 'reconnect' | 'site'; sharing?: ShareView }>;
+}
+
+/** `POST collections.share.settings`. */
+export interface CollectionShareSettingsRequest {
+  id: string;
+  site: string;
+  /** `snapshot`: every member's automatic updates. */
+  auto?: boolean;
+  /** `snapshot`: every member's copy button. */
+  allow_copy?: boolean;
+  /** `live`, where the site lets this computer: the collection's general access, links, guests and members there. */
+  sharing?: Omit<ShareRequest, 'id' | 'settings' | 'lan'>;
 }
 
 /**
- * The daemon's routes for collections, after `/api/open-artifacts.`. Reading, creating and changing a collection that
- * is shared nowhere are open to the agent tools as the Library API is. Sharing (`collections.share*`), `follow: auto`,
+ * The daemon's routes for collections, after `/api/open-artifacts.`. Every one comes from the command line (the daemon
+ * token) or the daemon's own Shell and home page, never from an artifact's page or another origin: a write can change
+ * what is shared (an artifact added to a shared collection, `follow: auto`). Reading, creating and changing a
+ * collection that is shared nowhere are open to an agent's session too. Sharing (`collections.share*`), `follow: auto`,
  * deleting a shared collection and changing the items of a shared one are the person's: from an agent's session the
  * first three are refused and an `add` to a shared collection goes to the suggested artifacts instead.
  */
@@ -281,9 +320,12 @@ export const COLLECTIONS_ROUTES = {
    * artifact that could not be uploaded is left out and said in the progress (`failed`); the list goes all the same.
    */
   share: 'collections.share',
-  /** `POST { id, site, auto?, allow_copy? }` → {@link CollectionShareView}. */
+  /** `POST` {@link CollectionShareSettingsRequest} → {@link CollectionShareView}. */
   shareSettings: 'collections.share.settings',
-  /** `POST { id, site }` → {@link CollectionShareView}: stops sharing it there (its link answers 404 from then on). */
+  /**
+   * `POST { id, site }` → {@link CollectionShareView}: stops sharing it there (its link answers 404 from then on; a
+   * live site's collection goes to the person's trash there, `link.collections.delete`, and its artifacts stay).
+   */
   shareStop: 'collections.share.stop',
 } as const;
 

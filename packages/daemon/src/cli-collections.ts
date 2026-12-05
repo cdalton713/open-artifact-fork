@@ -9,8 +9,12 @@
  *   collection remove | hide | unhide | dismiss <id> <artifact>…
  *   collection follow <id> off|suggest|auto                    what happens to the source's new artifacts
  *   collection delete <id>                                     forget it here (its artifacts stay); refused while shared
- *   collection share <id> [--site <site>] [--update] [--no-copy] [--auto on|off] [--yes]
+ *   collection share <id> [--site <site>] [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor]
+ *                         [--update] [--no-copy] [--auto on|off] [--yes]
  *   collection share <id> --status [--fresh] | --stop [--site <site>]
+ *
+ * On a site whose live artifacts take collections, `--sync live` (the first the site offers when unset) makes the
+ * collection the site's own: its artifacts that are not live there yet are published first.
  *
  * Sharing a collection, stopping it and `follow auto` are the person's decisions: refused inside an agent session here
  * and by the daemon. Inside one, an agent may make and change a collection that is shared nowhere; what it adds to a
@@ -49,14 +53,14 @@ const usage = (line: string): OpenArtifactsError => new OpenArtifactsError('inva
 const looksLikeArtifact = (value: string): boolean => /^art_|^open-artifacts:\/\//.test(value);
 
 const USAGE =
-  'collection list | show <id> | create <title> [--project [<dir>]] [--session <id>] [--follow off|suggest|auto] [<artifact>…] | add|remove|hide|unhide|dismiss <id> <artifact>… | follow <id> off|suggest|auto | delete <id> | share <id> [--site <site>] [--update] [--yes] | share <id> --status|--stop [--site <site>]';
+  'collection list | show <id> | create <title> [--project [<dir>]] [--session <id>] [--follow off|suggest|auto] [<artifact>…] | add|remove|hide|unhide|dismiss <id> <artifact>… | follow <id> off|suggest|auto | delete <id> | share <id> [--site <site>] [--sync snapshot|live] [--update] [--yes] | share <id> --status|--stop [--site <site>]';
 
 /** One collection as text. */
 export function collectionText(view: CollectionView): string {
   const lines = [`${view.title} (${view.id})${view.description ? `\n${view.description}` : ''}`];
   const source = view.source ? (view.source.kind === 'project' ? `the project ${view.source.project}` : `the session ${view.source.harness} ${view.source.session}`) : null;
   lines.push(source ? `Follows ${source}: ${view.follow}.` : 'No source.');
-  for (const [site, share] of Object.entries(view.shares)) lines.push(`Shared on ${site}: ${share.url}${share.auto ? ' (automatic updates)' : ''}`);
+  for (const [site, share] of Object.entries(view.shares)) lines.push(`Shared on ${site}${share.sync === 'live' ? ' (live artifacts)' : ''}: ${share.url}${share.auto && share.sync !== 'live' ? ' (automatic updates)' : ''}`);
   for (const [site, ended] of Object.entries(view.ended ?? {})) lines.push(`No longer shared on ${site} (${ended.status}): ${ended.url}`);
   if (!view.items.length) lines.push('No artifacts.');
   let section: string | undefined;
@@ -81,10 +85,22 @@ function shareText(view: CollectionShareView): string {
     if (p.phase === 'failed') lines.push(`On ${site}: ${p.error ?? 'failed'}${p.code ? ` (${p.code})` : ''}.`);
     else if (p.phase !== 'done') lines.push(`On ${site}: ${p.phase} ${p.artifacts_done} of ${p.artifacts_total}…`);
   }
+  for (const [site, live] of Object.entries(view.live ?? {})) {
+    if (live.manage === 'reconnect') lines.push(`Who may open it on ${site} is changed on the site, or from here once you connect this computer again: open-artifacts site login ${site}.`);
+    else if (live.manage === 'site') lines.push(`Who may open it on ${site} is changed on the site.`);
+    else if (live.sharing?.cloud) lines.push(`On ${site} it opens for: ${live.sharing.cloud.access === 'restricted' ? 'the people it is shared with' : live.sharing.cloud.access === 'link' ? 'anyone with the link' : 'everyone'}.`);
+  }
   return lines.join('\n');
 }
 
 function factsText(facts: CollectionShareFacts): string {
+  if (facts.sync === 'live') {
+    const lines = [`Sharing the collection ${facts.id} on ${facts.site} (${facts.endpoint}) as the site's own: whoever it is shared with there can open each artifact in it.`];
+    if (facts.reused.length) lines.push(`Live there already: ${facts.reused.join(', ')}.`);
+    if (facts.publishes?.length) lines.push(`Published there now (the site's copy becomes the original): ${facts.publishes.join(', ')}.`);
+    for (const s of facts.skipped) lines.push(`Left out: ${s.artifact}: ${s.message}`);
+    return lines.join('\n');
+  }
   const lines = [`Sharing the collection ${facts.id} on ${facts.site} (${facts.endpoint}): anyone with its link can open each artifact in it.`];
   if (facts.reused.length) lines.push(`Already shared there, used as they are: ${facts.reused.join(', ')}.`);
   if (facts.uploads.length) lines.push(`Uploaded now (${facts.uploads.length}, no link of their own): ${facts.uploads.map((u) => `${u.artifact} (${u.files} file(s), ${u.bytes} bytes)`).join(', ')}.`);
@@ -196,10 +212,16 @@ export async function collectionCommand(sub: string | undefined, io: CollectionC
       const update = has(args, 'update');
       const yes = has(args, 'yes');
       const noCopy = has(args, 'no-copy');
+      const sync = valueOf(args, 'sync');
+      const access = valueOf(args, 'access');
+      const role = valueOf(args, 'role');
       const [id] = args;
-      const line = 'collection share <id> [--site <site>] [--update] [--no-copy] [--auto on|off] [--yes] | --status [--fresh] | --stop [--site <site>]';
+      const line = 'collection share <id> [--site <site>] [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--update] [--no-copy] [--auto on|off] [--yes] | --status [--fresh] | --stop [--site <site>]';
       if (!id || args.length > 1) throw usage(line);
       if (auto !== undefined && auto !== 'on' && auto !== 'off') throw usage('--auto on|off');
+      if (sync !== undefined && sync !== 'snapshot' && sync !== 'live') throw usage('--sync snapshot|live');
+      if (access !== undefined && access !== 'link' && access !== 'restricted' && access !== 'public') throw usage('--access link|restricted|public');
+      if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
       if (stop && status) throw usage(line);
       const at = site ? ` --site ${site}` : '';
       const shown = (view: CollectionShareView, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${shareText(view)}`);
@@ -209,20 +231,20 @@ export async function collectionCommand(sub: string | undefined, io: CollectionC
         const view = await io.call<CollectionShareView>(COLLECTIONS_ROUTES.shareStop, { id, ...(site ? { site } : {}) });
         return shown(view, json ? undefined : `Stopped sharing the collection ${id}${site ? ` on ${site}` : ''}: its link no longer opens.`);
       }
-      const command = `open-artifacts collection share ${id}${at}${update ? ' --update' : ''}${noCopy ? ' --no-copy' : ''}${auto ? ` --auto ${auto}` : ''}`;
+      const command = `open-artifacts collection share ${id}${at}${sync ? ` --sync ${sync}` : ''}${access ? ` --access ${access}` : ''}${role ? ` --role ${role}` : ''}${update ? ' --update' : ''}${noCopy ? ' --no-copy' : ''}${auto ? ` --auto ${auto}` : ''}`;
       io.personOnly('collection-share', command);
       const current = await get(id);
       const sharedOn = site ?? (Object.keys(current.shares).length === 1 ? Object.keys(current.shares)[0] : undefined);
       // Only the settings: no send.
-      if (auto !== undefined && sharedOn && current.shares[sharedOn] && !update && !noCopy && !yes) {
+      if (auto !== undefined && sharedOn && current.shares[sharedOn] && !update && !noCopy && !yes && !sync && !access && !role) {
         const view = await io.call<CollectionShareView>(COLLECTIONS_ROUTES.shareSettings, { id, site: sharedOn, auto: auto === 'on' });
         return shown(view, json ? undefined : `Automatic updates ${auto}.`);
       }
-      const facts = await io.call<CollectionShareFacts>(COLLECTIONS_ROUTES.shareFacts, undefined, { id, ...(sharedOn ? { site: sharedOn } : {}) });
+      const facts = await io.call<CollectionShareFacts>(COLLECTIONS_ROUTES.shareFacts, undefined, { id, ...(sharedOn ? { site: sharedOn } : {}), ...(sync ? { sync } : {}) });
       if (!facts.signedIn) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${facts.site}.`, { fix: `Sign in first: open-artifacts site login ${facts.site}.` });
       if (!facts.can_share && facts.refusal) throw new OpenArtifactsError(facts.refusal.code, facts.refusal.message);
       // A first share, or one that uploads: the person sees what goes and says yes.
-      if (!yes && (!current.shares[facts.site] || facts.uploads.length)) {
+      if (!yes && (!current.shares[facts.site] || facts.uploads.length || facts.publishes?.length)) {
         const question = factsText(facts);
         if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `Nothing was shared: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run ${command} --yes.` });
         io.say(question);
@@ -232,6 +254,9 @@ export async function collectionCommand(sub: string | undefined, io: CollectionC
       const view = await io.call<CollectionShareView>(COLLECTIONS_ROUTES.share, {
         id,
         site: facts.site,
+        ...(sync ? { sync } : facts.sync ? { sync: facts.sync } : {}),
+        ...(access ? { access } : {}),
+        ...(role ? { role } : {}),
         ...(update ? { update: true } : {}),
         ...(noCopy ? { allow_copy: false } : {}),
         ...(auto !== undefined ? { auto: auto === 'on' } : {}),

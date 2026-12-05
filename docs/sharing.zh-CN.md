@@ -42,9 +42,17 @@ open-artifacts site status [<site>]   # 站点提供什么、你在那里是谁�
 | 原件 | 你电脑上的文件夹。 | 站点上的副本；文件夹是保持同步的工作副本。 |
 | 大家看到的 | 你最后发送的那个版本，直到你再发一次（**立即更新**、`--update` 或[自动更新](#分享)）。 | 作品现在的样子。 |
 | 大家能做什么 | 站点给链接的权限：官方站点上是查看，以及在你允许时制作副本。 | 站点的访问级别和角色允许的：评论、一起编辑、被逐个点名。 |
-| 哪些站点 | 官方站点和其他分享服务。 | 你运行的站点（Link：见[连接你的电脑和 Agent](connecting-agents.zh-CN.md)）。本网络也是实时的：它直接从你的电脑提供原件。 |
+| 哪些站点 | 官方站点和其他分享服务。 | 你运行的站点（Link：见[连接你的电脑和 Agent](connecting-agents.zh-CN.md)），以及你的账号有实时作品时的官方站点。本网络也是实时的：它直接从你的电脑提供原件。 |
 
-站点会说明它支持哪几种。两种都支持时，第一次分享是实时的；`--sync snapshot` 选另一种。一个作品在网上同时最多有一个快照和一个实时分享（在本网络上另有一个）：在同类的第二个站点上再分享会被拒绝，并说明它已在哪个站点上。
+站点会说明它支持哪几种。两种都支持时，第一次分享是实时的；`--sync snapshot` 选另一种。一个作品在网上同时最多有一个快照和一个实时分享（在本网络上另有一个）：在同类的第二个站点上再分享会被拒绝，并说明它已在哪个站点上。一个站点上的快照和另一个站点上的实时分享是两份分享，各有各的链接。
+
+### 两种方式都支持的站点
+
+一个站点可以两种都支持，而且各在各的地址：官方站点在自己的地址上收快照，实时作品放在它的发现文档 `live.api` 所写的地方（同一站点的另一个源）。它仍然是**一个站点**：`site list` 里一行，分享面板里一张卡片。实时登录是第二次批准，在实时地址上进行：先 `site login official`，再 `site login official --sync live`。`site status official` 会说明每种方式下你是谁，以及实时作品在哪里。
+
+站点提供什么可能取决于你的账号。你在那里的方案没有实时作品、而站点说另一个方案有时，实时分享会显示为**付费功能**，并带一个**升级**链接（站点自己的页面；Open Artifacts 不显示价格，也不收款）。仍然要求实时分享会被拒绝，错误码是 `upgrade_required`：命令打印一句话和升级地址，什么也不发送。这台电脑连上实时之后，站点的 Link 针对你账号所说的，优先于分享服务的说法。
+
+实时分享的链接对站点放进来的人开放。有些站点只让已登录该站点的人通过链接加入：分享面板和 `share --status` 这时会写 **登录后凭链接可打开**（anyone signed in with the link），而不是任何有链接的人；实时分享前的提问也会这么说。
 
 ### 站点提供什么
 
@@ -69,7 +77,9 @@ open-artifacts site logout <site>
 open-artifacts share <id|url> --site <site> [--sync snapshot|live] [--access link|restricted|public]
                     [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes]
 open-artifacts share <id|url> --update [--site <site>]     # 立刻发新版本（快照），或立刻同步（实时）
-open-artifacts share <id|url> --status                     # 作品在每个站点上的分享情况和可选的方式
+open-artifacts share <id|url> --status [--site <site>]     # 作品在每个站点上（或只在那个站点上）的分享情况和可选的方式
+open-artifacts share <id|url> --refresh [--site <site>]    # 从站点重新读取
+open-artifacts share <id|url> --site <site> --auto on|off | --copy | --no-copy   # 快照的设置
 open-artifacts share <id|url> --stop [--site <site>]
 open-artifacts share list --site <site> [--json]           # 这台电脑分享在那个站点上的作品
 ```
@@ -80,11 +90,36 @@ open-artifacts share list --site <site> [--json]           # 这台电脑分享�
 | --- | --- |
 | `--sync snapshot` / `--sync live` | 内容怎样保持同步（[见上](#内容怎样保持同步的两种方式)）。 |
 | `--access`、`--role` | 通用访问级别，以及链接能给的最宽角色。站点决定它提供哪些。 |
-| `--no-copy` | 快照：看的人不能复制。 |
+| `--no-copy` / `--copy` | 快照：看的人能不能复制。快照已分享在那里时，只改这一项。 |
+| `--auto on` / `--auto off` | 快照：[自动更新](#分享)。快照已分享在那里时，只改这一项。 |
 | `--with-type` | 实时：站点没有这个类型时，把作品的类型一起发过去（非内置类型）。 |
 | `--data` | 实时，带实时查询的数据看板：它的数据也一起发出，所有能打开它的人都能看到。只能由你本人决定。 |
 
-`--site local` 分享到本网络，不会提问。`--update`、`--stop` 和 `--status` 不能和 `--sync`、`--access`、`--role`、`--no-copy`、`--with-type`、`--data` 一起用；`--refresh`、`--auto` 和 `--copy` 仍然只在旧写法里（见下）。`share <id> --status` 按固定顺序列出作品在每个已开启站点上的情况：方式、链接、访问级别和状态（`shared`、`working`，或带原因的 `failed`），没有分享的站点会写出可以怎么分享（或为什么不能）。`--stop` 会结束那里的分享：快照的链接立刻失效，实时分享则变回只在本机。
+`--site local` 分享到本网络，不会提问。`--update`、`--stop`、`--status` 和 `--refresh` 不能和 `--sync`、`--access`、`--role`、`--no-copy`、`--copy`、`--auto`、`--with-type`、`--data` 一起用。`share <id> --status` 按固定顺序列出作品在每个已开启站点上的情况：方式、链接、访问级别和状态（`shared`、`working`，或带原因的 `failed`），没有分享的站点会写出可以怎么分享（或为什么不能）；加 `--site` 时只列那个站点。`--stop` 会结束那里的分享：快照的链接立刻失效，实时分享则变回只在本机。
+
+### 把分享换成另一种方式
+
+在两种都支持的站点上，分享可以换方式而保留链接。这件事由这台电脑来做，前提是你同意：用另一个 `--sync` 运行分享命令。它会说明将发生什么，并问 `Turn it? [y/N]`（`--yes` 替你回答）。
+
+```bash
+open-artifacts share <id> --site official --sync live       # 快照变成实时作品
+open-artifacts share <id> --site official --sync snapshot   # 再变回来
+```
+
+- **快照变实时。** 作品发布到站点：站点上的副本成为原件，文件夹成为工作副本。然后告诉分享服务，快照的链接现在指向实时作品（`live_url`）：打开旧链接的人会到达实时作品。快照的自动更新随之停止。站点上只显示一份分享，即实时的那份，并注明快照链接会跳转到它。早于这项功能的分享服务无法跳转：实时分享照样成立，快照链接继续显示快照，命令会说明这一点（不再需要时停止那个快照）。
+- **实时变快照。** 依次：先从站点取回最新内容，作为快照的新版本发出（原来没有快照就新建一个），快照链接不再跳转，最后把实时作品从站点上撤下，连同它在那里的评论和被分享给的人。任何一步失败就停在那里：命令会说明已经做了什么，实时作品保留，快照链接绝不会指向一个已不存在的作品。问题解决后再运行同一条命令即可。
+- 停止一个由快照变来的实时分享会两样都停：先停快照链接，再撤下实时作品。
+- 站点不再允许你的账号实时分享时（方案变了），什么都不会自动改变。站点把作品设为只读；`share --status` 和分享面板会说明，并提供变回快照（上面的命令）或升级。
+
+### 在这台电脑上决定谁能打开实时分享
+
+谁能打开实时作品由站点决定：它的通用访问级别、链接、被分享给的人。站点允许这台电脑修改时（站点提供这项功能，而且你批准这台电脑时同意了），分享面板会在这里显示并修改它，`share <id> --site <site> --access … --role …` 也会在第一次分享时设置它。在站点提供这项功能之前连上的电脑需要重新连接：面板会显示**重新连接**，命令行是
+
+```bash
+open-artifacts site login <site>
+```
+
+它会请你再次批准这台电脑（返回 `scope_missing` 也是这个意思）。在你重新连接之前，已发布的东西保持关联、照常同步；谁能打开它请到站点上修改。
 
 ### 旧命令仍然可用
 
@@ -94,8 +129,9 @@ open-artifacts share list --site <site> [--json]           # 这台电脑分享�
 | --- | --- |
 | `open-artifacts account login` / `logout` / `status` | `site login official` / `site logout official` / `site status official` |
 | `open-artifacts share <id>`（不带 `--site`） | `share <id> --site <site> --sync snapshot`。旧写法总是做快照：默认站点支持快照时发到默认站点，否则发到官方站点。 |
-| `open-artifacts share <id> --update` / `--stop` / `--status` | 同样加上 `--site <site>` |
-| `open-artifacts share <id> --refresh`、`--auto on\|off`、`--copy` / `--no-copy`、`share list [--all]` | 暂无新写法：用旧写法（`--no-copy` 也能和 `--site` 一起用）。 |
+| `open-artifacts share <id> --update` / `--stop` / `--status` / `--refresh` | 同样加上 `--site <site>` |
+| `open-artifacts share <id> --auto on\|off`、`--copy` / `--no-copy` | 同样加上 `--site <site>` |
+| `share list [--all]` | 暂无新写法：用旧写法。 |
 | `open-artifacts remote add <name> <url>` | `site add <url> --name <name>` |
 | `open-artifacts remote list` / `status` / `remove <name>` | `site list` / `site status` / `site remove <site>` |
 | `open-artifacts remote default <name>` | `site default <site>` |
@@ -107,7 +143,7 @@ open-artifacts share list --site <site> [--json]           # 这台电脑分享�
 
 ### 默认站点
 
-**默认站点**是没指定站点时用的那个：`open-artifacts share <id>`，以及[自动分享](#自动分享)。`site default <site>` 选择它，`site default --clear` 表示你不想选（`local` 不能当默认站点）。你还没选过时，默认站点是安装预设指定的那个（`OPEN_ARTIFACTS_DEFAULT_SITE`），否则在官方站点开着时是官方站点，否则是唯一一个开着的已添加站点；用过 `--clear` 之后，预设也不再起作用。如果一个都没有，`share` 会说 `No site to share to: name one`（用 `--site <site>`）。
+**默认站点**是没指定站点时用的那个：`open-artifacts share <id>`，以及[自动分享](#自动分享)。`site default <site>` 选择它，`site default --clear` 表示你要**不设默认站点**（`local` 不能当默认站点）：之后每次分享都要指定站点。你还没选过时，默认站点是安装预设指定的那个（`OPEN_ARTIFACTS_DEFAULT_SITE`），否则在官方站点开着时是官方站点，否则是唯一一个开着的已添加站点。如果一个都没有，`share` 会说 `No site to share to: name one`（用 `--site <site>`）。
 
 ### 关闭站点
 
@@ -116,11 +152,11 @@ open-artifacts site disable <site> [--stop-shares]
 open-artifacts site enable <site>
 ```
 
-被关闭的站点（`sharing.sites.<name>.enabled: false`）暂时不再使用：不会再往那里分享新东西，所有要分享到那里的命令都会被拒绝（`site_disabled`）。之前分享在那里的东西**仍然保持分享**，也不会被藏起来：它仍然出现在 `share <id> --status` 和 `share list --site <site>` 里，`share <id> --stop --site <site>` 仍然能停止它。`--stop-shares` 会先停止这台电脑在那里的所有分享，再关闭站点；停不掉的会被点名，站点照样关闭。关闭默认站点会清除默认设置。安装预设把官方站点关掉的电脑（`OPEN_ARTIFACTS_OFFICIAL_SITE=0`）不能在这里把它重新打开。
+被关闭的站点（`sharing.sites.<name>.enabled: false`）暂时不再使用：不会再往那里分享新东西，所有要分享到那里的命令都会被拒绝（`site_disabled`）。之前分享在那里的东西**仍然保持分享**，也不会被藏起来：它仍然出现在 `share <id> --status` 和 `share list --site <site>` 里，`share <id> --stop --site <site>` 仍然能停止它。`--stop-shares` 会先停止这台电脑在那里的所有分享，再关闭站点；停不掉的会被点名，站点照样关闭。关闭默认站点会忘掉你的选择，默认站点按你没选过时的规则来定。安装预设把官方站点关掉的电脑（`OPEN_ARTIFACTS_OFFICIAL_SITE=0`）不能在这里把它重新打开。
 
 ### 移除站点
 
-`open-artifacts site remove <site>` 把你添加的站点从列表里去掉，让这台电脑退出登录，并忘掉它提供什么。内置站点会被拒绝（要关闭 `official`，用关闭）。这台电脑在上面有快照的站点会被拒绝并点名那些作品：先停止它们。通过 Link 连接、上面还有已发布作品的站点也会被拒绝，除非加 `--force`，这会让它们变回只在本机（和 `remote remove --force` 一样）。
+`open-artifacts site remove <site>` 把你添加的站点从列表里去掉，让这台电脑退出登录，并忘掉它提供什么。内置站点会被拒绝（要关闭 `official`，用关闭）。这台电脑在上面有快照的站点会被拒绝并点名那些作品：先停止它们。通过 Link 连接、上面还有已发布作品的站点也会被拒绝，除非加 `--force`，这会让它们变回只在本机（和 `remote remove --force` 一样）。[自动分享](#自动分享)开着时移除默认站点，会关掉自动分享，命令会说明这一点：现在成为默认的站点不会在你没决定的情况下开始收到每个新作品。
 
 ### 自动分享
 
@@ -129,6 +165,10 @@ open-artifacts site enable <site>
 ```bash
 open-artifacts config set sharing.autoShare auto
 ```
+
+### 合集
+
+几个作品可以作为一个**合集**一起分享，一条链接打开全部：在分享服务上作为快照，或者在实时作品支持合集的站点上，作为站点自己的实时作品合集。见[合集](collections.zh-CN.md)。
 
 ## 第一次分享前：登录
 
@@ -203,11 +243,11 @@ open-artifacts import https://openartifacts.net/a/<id> --folder ./deck    # 分�
 | 键 | 默认值 | 含义 |
 | --- | --- | --- |
 | `sharing.enabled` | `true` | `false` 在这台电脑上关闭分享到网上：不再往任何站点新分享或更新，自动分享也停止，分享面板不再提供它，已分享的仍然有效。你仍然可以停止它（`share <id> --stop` 或面板里的“停止分享”）、查看它（`share list`）和重新读取（`--refresh`）。本网络上的分享不受影响。 |
-| `sharing.defaultSite` | 未设置 | 没指定站点时用的站点：站点名，或 `official`。未设置时见[上文](#默认站点)。`""` 表示不选。 |
+| `sharing.defaultSite` | 未设置 | 没指定站点时用的站点：站点名，或 `official`。未设置时见[上文](#默认站点)。`""`：不设默认站点，每次分享都要指定站点（`site default --clear`）。 |
 | `sharing.autoShare` | `manual` | `auto`：之后创建的每个作品都自动分享到默认站点（[见上](#自动分享)）。`manual`：只分享你分享的东西。 |
-| `sharing.sites.<name>.url` | | 只支持快照的站点的地址。（通过 Link 连接的站点，地址在 `remotes.json` 里；`official` 没有这一项。） |
+| `sharing.sites.<name>.url` | | 只支持快照的站点的地址，或自身地址与 Link 端点不同的 Link 站点的地址。（通过 Link 连接的站点，Link 地址在 `remotes.json` 里；`official` 没有这一项。） |
 | `sharing.sites.<name>.enabled` | `true` | `false` 关闭这个站点（[见上](#关闭站点)）。 |
-| `sharing.sites.<name>.agentMayPublish` | `false` | `true` 允许 agent 发布到这个站点：它的 `Artifact {action: "share", url, cloud: "<name>"}`，以及[只有你能分享](#只有你能分享)里的命令。默认关闭：只有你能分享。 |
+| `sharing.sites.<name>.agentMayPublish` | `false` | `true` 允许 agent 发布到这个站点：它的 `Artifact {action: "share", url, cloud: "<name>"}`，以及[只有你能分享](#只有你能分享)里的命令。默认关闭：只有你能分享。用 `open-artifacts site <name> --agent-may-publish on\|off` 设置。 |
 | `sharing.sites.<name>.addedAt` | | 你添加它的时间（ISO），用于站点的固定排序。 |
 
 ```bash
@@ -217,7 +257,7 @@ open-artifacts config set sharing.autoShare auto
 open-artifacts config unset sharing.defaultSite
 ```
 
-`config set` 接受 `sharing.enabled`、`sharing.defaultSite` 和 `sharing.autoShare`；站点本身用 `open-artifacts site …` 添加和修改，`agentMayPublish` 要手动编辑文件（再运行 `open-artifacts daemon restart`）。`config list` 会列出这三个键和每个值的来源。
+`config set` 接受 `sharing.enabled`、`sharing.defaultSite` 和 `sharing.autoShare`；站点本身用 `open-artifacts site …` 添加和修改，`agentMayPublish` 用 `open-artifacts site <name> --agent-may-publish on|off`（`site list` 里显示为 `agents may share`，`site status` 里也会写）。`config list` 会列出这三个键和每个值的来源。
 
 ### 旧键
 
@@ -239,12 +279,13 @@ open-artifacts config unset sharing.defaultSite
 
 ## 只有你能分享
 
-分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`share`（分享、更新、停止或改设置，带不带 `--site` 都一样），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
+分享到网上就是公开这个作品，所以只能由你决定。在 agent 的会话里，这些会被拒绝：`account login`、`site add`、`site login`、`site logout`、`site remove`、`site default`、`site enable`、`site disable`、`site <name> --agent-may-publish`、`share`（分享、更新、停止、换成另一种方式或改设置，带不带 `--site` 都一样）、`collection share`（[合集](collections.zh-CN.md)），以及对 `sharing` 各键的 `config set`。这些可以用：`site list`、`site status`、`share <id> --status`、`share <id> --refresh` 和 `share list`。唯一的例外是：对你设了 `agentMayPublish` 的站点，发布实时分享时，仅对那个站点，agent 的 `share <id> --site <site>` 和 `--stop` 可以通过；作品的类型（`--with-type`）和数据看板的数据（`--data`）永远不行。agent 的工具没有其他分享的办法。daemon 对来自 agent 和其他网页的同样请求（`sites.*`、`shares.*` 路由）也会拒绝，并把每次分享、更新、停止、设置修改、登录、退出和站点变更作为一行 `audit:` 写进日志，注明是谁发起的。
 
 ## 给 agent
 
 - 你不能把作品分享到网上，也不要尝试（没有工具能做；CLI 在你的会话里会拒绝）。新写法也一样：`open-artifacts site add | login | remove | default | enable | disable`、`open-artifacts share <id> --site <site>`，以及修改 `sharing` 设置，都由用户本人来做。旧的 `publish`、`unpublish`、`remote` 和 `account login` 也是。
 - 用户想要网页链接时，告诉他们在作品页面上用**分享 → 任何拿到链接的人**，或者在自己的终端里运行 `open-artifacts share <id>`（还没登录的话先运行 `open-artifacts site login official`；`account login` 是旧写法）。
+- 分享返回 `scope_missing`，表示这台电脑需要重新连接站点：由用户运行 `open-artifacts site login <site>`。返回 `upgrade_required`，表示用户在那里的方案不包含这项功能：告诉用户，并给出错误里带的地址（`current.url`）；不要换别的办法。
 - 删除已分享的作品不会撤下它的链接：删除的答复会说明（`web_share`）。告诉用户；只有他们能停止它。
 - 你可以读取状态：`open-artifacts share <id> --status --json`（作品在每个站点上的分享情况）、`open-artifacts site list --json`（站点以及各自提供什么）、`open-artifacts share list --site <site> --json`。
 - 用户给你的复制链接（`https://…/a/<id>/copy`，或分享页面的链接 `https://…/a/<id>`）是别人分享的作品：`Artifact {action: "import", source: "<链接>"}` 会在本机做一份副本并为用户打开。制作副本不会分享任何东西。

@@ -7,6 +7,11 @@
  * one snapshot stays its record's `share`: a member of collections is that share, so updating it, its automatic
  * updates and stopping it work as for any snapshot. What the list last sent had is {@link CollectionShare.members}.
  *
+ * On a site whose live artifacts take collections (`live.collections`), a collection is the site's own instead
+ * (`link.collections`): its members are the artifacts live there (those that are not yet are published first, after
+ * the person's word), the site keeps it under the same `col_` id, and who may open it is its sharing there, read and
+ * changed through `link.collection.share` where the site lets this computer. Stopping moves it to the trash there.
+ *
  * Inside an agent's session (the caller's word, `X-Open-Artifacts-Agent`) a collection that is shared nowhere can be
  * made and changed; one that is shared somewhere only takes an `add`, which waits among the suggested artifacts for the
  * person. Sharing, `follow: auto` and deleting are the person's.
@@ -45,10 +50,18 @@ import {
   type CollectionSource,
   type CollectionView,
   type CollectionsFile,
+  type GeneralAccess,
+  type LinkCollectionPut,
+  type ShareRequest,
+  type ShareRole,
   type ShareTargetSummary,
+  type ShareView,
+  type SiteCollection,
+  type SyncMode,
   type WebCollection,
   type WebShareErrorDetail,
 } from '@openartifactsai/protocol';
+import type { LinkHub } from './link.ts';
 import { files, readJson, writeJson } from './paths.ts';
 import { projectMatcher } from './project.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
@@ -68,7 +81,30 @@ export interface CollectionsOptions {
   log: (line: string) => void;
   /** Ms after a source's new artifact is added by itself before a shared collection sends it. Default 30 s. */
   autoDelayMs?: number;
+  /** The Link: a live site's own collections, and publishing their artifacts there. Without it no site takes them live. */
+  link?: Pick<LinkHub, 'publish' | 'collectionsClient' | 'collectionAccess' | 'hello' | 'forgetHello' | 'remotes'>;
+  /** Ms the share routes wait for a live site's answer about a collection's sharing before answering without it. Default 1.5 s. */
+  liveWaitMs?: number;
 }
+
+/** What a share route works with: the site, and which way the collection is (or will be) shared there. */
+interface Target {
+  entry: SiteEntry;
+  sync: SyncMode;
+}
+
+/** Waits up to `ms` for `work`; `undefined` when it has not answered by then. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const ACCESS: readonly GeneralAccess[] = ['restricted', 'link', 'public'];
+const ROLES: readonly ShareRole[] = ['viewer', 'commenter', 'editor'];
 
 /** Who asks: the person (or a client of theirs), or a caller inside an agent's session. */
 export interface CollectionCaller {
@@ -175,6 +211,16 @@ export class Collections {
   private memberState(share: CollectionShare, siteId: string, item: CollectionItem, artifact: ArtifactRecord | null): CollectionMemberState {
     if (item.hidden) return { state: 'left_out', reason: { code: 'hidden', message: 'Hidden: kept here and left out of shared copies.' } };
     if (!artifact) return { state: 'left_out', reason: { code: 'missing', message: 'The artifact is gone or in the trash.' } };
+    if (share.sync === 'live') {
+      const remote = this.o.sites.get(siteId)?.remote ?? null;
+      if (artifact.remote && remote && artifact.remote.name === remote) {
+        return share.members[item.artifact] ? { state: 'on', url: `${share.url}/${artifact.id}`, ownLink: true } : { state: 'waiting' };
+      }
+      if (artifact.remote) {
+        return { state: 'left_out', reason: { code: 'conflict', message: `It is live on ${this.o.sites.siteIdOfRemote(artifact.remote.name)}: an artifact is live on one site.` } };
+      }
+      return { state: 'waiting' };
+    }
     const shareId = share.members[item.artifact];
     const own = artifact.share;
     if (shareId && own?.id === shareId) {
@@ -264,6 +310,7 @@ export class Collections {
     const out: Array<{ id: string; title: string; url: string }> = [];
     for (const c of this.all()) {
       const share = c.shares[site];
+      if (share?.sync === 'live') continue;
       const shareId = share?.members[id];
       if (share && shareId && shareId === record.share.id) out.push({ id: c.id, title: c.title, url: `${share.url}/${shareId}` });
     }
@@ -539,23 +586,75 @@ export class Collections {
 
   // ---- sharing ---------------------------------------------------------------------------------------------------------
 
-  /** The site a share route names (unset: the default site): one with snapshots, on, and that offers collections. */
+  /** The site a share route names (unset: the default site). */
   private async site(raw: unknown, check = true): Promise<SiteEntry> {
+    return (await this.target(raw, undefined, check)).entry;
+  }
+
+  /**
+   * The site a share route names (unset: the default site) and the way the collection is shared there: the one asked
+   * for, else the way it is shared there now, else the first the site offers collections for (`live` first). `check`:
+   * the site must offer collections that way (read again once when it seems not to), and a live site needs this
+   * computer signed in.
+   */
+  private async target(raw: unknown, rawSync: unknown, check = true, kept?: CollectionShare): Promise<Target> {
+    if (rawSync !== undefined && rawSync !== null && rawSync !== '' && rawSync !== 'snapshot' && rawSync !== 'live') throw new OpenArtifactsError('invalid_argument', 'sync: snapshot or live.');
+    const asked = rawSync === 'snapshot' || rawSync === 'live' ? rawSync : null;
     const id = raw === undefined || raw === null || raw === '' ? this.o.sites.defaultId() : raw;
     if (!id) throw new OpenArtifactsError('invalid_argument', 'No site to share to: name one.', { fix: 'open-artifacts site list shows the sites; pass --site <name>.' });
     const entry = this.o.sites.require(id);
-    if (!check) return entry;
-    if (!entry.url || !this.o.sites.caps(entry).snapshot) {
-      throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not take snapshots: a collection is shared as snapshots of its artifacts.`, { status: 422 });
-    }
-    if (!this.o.sites.caps(entry).snapshot?.collections) {
+    const known = kept?.sync ?? (kept ? 'snapshot' : null);
+    if (!check) return { entry, sync: asked ?? known ?? 'snapshot' };
+    const pick = (): SyncMode | null => {
+      const caps = this.o.sites.caps(entry);
+      const live = !!this.o.link && !!caps.live?.collections;
+      const snapshot = !!entry.url && !!caps.snapshot?.collections;
+      if (asked) return (asked === 'live' ? live : snapshot) ? asked : null;
+      if (known) return known;
+      // `live` first, as the site lists them; live only once this computer is signed in there, when it has snapshots too.
+      if (live && (entry.remote || !snapshot)) return 'live';
+      if (snapshot) return 'snapshot';
+      return null;
+    };
+    let sync = pick();
+    if (!sync) {
       // Read the site again once: it may offer them since.
       await this.o.sites.refresh(entry).catch(() => undefined);
-      if (!this.o.sites.caps(entry).snapshot?.collections) {
-        throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not offer collections.`, { status: 422, fix: 'Share its artifacts one by one, or choose a site that offers collections.' });
-      }
+      sync = pick();
     }
-    return entry;
+    if (!sync) {
+      const caps = this.o.sites.caps(entry);
+      if (asked === 'snapshot' && !caps.snapshot) throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not take snapshots: a collection is shared as snapshots of its artifacts.`, { status: 422 });
+      if (asked === 'live' && !caps.live) throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not offer live artifacts.`, { status: 422 });
+      if (!asked && !caps.snapshot && !caps.live?.collections) {
+        throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not take snapshots: a collection is shared as snapshots of its artifacts.`, { status: 422 });
+      }
+      throw new OpenArtifactsError(COLLECTIONS_UNSUPPORTED, `${entry.id} does not offer collections${asked ? ` for ${asked === 'live' ? 'live artifacts' : 'snapshots'}` : ''}.`, {
+        status: 422,
+        fix: 'Share its artifacts one by one, or choose a site that offers collections.',
+      });
+    }
+    if (sync === 'live' && (!entry.remote || !this.o.link?.remotes.get(entry.remote)?.refreshToken)) {
+      throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${entry.id} for live artifacts.`, { status: 401, fix: `open-artifacts site login ${entry.id}` });
+    }
+    return { entry, sync };
+  }
+
+  /** The Link client of a live site; a refusal for a missing scope says how to connect again. */
+  private liveClient(entry: SiteEntry): ReturnType<NonNullable<CollectionsOptions['link']>['collectionsClient']> {
+    if (!this.o.link || !entry.remote) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${entry.id} for live artifacts.`, { status: 401, fix: `open-artifacts site login ${entry.id}` });
+    return this.o.link.collectionsClient(entry.remote);
+  }
+
+  /** A live site's refusal, with what to do when this computer's connection lacks the `share` scope. */
+  private liveRefusal(entry: SiteEntry, error: unknown): OpenArtifactsError {
+    const e = error instanceof OpenArtifactsError ? error : new OpenArtifactsError((error as OpenArtifactsError)?.code ?? 'error', message(error));
+    if (e.code !== 'scope_missing') return e;
+    if (entry.remote) this.o.link?.forgetHello(entry.remote);
+    return new OpenArtifactsError('scope_missing', `This computer was connected to ${entry.id} before it could change collections there: connect it again to allow that.`, {
+      status: 403,
+      fix: `open-artifacts site login ${entry.id} (the person approves again).`,
+    });
   }
 
   private requireEnabled(entry: SiteEntry): void {
@@ -589,6 +688,25 @@ export class Collections {
     return { reused, uploads, skipped };
   }
 
+  /** What a send of the collection to a live site would do with each item: in it as it is live there, published first, or left out. */
+  private livePlan(record: CollectionRecord, entry: SiteEntry): { reused: string[]; publishes: ArtifactRecord[]; skipped: Array<{ artifact: string; code: string; message: string }> } {
+    const reused: string[] = [];
+    const publishes: ArtifactRecord[] = [];
+    const skipped: Array<{ artifact: string; code: string; message: string }> = [];
+    for (const item of record.items) {
+      if (item.hidden) continue;
+      const artifact = this.o.store.get(item.artifact);
+      if (!artifact) continue;
+      if (artifact.remote) {
+        if (artifact.remote.name === entry.remote) reused.push(artifact.id);
+        else skipped.push({ artifact: artifact.id, code: 'conflict', message: `It is live on ${this.o.sites.siteIdOfRemote(artifact.remote.name)}: an artifact is live on one site.` });
+        continue;
+      }
+      publishes.push(artifact);
+    }
+    return { reused, publishes, skipped };
+  }
+
   /** Places of the account's share limit left at the site, or `null` when it cannot be read. */
   private async placesLeft(endpoint: string): Promise<number | null> {
     try {
@@ -601,17 +719,38 @@ export class Collections {
   }
 
   /** `GET collections.share.facts?id=&site=`. */
-  async shareFacts(rawId: unknown, rawSite: unknown): Promise<CollectionShareFacts> {
+  async shareFacts(rawId: unknown, rawSite: unknown, rawSync?: unknown): Promise<CollectionShareFacts> {
     const record = this.require(rawId);
     const entry = await this.site(rawSite, false);
-    const endpoint = entry.url ?? '';
     let refusal: OpenArtifactsError | null = null;
+    let sync: SyncMode = 'snapshot';
     try {
-      await this.site(entry.id);
+      sync = (await this.target(entry.id, rawSync, true, record.shares[entry.id])).sync;
       this.requireEnabled(entry);
     } catch (error) {
       refusal = error as OpenArtifactsError;
+      if (rawSync === 'live') sync = 'live';
     }
+    if (sync === 'live') {
+      const plan = this.livePlan(record, entry);
+      return {
+        id: record.id,
+        site: entry.id,
+        endpoint: entry.liveUrl ?? entry.url ?? '',
+        signedIn: !!entry.remote && !!this.o.link?.remotes.get(entry.remote)?.refreshToken,
+        reused: plan.reused,
+        uploads: [],
+        skipped: plan.skipped,
+        places: { needed: 0, left: null },
+        sync: 'live',
+        publishes: plan.publishes.map((artifact) => artifact.id),
+        can_share: !refusal,
+        ...(refusal ? { refusal: { code: refusal.code, message: refusal.message } } : {}),
+        terms_url: '',
+        privacy_url: '',
+      };
+    }
+    const endpoint = entry.url ?? '';
     const signedIn = !!endpoint && !!this.o.webShare.signedInUser(endpoint);
     const plan = this.plan(record, entry);
     const uploads: CollectionShareFacts['uploads'] = [];
@@ -658,9 +797,55 @@ export class Collections {
     this.progress.set(id, all);
   }
 
-  /** `collections.share.status` and the answer of the share routes. */
+  /** `collections.share.status` and the answer of the share routes (without what live sites say: {@link liveView}). */
   shareView(id: string): CollectionShareView {
     return { collection: this.view(this.require(id)), progress: { ...(this.progress.get(id) ?? {}) } };
+  }
+
+  /**
+   * {@link shareView} with, for each live site it is shared on, where its access is changed and (`here`) that access
+   * as the site says it, without waiting long for a slow site.
+   */
+  async liveView(id: string): Promise<CollectionShareView> {
+    const view = this.shareView(id);
+    const link = this.o.link;
+    if (!link) return view;
+    const live: NonNullable<CollectionShareView['live']> = {};
+    const wait = this.o.liveWaitMs ?? 1_500;
+    for (const [site, share] of Object.entries(view.collection.shares)) {
+      if (share.sync !== 'live') continue;
+      const entry = this.o.sites.get(site);
+      const remote = entry?.remote;
+      if (!entry || !remote) {
+        live[site] = { manage: 'reconnect' };
+        continue;
+      }
+      if (!link.collectionAccess(remote) && link.remotes.get(remote)?.refreshToken) {
+        await within(
+          Promise.resolve()
+            .then(() => link.hello(remote, 5 * 60_000, Math.max(wait, 5_000)))
+            .catch(() => null),
+          wait,
+        );
+      }
+      const access = link.collectionAccess(remote);
+      if (!access) continue;
+      const manage = !access.offered ? 'site' : access.scoped && link.remotes.get(remote)?.refreshToken ? 'here' : 'reconnect';
+      let sharing: ShareView | undefined;
+      if (manage === 'here') {
+        const reading = Promise.resolve()
+          .then(() => link.collectionsClient(remote).collectionShareView(share.id, { timeoutMs: 10_000 }))
+          .catch((error) => {
+            if ((error as OpenArtifactsError).code === 'scope_missing') link.forgetHello(remote);
+            this.o.log(`collections: could not read the sharing of ${id} on ${site}: ${message(error)}`);
+            return undefined;
+          });
+        sharing = await within(reading, wait);
+      }
+      live[site] = { manage, ...(sharing ? { sharing } : {}) };
+    }
+    if (Object.keys(live).length) view.live = live;
+    return view;
   }
 
   /** `GET collections.share.status?id=[&fresh=1]`: `fresh` reads each of its shares from its site again. */
@@ -668,6 +853,23 @@ export class Collections {
     const record = this.require(rawId);
     if (fresh) {
       for (const [site, share] of Object.entries(record.shares)) {
+        if (share.sync === 'live') {
+          const entry = this.o.sites.get(site);
+          let found: SiteCollection | undefined;
+          try {
+            if (!entry) throw new OpenArtifactsError('not_found', `${site} is not on the list.`);
+            found = (await this.liveClient(entry).collections({ timeoutMs: 10_000 })).collections.find((c) => c.id === share.id);
+          } catch (error) {
+            this.o.log(`collections: could not read ${record.id} on ${site}: ${message(error)}`);
+            continue;
+          }
+          if (found) {
+            this.patch(record.id, (c) => {
+              if (c.shares[site]?.id === share.id) c.shares[site]!.updated_at = found!.updatedAt;
+            });
+          } else this.ended(record.id, site, share, 'gone');
+          continue;
+        }
         let remote: WebCollection | null = null;
         try {
           remote = (await this.o.webShare.collectionClient(share.endpoint).getCollection(share.id)).collection;
@@ -686,7 +888,7 @@ export class Collections {
         this.ended(record.id, site, share, remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone', remote?.removed_reason);
       }
     }
-    return this.shareView(record.id);
+    return this.liveView(record.id);
   }
 
   /** A collection's share on a site ended without this computer stopping it: kept as `ended` until it is shared there again. */
@@ -749,21 +951,46 @@ export class Collections {
    */
   async share(body: Record<string, unknown>, how: { automatic?: boolean } = {}): Promise<CollectionShareView> {
     const record = this.require(body.id);
-    const entry = await this.site(body.site);
+    const siteId = body.site === undefined || body.site === null || body.site === '' ? this.o.sites.defaultId() : body.site;
+    const kept = typeof siteId === 'string' ? record.shares[this.o.sites.get(siteId)?.id ?? siteId] : undefined;
+    const { entry, sync } = await this.target(body.site, body.sync, true, kept);
+    if (kept && (kept.sync ?? 'snapshot') !== sync) {
+      throw new OpenArtifactsError('conflict', `The collection ${record.id} is shared on ${entry.id} as ${kept.sync === 'live' ? 'live artifacts' : 'snapshots'} already.`, {
+        status: 409,
+        fix: `Stop it there first (open-artifacts collection share ${record.id} --stop --site ${entry.id}).`,
+      });
+    }
     this.requireEnabled(entry);
-    const endpoint = entry.url!;
     const bool = (value: unknown, field: string): boolean | undefined => {
       if (value === undefined || value === null) return undefined;
       if (typeof value !== 'boolean') throw new OpenArtifactsError('invalid_argument', `${field}: true or false.`);
       return value;
     };
-    const kept = record.shares[entry.id];
     const allowCopy = bool(body.allow_copy, 'allow_copy') ?? kept?.allow_copy ?? true;
     const auto = bool(body.auto, 'auto') ?? kept?.auto ?? false;
     const update = bool(body.update, 'update') ?? false;
-    const client = this.o.webShare.collectionClient(endpoint);
     const key = `${record.id} ${entry.id}`;
     if (this.running.has(key)) throw new OpenArtifactsError('conflict', `The collection ${record.id} is being sent to ${entry.id} already.`, { status: 409 });
+    if (sync === 'live') {
+      const access = body.access === undefined || body.access === null ? undefined : body.access;
+      if (access !== undefined && !ACCESS.includes(access as GeneralAccess)) throw new OpenArtifactsError('invalid_argument', 'access: restricted, link or public.');
+      const role = body.role === undefined || body.role === null ? undefined : body.role;
+      if (role !== undefined && !ROLES.includes(role as ShareRole)) throw new OpenArtifactsError('invalid_argument', 'role: viewer, commenter or editor.');
+      if (role !== undefined && access !== undefined && access !== 'link') throw new OpenArtifactsError('invalid_argument', 'role is the role a link gives: with access link.');
+      const work = this.sendLive(record.id, entry, this.livePlan(record, entry), { allowCopy, auto, automatic: how.automatic === true, access: access as GeneralAccess | undefined, role: role as ShareRole | undefined });
+      this.running.set(key, work);
+      try {
+        await work;
+      } finally {
+        this.running.delete(key);
+      }
+      return this.liveView(record.id);
+    }
+    if (body.access !== undefined || body.role !== undefined) {
+      throw new OpenArtifactsError('invalid_argument', 'A collection of snapshots is shared by its link: access and role are for a live site.');
+    }
+    const endpoint = entry.url!;
+    const client = this.o.webShare.collectionClient(endpoint);
     const plan = this.plan(record, entry);
     if (plan.uploads.length) {
       const left = await this.placesLeft(endpoint);
@@ -781,7 +1008,112 @@ export class Collections {
     } finally {
       this.running.delete(key);
     }
-    return this.shareView(record.id);
+    return this.liveView(record.id);
+  }
+
+  /** The list a put of the collection gives a live site: its items live there now, in order. */
+  private liveListing(record: CollectionRecord, entry: SiteEntry): { put: LinkCollectionPut; members: Record<string, string> } {
+    const items: LinkCollectionPut['items'] = [];
+    const members: Record<string, string> = {};
+    for (const item of record.items) {
+      if (item.hidden) continue;
+      const artifact = this.o.store.get(item.artifact);
+      if (!artifact?.remote || artifact.remote.name !== entry.remote || members[artifact.id]) continue;
+      // A section the site keeps: one of the collection's sections, else before the first.
+      const section = item.section && record.sections?.includes(item.section) ? item.section : null;
+      items.push({ artifact: artifact.id, ...(section ? { section } : {}) });
+      members[artifact.id] = artifact.id;
+    }
+    const cover = record.cover && members[record.cover] ? record.cover : null;
+    return {
+      put: { title: record.title, ...(record.description ? { description: record.description } : {}), sections: record.sections ?? [], cover, items },
+      members,
+    };
+  }
+
+  /**
+   * A collection to a live site: publishes its artifacts that are not live there yet (one after another; one that
+   * cannot go is left out and said in the progress), then puts the collection whole under its own id (a new id when
+   * someone else's is that one), then, the first time, sets its general access when asked.
+   */
+  private async sendLive(
+    id: string,
+    entry: SiteEntry,
+    plan: ReturnType<Collections['livePlan']>,
+    options: { allowCopy: boolean; auto: boolean; automatic: boolean; access?: GeneralAccess; role?: ShareRole },
+  ): Promise<void> {
+    const link = this.o.link!;
+    const remote = entry.remote!;
+    const total = plan.publishes.length;
+    const progress: CollectionShareProgress = { phase: 'uploading', artifacts_done: 0, artifacts_total: total, current: null, error: null, code: null, at: now() };
+    this.setProgress(id, entry.id, progress);
+    let failure: OpenArtifactsError | null = null;
+    const touched = new Set<string>();
+    for (const artifact of plan.publishes) {
+      progress.current = artifact.id;
+      this.setProgress(id, entry.id, progress);
+      try {
+        const current = this.o.store.get(artifact.id);
+        if (current && !current.remote) {
+          await link.publish(current, remote);
+          touched.add(artifact.id);
+          if (options.automatic) this.o.log(`audit: published ${artifact.id} to ${entry.id} as a member of the collection ${id} by itself`);
+        }
+      } catch (error) {
+        const failed = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('error', message(error));
+        failure ??= failed;
+        this.o.log(`collections: ${artifact.id} was left out of ${id} on ${entry.id}: ${failed.code}: ${failed.message}`);
+      }
+      progress.artifacts_done++;
+    }
+    progress.phase = 'listing';
+    progress.current = null;
+    this.setProgress(id, entry.id, progress);
+    try {
+      const record = this.require(id);
+      const kept = record.shares[entry.id];
+      const list = this.liveListing(record, entry);
+      const client = this.liveClient(entry);
+      let collection: SiteCollection;
+      try {
+        collection = (await client.putCollection({ ...list.put, id: kept?.id ?? record.id })).collection;
+      } catch (error) {
+        // Its id is someone else's on the site: made under a new one.
+        if ((error as OpenArtifactsError).code !== 'conflict') throw error;
+        collection = (await client.putCollection(list.put)).collection;
+      }
+      if (!kept && options.access !== undefined) {
+        const giving = options.access;
+        await client.changeCollectionShare({ id: collection.id, access: giving, ...(giving === 'link' ? { links: { [options.role ?? 'viewer']: true } as ShareRequest['links'] } : {}) });
+      }
+      const share: CollectionShare = {
+        id: collection.id,
+        url: collection.url,
+        endpoint: entry.liveUrl ?? entry.url ?? '',
+        sync: 'live',
+        auto: options.auto,
+        allow_copy: options.allowCopy,
+        updated_at: collection.updatedAt,
+        members: list.members,
+      };
+      const before = kept?.members ?? {};
+      this.patch(id, (c) => {
+        c.shares[entry.id] = share;
+        if (c.ended) {
+          delete c.ended[entry.id];
+          if (!Object.keys(c.ended).length) delete c.ended;
+        }
+      });
+      for (const artifact of [...Object.keys(before), ...Object.keys(list.members)]) touched.add(artifact);
+      this.o.log(`collections: sent ${id} to ${entry.id} (${list.put.items.length} live artifact(s))`);
+    } catch (error) {
+      const failed = this.liveRefusal(entry, error);
+      this.setProgress(id, entry.id, { ...progress, phase: 'failed', error: failed.message, code: failed.code });
+      if (touched.size) this.o.changed([...touched]);
+      throw failed;
+    }
+    this.setProgress(id, entry.id, failure ? { ...progress, phase: 'failed', error: failure.message, code: failure.code } : { ...progress, phase: 'done' });
+    if (touched.size) this.o.changed([...touched]);
   }
 
   private async send(
@@ -913,6 +1245,30 @@ export class Collections {
     const auto = bool(body.auto, 'auto');
     const allowCopy = bool(body.allow_copy, 'allow_copy');
     const said: string[] = [];
+    if (share.sync === 'live') {
+      if (auto !== undefined || allowCopy !== undefined) {
+        throw new OpenArtifactsError('unsupported', `A collection on ${entry.id} holds live artifacts: there are no automatic updates or copying to set; its sharing is set with sharing.`, { status: 422 });
+      }
+      if (!isRecord(body.sharing)) throw new OpenArtifactsError('invalid_argument', 'sharing: the change of its sharing on the site (access, links, reset, guests, members).');
+      const { id: _id, settings, lan, ...change } = body.sharing as Record<string, unknown>;
+      if (settings !== undefined || lan !== undefined) throw new OpenArtifactsError('invalid_argument', 'sharing: a collection has no settings and no sharing on this network.');
+      if (change.access !== undefined && !ACCESS.includes(change.access as GeneralAccess)) throw new OpenArtifactsError('invalid_argument', 'sharing.access: restricted, link or public.');
+      if (!Object.keys(change).length) throw new OpenArtifactsError('invalid_argument', 'sharing: nothing to change.');
+      const remote = entry.remote;
+      const access = remote && this.o.link ? (await this.o.link.hello(remote, 60_000, 5_000).catch(() => null), this.o.link.collectionAccess(remote)) : null;
+      if (!access?.offered) {
+        throw new OpenArtifactsError('unsupported', `${entry.id} does not let this computer change who may open a collection: it is set on the site.`, { status: 422, fix: 'Open it on the site and change its sharing there.' });
+      }
+      if (!access.scoped || !this.o.link?.remotes.get(remote!)?.refreshToken) throw this.liveRefusal(entry, new OpenArtifactsError('scope_missing', 'scope missing'));
+      try {
+        await this.liveClient(entry).changeCollectionShare({ ...(change as Omit<ShareRequest, 'id'>), id: share.id });
+      } catch (error) {
+        throw this.liveRefusal(entry, error);
+      }
+      said.push(`its sharing on ${entry.id}`);
+      return { view: await this.liveView(record.id), said, site: entry.id };
+    }
+    if (body.sharing !== undefined) throw new OpenArtifactsError('unsupported', `A collection of snapshots on ${entry.id} is shared by its link: only automatic updates and copying change.`, { status: 422 });
     const failed: string[] = [];
     for (const [artifact, shareId] of Object.entries(share.members)) {
       if (this.o.store.get(artifact)?.share?.id !== shareId) continue;
@@ -935,7 +1291,7 @@ export class Collections {
     if (failed.length) {
       throw new OpenArtifactsError('error', `The settings changed for every member but ${failed.join(', ')}; try again.`, { status: 502 });
     }
-    return { view: this.shareView(record.id), said, site: entry.id };
+    return { view: await this.liveView(record.id), said, site: entry.id };
   }
 
   /** `POST collections.share.stop { id, site }`: its link answers 404 from then on; members with no page of their own end. */
@@ -946,10 +1302,19 @@ export class Collections {
     if (!share) throw new OpenArtifactsError('not_found', `The collection ${record.id} is not shared on ${entry.id}.`, { status: 404 });
     clearTimeout(this.timers.get(`${record.id} ${entry.id}`));
     let revoked: string[] = [];
-    try {
-      revoked = (await this.o.webShare.collectionClient(share.endpoint).deleteCollection(share.id)).revoked;
-    } catch (error) {
-      if ((error as OpenArtifactsError).code !== 'not_found') throw error;
+    if (share.sync === 'live') {
+      // To the person's trash there: it gives nobody anything; its artifacts stay live.
+      try {
+        await this.liveClient(entry).deleteCollection(share.id);
+      } catch (error) {
+        if ((error as OpenArtifactsError).code !== 'not_found') throw this.liveRefusal(entry, error);
+      }
+    } else {
+      try {
+        revoked = (await this.o.webShare.collectionClient(share.endpoint).deleteCollection(share.id)).revoked;
+      } catch (error) {
+        if ((error as OpenArtifactsError).code !== 'not_found') throw error;
+      }
     }
     this.patch(record.id, (c) => {
       delete c.shares[entry.id];
@@ -959,7 +1324,7 @@ export class Collections {
     if (progress) delete progress[entry.id];
     this.o.log(`collections: stopped sharing ${record.id} on ${entry.id} (${share.url})`);
     this.o.changed([...new Set([...Object.keys(share.members), ...forgotten])]);
-    return { view: this.shareView(record.id), site: entry.id };
+    return { view: await this.liveView(record.id), site: entry.id };
   }
 
   // ---- what happens to members ----------------------------------------------------------------------------------------
@@ -1002,6 +1367,19 @@ export class Collections {
     if (!share) return;
     const entry = this.o.sites.get(site) ?? this.o.sites.siteOfEndpoint(share.endpoint);
     if (!entry) return;
+    if (share.sync === 'live') {
+      const list = this.liveListing(record, entry);
+      const put = (await this.liveClient(entry).putCollection({ ...list.put, id: share.id })).collection;
+      this.patch(id, (c) => {
+        const kept = c.shares[site];
+        if (kept?.id === share.id) {
+          kept.members = list.members;
+          kept.updated_at = put.updatedAt;
+        }
+      });
+      this.o.changed([...new Set([...Object.keys(share.members), ...Object.keys(list.members)])]);
+      return;
+    }
     const list = this.listing(record, { ...entry, id: site });
     const client = this.o.webShare.collectionClient(share.endpoint);
     const changed = await client.putCollectionItems(share.id, list.items);

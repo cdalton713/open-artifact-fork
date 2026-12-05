@@ -1,0 +1,68 @@
+# Collections
+
+A **collection** is several artifacts under one name: an ordered list, with sections if you want them. Shared, it is
+one link: whoever opens it moves between its artifacts there. This computer keeps your collections
+(`<home>/collections.json`), not any artifact's folder, so an artifact can be in several collections and can still be
+shared on its own. Its own link shows nothing of the collections it is in.
+
+Sharing works as for one artifact ([Sharing an artifact to the web](sharing.md)): only you share, and the site must
+offer collections (`site status <site>` says so).
+
+## Make and keep one
+
+```bash
+open-artifacts collection create "<title>" [<artifact>…]               # a collection of these artifacts
+open-artifacts collection create "<title>" --project [<dir>]           # from a project: all of its artifacts
+open-artifacts collection create "<title>" --session <id> --harness <app>   # from one agent session's artifacts
+open-artifacts collection list [--artifact <id>]                        # your collections (those holding an artifact)
+open-artifacts collection show <id>                                     # its artifacts, where it is shared, what waits
+open-artifacts collection add <id> <artifact>… [--section <name>]
+open-artifacts collection remove | hide | unhide | dismiss <id> <artifact>…
+open-artifacts collection follow <id> off|suggest|auto
+open-artifacts collection delete <id>
+```
+
+- A collection made from a project or a session **follows** it. A new artifact there is suggested (`suggest`, the
+  default): `collection show` lists it as waiting, and it goes in when you `add` it (`dismiss` passes it over). `auto`
+  adds it by itself, and sends it where the collection is shared; `off` does neither.
+- `hide` keeps an artifact in the collection here and leaves it out of every shared copy, from the next send.
+- `delete` forgets the collection here; its artifacts stay. It is refused while the collection is shared: stop it first.
+- A collection holds at most 500 artifacts.
+
+## Share one
+
+```bash
+open-artifacts collection share <id> [--site <site>] [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor]
+open-artifacts collection share <id> --site <site> --auto on|off              # a shared snapshot collection: only this setting
+open-artifacts collection share <id> --update [--site <site>]                  # also send what changed in its artifacts
+open-artifacts collection share <id> --status [--fresh]
+open-artifacts collection share <id> --stop [--site <site>]
+```
+
+Before it sends anything, the command says what will happen and asks (`--yes` answers for you). There are two ways, as
+for one artifact; one collection is shared one way on a site.
+
+- **Snapshots** (`--sync snapshot`, on a share service). Each artifact goes as a snapshot: one already shared there is
+  used as it is, the others are uploaded with no link of their own. Anyone with the collection's link can open each of
+  them. `--auto on` lets the artifacts uploaded for it update by themselves when they change; `--no-copy` stops people
+  copying the artifacts uploaded now. `--update` sends a new revision of each artifact that changed since the one people
+  see.
+- **Live artifacts** (`--sync live`, on a site whose live artifacts take collections; the first the site offers when
+  `--sync` is not given). The collection becomes the site's own, under the same id, and holds the site's live
+  artifacts: an artifact not live there yet is published first (the site's copy becomes the original, the folder a
+  working copy), as a live share of it would be. Who may open it is the site's: `--access` and `--role` set it with the
+  first share, and the Share panel changes it later where the site lets this computer (else on the site; a computer
+  connected before the site offered this runs `open-artifacts site login <site>` to be connected again). `--auto` and
+  `--copy` do not apply.
+
+`--stop` takes the collection's link down. The artifacts in it stay as they are: an artifact shared on its own, or
+published live, keeps that share.
+
+A site whose plan for you has no live artifacts answers `upgrade_required` with its address; the command says so and
+sends nothing.
+
+## Only you share
+
+Sharing a collection, changing how it is shared, stopping it, `follow auto` and deleting a shared one are yours: they
+are refused inside an agent's session, as sharing an artifact is. An agent may make a collection and change one that
+is shared nowhere; what it adds to a shared one waits among the suggested artifacts until you add it.

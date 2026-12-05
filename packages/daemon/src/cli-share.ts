@@ -16,8 +16,11 @@
  *   site add <url> [--name <name>] [--no-browser] [--insecure-http]   add a site and sign in to it
  *   site remove <site> [--force] | default <site>|--clear | enable <site> | disable <site> [--stop-shares]
  *   site login <site> [--sync snapshot|live] [--no-browser] | logout <site>
+ *   site <site> --agent-may-publish on|off                       whether an agent's session may share there
  *   share <artifact> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--yes]
- *   share <artifact> --update | --status | --stop [--site <site>]
+ *                                                              the other --sync than it is shared there turns it into that
+ *   share <artifact> --update | --status | --stop | --refresh [--site <site>]
+ *   share <artifact> --site <site> --auto on|off | --copy | --no-copy   a snapshot's settings
  *   share <artifact> --stop --keep-in-collections | --own-link on|off [--site <site>]
  *                                                              a member of shared collections: only its own link stops,
  *                                                              or it gets one again
@@ -32,6 +35,7 @@
 
 import {
   LOCAL_SITE,
+  type ShareConvertFacts,
   OpenArtifactsError,
   SHARES_ROUTES,
   SITES_ROUTES,
@@ -307,7 +311,19 @@ export async function shareCommand(target: string | undefined, io: ShareCommandI
 export function siteLine(site: SiteView): string {
   const who = site.account ? (site.account.email ?? site.account.name) : site.url ? 'not signed in' : '';
   const ways = site.caps.live && site.caps.snapshot ? 'live, snapshot' : site.caps.live ? 'live' : site.caps.snapshot ? 'snapshot' : '-';
-  return [site.id, site.name, site.url ?? '(this computer)', site.enabled ? site.state.replace('_', ' ') : 'off', ways, who, `${count(site.shared, 'artifact')} shared`, ...(site.isDefault ? ['default'] : [])].filter(Boolean).join('\t');
+  return [
+    site.id,
+    site.name,
+    site.url ?? '(this computer)',
+    site.enabled ? site.state.replace('_', ' ') : 'off',
+    ways,
+    who,
+    `${count(site.shared, 'artifact')} shared`,
+    ...(site.isDefault ? ['default'] : []),
+    ...(site.agentMayPublish ? ['agents may share'] : []),
+  ]
+    .filter(Boolean)
+    .join('\t');
 }
 
 /** One site as lines of `site status`. */
@@ -316,13 +332,19 @@ export function siteText(site: SiteView): string {
   if (!site.enabled) lines.push('  Turned off on this computer.');
   if (site.url) {
     lines.push(`  ${site.state === 'offline' ? 'Offline' : site.state === 'unsupported' ? 'Offers nothing Open Artifacts can share to' : site.state === 'ready' ? 'Ready' : 'Not signed in'}${site.problem ? `: ${site.problem}` : '.'}`);
-    if (site.account) lines.push(`  Signed in as ${site.account.email ?? site.account.name} (${site.signedIn.join(', ')}).`);
+    if (site.accounts && Object.keys(site.accounts).length > 1) {
+      for (const [sync, account] of Object.entries(site.accounts)) if (account) lines.push(`  Signed in for ${sync} as ${account.email ?? account.name}.`);
+    } else if (site.account) lines.push(`  Signed in as ${site.account.email ?? site.account.name} (${site.signedIn.join(', ')}).`);
+    if (site.liveUrl && site.liveUrl !== site.url) lines.push(`  Live artifacts are at ${site.liveUrl}.`);
   }
   const ways: string[] = [];
   if (site.caps.live) ways.push(`live (${site.caps.live.access.join(', ')}; ${site.caps.live.roles.join(', ')})`);
   if (site.caps.snapshot) ways.push(`snapshot (${site.caps.snapshot.access.join(', ')}; ${site.caps.snapshot.roles.join(', ')})`);
   if (ways.length) lines.push(`  Shares as ${ways.join(' or ')}.`);
+  if (site.caps.live?.guests === false) lines.push('  A live artifact’s link works only for people signed in to the site.');
+  if (!site.caps.live && site.caps.upgrade?.live) lines.push(`  Live artifacts: paid feature (upgrade at ${site.caps.upgrade.url}).`);
   lines.push(`  ${count(site.shared, 'artifact')} of this computer shared there.`);
+  if (site.url) lines.push(`  An agent's session ${site.agentMayPublish ? 'may' : 'may not'} share there (open-artifacts site ${site.id} --agent-may-publish ${site.agentMayPublish ? 'off' : 'on'}).`);
   if (site.signIn) lines.push(`  Signing in: open ${site.signIn.verification_uri_complete} and check the code ${site.signIn.user_code}.`);
   if (site.insecure) lines.push('  Plain http: what is sent there can be read on the way.');
   return lines.join('\n');
@@ -346,7 +368,17 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
   const { args, out } = io;
   const json = has(args, 'json');
   const usageLine =
-    'site list [--fresh] [--json] | status [<site>] [--json] | add <url> [--name <name>] [--no-browser] [--insecure-http] | remove <site> [--force] | default <site>|--clear | login <site> [--sync snapshot|live] [--no-browser] | logout <site> | enable <site> | disable <site> [--stop-shares]';
+    'site list [--fresh] [--json] | status|show [<site>] [--json] | add <url> [--name <name>] [--no-browser] [--insecure-http] | remove <site> [--force] | default <site>|--clear | login <site> [--sync snapshot|live] [--no-browser] | logout <site> | enable <site> | disable <site> [--stop-shares] | <site> --agent-may-publish on|off';
+  const agentMay = valueOf(args, 'agent-may-publish');
+  if (agentMay !== undefined) {
+    // `site <site> --agent-may-publish on|off`: whether an agent's session may share an artifact there.
+    if (agentMay !== 'on' && agentMay !== 'off') throw usage('--agent-may-publish on|off');
+    if (!sub || sub.startsWith('--') || args.length) throw usage('site <site> --agent-may-publish on|off');
+    io.personOnly('config-set', `open-artifacts site ${sub} --agent-may-publish ${agentMay}`);
+    const view = await io.call<SitesView>(SITES_ROUTES.settings, { site: sub, agentMayPublish: agentMay === 'on' });
+    if (json) return out(view);
+    return out(agentMay === 'on' ? `An agent's session may share artifacts to ${sub} now (it still cannot sign in, stop a share or change settings).` : `An agent's session may not share artifacts to ${sub} now.`);
+  }
   switch (sub ?? 'list') {
     case 'list': {
       const fresh = has(args, 'fresh');
@@ -357,6 +389,7 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
       if (view.presetProblem) lines.push(`Install preset: ${view.presetProblem}`);
       return out(lines.join('\n'));
     }
+    case 'show':
     case 'status': {
       const [name] = args;
       const view = await io.call<SitesView>(SITES_ROUTES.list, undefined, { fresh: '1' });
@@ -403,8 +436,11 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
       const [name] = args;
       if (!name) throw usage('site remove <site> [--force]');
       io.personOnly('remote-remove', `open-artifacts site remove ${name}${force ? ' --force' : ''}`);
-      const view = await io.call<SitesView & { unlinked: string[] }>(SITES_ROUTES.remove, { site: name, ...(force ? { force: true } : {}) });
-      return out(json ? view : `Removed ${name}.${view.unlinked.length ? ` Local only now: ${view.unlinked.join(', ')}.` : ''}`);
+      const view = await io.call<SitesView & { unlinked: string[]; autoShareOff?: true }>(SITES_ROUTES.remove, { site: name, ...(force ? { force: true } : {}) });
+      if (json) return out(view);
+      const lines = [`Removed ${name}.${view.unlinked.length ? ` Local only now: ${view.unlinked.join(', ')}.` : ''}`];
+      if (view.autoShareOff) lines.push(`Automatic publishing is off now: it published to ${name}, the default site (open-artifacts config set sharing.autoShare auto turns it on again once another site is the default).`);
+      return out(lines.join('\n'));
     }
     case 'default': {
       const clear = has(args, 'clear');
@@ -440,15 +476,40 @@ function cardLine(card: ShareSiteView, lingering = false): string {
   const t = card.target;
   if (!t) return `${card.site.id}\tnot shared${card.offers.length ? ` (can share: ${card.offers.join(', ')})` : card.refusal ? ` (${card.refusal.message})` : ''}`;
   const state = t.state === 'failed' ? `failed${t.error ? `: ${t.error.message}` : ''}` : t.state === 'working' ? 'working' : 'shared';
-  return [card.site.id, t.sync, state, t.url ?? '(links off)', t.access + (t.role ? ` ${t.role}` : ''), ...(t.behind ? ['changed since'] : []), ...(lingering ? ['site turned off'] : [])].join('\t');
+  return [
+    card.site.id,
+    t.sync,
+    state,
+    t.url ?? '(links off)',
+    t.access + (t.role ? ` ${t.role}` : ''),
+    ...(t.guests === false && t.access === 'link' ? ['anyone signed in with the link'] : []),
+    ...(t.redirectedFrom ? [`was the snapshot ${t.redirectedFrom}, which redirects here`] : []),
+    ...(t.behind ? ['changed since'] : []),
+    ...(lingering ? ['site turned off'] : []),
+  ].join('\t');
+}
+
+/** What is said under a share's line: a live artifact the site made read-only, and what to do. */
+function cardNotes(card: ShareSiteView): string[] {
+  const locked = card.target?.locked;
+  return locked ? [`    ${locked.message}`, `    ${locked.fix}`] : [];
 }
 
 /** An artifact's shares as lines. */
 export function sharesText(view: SharesView): string {
-  const lines = [`${view.id}:`, ...view.sites.map((card) => `  ${cardLine(card)}`), ...view.lingering.map((card) => `  ${cardLine(card, true)}`)];
+  const lines = [`${view.id}:`, ...view.sites.flatMap((card) => [`  ${cardLine(card)}`, ...cardNotes(card)]), ...view.lingering.flatMap((card) => [`  ${cardLine(card, true)}`, ...cardNotes(card)])];
   for (const [site, ended] of Object.entries(view.ended ?? {})) lines.push(`  ${site}\tended (${ended.status})\t${ended.url}`);
   if (!view.enabled) lines.push('Sharing to the web is turned off on this computer.');
+  for (const warning of view.warnings ?? []) lines.push(`Note: ${warning}`);
   return lines.join('\n');
+}
+
+/** The question before turning a share into the other way on the same site. */
+function convertText(convert: ShareConvertFacts, title: string, site: string): string {
+  return [
+    `Turn "${title}" on ${site} from ${convert.from === 'live' ? 'a live artifact' : 'a snapshot'} into ${convert.to === 'live' ? 'a live artifact' : 'a snapshot'}? Its link stays ${convert.url}.`,
+    ...convert.steps.map((step) => `  ${step}`),
+  ].join('\n');
 }
 
 /** What a live share on an added site will do, for the question before it. */
@@ -457,6 +518,7 @@ function liveFactsText(facts: ShareFacts, title: string): string {
   return [
     `Share "${title}" live on ${facts.site} (${live.host})${live.user ? ` as ${live.user.email ?? live.user.name}` : ''}?`,
     '  The site keeps a copy that follows this computer’s; it opens for those the site lets in.',
+    ...(live.guests === false ? ['  A link works only for people signed in to the site (anyone signed in with the link).'] : []),
     ...(live.sendsType ? ['  Its type is not a built-in one: the site needs it too (--with-type sends it).'] : []),
   ].join('\n');
 }
@@ -473,10 +535,14 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     return out(shares.map((s) => `${s.target.site}\t${s.target.sync}\t${s.target.url ?? '(links off)'}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
   }
   const usageLine =
-    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes] | --update | --status | --stop [--keep-in-collections] | --own-link on|off [--site <site>] | share list --site <site>';
+    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--auto on|off] [--with-type] [--data] [--yes] | --update | --status | --refresh | --stop [--keep-in-collections] | --own-link on|off | --auto on|off | --copy | --no-copy [--site <site>] | share list --site <site>';
   if (!target || target.startsWith('--')) throw usage(usageLine);
   const update = has(args, 'update');
   const stop = has(args, 'stop');
+  const refresh = has(args, 'refresh');
+  const copy = has(args, 'copy');
+  const auto = valueOf(args, 'auto');
+  if (auto !== undefined && auto !== 'on' && auto !== 'off') throw usage('--auto on|off');
   const keepInCollections = has(args, 'keep-in-collections');
   const ownLink = valueOf(args, 'own-link');
   if (ownLink !== undefined && ownLink !== 'on' && ownLink !== 'off') throw usage('--own-link on|off');
@@ -492,13 +558,25 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   if (sync !== undefined && sync !== 'snapshot' && sync !== 'live') throw usage('--sync snapshot|live');
   if (access !== undefined && access !== 'link' && access !== 'restricted' && access !== 'public') throw usage('--access link|restricted|public');
   if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
-  if ([update, stop, statusOnly, ownLink !== undefined].filter(Boolean).length > 1) throw usage(usageLine);
-  if ((update || stop || statusOnly || ownLink !== undefined) && (sync || access || role || noCopy || withType || data)) throw usage(usageLine);
+  if (copy && noCopy) throw usage('--copy or --no-copy, not both');
+  if ([update, stop, statusOnly, refresh, ownLink !== undefined].filter(Boolean).length > 1) throw usage(usageLine);
+  if ((update || stop || statusOnly || refresh || ownLink !== undefined) && (sync || access || role || noCopy || copy || auto || withType || data)) throw usage(usageLine);
   if (args.length) throw usage(`What is ${args.join(' ')}? ${usageLine}`);
   const at = site ? ` --site ${site}` : '';
   const show = (view: SharesView, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${sharesText(view)}`);
+  // `--site`: that site only (a turned-off one included); without it, every site.
+  const only = (view: SharesView): SharesView => (site ? { ...view, sites: view.sites.filter((c) => c.site.id === site), lingering: view.lingering.filter((c) => c.site.id === site) } : view);
 
-  if (statusOnly) return show(await io.call<SharesView>(SHARES_ROUTES.get, undefined, { id: target }));
+  if (statusOnly) {
+    const view = await io.call<SharesView>(SHARES_ROUTES.get, undefined, { id: target });
+    if (site && ![...view.sites, ...view.lingering].some((c) => c.site.id === site)) throw new OpenArtifactsError(SITE_UNKNOWN, `No site ${site} on this computer.`, { fix: 'open-artifacts site list shows the sites.' });
+    return json ? out(only(view)) : show(only(view));
+  }
+  if (refresh) {
+    // As the site has it now (a snapshot stopped elsewhere, taken down, restored).
+    const view = await io.call<SharesView>(SHARES_ROUTES.refresh, { id: target, ...(site ? { site } : {}) });
+    return show(only(view));
+  }
   // How it is shared on the site now: a live share on an added site is a publish, whose agent rule the person may have set.
   const sharedOn = async (): Promise<{ view: SharesView; card: ShareSiteView | undefined }> => {
     const view = await io.call<SharesView>(SHARES_ROUTES.get, undefined, { id: target });
@@ -522,23 +600,43 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     const view = await io.call<SharesView>(SHARES_ROUTES.settings, { id: target, site: on, visibility: ownLink === 'on' ? 'link' : 'collection' });
     return show(view, json ? undefined : ownLink === 'on' ? 'It has a link of its own now.' : 'It has no link of its own now; it stays in its collections.');
   }
+  const allowCopy = copy ? true : noCopy ? false : undefined;
+  /** A snapshot's automatic updates and copy button, through `shares.settings`. */
+  const settings = async (on: string): Promise<SharesView> => {
+    if (auto !== undefined) io.personOnly('share-auto', `open-artifacts share ${target} --auto ${auto} --site ${on}`);
+    if (allowCopy !== undefined) io.personOnly('share-settings', `open-artifacts share ${target} --${allowCopy ? 'copy' : 'no-copy'} --site ${on}`);
+    return io.call<SharesView>(SHARES_ROUTES.settings, { id: target, site: on, ...(auto !== undefined ? { auto: auto === 'on' } : {}), ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}) });
+  };
+  const settingsSaid = (): string => [auto !== undefined ? `Automatic updates ${auto}.` : '', allowCopy !== undefined ? `Copying ${allowCopy ? 'allowed' : 'not allowed'}.` : ''].filter(Boolean).join(' ');
   if (update) {
     io.personOnly('share-update', `open-artifacts share ${target} --update${at}`);
     const view = await io.call<SharesView>(SHARES_ROUTES.update, { id: target, ...(site ? { site } : {}) });
     return show(view, json ? undefined : 'Updated.');
   }
+  if ((auto !== undefined || allowCopy !== undefined) && !sync && !access && !role && !withType && !data) {
+    // Shared there already: only its settings change. Not shared: a first share with them (below).
+    const { card } = await sharedOn();
+    if (card?.target) {
+      const view = await settings(card.site.id);
+      return show(view, json ? undefined : settingsSaid());
+    }
+  }
   // A first share. The site, and the way, as the daemon will choose them, to ask the right question.
   const sites = await io.call<SitesView>(SITES_ROUTES.list);
   const chosen = site ?? sites.defaultSite ?? undefined;
   if (!chosen) throw new OpenArtifactsError('invalid_argument', 'No site to share to: name one.', { fix: 'open-artifacts site list shows the sites; pass --site <site>.' });
-  const command = `open-artifacts share ${target} --site ${chosen}${sync ? ` --sync ${sync}` : ''}${access ? ` --access ${access}` : ''}${role ? ` --role ${role}` : ''}${noCopy ? ' --no-copy' : ''}${withType ? ' --with-type' : ''}${data ? ' --data' : ''}`;
+  const command = `open-artifacts share ${target} --site ${chosen}${sync ? ` --sync ${sync}` : ''}${access ? ` --access ${access}` : ''}${role ? ` --role ${role}` : ''}${noCopy ? ' --no-copy' : ''}${auto ? ` --auto ${auto}` : ''}${withType ? ' --with-type' : ''}${data ? ' --data' : ''}`;
   if (chosen === LOCAL_SITE) {
     io.personOnly('share-start', command);
     const view = await io.call<SharesView>(SHARES_ROUTES.start, { id: target, site: chosen, ...(access ? { access } : {}), ...(role ? { role } : {}) });
     return show(view, json ? undefined : 'Shared on this network.');
   }
   const facts = await io.call<ShareFacts>(SHARES_ROUTES.facts, undefined, { id: target, site: chosen, sync });
-  if (facts.sync === 'live') {
+  if (facts.convert) {
+    // Turning its share there into the other way: the person's, whatever an agent may publish.
+    io.personOnly('share-start', command);
+    if (facts.sync === 'live' && !facts.live?.signedIn) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${chosen} for live artifacts.`, { fix: `Sign in first: open-artifacts site login ${chosen} --sync live.` });
+  } else if (facts.sync === 'live') {
     // Publishing to a site, which the person may have let agents do there; its data and type are their word only.
     io.personOnly('publish', command, chosen);
     if (withType) io.personOnly('type-publish', command);
@@ -551,11 +649,12 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     if (!snapshot.can_share && snapshot.refusal) throw new OpenArtifactsError(snapshot.refusal.code, snapshot.refusal.message);
   }
   if (!yes) {
-    const question = facts.sync === 'live' ? liveFactsText(facts, target) : factsText(facts.snapshot!);
-    if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `Nothing was shared: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run ${command} --yes.` });
+    const question = facts.convert ? convertText(facts.convert, target, chosen) : facts.sync === 'live' ? liveFactsText(facts, target) : factsText(facts.snapshot!);
+    const nothing = facts.convert ? 'Nothing was changed' : 'Nothing was shared';
+    if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `${nothing}: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run ${command} --yes.` });
     io.say(question);
-    const answer = (await io.ask('Share it? [y/N] ')).trim().toLowerCase();
-    if (answer !== 'y' && answer !== 'yes') return out('Nothing was shared.');
+    const answer = (await io.ask(facts.convert ? 'Turn it? [y/N] ' : 'Share it? [y/N] ')).trim().toLowerCase();
+    if (answer !== 'y' && answer !== 'yes') return out(`${nothing}.`);
   }
   const run = io.call<SharesView>(SHARES_ROUTES.start, {
     id: target,
@@ -567,7 +666,8 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     ...(withType ? { withType: true } : {}),
     ...(data ? { data: true } : {}),
   });
-  const view = facts.sync === 'snapshot' ? await withProgress(io, facts.id, run) : await run;
+  let view = facts.sync === 'snapshot' ? await withProgress(io, facts.id, run) : await run;
   if (facts.live?.asksForData && !data && !json) io.say(`Its live data did not go with it: ${command} --data, or the Share panel, sends it.`);
-  return show(view, json ? undefined : `Shared on ${chosen}.`);
+  if (auto === 'on' && facts.sync === 'snapshot' && !facts.convert) view = await settings(chosen);
+  return show(view, json ? undefined : facts.convert ? `Turned into ${facts.sync === 'live' ? 'a live artifact' : 'a snapshot'} on ${chosen}.` : `Shared on ${chosen}.`);
 }

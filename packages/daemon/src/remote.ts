@@ -20,6 +20,9 @@ import {
   type PeerNames,
   TYPE_PUBLISHER_HEADER,
   type LinkArtifact,
+  type LinkCollectionPut,
+  type LinkCollectionPutResult,
+  type SiteCollection,
   type LinkDeviceRequest,
   type LinkDeviceStart,
   type LinkEvent,
@@ -114,6 +117,8 @@ export function checkHost(raw: unknown, options: CheckHostOptions = {}): string 
   if (url.protocol === 'http:' && !options.insecureHttp && httpAllowance(url.hostname) === 'refused') {
     throw new OpenArtifactsError('invalid_argument', `${url.origin}: a host must use https (${PRIVATE_NETWORK_HTTP_RULE}).`, {
       fix: 'Use its https address. If it really is on a network you trust and has no https, add it with --insecure-http (OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP=1).',
+      // What a page acts on (the settings page asks the person, then sends `insecureHttp: true`); `fix` is the command line's.
+      current: { insecureHttp: true },
     });
   }
   if (url.username || url.password) throw new OpenArtifactsError('invalid_argument', 'A host address carries no user name or password.');
@@ -698,6 +703,31 @@ export class LinkClient {
   /** `POST link.share`: a change of the artifact's sharing on the site; the new view. */
   changeShare(change: ShareRequest): Promise<ShareView> {
     return this.json<ShareView>(LINK_ROUTES.share, { method: 'POST', json: change });
+  }
+
+  /** `GET link.collections`: the person's own collections on the site (`features.collections`). */
+  collections(init: Pick<LinkRequest, 'signal' | 'timeoutMs'> = {}): Promise<{ collections: SiteCollection[] }> {
+    return this.json<{ collections: SiteCollection[] }>(LINK_ROUTES.collections, init);
+  }
+
+  /** `POST link.collections`: a collection made, or brought up to date, whole (the `share` scope). */
+  putCollection(put: LinkCollectionPut): Promise<LinkCollectionPutResult> {
+    return this.json<LinkCollectionPutResult>(LINK_ROUTES.collections, { method: 'POST', json: put });
+  }
+
+  /** `POST link.collections.delete`: one of the person's collections to the trash on the site. */
+  async deleteCollection(id: string): Promise<void> {
+    await this.json<unknown>(LINK_ROUTES.collectionsDelete, { method: 'POST', json: { id } });
+  }
+
+  /** `GET link.collection.share`: a collection's sharing on the site. */
+  collectionShareView(id: string, init: Pick<LinkRequest, 'signal' | 'timeoutMs'> = {}): Promise<ShareView> {
+    return this.json<ShareView>(LINK_ROUTES.collectionShare, { query: { id }, ...init });
+  }
+
+  /** `POST link.collection.share`: a change of a collection's sharing on the site; the new view. */
+  changeCollectionShare(change: ShareRequest): Promise<ShareView> {
+    return this.json<ShareView>(LINK_ROUTES.collectionShare, { method: 'POST', json: change });
   }
 
   /** `link.types.import`: a type package to the site's catalog (`visibility` only for a new one, or to change it). */

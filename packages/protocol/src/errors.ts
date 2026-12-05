@@ -77,6 +77,12 @@ export type OpenArtifactsErrorCode =
   | 'collection_shared'
   | 'collections_unsupported'
   | 'quota_exceeded'
+  /**
+   * A site offers what was asked on another plan of the person's account there (`SiteCaps.upgrade`): sharing live on
+   * a site whose plan for this account has no live artifacts. `current` is `{ url }`, the site's page to upgrade on;
+   * nothing was sent.
+   */
+  | 'upgrade_required'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'

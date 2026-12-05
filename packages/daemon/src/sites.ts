@@ -111,6 +111,13 @@ export interface SiteOffer {
   problem?: string;
   /** What the server said for the signed-in account: `capabilities` of `GET /api/v1/me` and of `link.hello`. */
   account?: { me?: unknown; hello?: unknown };
+  /**
+   * The origin of the discovery document's `live.api` when it is not the site's own (live artifacts on a subdomain,
+   * or on another port of a site run on this computer): the site's Link endpoint.
+   */
+  liveOrigin?: string;
+  /** The site's name as its `link.hello` says it (`site.name`), for a site with no discovery document. */
+  helloName?: string;
 }
 
 interface OffersFile {
@@ -184,8 +191,10 @@ export async function readSiteOffer(origin: string, fetchImpl: typeof fetch = fe
         const read = readSiteDiscovery(got.json, origin);
         if ('discovery' in read) {
           const { site } = read.discovery;
+          const live = read.discovery.live ? new URL(read.discovery.live.api).origin : null;
           return {
             origin,
+            ...(live && live !== origin ? { liveOrigin: live } : {}),
             caps: siteCapsOf(read.discovery),
             source: 'discovery',
             name: site.name,
@@ -248,6 +257,17 @@ function keptCaps(value: unknown): unknown {
   }
 }
 
+/**
+ * A kept `liveOrigin`, read again as a discovery document's would be: an origin a client talks to that is the site's
+ * own (a subdomain of an https site's host, or another port of a site on this computer), else `null`.
+ */
+function keptLiveOrigin(siteUrl: string, value: unknown): string | null {
+  const live = siteOrigin(value);
+  if (!live || live === siteUrl) return null;
+  const read = readSiteDiscovery({ open_artifacts: 1, site: { name: 'kept' }, live: { protocol: 1, api: live, access: ['link'], roles: ['viewer'] } }, siteUrl);
+  return 'discovery' in read && read.discovery.live ? live : null;
+}
+
 // ---- the sites ----------------------------------------------------------------------------------------------------
 
 /** One site, as the daemon acts on it. */
@@ -261,6 +281,11 @@ export interface SiteEntry {
   lockedOff: boolean;
   /** Its name in `remotes.json`: this computer is connected to it through Link. */
   remote: string | null;
+  /**
+   * Its Link endpoint (an origin): the remote's address when it is connected, else what its discovery document names
+   * (`live.api`), else its own address; `null` for {@link LOCAL_SITE}.
+   */
+  liveUrl: string | null;
   /** Kept as `sharing.sites.<id>.url` (a site added by its address alone). */
   configured: boolean;
   /** Read from the older `share.endpoint` only. */
@@ -298,6 +323,8 @@ interface SignIn {
   origin: string;
   /** The site was added just now (and is taken off again when it is never signed in). */
   added: boolean;
+  /** Its address was written to the settings for this sign-in (`sharing.sites.<name>.url`): forgotten if it never ends. */
+  wroteUrl?: boolean;
 }
 
 /** The daemon's sites. */
@@ -307,6 +334,8 @@ export class SiteRegistry {
   private offers: Map<string, SiteOffer> | null = null;
   private readonly reading = new Map<string, Promise<SiteOffer>>();
   private readonly signIns = new Map<string, SignIn>();
+  /** Sites connected through Link whose first read was started (never more than once per run). */
+  private readonly firstReads = new Set<string>();
   /** {@link entries}, kept a second for lists, which ask once per artifact; a change here forgets it. */
   private recent: { at: number; entries: SiteEntry[] } | null = null;
 
@@ -337,11 +366,13 @@ export class SiteRegistry {
     const preset = this.o.preset();
     const lockedOff = preset.officialSite === false;
     const base = { lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
-    const local: SiteEntry = { ...base, id: LOCAL_SITE, url: null, builtin: true, enabled: true };
+    const local: SiteEntry = { ...base, id: LOCAL_SITE, url: null, liveUrl: null, builtin: true, enabled: true };
+    const officialLive = this.liveOriginOf(this.officialUrl);
     const official: SiteEntry = {
       ...base,
       id: OFFICIAL_SITE,
       url: this.officialUrl,
+      liveUrl: officialLive,
       builtin: true,
       enabled: !lockedOff && sharing.sites[OFFICIAL_SITE]?.enabled !== false,
       lockedOff,
@@ -350,27 +381,35 @@ export class SiteRegistry {
     };
     const added: SiteEntry[] = [];
     // The official site's addresses (its older ones too) are the official site, whatever a setting calls them.
-    const seen = new Set<string>([this.officialUrl, ...sameService(OFFICIAL_SITE_URL)]);
+    const seen = new Set<string>([this.officialUrl, officialLive, ...sameService(OFFICIAL_SITE_URL)]);
     const remotes = this.o.link.remotes.list();
-    for (const [name, remote] of Object.entries(remotes)) {
+    // The remote named `official` first: it is the official site's when its address is one of the site's.
+    const ordered = Object.entries(remotes).sort(([a], [b]) => Number(b === OFFICIAL_SITE) - Number(a === OFFICIAL_SITE));
+    for (const [name, remote] of ordered) {
       let origin: string;
       try {
         origin = new URL(remote.host).origin;
       } catch {
         continue;
       }
-      // Connected to the official site through Link: that is the official site, connected.
-      if (origin === this.officialUrl && !official.remote) {
+      // Connected to the official site through Link (at its own address, or at the Link endpoint its discovery
+      // document names): that is the official site, connected.
+      if ((origin === this.officialUrl || origin === officialLive) && !official.remote) {
         official.remote = name;
+        official.liveUrl = origin;
         continue;
       }
       if (RESERVED_SITE_NAMES.includes(name)) continue;
-      seen.add(origin);
       const own = sharing.sites[name] ?? {};
+      // A site whose live artifacts are on another origin: its own address is kept in the settings.
+      const url = own.url && own.url !== origin ? own.url : origin;
+      seen.add(origin);
+      seen.add(url);
       added.push({
         ...base,
         id: name,
-        url: origin,
+        url,
+        liveUrl: origin,
         builtin: false,
         enabled: own.enabled !== false,
         remote: name,
@@ -389,6 +428,7 @@ export class SiteRegistry {
         ...base,
         id: name,
         url: own.url,
+        liveUrl: this.liveOriginOf(own.url),
         builtin: false,
         enabled: own.enabled !== false,
         configured: true,
@@ -474,6 +514,8 @@ export class SiteRegistry {
     let chosen = sharing.defaultSite;
     // The preset's, while the person has chosen nothing (an emptied choice is a choice).
     if (chosen === null && typeof settings.sharing?.defaultSite !== 'string') chosen = this.o.preset().defaultSite ?? null;
+    // The person chose None: no site is the default until they choose one.
+    if (settings.sharing?.defaultSite === '') return null;
     const usable = (id: string | null): boolean => !!id && entries.some((e) => e.id === id && e.id !== LOCAL_SITE && e.enabled);
     if (usable(chosen)) return chosen;
     if (entries.find((e) => e.id === OFFICIAL_SITE)?.enabled) return OFFICIAL_SITE;
@@ -497,6 +539,16 @@ export class SiteRegistry {
     const entry = entries.find((e) => e.id === this.defaultId(entries));
     if (entry?.url && entry.id !== OFFICIAL_SITE && (entry.configured || this.caps(entry).snapshot)) return entry.url;
     return this.officialUrl;
+  }
+
+  /** The id of the site a remote (`remotes.json`) is: the site connected through it, else the remote's own name. */
+  siteIdOfRemote(name: string): string {
+    return this.recentEntries().find((e) => e.remote === name)?.id ?? name;
+  }
+
+  /** The Link endpoint of the site at `siteUrl` as its discovery document names it, else `siteUrl`. */
+  private liveOriginOf(siteUrl: string): string {
+    return this.loadOffers().get(siteUrl)?.liveOrigin ?? siteUrl;
   }
 
   /** Why nothing new may be shared at the share service `endpoint` now (its site is turned off), or `null`. */
@@ -529,6 +581,8 @@ export class SiteRegistry {
         reachable: offer.reachable !== false,
         ...(typeof offer.problem === 'string' ? { problem: offer.problem.slice(0, 300) } : {}),
         ...(isRecord(offer.account) ? { account: { me: keptCaps(offer.account.me), hello: keptCaps(offer.account.hello) } } : {}),
+        ...(keptLiveOrigin(origin, offer.liveOrigin) ? { liveOrigin: keptLiveOrigin(origin, offer.liveOrigin)! } : {}),
+        ...(typeof offer.helloName === 'string' && offer.helloName.trim() ? { helloName: offer.helloName.slice(0, 80) } : {}),
       });
     }
     this.offers = map;
@@ -558,6 +612,11 @@ export class SiteRegistry {
     if (!entry.url) return { origin: '', caps: { live: { access: ['restricted', 'link'], roles: ['viewer', 'commenter', 'editor'] } }, source: 'assumed', at: 0, reachable: true };
     const kept = this.loadOffers().get(entry.url);
     if (kept && Date.now() - kept.at > (this.o.offersMs ?? SITE_OFFERS_MS)) void this.refresh(entry).catch(() => undefined);
+    // Connected through Link and never read (an older `remote add`): read once, for its name and what it offers.
+    if (!kept && entry.remote && !this.firstReads.has(entry.url)) {
+      this.firstReads.add(entry.url);
+      void this.refresh(entry).catch(() => undefined);
+    }
     return kept ?? this.assumed(entry);
   }
 
@@ -591,6 +650,10 @@ export class SiteRegistry {
         } else delete account.me;
         if (entry.remote && this.o.link.remotes.get(entry.remote)?.refreshToken) {
           account.hello = keptCaps(await this.o.link.helloCapabilities(entry.remote).catch(() => account.hello));
+          // The name the site gives itself there, for a site with no discovery document.
+          const named = this.o.link.helloSiteName(entry.remote);
+          if (named) next.helloName = named;
+          else if (kept.helloName) next.helloName = kept.helloName;
         } else delete account.hello;
         if (Object.keys(account).length) next.account = account;
         else delete next.account;
@@ -615,12 +678,15 @@ export class SiteRegistry {
     const counts = new Map<string, number>();
     const add = (id: string): void => void counts.set(id, (counts.get(id) ?? 0) + 1);
     for (const record of this.o.store.list()) {
-      if (this.o.sharedOnLan(record)) add(LOCAL_SITE);
+      // Once per site: a snapshot turned into a live artifact on the same site is one share there.
+      const on = new Set<string>();
+      if (this.o.sharedOnLan(record)) on.add(LOCAL_SITE);
       if (record.share) {
         const site = this.siteIdOfEndpointIn(entries, record.share.endpoint);
-        if (site) add(site);
+        if (site) on.add(site);
       }
-      if (record.remote) add(record.remote.name);
+      if (record.remote) on.add(entries.find((e) => e.remote === record.remote!.name)?.id ?? record.remote.name);
+      for (const site of on) add(site);
     }
     return counts;
   }
@@ -661,6 +727,14 @@ export class SiteRegistry {
     const liveUser = signedIn.includes('live') ? remote?.user : null;
     const snapshotUser = signedIn.includes('snapshot') ? this.o.webShare.signedInUser(entry.url) : null;
     const user = liveUser ?? snapshotUser;
+    const accountOf = (u: { id: string; name?: string; email?: unknown }): { name: string; email?: string } => ({
+      name: u.name || (typeof u.email === 'string' ? u.email : '') || u.id,
+      ...(typeof u.email === 'string' && u.email ? { email: u.email } : {}),
+    });
+    const accounts: NonNullable<SiteView['accounts']> = {
+      ...(liveUser ? { live: accountOf(liveUser) } : {}),
+      ...(snapshotUser ? { snapshot: accountOf(snapshotUser) } : {}),
+    };
     const offered = (['live', 'snapshot'] as const).filter((mode) => caps[mode] || (mode === 'live' && entry.remote));
     const state: SiteView['state'] = !offer.reachable
       ? 'offline'
@@ -669,22 +743,26 @@ export class SiteRegistry {
         : offered.some((mode) => signedIn.includes(mode))
           ? 'ready'
           : 'signed_out';
-    const pending = (entry.remote ? this.o.link.pendingSignIn(entry.remote) : null) ?? this.o.webShare.pendingSignIn(entry.url);
+    // A live sign-in under way is the remote's, or (not connected yet) the one started under the site's name.
+    const livePending = this.o.link.pendingSignIn(entry.remote ?? entry.id);
+    const pending = livePending ?? this.o.webShare.pendingSignIn(entry.url);
     // As the site's last `link.hello` said: it lets a computer change sharing, and this one's token may not yet.
     const access = entry.remote && signedIn.includes('live') ? this.o.link.shareAccess(entry.remote) : null;
-    const pendingSync: SyncMode = entry.remote && this.o.link.pendingSignIn(entry.remote) ? 'live' : 'snapshot';
+    const pendingSync: SyncMode = livePending ? 'live' : 'snapshot';
     return {
       id: entry.id,
-      name: offer.source === 'discovery' && offer.name ? offer.name : new URL(entry.url).host,
+      name: offer.source === 'discovery' && offer.name ? offer.name : (offer.helloName ?? new URL(entry.url).host),
       url: entry.url,
       ...(offer.icon ? { icon: offer.icon } : {}),
       builtin: entry.builtin,
       isDefault: entry.id === defaultId,
       enabled: entry.enabled,
-      account: user ? { name: user.name || ('email' in user && typeof user.email === 'string' ? user.email : '') || user.id, ...('email' in user && typeof user.email === 'string' && user.email ? { email: user.email } : {}) } : null,
+      account: user ? accountOf(user) : null,
       state,
       caps,
       signedIn,
+      ...(Object.keys(accounts).length ? { accounts } : {}),
+      ...(entry.liveUrl && entry.liveUrl !== entry.url ? { liveUrl: entry.liveUrl } : {}),
       ...(offer.account_url ? { account_url: offer.account_url } : {}),
       ...(offer.terms_url ? { terms_url: offer.terms_url } : {}),
       ...(offer.privacy_url ? { privacy_url: offer.privacy_url } : {}),
@@ -725,7 +803,7 @@ export class SiteRegistry {
   async probe(url: unknown, insecureHttp = false): Promise<SiteProbe> {
     const origin = this.originOf(url, insecureHttp);
     const entries = this.entries();
-    const known = origin === this.officialUrl ? entries.find((e) => e.id === OFFICIAL_SITE) : entries.find((e) => e.url === origin);
+    const known = origin === this.officialUrl ? entries.find((e) => e.id === OFFICIAL_SITE) : entries.find((e) => e.url === origin || e.liveUrl === origin);
     const offer = await readSiteOffer(origin, this.fetchImpl);
     if (!offer.reachable) throw new OpenArtifactsError('connect_failed', offer.problem ?? `${origin} could not be reached.`, { status: 502 });
     return {
@@ -753,7 +831,7 @@ export class SiteRegistry {
     if (origin === this.officialUrl) {
       throw new OpenArtifactsError('conflict', `${origin} is the built-in site (${OFFICIAL_SITE}).`, { status: 409, fix: `Sign in to it: open-artifacts site login ${OFFICIAL_SITE}.` });
     }
-    const known = entries.find((e) => e.url === origin);
+    const known = entries.find((e) => e.url === origin || e.liveUrl === origin);
     if (known) throw new OpenArtifactsError('conflict', `This computer has ${origin} already, as ${known.id}.`, { status: 409, fix: `Sign in to it: open-artifacts site login ${known.id}.` });
     const taken = entries.map((e) => e.id.toLowerCase());
     let name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -769,8 +847,18 @@ export class SiteRegistry {
     this.saveOffers();
     const browse = body.browse !== false;
     if (offer.caps.live) {
-      const started = await this.o.link.signIn(name, origin, { browse, insecureHttp });
-      this.signIns.set(name, { sync: 'live', origin, added: true });
+      // Its live artifacts on another origin: the sign-in is there, and the site's own address is kept in the settings.
+      const live = offer.liveOrigin ?? origin;
+      const wroteUrl = live !== origin;
+      if (wroteUrl) this.o.save({ sites: { [name]: { url: origin, addedAt: new Date().toISOString() } } });
+      let started;
+      try {
+        started = await this.o.link.signIn(name, live, { browse, insecureHttp });
+      } catch (error) {
+        if (wroteUrl) this.o.save({ sites: { [name]: null } });
+        throw error;
+      }
+      this.signIns.set(name, { sync: 'live', origin, added: true, ...(wroteUrl ? { wroteUrl } : {}) });
       return { site: name, url: origin, sync: 'live', user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
     }
     this.o.save({ sites: { [name]: { url: origin, addedAt: new Date().toISOString() } } });
@@ -786,15 +874,24 @@ export class SiteRegistry {
 
   /** `POST sites.signin`: signs this computer in to a site it has (`sync`: which protocol; unset, Link when it is connected or offered). */
   async signIn(body: { site?: unknown; sync?: unknown; browse?: unknown }): Promise<SiteSignInStart> {
-    const entry = this.require(body.site);
+    let entry = this.require(body.site);
     if (!entry.url) throw new OpenArtifactsError('invalid_argument', 'This network needs no sign-in.');
     const off = this.disabled(entry);
     if (off) throw off;
+    // Not connected through Link yet, and what it offers not read from its discovery document: read it now, so a
+    // live sign-in goes to the Link endpoint the site names.
+    if (!entry.remote && this.offer(entry).source !== 'discovery') {
+      await this.refresh(entry).catch(() => undefined);
+      entry = this.require(entry.id);
+    }
+    const url = entry.url!;
     const caps = this.caps(entry);
+    // The site offers live artifacts (what it says for this account may lock them: the sign-in still goes).
+    const offersLive = !!caps.live || !!this.offer(entry).caps.live;
     const sync: SyncMode = body.sync === 'snapshot' || body.sync === 'live' ? body.sync : entry.remote || caps.live ? 'live' : 'snapshot';
     const browse = body.browse !== false;
     if (sync === 'live') {
-      if (!entry.remote && !caps.live) throw new OpenArtifactsError('unsupported', `${entry.id} does not offer live artifacts.`, { status: 422 });
+      if (!entry.remote && !offersLive) throw new OpenArtifactsError('unsupported', `${entry.id} does not offer live artifacts.`, { status: 422 });
       // Signed in already: a new approval replaces the token once it is given (the published artifacts stay linked, and
       // what waits to sync stays); cancelled or refused, the token there is kept. Said when it brings the `share` scope.
       let reconnect: 'share' | undefined;
@@ -804,11 +901,11 @@ export class SiteRegistry {
         if (access?.offered && !access.scoped) reconnect = 'share';
       }
       // An address the person added already: its plain http, when it has it, was allowed then.
-      const started = await this.o.link.signIn(entry.remote ?? entry.id, entry.url, { browse, insecureHttp: true });
-      this.signIns.set(entry.id, { sync, origin: entry.url, added: false });
+      const started = await this.o.link.signIn(entry.remote ?? entry.id, entry.liveUrl ?? url, { browse, insecureHttp: true });
+      this.signIns.set(entry.id, { sync, origin: url, added: false });
       return {
         site: entry.id,
-        url: entry.url,
+        url,
         sync,
         user_code: started.user_code,
         verification_uri: started.verification_uri,
@@ -819,9 +916,9 @@ export class SiteRegistry {
       };
     }
     if (!caps.snapshot) throw new OpenArtifactsError('unsupported', `${entry.id} does not take snapshots.`, { status: 422 });
-    const started = await this.o.webShare.signIn({ endpoint: entry.url, browse, app: 'cli' });
-    this.signIns.set(entry.id, { sync, origin: entry.url, added: false });
-    return { site: entry.id, url: entry.url, sync, user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
+    const started = await this.o.webShare.signIn({ endpoint: url, browse, app: 'cli' });
+    this.signIns.set(entry.id, { sync, origin: url, added: false });
+    return { site: entry.id, url, sync, user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
   }
 
   /** `POST sites.add.wait`: how a sign-in started by `sites.add` or `sites.signin` ends, waiting up to `ms`. */
@@ -834,7 +931,7 @@ export class SiteRegistry {
       if (result.status === 'pending') return { status: 'pending' };
     } catch (error) {
       if (this.signIns.get(name) === flow) this.signIns.delete(name);
-      if (flow.added && flow.sync === 'snapshot') this.o.save({ sites: { [name]: null } });
+      if (flow.added && (flow.sync === 'snapshot' || flow.wroteUrl)) this.o.save({ sites: { [name]: null } });
       throw error;
     }
     if (this.signIns.get(name) === flow) this.signIns.delete(name);
@@ -853,6 +950,7 @@ export class SiteRegistry {
     this.signIns.delete(name);
     const cancelled = flow.sync === 'live' ? this.o.link.cancelSignIn(this.get(name)?.remote ?? name).cancelled : this.o.webShare.cancelSignIn(flow.origin).cancelled;
     if (flow.added && flow.sync === 'snapshot' && !this.o.webShare.signedInUser(flow.origin)) this.o.save({ sites: { [name]: null } });
+    if (flow.added && flow.wroteUrl && !this.o.link.remotes.get(name)?.refreshToken) this.o.save({ sites: { [name]: null } });
     return { cancelled };
   }
 
@@ -871,7 +969,7 @@ export class SiteRegistry {
    * (what is published there is refused unless `force`, which leaves it local only); one with snapshots of this
    * computer on it is refused (stop them first: they would be on the web with no way to stop them here).
    */
-  async remove(site: unknown, force: boolean): Promise<{ removed: string; unlinked: string[] }> {
+  async remove(site: unknown, force: boolean): Promise<{ removed: string; unlinked: string[]; autoShareOff?: true }> {
     const entry = this.require(site);
     if (entry.builtin) {
       throw new OpenArtifactsError('invalid_argument', `${entry.id} is built in and cannot be removed.`, {
@@ -886,19 +984,33 @@ export class SiteRegistry {
         fix: `Stop ${snapshots.length === 1 ? 'it' : 'them'} first (open-artifacts share <id> --stop --site ${entry.id}).`,
       });
     }
+    const wasDefault = this.defaultId() === entry.id;
+    const wasAuto = this.sharing().autoShare === 'auto';
     let unlinked: string[] = [];
-    if (entry.remote) unlinked = this.o.link.removeRemote(entry.remote, force).unlinked;
+    let autoShareOff = false;
+    if (entry.remote) {
+      const removed = this.o.link.removeRemote(entry.remote, force);
+      unlinked = removed.unlinked;
+      autoShareOff = removed.autoPublishOff === true;
+    }
     if (this.o.webShare.signedInUser(url)) await this.o.webShare.signOut(url).catch((error) => this.o.log(`sites: could not sign out of ${url}: ${message(error)}`));
     this.signIns.delete(entry.id);
     this.recent = null;
     const patch: SharingPatch = { sites: { [entry.id]: null } };
-    if (this.sharing().defaultSite === entry.id) patch.defaultSite = '';
+    // The default site gone: the key goes, so the fallback (the official site while it is on) applies.
+    if (wasDefault || this.sharing().defaultSite === entry.id) patch.defaultSite = null;
     this.o.save(patch);
     // A site read from the older `share.endpoint` alone has no other key to remove.
     if (entry.legacyEndpoint) this.o.save({ legacyEndpoint: null });
     this.loadOffers().delete(url);
     this.saveOffers();
-    return { removed: entry.id, unlinked };
+    // Automatic sharing went to it: off, as the person's choice, so the site that is the default now (the official one,
+    // or the next one added) does not start receiving every new artifact without anyone deciding it.
+    if (wasDefault && wasAuto && this.sharing().autoShare === 'auto') {
+      this.o.save({ autoShare: 'manual' });
+      autoShareOff = true;
+    }
+    return { removed: entry.id, unlinked, ...(autoShareOff ? { autoShareOff: true as const } : {}) };
   }
 
   /** `POST sites.default`: the site used when none is named; `null` clears the person's choice. */
@@ -938,7 +1050,8 @@ export class SiteRegistry {
     if (enabled !== undefined || agent !== undefined) {
       patch.sites = { [entry.id]: { ...(enabled !== undefined ? { enabled: enabled ? null : false } : {}), ...(agent !== undefined ? { agentMayPublish: agent } : {}) } };
     }
-    if (enabled === false && this.sharing().defaultSite === entry.id) patch.defaultSite = '';
+    // The default site turned off: the key goes, so the fallback applies (None is only the person's own choice).
+    if (enabled === false && this.sharing().defaultSite === entry.id) patch.defaultSite = null;
     if (patch.sites || patch.defaultSite !== undefined) this.o.save(patch);
     return this.require(entry.id);
   }

@@ -276,6 +276,11 @@ export interface WebShare {
   content: WebShareContent | null;
   /** Why an admin removed it (`status: "removed"` only). */
   removed_reason?: string;
+  /**
+   * The share moved to a live artifact on the same site: its page redirects there (`<live app origin>/a/<id>`).
+   * Absent or `null`: it did not (a service without it never says it).
+   */
+  live_url?: string | null;
 }
 
 /** One uploaded revision of a share. */
@@ -335,6 +340,13 @@ export interface WebSharePatchRequest {
   allow_copy?: boolean;
   /** Gives a member of collections a page of its own (`link`), or takes it away (`collection`). */
   visibility?: WebShareVisibility;
+  /**
+   * The share moved to a live artifact on the same site (the person turned the snapshot into a live artifact): its
+   * page redirects to this address, on the site's live origin. `null`: it no longer does (turned back into a
+   * snapshot). A service from before this field answers 400 `invalid_request`; the client then leaves the share as it
+   * was and says so.
+   */
+  live_url?: string | null;
 }
 
 /** A revision waiting for its files and its commit. */
@@ -538,6 +550,11 @@ export interface ArtifactWebShare {
    * (`collections.ts`, the collection's `members`), and `url` answers 404. Absent: `link`, a page of its own.
    */
   visibility?: WebShareVisibility;
+  /**
+   * The snapshot was turned into a live artifact on the same site: `url` redirects to this address (the record's
+   * `remote` is that live artifact). Absent: it did not.
+   */
+  live_url?: string;
 }
 
 // ---- the daemon's routes for it -------------------------------------------------------------------------------------

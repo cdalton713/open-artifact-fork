@@ -89,6 +89,8 @@ export async function startFakeShareServer(options = {}) {
   };
   /** The most shares one collection lists. */
   const collectionItemsMax = options.collectionItemsMax ?? 500;
+  /** `capabilities` in `GET /api/v1/me`: changed with `setCapabilities` (a plan that changed). */
+  let capabilities = options.capabilities;
   const user = options.user ?? { id: 'usr_1', name: 'Pat' };
   /** collection id → collection */
   const collections = new Map();
@@ -187,6 +189,8 @@ export async function startFakeShareServer(options = {}) {
     content: s.status === 'live' && s.live ? { id: s.live.id, origin: `http://${s.live.id}.share.localhost`, viewer: s.live.viewer, files: s.live.files.length, bytes: s.live.files.reduce((n, f) => n + f.size, 0) } : null,
     visibility: s.visibility ?? 'link',
     ...(s.removed_reason ? { removed_reason: s.removed_reason } : {}),
+    // Where its page redirects (a snapshot turned into a live artifact); an older service (`liveUrl: false`) has no field.
+    ...(options.liveUrl === false ? {} : { live_url: s.live_url ?? null }),
   });
 
   /** A collection as the service answers it: only its members whose share is live, in order. */
@@ -467,7 +471,7 @@ export async function startFakeShareServer(options = {}) {
         user: who.user,
         device: who.device,
         limits: accountLimits,
-        ...(options.capabilities !== undefined ? { capabilities: options.capabilities } : {}),
+        ...(capabilities !== undefined ? { capabilities } : {}),
         usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0), collections: liveCollections },
       });
     }
@@ -597,6 +601,12 @@ export async function startFakeShareServer(options = {}) {
         if (body.visibility !== 'link' && body.visibility !== 'collection') return fail(res, 400, 'invalid_request', 'visibility: link or collection');
         share.visibility = body.visibility;
       }
+      if (body?.live_url !== undefined) {
+        // An older service does not know the field.
+        if (options.liveUrl === false) return fail(res, 400, 'invalid_request', 'Unknown field: live_url.');
+        if (body.live_url !== null && (typeof body.live_url !== 'string' || !/^https?:\/\//.test(body.live_url))) return fail(res, 400, 'invalid_request', 'live_url: an http(s) address or null');
+        share.live_url = body.live_url;
+      }
       return send(res, 200, { share: shareView(share) });
     }
     if (rest === '' && method === 'DELETE') {
@@ -682,6 +692,9 @@ export async function startFakeShareServer(options = {}) {
     shares,
     collections,
     tokens,
+    setCapabilities: (next) => {
+      capabilities = next;
+    },
     /** A live share of another person (never one the caller may list in a collection); its id. */
     addForeignShare: (title = 'Not yours') => {
       const now = new Date().toISOString();

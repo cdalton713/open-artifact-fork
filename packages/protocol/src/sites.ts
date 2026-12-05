@@ -181,7 +181,9 @@ export function siteOrigin(address: unknown): string | null {
 /**
  * `address` when it is the site's own: an `https` address (or `http` on this computer) on `origin` itself, or an
  * `https` address on a subdomain of an `https` site's host (a site that keeps its live artifacts on
- * `app.example.com` and says so at `example.com`). Else `null`.
+ * `app.example.com` and says so at `example.com`). A site run on this computer while it is developed (plain `http`
+ * on a loopback name) may also name another port of the same name, as it runs its two apps on two ports; it has no
+ * subdomains. Else `null`.
  */
 function onOrigin(address: unknown, origin: string): string | null {
   const found = siteOrigin(address);
@@ -190,7 +192,8 @@ function onOrigin(address: unknown, origin: string): string | null {
   const site = new URL(origin);
   const other = new URL(found);
   const own = site.protocol === 'https:' && other.protocol === 'https:' && other.hostname.endsWith(`.${site.hostname}`);
-  return own ? String(address).trim() : null;
+  const samePlace = site.protocol === 'http:' && other.protocol === 'http:' && other.hostname === site.hostname && isLoopbackHostName(site.hostname);
+  return own || samePlace ? String(address).trim() : null;
 }
 
 /** `address` when it is an `https` address anywhere (or `http` on this computer), else `null`. */
@@ -384,8 +387,9 @@ export interface SharingSettings {
   /**
    * The site used when none is named (the Share panel opens its card, `open-artifacts share <id>`, automatic sharing):
    * a name in {@link sites}, or {@link OFFICIAL_SITE}. Unset: the official site while it is on, else the only added
-   * site. Was `cloud.default`. An empty string is unset too, and keeps the older key from being read for it (what the
-   * daemon writes when the person clears the default).
+   * site. Was `cloud.default`. An empty string is "none chosen": no site is the default (a share names its site), and
+   * the older key is not read for it. It is what the daemon writes when the person chooses None (`sites.default` with
+   * `null`); removing or turning off the default site removes the key instead, so the fallback above applies.
    */
   defaultSite?: string;
   /**
@@ -400,8 +404,9 @@ export interface SharingSettings {
 /** One site in {@link SharingSettings.sites}. */
 export interface SiteSettings {
   /**
-   * The site's address. Not written for {@link OFFICIAL_SITE}, nor for a site this computer is connected to through
-   * Link (`remotes.json` has its address).
+   * The site's address. Not written for {@link OFFICIAL_SITE}. For a site this computer is connected to through Link,
+   * written only when the site's own address is not its Link endpoint (`remotes.json` has that): a site whose live
+   * artifacts are on a subdomain (its discovery document's `live.api`).
    */
   url?: string;
   /**
@@ -518,6 +523,16 @@ export interface SiteView {
   caps: SiteCaps;
   /** Which {@link SyncMode}s this computer is signed in for (a site with both may need each). */
   signedIn: SyncMode[];
+  /**
+   * Who this computer is signed in as for each {@link SyncMode} it is signed in for (`account` is the first of them).
+   * A site with both may have two sign-ins: snapshots at its own address, live artifacts at its Link endpoint.
+   */
+  accounts?: Partial<Record<SyncMode, { name: string; email?: string }>>;
+  /**
+   * The Link endpoint (an origin), when it is not {@link url}: a site whose live artifacts are on a subdomain of its
+   * host (its discovery document's `live.api`). The live sign-in's approval page is there.
+   */
+  liveUrl?: string;
   account_url?: string;
   terms_url?: string;
   privacy_url?: string;
@@ -627,9 +642,13 @@ export const SITES_ROUTES = {
   signIn: 'sites.signin',
   /** `POST { site }` → {@link SitesView}: forgets this computer's sign-in there; the site stays in the list. */
   signOut: 'sites.signout',
-  /** `POST { site, force? }` → {@link SitesView} `& { unlinked: string[] }`: takes an added site off the list. */
+  /**
+   * `POST { site, force? }` → {@link SitesView} `& { unlinked: string[], autoShareOff?: true }`: takes an added site
+   * off the list. `autoShareOff`: automatic sharing went to it as the default site, and nothing is left to take it, so
+   * it was turned off.
+   */
   remove: 'sites.remove',
-  /** `POST { site: string | null }` → {@link SitesView}. */
+  /** `POST { site: string | null }` → {@link SitesView}. `null` (or `""`): no default site (written as `""`). */
   setDefault: 'sites.default',
   /** `POST` {@link SiteSettingsRequest} → {@link SitesView}. */
   settings: 'sites.settings',
@@ -677,6 +696,22 @@ export interface ShareTarget {
    * then its address inside the first of them, not a page of its own). Absent: a link of its own.
    */
   visibility?: WebShareVisibility;
+  /**
+   * `live` on a site on the web: whether someone who is not signed in to the site can join through a link (the site's
+   * `live.guests`). `false`: a link works only for people signed in to the site ("anyone signed in with the link").
+   */
+  guests?: boolean;
+  /**
+   * `live`: the artifact was a snapshot on this site and was turned into this live artifact; its snapshot link (this
+   * address) now redirects to {@link url}. One card shows both.
+   */
+  redirectedFrom?: string;
+  /**
+   * `live`: the site no longer lets this account share live (its plan changed; `SiteCaps.upgrade`), so the site keeps
+   * the artifact read-only. Nothing is changed by itself: the person upgrades (`url`), or turns it back into a snapshot
+   * (`snapshot`: the site takes snapshots; `fix` is the command).
+   */
+  locked?: { code: 'upgrade_required'; message: string; fix: string; url?: string; snapshot: boolean };
 }
 
 /** What a list shows of an artifact's share on a site (`ArtifactView.shares`). */
@@ -739,6 +774,32 @@ export interface SharesView {
   lingering: ShareSiteView[];
   /** A share that ended without this computer stopping it, by site. */
   ended?: Record<string, WebShareEnded>;
+  /**
+   * What the change that answered did not do, one English sentence each (a snapshot turned into a live artifact whose
+   * share service could not be told to redirect its link: the live share stands, the snapshot link stays as it was).
+   */
+  warnings?: string[];
+}
+
+/**
+ * What the confirmation before turning a share into the other {@link SyncMode} on the same site says
+ * ({@link ShareFacts.convert}). The change is made by this computer, after the person's word.
+ */
+export interface ShareConvertFacts {
+  /** The way it is shared there now, and the way it will be. */
+  from: SyncMode;
+  to: SyncMode;
+  /** The link people have now. */
+  url: string;
+  /**
+   * `to: 'live'`: the site's copy becomes the original and this folder a working copy; the snapshot link redirects to
+   * the live artifact. `guests: false`: people need to be signed in to the site to open it.
+   * `to: 'snapshot'`: the latest is read from the site first, sent as a new revision, the link stops redirecting, and
+   * the live artifact is taken off the site (its comments and the people it was shared with there go with it).
+   */
+  guests?: boolean;
+  /** What happens, one English sentence each, in order (the command line prints them). */
+  steps: string[];
 }
 
 /** `GET shares.facts?id=&site=[&sync=]`: what the confirmation before a first share says. */
@@ -757,7 +818,14 @@ export interface ShareFacts {
     asksForData: boolean;
     /** The artifact's type is not on the site yet and would be sent with it. */
     sendsType: boolean;
+    /** `false`: a link works only for people signed in to the site ({@link ShareTarget.guests}). */
+    guests?: boolean;
   };
+  /**
+   * The artifact is shared on this site the other way: starting it as {@link sync} turns that share into this one
+   * (`shares.start` with `sync`), keeping one link that works.
+   */
+  convert?: ShareConvertFacts;
 }
 
 /** `POST shares.start`. */
@@ -765,7 +833,13 @@ export interface ShareStartRequest {
   id: string;
   /** Unset: the default site. */
   site?: string;
-  /** Unset: the first of the site's {@link ShareSiteView.offers}. */
+  /**
+   * Unset: the first of the site's {@link ShareSiteView.offers}. The other way than the artifact is shared on this
+   * site now turns that share into this one ({@link ShareFacts.convert} says what happens; the person confirms first):
+   * `live` on a snapshot publishes it through Link and has the snapshot link redirect there; `snapshot` on a live
+   * artifact reads the latest from the site, sends a new revision, ends the redirect, then takes the live artifact off.
+   * A site whose plan for this account has no live artifacts answers `upgrade_required` (`current.url`).
+   */
   sync?: SyncMode;
   /**
    * Unset: `link` (`local`, `snapshot`), the site's own default (`live`). `live` takes it (and `role`) only where

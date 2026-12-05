@@ -72,6 +72,14 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | `plugins/` | Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
 | `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`) and host plugins. See `examples/README.md`. |
 
+On Cloudflare, a room's event WebSockets use the Durable Object Hibernation API (`host-cloudflare/src/sockets.ts`): each
+socket's attachment holds its page, session ref, role, accept time and presence; after a wake, `ArtifactRoom.enter()`
+resumes every socket through the same `resolve`/`placeShell` check (expiry judged at the accept time), restores
+presence, and re-reads the artifact's access when 30 s (`REVALIDATE_MS`) have passed. Event streams, sheet clocks and
+published-type checks still hold an object in memory. Access changes for many artifacts (`AppServices.refreshAccessMany`)
+go to the site hub (`hub.ts`), which queues only rooms that reported a page open (`oa_live_rooms`) in
+`oa_refresh_queue` and refreshes them from its alarm, 40 per alarm, retried with backoff for about a minute.
+
 ### Desktop app
 
 `apps/desktop/` is Open Artifacts Desktop, an Electron app with no agent: a sidebar, a tab bar, the library page as
@@ -732,7 +740,7 @@ at a file that exists in this repository.
   artifacts, four otherwise), in `computeAccess`, the Library list and the collection view. Every collection change
   bumps the `grants_version` of each artifact it holds or held in the same batch (`bumps()` in the catalog), and the
   routes then call `refreshAccess` and emit `access-changed` for those artifacts (`refreshArtifacts` in
-  `app/share.ts`; on the Worker, one Durable Object call per artifact, eight at a time). A collection link's guests
+  `app/share.ts`; on Node, eight rooms at a time; on the Worker, one call to the hub's refresh queue, `refreshAccessMany`). A collection link's guests
   carry `collection` in their principal and the cookie `oa_cguest_<id>`; `authenticate` picks the higher of an
   artifact guest and a collection guest that holds the artifact. Routes: `site.collections*` / `site.collection*` on the
   app origin (`SITE_COLLECTION_ROUTES`), `link.collections`, `link.collections.delete`, `link.collection.share` on the
@@ -745,7 +753,19 @@ at a file that exists in this repository.
   page, their list) only while at least one artifact in it is open to them after `authz.role`; its share view is for
   managers only. A grant on a collection is a sign-up invitation (`OA_SIGNUP=invite`) only while collections are on and
   it is not in the trash; the Library stream takes collection guest cookies. Audit `collection.*`. `OA_COLLECTIONS=false`
-  makes the routes answer 400 `unsupported` and `effectiveRole` ignore collections. No `/c/<id>` page yet.
+  makes the routes answer 400 `unsupported` and `effectiveRole` ignore collections. The collection page
+  (`core/app/collection-page.ts`, called first by `pageRoutes`, so both adapters serve it): `/c/<id>[/<artifact id>]`
+  decides access with `collectionAsSeen` (the same check as `GET site.collection`), answers like `/a/<id>` when it
+  says no (sign-in or the no-access page; trash and `OA_COLLECTIONS=false` included), 302s (`no-store`) an item that
+  is not visible back to `/c/<id>`, and otherwise serves the Shell's own document for the open item, built as
+  `/a/<id>` builds it, with a server-written rail (and, below 720 px, a bar and a `popover` drawer) put into its body.
+  It is not a frame around the Shell, so `X-Frame-Options: DENY` and `frame-ancestors 'none'` hold and the CSP still
+  allows only the hashed boot script; the rail is HTML and CSS only.
+- **Guests switch** (`OA_GUESTS`, default on): off, `/s/<token>` (artifact and collection links) answers 303 to sign
+  in with `return_to` the same link, for GET and the name form's POST, writing no guest and no cookie; `authenticate`,
+  the Library stream and `sharedRole`'s guest line ignore guests (`guestsOn` in `core/auth/session.ts`); a role for a
+  guest without an account is refused 400 `unsupported` while such guests stay listed (inactive) and removable.
+  Discovery says `live.guests: false` and forces it on a plugin's `capabilities.live`.
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,
   publisher, visibility, sha256, capabilities, network, `unpublished`). `SiteTypes` holds the rules, pure over a
@@ -988,6 +1008,33 @@ the same data: its default and automatic-publishing writes go to `sharing.defaul
 The person's commands are refused inside an agent's session by `agent-session.ts`, which also tells the person's own
 `agentMayPublish` for a site: with it set, a live share to that site and its `--stop` go through for the agent (never
 `--with-type` or `--data`). Tests: `packages/daemon/test/sites.test.ts` against the fake services in `e2e/lib/`.
+
+**A site with both ways on two origins.** The official site takes snapshots on its own origin and live artifacts where
+its discovery's `live.api` says (`SiteRegistry.liveOriginOf`, `SiteView.liveUrl`); it is one site, and
+`siteIdOfRemote` maps the remote of its live origin back to it, so `Shares` and the summaries show one card. Its two
+sign-ins are kept apart (`SiteView.accounts.snapshot | live`). Capabilities come from the share service's `me` first,
+then the Link's `hello`, which wins. `syncStanding(caps, 'live') === 'upgrade'` refuses a live share with 403
+`upgrade_required` (`current.url`: the upgrade page); a live share the account may no longer change is
+`ShareTarget.locked`; a site whose live links admit only signed-in people sets `ShareTarget.guests: false`.
+
+**Turning a share into the other way** (`Shares.start` with the other `sync` on the same site, `toLive` / `toSnapshot`;
+`ShareFacts.convert` says what would happen). Snapshot to live: publish, then `WebShareHub.setLiveUrl(id, url)` PATCHes
+the share's `live_url` so its page redirects; a service without the field answers 400, which becomes a
+`SharesView.warnings` line and leaves the live share in place. Live to snapshot, in this order, stopping at the first
+failure with what was done: sync from the site, send the snapshot (update, or a new share), `setLiveUrl(null)`, then
+unpublish. A converted share (`record.share.live_url` and `record.remote` on the same site) shows as the live share with
+`ShareTarget.redirectedFrom`; stopping it stops the snapshot first. Each conversion is an `audit:` line.
+
+**Collections** (`packages/daemon/src/collections.ts`, `cli-collections.ts`; protocol `collections.ts`): the person's
+collections in `<home>/collections.json`, routes `collections*` (`COLLECTIONS_ROUTES`, `Daemon.collectionsCall`), gated
+like `shares.*`: every change refused from another origin, and sharing, stopping, `follow: auto` and deleting a shared
+one refused to an agent's session (an agent's `add` to a shared one goes to `pending`). On a share service a collection
+is a `WebCollection` (`/collections`, `web-share-client.ts`) whose members are snapshot shares. On a site whose Link
+says `features.collections`, `sync: 'live'` makes it the site's own under the same `col_` id
+(`link.collections`, with the `share` scope; a scope the computer lacks is `scope_missing`, fixed by `site login`): the
+members not live there yet are published first, then the whole list is put; access is changed through
+`link.collection.share` (`CollectionShareView.live[site].manage`: `here`, `reconnect` or `site`). Tests:
+`packages/daemon/test/collections.test.ts`, `two-way-site.test.ts` (with `test/fake-host.ts`), `e2e/collections.test.mjs`.
 
 **A copy from a copy link** (`packages/daemon/src/share-copy.ts`; the link's parser `parseWebShareCopyLink` and the
 shapes in `packages/protocol/src/share.ts`). Anyone may make one, an agent included: it reads a share, it shares

@@ -16,6 +16,13 @@
  * role (made on first look), members and guests, with the real host's checks and refusals (`lan`, a bad access, a bad
  * member id, the owner as a member, an unknown guest, a guest's link off, a link above {@link FakeHost.linkMaxRole},
  * `public` while {@link FakeHost.publicAccess} is off). People it knows are in {@link FakeHost.people}.
+ *
+ * What it says for the account is steered with {@link FakeHost.capabilities} (`hello.capabilities`: a plan without
+ * live artifacts refuses `import` with 403 `upgrade_required`), {@link FakeHost.guests} (`false`: links only for people
+ * signed in) and {@link FakeHost.siteName} (`hello.site.name`). With {@link FakeHost.collections} (and `share`) on it
+ * offers the site's collections (`link.collections`, `link.collections.delete`, `link.collection.share`) with the real
+ * host's checks: the `share` scope for every write and the sharing read, only the person's own artifacts (404), at
+ * most 500 of them (413 `too_large`), an id in use by someone else (409).
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -63,6 +70,25 @@ export interface FakeArtifact {
   title: string;
   files: Map<string, Buffer>;
 }
+
+/** A collection on the fake host (`link.collections`). */
+export interface FakeCollection {
+  id: string;
+  title: string;
+  description: string;
+  sections: string[];
+  cover: string | null;
+  items: Array<{ artifact: string; section: string | null }>;
+  /** Owned by someone else (an id in use on the site). */
+  foreign?: boolean;
+  trashed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The most artifacts one collection lists on a site. */
+const COLLECTION_ITEMS_MAX = 500;
+const COLLECTION_ID = /^col_[a-z0-9]{12}$/;
 
 /** An artifact's sharing on the fake host. */
 export interface FakeSharing {
@@ -163,6 +189,23 @@ export class FakeHost {
   readonly people = new Map<string, { id: string; name: string; email?: string }>([['u_ann', { id: 'u_ann', name: 'Ann', email: 'ann@example.com' }]]);
   /** `link.share` waits this long before it answers (a slow site). */
   shareDelayMs = 0;
+  /**
+   * `hello.capabilities` (a `SiteAccountCaps`): what the site says for this account. `{ live: null, upgrade: {…} }`: a
+   * plan without live artifacts, whose `import` is then refused with 403 `upgrade_required`. `null`: none said.
+   */
+  capabilities: Record<string, unknown> | null = null;
+  /** `false`: a link works only for people signed in (`OA_GUESTS=false`); said in `hello.capabilities.live.guests`. */
+  guests = true;
+  /** `hello.site.name`: the name the site gives itself. */
+  siteName: string | null = null;
+  /** Offers the site's collections (`features.collections`, with {@link share}). */
+  collections = false;
+  /** The site's collections, by id. */
+  readonly siteCollections = new Map<string, FakeCollection>();
+  /** Every `link.collections` put body, in order. */
+  readonly collectionPuts: Array<Record<string, unknown>> = [];
+  /** `link.unpublish` answers 500 this many more times. */
+  failUnpublish = 0;
   private serial = 0;
 
   /** Listens on a free port of 127.0.0.1. */
@@ -282,7 +325,7 @@ export class FakeHost {
       lan: false,
       links,
       guests: sharing.guests.map(({ link, ...guest }) => ({ ...guest, active: !!sharing.links[link]?.on && linksOn })),
-      cloud: { url: `${this.url}/a/${id}`, access: sharing.access, owner: { id: this.user.id, name: this.user.name }, members: sharing.members.map((m) => ({ ...m })), canManage: true, settings: { ...sharing.settings } },
+      cloud: { url: `${this.url}/${id.startsWith('col_') ? 'c' : 'a'}/${id}`, access: sharing.access, owner: { id: this.user.id, name: this.user.name }, members: sharing.members.map((m) => ({ ...m })), canManage: true, settings: { ...sharing.settings } },
     };
   }
 
@@ -376,6 +419,116 @@ export class FakeHost {
     for (const step of steps) step();
   }
 
+  /** `hello.capabilities`: {@link capabilities}, else the live caps with `guests: false` while {@link guests} is off. */
+  private helloCapabilities(): Record<string, unknown> | null {
+    if (this.capabilities) return this.capabilities;
+    if (this.guests) return null;
+    return { live: { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], ...(this.collections ? { collections: true } : {}), guests: false } };
+  }
+
+  /** A collection as the site answers it (`SiteCollection`). */
+  private collectionView(c: FakeCollection): Record<string, unknown> {
+    return {
+      id: c.id,
+      url: `${this.url}/c/${c.id}`,
+      title: c.title,
+      description: c.description,
+      sections: c.sections,
+      cover: c.cover,
+      owner: { id: this.user.id, name: this.user.name },
+      role: 'owner',
+      items: c.items
+        .filter((item) => this.artifacts.has(item.artifact))
+        .map((item) => ({ artifact: item.artifact, title: this.artifacts.get(item.artifact)!.title, type: this.artifacts.get(item.artifact)!.type, section: item.section, url: `${this.url}/c/${c.id}/${item.artifact}`, updatedAt: c.updatedAt, role: 'owner' })),
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    };
+  }
+
+  /** `link.collections`, `link.collections.delete` and `link.collection.share`, with the real host's checks. */
+  private collectionRoute(
+    route: string,
+    req: IncomingMessage,
+    url: URL,
+    bearer: string,
+    body: () => Record<string, unknown>,
+    json: (status: number, body: unknown) => void,
+    fail: (status: number, code: string, message: string) => void,
+  ): void {
+    if (!this.share || !this.collections) return fail(404, 'not_found', `${route}: no such route`);
+    const scoped = (this.scopes.get(bearer) ?? []).includes('share');
+    const needScope = (): boolean => {
+      if (scoped) return true;
+      json(403, { code: 'scope_missing', message: 'This computer was connected to the site before it could change sharing from here, so it may not.' });
+      return false;
+    };
+    const own = (id: unknown): FakeCollection | null => {
+      const c = typeof id === 'string' ? this.siteCollections.get(id) : undefined;
+      return c && !c.foreign && !c.trashed ? c : null;
+    };
+    if (route === 'collections' && req.method === 'GET') {
+      return json(200, { collections: [...this.siteCollections.values()].filter((c) => !c.foreign && !c.trashed).map((c) => this.collectionView(c)) });
+    }
+    if (route === 'collections') {
+      if (!needScope()) return;
+      const ask = body();
+      this.collectionPuts.push(ask);
+      if (!Array.isArray(ask.items)) return fail(400, 'invalid_argument', 'items is the complete list: an array of {artifact, section?}.');
+      if (ask.id !== undefined && (typeof ask.id !== 'string' || !COLLECTION_ID.test(ask.id))) return fail(400, 'invalid_argument', 'id is a collection id (col_ and 12 characters).');
+      if (ask.items.length > COLLECTION_ITEMS_MAX) return fail(413, 'too_large', `A collection lists at most ${COLLECTION_ITEMS_MAX} artifacts.`);
+      const items: FakeCollection['items'] = [];
+      for (const raw of ask.items as Array<Record<string, unknown>>) {
+        const artifact = typeof raw?.artifact === 'string' ? raw.artifact : '';
+        if (!this.artifacts.has(artifact)) return fail(404, 'not_found', `No artifact ${artifact} of yours on this site.`);
+        items.push({ artifact, section: typeof raw.section === 'string' ? raw.section : null });
+      }
+      const existing = typeof ask.id === 'string' ? this.siteCollections.get(ask.id) : undefined;
+      if (existing?.foreign) return fail(409, 'conflict', `The id ${existing.id} is in use on this site.`);
+      const now = new Date().toISOString();
+      const fields = {
+        title: typeof ask.title === 'string' && ask.title.trim() ? ask.title.trim().slice(0, 200) : (existing?.title ?? 'Untitled collection'),
+        description: typeof ask.description === 'string' ? ask.description : (existing?.description ?? ''),
+        sections: Array.isArray(ask.sections) ? (ask.sections as string[]) : (existing?.sections ?? []),
+        cover: ask.cover === undefined ? (existing?.cover ?? null) : (ask.cover as string | null),
+      };
+      if (existing) {
+        Object.assign(existing, fields, { items, trashed: false, updatedAt: now });
+        return json(200, { collection: this.collectionView(existing), created: false });
+      }
+      const id = typeof ask.id === 'string' ? ask.id : `col_${randomBytes(6).toString('hex')}`;
+      const made: FakeCollection = { id, ...fields, items, trashed: false, createdAt: now, updatedAt: now };
+      this.siteCollections.set(id, made);
+      return json(201, { collection: this.collectionView(made), created: true });
+    }
+    if (route === 'collections.delete') {
+      if (!needScope()) return;
+      const c = own(body().id);
+      if (!c) return fail(404, 'not_found', 'No such collection of yours on this site.');
+      c.trashed = true;
+      this.sharing.delete(c.id);
+      return json(200, {});
+    }
+    // collection.share
+    if (!needScope()) return;
+    if (req.method === 'GET') {
+      const c = own(url.searchParams.get('id'));
+      if (!c) return fail(404, 'not_found', 'No such collection of yours on this site.');
+      return json(200, this.shareView(c.id));
+    }
+    const ask = body();
+    const c = own(ask.id);
+    if (!c) return fail(404, 'not_found', 'No such collection of yours on this site.');
+    if (ask.settings !== undefined) return fail(400, 'invalid_argument', 'A collection has no settings to change.');
+    try {
+      this.changeSharing(c.id, ask);
+    } catch (error) {
+      if (error instanceof HostFailure) return fail(error.status, error.code, error.message);
+      throw error;
+    }
+    this.shareChanges.push(ask);
+    return json(200, this.shareView(c.id));
+  }
+
   private issue(scopes: string[] = ['link']): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
     const access = `at_${randomBytes(8).toString('hex')}`;
     const refresh = `rt_${randomBytes(8).toString('hex')}`;
@@ -457,9 +610,15 @@ export class FakeHost {
           version: '0.12.3',
           user: this.user,
           limits: { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 },
-          ...(this.pages || this.follows || this.share ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}) } } : {}),
+          ...(this.pages || this.follows || this.share ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}), ...(this.share && this.collections ? { collections: 1 } : {}) } } : {}),
+          ...(this.helloCapabilities() ? { capabilities: this.helloCapabilities() } : {}),
+          ...(this.siteName ? { site: { name: this.siteName } } : {}),
           scopes: this.scopes.get(bearer) ?? ['link'],
         });
+      case 'collections':
+      case 'collections.delete':
+      case 'collection.share':
+        return this.collectionRoute(route, req, url, bearer, body, json, fail);
       case 'share': {
         if (!this.share) return fail(404, 'not_found', `${route}: no such route`);
         if (!(this.scopes.get(bearer) ?? []).includes('share')) {
@@ -501,6 +660,9 @@ export class FakeHost {
       }
       case 'import': {
         const id = url.searchParams.get('id') ?? '';
+        if (this.capabilities && this.capabilities.live === null) {
+          return json(403, { code: 'upgrade_required', message: 'Live artifacts need another plan.', current: { url: `${this.url}/upgrade` } });
+        }
         if (this.artifacts.has(id)) return fail(409, 'conflict', `${id} is here already.`);
         const files = new Map<string, Buffer>();
         for (const [name, read] of readZip(raw, 100 << 20)) {
@@ -594,6 +756,10 @@ export class FakeHost {
         }
       }
       case 'unpublish': {
+        if (this.failUnpublish > 0) {
+          this.failUnpublish--;
+          return fail(500, 'server_failed', 'The unpublish failed.');
+        }
         const id = String(body().id);
         if (!this.artifacts.delete(id)) return fail(404, 'not_found', 'No such artifact.');
         this.sharing.delete(id);

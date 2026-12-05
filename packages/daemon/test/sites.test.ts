@@ -282,9 +282,10 @@ test('the default site, and a person\'s choice written to the new key only', asy
   assert.equal(view.defaultSite, 'team');
   assert.equal(saved().sharing.defaultSite, 'team');
   view = await call<SitesView>(SITES_ROUTES.setDefault, { site: null });
-  // None chosen: the official site while it is on.
+  // None: the person chose no default site (written as ""), so a share names its site.
   assert.equal(saved().sharing.defaultSite, '');
-  assert.equal(view.defaultSite, 'official');
+  assert.equal(view.defaultSite, null);
+  assert.equal((await call(SHARES_ROUTES.facts, undefined, { id: artifact('No default') })).code, 'invalid_argument');
   view = await call<SitesView>(SITES_ROUTES.setDefault, { site: 'team' });
   assert.equal(view.defaultSite, 'team');
   view = await call<SitesView>(SITES_ROUTES.settings, { autoShare: 'manual' });
@@ -372,8 +373,8 @@ test('a site turned off: no card, its shares linger and can be stopped, nothing 
   let sites = await call<SitesView>(SITES_ROUTES.settings, { site: 'team', enabled: false });
   assert.equal(sites.sites.find((s) => s.id === 'team')!.enabled, false);
   assert.equal(saved().sharing.sites.team.enabled, false);
-  // It was the default: the default is cleared, and the official site is used.
-  assert.equal(saved().sharing.defaultSite, '');
+  // It was the default: the key goes (not "none"), and the official site is used.
+  assert.equal(saved().sharing.defaultSite, undefined);
   assert.equal(sites.defaultSite, 'official');
   let view = await call<SharesView>(SHARES_ROUTES.get, undefined, { id });
   assert.ok(!view.sites.some((c) => c.site.id === 'team'));

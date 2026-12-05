@@ -200,6 +200,11 @@ beyond it (running commands, sending things, opening links).
   the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.
+- **Collections** (`open-artifacts collection …`): you may make one and change one that is shared nowhere; what you
+  add to a shared one waits for the person. Sharing a collection, stopping it, `follow auto` and deleting a shared
+  one are the person's. A share or collection call that answers `scope_missing` needs this computer connected again:
+  the person runs `open-artifacts site login <site>`. One that answers `upgrade_required`: tell the person and give
+  them its address (`current.url`); do not try another way.
 - **A copy link** (`https://…/a/<id>/copy`) is an artifact someone shared to the web:
   `Artifact {action: "import", source: "<the link>"}` (or `open-artifacts import <the link>`) makes a local copy
   of it, a new artifact of this computer that opens for the person. The share page's own link (`…/a/<id>`) works too,

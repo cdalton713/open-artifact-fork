@@ -58,7 +58,10 @@ no page of its own answering 404 at `/a/<id>` and revoked once no live collectio
 another person's share and `takeDownCollection` removes a collection. The daemon's unit tests, `shell-web-share.test.mjs`,
 `share-copy.test.mjs`, `collections.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
 A test can give it a discovery document to serve (`discovery`, as a site that says what it offers) and the
-`capabilities` its `/api/v1/me` sends; by default it has neither, as the share service today.
+`capabilities` its `/api/v1/me` sends (`setCapabilities` changes them later: a plan that changed); by default it has
+neither, as the share service today. It keeps where a snapshot's page redirects (`live_url`, set with a `PATCH` when a
+snapshot is turned into a live artifact); `liveUrl: false` makes it a service from before that field (a `PATCH` with it
+is 400 `invalid_request`).
 
 `lib/fake-claude-server.mjs` is a fake of claude.ai's shared artifacts, what `open-artifacts import` reads to copy a
 design canvas shared there (on `127.0.0.1`). `add` serves an artifact: its page (`/artifact/<id>`) names a content
@@ -376,6 +379,14 @@ it. Nothing calls claude.ai.
 - The Trash tab opened while a move to the trash is still on its way: the page's own requests are held so the list the tab reads before the move answers after the list read once the move is done. The artifact stays listed in the trash, both with the trash not yet loaded on the page and with it loaded, and "Delete forever" on it asks first. Before, the older list answered last and took it out of the view.
 - Search and filters: two more uploads, renamed and one pinned through the page's API. Typing in the search box keeps the card whose title has the words, whatever their case, and says "1 of N"; Escape clears it. The filter menu's "Pinned only" keeps the pinned one and the button counts the filter. A search that leaves nothing says so, and "Clear search and filters" brings every card back with nothing picked.
 
+**A collection page on a cloud host** (`host-collection-page.test.mjs`, Chrome only)
+
+- The real host with three imported samples (a whiteboard, a doc, slides). The owner signs in and makes a collection through the API: the board and the doc with no section, the slides in a section "Talks".
+- Wide (1280 px): `/c/<id>` shows the rail (title, description, count, the items in order, the section heading, the home link) and the Shell beside it, with the first item open in its frame on its content origin. The page answers `X-Frame-Options: DENY`. Pressing the doc in the rail goes to `/c/<id>/<doc>` by plain navigation, and that item is marked `aria-current="page"`. Screenshots: light, dark, the doc.
+- Narrow (390 × 844): no rail; a bar shows the title, "1 / 3" and previous / next, and the Shell starts below it. The list button opens the drawer with the focus on the open item; Escape closes it and gives the focus back to the button; a press beside the panel (over the Shell's frame) closes it too; Next goes to "2 / 3". Screenshots: the bar, the drawer open.
+- With JavaScript off, the page still lists the same links.
+- Someone not signed in is sent to sign in (303).
+
 **`return_to` stays on a cloud host** (`host-return-to.test.mjs`; the HTTP case needs no browser)
 
 - The real host on a free port with an owner key, and a second small server on `127.0.0.1` standing in for another site (the host is on `localhost`): it counts every request that reaches it, and nothing leaves this computer. The values tried name that server: paths whose dot segments go when they are resolved (`/.//host/x`, `/..//host/x`, `/a/..//host/x`, `/%2e//host/x`, `/%2e%2e//host/x?x=1#y`), which leaves `//host/x`, and the plain ones (`//host/x`, `/\host/x`, `http://host/x`).
@@ -624,6 +635,7 @@ it. Nothing calls claude.ai.
 - `share <id> --own-link on`: that member's own page answers 200. `share <id> --stop` on another: its share is revoked, its address in the collection answers 404, and it is hidden in the collection (`left_out`).
 - Inside an agent's session (`CLAUDECODE=1`): `collection share` is refused with the person's-decision message, an add to the shared collection answers `waiting` (the deck is not added), and `remove` and `delete` fail.
 - `collection share <id> --stop`: the collection's link answers 404, the member with no page of its own is revoked and forgotten in its record, the one with its own link stays live; `collection delete` then forgets it.
+- A live site whose live artifacts take collections (the fake Link host of the daemon's unit tests, with `share` and `collections` on), added as `lab`: `collection share <id> --site lab --sync live` without `--yes` asks first and names the deck it would publish; with `--yes` the deck is published there, the site keeps the collection under the same `col_` id with the deck in it, and the answer says its sharing is managed from here. `share <deck> --status --site lab` lists that site only (it listed every site). `--stop` moves the collection to the trash on the site; the deck stays live.
 
 **Making a copy from a copy link** (`share-copy.test.mjs`; the last case in Chrome)
 

@@ -375,7 +375,8 @@ dashboard with a live connector was published while writing this guide).
   `remote auto on`.
 
 - **Letting an agent publish.** By default `Artifact {action: "share", url, cloud: "<site>"}` is refused with
-  "Only the person publishes an artifact to the cloud". The person can allow it for one site in
+  "Only the person publishes an artifact to the cloud". The person can allow it for one site with
+  `open-artifacts site <site> --agent-may-publish on` in their own terminal, which writes it to
   `<OPEN_ARTIFACTS_HOME>/settings.json`: `{"sharing": {"sites": {"work": {"agentMayPublish": true}}}}`; the older
   `{"remotes": {"work": {"agentMayPublish": true}}}` is still read. Not run here.
 

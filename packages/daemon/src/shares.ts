@@ -13,6 +13,10 @@
  * may be a member of collections shared on its site (`collections.ts`); one with no page of its own
  * (`visibility: 'collection'`) is reached only through them.
  *
+ * On a site that offers both, a snapshot can be turned into a live artifact and back (`shares.start` with the other
+ * `sync`; this computer does it): the snapshot's link then redirects to the live artifact (`live_url` at the service),
+ * the record keeps both, and the site shows one share, the live one ({@link ShareTarget.redirectedFrom}).
+ *
  * A live share's access (general access, links, people) is the site's. Where the site has `link.share` and this
  * computer's token the `share` scope (`link.hello`), it is read and changed from here ({@link ShareSiteView.manage}
  * `here`); the site's answer is kept a few seconds, and a slow site never holds up the Share panel.
@@ -27,12 +31,14 @@ import {
   artifactUrl,
   roleStanding,
   syncModesOf,
+  syncStanding,
   type ArtifactRecord,
   type GeneralAccess,
   type OptionStanding,
   type ShareFacts,
   type ShareListed,
   type ShareRequest,
+  type ShareConvertFacts,
   type ShareRole,
   type ShareSettingsRequest,
   type ShareSiteView,
@@ -176,6 +182,15 @@ function standingRefusal(standing: OptionStanding, what: string, site: string): 
   return new OpenArtifactsError('unsupported', why[standing], { status: 422 });
 }
 
+/** Sharing live on a site whose plan for this account has none: `current.url` is where to upgrade. Nothing was sent. */
+function upgradeRequired(site: string, url: string | undefined): OpenArtifactsError {
+  return new OpenArtifactsError('upgrade_required', `Live artifacts on ${site} need another plan of your account there.`, {
+    status: 403,
+    fix: url ? `Upgrade at ${url}, or share it as a snapshot.` : `Change the plan on ${site}, or share it as a snapshot.`,
+    current: { url: url ?? null },
+  });
+}
+
 /** The daemon's shares. */
 export class Shares {
   private readonly o: SharesOptions;
@@ -201,9 +216,14 @@ export class Shares {
     return record.share ? this.sites.siteIdOfEndpoint(record.share.endpoint) : null;
   }
 
-  /** The site id of the artifact's live share (its remote's name), or `null`. */
+  /** The site id of the artifact's live share (the site connected through its remote), or `null`. */
   private liveSite(record: ArtifactRecord): string | null {
-    return record.remote?.name ?? null;
+    return record.remote ? this.sites.siteIdOfRemote(record.remote.name) : null;
+  }
+
+  /** The snapshot was turned into the live artifact on the same site: its link redirects there (`live_url`). */
+  private converted(record: ArtifactRecord): boolean {
+    return !!record.share?.live_url && !!record.remote && this.snapshotSite(record) === this.liveSite(record);
   }
 
   /** What lists show of the artifact's shares (`ArtifactView.shares`), in the sites' order. No network, no type server. */
@@ -211,7 +231,8 @@ export class Shares {
     const out: ShareTargetSummary[] = [];
     // The network's links carry their tokens: a list never shows them (the Share panel asks `shares`).
     if (this.o.sharedOnLan(record)) out.push({ site: LOCAL_SITE, sync: 'live', url: null, access: 'link', state: 'on' });
-    if (record.share) {
+    // A snapshot turned into the live artifact is shown once, as the live share.
+    if (record.share && !this.converted(record)) {
       const working = this.o.webShare.status(record.id).progress;
       const site = this.sites.siteIdOfEndpoint(record.share.endpoint);
       const inside = record.share.visibility === 'collection' ? (this.o.memberOf?.(record.id, site)[0]?.url ?? null) : null;
@@ -232,7 +253,7 @@ export class Shares {
       const kept = this.liveSharing.get(record.id)?.view;
       const known = kept ? liveAccessOf(kept) : null;
       out.push({
-        site: record.remote.name,
+        site: this.sites.siteIdOfRemote(record.remote.name),
         sync: 'live',
         url: record.remote.url,
         access: known?.access ?? 'restricted',
@@ -347,14 +368,21 @@ export class Shares {
     const autoPending = this.o.link.autoPending(record);
     // Its access as the site says it, where this computer may read it; else as a new publish starts there: restricted.
     const known = sharing ? liveAccessOf(sharing) : null;
+    const site = this.sites.siteIdOfRemote(record.remote.name);
+    const entry = this.sites.get(site);
+    const caps = entry ? this.sites.caps(entry) : {};
+    const locked = this.lockedOf(record, site, caps);
     return {
       target: {
-        site: record.remote.name,
+        site,
         sync: 'live',
         url: known?.link ?? record.remote.url,
         access: known?.access ?? 'restricted',
         ...(known?.role ? { role: known.role } : {}),
         ...(known ? { links: known.links, people: known.people } : {}),
+        ...(caps.live ? { guests: caps.live.guests !== false } : {}),
+        ...(this.converted(record) ? { redirectedFrom: record.share!.url } : {}),
+        ...(locked ? { locked } : {}),
         synced_at: record.remote.syncedAt,
         pending: status?.pending.length ?? 0,
         state: status?.lastError ? 'failed' : 'on',
@@ -370,6 +398,24 @@ export class Shares {
         dataPublish: data ? data.publish : null,
         ...(autoPending ? { autoPending: true } : {}),
       },
+    };
+  }
+
+  /**
+   * A live share on a site whose plan for this account no longer has live artifacts (`SiteCaps.upgrade`): the site keeps
+   * it read-only. Nothing changes by itself; the person upgrades, or turns it back into a snapshot where the site takes
+   * them.
+   */
+  private lockedOf(record: ArtifactRecord, site: string, caps: ReturnType<SiteRegistry['caps']>): ShareTarget['locked'] | null {
+    if (syncStanding(caps, 'live') !== 'upgrade') return null;
+    const url = caps.upgrade?.url;
+    const snapshot = !!caps.snapshot;
+    return {
+      code: 'upgrade_required',
+      message: `${site} keeps it read-only: this account's plan there no longer has live artifacts.`,
+      fix: snapshot ? `Turn it back into a snapshot: open-artifacts share ${record.id} --site ${site} --sync snapshot${url ? `, or upgrade at ${url}` : ''}.` : url ? `Upgrade at ${url}.` : `Change the plan on ${site}.`,
+      ...(url ? { url } : {}),
+      snapshot,
     };
   }
 
@@ -583,24 +629,73 @@ export class Shares {
     const entry = this.site(rawSite);
     if (entry.id === LOCAL_SITE) throw new OpenArtifactsError('invalid_argument', 'Sharing on this network needs no confirmation: nothing leaves this computer.');
     const sync = this.syncFor(record, entry, rawSync);
-    if (sync === 'snapshot') return { id: record.id, site: entry.id, sync, snapshot: await this.o.webShare.facts(record.id, entry.url) };
+    const convert = this.convertFacts(record, entry, sync);
+    if (sync === 'snapshot') return { id: record.id, site: entry.id, sync, snapshot: await this.o.webShare.facts(record.id, entry.url), ...(convert ? { convert } : {}) };
     const remote = entry.remote ? this.o.link.remotes.get(entry.remote) : null;
     const signedIn = !!remote?.refreshToken;
     const data = record.type === DATA_TYPE ? this.o.dataStatus(record.id) : null;
     const user = signedIn && remote?.user ? remote.user : null;
+    const caps = this.sites.caps(entry);
     return {
       id: record.id,
       site: entry.id,
       sync,
       live: {
-        host: entry.url!,
+        host: entry.liveUrl ?? entry.url!,
         signedIn,
         user: user ? { name: user.name || user.id, ...(typeof (user as { email?: unknown }).email === 'string' ? { email: (user as { email: string }).email } : {}) } : null,
         asksForData: !!data?.live && !data.publish,
         // Whether the site has the type already is known only when it is sent: a custom type may need to go too.
         sendsType: this.o.customType(record),
+        ...(caps.live ? { guests: caps.live.guests !== false } : {}),
       },
+      ...(convert ? { convert } : {}),
     };
+  }
+
+  /** Which way a `shares.start` with `sync` turns the artifact's share on the site, or `null` when it starts one. */
+  private conversion(record: ArtifactRecord, entry: SiteEntry, sync: SyncMode): 'toLive' | 'toSnapshot' | null {
+    if (entry.id === LOCAL_SITE) return null;
+    const live = !!entry.remote && record.remote?.name === entry.remote;
+    const snapshot = !!record.share && this.snapshotSite(record) === entry.id;
+    // A snapshot whose link does not redirect yet (also one whose service could not be told before: told again).
+    if (sync === 'live' && snapshot && !record.share!.live_url) return 'toLive';
+    if (sync === 'snapshot' && live) return 'toSnapshot';
+    return null;
+  }
+
+  /** What the confirmation before turning the share into the other way says. */
+  private convertFacts(record: ArtifactRecord, entry: SiteEntry, sync: SyncMode): ShareConvertFacts | null {
+    const way = this.conversion(record, entry, sync);
+    if (way === 'toLive') {
+      const guests = this.sites.caps(entry).live?.guests;
+      return {
+        from: 'snapshot',
+        to: 'live',
+        url: record.share!.url,
+        ...(guests === false ? { guests: false } : {}),
+        steps: [
+          `The artifact is published to ${entry.id} through Link: the site's copy becomes the original, and this folder a working copy that syncs with it.`,
+          `The snapshot link ${record.share!.url} redirects to the live artifact; its automatic updates stop.`,
+          guests === false ? 'Only people signed in to the site can open it with the link.' : 'People with the link open the live artifact.',
+        ],
+      };
+    }
+    if (way === 'toSnapshot') {
+      const snapshot = record.share && this.snapshotSite(record) === entry.id ? record.share : null;
+      return {
+        from: 'live',
+        to: 'snapshot',
+        url: snapshot?.url ?? record.remote!.url,
+        steps: [
+          `The latest is brought from ${entry.id} first.`,
+          snapshot ? `It is sent as a new revision of the snapshot at ${snapshot.url}.` : `It is shared as a snapshot on ${entry.id} (a new link).`,
+          ...(snapshot?.live_url ? ['The snapshot link stops redirecting to the live artifact.'] : []),
+          `The live artifact is taken off ${entry.id}: its comments there and the people it was shared with go with it.`,
+        ],
+      };
+    }
+    return null;
   }
 
   /** The way to share the artifact on the site: the one asked for (checked), else the first the site offers. */
@@ -613,6 +708,7 @@ export class Shares {
     }
     const caps = this.sites.caps(entry);
     const offered = syncModesOf(caps);
+    if (asked === 'live' && syncStanding(caps, 'live') === 'upgrade') throw upgradeRequired(entry.id, caps.upgrade?.url);
     if (asked) {
       if (asked === 'live' && !entry.remote && !caps.live) throw new OpenArtifactsError('unsupported', `${entry.id} does not offer live artifacts.`, { status: 422 });
       if (asked === 'snapshot' && !caps.snapshot) throw new OpenArtifactsError('unsupported', `${entry.id} does not take snapshots.`, { status: 422 });
@@ -629,7 +725,7 @@ export class Shares {
   }
 
   /** `POST shares.start`. */
-  async start(body: Partial<ShareStartRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode }> {
+  async start(body: Partial<ShareStartRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode; converted?: true }> {
     const record = this.o.store.require(body.id ?? body.url);
     const entry = this.site(body.site);
     this.requireEnabled(entry);
@@ -646,6 +742,13 @@ export class Shares {
     const allowCopy = bool(body.allow_copy, 'allow_copy');
     const data = bool(body.data, 'data');
     const withType = bool(body.withType, 'withType');
+    const way = this.conversion(record, entry, sync);
+    if (way === 'toSnapshot') {
+      if (access !== undefined || role !== undefined) throw new OpenArtifactsError('invalid_argument', 'A snapshot is shared by its link: access and role are not set when a live artifact turns back into one.');
+      await this.toSnapshot(record, entry, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}) });
+      return { view: await this.view(record.id), site: entry.id, sync, converted: true };
+    }
+    let warnings: string[] = [];
     if (entry.id === LOCAL_SITE) {
       if (access && access !== 'link') {
         throw new OpenArtifactsError('unsupported', 'On this network an artifact is shared by its links: access is link.', { status: 422 });
@@ -692,6 +795,7 @@ export class Shares {
         }
       }
       const next = await this.o.link.publish(record, entry.remote, { withType: withType === true });
+      if (way === 'toLive') warnings = await this.redirectSnapshot(next, entry);
       if (next.type === DATA_TYPE && data === true && next.dataPublish !== true) await this.o.confirmData(next.id, true).catch(() => undefined);
       if (access !== undefined || role !== undefined) {
         const giving = access ?? 'link';
@@ -699,7 +803,88 @@ export class Shares {
         this.o.changed(record.id);
       }
     }
-    return { view: await this.view(record.id), site: entry.id, sync };
+    const view = await this.view(record.id);
+    if (warnings.length) view.warnings = warnings;
+    return { view, site: entry.id, sync, ...(way ? { converted: true as const } : {}) };
+  }
+
+  /**
+   * After a snapshot was published live on its site: has the service redirect the snapshot's link there. What fails is
+   * said, not thrown: the live share stands, and the snapshot link stays as it was (the same command tells it again).
+   */
+  private async redirectSnapshot(record: ArtifactRecord, entry: SiteEntry): Promise<string[]> {
+    const share = record.share;
+    const live = record.remote?.url;
+    if (!share || !live) return [];
+    try {
+      await this.o.webShare.setLiveUrl(record.id, live);
+      this.o.changed(record.id);
+      return [];
+    } catch (error) {
+      this.o.log(`shares: could not have ${share.url} redirect to ${live}: ${message(error)}`);
+      if ((error as OpenArtifactsError).code === 'unsupported') {
+        return [`${entry.id}'s share service is older than redirecting a snapshot link: the live artifact is at ${live}, and ${share.url} still shows the snapshot (stop it when you no longer want it).`];
+      }
+      return [`The snapshot link ${share.url} could not be pointed at the live artifact (${message(error)}): the live artifact is at ${live}. Run the same command again to try once more.`];
+    }
+  }
+
+  /**
+   * Turns a live artifact back into a snapshot on its site, in order: brings the latest from the site, sends it as a
+   * new revision of the snapshot (or shares it as one), ends the snapshot link's redirect, then takes the live artifact
+   * off. Stops at the first failure and says what was done: the snapshot link never redirects to an artifact that is gone.
+   */
+  private async toSnapshot(record: ArtifactRecord, entry: SiteEntry, options: { allow_copy?: boolean; title?: string }): Promise<void> {
+    const at = this.snapshotSite(record);
+    if (record.share && at !== entry.id) {
+      throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} has its snapshot on ${at} already: an artifact has one snapshot on the web.`, {
+        status: 409,
+        fix: `Stop it there first (open-artifacts share ${record.id} --stop --site ${at}).`,
+      });
+    }
+    const redirecting = !!record.share?.live_url;
+    const done: string[] = [];
+    const fail = (step: string, error: unknown): OpenArtifactsError => {
+      const e = error as OpenArtifactsError;
+      const so = done.length ? ` Done: ${done.join('; ')}.` : ' Nothing was changed.';
+      return new OpenArtifactsError(e?.code ?? 'error', `Could not ${step}: ${message(error)}.${so} It is still live on ${entry.id}.`, {
+        status: e?.status ?? 502,
+        fix: `Run the same command again once that is fixed: open-artifacts share ${record.id} --site ${entry.id} --sync snapshot.`,
+      });
+    };
+    await this.o.link.syncNow(record.id);
+    const synced = this.o.link.artifactStatus(record.id);
+    if (synced?.lastError) throw fail(`bring the latest from ${entry.id}`, new OpenArtifactsError(synced.code ?? 'connect_failed', synced.lastError));
+    done.push(`the latest was brought from ${entry.id}`);
+    try {
+      if (record.share) await this.o.webShare.update(record.id);
+      else {
+        this.starting.set(record.id, entry.id);
+        try {
+          await this.o.webShare.share(record.id, { endpoint: entry.url!, ...options });
+        } finally {
+          this.starting.delete(record.id);
+        }
+      }
+    } catch (error) {
+      throw fail(record.share ? 'send a new revision of the snapshot' : `share it as a snapshot on ${entry.id}`, error);
+    }
+    done.push(record.share ? 'a new revision of the snapshot was sent' : `it was shared as a snapshot at ${this.o.store.get(record.id)?.share?.url}`);
+    if (redirecting || this.o.store.get(record.id)?.share?.live_url) {
+      try {
+        await this.o.webShare.setLiveUrl(record.id, null);
+      } catch (error) {
+        throw fail('stop the snapshot link redirecting to the live artifact', error);
+      }
+      done.push('the snapshot link no longer redirects');
+    }
+    try {
+      await this.o.link.unpublish(this.o.store.require(record.id));
+    } catch (error) {
+      throw fail(`take the live artifact off ${entry.id}`, error);
+    }
+    this.liveSharing.delete(record.id);
+    this.o.changed(record.id);
   }
 
   /** `POST shares.update`: a new revision (`snapshot`) or a sync now (`live`). */
@@ -829,10 +1014,10 @@ export class Shares {
     // A share at an address no site has any more is named by that address (`lingering`).
     const at = this.snapshotSite(record);
     if (typeof given === 'string' && at === given && record.share) {
-      return { id: given, url: given, builtin: false, enabled: false, lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
+      return { id: given, url: given, liveUrl: null, builtin: false, enabled: false, lockedOff: false, remote: null, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
     }
     if (typeof given === 'string' && record.remote?.name === given) {
-      return { id: given, url: record.remote.host, builtin: false, enabled: false, lockedOff: false, remote: given, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
+      return { id: given, url: record.remote.host, liveUrl: record.remote.host, builtin: false, enabled: false, lockedOff: false, remote: given, configured: false, legacyEndpoint: false, addedAt: null, preset: false, insecure: false, agentMayPublish: false };
     }
     return this.sites.require(given);
   }
@@ -854,7 +1039,20 @@ export class Shares {
         })(),
       };
     }
-    if (entry.remote && record.remote?.name === entry.remote) return { sync: 'live', done: this.o.link.unpublish(record) };
+    if (entry.remote && record.remote?.name === entry.remote) {
+      // A snapshot turned into it: its link goes first, so it never redirects to an artifact that is gone.
+      if (this.converted(record)) {
+        return {
+          sync: 'live',
+          done: (async () => {
+            this.starting.delete(record.id);
+            await this.o.webShare.stop(record.id);
+            return this.o.link.unpublish(this.o.store.require(record.id));
+          })(),
+        };
+      }
+      return { sync: 'live', done: this.o.link.unpublish(record) };
+    }
     if (record.share && this.snapshotSite(record) === entry.id) {
       this.starting.delete(record.id);
       return { sync: 'snapshot', done: this.o.webShare.stop(record.id) };

@@ -16,7 +16,8 @@ Each is `/api/open-artifacts.<name>` on the daemon (`WEB_SHARE_ROUTES`). They ar
   other origin, an artifact's page included, is refused `403`.
 - **Agents:** `webshare.signin`, `.start`, `.update`, `.stop` and `.settings` are refused (`403 not_granted`) when the
   request carries `X-Open-Artifacts-Agent` (a command run inside an agent's session). No MCP tool reaches any of them.
-- **Turned off:** with `share.enabled` false, every route but `.account`, `.status`, `.signout`, `.signin.wait` and
+- **Turned off:** with sharing to the web turned off (`sharing.enabled` false, or the older `share.enabled` while that is
+  unset), every route but `.account`, `.status`, `.signout`, `.signin.wait` and
   `.signin.cancel` answers `403 share_disabled`.
 - **Method:** `.account`, `.status`, `.facts` and `.list` are `GET`; the others are `POST` with a JSON body. Another
   method is `405`.
@@ -82,7 +83,13 @@ person's page for their shares, `<endpoint>/account` (**Manage all shares**).
 | `PUT <upload_url>/<path>` | One file, with `x-oa-sha256`. At most 6 at a time, retried on a lost connection, a server failure, `rate_limited` (after `retry-after`), `checksum_mismatch` and a timeout. |
 | `PUT …/preview` | A PNG or JPEG of at most 1 MiB (sent only when the artifact has a fresh thumbnail in one of them). |
 | `POST …/commit` | Makes the revision live. `incomplete` names the `missing` files, which are sent and the commit tried again. |
-| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`), stop, list. |
+| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`, `visibility`, `live_url`), stop, list. |
+| `POST /collections`; `GET`, `PATCH`, `DELETE /collections/<id>`; `PUT /collections/<id>/items` | A collection of shares (on a service that offers them): make, read, change (`title`, `description`, `sections`, `cover`), take down, and set its whole ordered list of members. |
+
+`live_url` is sent when the person turns a snapshot into a live artifact on the same site, and its page should then
+redirect there (the address on the site's live origin), and `null` when it is turned back. A service from before the
+field answers `400 invalid_request`: the client leaves the share as it was and says that its link keeps showing the
+snapshot. The share's `live_url`, as the service answers it, is kept with the share here.
 
 The manifest lists each file's `path`, `size` and `sha256`, and for an upload its `source` and `content_type`; it
 never carries a path on this computer. An upload is found as the type server finds it: `_blobs/<id>.<ext>`, or a bare

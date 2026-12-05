@@ -854,6 +854,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       changed: (ids) => {
         for (const id of ids) this.broadcast({ type: 'artifacts/changed', id });
       },
+      link: this.link,
       log,
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
     });
@@ -3181,8 +3182,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       }
       case S.remove: {
         const removed = await sites.remove(body.site, body.force === true);
-        this.log(`audit: removed the site ${removed.removed}${removed.unlinked.length ? ` (left local only: ${removed.unlinked.join(', ')})` : ''}, asked by ${who()}`);
-        return sendJson(res, 200, { ...(await sites.list()), unlinked: removed.unlinked });
+        this.log(`audit: removed the site ${removed.removed}${removed.unlinked.length ? ` (left local only: ${removed.unlinked.join(', ')})` : ''}${removed.autoShareOff ? '; automatic publishing is off' : ''}, asked by ${who()}`);
+        return sendJson(res, 200, { ...(await sites.list()), unlinked: removed.unlinked, ...(removed.autoShareOff ? { autoShareOff: true } : {}) });
       }
       case S.setDefault: {
         const site = body.site === null || body.site === '' ? null : body.site;
@@ -3259,7 +3260,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case H.start: {
         const record = this.store.require(body.id ?? body.url);
         const done = await shares.start(body);
-        this.log(`audit: shared ${record.id} on ${done.site} (${done.sync}), asked by ${who()}`);
+        this.log(`audit: ${done.converted ? 'turned' : 'shared'} ${record.id} on ${done.site} ${done.converted ? `into ${done.sync === 'live' ? 'a live artifact' : 'a snapshot'}` : `(${done.sync})`}, asked by ${who()}`);
         return sendJson(res, 200, done.view);
       }
       case H.update: {
@@ -3286,9 +3287,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   /**
    * `collections.*` (`COLLECTIONS_ROUTES`). Reading, making and changing a collection are open as the Library API is,
-   * with the agent's rules where the caller says it runs inside an agent's session (`collections.ts`). Sharing one
-   * (`collections.share*`) is gated as `shares.*`: the origin check, refused to an agent's session, an `audit:` line
-   * each.
+   * with the agent's rules where the caller says it runs inside an agent's session (`collections.ts`); every write
+   * comes from the command line or this daemon's own pages (the origin check: it can change what is shared). Sharing
+   * one (`collections.share*`) is gated as `shares.*`: the origin check, refused to an agent's session, an `audit:`
+   * line each.
    */
   private async collectionsCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
     const C = COLLECTIONS_ROUTES;
@@ -3306,6 +3308,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     } else if (reads.includes(name) !== get) {
       req.resume();
       throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
+    } else if (!get) {
+      // Every write (create, update, delete, items) can change what is shared: never from a page of another origin.
+      const refusal = this.originRefusal(req, name);
+      if (refusal) {
+        req.resume();
+        return sendJson(res, 403, { code: 'not_granted', message: refusal });
+      }
     }
     const body = get ? {} : await readJsonBody<Record<string, unknown>>(req);
     const collections = this.collections;
@@ -3338,7 +3347,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         return sendJson(res, 200, done);
       }
       case C.shareFacts:
-        return sendJson(res, 200, await collections.shareFacts(query('id'), query('site')));
+        return sendJson(res, 200, await collections.shareFacts(query('id'), query('site'), query('sync')));
       case C.shareStatus:
         return sendJson(res, 200, await collections.shareStatus(query('id'), query('fresh') === '1'));
       case C.share: {

@@ -1204,6 +1204,16 @@ export class LinkHub {
     return hello && typeof hello === 'object' && 'capabilities' in hello ? (hello.capabilities ?? null) : null;
   }
 
+  /**
+   * The name the site gives itself in its last `link.hello` (`site.name`, which a host may send), cut to one line of
+   * at most 80 characters; `null` when none was read or it gives none.
+   */
+  helloSiteName(name: string): string | null {
+    const site = (this.hellos.get(name)?.hello as { site?: { name?: unknown } } | undefined)?.site;
+    const raw = typeof site?.name === 'string' ? plainText(site.name, 80).trim() : '';
+    return raw || null;
+  }
+
   /** The remote's `link.hello`, read again when it is older than `maxAgeMs` (one read at a time); kept in memory. */
   hello(name: string, maxAgeMs = 5 * 60_000, timeoutMs?: number): Promise<LinkHello> {
     const kept = this.hellos.get(name);
@@ -1250,6 +1260,24 @@ export class LinkHub {
   changeShare(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
     if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
     return this.client(record.remote.name).changeShare({ ...change, id: record.id });
+  }
+
+  /**
+   * Whether the remote's site offers its own collections to this computer (`hello.features.collections`) and its token
+   * may change them (the `share` scope), from the last `hello` kept; `null` when none is kept.
+   */
+  collectionAccess(name: string): { offered: boolean; scoped: boolean } | null {
+    const kept = this.hellos.get(name)?.hello;
+    if (!kept) return null;
+    const scopes = Array.isArray(kept.scopes) ? kept.scopes : ['link'];
+    return { offered: kept.features?.collections === 1, scoped: scopes.includes(LINK_SHARE_SCOPE) };
+  }
+
+  /** The Link client of a remote, for the site's collections (`collections.ts`). */
+  collectionsClient(name: string): Pick<LinkClient, 'collections' | 'putCollection' | 'deleteCollection' | 'collectionShareView' | 'changeCollectionShare'> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${name}.`, { status: 401, fix: `open-artifacts site login ${name}` });
+    return client;
   }
 
   /** How one published artifact syncs, as {@link status} lists it, or `null` when it is not published. */
