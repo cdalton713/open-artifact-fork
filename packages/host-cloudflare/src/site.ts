@@ -40,6 +40,7 @@ import {
   AccessCache,
   authRoutes,
   Catalog,
+  collectionRoutes,
   ConfigError,
   PluginConfigError,
   contentOriginOf,
@@ -160,6 +161,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
   shareRoutes(router);
+  collectionRoutes(router);
   linkRoutes(router);
   connectedAppRoutes(router);
   cloudflareLinkRoutes(router, site);

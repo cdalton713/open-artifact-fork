@@ -8,7 +8,9 @@
  * - {@link authenticate} looks at, in order: `Authorization: Bearer <access
  *   token>` (an agent, only where the caller takes agents: `{agents: true}`),
  *   the session cookie (a user), the artifact's guest cookie (decision 18;
- *   only when an artifact is named). A user session wins over a guest cookie.
+ *   only when an artifact is named), or the guest cookie of a collection that
+ *   holds it (the collection's guest; with both, the link that gives more
+ *   now). A user session wins over a guest cookie.
  *   A credential that is expired, revoked, unknown or belongs to a disabled
  *   user counts as none, but the answer says so (`invalid`), so a Bearer
  *   caller can be answered 401.
@@ -30,9 +32,10 @@
  *   not ours there and is ignored.
  */
 
-import { contentHostLabel } from '@openartifactsai/protocol';
+import { COLLECTION_ID, contentHostLabel } from '@openartifactsai/protocol';
+import { capRole } from '../authz/roles.ts';
 import { httpError, parseCookies, serializeCookie, sessionCookie, type BaseCtx, type CookieOptions } from '../http.ts';
-import type { HostConfig, Principal, UserPrincipal, UserRecord } from '../types.ts';
+import type { GuestRecord, HostConfig, Principal, UserPrincipal, UserRecord } from '../types.ts';
 import { signInWith } from './accounts.ts';
 import { SignInError, type SignInFailure } from './errors.ts';
 import { providersOf, type ExternalIdentity } from './provider.ts';
@@ -120,6 +123,68 @@ export function guestCookie(config: Pick<HostConfig, 'appOrigin'>, artifactId: s
   return { name, options: { path: '/', secure, httpOnly: true, sameSite: 'Lax', maxAge: GUEST_COOKIE_MAX_AGE } };
 }
 
+/**
+ * The guest cookie of a collection on the app origin: `oa_cguest_<col-…>` (`__Host-` prefixed and `Secure` on
+ * https), as an artifact's ({@link guestCookie}). A request for any artifact the collection holds carries it, and the
+ * guest is the collection's there (see {@link authenticate}).
+ */
+export function collectionGuestCookie(config: Pick<HostConfig, 'appOrigin'>, collectionId: string): { name: string; options: CookieOptions } {
+  if (!COLLECTION_ID.test(collectionId)) throw new TypeError(`Not a collection id: ${collectionId}`);
+  const secure = config.appOrigin.startsWith('https:');
+  const name = `${secure ? '__Host-' : ''}oa_cguest_${collectionId.replace('_', '-')}`;
+  return { name, options: { path: '/', secure, httpOnly: true, sameSite: 'Lax', maxAge: GUEST_COOKIE_MAX_AGE } };
+}
+
+/** A collection guest cookie's name → the collection id (null for any other cookie). */
+const COLLECTION_GUEST_COOKIE = /^(?:__Host-)?oa_cguest_col-([a-z0-9]{12})$/;
+/** The most collection guest cookies one request is checked for (each is a lookup). */
+const MAX_COLLECTION_GUEST_COOKIES = 16;
+
+const RANK = { viewer: 1, commenter: 2, editor: 3 } as const;
+
+/**
+ * How much a guest's link gives now (0: nothing): its role, capped at the site's maximum, while the link is on and
+ * its artifact or collection is neither restricted nor in the trash.
+ */
+async function guestStanding(ctx: BaseCtx, guest: GuestRecord): Promise<number> {
+  const link = await ctx.catalog.getLink(guest.linkId);
+  if (!link || !link.enabled) return 0;
+  const object = COLLECTION_ID.test(guest.artifactId) ? await ctx.catalog.getCollection(guest.artifactId) : await ctx.catalog.getArtifact(guest.artifactId);
+  if (!object || object.trashedAt !== null || object.generalAccess === 'restricted') return 0;
+  return RANK[capRole(link.role, ctx.config.linkMaxRole) as keyof typeof RANK];
+}
+
+/**
+ * The guest of a collection that holds `artifactId`, by the request's collection guest cookies: the one whose link
+ * gives the most now (null when none is a guest of such a collection). A cookie whose secret the site does not know is
+ * reported in `invalid`.
+ */
+async function collectionGuestOf(ctx: BaseCtx, cookies: Record<string, string>, artifactId: string, invalid: CredentialKind[]): Promise<GuestRecord | null> {
+  const guests: GuestRecord[] = [];
+  let checked = 0;
+  for (const [name, secret] of Object.entries(cookies)) {
+    const collectionId = COLLECTION_GUEST_COOKIE.exec(name)?.[1];
+    if (!collectionId || !secret) continue;
+    if (++checked > MAX_COLLECTION_GUEST_COOKIES) break;
+    const guest = await ctx.catalog.findGuestBySecret(secret);
+    if (guest && guest.artifactId === `col_${collectionId}`) guests.push(guest);
+    else if (!invalid.includes('guest')) invalid.push('guest');
+  }
+  if (guests.length === 0) return null;
+  const holding = new Set((await ctx.catalog.collectionsOfHolding(artifactId, guests.map((guest) => guest.artifactId))).map((collection) => collection.id));
+  let best: GuestRecord | null = null;
+  let bestStanding = 0;
+  for (const guest of guests) {
+    if (!holding.has(guest.artifactId)) continue;
+    const standing = guests.length === 1 ? 1 : await guestStanding(ctx, guest);
+    if (!best || standing > bestStanding) {
+      best = guest;
+      bestStanding = standing;
+    }
+  }
+  return best;
+}
+
 const ANONYMOUS: Principal = { kind: 'anonymous' };
 
 /** Whether a request carries an `Authorization: Bearer …` credential. */
@@ -167,14 +232,30 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
   const refused = signed.refused ? { refused: signed.refused } : {};
 
   if (options.artifactId) {
-    const secret = parseCookies(request.headers.get('cookie'))[guestCookie(ctx.config, options.artifactId).name];
+    const cookies = parseCookies(request.headers.get('cookie'));
+    const secret = cookies[guestCookie(ctx.config, options.artifactId).name];
+    let chosen: GuestRecord | null = null;
     if (secret) {
       const guest = await catalog.findGuestBySecret(secret);
-      if (guest && guest.artifactId === options.artifactId) {
-        if (!guest.seenAt || now - Date.parse(guest.seenAt) >= SESSION_TOUCH_MS) await catalog.seeGuest(guest.id);
-        return { principal: { kind: 'guest', id: guest.id, name: guest.name, link: guest.linkId, artifact: guest.artifactId }, credential: 'guest', invalid, ...refused };
-      }
-      invalid.push('guest');
+      if (guest && guest.artifactId === options.artifactId) chosen = guest;
+      else invalid.push('guest');
+    }
+    // A guest of a collection that holds the artifact is a guest here too; with both, the link that gives more wins.
+    if (ctx.config.collections !== false) {
+      const ofCollection = await collectionGuestOf(ctx, cookies, options.artifactId, invalid);
+      if (ofCollection && (!chosen || (await guestStanding(ctx, ofCollection)) > (await guestStanding(ctx, chosen)))) chosen = ofCollection;
+    }
+    if (chosen) {
+      if (!chosen.seenAt || now - Date.parse(chosen.seenAt) >= SESSION_TOUCH_MS) await catalog.seeGuest(chosen.id);
+      const principal: Principal = {
+        kind: 'guest',
+        id: chosen.id,
+        name: chosen.name,
+        link: chosen.linkId,
+        artifact: chosen.artifactId,
+        ...(COLLECTION_ID.test(chosen.artifactId) ? { collection: chosen.artifactId } : {}),
+      };
+      return { principal, credential: 'guest', invalid, ...refused };
     }
   }
 

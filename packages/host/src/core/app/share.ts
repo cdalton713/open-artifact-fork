@@ -1,6 +1,8 @@
 /**
  * Sharing on the host: `GET`/`POST /api/open-artifacts.artifact.share` (the Share panel) and `/s/<token>` (a role
- * link, decisions 18 and 20).
+ * link, decisions 18 and 20). A collection's sharing (`collections.ts`) is the same code over the collection's row:
+ * its grants, links and guests are rows whose `artifactId` is the collection's id, and a change to it re-checks the
+ * open pages of every artifact it holds.
  *
  * Every role may read the share view (the export rule reads its settings); only a manager (the owner or a site
  * admin, signed in as a person) changes it, and a change is checked whole before any of it is applied.
@@ -11,7 +13,7 @@
  */
 
 import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
-import { shellPath } from '@openartifactsai/protocol';
+import { COLLECTION_ID, shellPath } from '@openartifactsai/protocol';
 import { principalRef, refKey, type CachedAccess } from '../authz/access.ts';
 import { capRole, roleAtLeast } from '../authz/roles.ts';
 import { readForm } from '../auth/owner-key.ts';
@@ -19,8 +21,11 @@ import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/p
 import { redirect } from '../auth/flow.ts';
 import { authenticate, guestCookie } from '../auth/session.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
-import { fetchSite, httpError, isTopLevelNavigation, json, readJson, serializeCookie, type Router } from '../http.ts';
-import type { AgentPrincipal, ArtifactRole, ArtifactRow, GrantRecord, GrantSubjectKind, LinkRecord, Principal, UserPrincipal, UserRecord } from '../types.ts';
+import { fetchSite, httpError, isTopLevelNavigation, json, parseCookies, readJson, serializeCookie, type Router } from '../http.ts';
+import type { AgentPrincipal, ArtifactRole, ArtifactRow, CollectionRow, GrantRecord, GrantSubjectKind, LinkRecord, Principal, UserPrincipal, UserRecord } from '../types.ts';
+import { DEFAULT_ARTIFACT_SETTINGS } from '../catalog/catalog.ts';
+import { collectionGuestCookie } from '../auth/session.ts';
+import { collectionRole } from '../authz/roles.ts';
 import type { ShareChanges } from '@openartifactsai/host-plugin';
 import type { BaseCtx } from '../http.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
@@ -62,6 +67,43 @@ export function mayManage(access: Pick<CachedAccess, 'principal' | 'role'>): boo
  * services' `events`, `refreshAccess` and `connected`).
  */
 export type ShareCtx = BaseCtx & Pick<AppServices, 'events' | 'refreshAccess' | 'connected'>;
+
+/** What sharing is read and changed on: an artifact, or a collection (whose sharing every artifact in it inherits). */
+export type SharedObject = { kind: 'artifact'; row: ArtifactRow } | { kind: 'collection'; row: CollectionRow };
+
+/** A collection's address on the site: `/c/<id>` (its pages are served there). */
+export function collectionPath(id: string): string {
+  return `/c/${id}`;
+}
+
+/** Most artifacts whose open pages are re-checked at the same time after a collection's change. */
+const REFRESH_AT_ONCE = 8;
+
+/**
+ * After a change to who may open these artifacts (a collection's sharing, list or trash state): re-checks their open
+ * pages (`refreshAccess`, which drops a page whose holder lost access) and tells the Library streams
+ * (`access-changed`), a few at a time. The catalog already raised their `grants_version`, so every next request is
+ * judged afresh whatever happens here; a re-check that fails is logged, not thrown.
+ */
+export async function refreshArtifacts(ctx: ShareCtx, ids: Iterable<string>): Promise<void> {
+  const queue = [...new Set(ids)];
+  const work = async (): Promise<void> => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      try {
+        await ctx.refreshAccess(id);
+      } catch (error) {
+        ctx.log(`refreshing access of ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      ctx.events.emit('access-changed', { id });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, queue.length) }, work));
+}
+
+/** The ids of every artifact a collection holds (in the trash or not). */
+export async function memberIds(ctx: Pick<BaseCtx, 'catalog'>, collectionId: string): Promise<string[]> {
+  return (await ctx.catalog.listCollectionItems(collectionId)).map(({ item }) => item.artifactId);
+}
 
 // ---- the view ------------------------------------------------------------------------------------------------------
 
@@ -133,6 +175,20 @@ export async function shareView(ctx: AppCtx, access: CachedAccess): Promise<Shar
 
 /** The share view of `artifact` for a viewer with `role` who manages it or not (see {@link shareView}). */
 export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: { role: ArtifactRole; manager: boolean }): Promise<ShareView> {
+  return objectShareView(ctx, { kind: 'artifact', row: artifact }, viewer);
+}
+
+/**
+ * The share view of a collection, as {@link shareViewOf} is an artifact's: `cloud.url` is the collection's address;
+ * a collection has no settings of its own (each artifact's own apply to it), so `cloud.settings` says the site's
+ * defaults; nobody is "online" on a collection itself.
+ */
+export async function collectionShareViewOf(ctx: ShareCtx, collection: CollectionRow, viewer: { role: ArtifactRole; manager: boolean }): Promise<ShareView> {
+  return objectShareView(ctx, { kind: 'collection', row: collection }, viewer);
+}
+
+async function objectShareView(ctx: ShareCtx, object: SharedObject, viewer: { role: ArtifactRole; manager: boolean }): Promise<ShareView> {
+  const artifact = object.row;
   const { manager } = viewer;
   const linkMap = await linksOf(ctx, artifact.id, manager);
   const linksOn = artifact.generalAccess !== 'restricted';
@@ -146,7 +202,7 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
     links[role] = { on, ...(token ? { url: linkUrl(ctx, token) } : {}) };
   }
 
-  const online = new Set((await ctx.connected(artifact.id)).map(refKey));
+  const online = new Set(object.kind === 'artifact' ? (await ctx.connected(artifact.id)).map(refKey) : []);
   const linkById = new Map([...linkMap.values()].map((l) => [l.id, l]));
   const guests: ShareGuest[] = [];
   for (const guest of await ctx.catalog.listGuests(artifact.id)) {
@@ -173,7 +229,7 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
     if (member) members.push(member);
   }
   const cloud: ShareCloudView = {
-    url: ctx.config.appOrigin + shellPath(artifact.id),
+    url: ctx.config.appOrigin + (object.kind === 'artifact' ? shellPath(artifact.id) : collectionPath(artifact.id)),
     access: artifact.generalAccess,
     owner: {
       id: artifact.ownerUser,
@@ -183,7 +239,7 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
     },
     members,
     canManage: manager,
-    settings: { ...artifact.settings },
+    settings: { ...(object.kind === 'artifact' ? object.row.settings : DEFAULT_ARTIFACT_SETTINGS) },
   };
   return { lan: false, links, guests, cloud };
 }
@@ -201,7 +257,7 @@ type Step =
   | { kind: 'guest'; id: string; role: ShareRole | null };
 
 /** A member id (`user:`, `email:`, `domain:`, `group:<provider>:<name>`) as a grant subject, checked. */
-async function subjectOf(ctx: ShareCtx, artifact: ArtifactRow, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
+async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
   const at = id.indexOf(':');
   const kind = at > 0 ? id.slice(0, at) : '';
   const value = at > 0 ? id.slice(at + 1) : '';
@@ -243,7 +299,8 @@ async function subjectOf(ctx: ShareCtx, artifact: ArtifactRow, id: string, addin
 }
 
 /** Checks a whole share change and turns it into steps; throws before anything changes. */
-async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<string, unknown>): Promise<Step[]> {
+async function checkChange(ctx: ShareCtx, object: SharedObject, body: Record<string, unknown>): Promise<Step[]> {
+  const artifact = object.row;
   const steps: Step[] = [];
   if (body.lan !== undefined) {
     if (body.lan === true) throw httpError('unsupported', 'A cloud host has no local network sharing.', { status: 400 });
@@ -252,7 +309,7 @@ async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<st
   if (body.access !== undefined) {
     const access = body.access;
     if (access !== 'restricted' && access !== 'link' && access !== 'public') throw invalid('access is restricted, link or public.');
-    if (access === 'public' && !ctx.config.publicAccess) throw httpError('not_granted', 'This host does not allow public artifacts.', { status: 403 });
+    if (access === 'public' && !ctx.config.publicAccess) throw httpError('not_granted', `This host does not allow public ${object.kind === 'artifact' ? 'artifacts' : 'collections'}.`, { status: 403 });
     steps.push({ kind: 'access', access });
   }
   if (body.members !== undefined) {
@@ -265,6 +322,7 @@ async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<st
       steps.push(role === null ? { kind: 'ungrant', ...subject } : { kind: 'grant', ...subject, role });
     }
   }
+  if (body.settings !== undefined && object.kind === 'collection') throw invalid('A collection has no sharing settings: each artifact in it keeps its own.');
   if (body.settings !== undefined) {
     if (!isRecord(body.settings)) throw invalid('settings is {viewersCanExport?, editorsCanAskAgent?}.');
     const settings: Partial<ShareCloudView['settings']> = {};
@@ -309,7 +367,7 @@ async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<st
 }
 
 /** Applies checked steps, in the order the type server's LAN sharing does: links, resets, guests. */
-async function applyChange(ctx: ShareCtx, artifact: ArtifactRow, steps: readonly Step[], by: string): Promise<void> {
+async function applyChange(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'id'>, steps: readonly Step[], by: string): Promise<void> {
   const { catalog } = ctx;
   for (const step of steps) {
     switch (step.kind) {
@@ -420,7 +478,7 @@ export type ShareActor = { via: 'site'; principal: UserPrincipal } | { via: 'lin
  * before anything changes when any of it is refused.
  */
 export async function changeShare(ctx: ShareCtx, artifact: ArtifactRow, by: ShareActor, body: Record<string, unknown>, guard: (changes: ShareChanges) => Promise<void>): Promise<void> {
-  const steps = await checkChange(ctx, artifact, body as Record<string, unknown> & Partial<ShareRequest>);
+  const steps = await checkChange(ctx, { kind: 'artifact', row: artifact }, body as Record<string, unknown> & Partial<ShareRequest>);
   if (steps.length === 0) return;
   const person = by.via === 'link' ? by.principal.user : by.principal;
   const changes = ctx.plugins ? shareChangesOf(steps) : undefined;
@@ -436,6 +494,28 @@ export async function changeShare(ctx: ShareCtx, artifact: ArtifactRow, by: Shar
   await ctx.refreshAccess(artifact.id);
   ctx.events.emit('access-changed', { id: artifact.id });
   if (changes) await announceChange(ctx, artifact, by.principal, steps, changes, before);
+}
+
+/**
+ * {@link changeShare} for a collection: the same checks (`settings` refused: a collection has none) and the same
+ * steps on the collection's grants, links and guests, asking `guard` with the changes whether or not the site runs
+ * plugins' (the caller passes the `collection.share` guard), then the audit entry (`collection.share`) and a re-check
+ * of the open pages of every artifact the collection holds. The plugins' `share.changed` and `share.invited` events
+ * are an artifact's only: they are not sent for a collection. The caller has checked that `by` may manage it.
+ */
+export async function changeCollectionShare(ctx: ShareCtx, collection: CollectionRow, by: ShareActor, body: Record<string, unknown>, guard: (changes: ShareChanges) => Promise<void>): Promise<void> {
+  const steps = await checkChange(ctx, { kind: 'collection', row: collection }, body as Record<string, unknown> & Partial<ShareRequest>);
+  if (steps.length === 0) return;
+  const person = by.via === 'link' ? by.principal.user : by.principal;
+  if (ctx.plugins) await guard(shareChangesOf(steps));
+  await applyChange(ctx, collection, steps, person.id);
+  const detail = { ...auditDetail(body), collection: collection.id };
+  await ctx.catalog.appendAudit(
+    by.via === 'link'
+      ? { actorKind: 'agent', actorId: by.principal.id, action: 'collection.share', detail: { ...detail, via: 'link', user: person.id, device: by.principal.label } }
+      : { actorKind: 'user', actorId: person.id, action: 'collection.share', detail },
+  );
+  await refreshArtifacts(ctx, await memberIds(ctx, collection.id));
 }
 
 /** Registers `GET`/`POST /api/open-artifacts.artifact.share`. */
@@ -471,6 +551,8 @@ const LINK_WORDS = {
     note: 'This browser keeps your place; the owner can remove it at any time.',
     signIn: 'Have an account? Sign in instead.',
     confirm: (who: string) => `Open it as ${who}? Your account joins this artifact through the link.`,
+    invitedCollection: (what: string) => `You were invited to ${what} the artifacts of this collection.`,
+    confirmCollection: (who: string) => `Open it as ${who}? Your account joins this collection through the link.`,
     roles: { editor: 'edit', commenter: 'comment on', viewer: 'view' } as Record<ShareRole, string>,
   },
   zh: {
@@ -482,6 +564,8 @@ const LINK_WORDS = {
     note: '这个浏览器会记住你的身份；所有者可以随时移除。',
     signIn: '有账号？改为登录。',
     confirm: (who: string) => `以 ${who} 的身份打开？你的账号会通过这个链接加入这个 artifact。`,
+    invitedCollection: (what: string) => `你被邀请${what}这个合集里的 artifact。`,
+    confirmCollection: (who: string) => `以 ${who} 的身份打开？你的账号会通过这个链接加入这个合集。`,
     roles: { editor: '编辑', commenter: '评论', viewer: '查看' } as Record<ShareRole, string>,
   },
 } satisfies Record<PageLanguage, unknown>;
@@ -492,14 +576,31 @@ async function goneLink(lang: PageLanguage): Promise<Response> {
   return htmlPage({ title: w.goneTitle, lang, status: 404, body: `<h1>${escapeHtml(w.goneTitle)}</h1><p>${escapeHtml(w.gone)}</p>` });
 }
 
-/** The link and its artifact while the link lets people in (on, its artifact there and not restricted), else null. */
-async function workingLink(ctx: AppCtx, token: string): Promise<{ link: LinkRecord; artifact: ArtifactRow } | null> {
+/**
+ * The link and its artifact (or collection) while the link lets people in (on, its artifact or collection there, not
+ * restricted, not in the trash; a collection's only while the site offers collections), else null.
+ */
+async function workingLink(ctx: AppCtx, token: string): Promise<{ link: LinkRecord; object: SharedObject } | null> {
   if (!LINK_TOKEN.test(token)) return null;
   const link = await ctx.catalog.findLinkByToken(token);
   if (!link || !link.enabled || !roleAtLeast(ctx.config.linkMaxRole, link.role)) return null;
+  if (COLLECTION_ID.test(link.artifactId)) {
+    if (ctx.config.collections === false) return null;
+    const collection = await ctx.catalog.getCollection(link.artifactId);
+    if (!collection || collection.trashedAt !== null || collection.generalAccess === 'restricted') return null;
+    return { link, object: { kind: 'collection', row: collection } };
+  }
   const artifact = await ctx.catalog.getArtifact(link.artifactId);
   if (!artifact || artifact.trashedAt !== null || artifact.generalAccess === 'restricted') return null;
-  return { link, artifact };
+  return { link, object: { kind: 'artifact', row: artifact } };
+}
+
+/** A signed-in person's role on a collection now (its grants and the links they opened on it). */
+async function personCollectionRole(ctx: AppCtx, person: UserPrincipal, collection: CollectionRow): Promise<ArtifactRole | null> {
+  const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
+  const [grants, mine] = await Promise.all([ctx.catalog.grantsMatching(query, { objects: [collection.id] }), ctx.catalog.listUserGuests(person.id, collection.id)]);
+  const links = mine.length > 0 ? await ctx.catalog.listLinks(collection.id) : [];
+  return collectionRole(person, collection, grants, ctx.config, { links, userLinks: mine.map((row) => row.linkId), now: ctx.now() });
 }
 
 /** Where a join lands: the artifact's Shell, with a Docs tab or comment passed on. */
@@ -527,7 +628,9 @@ export function linkRoutes(router: Router<AppCtx>): void {
     const lang = pageLanguage(request);
     const found = await workingLink(ctx, ctx.params.token ?? '');
     if (!found) return goneLink(lang);
-    const { link, artifact } = found;
+    if (found.object.kind === 'collection') return joinCollection(request, ctx, found.link, found.object.row, lang);
+    const { link } = found;
+    const artifact = found.object.row;
     const to = destinationOf(request, artifact);
     const role = capRole(link.role, ctx.config.linkMaxRole);
     const auth = await authenticate(request, ctx, { artifactId: artifact.id });
@@ -588,4 +691,64 @@ export function linkRoutes(router: Router<AppCtx>): void {
   };
   router.get('/s/:token', handle);
   router.post('/s/:token', handle);
+}
+
+/**
+ * `/s/<token>` of a collection's link: as an artifact's, but the guest is the collection's (the cookie
+ * `oa_cguest_<id>`, or a signed-in person's guest row on it), with that link's role on every artifact the collection
+ * holds while the link works; both land on the collection's address.
+ */
+async function joinCollection(request: Request, ctx: AppCtx, link: LinkRecord, collection: CollectionRow, lang: PageLanguage): Promise<Response> {
+  const to = collectionPath(collection.id);
+  const role = capRole(link.role, ctx.config.linkMaxRole);
+  const auth = await authenticate(request, ctx);
+  const person = personOf(auth.principal);
+  const w = LINK_WORDS[lang];
+  const invited = w.invitedCollection(w.roles[role]);
+
+  if (person && auth.principal.kind === 'user') {
+    const now = await personCollectionRole(ctx, person, collection);
+    if (!now || !roleAtLeast(now, role)) {
+      if (request.method !== 'POST' && (!isTopLevelNavigation(request) || fetchSite(request) === 'same-site')) {
+        return htmlPage({
+          title: collection.title,
+          lang,
+          body:
+            `<h1>${escapeHtml(collection.title)}</h1><p>${escapeHtml(invited)}</p>` +
+            `<p>${escapeHtml(w.confirmCollection(person.name))}</p><form method="post"><button type="submit">${escapeHtml(w.open)}</button></form>`,
+        });
+      }
+      // Raises the `grants_version` of the collection and of every artifact in it (the catalog does, with the row).
+      await ctx.catalog.joinUserGuest(link.id, person.id, person.name);
+      await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'share.join', detail: { role, via: 'link', collection: collection.id } });
+    }
+    return redirect(to);
+  }
+
+  const cookie = collectionGuestCookie(ctx.config, collection.id);
+  const held = parseCookies(request.headers.get('cookie'))[cookie.name];
+  const current = held ? await ctx.catalog.findGuestBySecret(held) : undefined;
+  if (request.method !== 'POST') {
+    if (current && current.linkId === link.id) return redirect(to);
+    const signIn = `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: new URL(request.url).pathname + new URL(request.url).search })}`;
+    const name = current && current.artifactId === collection.id ? current.name : '';
+    return htmlPage({
+      title: collection.title,
+      lang,
+      body:
+        `<h1>${escapeHtml(collection.title)}</h1><p>${escapeHtml(invited)}</p>` +
+        `<form method="post"><label for="n">${escapeHtml(w.yourName)}</label>` +
+        `<input id="n" name="name" maxlength="${MAX_GUEST_NAME}" value="${escapeHtml(name)}" required autofocus autocomplete="name">` +
+        `<button type="submit">${escapeHtml(w.open)}</button></form>` +
+        `<p class="note">${escapeHtml(w.note)}</p><p class="note"><a href="${escapeHtml(signIn)}">${escapeHtml(w.signIn)}</a></p>`,
+    });
+  }
+
+  // POST: the same-origin check already ran for every write (a form from another site cannot make someone join).
+  const form = await readForm(request);
+  const name = cleanGuestName(form.get('name')) || 'Guest';
+  const { guest, secret } = await ctx.catalog.joinGuest(link.id, name);
+  await ctx.catalog.appendAudit({ actorKind: 'guest', actorId: guest.id, action: 'share.join', detail: { role, via: 'link', collection: collection.id } });
+  ctx.log(`sharing ${collection.id}: ${guest.name} joined as ${role}`);
+  return redirect(to, [serializeCookie(cookie.name, secret, cookie.options)]);
 }

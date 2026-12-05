@@ -32,7 +32,8 @@ GET https://artifacts.example.com/.well-known/open-artifacts
     "api": "https://artifacts.example.com/api/open-artifacts.link.",
     "access": ["restricted", "link", "public"],
     "roles": ["viewer", "commenter", "editor"],
-    "people": ["email", "domain", "group"]
+    "people": ["email", "domain", "group"],
+    "collections": true
   }
 }
 ```
@@ -63,7 +64,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 | `roles` | 链接可以给的角色：`viewer`、`commenter`、`editor`。至少一个。Open Artifacts 主机列出到 `OA_LINK_MAX_ROLE` 为止的角色；逐个点名的人在那里仍然可以是任何角色。 |
 | `people` | 可以按名字分享给哪几类人：`email`、`domain`、`group`。没有或为空：不能。 |
 | `copy` | 仅 `snapshot`：所有者可以让人做副本。 |
-| `collections` | 站点能分享合集（一条链接下有几个作品）。没有：不能。 |
+| `collections` | 站点能分享合集（一条链接下有几个作品）。没有：不能。Open Artifacts 主机在 `live` 里写上它，除非 `OA_COLLECTIONS=false`；这时它的 Link API 有合集的路由（`link.hello` 里有 `features.collections`）。 |
 
 文档只说有哪些选项、各到什么程度。大小上限、类型这些细节，仍然由各协议自己的调用回答（`GET /api/v1/meta`、`link.hello`），这里不重复。
 

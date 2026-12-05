@@ -113,8 +113,8 @@ In the content host name, `{id}` is the artifact id with `_` turned into `-`. Fo
 `art-0mwr….oa-content.example.net`.
 
 The app origin also answers `GET /.well-known/open-artifacts`, the site's discovery document: its name (`OA_SITE_NAME`,
-`OA_SITE_ICON`), live sharing and where the Link API is, the access levels (`OA_PUBLIC_ACCESS`) and the roles
-(`OA_LINK_MAX_ROLE`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
+`OA_SITE_ICON`), live sharing and where the Link API is, the access levels (`OA_PUBLIC_ACCESS`), the roles
+(`OA_LINK_MAX_ROLE`) and collections (unless `OA_COLLECTIONS=false`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
 A plugin's `capabilities` hook adds what one account has, in `link.hello`. See [Site discovery](../../docs/spec/site-discovery.md).
 
 DNS needs two records, both pointing at your server:
@@ -292,6 +292,7 @@ made with it is still needed.
 | `OA_SIGNUP` | `invite` | Who can create an account: `owners-only`, `invite`, `domain:<name>` or `open`. |
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
 | `OA_PUBLIC_ACCESS` | `true` | Whether an artifact can be made public, meaning anyone with the address can view it. |
+| `OA_COLLECTIONS` | `true` | Whether people can put their artifacts in collections and share a collection; see [Collections](#collections). `false`: the collection routes answer `unsupported` and collections already made give nobody anything. |
 
 ### The Node process
 
@@ -380,6 +381,26 @@ Sharing works like this:
 4. A role link gives at most `OA_LINK_MAX_ROLE`. Signed-in people join through it as themselves; anyone else joins
    as a named guest.
 5. Access is checked again on every request, so removing someone or changing their role applies at once.
+
+### Collections
+
+A collection holds several of one owner's artifacts (their own only, at most 500, in order, in at most 50 sections)
+and has its own sharing: general access, people, one link per role and its guests, kept in the same tables as an
+artifact's (`object_kind` says which). An artifact in a collection can be opened with the highest of its own role and
+the role each collection it is in gives (a collection in the trash gives nothing; nothing lowers a role); the same
+caps apply (`OA_LINK_MAX_ROLE`, `OA_PUBLIC_ACCESS`), and the plugins' `authz.role` is asked last. A change to a
+collection's list, trash state or sharing raises the access stamp of every artifact it holds or held in the same
+write, and their open pages are checked again at once. A collection guest's cookie is `oa_cguest_<id>` (`__Host-` on
+https), separate from an artifact guest's.
+
+The app origin's routes, for a signed-in person (writes are the owner's or a site admin's):
+`site.collections` (`GET`, `?trashed=1`), `site.collection` (`GET ?id=`), `site.collections.create`,
+`site.collections.update`, `site.collections.items` (the whole ordered list), `site.collections.trash`,
+`site.collections.restore`, `site.collections.delete`, and `site.collection.share` (`GET`/`POST`, the Share panel's
+`ShareView` and `ShareRequest`; `settings` and `lan` are refused), all under `/api/open-artifacts.`. The owner's linked
+computer uses `link.collections`, `link.collections.delete` and `link.collection.share`, which need the `share` scope
+for writes and for the sharing. The shapes are in `packages/protocol/src/collections.ts`. There is no collection page
+yet: `/c/<id>`, where a collection's address and its links lead, answers 404.
 
 ## Getting artifacts onto the host
 
@@ -614,8 +635,9 @@ backup stop working.
   internal ask listener is never published.
 - **Writes.** Writes on the app origin must come from the same origin, and the host checks `Sec-Fetch-Site` and
   `Origin`. Content pages get a CSP that lets only the app origin frame them.
-- **Audit log.** Sign-ins and sign-outs, share changes and joins, imports, trash and restore, owner-key changes, Link
-  device approvals and tokens, and MCP consents and tokens are written to the catalog's `audit` table.
+- **Audit log.** Sign-ins and sign-outs, share changes and joins, imports, trash and restore, collection changes
+  (`collection.*`), owner-key changes, Link device approvals and tokens, and MCP consents and tokens are written to the
+  catalog's `audit` table.
 
 ## Troubleshooting
 

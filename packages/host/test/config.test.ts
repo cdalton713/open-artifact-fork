@@ -25,6 +25,7 @@ test('defaults', () => {
     signup: 'invite',
     linkMaxRole: 'editor',
     publicAccess: true,
+    collections: true,
     typesPublish: 'admins',
     sample: { mode: 'viewer-key' },
   });
@@ -40,6 +41,7 @@ test('every variable is read and normalised', () => {
     OA_SIGNUP: 'domain:Example.com',
     OA_LINK_MAX_ROLE: 'commenter',
     OA_PUBLIC_ACCESS: 'false',
+    OA_COLLECTIONS: 'false',
   });
   assert.equal(config.appOrigin, 'https://artifacts.example.com');
   assert.equal(config.contentOrigin, 'https://{id}.oa-content.example.net');
@@ -49,6 +51,7 @@ test('every variable is read and normalised', () => {
   assert.equal(config.signup, 'domain:example.com');
   assert.equal(config.linkMaxRole, 'commenter');
   assert.equal(config.publicAccess, false);
+  assert.equal(config.collections, false);
 });
 
 test('OA_PAGE_CDN_ORIGINS: https origins, by commas or spaces, lower case and once; anything else names it', () => {

@@ -254,7 +254,7 @@ function meView(principal: Principal): AuthMe['principal'] {
         user: { id: principal.user.id, name: principal.user.name, ...(principal.user.email ? { email: principal.user.email } : {}) },
       };
     case 'guest':
-      return { kind: 'guest', id: principal.id, name: principal.name, artifact: principal.artifact };
+      return { kind: 'guest', id: principal.id, name: principal.name, artifact: principal.artifact, ...(principal.collection ? { collection: principal.collection } : {}) };
     default:
       return { kind: 'anonymous' };
   }

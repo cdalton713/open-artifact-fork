@@ -414,13 +414,77 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13]);
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
     old.close();
     await rm(dir2, { recursive: true, force: true });
   }
+});
+
+test('migration 14 adds collections to a catalog in use: its grants, links and guests stay, marked as artifacts\'', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-collections-'));
+  const old = openSqlite(join(dir2, 'catalog.db'));
+  try {
+    await migrate(old, MIGRATIONS.filter((m) => m.version < 14));
+    const before = new Catalog(old, { signingKeys: KEYS });
+    const ada = await before.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
+    const bob = await before.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
+    const board = await before.createArtifact({ type: 'whiteboard', title: 'Board', ownerUser: ada.id, generalAccess: 'link' });
+    // Rows as the version before wrote them (no object_kind column yet).
+    const at = '2026-01-01T00:00:00.000Z';
+    await old.run('INSERT INTO grants (artifact_id, subject_kind, subject, role, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', [board.id, 'user', bob.id, 'editor', ada.id, at]);
+    await old.run('INSERT INTO links (id, artifact_id, role, token_hash, token_enc, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)', ['lnk_old', board.id, 'viewer', 'hash', 'enc', at]);
+    await old.run('INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at) VALUES (?, ?, ?, ?, ?, ?)', ['gst_old', 'lnk_old', board.id, 'Gus', 'secret', at]);
+    assert.deepEqual(await migrate(old), [14]);
+    for (const table of ['grants', 'links', 'guests']) {
+      assert.deepEqual((await old.all<{ object_kind: string }>(`SELECT DISTINCT object_kind FROM ${table}`)).map((r) => r.object_kind), ['artifact'], table);
+    }
+    const after = new Catalog(old, { signingKeys: KEYS });
+    assert.equal((await after.listGrants(board.id)).length, 1);
+    assert.equal((await after.listGuests(board.id)).length, 1);
+    const made = await after.createCollection({ id: 'col_aaaaaaaaaaaa', ownerUser: ada.id, title: 'Set', description: '', sections: [], coverArtifactId: null, items: [{ artifactId: board.id, section: null }] });
+    assert.equal(made.generalAccess, 'restricted');
+    assert.deepEqual((await after.listCollectionItems(made.id)).map(({ artifact }) => artifact.id), [board.id]);
+    await after.upsertGrant({ artifactId: made.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    assert.deepEqual((await old.all<{ object_kind: string }>('SELECT object_kind FROM grants ORDER BY object_kind')).map((r) => r.object_kind), ['artifact', 'collection']);
+  } finally {
+    old.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
+test('collections: a change to one raises the grants_version of every artifact it holds or held', async () => {
+  const me = await owner('Collector');
+  const a = await catalog.createArtifact({ type: 'whiteboard', title: 'A', ownerUser: me });
+  const b = await catalog.createArtifact({ type: 'whiteboard', title: 'B', ownerUser: me });
+  const version = async (id: string): Promise<number> => (await catalog.getArtifact(id))!.grantsVersion;
+  const id = `col_${Math.random().toString(36).slice(2, 14).padEnd(12, '0')}`;
+  const va = await version(a.id);
+  await catalog.createCollection({ id, ownerUser: me, title: 'Set', description: '', sections: [], coverArtifactId: null, items: [{ artifactId: a.id, section: null }] });
+  assert.ok((await version(a.id)) > va, 'added');
+  const [va2, vb] = [await version(a.id), await version(b.id)];
+  await catalog.setCollectionItems(id, [{ artifactId: b.id, section: null }]);
+  assert.ok((await version(a.id)) > va2, 'removed');
+  assert.ok((await version(b.id)) > vb, 'added');
+  for (const change of [
+    () => catalog.setGeneralAccess(id, 'link'),
+    () => catalog.upsertGrant({ artifactId: id, subjectKind: 'user', subject: me, role: 'viewer', createdBy: me }),
+    () => catalog.createLink(id, 'viewer'),
+    () => catalog.setCollectionTrashed(id, true),
+    () => catalog.setCollectionTrashed(id, false),
+  ]) {
+    const v = await version(b.id);
+    await change();
+    assert.ok((await version(b.id)) > v);
+  }
+  const v = await version(b.id);
+  await catalog.deleteCollection(id);
+  assert.ok((await version(b.id)) > v, 'deleted');
+  assert.equal(await catalog.getCollection(id), undefined);
+  assert.deepEqual(await catalog.listGrants(id), []);
+  assert.deepEqual(await catalog.listLinks(id), []);
 });
 
 // 2026-12-03 (#120): a page on the site had no way to learn what became of a request it sent to the owner's agent.

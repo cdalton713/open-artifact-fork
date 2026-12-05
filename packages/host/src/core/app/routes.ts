@@ -35,6 +35,7 @@ import { pageRoutes } from './pages.ts';
 import { signedIn } from './views.ts';
 import { guardAppOrigin, withAppHeaders } from './security.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
+import { collectionRoutes } from './collections.ts';
 import { linkRoutes, shareRoutes } from './share.ts';
 import { eventRoutes } from './stream.ts';
 
@@ -118,6 +119,7 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   pageRoutes(router);
   libraryRoutes(router);
   shareRoutes(router);
+  collectionRoutes(router);
   linkRoutes(router);
   eventRoutes(router);
   adminPluginRoutes(router);

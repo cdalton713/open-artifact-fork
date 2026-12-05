@@ -87,14 +87,16 @@ export interface UserPrincipal {
   siteRole: 'admin' | 'member';
 }
 
-/** Someone who joined one artifact through its share link, without signing in. */
+/** Someone who joined one artifact (or one collection) through its share link, without signing in. */
 export interface GuestPrincipal {
   kind: 'guest';
   id: string;
   /** The name they typed. */
   name: string;
-  /** The artifact whose link they joined. */
+  /** The artifact whose link they joined; for a guest of a collection, the collection's id (`col_…`). */
   artifact: string;
+  /** Set for a guest of a collection (its id): their link's role counts on every artifact the collection holds. */
+  collection?: string;
 }
 
 /** An agent (a coding assistant, a script) acting for a user with a token the user issued. */
@@ -305,6 +307,19 @@ export interface GuardDetails {
   'mcp.connect': { client: { id: string; name: string } };
   /** A request to the owner's agent from the Ask pane. */
   'agent.ask': { text: string; label?: string };
+  /**
+   * A new collection (several of the person's artifacts under one name, shared together): its id and title, the
+   * artifacts it starts with, and where it is made: on the site (`via: 'site'`, the principal is the person) or by
+   * the person's linked computer (`via: 'link'`, its agent principal). A new collection is shared with nobody yet.
+   */
+  'collection.create': { collection: string; title: string; artifacts: string[]; via: 'site' | 'link' };
+  /**
+   * A change of who may open a collection, and so every artifact in it (`changes`, as `share.change` has them;
+   * `settings` never: a collection has none); or artifacts added to a collection that is already shared (`added`,
+   * their ids, with `changes` empty): they become open to whoever the collection is shared with. `via` as
+   * `collection.create`'s.
+   */
+  'collection.share': { collection: string; changes: ShareChanges; added?: string[]; via: 'site' | 'link' };
 }
 
 /** A guarded action's name. */

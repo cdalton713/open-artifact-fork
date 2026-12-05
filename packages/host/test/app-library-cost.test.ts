@@ -77,7 +77,8 @@ test('the artifact list costs the same number of queries for 1 artifact and for 
     const costMany = queries() - before;
     assert.equal(many.length, 6 + 4 + 4 + 4 + 3, 'the 21 Ada can open (not the turned-off link, not the expired grants)');
     assert.equal(costMany, costOne, `the list costs ${costOne} queries for 1 artifact and ${costMany} for ${many.length}`);
-    assert.ok(costOne <= 10, `a list costs ${costOne} queries`);
+    // 10, and one more: the collections that hold any of the listed artifacts (none here, so no more than that).
+    assert.ok(costOne <= 11, `a list costs ${costOne} queries`);
 
     // The same roles, shared and pinned flags as the per-artifact lookup gives.
     for (const view of many) {
@@ -91,6 +92,19 @@ test('the artifact list costs the same number of queries for 1 artifact and for 
     assert.equal(many.find((v) => v.title === 'User grant 1')?.role, 'editor');
     assert.equal(many.find((v) => v.title === 'Link 1')?.role, 'editor');
     assert.equal(many.find((v) => v.title === 'Link 2')?.role, 'commenter');
+
+    // A collection of Bob's that holds two of them, shared with Ada as an editor: both are editor in the list, as the
+    // per-artifact lookup says, and the list costs three reads more (the collection's grants, links, Ada's rows).
+    const viaCollection = [many.find((v) => v.title === 'User grant 0')!.id, many.find((v) => v.title === 'Email grant 0')!.id];
+    await app.catalog.createCollection({ id: 'col_costcost0001', ownerUser: bob.user.id, title: 'Bob set', description: '', sections: [], coverArtifactId: null, items: viaCollection.map((artifactId) => ({ artifactId, section: null })) });
+    await app.catalog.upsertGrant({ artifactId: 'col_costcost0001', subjectKind: 'user', subject: ada.user.id, role: 'editor', createdBy: bob.user.id });
+    before = queries();
+    const withCollection = await list(app, ada.cookie);
+    assert.equal(queries() - before, costOne + 3);
+    for (const id of viaCollection) {
+      assert.equal(withCollection.find((v) => v.id === id)?.role, 'editor');
+      assert.equal((await app.ctx.access.role(id, { kind: 'user', id: ada.user.id }))?.role, 'editor');
+    }
 
     // The trash list: the owner's own, as before.
     const trashedOne = many.find((v) => v.title === 'Mine 3')!;

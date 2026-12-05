@@ -335,6 +335,32 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
   `domain:<name>` or `open`.
 
+## Collections
+
+A collection puts several artifacts of one owner under one name, to share them together. It is on by default; set
+`OA_COLLECTIONS=false` to turn it off.
+
+- **What goes in one**: only the owner's own artifacts (not one shared with them), at most 500, in the order the owner
+  chose, optionally under sections (at most 50). An artifact can be in several collections. A title is cut at 200
+  characters, a description at 2000; a section name is at most 200.
+- **Sharing**: a collection has its own sharing, as an artifact does: restricted, anyone with the link (one link per
+  role, people without an account join it as a named guest), or public where `OA_PUBLIC_ACCESS` allows it, and people
+  named with a role. `OA_LINK_MAX_ROLE` caps its links as it caps an artifact's. Every artifact in it can be opened
+  with the highest role of its own sharing and each collection's it is in; a collection never lowers a role, and a
+  plugin's `authz.role` still has the last word ([Plugins](plugins.md)).
+- **Taking it back**: removing an artifact from a collection, moving the collection to the trash, turning its links off,
+  resetting a link, or removing a person takes effect at once, open pages included. A link's guests also open an
+  artifact added to the collection later. An artifact in the trash is hidden from the collections it is in and comes
+  back when restored.
+- **Who changes it**: the owner (or a site admin) on the site, or the owner's linked computer (`link.collections`,
+  `link.collection.share`; only a computer approved to change sharing). The site's MCP tools cannot. Each change is
+  in the audit log (`collection.*`), and plugins can refuse a new collection or a sharing change (the
+  `collection.create` and `collection.share` guards).
+- This version has the server side only: the site's routes and the Link API. There is no collection page yet: a
+  collection's address (`/c/<id>`) and its links lead nowhere useful until there is.
+- With `OA_COLLECTIONS=false` the collection routes answer `unsupported`, the site's discovery document does not offer
+  collections, and collections already made give nobody anything (they are kept).
+
 ## What clients see of your site
 
 A person adds your site in Open Artifacts by its address. Before they sign in, their computer asks the site what it
@@ -351,7 +377,8 @@ builds the answer from its settings, so there is nothing to write by hand:
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
 | Sharing with an email, an email domain or a sign-in group | Always: the roles above apply to all three |
 
-It says nothing about snapshots or collections: a site you host offers live artifacts only. Your own sign-in
+It also says the site shares collections, unless `OA_COLLECTIONS=false`. It says nothing about snapshots: a site you
+host offers live artifacts only. Your own sign-in
 (`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.
 
 The document is public and needs no sign-in. The app origin answers it, a content host never does. To see it:

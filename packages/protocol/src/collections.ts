@@ -105,8 +105,21 @@ export interface CollectionRecord {
   dismissed?: string[];
   /** Where it is shared, by site (`sites.ts`). */
   shares: Record<string, CollectionShare>;
+  /** A share that ended without this computer stopping it, by site: kept until it is shared there again ({@link CollectionView.ended}). */
+  ended?: Record<string, CollectionEnded>;
   createdAt: string;
   updatedAt: string;
+}
+
+/** How a collection's share on a site ended without this computer stopping it. */
+export interface CollectionEnded {
+  status: 'revoked' | 'removed' | 'gone';
+  /** The link that no longer opens. */
+  url: string;
+  /** Why the service took it down (`removed` only). */
+  reason?: string;
+  /** When this computer found out (ISO). */
+  at: string;
 }
 
 /** `<home>/collections.json`. */
@@ -145,7 +158,7 @@ export interface CollectionView extends Omit<CollectionRecord, 'items' | 'pendin
    */
   suggested: CollectionArtifact[];
   /** A share that ended without this computer stopping it (stopped elsewhere, taken down), by site. */
-  ended?: Record<string, { status: 'revoked' | 'removed' | 'gone'; url: string; reason?: string; at: string }>;
+  ended?: Record<string, CollectionEnded>;
 }
 
 /** `POST collections.create`. */
@@ -205,6 +218,19 @@ export interface CollectionShareFacts {
   privacy_url: string;
 }
 
+/** `POST collections.share`. */
+export interface CollectionShareRequest {
+  id: string;
+  /** Unset: the default site. */
+  site?: string;
+  /** For the artifacts uploaded now (`collections.share.settings` changes every member's). Default true. */
+  allow_copy?: boolean;
+  /** The artifacts uploaded now update by themselves; kept as {@link CollectionShare.auto}. */
+  auto?: boolean;
+  /** Also send a new revision of each member whose folder or title changed since the revision people see. */
+  update?: boolean;
+}
+
 /** Where sharing or updating a collection stands (the uploads of its artifacts run one after another). */
 export interface CollectionShareProgress {
   phase: 'uploading' | 'listing' | 'done' | 'failed';
@@ -245,9 +271,12 @@ export const COLLECTIONS_ROUTES = {
   items: 'collections.items',
   /** `GET ?id=&site=` → {@link CollectionShareFacts}. */
   shareFacts: 'collections.share.facts',
-  /** `GET ?id=` → {@link CollectionShareView}. */
+  /** `GET ?id=[&fresh=1]` → {@link CollectionShareView}; `fresh=1` reads each of its shares from its site again. */
   shareStatus: 'collections.share.status',
-  /** `POST { id, site?, allow_copy?, auto? }` → {@link CollectionShareView}: shares it, or sends what changed since. */
+  /**
+   * `POST` {@link CollectionShareRequest} → {@link CollectionShareView}: shares it, or sends what changed since. An
+   * artifact that could not be uploaded is left out and said in the progress (`failed`); the list goes all the same.
+   */
   share: 'collections.share',
   /** `POST { id, site, auto?, allow_copy? }` → {@link CollectionShareView}. */
   shareSettings: 'collections.share.settings',
@@ -324,3 +353,162 @@ export interface WebCollectionChanged {
   /** Shares the call ended: members with no page of their own that are in no other collection any more. */
   revoked: string[];
 }
+
+// ---- a live site's collections ----------------------------------------------------------------------------------
+//
+// A self-hosted site (`packages/host`) keeps collections of its own: several artifacts of one owner under one name,
+// shared together. A collection there has its own sharing, the same model as an artifact's (general access, people,
+// one link per role with its guests), and its artifacts inherit it: a person's role on an artifact is the highest of
+// what the artifact's own sharing gives them and what each collection holding it gives them (the site's `public` is
+// still view-only, and a link still gives at most the site's `OA_LINK_MAX_ROLE`). A collection never lowers what an
+// artifact's own sharing gives. A guest who joined through a collection's link is a guest of the collection: they get
+// that link's role on every artifact in it, ones added later too, while the link is on.
+//
+// Only the owner's own artifacts can be in a collection; an artifact can be in several. An artifact in the trash gives
+// nothing through a collection and is left out of what its readers see; its place is kept, so restoring it brings it
+// back. A collection in the trash gives nothing. A site with `OA_COLLECTIONS=false` answers every collection route
+// with 400 `unsupported`, and its existing collections then give nobody anything.
+//
+// The site's routes are the app origin's (`/api/open-artifacts.` + {@link SITE_COLLECTION_ROUTES}, a browser signed
+// in), and the owner's linked computer's (the Link API, `link.collections` and `link.collection.share` in `link.ts`).
+
+import type { ArtifactRole } from './type-server.ts';
+
+/** One artifact of a {@link SiteCollection}, as the person asking may open it. */
+export interface SiteCollectionItem {
+  /** The artifact's id. */
+  artifact: string;
+  title: string;
+  /** Type id. */
+  type: string;
+  /** One of the collection's sections; `null`: before the first section. */
+  section: string | null;
+  /** Its address inside the collection: `<app origin>/c/<collection id>/<artifact id>`. */
+  url: string;
+  updatedAt: string;
+  /** The asker's role on it now (its own sharing, or a collection's, whichever gives more). */
+  role: ArtifactRole;
+}
+
+/** A collection on a live site, as the person asking sees it. */
+export interface SiteCollection {
+  /** `col_` and 12 characters of `[a-z0-9]` ({@link COLLECTION_ID}). */
+  id: string;
+  /** `<app origin>/c/<id>`. */
+  url: string;
+  title: string;
+  /** Empty when there is none. */
+  description: string;
+  /** Section titles, in order. */
+  sections: string[];
+  /** The artifact whose picture stands for the collection, or `null` (the first one shown). */
+  cover: string | null;
+  owner: { id: string; name: string };
+  /** The asker's role on the collection itself (`owner` for its owner and the site's admins). */
+  role: ArtifactRole;
+  /**
+   * In order: the artifacts the asker can open. Everyone who may open the collection may open every artifact in it
+   * that is not in the trash, unless a plugin of the site says otherwise for one.
+   */
+  items: SiteCollectionItem[];
+  createdAt: string;
+  /** When the collection itself last changed (its title, description, sections, cover or list). */
+  updatedAt: string;
+  /** When it went to the trash (its owner's trash list only). */
+  trashedAt?: string;
+}
+
+/** A collection in a list: without its items, with how many artifacts not in the trash it holds. */
+export interface SiteCollectionSummary extends Omit<SiteCollection, 'items'> {
+  count: number;
+}
+
+/** One artifact of a collection's list as it is sent: its id and, optionally, its section. */
+export interface SiteCollectionItemInput {
+  artifact: string;
+  /** One of the collection's sections; absent or `null`: before the first section. */
+  section?: string | null;
+}
+
+/**
+ * `POST site.collections.create` (and the Link's `POST link.collections` without an existing id): a new collection.
+ * `items` is the complete list, in order; only the asker's own artifacts (404 `not_found` names the first other one).
+ */
+export interface SiteCollectionCreate {
+  title: string;
+  description?: string;
+  sections?: string[];
+  /** One of `items`, or `null`/absent for none. */
+  cover?: string | null;
+  items?: SiteCollectionItemInput[];
+}
+
+/** `POST site.collections.update`: each field only when it changes; `cover: null` clears it. */
+export interface SiteCollectionUpdate {
+  id: string;
+  title?: string;
+  description?: string;
+  /** The complete list of sections; an item whose section is no longer listed moves before the first section. */
+  sections?: string[];
+  cover?: string | null;
+}
+
+/**
+ * `POST site.collections.items`: the complete ordered list, replacing the one there (idempotent: sending it twice
+ * changes nothing the second time). An artifact keeps the time it was first added while it stays in the list.
+ */
+export interface SiteCollectionItems {
+  id: string;
+  items: SiteCollectionItemInput[];
+}
+
+/**
+ * `POST link.collections`: a collection made, or brought up to date, whole. Without `id`, or with an id that is not
+ * in use on the site, it is made (with that id when given); with the id of one of the person's collections, its
+ * title, description, sections, cover and list become these (one in the person's trash is restored first). An id in
+ * use by anyone else is 409 `conflict`.
+ */
+export interface LinkCollectionPut extends SiteCollectionCreate {
+  id?: string;
+  items: SiteCollectionItemInput[];
+}
+
+/** `POST link.collections`'s answer. */
+export interface LinkCollectionPutResult {
+  collection: SiteCollection;
+  /** Whether it was made by this call. */
+  created: boolean;
+}
+
+/** The most collections one list call answers (a person's own and those given to them). */
+export const SITE_COLLECTION_LIST_MAX = 500;
+
+/**
+ * The site's collection routes on the app origin, after `/api/open-artifacts.` (a signed-in browser, or a share link's
+ * guest for `get`; writes from the app origin only, as the other app routes). Reading needs a role on the collection;
+ * every write is its owner's (or a site admin's), signed in as a person: an agent's token is refused on every app
+ * route. A collection the asker may not open answers 404 `not_found` (401 `unauthorized` to someone not signed in).
+ */
+export const SITE_COLLECTION_ROUTES = {
+  /** `GET [?trashed=1]` → `{ collections: SiteCollectionSummary[] }`: the asker's own and those shared with them by name or a link they opened (`trashed=1`: their own in the trash). */
+  list: 'site.collections',
+  /** `GET ?id=` → `{ collection: SiteCollection }`. */
+  get: 'site.collection',
+  /** `POST` {@link SiteCollectionCreate} → `201 { collection: SiteCollection }`. */
+  create: 'site.collections.create',
+  /** `POST` {@link SiteCollectionUpdate} → `{ collection: SiteCollection }`. */
+  update: 'site.collections.update',
+  /** `POST` {@link SiteCollectionItems} → `{ collection: SiteCollection }`. */
+  items: 'site.collections.items',
+  /** `POST { id }` → `{}`: to the trash (it gives nobody anything there). */
+  trash: 'site.collections.trash',
+  /** `POST { id }` → `{ collection: SiteCollection }`: out of the trash. */
+  restore: 'site.collections.restore',
+  /** `POST { id }` → `{}`: deleted for good, with its sharing (its artifacts stay). */
+  delete: 'site.collections.delete',
+  /**
+   * The collection's sharing, as `artifact.share` is an artifact's: `GET ?id=` → `ShareView`; `POST` a `ShareRequest`
+   * (`id` the collection's; `settings` and `lan: true` refused) → the new `ShareView`.
+   */
+  share: 'site.collection.share',
+} as const;

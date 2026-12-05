@@ -74,10 +74,10 @@ describe('the document the app origin answers', () => {
         access: ['restricted', 'link', 'public'],
         roles: ['viewer', 'commenter', 'editor'],
         people: ['email', 'domain', 'group'],
+        collections: true,
       },
     });
     assert.equal(discovery.snapshot, undefined, 'a self-hosted site serves no snapshots');
-    assert.equal(discovery.live?.collections, undefined);
     assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8');
     assert.equal(response.headers.get('access-control-allow-origin'), '*');
     assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
@@ -101,6 +101,11 @@ describe('the document the app origin answers', () => {
   it('drops public when OA_PUBLIC_ACCESS is off', async () => {
     assert.deepEqual((await documentOf({ ...HTTPS, OA_PUBLIC_ACCESS: 'false' })).discovery.live?.access, ['restricted', 'link']);
     assert.deepEqual((await documentOf({ ...HTTPS, OA_PUBLIC_ACCESS: 'true' })).discovery.live?.access, ['restricted', 'link', 'public']);
+  });
+
+  it('says it offers collections unless OA_COLLECTIONS is off', async () => {
+    assert.equal((await documentOf({ ...HTTPS, OA_COLLECTIONS: 'false' })).discovery.live?.collections, undefined);
+    assert.equal((await documentOf({ ...HTTPS, OA_COLLECTIONS: 'true' })).discovery.live?.collections, true);
   });
 
   it('gives the roles up to OA_LINK_MAX_ROLE', async () => {

@@ -318,6 +318,8 @@ export interface WebShareCreateRequest {
   title: string;
   /** Default true. */
   allow_copy?: boolean;
+  /** Absent: `link`. `collection`: a member of the caller's collections, with no page of its own ({@link WebShareVisibility}). */
+  visibility?: WebShareVisibility;
   manifest: WebShareManifest;
 }
 
@@ -331,6 +333,8 @@ export interface WebShareContentRequest {
 export interface WebSharePatchRequest {
   title?: string;
   allow_copy?: boolean;
+  /** Gives a member of collections a page of its own (`link`), or takes it away (`collection`). */
+  visibility?: WebShareVisibility;
 }
 
 /** A revision waiting for its files and its commit. */
@@ -529,6 +533,11 @@ export interface ArtifactWebShare {
    * copy is behind when the artifact's title now differs. Absent: not known (counts as changed once).
    */
   title?: string;
+  /**
+   * `collection`: the share has no page of its own: it is reached only through the collections it is in
+   * (`collections.ts`, the collection's `members`), and `url` answers 404. Absent: `link`, a page of its own.
+   */
+  visibility?: WebShareVisibility;
 }
 
 // ---- the daemon's routes for it -------------------------------------------------------------------------------------

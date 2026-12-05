@@ -49,7 +49,7 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-collections': 15, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1 };
 
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {

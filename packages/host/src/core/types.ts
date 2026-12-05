@@ -51,15 +51,17 @@ export interface UserPrincipal {
   siteRole: 'admin' | 'member';
 }
 
-/** Someone who joined an artifact through one of its share links. */
+/** Someone who joined an artifact (or a collection) through one of its share links. */
 export interface GuestPrincipal {
   kind: 'guest';
   id: string;
   name: string;
   /** The link they joined through. */
   link: string;
-  /** The artifact that link belongs to. */
+  /** The artifact that link belongs to; for a guest of a collection, the collection's id (`col_…`). */
   artifact: string;
+  /** Set for a guest of a collection (its id, as `artifact`): the link's role counts on every artifact in it. */
+  collection?: string;
 }
 
 /** An agent acting for a user with an agent token. */
@@ -143,6 +145,11 @@ export interface HostConfig {
    * of what `OA_PAGE_NETWORK` allows. Never added to what a page may fetch, frame or post a form to. Absent: none.
    */
   pageCdnOrigins?: string[];
+  /**
+   * `OA_COLLECTIONS`: whether the site offers collections (several artifacts of one owner shared together). `false`
+   * turns every collection route off and makes existing collections give nobody anything. Absent reads as on.
+   */
+  collections?: boolean;
 }
 
 /** {@link HostConfig.sample}. */
@@ -220,10 +227,42 @@ export interface ArtifactRow {
   trashedAt: string | null;
 }
 
+/**
+ * A collection: several artifacts of one owner under one name, with its own sharing (grants, links and guests whose
+ * `artifactId` is the collection's id). See `app/collections.ts`.
+ */
+export interface CollectionRow {
+  /** `col_` and 12 characters of `[a-z0-9]`. */
+  id: string;
+  ownerUser: string;
+  title: string;
+  description: string;
+  sections: string[];
+  /** An artifact of the collection, or null. */
+  coverArtifactId: string | null;
+  generalAccess: GeneralAccess;
+  /** Raised by every change to who may open it (its sharing, or its trash state). */
+  grantsVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  trashedAt: string | null;
+}
+
+/** One artifact of a collection. */
+export interface CollectionItemRow {
+  collectionId: string;
+  artifactId: string;
+  position: number;
+  /** One of the collection's sections, or null (before the first). */
+  section: string | null;
+  addedAt: string;
+}
+
 /** What a grant names. `link` access lives in `links`, `public` in `general_access`. */
 export type GrantSubjectKind = 'user' | 'email' | 'domain' | 'group';
 
 export interface GrantRecord {
+  /** The artifact's id, or a collection's (`col_…`) for a grant on a collection. */
   artifactId: string;
   subjectKind: GrantSubjectKind;
   /** User id, lower-case email, lower-case domain, or `<provider>:<group>`. */
@@ -234,9 +273,10 @@ export interface GrantRecord {
   expiresAt: string | null;
 }
 
-/** One share link of an artifact (at most one per role). */
+/** One share link of an artifact or a collection (at most one per role). */
 export interface LinkRecord {
   id: string;
+  /** The artifact's id, or a collection's (`col_…`). */
   artifactId: string;
   role: ShareRole;
   enabled: boolean;
@@ -246,6 +286,7 @@ export interface LinkRecord {
 export interface GuestRecord {
   id: string;
   linkId: string;
+  /** The artifact's id, or a collection's (`col_…`) for a guest of a collection. */
   artifactId: string;
   name: string;
   joinedAt: string;

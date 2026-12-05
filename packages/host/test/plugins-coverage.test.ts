@@ -46,6 +46,8 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
+  'collection.create': { collection: 'string', title: 'string', artifacts: 'array', via: ['site', 'link'] },
+  'collection.share': { collection: 'string', changes: 'object', added: 'array?', via: ['site', 'link'] },
 };
 
 /** `PluginEventMap`, field by field (nested objects by their own shape). */
@@ -186,6 +188,15 @@ test('every guarded action is asked, and every event sent, on each promised path
     await ok(fetch(link('export', `?id=${linkId}`), { headers: bearer }));
     // Sharing from the computer (share.change via link, share.changed).
     await ok(fetch(link('share'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId, access: 'link' }) }));
+    // Collections: one made on the site (collection.create via site), shared (collection.share via site), then an
+    // artifact added to it while shared (collection.share with added); the same three from the computer.
+    const site = (await (await ok(api('site.collections.create', { title: 'Site set' }), 201)).json()) as { collection: { id: string } };
+    await ok(api('site.collection.share', { id: site.collection.id, access: 'link' }));
+    await ok(api('site.collections.items', { id: site.collection.id, items: [{ artifact: linkId }] }));
+    const linkPost = (name: string, body: unknown) => fetch(link(name), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const put = (await (await ok(linkPost('collections', { title: 'Computer set', items: [] }), 201)).json()) as { collection: { id: string } };
+    await ok(linkPost('collection.share', { id: put.collection.id, access: 'link' }));
+    await ok(linkPost('collections', { id: put.collection.id, title: 'Computer set', items: [{ artifact: linkId }] }));
     await ok(fetch(link('unpublish'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId }) }));
     await ok(fetch(link('import', `?id=${linkId}&type=whiteboard`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
     // A type published to the site (type.publish), then a new version of it (replaces).
@@ -232,6 +243,12 @@ test('every guarded action is asked, and every event sent, on each promised path
       asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),
       ['user', 'agent'],
       'the person on the site, their linked computer through the Link',
+    );
+    assert.deepEqual(vias('collection.create'), new Set(['site', 'link']), 'collection.create on the site and from the linked computer');
+    assert.deepEqual(
+      asked.filter((a) => a.action === 'collection.share').map((a) => [a.detail.via, a.principal.kind, Array.isArray(a.detail.added) ? a.detail.added.length : 0]),
+      [['site', 'user', 0], ['site', 'user', 1], ['link', 'agent', 0], ['link', 'agent', 1]],
+      'collection.share on a sharing change and on an artifact added to a shared collection, on the site and from the computer',
     );
     assert.deepEqual(new Set(asked.filter((a) => a.action === 'artifact.delete').map((a) => a.detail.permanent)), new Set([false, true]));
     assert.equal(asked.filter((a) => a.action === 'artifact.delete').length, 5, 'trash (twice), purge, unpublish, MCP delete');

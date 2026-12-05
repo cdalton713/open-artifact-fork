@@ -71,9 +71,9 @@ export function withAppHeaders(response: Response, config: Pick<HostConfig, 'app
 /** The audit action of a request refused for carrying an app cookie twice. */
 export const DUPLICATE_COOKIE_ACTION = 'auth.duplicate_cookie';
 
-/** The names of the cookies the app origin reads: the session, the sign-in flow and every guest cookie. */
+/** The names of the cookies the app origin reads: the session, the sign-in flow and every guest cookie (of an artifact or a collection). */
 function isAppCookie(name: string, config: Pick<HostConfig, 'appOrigin'>): boolean {
-  return name === sessionCookie(config).name || name === flowCookie(config).name || /^(?:__Host-)?oa_guest_/.test(name);
+  return name === sessionCookie(config).name || name === flowCookie(config).name || /^(?:__Host-)?oa_c?guest_/.test(name);
 }
 
 /** The parent domains of a host name a sibling host could set a cookie on (two labels or more; none for an IP). */

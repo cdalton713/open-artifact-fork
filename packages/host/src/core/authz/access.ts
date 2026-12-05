@@ -14,8 +14,9 @@
 
 import type { Catalog } from '../catalog/catalog.ts';
 import type { Plugins } from '../plugins/registry.ts';
-import type { ArtifactRole, ArtifactRow, GrantRecord, HostConfig, LinkRecord, Principal, UserPrincipal } from '../types.ts';
-import { effectiveRole } from './roles.ts';
+import { COLLECTION_ID } from '@openartifactsai/protocol';
+import type { ArtifactRole, ArtifactRow, GrantRecord, GuestPrincipal, GuestRecord, HostConfig, LinkRecord, Principal, UserPrincipal } from '../types.ts';
+import { effectiveRole, type CollectionAccess } from './roles.ts';
 
 /** A principal named in a page token: enough to load it again. */
 export interface PrincipalRef {
@@ -68,6 +69,65 @@ async function loadUser(catalog: Catalog, config: Pick<HostConfig, 'owners'>, id
   };
 }
 
+/** A guest row as a principal: a guest of a collection (its id `col_…`) is marked `collection`. */
+export function guestPrincipal(guest: GuestRecord): GuestPrincipal {
+  return {
+    kind: 'guest',
+    id: guest.id,
+    name: guest.name,
+    link: guest.linkId,
+    artifact: guest.artifactId,
+    ...(COLLECTION_ID.test(guest.artifactId) ? { collection: guest.artifactId } : {}),
+  };
+}
+
+/**
+ * The collections that hold an artifact, with what {@link effectiveRole} needs of each for this principal (their
+ * grants that match a user, their links, a user's link rows on them), and the earliest future expiry of a grant it
+ * relied on. Nothing is read for the artifact's owner or a site admin (they are its owner anyway), nor while the site
+ * has collections off. Collections another person owns are left out (they give nothing).
+ */
+export async function collectionAccessOf(
+  catalog: Catalog,
+  config: Pick<HostConfig, 'collections'>,
+  artifact: ArtifactRow,
+  principal: Principal,
+  now: Date,
+): Promise<{ collections: CollectionAccess[]; changesAt: number | null }> {
+  const none = { collections: [], changesAt: null };
+  if (config.collections === false) return none;
+  const person = principal.kind === 'agent' ? principal.user : principal;
+  if (person.kind === 'user' && (person.id === artifact.ownerUser || person.siteRole === 'admin')) return none;
+  const holders = (await catalog.collectionsHolding(artifact.id)).filter((collection) => collection.ownerUser === artifact.ownerUser);
+  if (holders.length === 0) return none;
+  const user = person.kind === 'user' ? person : null;
+  const ids = new Set(holders.map((collection) => collection.id));
+  const [grants, userGuests] = user
+    ? await Promise.all([
+        catalog.grantsMatching({ id: user.id, email: user.email ?? null, emailVerified: user.emailVerified === true, ...(user.groups ? { groups: user.groups } : {}) }, { objects: [...ids] }),
+        catalog.listUserGuests(user.id, [...ids]),
+      ])
+    : [[], []];
+  const guestOf = person.kind === 'guest' && person.collection && ids.has(person.collection) ? person.collection : null;
+  const linkObjects = new Set([...userGuests.map((row) => row.artifactId), ...(guestOf ? [guestOf] : [])]);
+  const links = linkObjects.size > 0 ? (await Promise.all([...linkObjects].map((id) => catalog.listLinks(id)))).flat() : [];
+  let changesAt: number | null = null;
+  for (const grant of grants) {
+    if (grant.expiresAt === null) continue;
+    const at = Date.parse(grant.expiresAt);
+    if (at > now.getTime() && (changesAt === null || at < changesAt)) changesAt = at;
+  }
+  return {
+    collections: holders.map((collection) => ({
+      collection,
+      grants: grants.filter((grant) => grant.artifactId === collection.id),
+      links: links.filter((link) => link.artifactId === collection.id),
+      userLinks: userGuests.filter((row) => row.artifactId === collection.id).map((row) => row.linkId),
+    })),
+    changesAt,
+  };
+}
+
 /** Loads the principal a ref names, or null when it no longer exists (deleted guest, disabled user, revoked agent token). */
 export async function loadPrincipal(catalog: Catalog, config: Pick<HostConfig, 'owners'>, ref: PrincipalRef, options: CurrentRoleOptions = {}): Promise<Principal | null> {
   switch (ref.kind) {
@@ -77,7 +137,7 @@ export async function loadPrincipal(catalog: Catalog, config: Pick<HostConfig, '
       return loadUser(catalog, config, ref.id, options);
     case 'guest': {
       const guest = await catalog.getGuest(ref.id);
-      return guest ? { kind: 'guest', id: guest.id, name: guest.name, link: guest.linkId, artifact: guest.artifactId } : null;
+      return guest ? guestPrincipal(guest) : null;
     }
     case 'agent': {
       const token = await catalog.getAgentToken(ref.id);
@@ -94,7 +154,7 @@ export async function loadPrincipal(catalog: Catalog, config: Pick<HostConfig, '
 /** {@link currentRole} with the earliest future grant expiry it relied on (when the answer may change on its own). */
 async function computeAccess(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -109,8 +169,10 @@ async function computeAccess(
   // Decision 20: the links a signed-in user opened count for them as for a guest.
   const userLinks = person.kind === 'user' ? (await catalog.listUserGuests(person.id, artifactId)).map((g) => g.linkId) : [];
   const links: LinkRecord[] = person.kind === 'guest' || userLinks.length > 0 ? await catalog.listLinks(artifactId) : [];
-  const role = effectiveRole(principal, artifact, grants, config, { links, userLinks, now });
-  let changesAt: number | null = null;
+  // The collections that hold it: each may give more than the artifact's own sharing (never less).
+  const held = await collectionAccessOf(catalog, config, artifact, principal, now);
+  const role = effectiveRole(principal, artifact, grants, config, { links, userLinks, collections: held.collections, now });
+  let changesAt: number | null = held.changesAt;
   for (const grant of grants) {
     if (grant.expiresAt === null) continue;
     const at = Date.parse(grant.expiresAt);
@@ -126,7 +188,7 @@ async function computeAccess(
  */
 export async function currentRole(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -144,8 +206,8 @@ export interface AccessCacheOptions extends CurrentRoleOptions {
   /** The clock (default: now). */
   now?: () => Date;
   /**
-   * Longest an answer is kept, ms (default 10 s). Every sharing change raises the artifact's `grants_version`, which
-   * drops the artifact's answers at once; this bounds what does not (a user disabled or made admin, an agent token
+   * Longest an answer is kept, ms (default 10 s). Every sharing change raises the artifact's `grants_version` (a
+   * collection's raises that of every artifact it holds or held), which drops the artifact's answers at once; this bounds what does not (a user disabled or made admin, an agent token
    * revoked, an email verified, group membership).
    */
   maxAgeMs?: number;
@@ -181,7 +243,7 @@ interface Entry {
  */
 export class AccessCache {
   readonly #catalog: Catalog;
-  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess'>;
+  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>;
   readonly #options: CurrentRoleOptions;
   readonly #now: () => Date;
   readonly #maxAgeMs: number;
@@ -191,7 +253,7 @@ export class AccessCache {
   /** The plugins' answers: `artifact \n principal \n host role` → role and until when it may be reused. */
   readonly #pluginAnswers = new Map<string, { role: ArtifactRole | null; until: number; generation: number; grantsVersion: number }>();
 
-  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess'>, options: AccessCacheOptions = {}) {
+  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>, options: AccessCacheOptions = {}) {
     this.#catalog = catalog;
     this.#config = config;
     this.#options = options.groupsOf ? { groupsOf: options.groupsOf } : {};

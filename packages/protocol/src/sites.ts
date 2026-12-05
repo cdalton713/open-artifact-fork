@@ -23,7 +23,7 @@
 import { isLoopbackHostName } from './network.ts';
 import type { OpenArtifactsSettings } from './settings.ts';
 import { DEFAULT_SHARE_ENDPOINT } from './share.ts';
-import type { WebShareEnded, WebShareFacts, WebShareStatusView } from './share.ts';
+import type { WebShareEnded, WebShareFacts, WebShareStatusView, WebShareVisibility } from './share.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
 // ---- names --------------------------------------------------------------------------------------------------------
@@ -516,6 +516,12 @@ export interface SiteView {
   signIn?: { sync: SyncMode; user_code: string; verification_uri: string; verification_uri_complete: string; expires_at: string };
   /** Why it is `offline` or `unsupported`, in one English sentence. */
   problem?: string;
+  /**
+   * Connected through Link before the site let a computer change sharing (its `link.hello` offers `features.share`,
+   * this computer's token has no `share` scope): signing in again (`sites.signin`) asks the person for it. As last
+   * read from the site.
+   */
+  reconnect?: true;
 }
 
 /** `GET sites`. */
@@ -561,6 +567,11 @@ export interface SiteSignInStart {
   expires_in: number;
   /** The approval page was opened in this computer's browser. */
   opened: boolean;
+  /**
+   * Signing in again to a site this computer is connected to already, and why it helps: `share`, the site lets a
+   * computer change who may open the person's artifacts there, and this computer's connection does not have that yet.
+   */
+  reconnect?: 'share';
 }
 
 /** `POST sites.add.wait`. A refusal or a code that ran out is thrown. */
@@ -644,10 +655,15 @@ export interface ShareTarget {
   error?: { code: string; message: string };
   /** The collections it is shared in on this site. */
   collections?: { id: string; title: string }[];
+  /**
+   * `snapshot`: `collection` when it has no link of its own and is reached only through {@link collections} (`url` is
+   * then its address inside the first of them, not a page of its own). Absent: a link of its own.
+   */
+  visibility?: WebShareVisibility;
 }
 
 /** What a list shows of an artifact's share on a site (`ArtifactView.shares`). */
-export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state'>;
+export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state' | 'visibility'>;
 
 /** `live` on an added site: what the Link has of it. */
 export interface ShareLiveDetail {
@@ -734,7 +750,10 @@ export interface ShareStartRequest {
   site?: string;
   /** Unset: the first of the site's {@link ShareSiteView.offers}. */
   sync?: SyncMode;
-  /** Unset: `link` (`local`, `snapshot`), the site's own default (`live`). */
+  /**
+   * Unset: `link` (`local`, `snapshot`), the site's own default (`live`). `live` takes it (and `role`) only where
+   * {@link ShareSiteView.manage} would be `here`: published first, then one change of its sharing on the site.
+   */
   access?: GeneralAccess;
   /** `link` access: the widest role to turn a link on for. Unset: `viewer`. */
   role?: ShareRole;
@@ -759,6 +778,24 @@ export interface ShareSettingsRequest {
   data?: boolean;
   /** `local` (and, where the site lets this computer, `live`): general access, links, guests and members. */
   sharing?: Omit<ShareRequest, 'id'>;
+  /**
+   * `snapshot`, an artifact in a collection shared on the site: `link` gives it a link of its own, `collection` takes
+   * that link away (it stays in its collections; refused for one in no shared collection: stop sharing it instead).
+   */
+  visibility?: WebShareVisibility;
+}
+
+/**
+ * `POST shares.stop`. A snapshot that is also in collections shared on the site: by default everything stops (its own
+ * link, and its place in each of those collections, where it is marked `hidden` so a later send of the collection
+ * does not upload it again). With `keepInCollections`, only its own link goes: it stays a member of its collections,
+ * reached through them only (refused for one that has no link of its own).
+ */
+export interface ShareStopRequest {
+  id: string;
+  /** Unset: the one site on the web it is shared on. */
+  site?: string;
+  keepInCollections?: boolean;
 }
 
 /** One artifact shared somewhere, in `GET shares.list`. */
@@ -787,7 +824,7 @@ export const SHARES_ROUTES = {
   update: 'shares.update',
   /** `POST` {@link ShareSettingsRequest} → {@link SharesView}. */
   settings: 'shares.settings',
-  /** `POST { id, site }` → {@link SharesView}: stops sharing there. */
+  /** `POST` {@link ShareStopRequest} → {@link SharesView}: stops sharing there. */
   stop: 'shares.stop',
   /** `POST { id, site }` → {@link SharesView}: reads the share from the site again. */
   refresh: 'shares.refresh',

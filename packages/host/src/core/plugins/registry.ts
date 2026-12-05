@@ -298,7 +298,7 @@ export function pluginPrincipal(principal: Principal): PluginPrincipal {
     case 'user':
       return pluginUser(principal);
     case 'guest':
-      return { kind: 'guest', id: principal.id, name: principal.name, artifact: principal.artifact };
+      return { kind: 'guest', id: principal.id, name: principal.name, artifact: principal.artifact, ...(principal.collection ? { collection: principal.collection } : {}) };
     case 'agent':
       return { kind: 'agent', id: principal.id, label: principal.label, ...(principal.harness ? { harness: principal.harness } : {}), user: pluginUser(principal.user) };
     default:

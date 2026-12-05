@@ -1048,8 +1048,10 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 
 An identity is `{subject, email?, emailVerified?, name?, avatar?, groups?}`. A principal is `{kind: 'user', id,
 name, email?, groups?, siteRole}`, `{kind: 'guest', …}`, `{kind: 'agent', label, user}` or `{kind: 'anonymous'}`;
-answer nothing for a kind you do not know. An artifact is `{id, type, title, owner, generalAccess, createdAt,
-updatedAt, trashedAt}`. Roles are `owner`, `editor`, `commenter`, `viewer`.
+answer nothing for a kind you do not know. A guest of a collection's link has `collection` (its id, also in
+`artifact`). An artifact is `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`. Roles are
+`owner`, `editor`, `commenter`, `viewer`. The `role` that `authz.role` gets already counts the collections the
+artifact is in (the highest of its own sharing and theirs).
 
 `wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
 owner's outbox, because the agent answers in the comment thread from the owner's computer.
@@ -1123,6 +1125,8 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
 | `mcp.connect` | `{client {id, name}}` | approving a remote MCP client |
 | `agent.ask` | `{text, label?}` | a request to the owner's agent from the Ask pane |
+| `collection.create` | `{collection, title, artifacts, via}` (`artifacts`: the ids it is made with; `via`: `site`, `link`) | a new collection, on the site or from the owner's linked computer, once its fields and list are checked. No `artifact`. |
+| `collection.share` | `{collection, changes, added?, via}` (`changes` as in `share.change`) | any change to who may open a collection (its access, people, links, guests), and artifacts `added` to a collection that is already shared (then `changes` is `{}`). No `artifact`. |
 
 A refusal answers 403 with your sentence (`{"code":"not_granted","message":"<your sentence>"}`) and writes
 `plugin.denied` to the audit log. Answer nothing for an action you do not know: new ones may be added.

@@ -993,8 +993,9 @@ export default {
 
 身份是 `{subject, email?, emailVerified?, name?, avatar?, groups?}`。principal 是 `{kind: 'user', id, name, email?,
 groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；不认识的 kind 就什么都
-不返回。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
-`editor`（编辑者）、`commenter`（评论者）、`viewer`（查看者）。
+不返回。通过合集链接加入的访客带 `collection`（合集 id，`artifact` 里也是它）。作品是 `{id, type, title, owner,
+generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、`editor`（编辑者）、`commenter`（评论者）、
+`viewer`（查看者）。`authz.role` 收到的 `role` 已经算上了作品所在的合集（它自己的分享和这些合集中最高的那个）。
 
 `wake.deliver` 只用于 Ask 面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
 电脑上、在那条评论里回复的。
@@ -1053,6 +1054,8 @@ capabilities({ principal }, ctx) {
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
 | `mcp.connect` | `{client {id, name}}` | 批准一个远程 MCP 客户端 |
 | `agent.ask` | `{text, label?}` | 在 Ask 面板向所有者的 Agent 提需求 |
+| `collection.create` | `{collection, title, artifacts, via}`（`artifacts`：建合集时放进去的作品 id；`via`：`site`、`link`） | 新建一个合集，在站点上或从所有者关联的电脑上，在字段和列表检查完之后。没有 `artifact`。 |
+| `collection.share` | `{collection, changes, added?, via}`（`changes` 同 `share.change`） | 任何对“谁能打开合集”的修改（访问权限、人、链接、访客），以及往已经分享的合集里加作品（`added`，这时 `changes` 是 `{}`）。没有 `artifact`。 |
 
 拒绝时返回 403 和你写的那句话（`{"code":"not_granted","message":"<你的那句话>"}`），并在审计日志里记 `plugin.denied`。
 不认识的操作什么都不返回：以后可能会增加新的操作。

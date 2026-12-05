@@ -59,6 +59,8 @@ export const GUARD_ACTIONS: readonly GuardAction[] = [
   'type.publish',
   'mcp.connect',
   'agent.ask',
+  'collection.create',
+  'collection.share',
 ];
 
 /** The hooks of API version 1 besides the event handlers (`on.<event>`). */
