@@ -58,6 +58,7 @@ import type {
   GuardAction,
   GuardDetails,
   Identity,
+  PageLanguageTag,
   PluginContext,
   PluginEventMap,
   PluginEventName,
@@ -131,15 +132,18 @@ export interface PluginHarness<Config = Record<string, unknown>> {
   authenticate(request: Request): Promise<Identity | null>;
   /**
    * `auth.signIn.start`. Throws when it fails (the host shows a sign-in error). With `auth.signIn.state: true` it is
-   * given a fresh `state` (or `input.state`), kept in {@link PluginHarness.signInState} for `signInFinish`.
+   * given a fresh `state` (or `input.state`), kept in {@link PluginHarness.signInState} for `signInFinish`. Its
+   * `language` is the host's for the request (`zh-CN` when its `accept-language` starts with Chinese, else `en`), or
+   * `input.language`; absent when the harness runs without the `auth.signIn.language` feature.
    */
-  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string; state?: string }): Promise<Response>;
+  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string; state?: string; language?: PageLanguageTag }): Promise<Response>;
   /**
    * `auth.signIn.finish`: who signed in, or `{reject}` (the plugin's sentence). Throws when it fails. With
    * `auth.signIn.state: true` it throws, as the host refuses the callback without calling `finish`, unless the
-   * request's `state` query parameter is the last `signInStart`'s.
+   * request's `state` query parameter is the last `signInStart`'s; that state is then used up, as on the host (a
+   * second callback with it throws). `language` as for `signInStart` (`options.language` to pick it).
    */
-  signInFinish(request: Request): Promise<{ identity: Identity; returnTo?: string } | { reject: string }>;
+  signInFinish(request: Request, options?: { language?: PageLanguageTag }): Promise<{ identity: Identity; returnTo?: string } | { reject: string }>;
   /** The `state` the last `signInStart` gave (with `auth.signIn.state: true`), or null. */
   readonly signInState: string | null;
   /** The users whose sessions `ctx.host.users.endSessions` ended, in order. */
@@ -264,6 +268,11 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
   const kv = memoryKv(now);
   let counter = 0;
   let signInState: string | null = null;
+  // The host's page language for a request (as its sign-in page picks it), when the harness has the feature.
+  const languageOf = (request: Request, chosen: PageLanguageTag | undefined): PageLanguageTag | undefined => {
+    if (!features.has('auth.signIn.language')) return undefined;
+    return chosen ?? (/^zh\b/i.test(request.headers.get('accept-language') ?? '') ? 'zh-CN' : 'en');
+  };
   const subjects = new Map<string, string>();
   const endedSessions: string[] = [];
 
@@ -424,13 +433,14 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       const signIn = source.auth!.signIn!;
       const request = input.request ?? new Request(`${appOrigin}/auth/plugin:${p.id}/start`);
       signInState = p.signInState ? (input.state ?? randomState()) : null;
-      const given = { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback`, ...(signInState !== null ? { state: signInState } : {}) };
+      const language = languageOf(request, input.language);
+      const given = { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback`, ...(signInState !== null ? { state: signInState } : {}), ...(language ? { language } : {}) };
       const outcome = await call('auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, given, ctx), answers.signInStart);
       if (!outcome.ok) throw new Error(`auth.signIn.start failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },
 
-    async signInFinish(request) {
+    async signInFinish(request, options = {}) {
       if (!has('auth.signIn')) throw new Error('The plugin has no auth.signIn.');
       const signIn = source.auth!.signIn!;
       let state: string | undefined;
@@ -441,7 +451,8 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
         state = signInState;
         signInState = null;
       }
-      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request, ...(state !== undefined ? { state } : {}) }, ctx), answers.signInFinish);
+      const language = languageOf(request, options.language);
+      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request, ...(state !== undefined ? { state } : {}), ...(language ? { language } : {}) }, ctx), answers.signInFinish);
       if (!outcome.ok) throw new Error(`auth.signIn.finish failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },

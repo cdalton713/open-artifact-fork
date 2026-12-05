@@ -1038,7 +1038,7 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | --- | --- | --- | --- |
 | `auth.authenticate` | `{request}` (headers and cookies; no body) | an identity, or `null` | closed (nobody) |
 | `auth.recheck` | (a boolean, not a function; default true) | whether the sessions `authenticate` makes are checked again on each request | |
-| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?}), finish({request, state?})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}`, or `{reject: sentence}` | closed |
+| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?, language?}), finish({request, state?, language?})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}`, or `{reject: sentence}` | closed |
 | `auth.identity` | `{identity, provider}` after any sign-in | a changed identity, `{reject: sentence}`, or nothing | closed (sign-in refused) |
 | `auth.signOutUrl` | `{principal}` | a URL to send them to after signing out, or nothing | the usual page (they are signed out anyway) |
 | `authz.role` | `{principal, artifact, role}` (`role`: the site's answer or the previous plugin's) | a role, `null` (no access), or nothing (no opinion) | closed (no access) |
@@ -1068,11 +1068,18 @@ that arrives there.
 - `state: true` lets the site bind the round trip to the browser, so you keep no cookie of your own: `start` gets a
   random `state` (also sealed in the site's short-lived sign-in cookie), your login page sends it back as the `state`
   query parameter of `callbackUrl`, and the site calls `finish` (with the same `state`) only when it matches the
-  browser's, once, within 10 minutes. A mismatch shows "The sign-in took too long or was started elsewhere. Start
-  again." and `finish` is not called. Without `state: true` nothing changes: no `state`, nothing checked.
+  browser's, within 10 minutes, and only the first time: the site records each state it accepted, so the same cookie
+  and callback sent again (or two sent at once) reach `finish` once. A mismatch or a second use shows "The sign-in took
+  too long or was started elsewhere. Start again." and `finish` is not called. Without `state: true` nothing changes:
+  no `state`, nothing checked, and nothing stops the same callback from reaching `finish` twice: make what it carries
+  single use yourself (a code your login page accepts once, say). The site's own OIDC and GitHub sign-ins rely on the
+  provider for this: its authorization code works once.
 - `finish` answers `{reject: 'Your account is closed.'}` to refuse the person in your own words: the sign-in page says
   "This site does not let this account in. It says: …" with your sentence (plain text, cut to 500 characters), and
-  the refusal is audited (`auth.sign_in_refused`). Anything `finish` throws shows only the site's general "the sign-in
+  the refusal is audited (`auth.sign_in_refused`). The page is in English or Chinese, as the browser asks; `start` and
+  `finish` get its language as `language` (`en` or `zh-CN`; absent on a site without
+  `ctx.host.supports('auth.signIn.language')`), so write your sentence in it (and pass it to your login page if it
+  has both). Anything `finish` throws shows only the site's general "the sign-in
   provider could not be reached" sentence; the error goes to the log, with secret settings blanked out.
 - `returnTo` from `finish` wins; without it, the person goes back to the `returnTo` that `start` was given (with
   `state: true`) or to the home page.
@@ -1175,10 +1182,10 @@ which artifact it was about. Answer nothing for an action you do not know: new o
 | `ctx.signal` | Aborts when the call's time runs out. |
 | `ctx.host.apiVersion`, `ctx.host.version` | The plugin API version and the site's release. |
 | `ctx.host.appOrigin` | The site's address (`https://artifacts.example.com`). |
-| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`), a `ctx` member (`'ctx.host.usage'`), or a part of a hook (`'auth.signIn.state'`, `'auth.signIn.reject'`). |
+| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`), a `ctx` member (`'ctx.host.usage'`), or a part of a hook (`'auth.signIn.state'`, `'auth.signIn.reject'`, `'auth.signIn.language'`). |
 | `ctx.host.users.get(id)`, `.findByEmail(email)` | A user `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`, or null. |
 | `ctx.host.users.bySubject(provider, subject)` | The user a sign-in method's account is bound to (`provider`: `plugin:<id>` for yours, `oidc:<id>`, `github`, …), or null. |
-| `ctx.host.users.endSessions(userId)` | Ends every session and agent token (linked computers, MCP clients) of the user at once, audited as `user.sessions_ended` with your plugin as the actor: `{sessions, tokens}`, how many ended. The account stays, so the person can sign in again unless your `auth.identity` refuses them: that pair is how a plugin applies an account closure. |
+| `ctx.host.users.endSessions(userId)` | Ends every session and agent token (linked computers, MCP clients) of the user at once, audited as `user.sessions_ended` with your plugin as the actor: `{sessions, tokens}`, how many ended. The account stays, so the person can sign in again unless your `auth.identity` refuses them: that pair is how a plugin applies an account closure. Pages the person already has open are not closed by it: their page tokens keep working until the role is asked again. To take a role away from open pages too, answer no role (`null`) for that person in your `authz.role` and call `ctx.host.access.invalidate()`, so the pages open now are checked again at once. |
 | `ctx.host.usage(userId)` | What the user owns: `{artifacts, bytes}`, `artifacts` counting those outside the trash. `bytes` is null: the site does not record artifact sizes (and does not list its storage to find out). |
 | `ctx.host.artifacts.get(id)` | An artifact, or null. |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | A page of the site's artifacts outside the trash, by id: `{artifacts: [{id, title, type, owner, updatedAt}], next}` (pass `next` as `after`; null on the last page). `limit` defaults to 50, at most 200. For small sites: keep what you build from it in `ctx.kv` rather than listing on every request. |

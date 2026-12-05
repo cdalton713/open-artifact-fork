@@ -342,6 +342,29 @@ describe('link.share keeps the site\'s limits', () => {
     }
   });
 
+  it('OA_SHARE_PEOPLE: a kind that is off is refused with the site\'s sentence, and nothing of the change applies', async () => {
+    const app = await makeSite({ env: { OA_SHARE_PEOPLE: 'email,group' } });
+    try {
+      const ada = await app.person('Ada');
+      const board = await app.artifact(ada.user);
+      const access = (await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Laptop', scopes: ['link', 'share'], accessTtlMs: 3600_000 })).accessToken;
+      const headers = { authorization: `Bearer ${access}` };
+      const refused = await app.fetch(LINK_SHARE, { body: { id: board.id, access: 'link', members: { 'domain:example.org': 'viewer' } }, origin: null, headers });
+      assert.equal(refused.status, 403);
+      assert.deepEqual(await refused.json().then((body) => ({ code: (body as { code: string }).code, message: (body as { message: string }).message })), {
+        code: 'not_granted',
+        message: 'This site does not let artifacts be shared with everyone at an email domain.',
+      });
+      assert.equal((await app.catalog.getArtifact(board.id))!.generalAccess, 'restricted');
+      assert.deepEqual(await app.catalog.listGrants(board.id), []);
+      const allowed = await app.fetch(LINK_SHARE, { body: { id: board.id, members: { 'email:sam@example.org': 'viewer', 'group:github:acme/devs': 'commenter' } }, origin: null, headers });
+      assert.equal(allowed.status, 200);
+      assert.equal((await app.catalog.listGrants(board.id)).length, 2);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('OA_PUBLIC_ACCESS=false: public is refused', async () => {
     const app = await makeSite({ env: { OA_PUBLIC_ACCESS: 'false' } });
     try {

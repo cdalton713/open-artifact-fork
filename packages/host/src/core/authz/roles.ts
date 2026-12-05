@@ -8,7 +8,7 @@
  * database.
  */
 
-import type { ArtifactRole, ArtifactRow, CollectionRow, GrantRecord, HostConfig, LinkRecord, Principal, ShareRole, UserPrincipal } from '../types.ts';
+import type { ArtifactRole, ArtifactRow, CollectionRow, GrantRecord, GrantSubjectKind, HostConfig, LinkRecord, Principal, SharePeopleKind, ShareRole, UserPrincipal } from '../types.ts';
 
 const RANK: Record<ArtifactRole, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 
@@ -27,6 +27,19 @@ export function maxRole<R extends ArtifactRole>(...roles: Array<R | null | undef
 /** `role` lowered to at most `cap`. */
 export function capRole<R extends ArtifactRole>(role: R, cap: ShareRole): R | ShareRole {
   return RANK[role] > RANK[cap] ? cap : role;
+}
+
+/** The kind of people (`OA_SHARE_PEOPLE`) a grant's subject is: a `user` grant names a person, as an `email` one does. */
+export function peopleKindOf(subjectKind: GrantSubjectKind): SharePeopleKind {
+  return subjectKind === 'user' ? 'email' : subjectKind;
+}
+
+/**
+ * Whether the site lets artifacts be shared by name with this kind of subject now (`config.sharePeople`, absent: every
+ * kind). A grant of a kind that is off stays in the catalog but gives no role.
+ */
+export function peopleKindOn(config: Pick<HostConfig, 'sharePeople'>, subjectKind: GrantSubjectKind): boolean {
+  return !config.sharePeople || config.sharePeople.includes(peopleKindOf(subjectKind));
 }
 
 /** A collection that holds the artifact, with what working out a role through it needs (see {@link effectiveRole}). */
@@ -60,7 +73,7 @@ export interface EffectiveRoleOptions {
 }
 
 /** The site configuration a role depends on. */
-export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>;
+export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests' | 'sharePeople'>;
 
 /**
  * The principal's role on the artifact, or `null` for no access.
@@ -138,7 +151,8 @@ export function collectionRole(
 /**
  * What an object's own sharing gives a principal who is not its owner (an artifact's, or a collection's: its id is
  * where its grants, links and guests point): the highest of each unexpired grant that matches a user (by id; by email
- * only when verified; by the verified email's domain; by group `<provider>:<group>`); for a guest of this object,
+ * only when verified; by the verified email's domain; by group `<provider>:<group>`) and whose kind the site still
+ * lets artifacts be shared with (`config.sharePeople`, `OA_SHARE_PEOPLE`); for a guest of this object,
  * their link's role while the link is enabled and `general_access` is `link` or `public` (`restricted` turns every
  * link off), capped at `config.linkMaxRole`, and only while the site lets guests in (`config.guests`, `OA_GUESTS`);
  * the same for each link a signed-in user opened (`options.userLinks`, decision 20, whatever `config.guests` says);
@@ -149,7 +163,7 @@ export function sharedRole(
   principal: Principal,
   object: { id: string; generalAccess: ArtifactRow['generalAccess'] },
   grants: readonly GrantRecord[],
-  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests'>,
+  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>,
   options: Pick<EffectiveRoleOptions, 'links' | 'userLinks' | 'now'> = {},
 ): { role: ShareRole | null; reason: string } {
   if (principal.kind === 'agent') return sharedRole(principal.user, object, grants, config, options);
@@ -167,6 +181,8 @@ export function sharedRole(
     for (const grant of grants) {
       if (grant.artifactId !== object.id) continue;
       if (grant.expiresAt !== null && grant.expiresAt <= now) continue;
+      // A share with a kind of people the site has turned off (`OA_SHARE_PEOPLE`) is kept but gives nothing.
+      if (!peopleKindOn(config, grant.subjectKind)) continue;
       if (grantMatches(grant, principal)) better(grant.role, `a share with ${grant.subjectKind} ${grant.subject} (${grant.role}${grant.expiresAt ? `, until ${grant.expiresAt}` : ''})`);
     }
   }

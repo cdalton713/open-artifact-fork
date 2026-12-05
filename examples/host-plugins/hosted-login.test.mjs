@@ -51,6 +51,31 @@ test('a closed account is refused with the plugin\'s own sentence', async () => 
   });
 });
 
+test('the refusal and the login page follow the sign-in page\'s language', async () => {
+  const h = setup();
+  const started = await h.signInStart({ request: new Request('https://artifacts.example.test/auth/plugin:hosted-login/start', { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } }) });
+  assert.equal(new URL(started.headers.get('location')).searchParams.get('lang'), 'zh-CN');
+  const state = h.signInState;
+  const request = new Request(`${CALLBACK}?${new URLSearchParams({ state, token: mint({ sub: 'u-2', status: 'closed', state }) })}`, { headers: { 'accept-language': 'zh-CN' } });
+  assert.deepEqual(await h.signInFinish(request), { reject: '你的公司账号已关闭。如需恢复，请联系管理员。' });
+  // A host without the language (an older one) gets the English sentence.
+  const old = createPluginHarness(plugin, { config: { loginUrl: 'https://login.example/start', key: KEY, issuer: 'https://login.example' }, now: NOW, features: [] });
+  await old.signInStart();
+  const oldState = old.signInState;
+  assert.deepEqual(await old.signInFinish(callback(oldState, mint({ sub: 'u-2', status: 'closed', state: oldState }))), {
+    reject: 'Your company account is closed. Ask your administrator if you need it back.',
+  });
+});
+
+test('the same callback a second time never reaches finish', async () => {
+  const h = setup();
+  await h.signInStart();
+  const state = h.signInState;
+  const token = mint({ sub: 'u-1', status: 'active', state });
+  assert.ok('identity' in (await h.signInFinish(callback(state, token))));
+  await assert.rejects(h.signInFinish(callback(state, token)), /state does not match/);
+});
+
 test('a callback with another state never reaches finish; a token of another sign-in, a forged or expired one fails', async () => {
   const h = setup();
   await h.signInStart();

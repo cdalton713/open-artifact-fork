@@ -229,7 +229,7 @@ test('ctx.host.users.bySubject, ctx.host.users.endSessions (audited) and ctx.hos
     const bob = await app.person('Bob');
     assert.equal((await app.fetch('/plugins/closer/x', { cookie: bob.cookie })).status, 200);
     const h = host!;
-    for (const name of ['ctx.host.users.bySubject', 'ctx.host.users.endSessions', 'ctx.host.usage', 'auth.signIn.state', 'auth.signIn.reject']) assert.ok(h.supports(name), name);
+    for (const name of ['ctx.host.users.bySubject', 'ctx.host.users.endSessions', 'ctx.host.usage', 'auth.signIn.state', 'auth.signIn.reject', 'auth.signIn.language']) assert.ok(h.supports(name), name);
 
     await app.catalog.linkIdentity('plugin:closer', 'acct-7', ada.user.id);
     assert.equal((await h.users.bySubject('plugin:closer', 'acct-7'))?.id, ada.user.id);

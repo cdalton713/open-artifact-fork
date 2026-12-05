@@ -185,7 +185,7 @@ Then change these parts of `wrangler.local.jsonc` and leave the rest as it is:
 
 You may not know `<your-subdomain>` yet: it is shown after the first deploy (step 6). Leave the placeholder for now.
 
-The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_ACCOUNT_LINKING`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
+The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_ACCOUNT_LINKING`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_SHARE_PEOPLE`, `OA_COLLECTIONS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
 `vars` with the same meanings as on Node ([hosting-server.md](hosting-server.md#decide)). `OA_AUTH` holds client
 secrets: set it as a secret (step 7), not in `vars`. `OA_AUTH=[]` (sign-in through plugins only) needs no
 `OA_OWNER_KEY`, but a plugin in `OA_PLUGINS` that offers `auth.signIn` or `auth.authenticate`: without one, every

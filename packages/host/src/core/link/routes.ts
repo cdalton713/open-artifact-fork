@@ -32,7 +32,7 @@ import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, COLLECTION_ID, LINK_API_PREFIX, LINK
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, CollectionRow, OutboxRecord } from '../types.ts';
-import { accountCapsOf } from '../app/discovery.ts';
+import { accountCapsOf, siteNameOf } from '../app/discovery.ts';
 import { changeCollectionShare, changeShare, collectionShareViewOf, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
 import { changeCollection, checkCollectionPatch, checkItems, cleanSections, collectionsOn, collectionView, createCollection, guardCollectionSharing, trashCollection, COLLECTION_BODY_BYTES } from '../app/collections.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
@@ -135,6 +135,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       const hello: LinkHello = {
         openArtifacts: 1,
         version: services.version,
+        site: { name: siteNameOf(ctx.config) },
         user: linkUserOf(agent.user),
         limits: { maxBodyBytes: LINK_MAX_BODY_BYTES, maxFileBytes: LINK_MAX_FILE_BYTES },
         ...(Object.keys(features).length ? { features } : {}),

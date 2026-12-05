@@ -24,6 +24,7 @@
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
  * | `OA_COLLECTIONS` | `true`: `false` turns collections off (every collection route refuses, existing ones give nobody anything) |
  * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
+ * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact or collection may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
  *
  * The content origin is on another site than the app origin (another registrable domain) unless
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
@@ -37,7 +38,7 @@
  */
 
 import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
-import type { AccountLinking, AuthConfig, HostConfig, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
+import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
 export const DEFAULT_APP_ORIGIN = 'http://localhost:4900';
@@ -95,6 +96,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const publicAccess = parseBoolean('OA_PUBLIC_ACCESS', value('OA_PUBLIC_ACCESS') ?? 'true');
   const collections = parseBoolean('OA_COLLECTIONS', value('OA_COLLECTIONS') ?? 'true');
   const guests = parseBoolean('OA_GUESTS', value('OA_GUESTS') ?? 'true');
+  const sharePeople = parseSharePeople(env.OA_SHARE_PEOPLE);
 
   const ownerKey = value('OA_OWNER_KEY');
   if (ownerKey !== undefined && ownerKey.length < MIN_OWNER_KEY_LENGTH) throw new ConfigError('OA_OWNER_KEY', `must be at least ${MIN_OWNER_KEY_LENGTH} characters (leave it unset and the host generates one).`);
@@ -117,6 +119,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     publicAccess,
     collections,
     guests,
+    sharePeople,
     typesPublish,
     sample,
     ...(siteName !== undefined ? { siteName } : {}),
@@ -126,6 +129,26 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };
+}
+
+/** Every kind of people an artifact may be shared with by name, in the order the discovery document lists them. */
+export const SHARE_PEOPLE_KINDS: readonly SharePeopleKind[] = ['email', 'domain', 'group'];
+
+/**
+ * `OA_SHARE_PEOPLE`: a comma list of `email`, `domain` and `group`. Unset: all three. Set but empty, or `none`: none
+ * (nobody can be named). Listed once each, in {@link SHARE_PEOPLE_KINDS}' order; any other word is a configuration
+ * error naming the variable.
+ */
+export function parseSharePeople(text: string | undefined): SharePeopleKind[] {
+  if (text === undefined) return [...SHARE_PEOPLE_KINDS];
+  const words = text.split(',').map((word) => word.trim().toLowerCase()).filter(Boolean);
+  if (words.length === 0 || (words.length === 1 && words[0] === 'none')) return [];
+  for (const word of words) {
+    if (!(SHARE_PEOPLE_KINDS as readonly string[]).includes(word)) {
+      throw new ConfigError('OA_SHARE_PEOPLE', `lists email, domain and group, separated by commas (or is none), not "${word}".`);
+    }
+  }
+  return SHARE_PEOPLE_KINDS.filter((kind) => words.includes(kind));
 }
 
 /** The longest `OA_SITE_NAME`: what a client keeps of a site's name. */

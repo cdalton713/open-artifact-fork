@@ -15,7 +15,7 @@
 import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { COLLECTION_ID, shellPath } from '@openartifactsai/protocol';
 import { principalRef, refKey, type CachedAccess } from '../authz/access.ts';
-import { capRole, roleAtLeast } from '../authz/roles.ts';
+import { capRole, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
 import { readForm } from '../auth/owner-key.ts';
 import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
@@ -310,6 +310,13 @@ async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'ownerUser'>
   }
 }
 
+/** The refusal of a share with a kind of people the site does not let artifacts be shared with (`OA_SHARE_PEOPLE`). */
+function peopleKindOff(kind: ReturnType<typeof peopleKindOf>, object: SharedObject['kind']): Error {
+  const what = object === 'artifact' ? 'artifacts' : 'collections';
+  const whom = kind === 'email' ? 'a person by name or email address' : kind === 'domain' ? 'everyone at an email domain' : 'a sign-in group';
+  return httpError('not_granted', `This site does not let ${what} be shared with ${whom}.`, { status: 403 });
+}
+
 /** Checks a whole share change and turns it into steps; throws before anything changes. */
 async function checkChange(ctx: ShareCtx, object: SharedObject, body: Record<string, unknown>): Promise<Step[]> {
   const artifact = object.row;
@@ -331,6 +338,8 @@ async function checkChange(ctx: ShareCtx, object: SharedObject, body: Record<str
     for (const [id, role] of entries) {
       if (role !== null && !isShareRole(role)) throw invalid('A member role is editor, commenter or viewer (null removes them).');
       const subject = await subjectOf(ctx, artifact, id, role !== null);
+      // A kind of people the site has turned off (`OA_SHARE_PEOPLE`) cannot be added or given another role; it can be removed.
+      if (role !== null && !peopleKindOn(ctx.config, subject.subjectKind)) throw peopleKindOff(peopleKindOf(subject.subjectKind), object.kind);
       steps.push(role === null ? { kind: 'ungrant', ...subject } : { kind: 'grant', ...subject, role });
     }
   }

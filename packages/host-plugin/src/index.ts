@@ -350,6 +350,9 @@ export interface AuthenticateInput {
   request: Request;
 }
 
+/** The languages the host's own pages are in, as `auth.signIn`'s `language` names them. */
+export type PageLanguageTag = 'en' | 'zh-CN';
+
 /** `auth.signIn.start`'s input. */
 export interface SignInStartInput {
   request: Request;
@@ -364,6 +367,12 @@ export interface SignInStartInput {
    * link) never reaches you. Without `state: true` it is absent and nothing is checked.
    */
   state?: string;
+  /**
+   * The language of the host's own pages for this browser (`zh-CN` when it asks for Chinese first, else `en`): the
+   * language the sign-in page is in. Use it for your own page. Absent on a host without
+   * `ctx.host.supports('auth.signIn.language')`.
+   */
+  language?: PageLanguageTag;
 }
 
 /** `auth.signIn.finish`'s input: the request that arrived at `callbackUrl`. */
@@ -371,6 +380,11 @@ export interface SignInFinishInput {
   request: Request;
   /** With `auth.signIn.state: true`: the `state` the host gave `start`, already checked against this browser. */
   state?: string;
+  /**
+   * The language of the host's sign-in page for this browser (`zh-CN` or `en`, as {@link SignInStartInput.language}):
+   * write a `{reject}` sentence in it, since the host shows it inside its own words in that language.
+   */
+  language?: PageLanguageTag;
 }
 
 /** `auth.signIn.finish`'s answer. `returnTo` must be a path on the host; anything else goes to `/`. */

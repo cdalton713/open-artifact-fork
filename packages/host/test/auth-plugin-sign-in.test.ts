@@ -18,7 +18,7 @@ const SECRET = 'acme-client-secret-0123456789';
 
 /** A plugin sign-in that records what it was given; `state` and `answer` chosen per test. */
 function acme(options: { state?: boolean; answer?: (request: Request) => unknown } = {}) {
-  const seen = { starts: [] as Array<Record<string, unknown>>, finishes: [] as Array<Record<string, unknown>> };
+  const seen = { starts: [] as Array<Record<string, unknown>>, finishes: [] as Array<Record<string, unknown>>, languages: [] as Array<string | undefined> };
   const plugin = {
     id: 'acme',
     apiVersion: 1,
@@ -34,8 +34,9 @@ function acme(options: { state?: boolean; answer?: (request: Request) => unknown
           if (input.state) url.searchParams.set('state', input.state);
           return Response.redirect(url.href, 302);
         },
-        finish(input: { request: Request; state?: string }) {
+        finish(input: { request: Request; state?: string; language?: string }) {
           seen.finishes.push({ state: input.state });
+          seen.languages.push(input.language);
           if (options.answer) return options.answer(input.request);
           return { identity: { subject: 'u-1', email: 'ann@example.com', emailVerified: true, name: 'Ann' } };
         },
@@ -180,6 +181,49 @@ test('auth.signIn.state: start gets a state bound to the browser; finish runs on
     assert.deepEqual(seen.finishes, [{ state }]);
     const audit = await app.catalog.listAudit({ actionPrefix: 'auth.sign_in' });
     assert.ok(audit.some((entry) => entry.action === 'auth.sign_in' && (entry.detail as { provider: string }).provider === 'plugin:acme'));
+  });
+});
+
+test('auth.signIn.state: the same callback and flow cookie sent again never reach finish, nor do two sent at once', async () => {
+  const { plugin, seen } = acme({ state: true });
+  await withApp({ OA_AUTH: '[]', OA_OWNERS: 'ann@example.com' }, [withSecret(plugin)], async (app) => {
+    const callbackOf = async (): Promise<{ path: string; cookie: string }> => {
+      const started = await app.fetch('/auth/plugin:acme/start');
+      const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
+      return { path: `/auth/plugin:acme/callback?state=${state}`, cookie: `oa_flow=${cookiesSet(started).oa_flow}` };
+    };
+    const first = await callbackOf();
+    assert.equal((await app.fetch(first.path, { cookie: first.cookie })).status, 303);
+    // A copy of the cookie (the browser kept it, or someone took it) with the same callback, within its 10 minutes.
+    const replayed = await app.fetch(first.path, { cookie: first.cookie });
+    assert.equal(replayed.status, 400);
+    assert.match(await replayed.text(), /took too long or was started elsewhere/);
+    assert.equal(seen.finishes.length, 1);
+
+    const second = await callbackOf();
+    const answers = await Promise.all([app.fetch(second.path, { cookie: second.cookie }), app.fetch(second.path, { cookie: second.cookie })]);
+    assert.deepEqual(answers.map((answer) => answer.status).sort(), [303, 400]);
+    assert.equal(seen.finishes.length, 2, 'finish ran once for the second sign-in');
+    // The mark is the host's own (no plugin reads it) and lasts as long as the flow cookie could.
+    const marks = await app.catalog.driver.all<{ plugin_id: string; expires_at: string }>("SELECT plugin_id, expires_at FROM plugin_kv WHERE plugin_id = 'host:once'");
+    assert.equal(marks.length, 2);
+    assert.ok(marks.every((mark) => Date.parse(mark.expires_at) > Date.now()));
+  });
+});
+
+test('auth.signIn: start and finish get the sign-in page\'s language, so a {reject} sentence can be in it', async () => {
+  const { plugin, seen } = acme({ answer: (request) => (new URL(request.url).searchParams.get('closed') ? { reject: '你的账号已关闭。' } : { identity: { subject: 'u-1', email: 'ann@example.com', emailVerified: true } }) });
+  await withApp({ OA_SIGNUP: 'open' }, [withSecret(plugin)], async (app) => {
+    const zh = { 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8' };
+    await app.fetch('/auth/plugin:acme/start', { headers: zh });
+    await app.fetch('/auth/plugin:acme/start', { headers: { 'accept-language': 'en-GB' } });
+    await app.fetch('/auth/plugin:acme/start');
+    assert.deepEqual(seen.starts.map((start) => start.language), ['zh-CN', 'en', 'en']);
+    const refused = await app.fetch('/auth/plugin:acme/callback?closed=1', { headers: zh });
+    assert.equal(refused.status, 403);
+    assert.match(await refused.text(), /这个站点不允许这个账号登录。原因：你的账号已关闭。/);
+    assert.equal((await app.fetch('/auth/plugin:acme/callback')).status, 303);
+    assert.deepEqual(seen.languages, ['zh-CN', 'en']);
   });
 });
 

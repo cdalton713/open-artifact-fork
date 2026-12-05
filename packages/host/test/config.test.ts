@@ -28,6 +28,7 @@ test('defaults', () => {
     publicAccess: true,
     collections: true,
     guests: true,
+    sharePeople: ['email', 'domain', 'group'],
     typesPublish: 'admins',
     sample: { mode: 'viewer-key' },
   });
@@ -62,6 +63,21 @@ test('OA_GUESTS: true or false, named when it is neither', () => {
   assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_GUESTS: 'true' }).guests, true);
   assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_GUESTS: '0' }).guests, false);
   fails({ OA_GUESTS: 'maybe' }, 'OA_GUESTS', /true or false/);
+});
+
+test('OA_SHARE_PEOPLE: a comma list of email, domain and group; empty or none is nobody; anything else names it', () => {
+  const people = (text?: string) => parseConfig({ OA_SIGNING_KEYS: KEY, ...(text !== undefined ? { OA_SHARE_PEOPLE: text } : {}) }).sharePeople;
+  assert.deepEqual(people(), ['email', 'domain', 'group']);
+  assert.deepEqual(people('email'), ['email']);
+  assert.deepEqual(people(' Group , email,email '), ['email', 'group'], 'listed once, in the usual order, case ignored');
+  assert.deepEqual(people('domain,group,email'), ['email', 'domain', 'group']);
+  assert.deepEqual(people(''), []);
+  assert.deepEqual(people('  '), []);
+  assert.deepEqual(people('none'), []);
+  assert.deepEqual(people('NONE'), []);
+  fails({ OA_SHARE_PEOPLE: 'emails' }, 'OA_SHARE_PEOPLE', /"emails"/);
+  fails({ OA_SHARE_PEOPLE: 'email,user' }, 'OA_SHARE_PEOPLE', /"user"/);
+  fails({ OA_SHARE_PEOPLE: 'none,email' }, 'OA_SHARE_PEOPLE', /"none"/);
 });
 
 test('OA_PAGE_CDN_ORIGINS: https origins, by commas or spaces, lower case and once; anything else names it', () => {

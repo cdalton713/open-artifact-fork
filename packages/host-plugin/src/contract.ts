@@ -100,7 +100,7 @@ export const CONTEXT_FEATURES: readonly string[] = [
 ];
 
 /** Parts of a hook a host may or may not have (`ctx.host.supports('auth.signIn.state')`). */
-export const HOOK_FEATURES: readonly string[] = ['auth.signIn.state', 'auth.signIn.reject'];
+export const HOOK_FEATURES: readonly string[] = ['auth.signIn.state', 'auth.signIn.reject', 'auth.signIn.language'];
 
 /** `ctx.host.artifacts.list`: the page size unless the plugin asks for another, and the most one call answers. */
 export const ARTIFACT_LIST_DEFAULT = 50;

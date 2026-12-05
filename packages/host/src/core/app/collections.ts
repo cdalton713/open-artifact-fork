@@ -46,7 +46,7 @@ import {
 import { OpenArtifactsError } from '@openartifactsai/protocol';
 import type { ShareChanges } from '@openartifactsai/host-plugin';
 import { guestPrincipal } from '../authz/access.ts';
-import { collectionRole, effectiveRole, roleAtLeast, type CollectionAccess } from '../authz/roles.ts';
+import { collectionRole, effectiveRole, peopleKindOn, roleAtLeast, type CollectionAccess } from '../authz/roles.ts';
 import { authenticate, collectionGuestCookie, guestsOn, SESSION_TOUCH_MS } from '../auth/session.ts';
 import type { CollectionPatch, GrantSubjectQuery } from '../catalog/catalog.ts';
 import { randomBytes } from '../crypto.ts';
@@ -362,14 +362,15 @@ function actorOf(by: CollectionActor): { person: UserPrincipal; audit: { actorKi
 
 /**
  * A collection's sharing as it stands, as the share change that would set it: its general access, its people (unexpired
- * grants), and its links that let anyone in (on, within the site's link role, while the access is not `restricted`).
+ * grants of a kind the site still lets collections be shared with), and its links that let anyone in (on, within the site's link role, while the access is not `restricted`).
  * `shared`: whether anyone but its owner may open it now (its access past `restricted`, or anyone named).
  */
 async function sharingOf(ctx: Pick<CollectionCtx, 'catalog' | 'config' | 'now'>, collection: CollectionRow): Promise<{ shared: boolean; changes: ShareChanges }> {
   const open = collection.generalAccess !== 'restricted';
   const [grants, links] = await Promise.all([ctx.catalog.listGrants(collection.id), open ? ctx.catalog.listLinks(collection.id) : Promise.resolve([])]);
   const now = ctx.now().getTime();
-  const people = grants.filter((grant) => grant.expiresAt === null || Date.parse(grant.expiresAt) > now);
+  // A share with a kind of people the site has turned off gives nobody anything: it is not counted.
+  const people = grants.filter((grant) => (grant.expiresAt === null || Date.parse(grant.expiresAt) > now) && peopleKindOn(ctx.config, grant.subjectKind));
   const working = links.filter((link) => link.enabled && roleAtLeast(ctx.config.linkMaxRole, link.role));
   return {
     shared: open || people.length > 0,

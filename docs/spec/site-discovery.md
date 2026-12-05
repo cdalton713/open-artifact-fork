@@ -73,7 +73,7 @@ Each is an object with the same fields:
 | `api` | The protocol's address: for `live`, the Link API's prefix, the site's origin followed by `/api/open-artifacts.link.` (a route name follows it); for `snapshot`, the share service's API base. On the site's own origin or a subdomain of its host (see Addresses). Required. |
 | `access` | The general-access levels an artifact can have: `restricted` (only the people named), `link` (anyone with the link, at the role the link gives), `public` (anyone with the address can view). At least one. |
 | `roles` | The roles a link can give: `viewer`, `commenter`, `editor`. At least one. The Open Artifacts host lists the roles up to `OA_LINK_MAX_ROLE`; people named one by one can still hold any role there. |
-| `people` | The kinds of people an artifact can be shared with by name: `email`, `domain`, `group`. Absent or empty: none. |
+| `people` | The kinds of people an artifact can be shared with by name: `email`, `domain`, `group`. Absent or empty: none. The Open Artifacts host lists the kinds `OA_SHARE_PEOPLE` allows (all three by default) and leaves `people` out when it allows none. |
 | `copy` | `snapshot` only: the owner can let people make a copy. |
 | `collections` | The site can share collections (several artifacts under one link). Absent: no. The Open Artifacts host says it for `live` unless `OA_COLLECTIONS=false`; its Link API then has the collection routes (`link.hello` says `features.collections`). |
 | `guests` | `live` only: `false` when a link works only for people signed in to the site, so nobody joins by giving a name. Absent: a link also lets a guest in. The panel then says "anyone signed in with the link". |
@@ -139,7 +139,16 @@ or a script. A site that says less than it allows makes the panel offer fewer op
 allows has its own refusal shown.
 
 On the Open Artifacts host a [plugin](../plugins.md#what-a-linked-computers-share-panel-shows-capabilities)'s
-`capabilities` hook gives `link.hello` the answer.
+`capabilities` hook gives `link.hello` the answer. The host keeps it within its own settings: a plugin's `live` cannot
+offer guests where `OA_GUESTS=false`, nor a kind of people `OA_SHARE_PEOPLE` leaves out (those kinds are dropped from
+its `people`).
+
+## The site's name in `link.hello`
+
+`link.hello` may also carry `site: {name}` (`LinkHello.site`): the same name as the document's `site.name`, so a
+computer that is connected through Link can name a site that gives no document (one on a private network over plain
+`http`, above); where there is a document, its name is used. A client cuts it to one line of at most 80 characters and, without it, names the site by its address. The Open
+Artifacts host sends `OA_SITE_NAME`, or the app origin's host name when that is not set.
 
 ## Checking a site
 

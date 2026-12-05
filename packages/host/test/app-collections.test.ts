@@ -246,6 +246,23 @@ describe('collections: who may open what is in one', () => {
   };
   afterEach(() => app.close());
 
+  it('OA_SHARE_PEOPLE: a kind that is off is refused for a collection; a share of it made before gives nothing through it', async () => {
+    await setUp({ env: { OA_SHARE_PEOPLE: 'domain' } });
+    const refused = await app.fetch(api('site.collection.share'), { cookie: ada.cookie, body: { id: col.id, access: 'link', members: { [`user:${bob.user.id}`]: 'viewer' } } });
+    assert.equal(refused.status, 403);
+    assert.equal(((await refused.json()) as { message: string }).message, 'This site does not let collections be shared with a person by name or email address.');
+    assert.equal((await app.catalog.getCollection(col.id))?.generalAccess, 'restricted', 'nothing of the change applied');
+    // A share with Bob made while people could be named: listed, gives him nothing, removable.
+    await app.catalog.upsertGrant({ artifactId: col.id, subjectKind: 'user', subject: bob.user.id, role: 'editor', createdBy: ada.user.id });
+    assert.equal(await roleOn(app, member, bob.cookie), 404);
+    assert.equal(await read(app, col.id, bob.cookie), 404);
+    const view = (await (await app.fetch(`${api('site.collection.share')}?id=${col.id}`, { cookie: ada.cookie })).json()) as ShareView;
+    assert.deepEqual(view.cloud?.members.map((m) => m.id), [`user:${bob.user.id}`]);
+    await post(app, ada.cookie, 'site.collection.share', { id: col.id, members: { [`user:${bob.user.id}`]: null, 'domain:example.com': 'commenter' } });
+    // Bob's address is at example.com: the domain share (allowed) gives him the role.
+    assert.equal(await roleOn(app, member, bob.cookie), 'commenter');
+  });
+
   it('a person it is shared with by name gets that role on each artifact in it, and nothing on others', async () => {
     await setUp();
     assert.equal(await roleOn(app, member, bob.cookie), 404);

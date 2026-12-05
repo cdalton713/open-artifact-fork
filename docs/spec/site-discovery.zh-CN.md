@@ -62,7 +62,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 | `api` | 协议的地址：`live` 是 Link API 的前缀，即站点的源后面接 `/api/open-artifacts.link.`（后面再接路由名）；`snapshot` 是分享服务的 API 根。在站点自己的源上，或它的主机名的子域名上（见“地址”）。必填。 |
 | `access` | 作品可以有的一般访问级别：`restricted`（只有点名的人）、`link`（有链接的人，按链接给的角色）、`public`（知道地址的人都能查看）。至少一个。 |
 | `roles` | 链接可以给的角色：`viewer`、`commenter`、`editor`。至少一个。Open Artifacts 主机列出到 `OA_LINK_MAX_ROLE` 为止的角色；逐个点名的人在那里仍然可以是任何角色。 |
-| `people` | 可以按名字分享给哪几类人：`email`、`domain`、`group`。没有或为空：不能。 |
+| `people` | 可以按名字分享给哪几类人：`email`、`domain`、`group`。没有或为空：不能。Open Artifacts 主机列出 `OA_SHARE_PEOPLE` 允许的那几类（默认三类都有），一类都不允许时不写 `people`。 |
 | `copy` | 仅 `snapshot`：所有者可以让人做副本。 |
 | `collections` | 站点能分享合集（一条链接下有几个作品）。没有：不能。Open Artifacts 主机在 `live` 里写上它，除非 `OA_COLLECTIONS=false`；这时它的 Link API 有合集的路由（`link.hello` 里有 `features.collections`）。 |
 | `guests` | 仅 `live`：`false` 表示链接只对登录了这个站点的人有效，没有人能填个名字就进来。没有：链接也让访客进来。面板这时写“登录后凭链接”。 |
@@ -109,7 +109,11 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 
 `capabilities` 只是告诉面板。**站点仍然在做事的那个调用上决定账号能做什么**（`link.publish`、`share.change` 等被拒绝时，用户会看到一句话），因为客户端可能是旧的，也可能是脚本。站点说得比允许的少，面板就少给几个选项；说得比允许的多，用户会看到站点自己的拒绝。
 
-在 Open Artifacts 主机上，由[插件](../plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)的 `capabilities` 钩子给出 `link.hello` 里的这个回答。
+在 Open Artifacts 主机上，由[插件](../plugins.zh-CN.md#已连接电脑的分享面板显示什么capabilities)的 `capabilities` 钩子给出 `link.hello` 里的这个回答。主机会把它限制在自己的设置之内：插件的 `live` 不能在 `OA_GUESTS=false` 时提供访客，也不能提供 `OA_SHARE_PEOPLE` 没有列出的那类人（这些类别会从它的 `people` 里去掉）。
+
+## `link.hello` 里的站点名字
+
+`link.hello` 还可以带 `site: {name}`（`LinkHello.site`）：和文档里的 `site.name` 是同一个名字，这样通过 Link 连接的电脑也能称呼一个不给文档的站点（如上文所说，在私有网络里用明文 `http` 的站点）；有文档时用文档里的名字。客户端把它截成一行、最多 80 个字符；没有它时，用站点的地址称呼这个站点。Open Artifacts 主机发送 `OA_SITE_NAME`，没设时发送应用源的主机名。
 
 ## 检查一个站点
 

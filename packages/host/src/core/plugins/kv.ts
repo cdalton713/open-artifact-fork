@@ -93,3 +93,20 @@ export async function purgeExpiredPluginKv(driver: SqlDriver, now: Date = new Da
 export async function deletePluginKv(driver: SqlDriver, pluginId: string): Promise<number> {
   return (await driver.run('DELETE FROM plugin_kv WHERE plugin_id = ?', [pluginId])).changes;
 }
+
+/**
+ * The `plugin_id` of the host's own single-use marks in `plugin_kv` ({@link useOnce}). A plugin's id cannot hold `:`,
+ * so no plugin ever reads or counts them.
+ */
+export const HOST_ONCE_SCOPE = 'host:once';
+
+/**
+ * Marks `key` as used until `expiresAt` (ISO) and answers whether this was its first use: one insert that does nothing
+ * when the key is there already, so two requests racing with the same key cannot both win. Used for a plugin's sign-in
+ * `state` (`auth/routes.ts`): the mark lasts as long as the flow cookie could, and the host's upkeep deletes it after
+ * ({@link purgeExpiredPluginKv}).
+ */
+export async function useOnce(driver: SqlDriver, key: string, expiresAt: string): Promise<boolean> {
+  const inserted = await driver.run('INSERT INTO plugin_kv (plugin_id, key, value, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT (plugin_id, key) DO NOTHING', [HOST_ONCE_SCOPE, key, 'true', expiresAt]);
+  return inserted.changes > 0;
+}

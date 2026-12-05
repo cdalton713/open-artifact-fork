@@ -719,7 +719,7 @@ at a file that exists in this repository.
   `OA_CONTENT_SAME_SITE` the engine is off. The site MCP's `publish` takes `capabilities` for a page (owner only);
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
 
-- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE` and `OA_COLLECTIONS` (`live.collections`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
+- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE`, `OA_SHARE_PEOPLE` (`live.people`) and `OA_COLLECTIONS` (`live.collections`); `link.hello` gives the same name as `site: {name}` (`siteNameOf`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
 - **Sharing from the linked computer** (`link.share`, `packages/host/src/core/link/routes.ts`): `GET ?id=` answers the
   `ShareView` the site's own Share panel reads, `POST` a `ShareRequest` changes it, for the token user's own artifacts
   only. Both run the panel's code in `core/app/share.ts` (`shareViewOf`, `changeShare`: the same checks, `OA_LINK_MAX_ROLE`
@@ -766,6 +766,14 @@ at a file that exists in this repository.
   the Library stream and `sharedRole`'s guest line ignore guests (`guestsOn` in `core/auth/session.ts`); a role for a
   guest without an account is refused 400 `unsupported` while such guests stay listed (inactive) and removable.
   Discovery says `live.guests: false` and forces it on a plugin's `capabilities.live`.
+- **People switch** (`OA_SHARE_PEOPLE`, default `email,domain,group`; empty or `none`: none; `HostConfig.sharePeople`):
+  `checkChange` (`core/app/share.ts`, behind `artifact.share`, `site.collection.share`, `link.share` and
+  `link.collection.share`) refuses a grant or role change of a kind that is off, 403 `not_granted` with a sentence,
+  before anything is written (a `user` subject counts as `email`, `peopleKindOf`); removing one is allowed.
+  `sharedRole` skips grants of a kind that is off (`peopleKindOn`), so they stay listed but give nothing, and
+  `sharingOf` (`core/app/collections.ts`) leaves them out of what a collection guard is told it reaches. Discovery
+  lists only the kinds that are on (none: no `people`), and `accountCapsOf` drops the others from a plugin's
+  `capabilities.live.people`.
 - **Sign-in through plugins only** (`OA_AUTH=[]`, `core/config.ts`): no built-in provider, so no owner key
   (`POST /auth/owner-key` is a 404) and no `OA_OWNER_KEY`. `signInMethodsProblem` needs a running plugin with
   `auth.signIn` or `auth.authenticate` (`Plugins.hasSignIn`, `.hasAuthenticate`): `startHost` throws a `ConfigError`
@@ -774,8 +782,12 @@ at a file that exists in this repository.
   provider or one plugin `auth.signIn`), `GET /auth/sign-in` answers 303 to its start with `return_to`, unless
   `choose=1` or signed in; callbacks answer the sign-in page themselves (reason, "Try again with …"), so a failing
   provider cannot loop. A plugin with `auth.signIn.state: true` gets a `randomToken` state sealed in the flow cookie
-  (`sealFlow`, provider `plugin:<id>`) at start; the callback opens it with the `state` query parameter (`openFlow`)
-  before calling `finish`, clears the cookie, and falls back to the flow's `return_to`. `finish` may answer
+  (`sealFlow`, provider `plugin:<id>`) at start; the callback opens it with the `state` query parameter (`openFlow`),
+  then records the state once (`useOnce` in `core/plugins/kv.ts`: an `INSERT … ON CONFLICT DO NOTHING` into
+  `plugin_kv` under `plugin_id` `host:once`, expiring with the flow, purged by `purgeExpiredPluginKv` in the upkeep of
+  both hosts; a second use is `bad_state`) before calling `finish`, clears the cookie, and falls back to the flow's
+  `return_to`. The built-in OAuth/OIDC callbacks record nothing: the provider's code is single use. `start` and
+  `finish` get `language` (`en`/`zh-CN`, from `pageLanguage`, feature `auth.signIn.language`). `finish` may answer
   `{reject}` (`SignInError` `plugin_refused` with the plugin's sentence).
 - **Account linking** (`OA_ACCOUNT_LINKING`, `core/auth/accounts.ts`): `email` (default) links a new identity to the
   user holding its verified email; `off` finds users only by `(provider, subject)` and moves a verified address to the

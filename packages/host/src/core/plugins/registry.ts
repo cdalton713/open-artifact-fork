@@ -57,6 +57,7 @@ import {
 } from '@openartifactsai/host-plugin/contract';
 import { ARTIFACT_ID } from '@openartifactsai/protocol';
 import { SignInError } from '../auth/errors.ts';
+import { pageLanguage } from '../auth/pages.ts';
 import { httpError, json } from '../http.ts';
 import type { ArtifactRow, Principal, UserPrincipal, UserRecord } from '../types.ts';
 import { PluginConfigError, preparePlugin, type PreparedPlugin } from './config.ts';
@@ -358,6 +359,11 @@ interface Running extends PreparedPlugin {
 type AnyHook = (input: unknown, ctx: PluginContext) => unknown;
 
 const clone = <T>(value: T): T => structuredClone(value);
+/** `auth.signIn`'s `language`: the sign-in page's own language for this request (`pageLanguage`), as a language tag. */
+function languageTagOf(request: Request): 'en' | 'zh-CN' {
+  return pageLanguage(request) === 'zh' ? 'zh-CN' : 'en';
+}
+
 const AUDIT_ACTION = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const MAX_AUDIT_DETAIL_BYTES = 8 * 1024;
 const MAX_EXTRA_ARTIFACTS = 10_000;
@@ -622,7 +628,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
     async startSignIn(id, request, returnTo, callbackUrl, state) {
       const p = signInPlugin(id);
       const signIn = p.plugin.source.auth!.signIn!;
-      const given = { request, returnTo, callbackUrl, ...(p.plugin.signInState && state !== undefined ? { state } : {}) };
+      const given = { request, returnTo, callbackUrl, ...(p.plugin.signInState && state !== undefined ? { state } : {}), language: languageTagOf(request) };
       const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, given, ctx), answers.signInStart);
       if (!outcome.ok) throw new SignInError('provider_error', `plugin ${p.id}: start ${outcome.reason}`);
       return outcome.value;
@@ -631,7 +637,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
     async finishSignIn(id, request, state) {
       const p = signInPlugin(id);
       const signIn = p.plugin.source.auth!.signIn!;
-      const given = { request, ...(p.plugin.signInState && state !== undefined ? { state } : {}) };
+      const given = { request, ...(p.plugin.signInState && state !== undefined ? { state } : {}), language: languageTagOf(request) };
       const outcome = await call(p, 'auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, given, ctx), answers.signInFinish);
       if (!outcome.ok) throw new SignInError('provider_error', `plugin ${p.id}: finish ${outcome.reason}`);
       const value = outcome.value;

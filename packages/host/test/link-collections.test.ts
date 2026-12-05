@@ -155,6 +155,23 @@ describe('link.collections', () => {
     assert.equal((entry?.detail as { collection?: string }).collection, mine.collection.id);
   });
 
+  it('OA_SHARE_PEOPLE: a kind that is off is refused with the site\'s sentence', async () => {
+    const off = await makeSite({ env: { OA_SHARE_PEOPLE: 'email' } });
+    try {
+      const amy = await off.person('Amy');
+      const doc = await off.artifact(amy.user, { title: 'Doc' });
+      const bearer = await issue(off, amy.user);
+      const mine = (await (await send(off, link('collections'), bearer, { title: 'Mine', items: [{ artifact: doc.id }] })).json()) as LinkCollectionPutResult;
+      const refused = await send(off, link('collection.share'), bearer, { id: mine.collection.id, members: { 'group:github:acme/devs': 'viewer' } });
+      assert.equal(refused.status, 403);
+      assert.equal(((await refused.json()) as { message: string }).message, 'This site does not let collections be shared with a sign-in group.');
+      assert.deepEqual(await off.catalog.listGrants(mine.collection.id), []);
+      assert.equal((await send(off, link('collection.share'), bearer, { id: mine.collection.id, members: { 'email:sam@example.org': 'viewer' } })).status, 200);
+    } finally {
+      await off.close();
+    }
+  });
+
   it('a Link token without the share scope may list, not write or read the sharing (scope_missing)', async () => {
     const old = await issue(app, ada.user, ['link']);
     assert.equal((await get(app, link('collections'), old)).status, 200);

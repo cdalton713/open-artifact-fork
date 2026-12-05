@@ -33,7 +33,9 @@ Every hook is `(input, ctx)` and optional.
   (default true) asks it again on every request of the session it made.
 - `auth.signIn` `{label, state?, start, finish}`: a sign-in button and its round trip; fails closed. With
   `state: true` the host gives `start` a `state` bound to the browser and calls `finish` only for a callback that
-  brings it back (`?state=`). `finish` answers `{identity, returnTo?}`, or `{reject: sentence}` to refuse the person
+  brings it back (`?state=`), once: a state already used is refused (without `state: true`, make what the callback
+  carries single use yourself). Both get `language` (`en` or `zh-CN`), the language of the host's sign-in page, where
+  `ctx.host.supports('auth.signIn.language')`. `finish` answers `{identity, returnTo?}`, or `{reject: sentence}` to refuse the person
   in your own words (shown on the sign-in page, at most 500 characters); anything it throws shows the host's general
   sign-in error.
 - `auth.identity`: after any sign-in, add groups, rename, or `{reject}`; fails closed.
@@ -70,7 +72,8 @@ What each hook sees and when:
   outbox always, because the agent answers in those threads from the owner's computer.
 - `ctx.host.users.endSessions(userId)` ends every session and agent token of a user (audited as
   `user.sessions_ended`) and answers `{sessions, tokens}`; the account stays, so refuse the person in `auth.identity`
-  to keep them out. `ctx.host.users.bySubject(provider, subject)` finds the user a sign-in method's account is bound to.
+  to keep them out. Pages already open stay open: to take their role away too, answer no role in `authz.role` and call
+  `ctx.host.access.invalidate()`. `ctx.host.users.bySubject(provider, subject)` finds the user a sign-in method's account is bound to.
   `ctx.host.usage(userId)` answers `{artifacts, bytes}`: artifacts owned outside the trash, and `bytes: null` (sizes
   are not recorded).
 - `ctx.host.artifacts.list({owner?, after?, limit?})` pages the site's artifacts outside the trash by id (50 a page,
@@ -200,7 +203,9 @@ The harness checks the plugin and its settings with the host's rules, and calls 
 limit, failure policy, answer checks). It records `logs`, `audits`, `fetches`, `failures` and `invalidated`, and has an
 in-memory `kv`. `h.request('POST', '/invalidate', {body})` calls a route. With `auth.signIn.state: true`,
 `h.signInStart()` hands out a state (`h.signInState`) and `h.signInFinish(request)` throws, as the host refuses the
-callback, unless the request brings it back. `h.bindSubject(provider, subject, user)` feeds `ctx.host.users.bySubject`;
+callback, unless the request brings it back, and again for a state already used. Both pass `language` as the host
+picks it from the request's `accept-language` (or `{language}` to choose it; none when `features` leaves out
+`auth.signIn.language`). `h.bindSubject(provider, subject, user)` feeds `ctx.host.users.bySubject`;
 `h.endedSessions` lists the users `endSessions` was called for. See `examples/host-plugins/` in the repository for
 eight plugins; their tests are `examples/host-plugins/company-jwt.test.mjs`, `hosted-login.test.mjs` and
 `packages/host-plugin/test/examples.test.ts`.

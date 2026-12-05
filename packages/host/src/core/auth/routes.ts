@@ -24,7 +24,11 @@
  *
  * A plugin's sign-in with `auth.signIn.state: true` is bound to the browser by the host: `start` gets a random
  * `state` sealed in the flow cookie (as the OAuth providers' own), and the callback calls `finish` only when its
- * `state` query parameter matches that cookie, which it then clears (single use, within the flow cookie's 10 minutes).
+ * `state` query parameter matches that cookie (within the flow cookie's 10 minutes) and that state was not used before:
+ * the first callback records it in the catalog (`useOnce`), so the same cookie and callback sent again never reach
+ * `finish`, even from a copy of the cookie. The response clears the cookie as well. The built-in OAuth and OIDC
+ * providers do not record their state: the provider's authorization code is single use, so a replayed callback fails
+ * at the provider.
  */
 
 import { httpError, isTopLevelNavigation, json, readJson, assertSameOrigin, type BaseCtx, type Router } from '../http.ts';
@@ -39,6 +43,7 @@ import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from './pages.t
 import { providerById, providersOf, type ExternalIdentity, type ProviderDeps } from './provider.ts';
 import { authenticate, clearSessionCookie, invalidBearer, startSession } from './session.ts';
 import { siteUi } from '../plugins/hooks.ts';
+import { useOnce } from '../plugins/kv.ts';
 import type { CloudSiteUi } from '@openartifactsai/protocol';
 
 export const SIGN_IN_PATH = '/auth/sign-in';
@@ -401,6 +406,10 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
           // `finish` runs only for the browser that started this sign-in, once, within the flow's time.
           const flow = await openFlow(request, id, new URL(request.url).searchParams.get('state'), ctx.config, ctx.now());
           if (!flow) throw new SignInError('bad_state', `${id}: the callback's state does not match a sign-in started in this browser`);
+          // Recorded before `finish` runs, so two callbacks racing with the same state cannot both reach it.
+          if (!(await useOnce(ctx.catalog.driver, `sign-in:${id}:${flow.s}`, new Date(flow.exp * 1000).toISOString()))) {
+            throw new SignInError('bad_state', `${id}: the callback's state was used already`);
+          }
           state = flow.s;
           flowReturnTo = flow.r;
         }

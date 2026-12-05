@@ -328,6 +328,15 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   sharing). A computer linked before must be connected again to get it. The site's MCP tools cannot change sharing.
 - People get a role: **editor**, **commenter** or **viewer**. A role can go to an email, a whole email domain, or a
   sign-in group.
+- **Who can be named** (`OA_SHARE_PEOPLE`, default `email,domain,group`): the kinds of people an artifact or a
+  collection may be shared with by name, a comma list of `email` (a person, by address or by their account here),
+  `domain` (everyone with a verified address at a domain) and `group` (a sign-in group). Empty or `none`: nobody is
+  named, sharing is by link and public access only. A site whose accounts come from public sign-in providers (Google,
+  GitHub) should set `OA_SHARE_PEOPLE=email`, so nobody shares with "everyone at gmail.com". A kind that is off is left
+  out of the discovery document and of `link.hello`, and every way to share (the site's Share panel, a linked computer's
+  `link.share`, collections) refuses it with a sentence the person sees. Shares of that kind made before are kept,
+  listed and removable, but give nobody anything while it is off (they work again if it is turned back on); they
+  cannot be given another role. Any other word is a configuration error that names the setting.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
 - **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
@@ -409,7 +418,7 @@ builds the answer from its settings, so there is nothing to write by hand:
 | `restricted`, `link`, and `public` unless it is off | `OA_PUBLIC_ACCESS` |
 | A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
-| Sharing with an email, an email domain or a sign-in group | Always: the roles above apply to all three |
+| Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
 
 It also says the site shares collections, unless `OA_COLLECTIONS=false`. It says nothing about snapshots: a site you
 host offers live artifacts only. Your own sign-in

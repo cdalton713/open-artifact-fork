@@ -168,7 +168,18 @@ export interface HostConfig {
    * joined before get nothing any more. Absent reads as on.
    */
   guests?: boolean;
+  /**
+   * `OA_SHARE_PEOPLE`: the kinds of people an artifact or a collection may be shared with by name. `email` covers
+   * a person named by their address and a person with an account here (a `user` grant); `domain` everyone with a
+   * verified address at a domain; `group` a sign-in group. A kind that is off is refused when sharing, left out of
+   * the discovery document, and an existing grant of it is kept (listed, removable) but gives no role while it is
+   * off. Absent reads as all three; empty: nobody can be named.
+   */
+  sharePeople?: SharePeopleKind[];
 }
+
+/** A kind of people an artifact can be shared with by name ({@link HostConfig.sharePeople}). */
+export type SharePeopleKind = 'email' | 'domain' | 'group';
 
 /** {@link HostConfig.sample}. */
 export interface SiteSampleSetting {

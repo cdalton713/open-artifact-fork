@@ -983,7 +983,7 @@ export default {
 | --- | --- | --- | --- |
 | `auth.authenticate` | `{request}`（请求头和 Cookie；没有请求体） | 一个身份，或 `null` | 关闭（不让任何人登录） |
 | `auth.recheck` | （一个布尔值，不是函数；默认 true） | `authenticate` 建立的会话是否在每个请求上再核对一次 | |
-| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?}), finish({request, state?})}` | `start`：一个 `Response`（通常是跳转）；`finish`：`{identity, returnTo?}`，或 `{reject: 一句话}` | 关闭 |
+| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?, language?}), finish({request, state?, language?})}` | `start`：一个 `Response`（通常是跳转）；`finish`：`{identity, returnTo?}`，或 `{reject: 一句话}` | 关闭 |
 | `auth.identity` | 任何方式登录后的 `{identity, provider}` | 改过的身份、`{reject: 一句话}`，或什么都不返回 | 关闭（拒绝登录） |
 | `auth.signOutUrl` | `{principal}` | 退出登录后要跳转去的地址，或什么都不返回 | 用默认页面（照样退出登录） |
 | `authz.role` | `{principal, artifact, role}`（`role`：站点的判断，或前一个插件的答复） | 一个角色、`null`（无权访问），或什么都不返回（没有意见） | 关闭（无权访问） |
@@ -1009,10 +1009,14 @@ generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者
 
 - `state: true` 让站点把这一来一回绑定到浏览器上，你不用自己设 Cookie：`start` 拿到一个随机的 `state`（同时封进站点自己的短期
   登录 Cookie），你们的登录页把它作为 `callbackUrl` 的 `state` 查询参数带回来，只有它和这个浏览器的对得上时，站点才调用
-  `finish`（并传入同一个 `state`），只调用一次，并且要在 10 分钟内。对不上时显示“登录超时，或者是在别处开始的。请重新开始。”，
-  不调用 `finish`。不写 `state: true` 则一切照旧：没有 `state`，也不检查。
+  `finish`（并传入同一个 `state`），要在 10 分钟内，并且只在第一次：站点会记下它接受过的每个 state，所以同一个 Cookie 和回调
+  再发一次（或同时发两次），`finish` 也只运行一次。对不上或第二次使用时显示“登录超时，或者是在别处开始的。请重新开始。”，
+  不调用 `finish`。不写 `state: true` 则一切照旧：没有 `state`，也不检查，同一个回调也可能让 `finish` 运行两次：要由你自己保证
+  回调带的东西只能用一次（比如登录页只接受一次的 code）。站点内置的 OIDC 和 GitHub 登录靠登录提供方做到这一点：它的授权码只能用一次。
 - `finish` 回答 `{reject: 'Your account is closed.'}` 就用你自己的话拒绝这个人：登录页显示“这个站点不允许这个账号登录。原因：……”
-  加上你的那句话（纯文本，最多 500 个字符），这次拒绝记入审计日志（`auth.sign_in_refused`）。`finish` 抛出的其他错误只显示站点
+  加上你的那句话（纯文本，最多 500 个字符），这次拒绝记入审计日志（`auth.sign_in_refused`）。这个页面按浏览器的要求用英文或中文；
+  `start` 和 `finish` 会拿到它的语言 `language`（`en` 或 `zh-CN`；站点没有 `ctx.host.supports('auth.signIn.language')` 时没有这一项），
+  所以用这个语言写你的那句话（如果你们的登录页两种语言都有，也可以把它传过去）。`finish` 抛出的其他错误只显示站点
   通用的“无法连接登录服务”那句话；错误写进日志，秘密设置会被抹掉。
 - `finish` 给出的 `returnTo` 优先；没有时，回到 `start` 收到的 `returnTo`（`state: true` 时）或首页。
 - `OA_AUTH=[]` 且你的按钮是唯一的登录方式时，站点的登录页直接跳到 `start`（[hosting.zh-CN.md](hosting.zh-CN.md#角色和分享)）；
@@ -1097,10 +1101,10 @@ capabilities({ principal }, ctx) {
 | `ctx.signal` | 调用时间用完时触发中止。 |
 | `ctx.host.apiVersion`、`ctx.host.version` | 插件 API 版本和站点的发布版本。 |
 | `ctx.host.appOrigin` | 站点地址（`https://artifacts.example.com`）。 |
-| `ctx.host.supports(name)` | 这个站点是否有某个钩子、事件或受守卫操作（`'on.share.invited'`、`'guard.agent.ask'`）、某个 `ctx` 成员（`'ctx.host.usage'`），或钩子的某个部分（`'auth.signIn.state'`、`'auth.signIn.reject'`）。 |
+| `ctx.host.supports(name)` | 这个站点是否有某个钩子、事件或受守卫操作（`'on.share.invited'`、`'guard.agent.ask'`）、某个 `ctx` 成员（`'ctx.host.usage'`），或钩子的某个部分（`'auth.signIn.state'`、`'auth.signIn.reject'`、`'auth.signIn.language'`）。 |
 | `ctx.host.users.get(id)`、`.findByEmail(email)` | 一个用户 `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`，或 null。 |
 | `ctx.host.users.bySubject(provider, subject)` | 某个登录方式的账号绑定到的用户（`provider`：你的是 `plugin:<id>`，还有 `oidc:<id>`、`github` 等），或 null。 |
-| `ctx.host.users.endSessions(userId)` | 一次结束这个用户的所有会话和 Agent 令牌（已连接的电脑、MCP 客户端），以你的插件为操作者记入审计日志 `user.sessions_ended`：返回 `{sessions, tokens}`，各结束了多少。账号还在，这个人可以再登录，除非你的 `auth.identity` 拒绝他：插件就是用这两样来执行账号关闭的。 |
+| `ctx.host.users.endSessions(userId)` | 一次结束这个用户的所有会话和 Agent 令牌（已连接的电脑、MCP 客户端），以你的插件为操作者记入审计日志 `user.sessions_ended`：返回 `{sessions, tokens}`，各结束了多少。账号还在，这个人可以再登录，除非你的 `auth.identity` 拒绝他：插件就是用这两样来执行账号关闭的。它不会关掉这个人已经打开的页面：这些页面的页面令牌在重新询问角色之前仍然有效。要让已打开的页面也失去角色，在你的 `authz.role` 里对这个人回答没有角色（`null`），并调用 `ctx.host.access.invalidate()`，这样现在打开着的页面会马上重新检查。 |
 | `ctx.host.usage(userId)` | 这个用户拥有什么：`{artifacts, bytes}`，`artifacts` 只数不在回收站里的。`bytes` 是 null：站点不记录作品的大小（也不会为此去列存储）。 |
 | `ctx.host.artifacts.get(id)` | 一个作品，或 null。 |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | 站点上不在回收站里的作品，按 id 分页：`{artifacts: [{id, title, type, owner, updatedAt}], next}`（把 `next` 作为 `after` 传入；最后一页是 null）。`limit` 默认 50，最多 200。适合小站点：用它算出来的结果存进 `ctx.kv`，不要每个请求都列一遍。 |

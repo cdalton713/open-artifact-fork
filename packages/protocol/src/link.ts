@@ -401,6 +401,13 @@ export interface LinkHello {
   openArtifacts: 1;
   /** The host's version. */
   version: string;
+  /**
+   * The site as it names itself: the same `name` as its discovery document's `site.name` (at most 80 characters, one
+   * line), so a connected computer can name a site that gives no discovery document (plain `http` on a private
+   * network); where there is one, its name is used. Absent on a host from before this field; a client cuts it to one
+   * line of 80 characters and falls back to the site's address.
+   */
+  site?: { name: string };
   user: LinkUser;
   limits: {
     /** Largest request body the host takes, bytes. */

@@ -114,8 +114,10 @@ In the content host name, `{id}` is the artifact id with `_` turned into `-`. Fo
 
 The app origin also answers `GET /.well-known/open-artifacts`, the site's discovery document: its name (`OA_SITE_NAME`,
 `OA_SITE_ICON`), live sharing and where the Link API is, the access levels (`OA_PUBLIC_ACCESS`), the roles
-(`OA_LINK_MAX_ROLE`) and collections (unless `OA_COLLECTIONS=false`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
-A plugin's `capabilities` hook adds what one account has, in `link.hello`. See [Site discovery](../../docs/spec/site-discovery.md).
+(`OA_LINK_MAX_ROLE`), the kinds of people an artifact may be shared with by name (`OA_SHARE_PEOPLE`; none: `people` is
+left out) and collections (unless `OA_COLLECTIONS=false`). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
+`link.hello` gives the same name as `site.name`, so a linked computer can show it before it reads the document. A
+plugin's `capabilities` hook adds what one account has, in `link.hello` (never a kind of people the site has off). See [Site discovery](../../docs/spec/site-discovery.md).
 
 DNS needs two records, both pointing at your server:
 
@@ -294,6 +296,7 @@ made with it is still needed.
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
 | `OA_PUBLIC_ACCESS` | `true` | Whether an artifact can be made public, meaning anyone with the address can view it. |
 | `OA_GUESTS` | `true` | Whether someone who is not signed in can join through a share link by giving a name (a guest). `false`: a link works only for people who are signed in; see [Sign-in, sign-up and sharing](#sign-in-sign-up-and-sharing). |
+| `OA_SHARE_PEOPLE` | `email,domain,group` | The kinds of people an artifact or a collection can be shared with by name: a comma list of `email`, `domain` and `group`; empty or `none` for nobody. Any other word is a configuration error. See [Accounts and sharing](#accounts-and-sharing). |
 | `OA_COLLECTIONS` | `true` | Whether people can put their artifacts in collections and share a collection; see [Collections](#collections). `false`: the collection routes answer `unsupported` and collections already made give nobody anything. |
 
 ### The Node process
@@ -375,6 +378,13 @@ provider, or one plugin's `auth.signIn`), `GET /auth/sign-in?return_to=…` answ
 refused sign-in does not go round again: the callback answers the sign-in page with the reason and a "Try again with …"
 button. The owner key and Cloudflare Access are never redirected to.
 
+**A plugin's sign-in is used once.** With `auth.signIn.state: true` the host seals a random state in the flow cookie
+(10 minutes) and calls `finish` only for a callback that brings it back from the same browser. The first such callback
+records the state in the catalog (a row of `plugin_kv` under the host's own `host:once`, deleted by the upkeep once
+the 10 minutes are over), so the same cookie and callback sent again, or two sent at once, reach `finish` once. The
+built-in OIDC and GitHub sign-ins record nothing: their provider's authorization code is single use. `start` and
+`finish` get the sign-in page's language (`language`: `en` or `zh-CN`) for a `{reject}` sentence in it.
+
 ## Accounts and sharing
 
 `OA_SIGNUP` decides who gets an account the first time they sign in:
@@ -403,7 +413,7 @@ Sharing works like this:
 
 1. Each artifact has one owner. The owner and site admins manage its sharing in the Shell's Share panel.
 2. People get a role: `editor`, `commenter` or `viewer`. You can give it to an email, a whole email domain, or an OIDC
-   group.
+   group, as far as `OA_SHARE_PEOPLE` allows.
 3. General access is `restricted`, `link` (a role link), or `public` (anyone can view, if `OA_PUBLIC_ACCESS` allows
    it).
 4. A role link gives at most `OA_LINK_MAX_ROLE`. Signed-in people join through it as themselves; anyone else joins
@@ -417,6 +427,17 @@ guests who joined before give nobody anything. They are still listed in the Shar
 removed; giving one of them a role is refused (400 `unsupported`). The discovery document says `live.guests: false`,
 and a plugin's `capabilities.live` gets it too. Public access stays `OA_PUBLIC_ACCESS`'s: with both off, a request
 without a session gets no role, content, page token, event or title.
+
+`OA_SHARE_PEOPLE` names the kinds of people sharing may name: `email` (an address, or a person with an account here: a
+`user` grant counts as `email`), `domain` and `group`. A site whose accounts come from public sign-in providers sets
+`email`, so nobody shares with a whole public mail domain. Every path that adds or changes a grant (the site's
+`artifact.share` and `site.collection.share`, the Link API's `link.share` and `link.collection.share`) refuses a kind
+that is off with 403 `not_granted` and a sentence ("This site does not let artifacts be shared with everyone at an
+email domain."), before anything of the change is written; removing such a grant is allowed. Grants of that kind made
+before stay in the catalog and in the Share panel, but `sharedRole` skips them while the kind is off, so they give no
+role, on the artifact or through a collection, and are not among the people a collection's guard is told it reaches;
+turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
+on.
 
 ### Collections
 

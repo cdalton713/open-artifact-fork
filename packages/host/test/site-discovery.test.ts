@@ -166,6 +166,24 @@ describe('the document the app origin answers', () => {
     }
   });
 
+  it('lists only the kinds of people OA_SHARE_PEOPLE allows, and none at all when it allows none', async () => {
+    assert.deepEqual((await documentOf({ ...HTTPS, OA_SHARE_PEOPLE: 'email' })).discovery.live?.people, ['email']);
+    assert.deepEqual((await documentOf({ ...HTTPS, OA_SHARE_PEOPLE: 'group,email' })).discovery.live?.people, ['email', 'group']);
+    // Nobody by name: `people` is left out, which the contract reads as none.
+    const { response, discovery } = await (async () => {
+      const app = await makeApp({ env: { ...HTTPS, OA_SHARE_PEOPLE: 'none' } });
+      try {
+        const answer = await app.fetch(SITE_DISCOVERY_PATH);
+        const body = (await answer.json()) as { live: Record<string, unknown> };
+        return { response: answer, discovery: body };
+      } finally {
+        await app.close();
+      }
+    })();
+    assert.equal(response.status, 200);
+    assert.equal('people' in discovery.live, false);
+  });
+
   it('is not made for an address a client would not use (plain http beyond this computer)', async () => {
     const app = await makeApp({ env: { OA_APP_ORIGIN: 'http://nas.lan:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa-content.lan:4900' } });
     try {
@@ -277,6 +295,38 @@ describe('link.hello and the plugins\' capabilities', () => {
       assert.deepEqual(seen, ['agent:ada@example.com', 'agent:bob@example.com']);
     } finally {
       await host.close();
+    }
+  });
+
+  it('names the site as its discovery document does', async () => {
+    for (const [env, name] of [[HTTPS, 'artifacts.example.com'], [{ ...HTTPS, OA_SITE_NAME: 'Acme Artifacts' }, 'Acme Artifacts']] as const) {
+      const host = await makeLinkHost({ env });
+      try {
+        assert.deepEqual((await hello(host)).site, { name });
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
+  it('keeps a plugin from offering a kind of people the site does not allow', async () => {
+    const host = await makeLinkHost({
+      env: { ...HTTPS, OA_SHARE_PEOPLE: 'email' },
+      plugins: [withCaps('plans', { live: { access: ['restricted', 'link'], roles: ['viewer'], people: ['email', 'domain', 'group'] } })],
+    });
+    try {
+      assert.deepEqual((await hello(host)).capabilities, { live: { access: ['restricted', 'link'], roles: ['viewer'], people: ['email'] } });
+    } finally {
+      await host.close();
+    }
+    const none = await makeLinkHost({
+      env: { ...HTTPS, OA_SHARE_PEOPLE: 'none' },
+      plugins: [withCaps('plans', { live: { access: ['restricted'], roles: ['viewer'], people: ['domain'] } })],
+    });
+    try {
+      assert.deepEqual((await hello(none)).capabilities, { live: { access: ['restricted'], roles: ['viewer'] } });
+    } finally {
+      await none.close();
     }
   });
 

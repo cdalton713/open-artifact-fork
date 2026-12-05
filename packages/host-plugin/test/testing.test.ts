@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { definePlugin, HttpError, type PluginContext } from '../src/index.ts';
 import { createPluginHarness, PluginRefusedError } from '../src/testing.ts';
+import { ALL_FEATURES } from '../src/contract.ts';
 
 test('the harness refuses what the host refuses, with the host messages', () => {
   assert.throws(() => createPluginHarness({ id: 'x', apiVersion: 2 }), (e: unknown) => e instanceof PluginRefusedError && /needs plugin API version 2/.test(e.message));
@@ -193,6 +194,35 @@ test('auth.signIn.state and {reject}: checked as the host checks them; the kit h
   await h.signInStart();
   await assert.rejects(h.signInFinish(cb(`state=${h.signInState}&who=blank`)), /without a sentence/);
   assert.deepEqual(given.slice(0, 2), ['fixed-state', 'fixed-state']);
+});
+
+test('auth.signIn: start and finish get the page language as the host picks it, or the one asked for; none without the feature', async () => {
+  const seen: Array<[string, string | undefined]> = [];
+  const plugin = {
+    id: 'sso',
+    apiVersion: 1,
+    auth: {
+      signIn: {
+        label: 'SSO',
+        start: ({ language }: { language?: string }) => (seen.push(['start', language]), new Response(null, { status: 302 })),
+        finish: ({ language }: { language?: string }) => (seen.push(['finish', language]), { identity: { subject: 'a' } }),
+      },
+    },
+  };
+  const h = createPluginHarness(plugin);
+  const zh = { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } };
+  await h.signInStart({ request: new Request('https://artifacts.example.test/auth/plugin:sso/start', zh) });
+  await h.signInStart();
+  await h.signInStart({ language: 'zh-CN' });
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback', zh));
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback'), { language: 'zh-CN' });
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback', { headers: { 'accept-language': 'en-US' } }));
+  assert.deepEqual(seen, [['start', 'zh-CN'], ['start', 'en'], ['start', 'zh-CN'], ['finish', 'zh-CN'], ['finish', 'zh-CN'], ['finish', 'en']]);
+  seen.length = 0;
+  const older = createPluginHarness(plugin, { features: ALL_FEATURES.filter((name) => name !== 'auth.signIn.language') });
+  await older.signInStart({ request: new Request('https://artifacts.example.test/', zh) });
+  await older.signInFinish(new Request('https://artifacts.example.test/', zh));
+  assert.deepEqual(seen, [['start', undefined], ['finish', undefined]]);
 });
 
 test('ctx.host.users.bySubject, endSessions and usage in the kit', async () => {
