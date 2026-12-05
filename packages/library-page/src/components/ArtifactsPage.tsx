@@ -412,7 +412,7 @@ function CreateMenu({ anchor, tiles, canCreate, session, t, onClose, create }: {
   );
 }
 
-function RenameDialog({ artifact, t, onClose, onSave }: { artifact: PageArtifact; t: Translate; onClose(): void; onSave(title: string): void }) {
+function RenameDialog({ artifact, t, onClose, onSave, returnFocus }: { artifact: PageArtifact; t: Translate; onClose(): void; onSave(title: string): void; returnFocus: HTMLElement | null }) {
   const [title, setTitle] = useState(artifact.title);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -422,7 +422,7 @@ function RenameDialog({ artifact, t, onClose, onSave }: { artifact: PageArtifact
   const clean = title.trim();
   const ready = clean !== '' && clean !== artifact.title;
   return (
-    <Dialog label={t('rename.title')} onClose={onClose}>
+    <Dialog label={t('rename.title')} onClose={onClose} returnFocus={returnFocus}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -444,12 +444,11 @@ function RenameDialog({ artifact, t, onClose, onSave }: { artifact: PageArtifact
   );
 }
 
-function DeleteDialog({ artifact, t, onClose, onDelete }: { artifact: PageArtifact; t: Translate; onClose(): void; onDelete(): void }) {
-  const confirm = useRef<HTMLButtonElement>(null);
-  useEffect(() => confirm.current?.focus(), []);
+/** Asks before an artifact is deleted. Cancel has the keyboard (the dialog's first control), so a repeated Enter does not delete. */
+function DeleteDialog({ artifact, t, onClose, onDelete, returnFocus }: { artifact: PageArtifact; t: Translate; onClose(): void; onDelete(): void; returnFocus: HTMLElement | null }) {
   const title = t('delete.title', { title: artifact.title });
   return (
-    <Dialog label={title} onClose={onClose}>
+    <Dialog label={title} onClose={onClose} returnFocus={returnFocus}>
       <h2>{title}</h2>
       <p>{t('delete.moves')}</p>
       {artifact.webShare && <p data-webshare="">{t('delete.webShared', { url: artifact.webShare.url, manage: artifact.webShare.manage })}</p>}
@@ -457,7 +456,7 @@ function DeleteDialog({ artifact, t, onClose, onDelete }: { artifact: PageArtifa
         <button type="button" className="oa-btn" onClick={onClose}>
           {t('dialog.cancel')}
         </button>
-        <button ref={confirm} type="button" className="oa-btn" data-danger="true" onClick={onDelete}>
+        <button type="button" className="oa-btn" data-danger="true" onClick={onDelete}>
           {t('delete.confirm')}
         </button>
       </div>
@@ -856,6 +855,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const overPeek = useRef(false);
   const [searching, setSearching] = useState(false);
   const [popup, setPopup] = useState<Popup | null>(null);
+  /** The button whose menu opened the rename or delete dialog. */
+  const dialogAnchor = useRef<HTMLElement | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLElement>(null);
   const now = useNow();
@@ -1242,7 +1243,11 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             if (what === 'pin') void pin(actionsFor, !actionsFor.pinned);
             else if (what === 'copy') void copyLink(actionsFor);
             else if (what === 'share') void share(actionsFor);
-            else openDialog({ kind: what, id: actionsFor.id });
+            else {
+              // The menu's item goes with the menu: the keyboard returns to the button that opened it.
+              dialogAnchor.current = popup.anchor;
+              openDialog({ kind: what, id: actionsFor.id });
+            }
           }}
         />
       )}
@@ -1251,6 +1256,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           artifact={dialogFor}
           t={t}
           onClose={closeDialog}
+          returnFocus={dialogAnchor.current}
           onSave={(title) => {
             closeDialog();
             void rename(dialogFor, title);
@@ -1262,6 +1268,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           artifact={dialogFor}
           t={t}
           onClose={closeDialog}
+          returnFocus={dialogAnchor.current}
           onDelete={() => {
             closeDialog();
             void remove(dialogFor);
@@ -1270,7 +1277,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       )}
       {canImport && importDialog !== null && <ImportDialog t={t} />}
       {changelogOpen && (
-        <Dialog label={t('changelog.title')} onClose={closeChangelog} wide>
+        <Dialog label={t('changelog.title')} onClose={closeChangelog} wide initialFocus="panel">
           <ChangelogView />
         </Dialog>
       )}

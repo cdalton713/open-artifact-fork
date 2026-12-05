@@ -61,6 +61,9 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
     await page.click(...at);
   };
   const address = page => page.evaluate('location.pathname + location.search + location.hash');
+  /** What has the keyboard: its test id, its label or its text. */
+  const focusedOn = page =>
+    page.evaluate("(() => { const e = document.activeElement; if (!e || e === document.body) return 'body'; return e.dataset.testid || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 40) || e.tagName; })()");
   const settings = () => JSON.parse(fs.readFileSync(path.join(ctx.home, 'settings.json'), 'utf8'));
   /** Goes `by` entries through the tab's history, as the browser's Back (-1) and Forward (1) buttons do. */
   const travel = async (page, by) => {
@@ -235,6 +238,111 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       await clickOn(page, toggle);
       assert.ok(await page.waitFor(`document.querySelector(${JSON.stringify(toggle)})?.getAttribute('aria-checked') === 'true'`, 10000), 'switched on');
       assert.deepEqual(settings().disabledTypes ?? [], []);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // 2026-12-05 (#127): a settings dialog that opened with the keyboard still on its button closed on no key, Tab went
+  // to the page behind it, a right click on the scrim closed it, and on closing the keyboard fell to the body.
+  it('a dialog keeps the keyboard: Tab goes round it, Escape and a click outside close it, the keyboard goes back', T, async () => {
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/#settings/types`, { ready: "!!document.querySelector('[data-testid=install-type]')", ignore: IGNORE });
+    const DIALOG = "!!document.querySelector('[data-testid=install-type-dialog]')";
+    try {
+      await clickOn(page, '[data-testid=install-type]');
+      assert.ok(await page.waitFor(`${DIALOG} && !!document.activeElement?.closest('.oa-dialog')`, 5000), `the keyboard moves into the dialog: ${await focusedOn(page)}`);
+      for (let i = 0; i < 8; i++) {
+        await page.press('Tab');
+        assert.ok(await page.evaluate("!!document.activeElement?.closest('[data-testid=install-type-dialog]')"), `Tab ${i + 1} stays in the dialog: ${await focusedOn(page)}`);
+      }
+      await page.press('Tab', { shift: true });
+      assert.ok(await page.evaluate("!!document.activeElement?.closest('[data-testid=install-type-dialog]')"), 'and so does Shift+Tab');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${DIALOG}`, 5000), 'Escape closes it');
+      assert.equal(await focusedOn(page), 'install-type', 'the keyboard is back on the button that opened it');
+
+      await clickOn(page, '[data-testid=install-type]');
+      assert.ok(await page.waitFor(DIALOG, 5000));
+      // A right click outside the panel leaves it open; a click closes it.
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: 12, y: 12, button: 'right', buttons: 2, clickCount: 1 });
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 12, y: 12, button: 'right', buttons: 0, clickCount: 1 });
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(await page.evaluate(DIALOG), true, 'a right click on the scrim does not close it');
+      assert.ok(await page.evaluate("!!document.activeElement?.closest('[data-testid=install-type-dialog]')"), `nor take the keyboard out of it: ${await focusedOn(page)}`);
+      await page.click(12, 12);
+      assert.ok(await page.waitFor(`!${DIALOG}`, 5000), 'a click on the scrim closes it');
+      assert.equal(await focusedOn(page), 'install-type');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // 2026-12-05 (#127): Escape that dropped an input method's candidates closed the dialog and lost what was typed, and
+  // the choices of a segmented control did not follow the arrow keys.
+  it('New type: an input method keeps its Escape; the arrow keys move a choice; Escape closes', T, async () => {
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/#settings/types`, { ready: "!!document.querySelector('[data-testid=new-type]')", ignore: IGNORE });
+    const DIALOG = "!!document.querySelector('[data-testid=new-type-dialog]')";
+    try {
+      await clickOn(page, '[data-testid=new-type]');
+      assert.ok(await page.waitFor(`${DIALOG} && document.activeElement?.name === 'id'`, 5000), `the id box has the keyboard: ${await focusedOn(page)}`);
+      await page.type('my');
+      await page.cdp('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 });
+      await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 229 });
+      await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await page.cdp('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(await page.evaluate(DIALOG), true, "the input method's Escape leaves the dialog open");
+      assert.equal(await page.evaluate("document.querySelector('[data-testid=new-type-dialog] input[name=id]').value"), 'my', 'and what was typed');
+
+      // The template choice: one Tab stop, at the choice that is on; the arrows, Home and End choose.
+      const radios = "[...document.querySelectorAll('[data-testid=new-type-dialog] [role=radiogroup]')[0].querySelectorAll('[role=radio]')]";
+      const state = () => page.evaluate(`${radios}.map((r) => [r.dataset.value, r.getAttribute('aria-checked'), r.tabIndex, r === document.activeElement])`);
+      assert.deepEqual(await state(), [['page', 'true', 0, false], ['data', 'false', -1, false]]);
+      await page.evaluate(`${radios}[0].focus()`);
+      await page.press('ArrowRight');
+      assert.ok(await page.waitFor(`${radios}[1].getAttribute('aria-checked') === 'true'`, 5000), 'ArrowRight chooses the next one');
+      assert.deepEqual(await state(), [['page', 'false', -1, false], ['data', 'true', 0, true]]);
+      await page.press('ArrowRight');
+      assert.ok(await page.waitFor(`${radios}[0].getAttribute('aria-checked') === 'true'`, 5000), 'and goes round');
+      await page.press('End');
+      assert.ok(await page.waitFor(`${radios}[1].getAttribute('aria-checked') === 'true' && ${radios}[1] === document.activeElement`, 5000), 'End chooses the last');
+      await page.press('Home');
+      assert.ok(await page.waitFor(`${radios}[0].getAttribute('aria-checked') === 'true' && ${radios}[0] === document.activeElement`, 5000), 'Home the first');
+
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${DIALOG}`, 5000), 'Escape closes it');
+      assert.equal(await focusedOn(page), 'new-type');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // 2026-12-05 (#127): the delete dialog opened with the keyboard on Delete, and closing it left the keyboard nowhere.
+  it("an artifact's delete dialog opens on Cancel and gives the keyboard back to its menu's button", T, async () => {
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: LIBRARY, ignore: IGNORE });
+    const DIALOG = "!!document.querySelector('.oa-dialog[role=dialog]')";
+    try {
+      const more = "[...document.querySelectorAll('.oa-item')].find((e) => e.querySelector('.oa-name')?.textContent === 'Harbour notes').querySelector('.oa-act[aria-haspopup=menu]')";
+      for (const [item, opens] of [
+        ['Rename', "document.activeElement?.tagName === 'INPUT'"],
+        ['Delete', "document.activeElement?.textContent.trim() === 'Cancel'"],
+      ]) {
+        await page.evaluate(`${more}.click()`);
+        assert.ok(await page.waitFor("!!document.activeElement?.closest('.oa-menu')", 5000), 'the menu opens with the keyboard in it');
+        await page.press(item === 'Rename' ? 'r' : 'ArrowUp');
+        if (item === 'Delete') {
+          assert.ok(await page.waitFor("document.activeElement?.textContent.trim() === 'Delete'", 5000), `Up goes to Delete: ${await focusedOn(page)}`);
+          await page.press('Enter');
+        }
+        assert.ok(await page.waitFor(`${DIALOG} && ${opens}`, 5000), `${item} opens with the keyboard in place: ${await focusedOn(page)}`);
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`!${DIALOG}`, 5000), `Escape closes ${item}`);
+        assert.equal(await page.evaluate(`document.activeElement === ${more}`), true, `the keyboard is back on the artifact's menu button: ${await focusedOn(page)}`);
+      }
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.oa-item .oa-name')].map((e) => e.textContent).sort()"), ['Ferry times', 'Harbour notes'], 'nothing was renamed or deleted');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

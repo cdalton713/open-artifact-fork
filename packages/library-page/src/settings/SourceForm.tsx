@@ -146,6 +146,7 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
       <Field id={ids[tier]} label={label}>
         {options && options.length ? (
           <ModelPicker
+            id={ids[tier]}
             name={tier}
             label={label}
             value={value}
