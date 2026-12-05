@@ -142,6 +142,7 @@ function Limits({ models, reload }: { models: ModelsListResponse; reload(): void
             setDraft({ ...draft, [name]: event.target.value });
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === 'Enter' && changed && !problem) void save();
           }}
         />

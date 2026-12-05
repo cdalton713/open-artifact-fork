@@ -309,6 +309,30 @@ describe('rooms', () => {
     for (const ws of [camWs, adaWs]) ws.socket!.destroy();
   });
 
+  it('refreshMany drops the connections whose role moved, reading nothing for artifacts nobody has open', async () => {
+    const gil = await catalog.createUser({ name: 'Gil' });
+    await catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: gil.id, role: 'editor', createdBy: ada.id });
+    const fresh = (await catalog.getArtifact(board.id))!;
+    const ws = await socketTo(port, `${await pathFor(fresh, userOf(gil), 'editor')}_api/events?client=${randomBytes(4).toString('hex')}`, { host: hostOf(board.id), origin: config.appOrigin });
+    assert.equal(ws.status, 101);
+    // Many ids, most of them of artifacts that do not exist or that nobody opened: no catalog read for those.
+    const unopened = Array.from({ length: 200 }, (_, i) => `art_nobody${String(i).padStart(4, '0')}`);
+    const getArtifact = catalog.getArtifact.bind(catalog);
+    const read: string[] = [];
+    catalog.getArtifact = async (id: string) => (read.push(id), getArtifact(id));
+    try {
+      await rooms.refreshMany([...unopened, board.id, board.id]);
+      assert.equal(await settled(ws.closed!), false, 'nothing changed: nobody drops');
+      assert.deepEqual(read.filter((id) => id.startsWith('art_nobody')), []);
+      await catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: gil.id, role: 'viewer', createdBy: ada.id });
+      await rooms.refreshMany([...unopened, board.id]);
+      assert.equal(await settled(ws.closed!, 2000), true, 'Gil, now a viewer, drops');
+      assert.deepEqual(read.filter((id) => id.startsWith('art_nobody')), []);
+    } finally {
+      catalog.getArtifact = getArtifact;
+    }
+  });
+
   it("keeps two owners apart: each artifact's owner name and agent", async () => {
     const a = json(await at(board.id, 'GET', `${await pathFor(board, userOf(ada), 'owner')}_api/session`)) as { viewer: Viewer; agent: { available: boolean; name: string; wakesIdle?: boolean } };
     assert.deepEqual(a.viewer, { id: 'owner', name: 'Ada Lovelace', role: 'owner', kind: 'user' });

@@ -52,11 +52,26 @@ import { daemonHostGone, daemonHostLive } from './daemon-host.ts';
 import { desktopPage, rendererUrl } from './development.ts';
 import { Downloads } from './downloads.ts';
 import { libraryDefaultFolder, newArtifactFolder } from './folders.ts';
-import { TabHistory } from './history.ts';
+import { TabHistory, folderOfEntry, homeEntry, tabOfEntry } from './history.ts';
 import { macosOps } from './installed-apps-macos.ts';
 import { installDirOf, InstalledApps } from './installed-apps.ts';
 import { adoptLegacyPartitions, adoptLegacyUserData, legacyInstallDirOf, useSafeStorageName } from './legacy.ts';
-import { createArg, idArg, libraryClient, linkArg, patchArg, settingsCallArg, settingsRouteArg } from './library.ts';
+import {
+  createArg,
+  etagArg,
+  folderDeleteArg,
+  folderIdArg,
+  folderNameArg,
+  folderPatchArg,
+  idArg,
+  libraryClient,
+  linkArg,
+  moveSubjectArg,
+  patchArg,
+  placeArg,
+  settingsCallArg,
+  settingsRouteArg,
+} from './library.ts';
 import { linkedArtifact, opensOf } from './links.ts';
 import { blockedWhileOverlay, describeMenu, menuTemplate, templateCommands } from './menu.ts';
 import { moveArtifact } from './move.ts';
@@ -452,6 +467,10 @@ async function start() {
 
   const history = new TabHistory(HOME_TAB);
   let travelling = false;
+  /** The library folder the home tab shows (null: the top level), as its page says: part of the home tab's entries. */
+  let homeFolder: string | null = null;
+  /** A tab's entry in back and forward: the home tab's with its folder. */
+  const entryOf = (tab: string) => (tab === HOME_TAB ? homeEntry(HOME_TAB, homeFolder) : tab);
   let tabs: Tabs;
   /** The menu bar's types (File ▸ New) and what it was last built for; it is built once the commands are there. */
   let menuTypes: MenuType[] = [];
@@ -477,8 +496,8 @@ async function start() {
     if (window.isDestroyed()) return;
     // Back and forward follow every tab the person goes to, and forget the ones that closed.
     const open = new Set([HOME_TAB, ...tabs.tabs.keys()]);
-    for (const id of new Set(history.entries)) if (!open.has(id)) history.remove(id, HOME_TAB);
-    if (!travelling) history.visit(tabs.current);
+    for (const entry of new Set(history.entries)) if (!open.has(tabOfEntry(entry))) history.remove(entry, HOME_TAB);
+    if (!travelling) history.visit(entryOf(tabs.current));
     window.webContents.send('desktop:state', snapshot());
     notice.raise();
     refreshMenu();
@@ -649,11 +668,17 @@ async function start() {
   });
   const travel = (to: string | null) => {
     if (to === null) return false;
+    const tab = tabOfEntry(to);
     travelling = true;
     try {
-      tabs.select(to);
+      tabs.select(tab);
     } finally {
       travelling = false;
+    }
+    // An entry of the home tab: its page goes to the folder it showed then (or the top level).
+    if (tab === HOME_TAB) {
+      homeFolder = folderOfEntry(to);
+      if (!window.isDestroyed()) window.webContents.send('desktop:command', { name: 'open-folder', arg: { id: homeFolder } } satisfies PageCommand);
     }
     send();
     return true;
@@ -692,6 +717,7 @@ async function start() {
       );
     return id;
   };
+  /** To the window's page: the library changed (its list, its types or its folders), or the connection did. */
   const libraryEvent = (event: LibraryChange) => {
     if (!window.isDestroyed()) window.webContents.send('desktop:library', event);
   };
@@ -739,6 +765,10 @@ async function start() {
     } else if (event.type === 'types/changed') {
       libraryEvent({ type: event.type });
       void refreshTypes();
+    } else if (event.type === 'folders/changed') {
+      // A folder made, renamed, pinned, moved or deleted: the page reads the folders again (the sidebar's pinned ones
+      // are the page's store's).
+      libraryEvent({ type: event.type });
     } else if (event.type === 'runtime/update') {
       log(`runtime/update ${JSON.stringify({ current: event.current, available: event.available, installed: event.installed })}`);
       runtime.event();
@@ -813,6 +843,19 @@ async function start() {
   });
   handle('desktop:overlay', (on) => {
     tabs.setOverlay(on === true);
+    return true;
+  });
+  // The library folder the home tab's page shows: an entry of back and forward (opening a folder, its path's links).
+  handle('desktop:home-folder', (id) => {
+    let folder: string | null;
+    try {
+      folder = placeArg(id);
+    } catch {
+      return false;
+    }
+    if (folder === homeFolder) return true;
+    homeFolder = folder;
+    send();
     return true;
   });
   // The look and the language: the look applies at once (every view follows `nativeTheme`), the language when the app
@@ -983,6 +1026,7 @@ async function start() {
   // A copy of an artifact shared to the web, where the daemon puts new ones; the page opens it as a card opens one.
   answer('library:import-link', (url) => library.importLink(linkArg(url)));
   answer('library:create', async (request) => {
+    // `folderId`: the library folder the page shows, which the new artifact is filed in (its files go where they would).
     const asked = createArg(request);
     // Under the folder chosen in Settings, named as the daemon would name it; else where the daemon puts new ones.
     const base = settings.get('artifactsFolder');
@@ -1005,6 +1049,15 @@ async function start() {
     clipboard.writeText(text);
     return true;
   });
+  // The library's folders: every argument checked here (ids, names, the fields of a change), the daemon's refusals
+  // passed on with their codes, which the page says in its own words.
+  answer('library:folders', () => library.folders.list());
+  answer('library:folders.create', (name, parentId) => library.folders.create(folderNameArg(name), placeArg(parentId)));
+  answer('library:folders.update', (id, patch, etag) => library.folders.update(folderIdArg(id), folderPatchArg(patch), etagArg(etag)));
+  answer('library:folders.delete', (id, options) => library.folders.remove(folderIdArg(id), folderDeleteArg(options)));
+  answer('library:folders.move', (what, to, from) =>
+    library.folders.move(moveSubjectArg(what), placeArg(to), from === undefined ? undefined : placeArg(from)),
+  );
   // The home page's settings view: only its table's routes, never the runtime's update (this app's own to run).
   answer('library:settings', (route, init) => library.settings(settingsRouteArg(route), settingsCallArg(init)));
 

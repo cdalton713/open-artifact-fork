@@ -1,9 +1,9 @@
 /**
  * The daemon's Library API answers, in the page's shapes (routes.ts): what a host's routes answer the page with.
  */
-import { webShareAccountUrl } from '@openartifactsai/protocol';
-import type { ArtifactView, TypeView } from '@openartifactsai/protocol';
-import type { ArtifactList, DeleteAnswer, ImportedArtifact, OpenAnswer, PageArtifact, PageShare, TypeTile } from './routes.ts';
+import { FOLDER_LIMITS, webShareAccountUrl } from '@openartifactsai/protocol';
+import type { ArtifactRole, ArtifactView, FolderView, TypeView } from '@openartifactsai/protocol';
+import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, PageShare, TypeTile } from './routes.ts';
 
 /**
  * The version a thumbnail was taken at. The daemon names it either by the stamp itself or by a URL carrying it as `v`
@@ -55,8 +55,13 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     ...(a.thumbnailPicked ? { picked: true } : {}),
     openable: !a.typeMissing,
     viewUrl: a.view_url ?? '',
+    folderId: typeof a.folderId === 'string' && a.folderId ? a.folderId : null,
+    ...(isRole(a.role) ? { role: a.role } : {}),
   };
 }
+
+const ROLES: readonly string[] = ['owner', 'editor', 'commenter', 'viewer'];
+const isRole = (role: unknown): role is ArtifactRole => typeof role === 'string' && ROLES.includes(role);
 
 /**
  * The import route's answer (`artifacts.import` with a `url`) as the page reads it: the copy ({@link pageView}), with
@@ -88,4 +93,33 @@ export function openAnswer(opened: { view_url?: string }, view: PageArtifact): O
 /** The delete route's answer, from the Library API's delete of `id`. */
 export function deleteAnswer(out: { deleted?: string; folderKept?: string }, id: string): DeleteAnswer {
   return { trash: out.deleted ?? id, path: out.folderKept ?? '' };
+}
+
+/**
+ * The folders route's answer, from the Library API's `folders` (`{ folders, limits }`): folders without an id left out,
+ * and the protocol's limits for any the daemon did not send. A site's `role` and `owner` are kept when they are well
+ * formed; this computer's own library sends neither.
+ */
+export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: Partial<FolderList['limits']> }): FolderList {
+  const folders: PageFolder[] = [];
+  for (const f of answer.folders ?? []) {
+    if (typeof f.id !== 'string' || !f.id) continue;
+    folders.push({
+      id: f.id,
+      name: typeof f.name === 'string' ? f.name : '',
+      parentId: typeof f.parentId === 'string' && f.parentId ? f.parentId : null,
+      path: Array.isArray(f.path) ? f.path : [],
+      createdAt: f.createdAt ?? '',
+      updatedAt: f.updatedAt ?? f.createdAt ?? '',
+      pinned: !!f.pinned,
+      etag: typeof f.etag === 'string' ? f.etag : String(f.etag ?? ''),
+      shared: !!f.shared,
+      can: Array.isArray(f.can) ? f.can : ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'],
+      ...(isRole(f.role) ? { role: f.role } : {}),
+      ...(f.owner && typeof f.owner === 'object' && typeof f.owner.id === 'string' && f.owner.id
+        ? { owner: { id: f.owner.id, name: typeof f.owner.name === 'string' ? f.owner.name : '' } }
+        : {}),
+    });
+  }
+  return { folders, limits: { ...FOLDER_LIMITS, ...answer.limits } };
 }

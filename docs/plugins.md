@@ -1140,6 +1140,12 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `agent.requested` | `artifact`, `by`, `owner`, `text`, `label?` |
 | `audit` | `action`, `actor`, `artifact`, `detail`: every audit entry except the plugin's own |
 
+Library folders send no `share.changed` or `share.invited` event, and no invitation e-mail: those carry an artifact,
+and a folder's sharing is about a folder. A plugin that wants to know sees it in the `audit` event: `folder.create`,
+`folder.rename`, `folder.delete` and `folder.join` (someone opened a folder's link), `folder.share` (`detail` has the
+folder, its owner and what was asked: `access`, `members`, `links`, `reset`) and `folder.move` (written only for a move
+that changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`).
+
 ### Guarded actions
 
 | Action | `detail` | Asked at |
@@ -1149,6 +1155,8 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `artifact.delete` | `{permanent}` | to the trash, deleting from the trash, unpublishing, an agent's delete |
 | `artifact.export` | `{format}` | downloading the artifact's `.zip` (from the site, or by a computer) |
 | `share.change` | `{changes, via}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. |
+| `folder.share` | `{folder {id, name, owner}, changes}` (`changes` as in `share.changed`, without `guests` and `settings`; `access` is `restricted` or `link`; `owner` is the user id of the folder's tree) | any change to who may open a [library folder](library.md#folders-on-a-site), and so everything in it; asked once the change is checked and before any of it is applied. There is no `artifact`. |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}` (`from` and `to` are folder ids, `null` for the top level; `gains` and `loses` count the people (a person, an address, a domain or a group each) and say whether open links are gained or lost through the folders) | moving an artifact or a folder into or out of shared folders, only when that changes who may open it, and after the person confirmed it. A moved artifact is also the guard's `artifact`. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |

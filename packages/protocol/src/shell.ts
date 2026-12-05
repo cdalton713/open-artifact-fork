@@ -174,6 +174,12 @@ export interface ChromePeer {
  */
 export type ChromeExportState = 'started' | 'done' | 'busy' | 'unsupported' | 'declined' | 'failed';
 
+/**
+ * What became of a `rename` that carried a `request`: `done` (the title is saved, or already was the title),
+ * `refused` (this person may not rename the artifact), `failed` (it was not saved; trying again may work).
+ */
+export type ChromeRenameState = 'done' | 'refused' | 'failed';
+
 export const CHROME_REQUEST = /^[A-Za-z0-9_-]{16,64}$/;
 
 // ---- clipboard relay: page → Shell -------------------------------------------------------------------------------
@@ -271,9 +277,10 @@ export type ChromeCommand =
   | { cmd: 'action'; id: string }
   /**
    * Renames the artifact, for a page that keeps its own title (one that declares the `rename_doc` action): the Shell's
-   * Edit details sends the new title here instead of to the library.
+   * Edit details sends the new title here instead of to the library. With a `request` ({@link CHROME_REQUEST}) the
+   * page answers with `chrome_rename` once the title is saved or not, and leaves saying so to the Shell.
    */
-  | { cmd: 'rename'; title: string }
+  | { cmd: 'rename'; title: string; request?: string }
   /**
    * Exports a declared format (and variant). `request` matches
    * {@link CHROME_REQUEST}; the page answers with `chrome_export`.
@@ -412,6 +419,8 @@ export type PageToShell =
   | { openArtifacts: 'chrome_exports'; id: string; items: ChromeExportItem[] }
   /** What became of an `export_format` request (`started`, then `done` or `declined`; or at once `busy`/`unsupported`). */
   | { openArtifacts: 'chrome_export'; request: string; state: ChromeExportState; reason?: string }
+  /** What became of a `rename` that carried this `request`. */
+  | { openArtifacts: 'chrome_rename'; request: string; state: ChromeRenameState }
   /** The page applied `files_changed` itself; the Shell does not reload it. */
   | { openArtifacts: 'files_changed_ok' }
   /**

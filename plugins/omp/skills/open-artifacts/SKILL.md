@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.24.0
-etag: 8d732b66da33768e
+etag: 12846fff85269f0a
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -113,7 +113,8 @@ that alone is no reason to refuse an artifact they asked for.
    Do not call `quickstart` first when the type is chosen.
    Open Artifacts chooses the folder and names it from the title: do not make up a path. When the person asks
    for it in the project, add `location: "workspace"`; in their Open Artifacts folder, `location: "home"`; and
-   `folder` only when they name an exact path.
+   `folder` only when they name an exact path. Add `library_folder: "fld_…"` only when the person or your prompt gave a
+   library folder id (a folder of the library page, not a place on disk); never guess one or file artifacts on your own.
 4. **Fill it.** The result carries the artifact's `url`, its `root` folder, its `view_url` and the type's own
    `instructions`. Follow those instructions exactly: they say which files to write into `root` (with your own file
    tools) and how to check them (`Artifact {action: "call", url, name: "check"}`); fix what the check reports. To see

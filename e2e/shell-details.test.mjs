@@ -1,6 +1,6 @@
 // Edit details in the Shell's Share panel: the artifact's title and its thumbnail, on a real daemon
 // (`open-artifacts daemon run`, from source, a temporary OPEN_ARTIFACTS_HOME and HOME on a free port) with the built
-// Slides type, in Chrome. Sharing to the web is off: nothing reaches a share service.
+// Slides and Docs types, in Chrome. Sharing to the web is off: nothing reaches a share service.
 //
 //  (a) The panel opens on a card (thumbnail, title, Edit details); the pencil opens the form with the title selected;
 //      a new title saved shows on the card and in the Library, and the keyboard is back on the pencil.
@@ -10,6 +10,10 @@
 //  (d) An image pasted while the form is open is the new thumbnail; Escape goes back to the panel's tabs, unsaved.
 //  (e) The title menu's Edit thumbnail opens the thumbnail alone; Use current view takes a picture of the page, and
 //      saving says so in a toast and closes the panel.
+//  (f) A file dragged across the form's title, field, picture and buttons keeps the drop highlight on all the way;
+//      it goes when the drag leaves.
+//  (g) A doc keeps its own title: Edit details waits for the doc to save it. When the doc cannot, the form stays open
+//      with the typed title and one message, from the Shell; saved again, the card and the doc show it.
 //
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -28,7 +32,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
-  const missing = skipFor('slides');
+  const missing = skipFor('slides') || skipFor('docs');
   if (missing) return missing;
   return fs.existsSync(path.join(repoRoot, 'dist', 'daemon', 'shell', 'index.html')) ? false : 'the Shell is not built (npm run build)';
 }
@@ -74,6 +78,7 @@ describe('Edit details in the Share panel', { skip: skip() }, () => {
     const user = path.join(root, 'user');
     for (const dir of [builtin, ctx.workspace, user, userHome, ctx.home]) fs.mkdirSync(dir, { recursive: true });
     fs.cpSync(typePath('slides'), path.join(builtin, 'slides'), { recursive: true });
+    fs.cpSync(typePath('docs'), path.join(builtin, 'docs'), { recursive: true });
     fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify({ share: { enabled: false } }, null, 2));
     ctx.env = {
       ...process.env,
@@ -248,5 +253,95 @@ describe('Edit details in the Share panel', { skip: skip() }, () => {
     const png = Buffer.from(await response.arrayBuffer());
     const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
     assert.ok(width < 1280 && Math.abs(width / height - 16 / 9) < 0.02, `a 16:9 slide, not ${width}×${height}`);
+  });
+
+  // 2026-12-05: every child the drag crossed turned the highlight off for a frame or more (issue #130).
+  it('keeps the drop highlight on while a dragged file crosses the form', async () => {
+    await openPanel();
+    await ctx.page.evaluate(`document.querySelector('[data-details-edit]').click()`);
+    assert.ok(await ctx.page.waitFor(`document.querySelector('[data-details-form] [data-thumbnail]')`, 5000), await body());
+    // The middle of each part of the form, top to bottom, and the class changes of the picture's frame.
+    const stops = await ctx.page.evaluate(`(() => {
+      const middle = element => { const r = element.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; };
+      const form = document.querySelector('[data-details-scroller]');
+      const frame = [...form.querySelectorAll('[data-thumbnail] span[aria-hidden]')].find(s => /border-(line|accent)/.test(s.className));
+      window.__lit = [];
+      new MutationObserver(() => window.__lit.push(frame.classList.contains('border-accent'))).observe(frame, { attributes: true, attributeFilter: ['class'] });
+      const box = form.getBoundingClientRect();
+      return { stops: [[Math.round(box.left + box.width / 2), Math.round(box.top + 4)], ...[form.querySelector('label'), form.querySelector('[data-details-title]'), frame, ...form.querySelectorAll('[data-thumbnail] button')].map(middle)], out: middle(document.querySelector('[data-details-form] h2')) };
+    })()`).then(({ stops, out }) => Object.assign(stops, { out }));
+    assert.ok(stops.length >= 5, `the form has its parts: ${JSON.stringify(stops)}`);
+    const file = path.join(ctx.root, 'dropped.png');
+    fs.writeFileSync(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+    const data = { items: [], files: [file], dragOperationsMask: 1 };
+    const points = [];
+    for (let i = 0; i < stops.length - 1; i++) for (let s = 0; s < 6; s++) points.push(stops[i].map((v, k) => Math.round(v + ((stops[i + 1][k] - v) * s) / 6)));
+    points.push(stops.at(-1));
+    await ctx.page.cdp('Input.dispatchDragEvent', { type: 'dragEnter', x: points[0][0], y: points[0][1], data });
+    for (const [x, y] of points) {
+      await ctx.page.cdp('Input.dispatchDragEvent', { type: 'dragOver', x, y, data });
+      await sleep(16);
+    }
+    const lit = await ctx.page.evaluate('window.__lit');
+    assert.deepEqual(lit, [true], `the highlight went off on the way (${lit.filter(on => !on).length} times)`);
+    // Out of the form, onto the panel's heading: the highlight goes.
+    await ctx.page.cdp('Input.dispatchDragEvent', { type: 'dragOver', x: stops.out[0], y: stops.out[1], data });
+    assert.ok(await ctx.page.waitFor(`window.__lit.at(-1) === false`, 3000), `the highlight stayed after the drag left: ${JSON.stringify(await ctx.page.evaluate('window.__lit'))}`);
+    await ctx.page.cdp('Input.dispatchDragEvent', { type: 'dragCancel', x: stops.out[0], y: stops.out[1], data });
+    await ctx.page.press('Escape');
+    assert.ok(await ctx.page.waitFor(`document.querySelector('[data-details-card]') && !document.querySelector('[data-details-form]')`, 5000));
+    await ctx.page.press('Escape');
+    assert.ok(await ctx.page.waitFor(`!document.querySelector('[data-details-card]')`, 5000));
+  });
+
+  // 2026-12-05: Edit details said Saved. and closed before the doc saved the name; when the doc could not, it put the
+  // old name back with a message of its own, and the typed title was gone (issue #130).
+  it('renames a doc once the doc has saved the name, and keeps the form when it could not', async () => {
+    const made = await ctx.call({ action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Field notes', open: 'never' });
+    const viewUrl = (await ctx.call({ action: 'open', url: made.url })).view_url;
+    const page = await ctx.browser.load(viewUrl, { ready: "document.querySelector('iframe')", ignore: [/favicon/, /doc\/call/, /Failed to fetch/] });
+    try {
+      assert.ok(await until(async () => (await page.evaluateAll(`document.querySelector('.ProseMirror') ? true : undefined`).catch(() => [])).some(Boolean), 30000), 'the doc did not show');
+      // The doc's own save of a name fails like a dropped connection while `__fail` is set. The Shell makes the doc's
+      // calls for it, so every frame gets the same fetch.
+      const armed = await page.evaluateAll(`(() => {
+        if (window.__wrapped) return undefined;
+        window.__wrapped = true;
+        const real = window.fetch.bind(window);
+        window.__fail = true;
+        window.fetch = async (input, init) => {
+          const url = typeof input === 'string' ? input : input.url;
+          if (window.__fail && url.includes('_api/doc/call') && typeof init?.body === 'string' && init.body.includes('"name"')) {
+            await new Promise(r => setTimeout(r, 300));
+            throw new TypeError('Failed to fetch');
+          }
+          return real(input, init);
+        };
+        return true;
+      })()`);
+      assert.ok(armed.filter(Boolean).length >= 2, 'the Shell and the doc frame');
+      const pageBody = () => page.evaluate('document.body.innerText');
+      const docText = async () => (await page.evaluateAll(`window === window.top ? undefined : document.body.innerText`).catch(() => [])).filter(Boolean).join('\n');
+      await page.evaluate(`document.querySelector('header button[aria-label="Share"]').click()`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-details-card]')`, 10000), await pageBody());
+      await page.evaluate(`document.querySelector('[data-details-edit]').click()`);
+      assert.ok(await page.waitFor(`document.activeElement?.hasAttribute('data-details-title')`, 5000), await pageBody());
+      await page.evaluate(`document.querySelector('[data-details-title]').select()`);
+      await page.type('Field notes, December');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`document.body.innerText.includes('Couldn\u2019t save your changes. Try again.')`, 10000), `no message from the Shell: ${await pageBody()}`);
+      assert.equal(await page.evaluate(`document.querySelector('[data-details-title]')?.value ?? null`), 'Field notes, December', 'the form keeps the typed title');
+      assert.equal(await page.evaluate(`document.querySelector('[data-details-card] + [role=status]')?.textContent ?? ''`), '', 'not Saved.');
+      assert.doesNotMatch(await docText(), /Rename failed/, 'the doc says nothing of its own');
+      // Saved this time: the card, and the doc, show the new title.
+      await page.evaluateAll(`window.__fail = false`);
+      await page.evaluate(`document.querySelector('[data-details-save]').click()`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-details-card] span[dir=auto]')?.textContent === 'Field notes, December'`, 10000), await pageBody());
+      assert.equal(await page.evaluate(`document.querySelector('[data-details-card] + [role=status]')?.textContent`), 'Saved.');
+      assert.ok(await until(() => page.evaluate(`document.querySelector('header')?.innerText.includes('Field notes, December')`), 10000), 'the bar shows the doc’s new name');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close?.();
+    }
   });
 });

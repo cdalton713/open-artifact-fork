@@ -36,6 +36,7 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 - [Artifact 类型总览](docs/artifact-types.zh-CN.md) — 对比全部 9 种类型、选型建议与存储模型。
 - [Agent 使用指南](docs/agent-guide.zh-CN.md) — MCP 工具、CLI 回退、生命周期、评论处理与安全边界。
 - [设置，以及作品存在哪里](docs/settings.zh-CN.md) — 放在项目里还是 `~/OpenArtifacts` 下、怎么选，以及 `open-artifacts config`。
+- [作品库页面和文件夹](docs/library.zh-CN.md) — 在作品库页面里把作品分到文件夹，在站点上还能共享文件夹（库文件夹不是磁盘上的文件夹）。
 
 ### 在做 Agent 产品？
 

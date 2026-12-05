@@ -1,17 +1,19 @@
 /**
- * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`) and the page that says an artifact is not
+ * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`), a library folder's page (`/f/<id>`, the home
+ * page opened in that folder) and the page that says an artifact is not
  * there for you. An unknown artifact, a trashed one and one you have no role on answer the same, except to the
  * artifact's owner when it is in their trash (unpublished from their computer, or deleted): they are told so and sent to
  * the Trash. Nobody else learns that it exists.
  */
 
-import { ARTIFACT_ID, shellPath } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, FOLDER_ID, shellPath, type HomeBoot } from '@openartifactsai/protocol';
 import { escapeHtml, htmlPage, pageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import type { Router } from '../http.ts';
 import type { Principal } from '../types.ts';
 import { builtPage, inlineBoot } from './security.ts';
+import { folderAsker, folderRoleOf } from './folders.ts';
 import type { AppCtx } from './services.ts';
 import { CHECK_FAILED_SENTENCE, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
 
@@ -24,6 +26,7 @@ const WORDS = {
   en: {
     noAccessTitle: 'No access',
     noAccess: 'This artifact is not shared with you, or it is not here any more. Ask whoever sent you the address for access.',
+    noFolderAccess: 'This folder is not shared with you, or it is not here any more. Ask whoever sent you the address for access.',
     checkFailed: CHECK_FAILED_SENTENCE,
     signedInAs: (who: string) => `You are signed in as ${who}.`,
     switchAccount: 'Switch account',
@@ -36,6 +39,7 @@ const WORDS = {
   zh: {
     noAccessTitle: '无权访问',
     noAccess: '这个 artifact 没有分享给你，或者已经不在了。请向发给你地址的人要访问权限。',
+    noFolderAccess: '这个文件夹没有分享给你，或者已经不在了。请向发给你地址的人要访问权限。',
     checkFailed: '权限检查暂时没能完成。请稍后再试；如果一直这样，站点的管理员可以在审计日志里看到原因。',
     signedInAs: (who: string) => `你当前登录的是 ${who}。`,
     switchAccount: '切换账号',
@@ -56,7 +60,7 @@ export function signInRedirect(path: string): Response {
  * "No access" for a principal that cannot open the artifact. It names neither the artifact nor its owner. A
  * signed-in person may switch account (sign out, then sign in coming back here); anyone else may sign in.
  */
-export async function noAccessPage(request: Request, principal: Principal, path: string, options: { checkFailed?: boolean } = {}): Promise<Response> {
+export async function noAccessPage(request: Request, principal: Principal, path: string, options: { checkFailed?: boolean; folder?: boolean } = {}): Promise<Response> {
   const lang = pageLanguage(request);
   const w = WORDS[lang];
   const person = personOf(principal);
@@ -67,7 +71,7 @@ export async function noAccessPage(request: Request, principal: Principal, path:
       `<button type="submit">${escapeHtml(w.switchAccount)}</button></form><p class="note"><a href="/">${escapeHtml(w.home)}</a></p>`
     : `<p><a href="${escapeHtml(signInPath)}">${escapeHtml(w.signIn)}</a></p>`;
   // A permission plugin that failed: say so (the person may simply try again), rather than "not shared with you".
-  const text = options.checkFailed && person ? w.checkFailed : w.noAccess;
+  const text = options.checkFailed && person ? w.checkFailed : options.folder ? w.noFolderAccess : w.noAccess;
   return htmlPage({ title: w.noAccessTitle, lang, status: 403, body: `<h1>${escapeHtml(w.noAccessTitle)}</h1><p>${escapeHtml(text)}</p>${action}` });
 }
 
@@ -83,7 +87,7 @@ export async function inTrashPage(request: Request, title: string): Promise<Resp
   });
 }
 
-/** Registers `GET /` and `GET /a/:id`. */
+/** Registers `GET /`, `GET /a/:id` and `GET /f/:id`. */
 export function pageRoutes(router: Router<AppCtx>): void {
   router.get('/', async (request, ctx) => {
     const seen = await visit(request, ctx, '');
@@ -109,5 +113,20 @@ export function pageRoutes(router: Router<AppCtx>): void {
     const boot = await shellBoot(ctx, access.artifact, access.principal, access.role);
     const html = inlineBoot(await ctx.shellHtml(), SHELL_BOOT_PLACEHOLDER, boot);
     return builtPage(html, ctx.config, id, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
+  });
+
+  // A library folder's page: the home page opened in that folder. Who may see it as `/a/:id`: an anonymous visitor
+  // signs in first; a folder that is not there and one the person has no role on answer the same page.
+  router.get('/f/:id', async (request, ctx) => {
+    const id = ctx.params.id!;
+    const path = FOLDER_ID.test(id) ? `/f/${id}` : '/';
+    const seen = await visit(request, ctx, '');
+    if (!personOf(seen.principal)) return signInRedirect(path);
+    const asker = await folderAsker(request, ctx);
+    const { role } = await folderRoleOf(ctx, asker.principal, id);
+    if (!role) return noAccessPage(request, seen.principal, path, { folder: true });
+    const boot: HomeBoot = { ...homeBoot(ctx, seen.principal, path), folderPage: { id } };
+    const html = inlineBoot(await ctx.homeHtml(), HOME_BOOT_PLACEHOLDER, boot);
+    return builtPage(html, ctx.config, undefined, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
   });
 }

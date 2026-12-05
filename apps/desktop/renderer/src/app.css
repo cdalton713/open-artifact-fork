@@ -268,6 +268,12 @@ button.section-head {
 :root[data-theme='dark'] .artifact-row .type-glyph {
   color: var(--oa-tint);
 }
+/* A pinned library folder: the folder glyph, in the labels' quieter colour (it is not an artifact of a type). */
+.folder-row .folder-glyph {
+  color: var(--side-label);
+  display: flex;
+  flex: none;
+}
 .row-title {
   min-width: 0;
   white-space: nowrap;
@@ -861,7 +867,7 @@ button.section-head {
   opacity: 0.6;
 }
 
-/* The sidebar's right-click menu on an artifact row: Open, Show in Finder, Move To…. It stays inside the sidebar
+/* The sidebar's right-click menu on an artifact row: Open, Show in Finder, Move files to…. It stays inside the sidebar
    (an artifact's view is drawn over anything past it). */
 .row-menu {
   position: fixed;

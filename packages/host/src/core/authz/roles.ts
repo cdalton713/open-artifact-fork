@@ -52,6 +52,12 @@ export interface EffectiveRoleOptions {
   userLinks?: readonly string[];
   /** The clock for grant expiry (default: now). */
   now?: Date;
+  /**
+   * The person's role on the folder the artifact is in, and what gave it (`folderRoles` in `folders.ts`): the
+   * artifact inherits it, `owner` (the tree's owner, on someone else's artifact) as `editor`. Absent or null: the
+   * artifact is in no folder, or the person has no role on it.
+   */
+  folder?: { role: ArtifactRole | null; reason: string } | null;
 }
 
 /** The site configuration a role depends on. */
@@ -63,7 +69,8 @@ export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'gues
  * 1. The artifact's owner, or a site admin → `owner`.
  * 2. An agent → its user's role (scopes narrow it later, at the tool).
  * 3. A trashed artifact → nobody else.
- * 4. Otherwise what the artifact's sharing gives ({@link sharedRole}).
+ * 4. Otherwise what the artifact's sharing gives ({@link sharedRole}), and for a user the role on the folder the
+ *    artifact is in (`options.folder`; `owner` of the tree counts as `editor`).
  */
 export function effectiveRole(
   principal: Principal,
@@ -101,15 +108,15 @@ export function explainedRole(
  * artifact, their link's role while the link is enabled and `general_access` is `link` or `public` (`restricted` turns every
  * link off), capped at `config.linkMaxRole`, and only while the site lets guests in (`config.guests`, `OA_GUESTS`);
  * the same for each link a signed-in user opened (`options.userLinks`, decision 20, whatever `config.guests` says);
- * for anyone, `viewer` when `general_access` is `public` and the site allows public access (`public` never gives more
- * than `viewer`).
+ * for a user, the role on the folder the artifact is in (`options.folder`, `owner` of the tree as `editor`); for anyone,
+ * `viewer` when `general_access` is `public` and the site allows public access (`public` never gives more than `viewer`).
  */
 export function sharedRole(
   principal: Principal,
   artifact: Pick<ArtifactRow, 'id' | 'generalAccess'>,
   grants: readonly GrantRecord[],
   config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>,
-  options: Pick<EffectiveRoleOptions, 'links' | 'userLinks' | 'now'> = {},
+  options: Pick<EffectiveRoleOptions, 'links' | 'userLinks' | 'now' | 'folder'> = {},
 ): { role: ShareRole | null; reason: string } {
   if (principal.kind === 'agent') return sharedRole(principal.user, artifact, grants, config, options);
   const now = (options.now ?? new Date()).toISOString();
@@ -143,12 +150,19 @@ export function sharedRole(
   if (principal.kind === 'guest' && principal.artifact === artifact.id && config.guests !== false) better(linkRole(principal.link), 'the share link they joined through');
   if (principal.kind === 'user') for (const id of options.userLinks ?? []) better(linkRole(id), 'a share link they opened');
 
+  // What is in a folder inherits who may open the folder; the tree's owner edits what others put in it.
+  const folder = options.folder;
+  if (principal.kind === 'user' && folder?.role) {
+    better(folder.role === 'owner' ? 'editor' : folder.role, `the folder it is in: ${folder.reason}${folder.role === 'owner' ? ' (an editor of what others put in it)' : ''}`);
+  }
+
   if (artifact.generalAccess === 'public' && config.publicAccess) better('viewer', 'public access (anyone may view)');
 
   return { role: best, reason };
 }
 
-function grantMatches(grant: GrantRecord, user: UserPrincipal): boolean {
+/** Whether a share names the user: by id, by verified email or its domain, by group (an artifact's or a folder's). */
+export function grantMatches(grant: Pick<GrantRecord, 'subjectKind' | 'subject'>, user: UserPrincipal): boolean {
   switch (grant.subjectKind) {
     case 'user':
       return grant.subject === user.id;

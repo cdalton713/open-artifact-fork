@@ -61,8 +61,8 @@ open-artifacts import https://claude.ai/artifact/<id>                      # int
 open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # into a folder of your choice
 ```
 
-Without an agent, paste the link into **Import from link** on the home page (`open-artifacts open`; in Open Artifacts
-Desktop also **File > Import from Link…**) and choose **Make a copy**: the copy goes into your Open Artifacts folder and
+Without an agent, paste the link into **Import from link…** in the home page's **+** menu (`open-artifacts open`; in
+Open Artifacts Desktop the tab bar's **+** menu, or **File > Import from Link…**) and choose **Make a copy**: the copy goes into your Open Artifacts folder and
 opens. When it leaves an upload out, the dialog says which before the copy opens, and **Open** opens it. Another kind
 of claude.ai artifact is refused in the dialog, which says how to bring a Claude doc over instead (below).
 

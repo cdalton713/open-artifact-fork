@@ -6,6 +6,9 @@
 // in the panel before anything is sent to the host (no request to the share route); an email address is added, and the
 // host has the person.
 //
+// A library folder's Share dialog on the host's home page follows the same kinds: its field takes email addresses only,
+// a domain is refused before anything is sent, an email is added.
+//
 // Screenshots go to `OA_E2E_SHOTS` when it is set.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -127,6 +130,45 @@ describe('the cloud host’s Share panel where people are shared with by email a
     } finally {
       await page.close();
       await home.close();
+    }
+  });
+
+  it("a library folder's Share dialog on the home page follows the same kinds: a domain is refused, an email is added", T, async () => {
+    // Signed in by the test above (the browser keeps the session): a folder of the owner's, made through the Library API.
+    const home = await ctx.browser.load(`${ctx.app}/`, { ready: "!!document.querySelector('[data-site-library] [data-testid=open-artifacts-page]')", ignore: IGNORE });
+    let folder;
+    try {
+      folder = await home.evaluate(`fetch('/api/open-artifacts.folders.create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Team', parentId: null }) }).then(r => r.json()).then(a => a.folder?.id ?? null)`);
+      assert.ok(folder, 'the folder was made');
+      const view = await home.evaluate(`fetch('/api/open-artifacts.folder.share?id=${encodeURIComponent(folder)}').then(r => r.json())`);
+      assert.deepEqual(view.people, ['email'], "the folder's share view says which kinds the host shares with");
+    } finally {
+      await home.close();
+    }
+    const page = await ctx.browser.load(`${ctx.app}/f/${folder}`, { ready: "!!document.querySelector('[data-testid=folder-share]')", ignore: IGNORE });
+    const DIALOG = '[data-folder-share-dialog]';
+    const field = `${DIALOG} ${FIELD}`;
+    try {
+      await clickOn(page, q('[data-testid=folder-share]'), 'Share');
+      assert.ok(await page.waitFor(`!!${q(field)}`, 15000), await page.evaluate('document.body.innerText'));
+      assert.equal(await page.evaluate(`${q(field)}.dataset.shareAddPeople`), 'email');
+      assert.equal(await page.evaluate(`${q(field)}.placeholder`), 'Email address');
+      assert.equal(await page.evaluate(`${q(`${DIALOG} [data-share-add-hint]`)}?.textContent`), 'This site shares with people by email address only.');
+      await page.evaluate(`(() => { window.__sent = []; const f = window.fetch; window.fetch = (input, init) => { window.__sent.push([init?.method ?? 'GET', String(input?.url ?? input)]); return f(input, init); }; })()`);
+      const type = async value => {
+        await page.evaluate(`(() => { const e = ${q(field)}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, ${J(value)}); e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await page.evaluate(`${q(field)}.form.requestSubmit()`);
+      };
+      await type('@example.com');
+      assert.ok(await page.waitFor(`!!${q(`${DIALOG} [data-share-add-error]`)}`, 5000));
+      assert.match(await page.evaluate(`${q(`${DIALOG} [data-share-add-error]`)}.textContent`), /^This site shares with people by email address only, not with everyone at a domain: @example\.com/);
+      await sleep(300);
+      assert.deepEqual(await page.evaluate(`window.__sent.filter(([method]) => method !== 'GET')`), [], 'nothing was sent to the host');
+      await type('cat@example.com');
+      assert.ok(await page.waitFor(`!!${q(`${DIALOG} [data-share-member="email:cat@example.com"]`)}`, 15000), await page.evaluate('document.body.innerText'));
+      assert.ok((await page.evaluate(`window.__sent.filter(([method, url]) => method === 'POST' && url.includes('folder.share')).length`)) > 0, 'the email went to the host');
+    } finally {
+      await page.close();
     }
   });
 });

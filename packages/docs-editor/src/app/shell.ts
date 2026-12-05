@@ -62,7 +62,13 @@ export function startDocShell(): void {
       case 'comments_mode': setDocs({ comments: command.on ? 'margin' : 'hidden' }); break;
       case 'comments_list': setDocs({ comments: command.open === false ? 'hidden' : 'all' }); break;
       case 'goto_doc': followDocLink(command.hash); break;
-      case 'rename': void renameDoc(command.title); break;
+      case 'rename': {
+        const { request } = command;
+        if (request === undefined) void renameDoc(command.title);
+        // The Shell asked, and tells the person itself when the name was not saved.
+        else void renameDoc(command.title, { quiet: true }).then(state => shell.renameState(request, state));
+        break;
+      }
       case 'action':
         if (command.id === 'rename_doc' && getDocs().writable) setTopBar({ renaming: true });
         if (command.id === 'open_page_list') setTabsUi({ pickerOpen: !getTabsUi().pickerOpen });

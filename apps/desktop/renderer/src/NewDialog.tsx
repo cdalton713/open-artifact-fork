@@ -43,7 +43,8 @@ function TypeButton({
   );
 }
 
-export function NewDialog({ t, onClose }: DialogProps) {
+/** `into`: the library folder the new artifact is filed in (the folder the home page showed when it asked); none: the top level. */
+export function NewDialog({ t, onClose, into = null }: DialogProps & { into?: string | null }) {
   const types = usePage((s) => s.types);
   const blank = useMemo(() => types.filter((tile) => builtinStartOf(tile.id) === 'blank').sort(order(BUILTIN_START.blank)), [types]);
   const agent = useMemo(() => types.filter((tile) => builtinStartOf(tile.id) !== 'blank').sort(order(BUILTIN_START.agent)), [types]);
@@ -68,7 +69,7 @@ export function NewDialog({ t, onClose }: DialogProps) {
     setBusy(true);
     setError('');
     try {
-      await createArtifact(picked, title.trim());
+      await createArtifact(picked, title.trim(), into);
       onClose();
     } catch (failure) {
       setError(t('new.failed', { message: errorInfo(failure).message }));

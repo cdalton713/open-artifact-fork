@@ -85,7 +85,10 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
           setDropping(!readOnly && !busy);
         }
       }}
-      onDragLeave={() => setDropping(false)}
+      onDragLeave={(event) => {
+        // Moving onto a heading, a field or a button is not leaving the page.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+      }}
       onDrop={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();

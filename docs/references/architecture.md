@@ -406,6 +406,63 @@ at a file that exists in this repository.
   refuses `runtime.update` from the page too: the app updates the runtime it carries). A host forwards a name only
   when `settingsRouteOf` knows it, with the table's method. On the daemon's page the address follows the view
   (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library.
+- **Library folders** (`packages/protocol/src/folders.ts`, `packages/daemon/src/folders.ts`): how the person organizes
+  the library, apart from where an artifact's files are (`ArtifactRecord.root`, which filing never touches; "folder"
+  alone is the artifact's folder on disk, hence `folderId` and `folders.*`). `FolderStore` keeps every folder as a
+  `FolderRecord` in `<home>/folders.json` (`{ version: 1, folders }`, written whole by `writeJson`, reread when the
+  file's mtime or size changes; a file that cannot be read means no folders and is renamed to
+  `folders.json.broken-<time>` before the next write), and an artifact names its folder with `ArtifactRecord.folderId`
+  (`ArtifactView.folderId`, which reads `null` for a folder that is gone, as does an artifact in a deleted folder).
+  Every call reads, checks and writes before it returns, so two requests cannot interleave. The rules (`folderName`,
+  `moveRefusal`, `FOLDER_LIMITS`: 8 levels, 1,000 folders, 1,000 folders in one, 200 code points) are the protocol's,
+  shared with the pages, and every walk of the tree stands bad data (a `parentId` naming no folder is the top level, a
+  cycle is walked once). The Library API routes `folders` (GET: `FoldersResponse`), `folders.create`,
+  `folders.update` (rename, pin, `etag`), `folders.delete` (`contents: 'up'` moves what it holds to the parent first;
+  no artifact is deleted) and `folders.move` (an artifact or a folder; `from` is checked) answer refusals with
+  `FOLDER_ERRORS` (400 `folder_name_invalid`, 404 `not_found`, 409 for the rest; `statusOf` in `daemon.ts`), and a
+  write of `folders.json` emits `folders/changed` on the Library event stream and, as a `HarnessEvent`, to subscribed
+  adapters. `artifacts.create` takes `folderId` (checked before anything is made) and a duplicate keeps the original's. An agent's create takes the `Artifact` tool's `library_folder` (`ArtifactArgs.library_folder`, a `fld_` id; `libraryFolderOf` in `packages/daemon/src/tools.ts` checks it against the library before anything is made and refuses a missing one with `not_found`; other calls ignore it; the tool's own text says to pass it only when the person or the prompt gave the id, and that it is not `folder`). Only this computer's library knows it (a site's MCP tool ignores it). The DeepSeek Harness plugin sends it in the prompt it gives the agent when New is used on a folder's page of a session-less library (`promptFor` in `plugins/dsh/src/client/page-host.ts`, the `prompt.folder` words); the daemon's page and Desktop call `artifacts.create` with `folderId` themselves.
+  `FolderView.can`, `shared`, `role` and `owner` are there for a site's library; this computer's allows everything but
+  `share`. The library page gets them through the optional host interface `PageApi.folders` (`FolderApi`:
+  `list`, `create`, `update`, `remove`, `move`; without it the page lists every artifact flat and shows no folder), and
+  `PageHost.create(type, into)` / `folderLink` for New in a folder and Copy link. The daemon's page wires them to the
+  routes and keeps the folder in the address (`#folder/<id>`, `hashOfFolder` in
+  `packages/shell/src/home/library/page.ts`). The user guide is `docs/library.md`; `e2e/library-folders.test.mjs` drives it.
+- **Library folders on a site** (migration 14; `packages/host/src/core/catalog/folders.ts`, `authz/folders.ts`,
+  `app/folders.ts`, `app/folder-share.ts`): the same route names and shapes, answered per signed-in person (`folderAsker`).
+  `folders` holds each person's tree (one owner a tree: a folder an editor makes in someone else's is the tree owner's,
+  `created_by` says who), `artifacts.folder_id` the artifact's place, and `folder_grants`, `folder_links`,
+  `folder_guests` and `folder_pins` the sharing, shaped as the artifact's `grants`, `links` and link members so no
+  query over those by `artifact_id` changes. `folderRoles` (`authz/folders.ts`) gives a person's role on a folder: the
+  tree's owner and site admins are `owner`; anyone else the highest of the folder's and every ancestor's shares
+  (`grantMatches`, as an artifact's, skipping a share of a kind `OA_SHARE_PEOPLE` has turned off: `peopleKindOn`) and
+  the folder links they opened while the link is on and the folder's general access is `link` (capped at
+  `linkMaxRole`); link guests of an artifact and anonymous visitors have none. `folder.share` refuses a kind that is off
+  as `artifact.share` does (`peopleKindOff`), and its view carries `people` as the Shell's boot does (`sitePeople`). `explainedRole`
+  (`authz/roles.ts`) takes the role on the folder an artifact is in with the artifact's own (the higher; the tree's
+  owner is an `editor` of what others put in). Invalidation: every write that changes who may open what raises
+  `grants_version` of each artifact in the subtree with one statement (`bumpSubtree`, a `WITH RECURSIVE` over ids, so the
+  parameters do not grow with the tree) in the same batch and hands the ids back; the routes then `ctx.access.invalidate`,
+  re-check the open pages of the subtree, whatever its size, with `refreshArtifacts` (one `refreshAccessMany` call: the
+  Cloudflare hub's queue, or Node's `rooms.refreshMany`, which reads nothing for an artifact nobody has open) and emit
+  `access-changed`, and `folders-changed`
+  (`folders/changed` on the signed-in people's library streams). The query count stays fixed
+  (`app-library-cost.test.ts`, `app-folders-cost.test.ts`): neither the artifact list nor the folder list
+  asks more queries as folders are added. `folders.move` asks `movePreview` (people and open links gained and lost through the two chains, a `digest` of
+  them; only a real difference asks) and answers `move_preview_required` / `move_preview_stale` with the preview until
+  `confirm` is its digest, then asks the guard `folder.move`; `folder.share` (`GET` and `POST`) is the artifact share
+  route's shape without guests and settings, checked whole, asking the guard `folder.share`; the audit actions are
+  `folder.create`, `folder.rename`, `folder.delete`, `folder.share`, `folder.join` and `folder.move`, and no
+  `share.changed` or `share.invited` event is sent. `/f/:id` serves the home page with `HomeBoot.folderPage`, and
+  `/s/<token>` of a folder link joins a signed-in person (`folderLinkVisit`). Both routers register all of it
+  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`). The site's home page draws its Artifacts tab with
+  the library page: `SiteLibrary` (`packages/shell/src/home/components/SiteLibrary.tsx`) wires `ArtifactsPage` to
+  `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
+  keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
+  Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
+  Not built: anonymous visitors opening a folder by its link, a link between a computer's folders and a site's, public
+  folders, and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
   says `empty` (no `detect` file) and `shellBoot` returns before opening the page, and the Shell shows `EmptyArtifact`
@@ -1131,7 +1188,11 @@ the main action, whose state machine is `nextRunState`, and the rows of the menu
 with no daemon behind it (`bootAsKept`: `typeServer: { role: 'viewer' }`), and `App` leaves out the Ask pane and the
 usage notice. See [embedding](../integrating/embedding.md#a-read-only-snapshot-for-anyone-with-a-link). A page that mounts it for a type server's
 boot may keep the artifact's title and thumbnail itself (`setDetailsHost`, `shell/details-host.ts`): `detailsRights`
-then gives Edit details what that page keeps, and `saveDetails` saves through it instead of the Library.
+then gives Edit details what that page keeps, and `saveDetails` saves through it instead of the Library. A doc keeps
+its title in its own data, so `saveDetails` renames it through the page (`renameInPage` in `bridge.ts`): a
+`chrome_cmd rename` with a `request`, answered by `chrome_rename` (`done`, `refused` or `failed`; the page then shows
+no toast of its own). A page that does not answer within `RENAME_TIMEOUT_MS` (15 s) has saved it when the title it
+reports by then is the new one.
 
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The Shell covers the frame while its document loads and lifts the cover on the page's

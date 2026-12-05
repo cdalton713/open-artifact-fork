@@ -31,6 +31,8 @@ const desktop: DesktopBridge = {
   setSidebarCollapsed: (collapsed) => invoke('desktop:sidebar')(collapsed === true),
   /** The page draws over the artifact views (a dialog is open), or stops. */
   setOverlay: (on) => invoke('desktop:overlay')(on === true),
+  /** The library folder the home tab shows (null: the top level): an entry of back and forward. */
+  setHomeFolder: (id) => invoke('desktop:home-folder')(id === null ? null : String(id)),
   /**
    * The look (`theme`: system, light, dark) and the language (`locale`: system, en, zh-CN): `get()` answers the
    * settings, what this run uses and `restartNeeded` (a changed language takes effect when the app is opened again);
@@ -112,7 +114,7 @@ const desktop: DesktopBridge = {
     forget: (id, installId) => invoke('desktop:apps.forget')(String(id), String(installId)),
   },
   /**
-   * An artifact's Show in Finder (`reveal`), Move To… (`move`) or Relocate… (`relocate`, a tab whose folder is gone):
+   * An artifact's Show in Finder (`reveal`), Move files to… (`move`) or Relocate… (`relocate`, a tab whose folder is gone):
    * `{ ok, value }` or `{ ok: false, error }` (the daemon's words).
    */
   artifactDo: (act, id) => invoke('desktop:artifact-do')(String(act) as typeof act, String(id)),
@@ -161,7 +163,22 @@ const desktop: DesktopBridge = {
     remove: (id) => invoke('library:remove')(String(id)),
     restore: (trash) => invoke('library:restore')(String(trash)),
     importLink: (url) => invoke('library:import-link')(String(url)),
-    create: (type, title) => invoke('library:create')({ type: String(type), title: String(title ?? '') }),
+    create: (type, title, folderId) =>
+      invoke('library:create')({ type: String(type), title: String(title ?? ''), ...(folderId ? { folderId: String(folderId) } : {}) }),
+    /** The library's folders; the main process checks every argument again, and answers with the daemon's codes. */
+    folders: {
+      list: () => invoke('library:folders')(),
+      create: (name, parentId) => invoke('library:folders.create')(String(name), parentId === null || parentId === undefined ? null : String(parentId)),
+      update: (id, patch, etag) =>
+        invoke('library:folders.update')(String(id), patch && typeof patch === 'object' ? { ...patch } : patch, etag === undefined ? undefined : String(etag)),
+      remove: (id, options) => invoke('library:folders.delete')(String(id), options && typeof options === 'object' ? { ...options } : undefined),
+      move: (what, to, from) =>
+        invoke('library:folders.move')(
+          what && typeof what === 'object' ? { kind: what.kind, id: what.id } : what,
+          to === null ? null : String(to),
+          from === undefined ? undefined : from === null ? null : String(from),
+        ),
+    },
     capture: (id, type) => invoke('library:capture')(String(id), String(type)),
     saveThumbnail: (id, version, jpeg) => invoke('library:save-thumbnail')(String(id), String(version), jpeg),
     copy: (text) => invoke('library:copy')(String(text)),

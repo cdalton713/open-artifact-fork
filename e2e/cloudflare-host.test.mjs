@@ -167,10 +167,10 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     const id = (ctx.id = uploaded.body.id);
 
     // 3. The home page lists it with its title, without a reload (the Library stream from the site hub).
-    assert.ok(await page.waitFor(`[...document.querySelectorAll('a')].some(a => a.getAttribute('href') === '/a/${id}' && a.innerText.includes(${JSON.stringify(TITLE)}))`, 20000), `the home page does not list the artifact: ${await page.evaluate('document.body.innerText.slice(0, 500)')}`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-artifact="${id}"]')?.innerText.includes(${JSON.stringify(TITLE)})`, 20000), `the home page does not list the artifact: ${await page.evaluate('document.body.innerText.slice(0, 500)')}`);
 
     // 4. Open it from the home page: the framed page draws on its content origin; its session says owner.
-    await clickOn(page, `[...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/a/${id}')`, 'the artifact on the home page');
+    await clickOn(page, `document.querySelector('[data-artifact="${id}"] .oa-card')`, 'the artifact on the home page');
     assert.ok(await page.waitFor(`location.pathname === '/a/${id}'`, 15000));
     assert.ok(await page.waitFor(DRAWN, 45000), 'the framed page did not draw');
     const frames = await page.evaluateAll('location.origin');

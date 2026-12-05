@@ -2,8 +2,8 @@
  * The page's calls to its Host routes (src/server/routes.ts). Paths are fetched relative to the document, as the app's
  * own pages call their routes, so the page works under whatever prefix the app is served at.
  */
-import type { ChangelogReader, PageApi, SettingsApi } from '@openartifactsai/library-page';
-import { RouteError, type ChangelogAnswer } from '@openartifactsai/library-page/library';
+import type { ChangelogReader, FolderApi, PageApi, SettingsApi } from '@openartifactsai/library-page';
+import { RouteError, type ChangelogAnswer, type FolderList, type PageFolder } from '@openartifactsai/library-page/library';
 import { PATHS, type ArtifactList, type DeleteAnswer, type ImportedArtifact, type OpenAnswer, type PageArtifact } from '../shared/routes.ts';
 
 /** A route path as the page fetches it. */
@@ -19,6 +19,18 @@ async function call<T>(path: string, params: Record<string, string>, init: Reque
 }
 
 export type { PageApi };
+
+/** A POST with a JSON body. */
+const post = <T,>(path: string, body: unknown) => call<T>(path, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+/** The library's folders, through the folder routes (src/server/routes.ts). */
+export const httpFolders: FolderApi = {
+  list: () => call<FolderList>(PATHS.folders, {}, { cache: 'no-store' }),
+  create: (name, parentId) => post<PageFolder>(PATHS.foldersCreate, { name, parentId }),
+  update: (id, patch, etag) => post<PageFolder>(PATHS.foldersUpdate, { id, ...patch, ...(etag ? { etag } : {}) }),
+  remove: async (id, options) => void (await post(PATHS.foldersDelete, { id, ...(options?.etag ? { etag: options.etag } : {}), ...(options?.contents ? { contents: options.contents } : {}) })),
+  move: async (what, to, from) => void (await post(PATHS.foldersMove, { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) })),
+};
 
 /** The routes over `fetch`. */
 export const httpApi: PageApi = {
@@ -47,6 +59,7 @@ export const httpApi: PageApi = {
     return typeof out.thumbnail === 'string' ? out.thumbnail : null;
   },
   thumbnailUrl: (id, version) => routeUrl(PATHS.thumbnail, { id, v: version }),
+  folders: httpFolders,
   events(onEvent, onError) {
     if (typeof EventSource === 'undefined') return null;
     const source = new EventSource(routeUrl(PATHS.events));

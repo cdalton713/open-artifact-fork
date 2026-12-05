@@ -38,6 +38,7 @@ Start in [docs/](docs/README.md) for full bilingual (English / 中文) guides fo
 - [Artifact types overview](docs/artifact-types.md) — Compare all 9 types, how to choose, and storage models.
 - [How agents use Open Artifacts](docs/agent-guide.md) — MCP tools, CLI fallback, workflow lifecycle, comments, and safety rules.
 - [Settings, and where artifacts are kept](docs/settings.md) — In the project or under `~/OpenArtifacts`, how to choose, and `open-artifacts config`.
+- [The library page and its folders](docs/library.md) — Sort artifacts into folders on the library page, and share a folder on a site (a folder is not a folder on disk).
 
 ### Building an agent product?
 

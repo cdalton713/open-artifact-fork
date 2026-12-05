@@ -199,6 +199,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       return { url, pageUrl };
     },
     refreshAccess: (id) => rooms.refresh(id),
+    refreshAccessMany: (ids) => rooms.refreshMany(ids),
     typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
     async archive(id, method) {
       const artifact = await catalog.getArtifact(id);

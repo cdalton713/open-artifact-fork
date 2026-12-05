@@ -14,6 +14,7 @@
 import type { Catalog } from '../catalog/catalog.ts';
 import type { Plugins, RoleStep } from '../plugins/registry.ts';
 import type { ArtifactRole, HostConfig, UserPrincipal } from '../types.ts';
+import { folderRoles } from './folders.ts';
 import { explainedRole } from './roles.ts';
 
 /** The answer of {@link explainAccess}. */
@@ -28,7 +29,7 @@ export interface AccessExplanation {
     groups: string[];
     disabled: boolean;
   };
-  /** The host's own role (owner, shares, links, public access) and what gave it. */
+  /** The host's own role (owner, shares, links, the folder it is in, public access) and what gave it. */
   host: { role: ArtifactRole | null; reason: string };
   /** Each plugin's `authz.role`, in order (empty when no plugin has one). */
   plugins: RoleStep[];
@@ -40,7 +41,7 @@ export interface AccessExplanation {
 
 /** The person's role on the artifact and how it came about; `null` when there is no such artifact. */
 export async function explainAccess(
-  input: { catalog: Catalog; config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests'>; plugins?: Plugins; now?: Date },
+  input: { catalog: Catalog; config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>; plugins?: Plugins; now?: Date },
   artifactId: string,
   email: string,
 ): Promise<AccessExplanation | null> {
@@ -67,7 +68,10 @@ export async function explainAccess(
   const grants = await catalog.listGrants(artifactId);
   const userLinks = record ? (await catalog.listUserGuests(record.id, artifactId)).map((g) => g.linkId) : [];
   const links = userLinks.length > 0 ? await catalog.listLinks(artifactId) : [];
-  const host = explainedRole(principal, artifact, grants, config, { links, userLinks, now });
+  // The folder it is in, and the folders that one is in, may give a role too: the reason then names the folder.
+  const inFolder = await catalog.folderAccessFor(artifactId, { id: principal.id, email: principal.email ?? null, emailVerified: verified, groups });
+  const folder = inFolder.folderId ? folderRoles(principal, inFolder.facts, config, now)(inFolder.folderId) : null;
+  const host = explainedRole(principal, artifact, grants, config, { links, userLinks, now, folder });
   const steps: RoleStep[] = [];
   let role = host.role;
   let decidedBy = 'host';

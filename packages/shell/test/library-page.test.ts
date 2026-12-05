@@ -13,12 +13,16 @@ import {
   daemonApi,
   daemonChangelog,
   daemonSettings,
+  folderOfHash,
+  hashOfFolder,
   hashOfSettings,
   libraryHost,
   runtimeUpdates,
   settingsOfHash,
+  syncFolderHash,
   syncSettingsHash,
   updateStateOf,
+  type FolderStore,
   type LibraryHostApp,
   type LibraryHostEnv,
   type RuntimeUpdateView,
@@ -575,5 +579,125 @@ describe('library page: tokens', () => {
       assert.ok(TOKEN_CSS.includes(`${name}:${dark}`), name);
     }
     assert.match(TOKEN_CSS, /:root\[data-theme=dark\]\{color-scheme:dark;/);
+  });
+});
+
+describe('library page: folders', () => {
+  const FOLDER = { id: 'fld_aaaaaaaaaa', name: 'Design', parentId: null, path: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', pinned: false, etag: '2', shared: false, can: ['move'] };
+
+  it('reads the folders and their limits, and writes through the folders routes with POSTs', async () => {
+    const { fetcher, calls } = fakeFetch({
+      folders: { folders: [FOLDER], limits: { depth: 8, folders: 1000, children: 1000, name: 200 } },
+      'folders.create': { folder: FOLDER },
+      'folders.update': { folder: { ...FOLDER, name: 'Plans' } },
+      'folders.delete': { moved: { artifacts: 1, folders: 0 } },
+      'folders.move': { kind: 'artifact', id: 'art_1', folderId: FOLDER.id },
+    });
+    const folders = daemonApi(fetcher).folders!;
+    assert.deepEqual((await folders.list()).folders.map((f) => f.name), ['Design']);
+    assert.equal(calls[0]!.url, '/api/open-artifacts.folders');
+    assert.equal((await folders.create('Design', null)).id, FOLDER.id);
+    assert.deepEqual(bodyOf(calls[1]!), { name: 'Design', parentId: null });
+    assert.equal((await folders.update(FOLDER.id, { name: 'Plans' }, '2')).name, 'Plans');
+    assert.deepEqual(bodyOf(calls[2]!), { id: FOLDER.id, name: 'Plans', etag: '2' });
+    await folders.remove(FOLDER.id, { etag: '2', contents: 'up' });
+    assert.deepEqual(bodyOf(calls[3]!), { id: FOLDER.id, etag: '2', contents: 'up' });
+    await folders.move({ kind: 'artifact', id: 'art_1' }, FOLDER.id, null);
+    assert.deepEqual(bodyOf(calls[4]!), { kind: 'artifact', id: 'art_1', to: FOLDER.id, from: null });
+    for (const call of calls.slice(1)) assert.equal(call.init?.method, 'POST');
+  });
+
+  it("throws the daemon's folder code beside its words", async () => {
+    const fetcher = (async () => new Response(JSON.stringify({ code: 'folder_cycle', message: 'not into itself' }), { status: 409 })) as unknown as typeof fetch;
+    await assert.rejects(daemonApi(fetcher).folders!.move({ kind: 'folder', id: 'a' }, 'b'), (error: Error & { code?: string }) => error.code === 'folder_cycle' && error.message === 'not into itself');
+  });
+
+  it("files a new artifact in the folder on screen, and gives a folder's link with a home address only", async () => {
+    const { fetcher, calls } = fakeFetch({ 'artifacts.create': { id: 'art_9', title: 'Untitled Data', typeTitle: 'Data' } });
+    const { env } = hostEnv(fetcher, null);
+    libraryHost(env).create({ id: 'data', title: 'Data' }, FOLDER.id);
+    await settle();
+    assert.deepEqual(bodyOf(calls[0]!), { type: 'data', title: 'Untitled Data', folderId: FOLDER.id });
+    assert.equal(libraryHost(env).folderLink, undefined);
+    assert.equal(libraryHost({ ...env, home: 'http://127.0.0.1:4800/' }).folderLink!(FOLDER.id), `http://127.0.0.1:4800/#folder/${FOLDER.id}`);
+  });
+
+  it('reads #folder/<id>; anything else is the top level', () => {
+    assert.equal(folderOfHash('#folder/fld_aaaaaaaaaa'), 'fld_aaaaaaaaaa');
+    assert.equal(folderOfHash('#folder/'), null);
+    assert.equal(folderOfHash('#settings/types'), null);
+    assert.equal(hashOfFolder(null), '');
+    assert.equal(hashOfFolder('a b'), '#folder/a%20b');
+  });
+
+  /** The page's store, as far as the folder goes, and a browser history of one page. */
+  function fixture(hash = '', settings: string | null = null) {
+    let state = { folder: null as string | null };
+    const listeners = new Set<(next: typeof state, previous: typeof state) => void>();
+    let folders = [{ id: 'f1' }, { id: 'f2' }];
+    const store: FolderStore = {
+      getState: () => ({
+        folder: state.folder,
+        settings,
+        folders,
+        openFolder: (folder: string | null) => {
+          const previous = state;
+          state = { folder };
+          for (const listener of listeners) listener(state, previous);
+        },
+      }),
+      subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+    };
+    const entries = [hash];
+    let index = 0;
+    let changed: (() => void) | null = null;
+    const log: string[] = [];
+    const address = {
+      hash: () => entries[index]!,
+      pushed: () => index > 0,
+      push: (next: string) => {
+        entries.splice(index + 1, entries.length, next);
+        index += 1;
+        log.push(`push ${next}`);
+      },
+      replace: (next: string) => {
+        entries[index] = next;
+        log.push(`replace ${next}`);
+      },
+      back: () => {
+        index -= 1;
+        changed?.();
+      },
+      listen: (on: () => void) => ((changed = on), () => (changed = null)),
+    };
+    return { store, address, log, folder: () => state.folder, drop: (id: string) => (folders = folders.filter((f) => f.id !== id)) };
+  }
+
+  it('opens on the folder an address names; opening folders adds entries, and Back goes back up', () => {
+    const { store, address, log, folder } = fixture('#folder/f1');
+    const stop = syncFolderHash(store, address);
+    assert.equal(folder(), 'f1');
+    store.getState().openFolder('f2');
+    store.getState().openFolder(null);
+    assert.deepEqual(log, ['push #folder/f2', 'push ']);
+    address.back();
+    assert.equal(folder(), 'f2');
+    address.back();
+    assert.equal(folder(), 'f1');
+    assert.equal(log.length, 2);
+    stop();
+  });
+
+  it('a folder gone from the list gives way in the same entry; the settings hashes are left alone', () => {
+    const one = fixture('#folder/f2');
+    syncFolderHash(one.store, one.address);
+    one.drop('f2');
+    one.store.getState().openFolder('f1');
+    assert.deepEqual(one.log, ['replace #folder/f1']);
+    const two = fixture('#settings/types', 'types');
+    syncFolderHash(two.store, two.address);
+    two.store.getState().openFolder('f1');
+    assert.equal(two.folder(), 'f1');
+    assert.deepEqual(two.log, []);
   });
 });

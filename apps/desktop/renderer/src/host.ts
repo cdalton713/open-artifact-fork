@@ -46,7 +46,20 @@ export const pageApi: PageApi = {
   saveThumbnail: (id, version, jpeg) => unwrap(bridge().library.saveThumbnail(id, version, new Uint8Array(jpeg))),
   thumbnailUrl: (id, version) => `oa-thumbnail://artifact/${encodeURIComponent(id)}?v=${encodeURIComponent(version ?? '')}`,
   events(onEvent, onError) {
+    // Every change reloads the list and the folders (`folders/changed` too): the sidebar's pinned folders follow.
     return bridge().library.onEvent((event) => (event?.type === 'disconnected' ? onError() : onEvent()));
+  },
+  // The library's folders, through the main process too; a refusal is thrown with the daemon's code (`unwrap`).
+  folders: {
+    list: () => unwrap(bridge().library.folders.list()),
+    create: (name, parentId) => unwrap(bridge().library.folders.create(name, parentId)),
+    update: (id, patch, etag) => unwrap(bridge().library.folders.update(id, patch, etag)),
+    async remove(id, options) {
+      await unwrap(bridge().library.folders.remove(id, options));
+    },
+    async move(what, to, from) {
+      await unwrap(bridge().library.folders.move(what, to, from));
+    },
   },
 };
 
@@ -68,14 +81,18 @@ export const tileGroups = (t: Translate) => [
   { id: 'agent', title: t('group.agent'), types: BUILTIN_START.agent },
 ];
 
-/** Makes an artifact of `type` (blank or empty, as the main process decides) and opens its tab. */
-export const createArtifact = (type: string, title = '') => unwrap(bridge().library.create(type, title));
+/**
+ * Makes an artifact of `type` (blank or empty, as the main process decides) and opens its tab; filed in the library
+ * folder `into` when given (the folder the home page shows).
+ */
+export const createArtifact = (type: string, title = '', into: string | null = null) => unwrap(bridge().library.create(type, title, into));
 
 /**
- * The page's host. `openDialog()`: the new-artifact dialog; `failed(message)`: says a create did not work;
- * `visible()`: thumbnails may be taken now.
+ * The page's host. `openDialog(into)`: the new-artifact dialog, for the folder the page shows (null: the top level);
+ * `failed(message)`: says a create did not work; `visible()`: thumbnails may be taken now. It has no `folderLink`: no
+ * address of this app opens a folder for anyone else.
  */
-export function pageHost({ openDialog, failed, visible }: { openDialog(): void; failed(message: string): void; visible(): boolean }): PageHost {
+export function pageHost({ openDialog, failed, visible }: { openDialog(into: string | null): void; failed(message: string): void; visible(): boolean }): PageHost {
   let storage: Storage | null = null;
   try {
     storage = window.localStorage;
@@ -84,9 +101,10 @@ export function pageHost({ openDialog, failed, visible }: { openDialog(): void; 
   }
   return {
     canCreate: () => true,
-    create(type) {
-      if (type === undefined) return openDialog();
-      createArtifact(type.id).catch((error: unknown) => failed(errorInfo(error).message));
+    // Made on a folder's page, the artifact is filed in that folder (`into`) as it is made.
+    create(type, into = null) {
+      if (type === undefined) return openDialog(into);
+      createArtifact(type.id, '', into).catch((error: unknown) => failed(errorInfo(error).message));
     },
     away: () => false,
     pendingWindow: () => null,

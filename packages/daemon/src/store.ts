@@ -20,10 +20,15 @@ import {
 import { ensureDir, files, homeRootProblem, readJson, writeJson } from './paths.ts';
 import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 
-/** A new artifact id: `art_` + base36 time + 16 random hex digits. */
-export function newArtifactId(): string {
+/** The part of a new id after its prefix: base36 time + 16 random hex digits. */
+export function newIdSuffix(): string {
   const time = Date.now().toString(36).padStart(9, '0');
-  return `art_${time}${randomBytes(8).toString('hex')}`;
+  return `${time}${randomBytes(8).toString('hex')}`;
+}
+
+/** A new artifact id: `art_` + {@link newIdSuffix}. */
+export function newArtifactId(): string {
+  return `art_${newIdSuffix()}`;
 }
 
 /** A folder name from a title: lower case, ASCII letters, digits and CJK, dashes between. */
@@ -93,6 +98,8 @@ export interface CreateRecord {
   title?: string;
   /** A page artifact's declared capabilities ({@link ArtifactRecord.capabilities}). */
   capabilities?: Record<string, unknown> | null;
+  /** The library folder to file it in ({@link ArtifactRecord.folderId}); the caller checks it is there. */
+  folderId?: string | null;
 }
 
 /** The records of every artifact. Emits `changed` after each write. */
@@ -194,6 +201,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       lastUserEditAt: null,
       ...(fields.typeUid ? { typeUid: fields.typeUid } : {}),
       ...(fields.capabilities ? { capabilities: fields.capabilities } : {}),
+      ...(fields.folderId ? { folderId: fields.folderId } : {}),
     };
     ensureDir(record.root);
     const marker: ArtifactMarker = {

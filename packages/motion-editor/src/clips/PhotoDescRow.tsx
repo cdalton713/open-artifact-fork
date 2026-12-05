@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { announce } from '@openartifactsai/editor-kit';
+import { isComposingKey } from '@openartifactsai/ui';
 import { PHOTO_DESC_MAX, SCENES_MODULE, cleanPhotoDesc, photoSceneDesc, withPhotoSceneDesc } from '@openartifactsai/motion-core';
 import { filmSource } from '../host/live-film.ts';
 import { PanelRow } from '../tweaks/PanelSection.tsx';
@@ -46,6 +47,7 @@ export function PhotoDescRow({ sceneId, off }: { sceneId: string; off: boolean }
           setDraft(value);
         }}
         onKeyDown={(event) => {
+          if (isComposingKey(event.nativeEvent)) return;
           if (event.key === 'Enter') {
             event.preventDefault();
             keep();

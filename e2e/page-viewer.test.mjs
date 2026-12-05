@@ -3,11 +3,11 @@
 //
 // - Translate: a page in French offers Translate in the bar. With a translator in the Shell, the page sends its text up
 //   to it; without one, the page uses its own. Show original puts the page's words back. The browser's translator is a
-//   stand-in here (Chrome downloads its language packs on demand).
+//   stand-in here (Chrome downloads its language packs on demand). Translate is hidden for now: the bar offers nothing.
 // - Print: Export > PDF lays the page out as on paper (its print rules on, its scroll boxes open) and the frame's
 //   shell prints it at the page's full height; once printing ends the page is as it was.
 // - A file change reloads the page where the person was: the window's scroll and a scrolled box's, and what they typed
-//   and pressed while it reloaded.
+//   and pressed while it reloaded, with any fragment in the address.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,6 +19,9 @@ import { clickOn } from './lib/host-page.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
+/** As `OFFER_TRANSLATE` in packages/shell/src/shell/translate.ts: Translate is hidden for now. */
+const OFFER_TRANSLATE = false;
+const TRANSLATE = { ...T, skip: !OFFER_TRANSLATE && 'Translate is hidden for now' };
 /** The page's own frame (its shell's document holds `#stage`). */
 const IN_PAGE = "location.hostname.endsWith('.frame.localhost') && !document.getElementById('stage')";
 /** The frame's shell, which holds the page's frame in `#stage`. */
@@ -138,7 +141,15 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
   const button = "document.querySelector('[data-translate-button]')";
   const label = `${button}?.textContent.trim()`;
 
-  it('offers Translate for a page in another language, translates it with the Shell\'s translator, and shows the original again', T, async () => {
+  it('while Translate is hidden, offers nothing for a page in another language', { ...T, skip: OFFER_TRANSLATE && 'Translate is offered' }, async () => {
+    await inPage(`(window.Translator = ${translator('[page] ')}, true)`);
+    await ctx.page.evaluate(`(window.Translator = ${translator('[shell] ')}, true)`);
+    // The Shell would have asked the page a few times by now.
+    await new Promise(r => setTimeout(r, 4000));
+    assert.equal(await ctx.page.evaluate(`${button} === null`), true, `the bar offers: ${await ctx.page.evaluate(label)}`);
+  });
+
+  it('offers Translate for a page in another language, translates it with the Shell\'s translator, and shows the original again', TRANSLATE, async () => {
     // The Shell asks the page what language it is in a few times after it loads: the stand-ins are there by then.
     await inPage(`(window.Translator = ${translator('[page] ')}, true)`);
     await ctx.page.evaluate(`(window.Translator = ${translator('[shell] ')}, true)`);
@@ -158,7 +169,7 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     assert.equal(await inPage('document.documentElement.lang'), 'fr');
   });
 
-  it("translates with the page's own translator when the Shell has none", T, async () => {
+  it("translates with the page's own translator when the Shell has none", TRANSLATE, async () => {
     await ctx.page.evaluate('(delete window.Translator, true)');
     await clickOn(ctx.page, button, 'Translate');
     assert.ok(await ctx.page.waitFor(`${label} === 'Show original'`, 20000), `not translated: ${await ctx.page.evaluate(label)}`);
@@ -232,6 +243,24 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     assert.ok(await until("!window.__before && document.readyState === 'complete' && document.getElementById('name') ? true : undefined", 10000), 'the page did not load again');
     await new Promise(r => setTimeout(r, 300));
     assert.deepEqual(await inPage("({ name: document.getElementById('name').value, agree: document.getElementById('agree').checked })"), { name: '', agree: false });
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  // 2026-12-05 (#129): with a bare '%' in the fragment, a file change lost the scrolled box, and a page that wrote such
+  // a fragment while it loaded threw URIError, which the agent's check of the page reported as a script error.
+  it("a fragment with a bare '%' keeps the place on a file change and throws nothing", T, async () => {
+    await write(TALL('Third'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Third' ? true : undefined", 20000), 'the long page did not load');
+    await inPage("(document.getElementById('list').scrollTop = 420, location.hash = '100%', true)");
+    await new Promise(r => setTimeout(r, 600));
+    await write(TALL('Fourth'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Fourth' ? true : undefined", 20000), 'the change did not show');
+    assert.ok(await until("document.getElementById('list').scrollTop === 420 ? true : undefined", 5000), `the box is at ${await inPage("document.getElementById('list').scrollTop")}`);
+    // A page that keeps its state in the fragment and writes it as it loads.
+    await write(TALL('Fifth').replace('</body>', "<script>location.hash = 'zoom=100%'</script></body>"));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Fifth' && location.hash === '#zoom=100%' ? true : undefined", 20000), 'the page did not load');
+    assert.ok(await until("document.getElementById('list').scrollTop === 420 ? true : undefined", 5000), `the box is at ${await inPage("document.getElementById('list').scrollTop")}`);
+    await new Promise(r => setTimeout(r, 500));
     assert.deepEqual(ctx.page.problems, []);
   });
 });

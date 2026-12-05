@@ -15,6 +15,7 @@
 import type { Catalog } from '../catalog/catalog.ts';
 import type { Plugins } from '../plugins/registry.ts';
 import type { ArtifactRole, ArtifactRow, GrantRecord, HostConfig, LinkRecord, Principal, UserPrincipal } from '../types.ts';
+import { folderRoles } from './folders.ts';
 import { effectiveRole } from './roles.ts';
 
 /** A principal named in a page token: enough to load it again. */
@@ -94,7 +95,7 @@ export async function loadPrincipal(catalog: Catalog, config: Pick<HostConfig, '
 /** {@link currentRole} with the earliest future grant expiry it relied on (when the answer may change on its own). */
 async function computeAccess(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -109,9 +110,15 @@ async function computeAccess(
   // Decision 20: the links a signed-in user opened count for them as for a guest.
   const userLinks = person.kind === 'user' ? (await catalog.listUserGuests(person.id, artifactId)).map((g) => g.linkId) : [];
   const links: LinkRecord[] = person.kind === 'guest' || userLinks.length > 0 ? await catalog.listLinks(artifactId) : [];
-  const role = effectiveRole(principal, artifact, grants, config, { links, userLinks, now });
+  // What the folder it is in gives a signed-in person (its owner and admins are owners already; the trash gives none).
+  const inFolder =
+    person.kind === 'user' && person.id !== artifact.ownerUser && person.siteRole !== 'admin' && artifact.trashedAt === null
+      ? await catalog.folderAccessFor(artifactId, { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) })
+      : null;
+  const folder = inFolder?.folderId ? folderRoles(person, inFolder.facts, config, now)(inFolder.folderId) : null;
+  const role = effectiveRole(principal, artifact, grants, config, { links, userLinks, now, folder });
   let changesAt: number | null = null;
-  for (const grant of grants) {
+  for (const grant of [...grants, ...(inFolder?.facts.grants ?? [])]) {
     if (grant.expiresAt === null) continue;
     const at = Date.parse(grant.expiresAt);
     if (at > now.getTime() && (changesAt === null || at < changesAt)) changesAt = at;
@@ -126,7 +133,7 @@ async function computeAccess(
  */
 export async function currentRole(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -181,7 +188,7 @@ interface Entry {
  */
 export class AccessCache {
   readonly #catalog: Catalog;
-  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests'>;
+  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>;
   readonly #options: CurrentRoleOptions;
   readonly #now: () => Date;
   readonly #maxAgeMs: number;
@@ -191,7 +198,7 @@ export class AccessCache {
   /** The plugins' answers: `artifact \n principal \n host role` → role and until when it may be reused. */
   readonly #pluginAnswers = new Map<string, { role: ArtifactRole | null; until: number; generation: number; grantsVersion: number }>();
 
-  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests'>, options: AccessCacheOptions = {}) {
+  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>, options: AccessCacheOptions = {}) {
     this.#catalog = catalog;
     this.#config = config;
     this.#options = options.groupsOf ? { groupsOf: options.groupsOf } : {};

@@ -554,8 +554,9 @@ the sleep can no longer be taken back on the server. A page's address longer tha
 These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
 spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
 
-**Access changes reach open pages within seconds.** When a share, a link or a grant changes, the Worker
-makes one call to the site hub and answers. The hub keeps a list of the rooms that have pages open and a queue in its
+**Access changes reach open pages within seconds.** When a share, a link or a grant changes (an artifact's, or a
+library folder's, which reaches everything in it however many artifacts that is; a folder moved or deleted and an
+artifact moved to another folder count too), the Worker makes one call to the site hub and answers. The hub keeps a list of the rooms that have pages open and a queue in its
 own storage; its alarm refreshes those rooms 40 at a time, at most 8 at once. A refresh closes every connection whose access or
 role changed; a page that still has access connects again with its new role. A room that does not answer is tried again after 1, 2, 4, 8 and then
 15 seconds, for about a minute, then given up and logged; a room that takes over 10 seconds to answer counts as not

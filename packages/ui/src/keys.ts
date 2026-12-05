@@ -24,8 +24,12 @@ export interface ComposingLike {
  * Enter or Escape it sees picks or drops the candidate, so a field must not
  * also commit or cancel on it. Safari reports the end of a composition as
  * key code 229 with `isComposing` already false.
+ *
+ * Pass the browser's own event: React's keyboard event has no `isComposing`,
+ * so for it only the key code would count. `event.nativeEvent` is what a
+ * React handler passes; the type refuses React's event itself.
  */
-export function isComposingKey(event: ComposingLike): boolean {
+export function isComposingKey(event: ComposingLike & { nativeEvent?: never }): boolean {
   return Boolean(event.isComposing) || event.keyCode === 229;
 }
 

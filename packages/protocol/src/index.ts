@@ -4,6 +4,7 @@
  * - `refs.ts`: artifact / type URLs and Session Refs.
  * - `manifest.ts`: `artifact-type.json`.
  * - `library.ts`: the daemon's records and the Library API (`/api/open-artifacts.*`).
+ * - `folders.ts`: library folders: their records, the rules for names and moves, and the `folders.*` routes' bodies.
  * - `harness.ts`: the Harness API (`/__harness`, JSON-RPC) and polling API.
  * - `type-server.ts`: `entry.start`, `/__open-artifacts/*` and the Type API.
  * - `wake.ts`: wake messages from pages to agent sessions.
@@ -38,6 +39,7 @@ export * from './errors.ts';
 export * from './comment-threads.ts';
 export * from './manifest.ts';
 export * from './library.ts';
+export * from './folders.ts';
 export * from './harness.ts';
 export * from './type-server.ts';
 export * from './wake.ts';

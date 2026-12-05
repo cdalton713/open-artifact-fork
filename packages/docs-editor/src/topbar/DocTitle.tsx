@@ -13,21 +13,31 @@ import { cleanDocName } from './words.ts';
 
 const UNTITLED = 'Untitled doc';
 
-/** Saves `name` as the doc's name, showing it at once; on a refusal the old name comes back and a toast says so. */
-export async function renameDoc(name: string): Promise<boolean> {
+/** What became of a rename: saved (or the name already was that), refused (this person may not rename the doc), or failed. */
+export type RenameState = 'done' | 'refused' | 'failed';
+
+/**
+ * Saves `name` as the doc's name, showing it at once. When it is not saved the old name comes back and a toast says so,
+ * unless `quiet`: the Shell's Edit details says so itself.
+ */
+export async function renameDoc(name: string, { quiet = false }: { quiet?: boolean } = {}): Promise<RenameState> {
   const { project, writable } = getDocs();
+  if (!project) return 'failed';
+  if (!writable) return 'refused';
   const clean = cleanDocName(name);
-  if (!project || !writable || !clean || clean === project.name) return false;
+  if (!clean) return 'failed';
+  if (clean === project.name) return 'done';
   const before = project.name;
   setDocs({ project: { ...project, name: clean } });
   try {
     await docClient().call({ member: { verb: 'update', object: 'project', payload: { kind: 'patch', patch: [{ op: 'set', path: ['name'], value: clean }] } } });
-    return true;
+    return 'done';
   } catch (error) {
     const now = getDocs().project;
     if (now && now.name === clean) setDocs({ project: { ...now, name: before } });
-    toast.add({ title: 'Rename failed', description: error instanceof CallDenied ? undefined : 'Try again in a moment.' });
-    return false;
+    const refused = error instanceof CallDenied;
+    if (!quiet) toast.add({ title: 'Rename failed', description: refused ? undefined : 'Try again in a moment.' });
+    return refused ? 'refused' : 'failed';
   }
 }
 

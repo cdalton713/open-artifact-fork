@@ -119,7 +119,7 @@ export function ProtectionForm({ shown, picked, changed, onChanged, names, peopl
   let addFirstFoundOnEnter = (event: React.KeyboardEvent<HTMLDivElement>) => {
     let [firstFound] = found;
     let { target } = event;
-    if (event.key !== 'Enter' || isComposingKey(event)) return;
+    if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
     if (firstFound === undefined || isSearching || isFull) return;
     if (!(target instanceof HTMLInputElement) || target.value.trim() === '') return;
     if (target.hasAttribute('aria-activedescendant') || editors.includes(firstFound)) return;

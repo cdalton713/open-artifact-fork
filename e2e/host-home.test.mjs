@@ -7,7 +7,8 @@
 // with DevTools' `DOM.setFileInputFiles`, as a person picking it would), the page uploads it and opens the new
 // artifact, whose framed page draws. A zip that is not an artifact gets the plain-words refusal.
 //
-// Then the trash: the card's menu moves the artifact to the trash; the Trash tab lists it with its type (the Artifacts
+// Then the trash: the card's menu (the library page's, as on the daemon's home page) moves the artifact to the trash,
+// after asking; the Trash tab lists it with its type (the Artifacts
 // panel it leaves takes no room while it goes); Restore brings it back to the list; it goes to the trash again and
 // "Delete forever" asks first. The Node host answers that with 501
 // until `removeArtifact` is wired there: the page then stops offering it and the artifact stays in the trash. A host
@@ -17,8 +18,8 @@
 // trash list read before the move answers after the one read once it is done. The artifact stays in the trash view.
 //
 // Last, the search box and the filter menu: two more uploads, renamed and one pinned through the page's own API. Typing
-// in the search box keeps the cards whose title has the words (and says how many of all), Escape clears it; "Pinned
-// only" keeps the pinned one; a search that leaves nothing says so, and "Clear search and filters" brings all back.
+// in the search box keeps the cards whose title has the words, Escape clears it; "Pinned" in Sort and filter keeps the
+// pinned one; a search that leaves nothing says so, and Clear filters and Clear search bring all back.
 //
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -71,8 +72,19 @@ async function clickOn(page, selector, what = selector) {
 /** A button (or menu item, tab, link) by its text, in `scope`. */
 const byText = (text, scope = 'document') => `[...${scope}.querySelectorAll('button,[role=menuitem],[role=tab],a')].reverse().find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getClientRects().length)`;
 
-/** The home page's card of artifact `id`. */
-const cardOf = id => `document.querySelector('a[href="/a/${id}"]')?.closest('.group')`;
+/** The home page's card of artifact `id` (the library page's). */
+const cardOf = id => `document.querySelector('[data-artifact="${id}"]')`;
+/** Whether the card of artifact `id` is listed. */
+const listed = id => `!!${cardOf(id)}`;
+
+/** The card's More menu (its button shows while the mouse is over the card), then Move to trash and its confirmation. */
+async function moveToTrash(page, id) {
+  assert.ok(await page.waitFor(listed(id), 15000), 'the card is not listed');
+  await page.hover(...(await page.evaluate(centerOf(cardOf(id)))));
+  await clickOn(page, `${cardOf(id)}?.querySelector('.oa-actions .oa-act[aria-haspopup=menu]')`, "the card's menu");
+  await clickOn(page, byText('Move to trash', "document.querySelector('.oa-menu')"), 'Move to trash');
+  await clickOn(page, "document.querySelector('.oa-dialog button[data-danger=true]')", 'the confirmation');
+}
 
 /** Press Upload and pick `file`: the chooser is intercepted, and the file goes in through the page's own input. */
 async function upload(page, file) {
@@ -152,7 +164,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     assert.ok(await page.waitFor(`document.title.includes(${JSON.stringify(TITLE)}) || document.body.innerText.includes(${JSON.stringify(TITLE)})`, 15000), 'the Shell does not show the uploaded title');
 
     // 2. Home again: the artifact is listed; a zip that is no artifact is refused with the words a person can act on.
-    const home = await browser.load(`${app}/`, { ready: `!!document.querySelector('a[href="/a/${ctx.id}"]')`, ignore: IGNORE });
+    const home = await browser.load(`${app}/`, { ready: listed(ctx.id), ignore: IGNORE });
     await upload(home, ctx.notArtifact);
     assert.ok(await home.waitFor("!!document.querySelector('[data-home-upload-error]')", 20000), 'no refusal shown');
     const said = await home.evaluate("document.querySelector('[data-home-upload-error]').innerText");
@@ -170,11 +182,10 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     const { home, id } = ctx;
     assert.ok(home && id, 'the upload case did not run');
 
-    // 1. The card's menu → Move to trash: the card goes, the undo bar says where it went.
-    await clickOn(home, `${cardOf(id)}?.querySelector('button[aria-label="More actions"]')`, "the card's menu");
-    await clickOn(home, byText('Move to trash'), 'Move to trash');
-    assert.ok(await home.waitFor(`!document.querySelector('a[href="/a/${id}"]')`, 10000), 'the card is still listed');
-    assert.ok(await home.waitFor(`document.querySelector('[role=status]')?.innerText.includes('to the trash')`, 5000), 'no "moved to the trash" bar');
+    // 1. The card's menu → Move to trash, which asks first: the card goes, the notice (with Undo) says where it went.
+    await moveToTrash(home, id);
+    assert.ok(await home.waitFor(`!${listed(id)}`, 10000), 'the card is still listed');
+    assert.ok(await home.waitFor(`[...document.querySelectorAll('.oa-toast')].some(e => e.innerText.includes('to the trash') && !!e.querySelector('.oa-toast-undo'))`, 5000), 'no "moved to the trash" notice with Undo');
 
     // 2. Trash: listed with its type. The Artifacts panel it leaves never stays in the page above it while it goes
     // (it did for a frame or two, longer under load: the Trash panel showed lower, then moved up under the mouse).
@@ -198,12 +209,11 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await clickOn(home, byText('Restore', `document.querySelector('[data-home-trashed="${id}"]')`), 'Restore');
     assert.ok(await home.waitFor(`!document.querySelector('[data-home-trashed="${id}"]')`, 10000), 'still in the trash after Restore');
     await clickOn(home, byText('Artifacts'), 'the Artifacts tab');
-    assert.ok(await home.waitFor(`!!document.querySelector('a[href="/a/${id}"]')`, 10000), 'not back in the list after Restore');
+    assert.ok(await home.waitFor(listed(id), 10000), 'not back in the list after Restore');
 
     // 4. Trash again, then Delete forever: a confirmation that says it cannot be undone and who loses it.
-    await clickOn(home, `${cardOf(id)}?.querySelector('button[aria-label="More actions"]')`, "the card's menu");
-    await clickOn(home, byText('Move to trash'), 'Move to trash');
-    assert.ok(await home.waitFor(`!document.querySelector('a[href="/a/${id}"]')`, 10000));
+    await moveToTrash(home, id);
+    assert.ok(await home.waitFor(`!${listed(id)}`, 10000));
     await clickOn(home, byText('Trash'), 'the Trash tab');
     await clickOn(home, byText('Delete forever', `document.querySelector('[data-home-trashed="${id}"]')`), 'Delete forever');
     // (Toasts are dialogs too: the confirmation is the one with a Delete forever button.)
@@ -246,7 +256,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await upload(ctx.home, ctx.zip);
     assert.ok(await ctx.home.waitFor("/^\\/a\\/art_[0-9a-z]+$/.test(location.pathname)", 30000), 'the upload did not open the artifact');
     const id = await ctx.home.evaluate('location.pathname.slice(3)');
-    const home = await browser.load(`${app}/`, { ready: `!!document.querySelector('a[href="/a/${id}"]')`, ignore: IGNORE });
+    const home = await browser.load(`${app}/`, { ready: listed(id), ignore: IGNORE });
 
     // The page's requests, held until the test lets them go: the move to the trash before it is sent, and the trash
     // lists answered while the move is held (read before the move) once their answer is in. So the Trash tab's own
@@ -271,8 +281,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     /** Move to trash, open Trash while the move is on its way, and let the trash read before the move answer last. */
     const trashWhileListsCross = async round => {
       await home.evaluate('Object.assign(window.__gate, { moves: [], lists: [], holdMoves: true, holdLists: true, after: 0 }), true');
-      await clickOn(home, `${cardOf(id)}?.querySelector('button[aria-label="More actions"]')`, "the card's menu");
-      await clickOn(home, byText('Move to trash'), 'Move to trash');
+      await moveToTrash(home, id);
       assert.ok(await home.waitFor('window.__gate.moves.length === 1', 10000), `${round}: the move was not sent`);
       await clickOn(home, byText('Trash'), 'the Trash tab');
       assert.ok(await home.waitFor('window.__gate.lists.length >= 1', 10000), `${round}: the Trash tab read no list`);
@@ -290,7 +299,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await clickOn(home, byText('Restore', ROW), 'Restore');
     assert.ok(await home.waitFor(`!${ROW}`, 10000), 'still in the trash after Restore');
     await clickOn(home, byText('Artifacts'), 'the Artifacts tab');
-    assert.ok(await home.waitFor(`!!document.querySelector('a[href="/a/${id}"]')`, 10000), 'not back in the list after Restore');
+    assert.ok(await home.waitFor(listed(id), 10000), 'not back in the list after Restore');
     await trashWhileListsCross('trash loaded');
     // And "Delete forever" on it asks first, as a person would press it now.
     await clickOn(home, byText('Delete forever', ROW), 'Delete forever');
@@ -317,36 +326,39 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     assert.equal(await update({ id: plan, title: 'OPS-41 rollout board' }), 200);
     assert.equal(await update({ id: retro, title: 'Retro board', pinned: true }), 200);
 
-    const card = id => `!!document.querySelector('a[href="/a/${id}"]')`;
-    const SEARCH = "document.querySelector('input[data-home-search]')";
-    const home = await browser.load(`${app}/`, { ready: `!!${SEARCH} && ${card(plan)} && ${card(retro)}`, ignore: IGNORE });
-    const total = await home.evaluate("document.querySelectorAll('a[href^=\"/a/\"]').length");
-    assert.equal(await home.evaluate("!!document.querySelector('[data-home-match-count]')"), false, 'a count shows with nothing narrowed');
+    const card = listed;
+    const SEARCH = "document.querySelector('.oa-search input[type=search]')";
+    const FILTER = "document.querySelector('.oa-tools .oa-tool[aria-haspopup=menu][aria-label=\"Sort and filter\"]')";
+    const home = await browser.load(`${app}/`, { ready: `${card(plan)} && ${card(retro)}`, ignore: IGNORE });
+    const total = await home.evaluate("document.querySelectorAll('[data-artifact]').length");
+    assert.ok(total >= 2);
 
-    // 1. Typing keeps the cards whose title has the words, whatever their case; the count says how many of all.
-    await clickOn(home, SEARCH, 'the search box');
+    // 1. The search button opens the box; typing keeps the cards whose title has the words, whatever their case.
+    await clickOn(home, "document.querySelector('.oa-tools .oa-tool[aria-label=\"Search artifacts\"]')", 'Search');
+    assert.ok(await home.waitFor(`${SEARCH} === document.activeElement`, 5000), 'the search box does not have the keyboard');
     await home.type('ops-41');
     assert.ok(await home.waitFor(`${card(plan)} && !${card(retro)}`, 5000), 'the search did not keep only the matching card');
-    assert.equal(await home.evaluate("document.querySelector('[data-home-match-count]')?.textContent"), `1 of ${total}`);
+    assert.equal(await home.evaluate("document.querySelectorAll('[data-artifact]').length"), 1);
     // Escape clears it: every card again.
     await home.press('Escape');
-    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === ''`, 5000), 'Escape did not clear the search');
+    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && !${SEARCH}`, 5000), 'Escape did not clear the search');
 
-    // 2. The filter menu: "Pinned only" keeps the pinned one, and the button counts the filter.
-    await clickOn(home, "document.querySelector('[data-home-filter-button]')", 'Filter');
-    const PINNED = "[...document.querySelectorAll('[role=menuitemcheckbox]')].find(e => e.textContent.trim() === 'Pinned only')";
-    await clickOn(home, PINNED, 'Pinned only');
-    assert.ok(await home.waitFor(`${card(retro)} && !${card(plan)}`, 5000), '"Pinned only" did not keep only the pinned card');
-    assert.equal(await home.evaluate("document.querySelector('[data-home-filter]')?.getAttribute('data-home-filter')"), '1');
+    // 2. The filter menu: "Pinned" keeps the pinned one, and the button says a filter is on.
+    await clickOn(home, FILTER, 'Sort and filter');
+    const PINNED = "[...document.querySelectorAll('.oa-menu [role=menuitemcheckbox]')].find(e => e.textContent.trim() === 'Pinned')";
+    await clickOn(home, PINNED, 'Pinned');
+    assert.ok(await home.waitFor(`${card(retro)} && !${card(plan)}`, 5000), '"Pinned" did not keep only the pinned card');
+    assert.equal(await home.evaluate(`${FILTER}.dataset.active`), 'true');
     await home.press('Escape');
-    assert.ok(await home.waitFor("!document.querySelector('[role=menu]')", 5000), 'the filter menu did not close');
+    assert.ok(await home.waitFor("!document.querySelector('.oa-menu')", 5000), 'the filter menu did not close');
 
-    // 3. A search that leaves nothing says so; "Clear search and filters" brings every card back.
-    await clickOn(home, SEARCH, 'the search box');
+    // 3. A search that leaves nothing says so; "Clear filters" and clearing the search bring every card back.
+    await clickOn(home, "document.querySelector('.oa-tools .oa-tool[aria-label=\"Search artifacts\"]')", 'Search');
     await home.type('ops');
-    assert.ok(await home.waitFor("!!document.querySelector('[data-home-no-matches]')", 5000), 'no word that nothing matches');
-    await clickOn(home, byText('Clear search and filters'), 'Clear search and filters');
-    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === '' && !document.querySelector('[data-home-filter]')`, 5000), 'the search and filters were not cleared');
+    assert.ok(await home.waitFor("[...document.querySelectorAll('.oa-empty')].some(e => e.innerText.includes('No artifacts match'))", 5000), 'no word that nothing matches');
+    await clickOn(home, byText('Clear filters'), 'Clear filters');
+    await clickOn(home, "document.querySelector('.oa-search button[aria-label=\"Clear search\"]')", 'Clear search');
+    assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === '' && ${FILTER}.dataset.active === 'false'`, 5000), 'the search and filters were not cleared');
     assert.deepEqual(home.problems, []);
     await home.close();
   });

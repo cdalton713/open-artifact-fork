@@ -23,9 +23,18 @@ export function sharedLinkIn(text: string | null | undefined): string | null {
   return importLinkKind(link) !== null ? link : null;
 }
 
-/** Whether a drag may carry such a link: it offers text (`text/uri-list` or `text/plain`) and no files, which stay the host's. */
+/**
+ * The drag type of a card or a folder the person drags within the page to move it (its value is a token of that drag).
+ * Such a drag carries the artifact's link too, for another app to take, so the page must not read it as a link to import.
+ */
+export const PAGE_MOVE_TYPE = 'application/x-open-artifacts-move';
+
+/**
+ * Whether a drag may carry such a link: it offers text (`text/uri-list` or `text/plain`), no files (they stay the
+ * host's), and is not the page's own move of a card ({@link PAGE_MOVE_TYPE}).
+ */
 export function dragOffersLink(types: readonly string[]): boolean {
-  return !types.includes('Files') && (types.includes('text/uri-list') || types.includes('text/plain'));
+  return !types.includes('Files') && !types.includes(PAGE_MOVE_TYPE) && (types.includes('text/uri-list') || types.includes('text/plain'));
 }
 
 /** The link a drop carries: the first address of its `text/uri-list` (past `#` comment lines), else its `text/plain`. */

@@ -13,7 +13,21 @@
  * - Times are ISO-8601 strings from the `now` clock given to the constructor.
  */
 
-import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
+import {
+  ARTIFACT_ID,
+  FOLDER_ERRORS,
+  FOLDER_LIMITS,
+  MOVE_REFUSAL_ERRORS,
+  folderLevel,
+  folderName,
+  isRequestSettled,
+  moveRefusal,
+  wakeItemsOf,
+  type ArtifactRequest,
+  type FolderLimits,
+  type RequestState,
+  type WakeItemIds,
+} from '@openartifactsai/protocol';
 import { decryptString, encryptString, hmacSign, randomBytes, randomId, randomToken, sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type {
@@ -41,7 +55,36 @@ import type {
   SqlValue,
   UserRecord,
 } from '../types.ts';
+import {
+  GUEST_LINK_COLUMNS,
+  SHARED_HERE,
+  SUBTREE_IDS,
+  bumpSubtree,
+  chainCte,
+  folderGrantMatch,
+  guestsAndLinks,
+  newFolderId,
+  reachCte,
+  toFolder,
+  toFolderGrant,
+  toFolderGuest,
+  toFolderLink,
+  type FolderAccess,
+  type FolderAccessChange,
+  type FolderDbRow,
+  type FolderFacts,
+  type FolderGrantRecord,
+  type FolderGrantRow,
+  type FolderGuestLinkRow,
+  type FolderGuestRecord,
+  type FolderLinkRecord,
+  type FolderLinkRow,
+  type FolderRow,
+  type ListedFolder,
+} from './folders.ts';
 import { migrate } from './schema.ts';
+
+export * from './folders.ts';
 
 /** The AES-GCM purpose label link tokens are encrypted under. */
 const LINK_TOKEN_PURPOSE = 'link-token';
@@ -401,6 +444,62 @@ function grantMatch(who: GrantSubjectQuery, now: string): { where: string; param
   return { where: `(expires_at IS NULL OR expires_at > ?) AND (${terms.join(' OR ')})`, params: [now, ...params] };
 }
 
+/** A folder write refused: 400 for a name, 404 for something missing, 409 for the rest (as the daemon answers). */
+function folderRefused(code: string, message: string, current?: unknown): Error {
+  const status = code === FOLDER_ERRORS.nameInvalid ? 400 : code === FOLDER_ERRORS.notFound ? 404 : 409;
+  return httpError(code, message, { status, ...(current !== undefined ? { current } : {}) });
+}
+
+function folderNameRefused(problem: string): Error {
+  const what = problem === 'empty' ? 'empty' : problem === 'too_long' ? `longer than ${FOLDER_LIMITS.name} characters` : 'made with control or invisible characters';
+  return folderRefused(FOLDER_ERRORS.nameInvalid, `A folder name cannot be ${what}.`);
+}
+
+function folderStale(folder: FolderRow): Error {
+  return folderRefused(FOLDER_ERRORS.stale, 'The folder changed since it was read: read it again.', { etag: String(folder.etag) });
+}
+
+function movedElsewhere(now: string | null): Error {
+  return folderRefused(FOLDER_ERRORS.movedElsewhere, `It is not where the request says: it is ${now === null ? 'at the top level' : `in ${now}`} now.`, { folderId: now });
+}
+
+function moveRefusedMessage(refusal: string, limits: FolderLimits): string {
+  switch (refusal) {
+    case 'self':
+    case 'inside':
+      return 'A folder cannot go into itself or a folder inside it.';
+    case 'too_deep':
+      return `Folders go ${limits.depth} levels deep at most.`;
+    case 'full':
+      return `That folder holds ${limits.children} folders, as many as it can.`;
+    default:
+      return 'That folder does not take it.';
+  }
+}
+
+/** Whether a request's `etag` (a string, or a number from a careless caller) is not the folder's. */
+function staleEtag(folder: FolderRow, etag: unknown): boolean {
+  return etag !== undefined && etag !== null && String(etag) !== String(folder.etag);
+}
+
+/** A folder's parent in its tree, or `null` at the top level or when the parent is gone (or is itself). */
+function parentIn(byId: ReadonlyMap<string, FolderRow>, folder: FolderRow): string | null {
+  const parent = folder.parentId;
+  return parent !== null && parent !== folder.id && byId.has(parent) ? parent : null;
+}
+
+/** Folder rows of a chain query, each once, in the order read. */
+function chainRows(rows: readonly FolderDbRow[]): FolderRow[] {
+  const seen = new Set<string>();
+  const out: FolderRow[] = [];
+  for (const row of rows) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push(toFolder(row));
+  }
+  return out;
+}
+
 /** The site's records. Create with {@link Catalog.open} (which migrates) or `new Catalog` on a migrated database. */
 export class Catalog {
   readonly driver: SqlDriver;
@@ -683,7 +782,10 @@ export class Catalog {
    * ones an unexpired user, verified-email, domain or group grant shares with
    * them (not public access), plus the ones they opened through a share link
    * while signed in (decision 20: whether that link still works is the
-   * caller's to check, with the role), most recently updated first.
+   * caller's to check, with the role), plus the ones in a folder they may have
+   * a role in (their own tree, a folder shared with them or whose link they
+   * opened, and every folder inside one; again the role is the caller's to
+   * work out), most recently updated first.
    * `trashed: true` lists their own trashed artifacts instead.
    */
   async listArtifactsFor(user: GrantSubjectQuery, options: { trashed?: boolean } = {}): Promise<ArtifactRow[]> {
@@ -691,45 +793,83 @@ export class Catalog {
       const rows = await this.driver.all<ArtifactDbRow>('SELECT * FROM artifacts WHERE owner_user = ? AND trashed_at IS NOT NULL ORDER BY trashed_at DESC', [user.id]);
       return rows.map(toArtifact);
     }
-    const match = grantMatch(user, this.#iso());
+    const now = this.#iso();
+    const match = grantMatch(user, now);
+    const reach = reachCte(user, now);
     const rows = await this.driver.all<ArtifactDbRow>(
-      `SELECT * FROM artifacts WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?)) ORDER BY updated_at DESC, id`,
-      [user.id, ...match.params, user.id],
+      `WITH RECURSIVE ${reach.sql} SELECT * FROM artifacts WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?) OR folder_id IN (SELECT id FROM oa_reach)) ORDER BY updated_at DESC, id`,
+      [...reach.params, user.id, ...match.params, user.id],
     );
     return rows.map(toArtifact);
   }
 
   /**
    * {@link listArtifactsFor} with what working out the person's role on each needs, in a fixed number of queries
-   * (five, however many artifacts): the rows (each with whether it has any grant, for the Library's "shared" flag), the
-   * grants that name this person, their link-guest rows and those links, and their pins. Subqueries rather than id
+   * (five, however many artifacts and folders): the rows (each with whether it has any grant, for the Library's
+   * "shared" flag, and the folder it is in); the grants that name this person, on artifacts and on folders; their
+   * link-guest rows, on artifacts and on folders, each with the link it names; their pins; and the folders they may
+   * have a role in (with every folder inside one). Shares and links of artifacts and of folders come back from one
+   * query each because they have one shape: the list costs what it did before folders. Subqueries rather than id
    * lists, so the number of bound parameters does not grow with the list (D1 allows 100).
    */
   async listArtifactsWithAccess(
     user: GrantSubjectQuery,
     options: { trashed?: boolean } = {},
-  ): Promise<{ rows: Array<ArtifactRow & { hasGrants: boolean }>; grants: GrantRecord[]; guests: GuestRecord[]; links: LinkRecord[]; pins: Set<string> }> {
+  ): Promise<{
+    rows: Array<ArtifactRow & { hasGrants: boolean; folderId: string | null }>;
+    grants: GrantRecord[];
+    guests: GuestRecord[];
+    links: LinkRecord[];
+    pins: Set<string>;
+    folders: FolderFacts & { folders: ListedFolder[] };
+  }> {
     const now = this.#iso();
     const match = grantMatch(user, now);
+    const reach = reachCte(user, now);
     const hasGrants = 'EXISTS (SELECT 1 FROM grants g WHERE g.artifact_id = artifacts.id) AS oa_has_grants';
+    type Row = ArtifactDbRow & { oa_has_grants: number; folder_id: string | null };
     const rows = options.trashed
-      ? await this.driver.all<ArtifactDbRow & { oa_has_grants: number }>(`SELECT artifacts.*, ${hasGrants} FROM artifacts WHERE owner_user = ? AND trashed_at IS NOT NULL ORDER BY trashed_at DESC`, [user.id])
-      : await this.driver.all<ArtifactDbRow & { oa_has_grants: number }>(
-          `SELECT artifacts.*, ${hasGrants} FROM artifacts WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?)) ORDER BY updated_at DESC, id`,
-          [user.id, ...match.params, user.id],
+      ? await this.driver.all<Row>(`SELECT artifacts.*, ${hasGrants} FROM artifacts WHERE owner_user = ? AND trashed_at IS NOT NULL ORDER BY trashed_at DESC`, [user.id])
+      : await this.driver.all<Row>(
+          `WITH RECURSIVE ${reach.sql} SELECT artifacts.*, ${hasGrants} FROM artifacts WHERE trashed_at IS NULL AND (owner_user = ? OR id IN (SELECT artifact_id FROM grants WHERE ${match.where}) OR id IN (SELECT artifact_id FROM guests WHERE user_id = ?) OR folder_id IN (SELECT id FROM oa_reach)) ORDER BY updated_at DESC, id`,
+          [...reach.params, user.id, ...match.params, user.id],
         );
-    const [grants, guests, links, pins] = await Promise.all([
-      this.driver.all<GrantRow>(`SELECT * FROM grants WHERE ${match.where} ORDER BY created_at, subject_kind, subject`, match.params),
-      this.driver.all<GuestRow>('SELECT * FROM guests WHERE user_id = ? ORDER BY joined_at, id', [user.id]),
-      this.driver.all<LinkRow>('SELECT * FROM links WHERE artifact_id IN (SELECT artifact_id FROM guests WHERE user_id = ?) ORDER BY created_at, role', [user.id]),
+    const folderMatch = folderGrantMatch(user, now);
+    type SharedGrantRow = GrantRow & { oa_on: 'artifact' | 'folder' };
+    type SharedGuestRow = GuestRow & { oa_on: 'artifact' | 'folder'; l_target: string | null; l_role: string | null; l_enabled: number | null; l_created_at: string | null };
+    const [grants, guests, pins, folders] = await Promise.all([
+      this.driver.all<SharedGrantRow>(
+        `SELECT 'artifact' AS oa_on, artifact_id, subject_kind, subject, role, created_by, created_at, expires_at FROM grants WHERE ${match.where} UNION ALL SELECT 'folder', folder_id, subject_kind, subject, role, created_by, created_at, expires_at FROM folder_grants WHERE ${folderMatch.where} ORDER BY oa_on, created_at, subject_kind, subject`,
+        [...match.params, ...folderMatch.params],
+      ),
+      this.driver.all<SharedGuestRow>(
+        `SELECT 'artifact' AS oa_on, g.id AS id, g.link_id AS link_id, g.artifact_id AS artifact_id, g.name AS name, g.joined_at AS joined_at, g.seen_at AS seen_at, g.user_id AS user_id, l.artifact_id AS l_target, l.role AS l_role, l.enabled AS l_enabled, l.created_at AS l_created_at FROM guests g LEFT JOIN links l ON l.id = g.link_id WHERE g.user_id = ? UNION ALL SELECT 'folder', NULL, fg.link_id, fg.folder_id, NULL, fg.joined_at, NULL, fg.user_id, fl.folder_id, fl.role, fl.enabled, fl.created_at FROM folder_guests fg LEFT JOIN folder_links fl ON fl.id = fg.link_id WHERE fg.user_id = ? ORDER BY oa_on, joined_at, id`,
+        [user.id, user.id],
+      ),
       this.pinnedBy(user.id),
+      this.driver.all<FolderDbRow & { oa_shared: number }>(`WITH RECURSIVE ${reach.sql} SELECT folders.*, ${SHARED_HERE} FROM folders WHERE id IN (SELECT id FROM oa_reach) ORDER BY created_at, id`, reach.params),
     ]);
+    const artifactGuests = guests.filter((row) => row.oa_on === 'artifact');
+    const folderGuests = guests.filter((row) => row.oa_on === 'folder');
+    // The links the person opened (one each, however many rows name it): all that a role from a link reads.
+    const links = new Map<string, LinkRecord>();
+    for (const row of artifactGuests) {
+      if (row.l_role === null || row.l_target === null || links.has(row.link_id)) continue;
+      links.set(row.link_id, { id: row.link_id, artifactId: row.l_target, role: row.l_role as ShareRole, enabled: Number(row.l_enabled) === 1, createdAt: row.l_created_at ?? '' });
+    }
+    const opened = guestsAndLinks(folderGuests.map((row) => ({ link_id: row.link_id, folder_id: row.artifact_id, user_id: row.user_id!, joined_at: row.joined_at, l_folder: row.l_target, l_role: row.l_role, l_enabled: row.l_enabled, l_created_at: row.l_created_at })));
     return {
-      rows: rows.map((row) => ({ ...toArtifact(row), hasGrants: Number(row.oa_has_grants) === 1 })),
-      grants: grants.map(toGrant),
-      guests: guests.map(toGuest),
-      links: links.map(toLink),
+      rows: rows.map((row) => ({ ...toArtifact(row), hasGrants: Number(row.oa_has_grants) === 1, folderId: row.folder_id ?? null })),
+      grants: grants.filter((row) => row.oa_on === 'artifact').map(toGrant),
+      guests: artifactGuests.map(toGuest),
+      links: [...links.values()],
       pins,
+      folders: {
+        folders: folders.map((row) => ({ ...toFolder(row), sharedHere: Number(row.oa_shared) === 1 })),
+        grants: grants.filter((row) => row.oa_on === 'folder').map((row) => toFolderGrant({ ...row, folder_id: row.artifact_id })),
+        links: opened.links,
+        guests: opened.guests,
+      },
     };
   }
 
@@ -1009,6 +1149,419 @@ export class Catalog {
   async pinnedBy(userId: string): Promise<Set<string>> {
     const rows = await this.driver.all<{ artifact_id: string }>('SELECT artifact_id FROM pins WHERE user_id = ?', [userId]);
     return new Set(rows.map((r) => r.artifact_id));
+  }
+
+  // -------------------------------------------------------------------------
+  // Library folders (`folders.ts`)
+  //
+  // The catalog keeps the tree's rules (names, depth, how many, cycles, one owner a tree, `etag` and `from`); who may
+  // do what is `authz/folders.ts`'s. Every write that changes who may open what raises the `grants_version` of each
+  // artifact it reaches in the same batch, with one statement over the subtree, and hands their ids back. A folder's
+  // `etag` moves with its own row (name, description, place, general access), not with its shares and links, which
+  // are rows of their own: sharing a folder does not make a rename someone has open stale.
+
+  async getFolder(id: string): Promise<FolderRow | undefined> {
+    const row = await this.driver.get<FolderDbRow>('SELECT * FROM folders WHERE id = ?', [id]);
+    return row && toFolder(row);
+  }
+
+  /** Every folder of a person's own tree, oldest first. */
+  async listFoldersOf(ownerUser: string): Promise<FolderRow[]> {
+    return (await this.driver.all<FolderDbRow>('SELECT * FROM folders WHERE owner_user = ? ORDER BY created_at, id', [ownerUser])).map(toFolder);
+  }
+
+  /**
+   * Other people's folders a person may have a role in: shared with them, or whose link they opened, and every folder
+   * inside one. Whether a link still works is the caller's to check (`authz/folders.ts`).
+   */
+  async listFoldersSharedWith(user: GrantSubjectQuery): Promise<FolderRow[]> {
+    const reach = reachCte(user, this.#iso());
+    const rows = await this.driver.all<FolderDbRow>(`WITH RECURSIVE ${reach.sql} SELECT * FROM folders WHERE id IN (SELECT id FROM oa_reach) AND owner_user <> ? ORDER BY created_at, id`, [...reach.params, user.id]);
+    return rows.map(toFolder);
+  }
+
+  /** The folder and the folders it is in, from it up to the top level; empty when there is no such folder. */
+  async folderChain(id: string): Promise<FolderRow[]> {
+    const rows = await this.driver.all<FolderDbRow>(`WITH RECURSIVE ${chainCte('SELECT ?, 0')} SELECT folders.* FROM oa_chain JOIN folders ON folders.id = oa_chain.id ORDER BY oa_chain.n`, [id]);
+    return chainRows(rows);
+  }
+
+  /** The folder and every folder inside it, at any depth. */
+  async folderSubtree(id: string): Promise<FolderRow[]> {
+    return (await this.driver.all<FolderDbRow>(`SELECT * FROM folders WHERE id IN (${SUBTREE_IDS}) ORDER BY created_at, id`, [id])).map(toFolder);
+  }
+
+  /** The ids of the artifacts in the folder or any folder inside it (trashed ones too). */
+  async folderSubtreeArtifacts(id: string): Promise<string[]> {
+    return (await this.driver.all<{ id: string }>(`SELECT id FROM artifacts WHERE folder_id IN (${SUBTREE_IDS}) ORDER BY id`, [id])).map((row) => row.id);
+  }
+
+  /** The folder an artifact is filed in (`null` at the top level, or in a folder that is gone); undefined without the artifact. */
+  async artifactFolderId(artifactId: string): Promise<string | null | undefined> {
+    const row = await this.driver.get<{ folder_id: string | null; live: string | null }>('SELECT a.folder_id, f.id AS live FROM artifacts a LEFT JOIN folders f ON f.id = a.folder_id WHERE a.id = ?', [artifactId]);
+    return row ? (row.live ?? null) : undefined;
+  }
+
+  /**
+   * The folders a person sees in their library and what their role on each needs, in four queries however many: the
+   * folders they may have a role in (their own tree, folders shared with them or whose link they opened, and every
+   * folder inside one; each with whether it is shared by itself), the folder shares that name them, the folder links
+   * they opened with those links, and their folder pins.
+   */
+  async listFoldersWithAccess(user: GrantSubjectQuery): Promise<FolderFacts & { folders: ListedFolder[]; pins: Set<string> }> {
+    const now = this.#iso();
+    const reach = reachCte(user, now);
+    const match = folderGrantMatch(user, now);
+    const [folders, grants, opened, pins] = await Promise.all([
+      this.driver.all<FolderDbRow & { oa_shared: number }>(`WITH RECURSIVE ${reach.sql} SELECT folders.*, ${SHARED_HERE} FROM folders WHERE id IN (SELECT id FROM oa_reach) ORDER BY created_at, id`, reach.params),
+      this.driver.all<FolderGrantRow>(`SELECT * FROM folder_grants WHERE ${match.where} ORDER BY created_at, subject_kind, subject`, match.params),
+      this.driver.all<FolderGuestLinkRow>(`SELECT ${GUEST_LINK_COLUMNS} FROM folder_guests fg LEFT JOIN folder_links fl ON fl.id = fg.link_id WHERE fg.user_id = ? ORDER BY fg.joined_at, fg.link_id`, [user.id]),
+      this.folderPinsOf(user.id),
+    ]);
+    return {
+      folders: folders.map((row) => ({ ...toFolder(row), sharedHere: Number(row.oa_shared) === 1 })),
+      grants: grants.map(toFolderGrant),
+      ...guestsAndLinks(opened),
+      pins,
+    };
+  }
+
+  /**
+   * What a person's role on one artifact needs from folders: the folder it is in (`null`: none, or one that is gone)
+   * and that folder's chain up to the top level, with the shares on the chain that name the person and the chain's
+   * links they opened. One query when the artifact is in no folder, three when it is.
+   */
+  async folderAccessFor(artifactId: string, user: GrantSubjectQuery): Promise<{ folderId: string | null; facts: FolderFacts }> {
+    const rows = await this.driver.all<FolderDbRow>(
+      `WITH RECURSIVE ${chainCte('SELECT folder_id, 0 FROM artifacts WHERE id = ? AND folder_id IS NOT NULL')} SELECT folders.* FROM oa_chain JOIN folders ON folders.id = oa_chain.id ORDER BY oa_chain.n`,
+      [artifactId],
+    );
+    const folders = chainRows(rows);
+    if (folders.length === 0) return { folderId: null, facts: { folders: [], grants: [], links: [], guests: [] } };
+    const ids = JSON.stringify(folders.map((folder) => folder.id));
+    const match = folderGrantMatch(user, this.#iso());
+    const [grants, opened] = await Promise.all([
+      this.driver.all<FolderGrantRow>(`SELECT * FROM folder_grants WHERE folder_id IN (SELECT value FROM json_each(?)) AND ${match.where} ORDER BY created_at, subject_kind, subject`, [ids, ...match.params]),
+      this.driver.all<FolderGuestLinkRow>(
+        `SELECT ${GUEST_LINK_COLUMNS} FROM folder_guests fg LEFT JOIN folder_links fl ON fl.id = fg.link_id WHERE fg.user_id = ? AND fg.folder_id IN (SELECT value FROM json_each(?)) ORDER BY fg.joined_at, fg.link_id`,
+        [user.id, ids],
+      ),
+    ]);
+    // The chain's first folder is the artifact's only when it is still there (a chain query starts at a live folder).
+    return { folderId: folders[0]!.id, facts: { folders, grants: grants.map(toFolderGrant), ...guestsAndLinks(opened) } };
+  }
+
+  /**
+   * Everything about who may open what is in the given folders, through their chains: the folders on the chains and
+   * every share, link and link member on them (not only one person's). For a move's preview and a folder's share
+   * panel; four queries however many folders.
+   */
+  async folderChainsAccess(startIds: readonly string[]): Promise<FolderFacts> {
+    const starts = [...new Set(startIds)];
+    if (starts.length === 0) return { folders: [], grants: [], links: [], guests: [] };
+    const rows = await this.driver.all<FolderDbRow>(`WITH RECURSIVE ${chainCte('SELECT value, 0 FROM json_each(?)')} SELECT folders.* FROM oa_chain JOIN folders ON folders.id = oa_chain.id ORDER BY oa_chain.n`, [JSON.stringify(starts)]);
+    const folders = chainRows(rows);
+    if (folders.length === 0) return { folders: [], grants: [], links: [], guests: [] };
+    const ids = JSON.stringify(folders.map((folder) => folder.id));
+    const inChain = 'folder_id IN (SELECT value FROM json_each(?))';
+    const [grants, links, guests] = await Promise.all([
+      this.driver.all<FolderGrantRow>(`SELECT * FROM folder_grants WHERE ${inChain} ORDER BY created_at, subject_kind, subject`, [ids]),
+      this.driver.all<FolderLinkRow>(`SELECT * FROM folder_links WHERE ${inChain} ORDER BY created_at, role`, [ids]),
+      this.driver.all<{ link_id: string; folder_id: string; user_id: string; joined_at: string }>(`SELECT * FROM folder_guests WHERE ${inChain} ORDER BY joined_at, link_id`, [ids]),
+    ]);
+    return { folders, grants: grants.map(toFolderGrant), links: links.map(toFolderLink), guests: guests.map(toFolderGuest) };
+  }
+
+  /**
+   * A new folder named `name` in `parentId` (`null`: the top level of `createdBy`'s own tree). A folder made in
+   * someone else's folder is that tree owner's, as are the limits it counts against. Refused, in this order: a name
+   * that cannot be a folder's (`folder_name_invalid`), no such parent (`not_found`), the tree holds `limits.folders`
+   * (`folder_limit`), the parent holds `limits.children` (`folder_full`), the parent is `limits.depth` deep
+   * (`folder_depth_limit`). Whether the person may make a folder there is the caller's to check (`add_child`).
+   */
+  async createFolder(input: { name: unknown; parentId?: string | null; createdBy: string; description?: string | null }, options: { limits?: FolderLimits } = {}): Promise<FolderRow> {
+    const limits = options.limits ?? FOLDER_LIMITS;
+    const checked = folderName(typeof input.name === 'string' ? input.name : '');
+    if ('problem' in checked) throw folderNameRefused(checked.problem);
+    const parentId = input.parentId ?? null;
+    const parent = parentId === null ? undefined : await this.getFolder(parentId);
+    if (parentId !== null && !parent) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(parentId)} to make it in.`);
+    const owner = parent?.ownerUser ?? input.createdBy;
+    const tree = await this.listFoldersOf(owner);
+    const byId = new Map(tree.map((folder) => [folder.id, folder]));
+    if (tree.length >= limits.folders) throw folderRefused(FOLDER_ERRORS.limit, `The library holds ${limits.folders} folders, as many as it can.`);
+    if (tree.filter((folder) => parentIn(byId, folder) === parentId).length >= limits.children) {
+      throw folderRefused(FOLDER_ERRORS.full, `${parentId === null ? 'The top level' : 'That folder'} holds ${limits.children} folders, as many as it can.`);
+    }
+    if (parentId !== null && folderLevel(tree, parentId) >= limits.depth) throw folderRefused(FOLDER_ERRORS.depthLimit, `Folders go ${limits.depth} levels deep at most.`);
+    const id = newFolderId(this.#now());
+    const now = this.#iso();
+    await this.driver.run('INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, etag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', [
+      id,
+      owner,
+      input.createdBy,
+      checked.name,
+      parentId,
+      'restricted',
+      input.description ?? null,
+      now,
+      now,
+    ]);
+    return (await this.getFolder(id))!;
+  }
+
+  /**
+   * Renames a folder or changes its description: `etag` one more, `updated_at` now. With `etag`, refused
+   * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten.
+   */
+  async updateFolder(id: string, change: { name?: unknown; description?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
+    const folder = await this.getFolder(id);
+    if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    let name = folder.name;
+    if (change.name !== undefined) {
+      const checked = folderName(typeof change.name === 'string' ? change.name : '');
+      if ('problem' in checked) throw folderNameRefused(checked.problem);
+      name = checked.name;
+    }
+    if (staleEtag(folder, options.etag)) throw folderStale(folder);
+    const description = change.description === undefined ? folder.description : change.description;
+    if (name === folder.name && description === folder.description) return folder;
+    // `AND etag = ?`: a write that came in since the read above makes this one stale rather than lost.
+    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [name, description, this.#iso(), id, folder.etag]);
+    const now = await this.getFolder(id);
+    if (!now) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    if (changes === 0) throw folderStale(now);
+    return now;
+  }
+
+  /** Pins or unpins a folder for one person (not a change of the folder: its `etag` stays). */
+  async setFolderPinned(userId: string, folderId: string, pinned: boolean): Promise<void> {
+    if (pinned) await this.driver.run('INSERT INTO folder_pins (user_id, folder_id, pinned_at) VALUES (?, ?, ?) ON CONFLICT (user_id, folder_id) DO NOTHING', [userId, folderId, this.#iso()]);
+    else await this.driver.run('DELETE FROM folder_pins WHERE user_id = ? AND folder_id = ?', [userId, folderId]);
+  }
+
+  /** The ids of the folders a person pinned. */
+  async folderPinsOf(userId: string): Promise<Set<string>> {
+    const rows = await this.driver.all<{ folder_id: string }>('SELECT folder_id FROM folder_pins WHERE user_id = ?', [userId]);
+    return new Set(rows.map((r) => r.folder_id));
+  }
+
+  /**
+   * Deletes a folder with its shares, links, link members and pins. Without `contents`, only one that holds no folder
+   * and no artifact outside the trash (`folder_not_empty`); with `'up'`, its folders and artifacts go to its parent
+   * first (at the top level, artifacts go back to their owners' own top level). Trashed artifacts in it go up too, so
+   * none names a folder that is gone. No artifact is deleted either way.
+   */
+  async deleteFolder(id: string, options: { etag?: unknown; contents?: unknown; limits?: FolderLimits } = {}): Promise<{ moved: { artifacts: number; folders: number } } & FolderAccessChange> {
+    const limits = options.limits ?? FOLDER_LIMITS;
+    const folder = await this.getFolder(id);
+    if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    if (staleEtag(folder, options.etag)) throw folderStale(folder);
+    const tree = await this.listFoldersOf(folder.ownerUser);
+    const byId = new Map(tree.map((f) => [f.id, f]));
+    const parent = parentIn(byId, folder);
+    const children = tree.filter((f) => f.id !== id && parentIn(byId, f) === id);
+    const filed = Number((await this.driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM artifacts WHERE folder_id = ? AND trashed_at IS NULL', [id]))?.n ?? 0);
+    if (options.contents !== 'up') {
+      if (children.length || filed) throw folderRefused(FOLDER_ERRORS.notEmpty, `The folder holds ${children.length} folder(s) and ${filed} artifact(s).`);
+    } else if (children.length) {
+      // The parent loses this folder and gains its folders.
+      const there = tree.filter((f) => f.id !== id && parentIn(byId, f) === parent).length;
+      if (there + children.length > limits.children) {
+        throw folderRefused(FOLDER_ERRORS.full, `${parent === null ? 'The top level' : 'Its parent'} cannot take ${children.length} more folders (${limits.children} at most).`);
+      }
+    }
+    const affected = await this.folderSubtreeArtifacts(id);
+    const now = this.#iso();
+    await this.driver.batch([
+      // First, while the subtree still hangs from this folder: everything in it loses what this folder gave.
+      bumpSubtree(id),
+      { sql: 'UPDATE artifacts SET folder_id = ? WHERE folder_id = ?', params: [parent, id] },
+      { sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE parent_id = ? AND id <> ?', params: [parent, now, id, id] },
+      { sql: 'DELETE FROM folder_guests WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_links WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_grants WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folder_pins WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM folders WHERE id = ?', params: [id] },
+    ]);
+    return { moved: { artifacts: filed, folders: children.length }, affected };
+  }
+
+  /**
+   * Moves a folder into another of the same tree (`to`; `null`: the top level). With `from`, refused
+   * (`moved_elsewhere`) when its parent now is another. Someone else's folder takes no folder (`folder_closed`): a
+   * tree has one owner. `moved` is false when it was there already (nothing written).
+   */
+  async moveFolder(id: string, to: string | null, options: { from?: string | null; limits?: FolderLimits } = {}): Promise<{ folder: FolderRow; moved: boolean } & FolderAccessChange> {
+    const limits = options.limits ?? FOLDER_LIMITS;
+    const folder = await this.getFolder(id);
+    if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
+    const target = to === null ? null : await this.getFolder(to);
+    if (to !== null && !target) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(to)} to move it to.`);
+    const tree = await this.listFoldersOf(folder.ownerUser);
+    const current = parentIn(new Map(tree.map((f) => [f.id, f])), folder);
+    if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
+    if (target && target.ownerUser !== folder.ownerUser) throw folderRefused(FOLDER_ERRORS.closed, "Someone else's folder takes no folder.");
+    const refusal = moveRefusal(tree, limits, { kind: 'folder', id }, to);
+    if (refusal === 'here') return { folder, moved: false, affected: [] };
+    if (refusal) throw folderRefused(MOVE_REFUSAL_ERRORS[refusal], moveRefusedMessage(refusal, limits));
+    const affected = await this.folderSubtreeArtifacts(id);
+    await this.driver.batch([{ sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE id = ?', params: [to, this.#iso(), id] }, bumpSubtree(id)]);
+    return { folder: (await this.getFolder(id))!, moved: true, affected };
+  }
+
+  /**
+   * Files an artifact in a folder (`to`; `null`: the top level). With `from`, refused (`moved_elsewhere`) when it is
+   * now in another. Only its folder changes, not its `updated_at` (its content's time). `moved` is false when it was
+   * there already. Who may move it, and into which folder, is the caller's to check.
+   */
+  async moveArtifactToFolder(artifactId: string, to: string | null, options: { from?: string | null } = {}): Promise<{ folderId: string | null; moved: boolean } & FolderAccessChange> {
+    const current = await this.artifactFolderId(artifactId);
+    if (current === undefined) throw folderRefused(FOLDER_ERRORS.notFound, `No artifact ${JSON.stringify(artifactId)}.`);
+    if (to !== null && !(await this.getFolder(to))) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(to)} to move it to.`);
+    if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
+    if (to === current) return { folderId: current, moved: false, affected: [] };
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET folder_id = ? WHERE id = ?', params: [to, artifactId] }, bump(artifactId)]);
+    return { folderId: to, moved: true, affected: [artifactId] };
+  }
+
+  /** A folder's general access (`restricted` or `link`); undefined when it is missing. */
+  async setFolderGeneralAccess(id: string, access: FolderAccess): Promise<({ folder: FolderRow } & FolderAccessChange) | undefined> {
+    if (access !== 'restricted' && access !== 'link') throw httpError('invalid_argument', 'A folder\'s access is restricted or link.', { status: 400 });
+    if (!(await this.getFolder(id))) return undefined;
+    const affected = await this.folderSubtreeArtifacts(id);
+    await this.driver.batch([{ sql: 'UPDATE folders SET general_access = ?, etag = etag + 1 WHERE id = ?', params: [access, id] }, bumpSubtree(id)]);
+    return { folder: (await this.getFolder(id))!, affected };
+  }
+
+  async listFolderGrants(folderId: string): Promise<FolderGrantRecord[]> {
+    return (await this.driver.all<FolderGrantRow>('SELECT * FROM folder_grants WHERE folder_id = ? ORDER BY created_at, subject_kind, subject', [folderId])).map(toFolderGrant);
+  }
+
+  /** Shares a folder (and all in it) with someone, or changes their role and expiry. */
+  async upsertFolderGrant(input: { folderId: string; subjectKind: GrantSubjectKind; subject: string; role: ShareRole; createdBy: string | null; expiresAt?: string | null }): Promise<{ grant: FolderGrantRecord } & FolderAccessChange> {
+    const subject = normalizeSubject(input.subjectKind, input.subject);
+    const affected = await this.folderSubtreeArtifacts(input.folderId);
+    await this.driver.batch([
+      {
+        sql: 'INSERT INTO folder_grants (folder_id, subject_kind, subject, role, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (folder_id, subject_kind, subject) DO UPDATE SET role = excluded.role, expires_at = excluded.expires_at',
+        params: [input.folderId, input.subjectKind, subject, input.role, input.createdBy, this.#iso(), input.expiresAt ?? null],
+      },
+      bumpSubtree(input.folderId),
+    ]);
+    const row = await this.driver.get<FolderGrantRow>('SELECT * FROM folder_grants WHERE folder_id = ? AND subject_kind = ? AND subject = ?', [input.folderId, input.subjectKind, subject]);
+    return { grant: toFolderGrant(row!), affected };
+  }
+
+  async removeFolderGrant(folderId: string, subjectKind: GrantSubjectKind, subject: string): Promise<FolderAccessChange> {
+    const affected = await this.folderSubtreeArtifacts(folderId);
+    await this.driver.batch([
+      { sql: 'DELETE FROM folder_grants WHERE folder_id = ? AND subject_kind = ? AND subject = ?', params: [folderId, subjectKind, normalizeSubject(subjectKind, subject)] },
+      bumpSubtree(folderId),
+    ]);
+    return { affected };
+  }
+
+  async listFolderLinks(folderId: string): Promise<FolderLinkRecord[]> {
+    return (await this.driver.all<FolderLinkRow>('SELECT * FROM folder_links WHERE folder_id = ? ORDER BY created_at, role', [folderId])).map(toFolderLink);
+  }
+
+  async getFolderLink(id: string): Promise<FolderLinkRecord | undefined> {
+    const row = await this.driver.get<FolderLinkRow>('SELECT * FROM folder_links WHERE id = ?', [id]);
+    return row && toFolderLink(row);
+  }
+
+  /** Creates the folder's link for a role (`conflict` when it has one); the clear token comes back here and from {@link folderLinkToken}. */
+  async createFolderLink(folderId: string, role: ShareRole, options: { enabled?: boolean } = {}): Promise<{ link: FolderLinkRecord; token: string } & FolderAccessChange> {
+    if (await this.driver.get('SELECT id FROM folder_links WHERE folder_id = ? AND role = ?', [folderId, role])) {
+      throw httpError('conflict', `The folder already has a ${role} link.`, { fix: 'Reset it to get a new address.' });
+    }
+    const id = randomId('lnk');
+    const token = randomToken(24);
+    const affected = await this.folderSubtreeArtifacts(folderId);
+    await this.driver.batch([
+      {
+        sql: 'INSERT INTO folder_links (id, folder_id, role, token_hash, token_enc, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        params: [id, folderId, role, await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), options.enabled === false ? 0 : 1, this.#iso()],
+      },
+      bumpSubtree(folderId),
+    ]);
+    return { link: (await this.getFolderLink(id))!, token, affected };
+  }
+
+  /** The folder link a clear token opens (enabled or not). */
+  async findFolderLinkByToken(token: string): Promise<FolderLinkRecord | undefined> {
+    const row = await this.driver.get<FolderLinkRow>('SELECT * FROM folder_links WHERE token_hash = ?', [await sha256Hex(token)]);
+    return row && toFolderLink(row);
+  }
+
+  async setFolderLinkEnabled(id: string, enabled: boolean): Promise<({ link: FolderLinkRecord } & FolderAccessChange) | undefined> {
+    const link = await this.getFolderLink(id);
+    if (!link) return undefined;
+    const affected = await this.folderSubtreeArtifacts(link.folderId);
+    await this.driver.batch([
+      { sql: 'UPDATE folder_links SET enabled = ? WHERE id = ?', params: [enabled ? 1 : 0, id] },
+      bumpSubtree(link.folderId),
+    ]);
+    return { link: (await this.getFolderLink(id))!, affected };
+  }
+
+  /** Gives a folder link a new token; the old token stops working and the people who opened it lose what it gave. */
+  async resetFolderLink(id: string): Promise<({ link: FolderLinkRecord; token: string } & FolderAccessChange) | undefined> {
+    const link = await this.getFolderLink(id);
+    if (!link) return undefined;
+    const token = randomToken(24);
+    const affected = await this.folderSubtreeArtifacts(link.folderId);
+    await this.driver.batch([
+      { sql: 'UPDATE folder_links SET token_hash = ?, token_enc = ? WHERE id = ?', params: [await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), id] },
+      { sql: 'DELETE FROM folder_guests WHERE link_id = ?', params: [id] },
+      bumpSubtree(link.folderId),
+    ]);
+    return { link: (await this.getFolderLink(id))!, token, affected };
+  }
+
+  /** A folder link's clear token, decrypted (null when no signing key opens it). */
+  async folderLinkToken(id: string): Promise<string | null> {
+    const row = await this.driver.get<{ token_enc: string }>('SELECT token_enc FROM folder_links WHERE id = ?', [id]);
+    return row ? decryptString(row.token_enc, this.#keys, LINK_TOKEN_PURPOSE) : null;
+  }
+
+  /**
+   * A signed-in person opens a folder's link (as {@link joinUserGuest} for an artifact's): the link's role counts for
+   * them, on the folder and all in it, while the link works. Opening it again returns their row and changes nothing.
+   * Anonymous visitors have no folder role.
+   */
+  async joinFolderGuest(linkId: string, userId: string): Promise<{ guest: FolderGuestRecord } & FolderAccessChange> {
+    const link = await this.getFolderLink(linkId);
+    if (!link) throw httpError('not_found', 'No such link.');
+    const kept = await this.driver.get<{ link_id: string; folder_id: string; user_id: string; joined_at: string }>('SELECT * FROM folder_guests WHERE link_id = ? AND user_id = ?', [linkId, userId]);
+    if (kept) return { guest: toFolderGuest(kept), affected: [] };
+    const affected = await this.folderSubtreeArtifacts(link.folderId);
+    const joinedAt = this.#iso();
+    await this.driver.batch([
+      { sql: 'INSERT INTO folder_guests (link_id, folder_id, user_id, joined_at) VALUES (?, ?, ?, ?) ON CONFLICT (link_id, user_id) DO NOTHING', params: [linkId, link.folderId, userId, joinedAt] },
+      bumpSubtree(link.folderId),
+    ]);
+    return { guest: { linkId, folderId: link.folderId, userId, joinedAt }, affected };
+  }
+
+  /** The people who opened a folder's links. */
+  async listFolderGuests(folderId: string): Promise<FolderGuestRecord[]> {
+    return (await this.driver.all<{ link_id: string; folder_id: string; user_id: string; joined_at: string }>('SELECT * FROM folder_guests WHERE folder_id = ? ORDER BY joined_at, user_id', [folderId])).map(toFolderGuest);
+  }
+
+  /** The folder links a person opened. */
+  async listUserFolderGuests(userId: string): Promise<FolderGuestRecord[]> {
+    return (await this.driver.all<{ link_id: string; folder_id: string; user_id: string; joined_at: string }>('SELECT * FROM folder_guests WHERE user_id = ? ORDER BY joined_at, link_id', [userId])).map(toFolderGuest);
+  }
+
+  /** Takes away what a folder link gave one person; undefined when they had not opened it. */
+  async removeFolderGuest(linkId: string, userId: string): Promise<FolderAccessChange | undefined> {
+    const kept = await this.driver.get<{ folder_id: string }>('SELECT folder_id FROM folder_guests WHERE link_id = ? AND user_id = ?', [linkId, userId]);
+    if (!kept) return undefined;
+    const affected = await this.folderSubtreeArtifacts(kept.folder_id);
+    await this.driver.batch([{ sql: 'DELETE FROM folder_guests WHERE link_id = ? AND user_id = ?', params: [linkId, userId] }, bumpSubtree(kept.folder_id)]);
+    return { affected };
   }
 
   // -------------------------------------------------------------------------

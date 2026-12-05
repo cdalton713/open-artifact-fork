@@ -340,6 +340,7 @@ Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([abov
 | `type` | Fields | When |
 | --- | --- | --- |
 | `artifacts/changed` | `id`, `author?`, `paths?`, `removed?` | an artifact was created, written or removed |
+| `folders/changed` | — | a library folder was made, renamed, pinned, moved or deleted: read `folders` again (an artifact filed in another folder comes as `artifacts/changed`) |
 | `types/changed` | — | types were installed, removed or changed |
 | `harness/changed` | — | adapters or sessions changed |
 | `wake/state` | `artifactId`, `via`, `status?` | how a wake went; `via: "taken"` when the owner session took its waiting wakes from the inbox |
@@ -421,3 +422,95 @@ or `wake.deliver`: their wakes arrive as `session.wait` messages.
 | `GET /api/open-artifacts.harnesses.models?adapter=<id>` | the models a new session of the app of adapter connection `adapter` (`adapters[].id` of `harnesses`) can run on: your `session.models` answer, cut down as [above](#sessionmodels), `{ models, default? }`. `{ models: [] }` for an adapter that does not declare `caps.sessions.start` and `caps.sessions.models`, is not connected, or did not answer. With `adapter=profile:<harness>` (a `starters[].id`): the models the running app lists when that profile's `start` has `modelsFrom`, else its `models`, each `{ id, label }`, with no efforts and no `default`. With `adapter=host:<host>:<agent>`: the models that host lists for that agent (`paseo provider models --json -- <provider>`, each with its thinking options as efforts; `orca agent models --agent=<agent> --json`, each with its efforts, and the model Orca marks as its default as `default`), kept a minute; none for an agent that takes no model at launch. From the Shell or the command line only (`not_granted`, 403, from another origin); `invalid_argument` without `adapter`, and for a `POST` (405) |
 | `POST /api/open-artifacts.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails |
 | `GET /api/open-artifacts.embed` | the declared host origins (`hosts`) and `embed.origins` |
+
+## Library folders
+
+The person organizes the library into folders on the library page ([guide](../library.md)). A library folder is not a
+folder on disk: an artifact's files stay where they are (`ArtifactView.root`), the folders are kept in `folders.json` in
+the Open Artifacts home, and each artifact's record names the folder it is filed in. The routes below are the Library
+API's, called with `Authorization: Bearer <token>` (`daemon.json`), like the routes above. `GET /api/open-artifacts.folders`
+is a `GET`; the others are `POST`s with a JSON body (a `GET` of one of them is refused with 405 `invalid_argument`). A
+folder id is `fld_` and 10 to 40 lowercase letters and digits.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `GET /api/open-artifacts.folders` | | `{ folders, limits }`: every folder as a `FolderView`, and the limits `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
+| `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`: how many moved up a level |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
+
+A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can }`. `parentId` is `null` at
+the top level. `path` is the folders it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every
+write of the folder; give it back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change
+you have not seen. `shared` is always `false` on this computer's library. `can` lists what can be done with it:
+`add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename` (and `share`, which this computer's library never
+gives).
+
+- A name is trimmed; it cannot be empty, hold a control, invisible or line-separating character (a paste's usual
+  leftovers), or have more than 200 code points. Two folders may have the same name.
+- `folders.delete` without `contents` deletes an empty folder only (`folder_not_empty` otherwise). With `contents: "up"`
+  what it holds, folders and artifacts, moves to its parent (or the top level) first. No artifact is ever deleted by it.
+- `folders.move` with `from` is refused (`moved_elsewhere`) when the item is not in that folder now (`null` for the top
+  level). Moving something to where it is already is done, not an error. A folder cannot move into itself or into a
+  folder in it.
+- `ArtifactView.folderId` (of `artifacts`, `artifact` and what the routes above answer) is the folder an artifact is filed
+  in, or `null`; a folder that is gone reads as `null`. `artifacts.create` takes `folderId` to file the new artifact
+  there; a folder that is not there is `not_found` and nothing is made. A duplicate is filed where the original is.
+  Filing an artifact moves none of its files.
+
+Refusals are errors with the usual body `{ code, message }`:
+
+| `code` | HTTP | When |
+| --- | --- | --- |
+| `folder_name_invalid` | 400 | the name is empty, holds a character it cannot, or is too long |
+| `not_found` | 404 | the folder, the artifact, the target or the parent is not there |
+| `folder_limit` | 409 | the library holds 1,000 folders |
+| `folder_full` | 409 | the target (or the parent) holds 1,000 folders |
+| `folder_depth_limit` | 409 | the folder, with what is in it, would be deeper than 8 levels |
+| `folder_cycle` | 409 | a folder moved into itself or into a folder in it |
+| `folder_closed` | 409 | the target does not take it (its `can` lacks `add_artifact` or `add_child`) |
+| `folder_not_empty` | 409 | `folders.delete` of a folder that holds something, without `contents: "up"` |
+| `folder_stale` | 409 | the `etag` given is not the folder's now |
+| `moved_elsewhere` | 409 | the `from` given is not where the item is now |
+
+`folders/changed` ([events](#events)) says folders changed, so you read `folders` again.
+
+### On a site
+
+A site (`packages/host`, [its README](../../packages/host/README.md#library-folders)) answers the same route names as its
+Library API, for the signed-in person, with the session cookie in place of the daemon's token, and with more in the same
+shapes. This computer's daemon never sends or asks for any of it.
+
+- A `FolderView` also has `role` (`owner`, `editor`, `commenter` or `viewer`: `owner` for the person's own folders and for
+  a site admin; for anyone else the highest role a share or an opened link of the folder, or of a folder it is in, gives)
+  and, for a folder in someone else's tree, `owner` (`{ id, name }`). `shared` is true when the folder is shared by itself,
+  by a share or by an open link while its general access is `link`. `can` follows the role: for `owner` all of `add_artifact`,
+  `add_child`, `delete`, `delete_keeps`, `move`, `rename` and `share`; for `editor` `add_artifact` and `add_child`; for the
+  others nothing. A folder's `path` stops at the highest folder the person can see. Pinning is the person's own, whatever
+  their role.
+- `ArtifactView.role` includes what the folder an artifact is in gives, and `ArtifactView.folderId` is the folder only
+  when the person has a role on it, else `null` (an artifact shared with them by itself is at their top level).
+- `folders.move` takes `confirm`. A move that changes who can open what is moved (it joins or leaves shared folders) is
+  refused with 409 `move_preview_required` until the request carries the `digest` of the preview as `confirm`; the
+  error's body has the preview at its top level beside `code` and `message`: `{ code, message, preview: { gains: { people, link },
+  loses: { people, link }, from, to, digest } }`. `gains` and `loses` count the people (a person, an address, a domain or a
+  group each) and say whether an open link reaches it through the folders it joins or leaves; `from` and `to` are the names
+  of the folder it is in now and the one it goes to (`null`: the top level); `digest` changes when any of that does. A
+  `confirm` that is not the preview's now is 409 `move_preview_stale` with the new `preview`. A move that changes nobody's
+  access needs no `confirm`. Only an artifact's owner moves it (403 `not_granted` otherwise), into a folder whose `can` has
+  `add_artifact`; a folder moves only inside its owner's tree (`folder_closed` otherwise).
+- `GET folder.share?id=` and `POST folder.share` read and change a folder's sharing. The `POST` body is
+  `{ id, access?, members?, links?, reset? }`: `access` is `restricted` or `link`; `members` maps a member id (as an
+  artifact's `artifact.share`: `user:<id>`, `email:<address>`, `domain:<name>`, `group:<provider>:<name>`) to `editor`, `commenter`, `viewer` or `null`
+  (remove); `links` maps a role to on or off; `reset` lists roles whose link gets a new address. It is checked whole before
+  any of it applies, and answers the new view. The view is `{ id, name, links, cloud, inherited }`: `links` and `cloud`
+  as an artifact's `ShareView` (`cloud` has `url` (the folder's page, `/f/<id>`), `access`, `owner`, `members` and
+  `canManage`, and no `settings`), and `inherited`, the shared folders above, nearest first and only those the reader has a
+  role on, each `{ id, name, access, members }`; on a site that leaves a kind of people out (`OA_SHARE_PEOPLE`), also
+  `people`, the kinds it lets a folder be shared with by name, read as `ShellCloud.people` (absent: every kind; a member
+  of another kind gives nothing and is shown without access). Only the folder's owner or a site admin signed in as a
+  person changes it (403 `not_granted`, also for adding a member of a kind the site has turned off); `guests`,
+  `settings` and `lan` are refused as 400 (`invalid_argument`, `unsupported`).
+- A person with no role on a folder gets 404 `not_found` from every folder route. `folders/changed` goes only to signed-in
+  people's event streams.

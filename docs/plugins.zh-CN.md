@@ -1061,6 +1061,10 @@ capabilities({ principal }, ctx) {
 | `agent.requested` | `artifact`、`by`、`owner`、`text`、`label?` |
 | `audit` | `action`、`actor`、`artifact`、`detail`：每条审计记录，插件自己写的除外 |
 
+文件夹不会发出 `share.changed` 或 `share.invited` 事件，也不会发邀请邮件：这两个事件带的是作品，而文件夹的共享是关于文件夹的。插件想知道，从 `audit` 事件里看：
+`folder.create`、`folder.rename`、`folder.delete`、`folder.join`（有人打开了文件夹的链接）、`folder.share`（`detail` 里有文件夹、它的所有者和请求的内容：
+`access`、`members`、`links`、`reset`）和 `folder.move`（只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。
+
 ### 受守卫的操作
 
 | 操作 | `detail` | 什么时候问 |
@@ -1070,6 +1074,8 @@ capabilities({ principal }, ctx) {
 | `artifact.delete` | `{permanent}` | 移到回收站、从回收站彻底删除、取消发布、Agent 删除 |
 | `artifact.export` | `{format}` | 下载作品的 `.zip`（从站点下载，或由电脑下载） |
 | `share.change` | `{changes, via}`（`changes` 同 `share.changed`；`via`：`site`、`link`） | 任何对“谁能打开”的修改：在站点的分享面板上（`site`，principal 是本人），或者从所有者关联的电脑上（`link`，principal 是那台电脑，`kind: 'agent'`，它的 `user` 是本人）。加入 `via` 之前的站点不带这个字段。 |
+| `folder.share` | `{folder {id, name, owner}, changes}`（`changes` 同 `share.changed`，没有 `guests` 和 `settings`；`access` 是 `restricted` 或 `link`；`owner` 是文件夹所在树的所有者的用户 id） | 任何对“谁能打开某个[作品库文件夹](library.zh-CN.md#在站点上的文件夹)”的修改，也就是对它里面所有东西的修改；改动检查通过后、应用任何一项之前询问。没有 `artifact`。 |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}`（`from`、`to` 是文件夹 id，`null` 表示最上层；`gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否通过这些文件夹得到或失去了公开链接） | 把作品或文件夹移进或移出共享文件夹，只在会改变谁能打开、并且这个人已经确认之后询问。被移动的作品同时作为守卫的 `artifact`。 |
 | `link.connect` | `{client {name, harness?, version?}}` | 批准一台电脑连接 |
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |

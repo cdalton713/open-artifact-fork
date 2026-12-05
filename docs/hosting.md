@@ -58,9 +58,14 @@ The product and the code use different words for the same things. The guides use
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
   the home page's trash says how long. The home page's **Upload** takes a `.zip` up to the site's limit (100 MiB on
   Node, 32 MiB on Cloudflare) and refuses a larger one before sending it.
-- The home page lists your artifacts and those shared with you, pinned first, then the most recently edited. Above the
-  list, a search box finds artifacts by title, and **Filter** narrows them by type, when they were last edited, whether
-  they are shared and whether you pinned them. The search and filters stay on that page; nothing is saved.
+- The home page's **Artifacts** tab is the [library page](library.md): it lists your artifacts and those shared with
+  you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
+  filter** sorts them (last opened, which on a site is when it last changed; last edited; date created; name) and
+  narrows them by type, date, sharing and **Pinned**; **Clear filters** brings them all back. Search and filters stay
+  on the page; nothing is saved. A card's menu (**More actions**) has **Pin**, **Rename** (editors and owners),
+  **Copy link**, **Share…**, **Move to** and **Move to trash** (owners): moving to the trash asks first and can be
+  undone from the notice or from the **Trash** tab. **New** has **New folder**: the page sorts artifacts into folders
+  ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder.
 - An agent that cannot run Open Artifacts locally can use the site directly over **remote MCP** (`/mcp` on the site).
 
 ## Two web origins
@@ -348,6 +353,13 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
   `domain:<name>` or `open`.
+- **Folders** can be shared too: a person's library folders (the home page's folders, at `/f/<id>`) are shared in
+  a **Share** dialog like an artifact's, with the same roles (**viewer**, **commenter**, **editor**), emails, domains
+  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) needs a signed-in
+  person and takes them to the folder's page, so `OA_GUESTS` does not change it. Anonymous visitors cannot open a
+  folder, and a folder cannot be public. `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
+  refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
+  listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
 - **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
   [plugins](plugins.md). `OA_AUTH=[]` turns every built-in method off, the owner key included (`OA_OWNER_KEY` is then
   not needed and its route does not exist): people sign in only through a plugin's sign-in button (`auth.signIn`) or

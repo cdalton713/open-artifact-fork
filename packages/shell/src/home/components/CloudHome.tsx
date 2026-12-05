@@ -13,7 +13,8 @@ import { homeBoot } from '../host.ts';
 import { useHome, type CloudTab } from '../store.ts';
 import { keepNote, offersPurge, trashRows, type TrashRow } from '../trash.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
-import { ArtifactList, Chip } from './ArtifactList.tsx';
+import { Chip } from './Chip.tsx';
+import { SiteLibrary } from './SiteLibrary.tsx';
 import { SiteTypeList } from './SiteTypes.tsx';
 import { ModelSettings } from './ModelSettings.tsx';
 
@@ -75,7 +76,7 @@ export function UploadStatus() {
   );
 }
 
-/** The artifact list as a drop target for a .zip: an outline and a word while a file is dragged over it. */
+/** The library as a drop target for a .zip: an outline and a word while a file is dragged over it. */
 function DropZone({ children }: { children: ReactNode }) {
   const [over, setOver] = useState(false);
   const depth = useRef(0);
@@ -233,7 +234,7 @@ export function CloudLibrary() {
           content: (
             <DropZone>
               <UploadStatus />
-              <ArtifactList />
+              <SiteLibrary />
             </DropZone>
           ),
         },

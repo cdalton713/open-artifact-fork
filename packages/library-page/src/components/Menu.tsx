@@ -1,8 +1,9 @@
 /**
- * A menu that hangs from the button that opened it, and its keys: the library's filter, New and More menus, and the
- * settings view's menus, use it.
+ * The page's menus: one that hangs from the button that opened it ({@link Menu}), a row with its choices beside it
+ * ({@link SubMenu}), and the keys they share.
  */
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon, ICON } from '../look.tsx';
 
 /** What a menu's items are. */
 export const ITEMS = '[role^=menuitem]';
@@ -78,3 +79,77 @@ export function Menu({ anchor, label, onClose, onKey, children }: { anchor: HTML
     </div>
   );
 }
+
+/** A row of the filter menu with its choices beside it: open while hovered or clicked. */
+export function SubMenu({ id, label, value, open, setOpen, children, icon, testId, panelClass }: {
+  id: string;
+  label: string;
+  value: string;
+  open: string | null;
+  setOpen(id: string | null): void;
+  children: ReactNode;
+  /** The row's icon (a 16×16 path), as a menu item has. */
+  icon?: ReactNode | string;
+  testId?: string;
+  /** A class of the panel's own, beside `oa-submenu`. */
+  panelClass?: string;
+}) {
+  const isOpen = open === id;
+  const panel = useRef<HTMLDivElement>(null);
+  const [flip, setFlip] = useState(false);
+  useLayoutEffect(() => {
+    if (isOpen && panel.current) setFlip(panel.current.getBoundingClientRect().right + (flip ? panel.current.offsetWidth : 0) > window.innerWidth - 8);
+    // Only when it opens: flipping moves it, which would decide the other way.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+  return (
+    <div className="oa-menu-row" onMouseEnter={() => setOpen(id)}>
+      <button
+        type="button"
+        className="oa-menu-item"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        data-testid={testId}
+        // Opens, never closes: the mouse on its way to the click has already opened it.
+        onClick={() => setOpen(id)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            setOpen(id);
+            requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>(ITEMS)?.focus());
+          }
+        }}
+      >
+        {icon !== undefined && <Icon d={icon} />}
+        <span className="oa-menu-label">{label}</span>
+        {value && <span className="oa-menu-value">{value}</span>}
+        <span className="oa-menu-chev">
+          <Icon d={ICON.chevron} size={12} />
+        </span>
+      </button>
+      {isOpen && (
+        <div
+          ref={panel}
+          className={panelClass ? `oa-submenu ${panelClass}` : 'oa-submenu'}
+          role="menu"
+          aria-label={label}
+          data-flip={flip}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(null);
+              (event.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+              return;
+            }
+            menuKeys(event, () => setOpen(null));
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+

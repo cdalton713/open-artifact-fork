@@ -35,7 +35,7 @@ import { offersWebShare, webShareFailureText, type WebShareFailure } from '../li
 import { answerOf as grantAnswerOf, coveredAsks, isRequestAsk, withPending, type GrantAnswer } from './grant.ts';
 import { answerRequestAsk } from './sample-permission.ts';
 import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
-import { command, filesChanged, openExternal, toHost } from './bridge.ts';
+import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
@@ -288,8 +288,11 @@ export async function saveDetails(change: DetailsChange): Promise<boolean> {
   // A type server's own Shell has no Library: the page that mounts it keeps the details (`setDetailsHost`).
   const hosted = !!boot.typeServer;
   if (change.title !== undefined) {
-    if (boot.type === 'docs') command({ cmd: 'rename', title: change.title });
-    else {
+    if (boot.type === 'docs') {
+      // A doc keeps its title itself: the page saves it and says how that went.
+      const state = await renameInPage(change.title);
+      if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
+    } else {
       try {
         if (hosted) await hostRename(change.title);
         else store.mergeArtifact(await api.update({ id: boot.id, title: change.title }));

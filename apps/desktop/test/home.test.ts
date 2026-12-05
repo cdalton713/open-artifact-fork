@@ -23,6 +23,11 @@ import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
+/**
+ * The tab bar's + menu, a line each: `#` and a heading, `-` a rule, `folder` (a library folder), `type:<id>`, `import`
+ * (Import from link), `open:<id>`.
+ */
+const MENU_LINES = `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.testid === 'tab-import-link' ? 'import' : el.dataset.testid === 'tab-new-folder' ? 'folder' : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`;
 const WORDS = 'Tide tables for the crossing.';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 
@@ -206,14 +211,16 @@ describe('the home page, the sidebar and the tab bar', () => {
     await run<boolean>(`document.querySelector('[data-testid=tab-new]').click(), true`);
     assert.ok(await waitFor(`!!document.querySelector('[data-testid=tab-new-menu]')`), 'no menu');
     assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), false, 'a dialog opened');
-    // New first, its types in their order; then the artifacts not open.
-    const lines = await run<string[]>(
-      `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`,
-    );
+    // New first, its types in their order; then Import from link; then the artifacts not open.
+    const lines = await run<string[]>(MENU_LINES);
     assert.equal(lines[0], '#New', js(lines));
+    // A library folder first, as the library page's New has it, then a rule before the types.
+    assert.deepEqual(lines.slice(1, 3), ['folder', '-'], js(lines));
     const typeLines = lines.filter((line) => line.startsWith('type:'));
     assert.ok(typeLines.indexOf('type:docs') < typeLines.indexOf('type:design'), js(lines));
-    if (lines.some((line) => line.startsWith('open:'))) assert.ok(lines.indexOf('-') > lines.indexOf(typeLines[typeLines.length - 1]), js(lines));
+    const lastType = lines.indexOf(typeLines[typeLines.length - 1]);
+    assert.deepEqual(lines.slice(lastType + 1, lastType + 3), ['-', 'import'], js(lines));
+    if (lines.some((line) => line.startsWith('open:'))) assert.equal(lines[lastType + 3], '-', js(lines));
     assert.equal(await run<boolean>(`document.querySelector('[data-testid=tab-new]').getAttribute('aria-expanded') === 'true'`), true);
     await run<boolean>(`document.querySelector('[data-testid=tab-new-menu] [data-type=design]').click(), true`);
     assert.ok(await waitFor(`!document.querySelector('[data-testid=tab-new-menu]')`), 'the menu stayed');
@@ -223,6 +230,25 @@ describe('the home page, the sidebar and the tab bar', () => {
     made.launch = await library(daemonState(profile), `artifact?id=${present(tab).id}`);
     const view = await app.view(present(tab).id);
     assert.ok(await view.waitFor(`!!document.querySelector('[data-testid=empty-artifact]')`, 20_000), await view.evaluate<string>('document.body.innerText'));
+  });
+
+  it("Import from link in the tab bar's + brings the library forward with the page's import dialog; the home page's heading has no button for it", T, async () => {
+    // From an artifact's tab (the one + made just now).
+    assert.notEqual((await state()).current, 'home');
+    assert.equal(await run<boolean>(`!!document.querySelector('.oa-tools [data-testid=import-link]')`), false, 'an Import from link button in the heading');
+    await run<boolean>(`document.querySelector('[data-testid=tab-new]').click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('[data-testid=tab-new-menu] [data-testid=tab-import-link]')`), 'no Import from link in the menu');
+    assert.equal(await run<string>(`document.querySelector('[data-testid=tab-import-link]').textContent.trim()`), 'Import from link…');
+    await run<boolean>(`document.querySelector('[data-testid=tab-import-link]').click(), true`);
+    const dialog = '[data-testid=import-link-dialog]';
+    assert.ok(await waitFor(`!!document.querySelector('${dialog}')`), 'the import dialog did not open');
+    const focused = `document.activeElement === document.querySelector('${dialog} input')`;
+    assert.ok(await waitFor(focused, 5000), `the input does not have the keyboard: ${await run<string>(`document.activeElement?.outerHTML.slice(0, 200) ?? 'none'`)}`);
+    assert.ok(await waitFor(`!document.querySelector('[data-testid=tab-new-menu]')`), 'the menu stayed');
+    assert.ok(await until(async () => (await state()).current === 'home', 5000), 'the home tab did not come to the front');
+    assert.equal((await state()).overlay, false);
+    await run<boolean>(`[...document.querySelectorAll('${dialog} .oa-btn')].find((b) => b.textContent.trim() === 'Cancel').click(), true`);
+    assert.ok(await waitFor(`!document.querySelector('${dialog}')`), 'Cancel did not close the dialog');
   });
 
   it('a create that fails says why in the dialog, and the dialog stays', T, async () => {

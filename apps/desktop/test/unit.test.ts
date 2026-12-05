@@ -14,9 +14,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { desktopChangelog, releaseNotesSources } from '../src/changelog.ts';
-import { TabHistory } from '../src/history.ts';
+import { TabHistory, folderOfEntry, homeEntry, tabOfEntry } from '../src/history.ts';
 import { failureReply } from '../src/errors.ts';
-import { LibraryError, createArg, idArg, libraryClient, linkArg, patchArg, settingsCallArg, settingsRouteArg, startsBlank } from '../src/library.ts';
+import {
+  LibraryError,
+  createArg,
+  etagArg,
+  folderDeleteArg,
+  folderIdArg,
+  folderNameArg,
+  folderPatchArg,
+  idArg,
+  libraryClient,
+  linkArg,
+  moveSubjectArg,
+  patchArg,
+  placeArg,
+  settingsCallArg,
+  settingsRouteArg,
+  startsBlank,
+} from '../src/library.ts';
 import { SETTINGS_ROUTES, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { OriginAllowlist, decide, decideServer, externalTarget, serverSubframeAllowed, shellArtifactId, subframeAllowed } from '../src/navigation.ts';
 import { daemonEnv, daemonOnDefaultPort, resolveProfile } from '../src/profile.ts';
@@ -542,6 +559,30 @@ describe('tab history', () => {
     h.remove('c', 'home');
     assert.deepEqual(h.entries, ['home']);
   });
+
+  it("the home tab's entries carry the library folder it showed: back goes up the folders opened, then over tabs", () => {
+    const folder = 'fld_trips00000a';
+    assert.equal(homeEntry('home', null), 'home');
+    assert.equal(homeEntry('home', folder), `home#folder/${folder}`);
+    assert.equal(tabOfEntry(homeEntry('home', folder)), 'home');
+    assert.equal(folderOfEntry(homeEntry('home', folder)), folder);
+    assert.equal(folderOfEntry('home'), null);
+    assert.equal(tabOfEntry('art_a'), 'art_a');
+    assert.equal(folderOfEntry('art_a'), null);
+    // The library, a folder of it, a tab, the library at the folder again: back goes tab, folder, top level.
+    const h = new TabHistory('home');
+    h.visit(homeEntry('home', folder));
+    h.visit('art_a');
+    h.visit(homeEntry('home', folder));
+    assert.equal(h.back(), 'art_a');
+    assert.equal(h.back(), homeEntry('home', folder));
+    assert.equal(h.back(), 'home');
+    // A closed tab's entries go by their tab: the home tab's folders stay.
+    h.forward();
+    h.forward();
+    h.remove('art_a', 'home');
+    assert.deepEqual(h.entries, ['home', homeEntry('home', folder)]);
+  });
 });
 
 describe('settings', () => {
@@ -617,6 +658,125 @@ describe('what the home page may ask', () => {
     for (const bad of [{ type: '../x' }, { type: '' }, { type: 3 }, null]) assert.throws(() => createArg(bad), LibraryError, JSON.stringify(bad));
     assert.deepEqual(['docs', 'sheets', 'whiteboard', 'slides', 'design-system'].map(startsBlank), [true, true, true, true, true]);
     assert.deepEqual(['design', 'data', 'motion', 'page', 'my-type'].map(startsBlank), [false, false, false, false, false]);
+  });
+
+  it('a new artifact may be filed in a library folder: a folder id, nothing else', () => {
+    assert.deepEqual(createArg({ type: 'docs', title: 'Notes', folderId: 'fld_trips00000a' }), { type: 'docs', title: 'Notes', folderId: 'fld_trips00000a' });
+    assert.deepEqual(createArg({ type: 'docs', folderId: null }), { type: 'docs', title: '' });
+    for (const bad of ['../x', 'art_abc', '', 7, {}, ['fld_trips00000a']]) {
+      assert.throws(() => createArg({ type: 'docs', folderId: bad }), LibraryError, JSON.stringify(bad));
+    }
+  });
+
+  it("a folder's id, place, name and etag are checked; what is not one is refused", () => {
+    assert.equal(folderIdArg('fld_trips00000a'), 'fld_trips00000a');
+    for (const bad of ['fld_', 'fld_ABCDEFGHIJ', 'art_trips00000a', 'fld_trips00000a/..', '', null, 7, { id: 'fld_trips00000a' }]) {
+      assert.throws(() => folderIdArg(bad), LibraryError, JSON.stringify(bad));
+    }
+    assert.equal(placeArg(null), null);
+    assert.equal(placeArg('fld_trips00000a'), 'fld_trips00000a');
+    for (const bad of [undefined, '', 'top', 0]) assert.throws(() => placeArg(bad), LibraryError, String(bad));
+    // The name goes as it is: the daemon trims and checks it, and says folder_name_invalid in its own words.
+    assert.equal(folderNameArg('  Trips '), '  Trips ');
+    assert.equal(folderNameArg(''), '');
+    for (const bad of [7, null, undefined, ['Trips']]) assert.throws(() => folderNameArg(bad), LibraryError, String(bad));
+    assert.throws(
+      () => folderNameArg('x'.repeat(2001)),
+      (error: unknown) => error instanceof LibraryError && error.code === 'folder_name_invalid',
+    );
+    assert.equal(etagArg(undefined), undefined);
+    assert.equal(etagArg('3'), '3');
+    for (const bad of ['', 3, null, 'a b', 'x'.repeat(65)]) assert.throws(() => etagArg(bad), LibraryError, String(bad));
+  });
+
+  it("a folder's change is a name or pinned; a delete an etag and contents 'up'; a move an artifact or a folder", () => {
+    assert.deepEqual(folderPatchArg({ name: 'Trips', pinned: true }), { name: 'Trips', pinned: true });
+    assert.deepEqual(folderPatchArg({ pinned: false }), { pinned: false });
+    for (const bad of [{ parentId: null }, { pinned: 'yes' }, { name: 7 }, { name: 'Trips', etag: '3' }, {}, [], null, 'Trips']) {
+      assert.throws(() => folderPatchArg(bad), LibraryError, JSON.stringify(bad));
+    }
+    assert.deepEqual(folderDeleteArg(undefined), {});
+    assert.deepEqual(folderDeleteArg({ etag: '4', contents: 'up' }), { etag: '4', contents: 'up' });
+    assert.deepEqual(folderDeleteArg({ etag: undefined }), {});
+    for (const bad of [{ contents: 'down' }, { contents: true }, { etag: 4 }, { force: true }, [], 'up']) {
+      assert.throws(() => folderDeleteArg(bad), LibraryError, JSON.stringify(bad));
+    }
+    assert.deepEqual(moveSubjectArg({ kind: 'artifact', id: 'art_abc' }), { kind: 'artifact', id: 'art_abc' });
+    assert.deepEqual(moveSubjectArg({ kind: 'folder', id: 'fld_trips00000a' }), { kind: 'folder', id: 'fld_trips00000a' });
+    for (const bad of [
+      { kind: 'artifact', id: '../daemon.json' },
+      { kind: 'folder', id: 'art_abc' },
+      { kind: 'file', id: 'art_abc' },
+      { kind: 'artifact', id: 'art_abc', to: null },
+      { id: 'art_abc' },
+      null,
+      [],
+    ]) {
+      assert.throws(() => moveSubjectArg(bad), LibraryError, JSON.stringify(bad));
+    }
+  });
+
+  it("the folders' calls go to the daemon's folder routes with the token; a refusal keeps the daemon's code over the bridge", async () => {
+    const sent: { url: string; method?: string; body: unknown }[] = [];
+    const view = { id: 'fld_trips00000a', name: 'Trips', parentId: null, path: [], createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T00:00:00Z', pinned: true, etag: '2', shared: false, can: ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'] };
+    let refuse: { status: number; code: string; message: string } | null = null;
+    const fetchImpl: typeof fetch = async (url, init) => {
+      sent.push({ url: String(url).replace('http://127.0.0.1:4891/api/open-artifacts.', ''), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (refuse) return new Response(JSON.stringify({ code: refuse.code, message: refuse.message }), { status: refuse.status, headers: { 'content-type': 'application/json' } });
+      const route = String(url).split('open-artifacts.')[1];
+      const body =
+        route === 'folders'
+          ? { folders: [view], limits: { depth: 8, folders: 1000, children: 1000, name: 200 } }
+          : route === 'folders.create' || route === 'folders.update'
+            ? { folder: view }
+            : route === 'folders.delete'
+              ? { moved: { artifacts: 0, folders: 0 } }
+              : route === 'folders.move'
+                ? { kind: 'artifact', id: 'art_abc', folderId: 'fld_trips00000a' }
+                : { id: 'art_new', title: 'Notes', type: 'docs' };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const client = libraryClient({ state: () => ({ url: 'http://127.0.0.1:4891', token: 'secret' }), fetchImpl });
+    const list = await client.folders.list();
+    assert.deepEqual(list.folders.map((f) => [f.id, f.name, f.pinned, f.etag]), [['fld_trips00000a', 'Trips', true, '2']]);
+    assert.equal(list.limits.depth, 8);
+    assert.equal((await client.folders.create('Trips', null)).id, 'fld_trips00000a');
+    assert.equal((await client.folders.update('fld_trips00000a', { pinned: true }, '2')).pinned, true);
+    assert.equal(await client.folders.remove('fld_trips00000a', { contents: 'up' }), true);
+    assert.equal(await client.folders.move({ kind: 'artifact', id: 'art_abc' }, 'fld_trips00000a', null), true);
+    await client.create({ type: 'docs', title: 'Notes', folderId: 'fld_trips00000a' });
+    assert.deepEqual(sent, [
+      { url: 'folders', method: 'GET', body: undefined },
+      { url: 'folders.create', method: 'POST', body: { name: 'Trips', parentId: null } },
+      { url: 'folders.update', method: 'POST', body: { id: 'fld_trips00000a', pinned: true, etag: '2' } },
+      { url: 'folders.delete', method: 'POST', body: { id: 'fld_trips00000a', contents: 'up' } },
+      { url: 'folders.move', method: 'POST', body: { kind: 'artifact', id: 'art_abc', to: 'fld_trips00000a', from: null } },
+      // Filed in the folder the page shows; its files go where new artifacts go.
+      { url: 'artifacts.create', method: 'POST', body: { type: 'docs', title: 'Notes', blank: true, folderId: 'fld_trips00000a' } },
+    ]);
+    // Every code the page says in its own words reaches it as it is: the client's error, then the bridge's answer.
+    for (const [status, code] of [
+      [400, 'folder_name_invalid'],
+      [404, 'not_found'],
+      [409, 'folder_limit'],
+      [409, 'folder_full'],
+      [409, 'folder_depth_limit'],
+      [409, 'folder_cycle'],
+      [409, 'folder_closed'],
+      [409, 'folder_not_empty'],
+      [409, 'folder_stale'],
+      [409, 'moved_elsewhere'],
+    ] as const) {
+      refuse = { status, code, message: `refused: ${code}` };
+      const failed = await client.folders.move({ kind: 'folder', id: 'fld_trips00000a' }, null).then(
+        () => assert.fail(`${code}: it did not fail`),
+        (error: unknown) => error,
+      );
+      assert.ok(failed instanceof LibraryError, code);
+      assert.equal(failed.code, code);
+      assert.equal(failed.status, status);
+      assert.deepEqual(failureReply(failed), { ok: false, error: `refused: ${code}`, code });
+    }
   });
 
   it("the client sends the token itself and throws with the daemon's words; without a connection it sends nothing", async () => {
@@ -922,7 +1082,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
   });
 });
 
-// ---- stage 1.5: downloads, offline, the menu, Move To… ----
+// ---- stage 1.5: downloads, offline, the menu, Move Files To… ----
 const { downloadAllowed, freeTarget, safeName, downloadsFolder } = await import('../src/downloads.ts');
 const { onThisComputer } = await import('../src/offline.ts');
 const { menuTemplate, newGroups, templateCommands } = await import('../src/menu.ts');
@@ -942,6 +1102,14 @@ describe("the app's words beside the page's", async () => {
       assert.deepEqual(shadowed, [], `${lang}: ${shadowed.join(', ')}`);
       for (const key of [...Object.keys(page.SETTINGS_ZH), 'settings', 'tab.artifacts', 'tab.label']) assert.equal(wordsFor(lang)(key), (own as Record<string, string>)[key], key);
     }
+  });
+
+  it("Move files to… (the artifact's folder on disk) is named apart from the page's Move to (a library folder)", () => {
+    assert.equal(wordsFor('en')('card.move'), 'Move files to…');
+    assert.equal(wordsFor('zh')('card.move'), '移动文件到…');
+    assert.equal(wordsFor('en')('menu.move'), 'Move Files To…');
+    assert.equal(wordsFor('zh')('menu.move'), '移动文件到…');
+    for (const lang of ['en', 'zh']) assert.notEqual(wordsFor(lang)('card.move'), wordsFor(lang)('folder.moveTo'), lang);
   });
 
   it("the settings view's own sections have their names and lines in both languages", () => {
@@ -1122,7 +1290,9 @@ describe('the menu bar', () => {
       build('zh').map((m) => m.label),
       ['Open Artifacts', '文件', '编辑', '显示', '窗口', '帮助'],
     );
-    assert.equal(present(sub(build('zh'), '文件').find((i) => i.id === 'move')).label, '移动到…');
+    // Move Files To… moves the artifact's folder on disk: named apart from the library page's Move to (a library folder).
+    assert.equal(present(sub(build('zh'), '文件').find((i) => i.id === 'move')).label, '移动文件到…');
+    assert.equal(present(sub(build('en'), 'File').find((i) => i.id === 'move')).label, 'Move Files To…');
     assert.equal(present(sub(build('en'), 'File').find((i) => i.id === 'reveal')).label, 'Show Artifact Folder in Finder');
   });
 
@@ -1222,7 +1392,7 @@ describe('the menu bar', () => {
   });
 });
 
-describe('Move To…', () => {
+describe('Move Files To…', () => {
   const setup = () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oa-move-')));
     const root = join(dir, 'lib', 'Ferry notes');

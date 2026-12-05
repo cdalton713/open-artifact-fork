@@ -16,6 +16,7 @@ import type { ChangelogReader, PageApi, PageHost, PageUpdates, SettingsApi, Sett
 import {
   artifactList,
   deleteAnswer,
+  folderList,
   importedView,
   isNewer,
   openAnswer,
@@ -25,6 +26,7 @@ import {
   settingsRouteOf,
   thumbnailStamp,
   type ChangelogAnswer,
+  type PageFolder,
   type SettingsRoute,
 } from '@openartifactsai/library-page/library';
 import {
@@ -35,20 +37,25 @@ import {
   isShellMessage,
   shellPath,
   type ArtifactView,
+  type FolderView,
   type HomeToHost,
   type HostCaps,
   type HostLibraryFilter,
   type RuntimeStatus,
   type TypeView,
 } from '@openartifactsai/protocol';
+import { syncFolderAddress, type FolderAddress, type FolderStore } from '../folder-address.ts';
 import { forHost } from '../model.ts';
 
 /** A Library API route's address on the daemon's own origin. */
 export const routeUrl = (name: string, query?: Record<string, string>): string =>
   `/api/open-artifacts.${name}${query ? `?${new URLSearchParams(query)}` : ''}`;
 
-/** One Library API call: its JSON answer, or a throw with the daemon's words and its error code (a `RouteError`). */
-async function call<T>(fetcher: typeof fetch, name: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
+/**
+ * One Library API call: its JSON answer, or a throw with the host's words and its error code (a `RouteError`), with
+ * the error body's `preview` when it has one (a site's `move_preview_required`; the daemon sends none).
+ */
+export async function libraryCall<T>(fetcher: typeof fetch, name: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
   const response = await fetcher(routeUrl(name, init?.query), {
     cache: 'no-store',
     ...(init?.body !== undefined
@@ -57,7 +64,8 @@ async function call<T>(fetcher: typeof fetch, name: string, init?: { query?: Rec
   });
   const out = (await response.json().catch(() => ({}))) as T & { message?: unknown; code?: unknown };
   if (!response.ok) {
-    throw new RouteError(typeof out.message === 'string' && out.message ? out.message : `HTTP ${response.status}`, typeof out.code === 'string' ? out.code : undefined);
+    const preview = (out as { preview?: unknown }).preview;
+    throw new RouteError(typeof out.message === 'string' && out.message ? out.message : `HTTP ${response.status}`, typeof out.code === 'string' ? out.code : undefined, preview !== undefined ? { preview } : undefined);
   }
   return out;
 }
@@ -70,8 +78,8 @@ export function daemonApi(
   fetcher: typeof fetch = (...args) => fetch(...args),
   app: () => Pick<LibraryHostApp, 'harness' | 'library'> | null = () => null,
 ): PageApi {
-  const get = <T>(name: string, query?: Record<string, string>) => call<T>(fetcher, name, query ? { query } : undefined);
-  const post = <T>(name: string, body: unknown) => call<T>(fetcher, name, { body });
+  const get = <T>(name: string, query?: Record<string, string>) => libraryCall<T>(fetcher, name, query ? { query } : undefined);
+  const post = <T>(name: string, body: unknown) => libraryCall<T>(fetcher, name, { body });
   // No app, or one of no harness: no session is the page's to open.
   const harness = () => app()?.harness ?? '';
   const shape = (a: ArtifactView) => pageView(a, harness());
@@ -106,6 +114,18 @@ export function daemonApi(
       return response.ok ? (thumbnailStamp(out.thumbnail) ?? version) : null;
     },
     thumbnailUrl: (id, version) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }),
+    // The library's folders (`folders*`): a refusal throws a RouteError with the daemon's code.
+    folders: {
+      list: async () => folderList(await get<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders)),
+      create: async (name, parentId) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { name, parentId })),
+      update: async (id, patch, etag) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { id, ...patch, ...(etag ? { etag } : {}) })),
+      async remove(id, options) {
+        await post(LIBRARY_ROUTES.foldersDelete, { id, ...(options?.etag ? { etag: options.etag } : {}), ...(options?.contents ? { contents: options.contents } : {}) });
+      },
+      async move(what, to, from) {
+        await post(LIBRARY_ROUTES.foldersMove, { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) });
+      },
+    },
     events(onEvent, onError) {
       if (typeof EventSource === 'undefined') return null;
       const source = new EventSource(routeUrl(LIBRARY_ROUTES.events));
@@ -114,6 +134,13 @@ export function daemonApi(
       return () => source.close();
     },
   };
+}
+
+/** The folder a `folders.create` or `folders.update` answers, in the page's shape. */
+function folderOf(answer: { folder?: FolderView }): PageFolder {
+  const folder = folderList({ folders: answer.folder ? [answer.folder] : [] }).folders[0];
+  if (!folder) throw new RouteError('The daemon answered no folder.');
+  return folder;
 }
 
 /**
@@ -125,7 +152,7 @@ export function daemonSettings(fetcher: typeof fetch = (...args) => fetch(...arg
     call<T>(route: SettingsRoute, init?: SettingsCall): Promise<T> {
       // The type keeps the view to the table; this keeps a caller that got around it there too.
       if (!settingsRouteOf(route)) return Promise.reject(new Error(`not a settings route: ${String(route)}`));
-      return call<T>(fetcher, route, {
+      return libraryCall<T>(fetcher, route, {
         ...(init?.query ? { query: init.query } : {}),
         ...(SETTINGS_ROUTES[route] === 'POST' ? { body: init?.body ?? {} } : {}),
       });
@@ -178,6 +205,8 @@ export interface LibraryHostEnv {
   untitled(typeTitle: string): string;
   /** An artifact's type title, from the page's list ('' when it is not there). */
   typeOf(id: string): string;
+  /** The page's own address without a hash (`<daemon>/`), for a folder's link (`#folder/<id>`); none: no Copy link. */
+  home?: string;
 }
 
 /** Shows an artifact: in the app that frames the page when it shows artifacts, else its Shell in the page's place. */
@@ -199,11 +228,12 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
   const fetcher = env.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   return {
     canCreate: () => true,
-    create(type) {
+    // Made on a folder's page, the artifact is filed in that folder as it is made.
+    create(type, into) {
       if (!type) return;
       const blank = builtinStartOf(type.id) === 'blank';
-      void call<Partial<ArtifactView>>(fetcher, LIBRARY_ROUTES.create, {
-        body: { type: type.id, title: env.untitled(type.title), ...(blank ? { blank: true } : {}) },
+      void libraryCall<Partial<ArtifactView>>(fetcher, LIBRARY_ROUTES.create, {
+        body: { type: type.id, title: env.untitled(type.title), ...(blank ? { blank: true } : {}), ...(into ? { folderId: into } : {}) },
       }).then(
         (made) => {
           if (typeof made.id === 'string') showArtifact(env, { id: made.id, title: made.title || type.title, type: made.typeTitle || type.title });
@@ -227,6 +257,7 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
     copy: (text) => env.copy(text),
     visible: () => env.visible(),
     storage: env.storage,
+    ...(env.home ? { folderLink: (id: string) => `${env.home}${hashOfFolder(id)}` } : {}),
   };
 }
 
@@ -435,4 +466,43 @@ export function browserAddress(win: Pick<Window, 'location' | 'history' | 'addEv
       };
     },
   };
+}
+
+/** The folder an address's hash names (`#folder/<id>`); null for any other hash: the top level of the library. */
+export function folderOfHash(hash: string): string | null {
+  const name = hash.replace(/^#/, '');
+  if (!name.startsWith('folder/')) return null;
+  try {
+    return decodeURIComponent(name.slice('folder/'.length)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hash for a folder's page; none for the top level. */
+export const hashOfFolder = (id: string | null): string => (id === null ? '' : `#folder/${encodeURIComponent(id)}`);
+
+export type { FolderStore };
+
+/** The daemon's page's address as a {@link FolderAddress}: `#folder/<id>`; the settings' hashes are not the library's. */
+export function hashFolderAddress(address: SettingsAddress): FolderAddress {
+  return {
+    read: () => {
+      const hash = address.hash() === '#' ? '' : address.hash();
+      return settingsOfHash(hash) !== null ? undefined : folderOfHash(hash);
+    },
+    push: (folder) => address.push(hashOfFolder(folder)),
+    replace: (folder) => address.replace(hashOfFolder(folder)),
+    listen: (changed) => address.listen(changed),
+  };
+}
+
+/**
+ * Keeps the folder on screen and the hash in step, both ways ({@link syncFolderAddress}): `#folder/<id>` opens that
+ * folder's page, and opening a folder (or going back to the top level) adds a history entry, so the browser's Back
+ * returns to where the person was. A folder that is gone gives way to its parent in the same entry. The settings'
+ * hashes are {@link syncSettingsHash}'s: left alone here. Returns a stop.
+ */
+export function syncFolderHash(store: FolderStore, address: SettingsAddress): () => void {
+  return syncFolderAddress(store, hashFolderAddress(address));
 }

@@ -16,6 +16,7 @@ import {
   ARTIFACTS_LOCATIONS,
   COMMENT_HEADER,
   DATA_ACTIONS,
+  FOLDER_ID,
   OpenArtifactsError,
   REQUEST_HEADER,
   SHELL_PARAMS,
@@ -392,6 +393,8 @@ export interface ToolsOptions {
   workspaceFoldersOnly?: boolean;
   /** The Shell address of an artifact. */
   viewUrl: (id: string) => string;
+  /** Whether the library has a folder of this id (`folders.ts`): what `library_folder` on a create is checked against. */
+  libraryFolder?: (id: string) => boolean;
   /** The daemon's library (home) page address, shown when `ShowArtifact` is launched with no `url` (e.g. sidebar entrypoint). */
   homeUrl?: () => string;
   /** Opens (resolves) the artifact's page, starting its type server when needed. */
@@ -1113,6 +1116,18 @@ export class Tools {
     return `${this.hostNote(type, record, actions, opening, caller)}\n\n---\n\n${body ?? `(The type ${type.id} has no SKILL.md: ${type.description})`}`;
   }
 
+  /**
+   * The library folder a create files the new artifact in (`library_folder`), checked before anything is made: `null`
+   * when none was given, `not_found` for an id the library has no folder of.
+   */
+  private libraryFolderOf(value: unknown): string | null {
+    if (value === undefined || value === null) return null;
+    if (typeof value === 'string' && FOLDER_ID.test(value) && this.o.libraryFolder?.(value)) return value;
+    throw new OpenArtifactsError('not_found', `No library folder ${JSON.stringify(value)}: library_folder is a folder of the library page (fld_...), not a folder on disk (that is folder).`, {
+      fix: 'Leave library_folder out unless the person or the prompt gave you a library folder id; the artifact then goes to the top level of the library.',
+    });
+  }
+
   private async create(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
     const typeId = typeIdOf(args.type_url);
     if (!typeId) {
@@ -1128,6 +1143,7 @@ export class Tools {
       throw new OpenArtifactsError('invalid_argument', 'open: "after_first_write" (the default: the page opens once you write its content), "now" or "never".');
     }
     const capabilities = args.capabilities === undefined ? undefined : capabilitiesOf(args.capabilities, type);
+    const folderId = this.libraryFolderOf(args.library_folder);
     // A type on another computer that cannot be reached now: nothing is created, and the error says where and why.
     if (typeLocation(type).remote) await this.o.reach?.(type);
     const title = String(args.title ?? '').trim() || type.artifactTitle || type.title;
@@ -1146,6 +1162,7 @@ export class Tools {
       root, type: typeId, typeSource: type.scope, typeRelease: type.version, typeUid: type.uid, typeFrom: markerSourceOf(type), owner, title, capabilities,
       project: this.projectFor(caller),
       ...(workspace ? { workspaceDirectory: workspace.identity } : {}),
+      ...(folderId ? { folderId } : {}),
     });
     this.o.log(`created ${record.id} (${typeId}) at ${root} for ${sessionKeyOf(caller) ?? 'nobody'}`);
     if (placed.ignore) this.keepOutOfGit(placed.ignore);

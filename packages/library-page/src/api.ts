@@ -5,7 +5,7 @@
  * `PageHost` (store.ts).
  */
 import type { ChangelogAnswer } from './library/changelog.ts';
-import type { ArtifactList, DeleteAnswer, ImportedArtifact, OpenAnswer, PageArtifact } from './library/routes.ts';
+import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder } from './library/routes.ts';
 import type { SettingsRoute } from './library/settings-routes.ts';
 
 /** The routes, as functions. Replaceable in tests. */
@@ -29,6 +29,36 @@ export interface PageApi {
    * `copy_not_allowed`, `unsupported`, …). Without it the page offers no import from a link.
    */
   importLink?(link: string): Promise<ImportedArtifact>;
+  /**
+   * The library's folders (the daemon's `folders*` routes). Without it the page shows nothing of folders: no folder
+   * cards, no Folder in the New menu, no Move to, and every artifact listed as before.
+   */
+  folders?: FolderApi;
+}
+
+/**
+ * The library's folders, as functions. A failure throws an error with the daemon's code (`RouteError`:
+ * `folder_name_invalid`, `not_found`, `folder_limit`, `folder_full`, `folder_depth_limit`, `folder_cycle`,
+ * `folder_closed`, `folder_not_empty`, `folder_stale`, `moved_elsewhere`), which the page says in its own words. A
+ * site's library also answers a move with `move_preview_required` or `move_preview_stale`; such an error carries the
+ * error body's `preview` as it is (`RouteError`'s third argument), and the page asks before it moves.
+ */
+export interface FolderApi {
+  /** Every folder, and the limits. */
+  list(): Promise<FolderList>;
+  /** A new folder, in `parentId` (null: the top level). */
+  create(name: string, parentId: string | null): Promise<PageFolder>;
+  /** Renames, pins or unpins one; with `etag`, refused (`folder_stale`) when it changed since. */
+  update(id: string, patch: { name?: string; pinned?: boolean }, etag?: string): Promise<PageFolder>;
+  /** Deletes one: without `contents` only an empty one; with `'up'`, what it holds moves to its parent first. */
+  remove(id: string, options?: { etag?: string; contents?: 'up' }): Promise<void>;
+  /**
+   * Moves an artifact or a folder into a folder, or to the top level (`to: null`); with `from`, refused
+   * (`moved_elsewhere`) when it is not there now. `options.confirm` (a site's library only): the `digest` of the
+   * preview the person agreed to, sent as the request's `confirm`; the page passes it only after a
+   * `move_preview_required`, so a host whose library never asks can leave it out.
+   */
+  move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null, options?: { confirm?: string }): Promise<void>;
 }
 
 /** One settings call: its query (a GET's search parameters) and its JSON body (a POST's). */

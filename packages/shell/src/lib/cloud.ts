@@ -28,6 +28,8 @@ export interface HomeBootRead {
   cloud?: HomeCloud;
   /** On a type's page (`/t/<id>`): that type ({@link typePageOf}). */
   typePage?: HomeBoot['typePage'];
+  /** On a library folder's page (`/f/<id>`): that folder's id. */
+  folderPage?: { id: string };
 }
 
 /** The global a cloud host fills in the home page's `index.html`, replacing {@link HOME_BOOT_PLACEHOLDER}. */
@@ -54,8 +56,10 @@ export function homeBootOf(value: unknown): HomeBootRead {
   const site = siteUiOf(c.site);
   const sample = siteSampleOf(c.sample);
   const typePage = typePageOf(value);
+  const folderPage = (value as { folderPage?: { id?: unknown } }).folderPage;
   return {
     ...(typePage ? { typePage } : {}),
+    ...(folderPage && typeof folderPage === 'object' && typeof folderPage.id === 'string' && folderPage.id ? { folderPage: { id: folderPage.id } } : {}),
     cloud: {
       user,
       appOrigin: c.appOrigin,

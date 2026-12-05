@@ -71,7 +71,7 @@ export function NamedRangeForm({ form, limits, nameRef, onAct }: NamedRangeFormP
   let isNameRefused = refused !== null && !isAddressRefused;
   let refusalNote = <PaneRowNote id={noteId} isRefusal>{refusalText}</PaneRowNote>;
   let onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isComposingKey(event)) return event.stopPropagation();
+    if (isComposingKey(event.nativeEvent)) return event.stopPropagation();
     if (event.key === 'Enter') {
       event.preventDefault();
       if (canBeSaved)

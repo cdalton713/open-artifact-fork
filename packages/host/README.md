@@ -430,12 +430,52 @@ without a session gets no role, content, page token, event or title.
 `OA_SHARE_PEOPLE` names the kinds of people sharing may name: `email` (an address, or a person with an account here: a
 `user` grant counts as `email`), `domain` and `group`. A site whose accounts come from public sign-in providers sets
 `email`, so nobody shares with a whole public mail domain. Every path that adds or changes a grant (the site's
-`artifact.share`, the Link API's `link.share`) refuses a kind
-that is off with 403 `not_granted` and a sentence ("This site does not let artifacts be shared with everyone at an
+`artifact.share`, the Link API's `link.share`, and a library folder's `folder.share`, whose sentence says "folders")
+refuses a kind that is off with 403 `not_granted` and a sentence ("This site does not let artifacts be shared with everyone at an
 email domain."), before anything of the change is written; removing such a grant is allowed. Grants of that kind made
-before stay in the catalog and in the Share panel, but `sharedRole` skips them while the kind is off, so they give no
-role; turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
+before stay in the catalog and in the Share panel, but `sharedRole` (and `folderRoles`, for a folder's) skips them
+while the kind is off, so they give no role, on a folder or on anything in it; turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
 on.
+
+## Library folders
+
+A person sorts their library into folders on the home page's Artifacts tab, and shares a folder like an artifact
+([guide](../../docs/library.md#folders-on-a-site)). Catalog migration 14 makes the tables: `folders` (one tree an owner;
+`artifacts.folder_id` is an artifact's place in it), `folder_grants`, `folder_links` and `folder_guests` (shaped as an
+artifact's `grants`, `links` and link members, so no query over those changes), and `folder_pins` (per person).
+
+The Library API's routes are the daemon's own names, answered per signed-in person (a session cookie, not the daemon's
+token; every write from the app origin only):
+
+| Route | Does | Who |
+| --- | --- | --- |
+| `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared` and `can`. | signed in |
+| `POST folders.create` `{ name, parentId? }` | 201 `{ folder }`. In someone else's folder, the folder is made in the owner's tree. | the owner; an editor of the parent |
+| `POST folders.update` `{ id, name?, pinned?, etag? }` | Rename; pin is each person's own. | rename: the owner; pin: anyone with a role |
+| `POST folders.delete` `{ id, etag?, contents? }` | `contents: 'up'` moves what it holds up a level (an artifact someone else put in goes back to its owner's top level when the folder was at the top); the folder's shares and links go with it. | the owner |
+| `POST folders.move` `{ kind, id, to, from?, confirm? }` | An artifact (its owner moves it, into a folder that takes artifacts from them) or a folder (its owner, inside their own tree). A move that changes who can open something is answered 409 `move_preview_required` with the `preview` until `confirm` is that preview's `digest`, and 409 `move_preview_stale` with the new preview when it no longer is. | see left |
+| `GET folder.share?id=` | `FolderShareView`: links by role (all of them for the owner; others see only a link that works and gives no more than their own role), the share (`cloud`), and the shared folders above (`inherited`, the nearest first, only those the asker has a role on), and `people`, the kinds `OA_SHARE_PEOPLE` allows when it leaves one out (as `ShellCloud.people`). The owner's first look makes the three role links. | any role |
+| `POST folder.share` `{ id, access?, members?, links?, reset? }` | Changes it, checked whole before any of it is applied (`access` is `restricted` or `link`; no `guests`, `settings` or `lan`). Answers the new `FolderShareView`. | the owner, or a site admin, signed in as a person (an agent's session is refused) |
+
+A person with no role on a folder gets 404 `not_found` on every folder route, as for a folder that is not there. Every
+write sends `folders/changed` on the signed-in people's event streams, and `access-changed` for each artifact whose
+access it changed; the open pages of all of them, however many, are re-checked with one `refreshAccessMany` call
+(Node's rooms re-check only artifacts with a page open; Cloudflare's hub queues the live rooms). `artifacts`' `ArtifactView.folderId` is the artifact's folder only when the asker
+has a role on that folder, else `null`.
+
+- **Who has what.** The tree's owner and site admins are `owner` of every folder in it. Anyone else gets the highest role
+  that the folder and each folder above it give them: a share that names them (an email, a domain or a group, as an
+  artifact's, and only while `OA_SHARE_PEOPLE` allows its kind), or a link of the folder they opened while signed in, while that link is on and the folder's general
+  access is `link` (capped at `OA_LINK_MAX_ROLE`). What is in a folder inherits it, taken with the artifact's own roles
+  (the higher wins); the tree's owner is an `editor` of the artifacts others put in their folders.
+- **Folder pages.** `/f/<id>` is the home page opened in that folder (`HomeBoot.folderPage`) for whoever has a role on it;
+  signed out goes to the sign-in page and back, and no role (or no such folder) is one 403 page. A folder's link is
+  `/s/<token>`: signed in, it joins (the audit log's `folder.join`) and goes to `/f/<id>`; signed out, it signs in first
+  (whatever `OA_GUESTS` says: a folder has no guests).
+- **Plugins.** The guards `folder.share` and `folder.move` ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's
+  sharing sends no `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`,
+  `folder.delete`, `folder.share`, `folder.join` and `folder.move`.
+- Cloudflare registers the same routes (`packages/host-cloudflare`).
 
 ## Getting artifacts onto the host
 

@@ -97,7 +97,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<TestApp> {
   const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY, ...options.env });
   const catalog = await Catalog.open(driver, { signingKeys: config.signingKeys });
   const events = new HostEvents();
-  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
+  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], 'folders-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
   const record = <N extends keyof HostEventMap>(name: N): void => {
     events.on(name, (payload) => {
       heard[name].push(payload);

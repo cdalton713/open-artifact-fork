@@ -205,7 +205,7 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     assert.ok(await page.waitFor(`location.href === ${JSON.stringify(`${app}/`)} && document.body.innerText.includes(${JSON.stringify(TITLE)})`, 20000), `the home page does not list the artifact: ${await page.evaluate('location.href + "\\n" + document.body.innerText.slice(0, 500)')}`);
 
     // 3. Open it from the home page: the Shell frames the page on the artifact's content origin.
-    await clickOn(page, `[...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/a/${id}')`, 'the artifact on the home page');
+    await clickOn(page, `document.querySelector('[data-artifact="${id}"] .oa-card')`, 'the artifact on the home page');
     assert.ok(await page.waitFor(`location.pathname === '/a/${id}'`, 15000));
     assert.ok(await page.waitFor("location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0", 30000), 'the framed page did not draw');
     const frames = await page.evaluateAll('location.origin');

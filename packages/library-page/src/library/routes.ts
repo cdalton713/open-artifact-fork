@@ -2,7 +2,7 @@
  * The shapes the library page reads: what a host's routes answer with once they have asked the daemon's Library API
  * (shape.ts makes them). No Node or DOM code here, so both a host's server and the page can import it.
  */
-import type { OwnerStatus } from '@openartifactsai/protocol';
+import type { ArtifactRole, FolderLimits, FolderMovePreview, FolderView, OwnerStatus } from '@openartifactsai/protocol';
 
 /** Whether version `a` is later than version `b` (`x.y.z`, a prerelease coming before its release). */
 export function isNewer(a: string, b: string): boolean {
@@ -82,6 +82,25 @@ export interface PageArtifact {
   openable: boolean;
   /** The Shell's address (`<daemon>/a/<id>`): the link to copy. */
   viewUrl: string;
+  /**
+   * The library folder it is filed in ({@link PageFolder}); null or left out at the top level, and where the host
+   * keeps no folders. One naming a folder the list does not have is at the top level.
+   */
+  folderId?: string | null;
+  /**
+   * A site's library only: the person's role on it (`viewer`, `commenter`, `editor`, `owner`). Left out: the person
+   * owns it, as on this computer's own library. Renaming takes `editor` or more; deleting and moving take `owner`.
+   */
+  role?: ArtifactRole;
+}
+
+/** One library folder as the folders route answers with it: the daemon's `FolderView` as it is. */
+export type PageFolder = FolderView;
+
+/** What the folders route answers: every folder, and the library's limits. */
+export interface FolderList {
+  folders: PageFolder[];
+  limits: FolderLimits;
 }
 
 /**
@@ -129,10 +148,16 @@ export interface DeleteAnswer {
  */
 export class RouteError extends Error {
   readonly code: string | undefined;
-  constructor(message: string, code?: string) {
+  /**
+   * What a site's `folders.move` refusal carries (`move_preview_required`, `move_preview_stale`): who would gain or lose
+   * access by the move. A host passes the error body's `preview` on as it is ({@link errorPreview} reads it).
+   */
+  readonly preview: FolderMovePreview | undefined;
+  constructor(message: string, code?: string, details?: { preview?: unknown }) {
     super(message);
     this.name = 'RouteError';
     this.code = code || undefined;
+    this.preview = movePreview(details?.preview);
   }
 }
 
@@ -140,4 +165,23 @@ export class RouteError extends Error {
 export function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : '';
+}
+
+const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+const side = (value: unknown): { people: number; link: boolean } => {
+  const v = (value ?? {}) as { people?: unknown; link?: unknown };
+  return { people: count(v.people), link: v.link === true };
+};
+const nameOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+/** A move preview as the page reads one ({@link FolderMovePreview}), or undefined when `value` is not one (no `digest`). */
+export function movePreview(value: unknown): FolderMovePreview | undefined {
+  const v = value as Partial<Record<keyof FolderMovePreview, unknown>> | null | undefined;
+  if (!v || typeof v !== 'object' || typeof v.digest !== 'string' || !v.digest) return undefined;
+  return { gains: side(v.gains), loses: side(v.loses), from: nameOrNull(v.from), to: nameOrNull(v.to), digest: v.digest };
+}
+
+/** The move preview a failure carries (a `preview` on it, {@link RouteError.preview}); undefined when it has none. */
+export function errorPreview(error: unknown): FolderMovePreview | undefined {
+  return movePreview((error as { preview?: unknown } | null)?.preview);
 }

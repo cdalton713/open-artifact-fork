@@ -381,6 +381,15 @@ describe('a page asks an agent app for a model (sample via the app)', { skip: sk
     await shots(home, 'choice-1-picker.png');
     await home.press('Enter');
     assert.ok(await home.waitFor(`${form}.querySelector('[data-model-picker="default"]').dataset.value === 'fake-large-thinking'`, 5000), 'picked');
+    // 2026-12-05 (#127): the keyboard fell to the body when the list closed.
+    assert.ok(await home.waitFor(`document.activeElement === ${form}.querySelector('[data-model-picker="default"]')`, 5000), 'the keyboard is back on the field');
+    // Escape closes the list, the keyboard back on the field, the model as it was.
+    await home.press('Enter');
+    assert.ok(await home.waitFor("!!document.querySelector('[data-model-picker-list] input')", 5000), 'Enter on the field opens the list again');
+    assert.equal(await home.evaluate("document.querySelectorAll('[data-model-picker-list] [aria-checked]').length"), 0, 'its rows say which is chosen with aria-selected only');
+    await home.press('Escape');
+    assert.ok(await home.waitFor(`!document.querySelector('[data-model-picker-list]') && document.activeElement === ${form}.querySelector('[data-model-picker="default"]')`, 5000), 'Escape closes it, the keyboard on the field');
+    assert.equal(await home.evaluate(`${form}.querySelector('[data-model-picker="default"]').dataset.value`), 'fake-large-thinking');
     // The quick model: a name the list does not have yet, typed.
     await clickOn(home, `${form}.querySelector('[data-model-picker="quick"]')`, 'the quick model');
     assert.ok(await home.waitFor("!!document.querySelector('[data-model-picker-list] input')", 5000));

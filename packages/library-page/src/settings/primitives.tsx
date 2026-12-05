@@ -3,7 +3,7 @@
  * on the right), and the controls. The shared sections are drawn with them, and so is a host's own section, so that
  * one looks like the others. Every block passes other attributes (`data-*`, `id`, `aria-*`) to its element.
  */
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import type { ButtonHTMLAttributes, HTMLAttributes, KeyboardEvent, ReactNode, SelectHTMLAttributes } from 'react';
 
 /** A group: a small title (with an action on its right) over a card. */
 export function SettingsGroup({ title, action, children, className, ...rest }: { title?: ReactNode; action?: ReactNode; children: ReactNode } & Omit<HTMLAttributes<HTMLElement>, 'title'>) {
@@ -78,7 +78,14 @@ export interface SettingsChoice<T extends string = string> {
   disabled?: boolean;
 }
 
-/** A row of choices, one of them on (a radio group). Each button carries its value as `data-value`. */
+/** Arrow keys step to the next choice (or the one before), Home and End to the first and last. */
+const SEGMENT_STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+/**
+ * A row of choices, one of them on (a radio group). Each button carries its value as `data-value`. Tab stops once, at
+ * the choice that is on (the first one that can be chosen when none is); the arrow keys, Home and End move to another
+ * choice and choose it, passing over those that are off.
+ */
 export function SettingsSegmented<T extends string>({
   value,
   options,
@@ -87,14 +94,31 @@ export function SettingsSegmented<T extends string>({
   className,
   ...rest
 }: { value: T; options: readonly SettingsChoice<T>[]; onChange(next: T): void; disabled?: boolean } & Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'role'>) {
+  const usable = options.filter((option) => !disabled && !option.disabled);
+  const stop = usable.find((option) => option.value === value) ?? usable[0];
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    rest.onKeyDown?.(event);
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || usable.length === 0) return;
+    const at = usable.findIndex((option) => option.value === value);
+    const step = SEGMENT_STEPS[event.key];
+    let next: SettingsChoice<T> | undefined;
+    if (step !== undefined) next = usable[at < 0 ? 0 : (at + step + usable.length) % usable.length];
+    else if (event.key === 'Home') next = usable[0];
+    else if (event.key === 'End') next = usable[usable.length - 1];
+    if (next === undefined) return;
+    event.preventDefault();
+    event.currentTarget.querySelector<HTMLElement>(`[role="radio"][data-value="${CSS.escape(next.value)}"]`)?.focus();
+    if (next.value !== value) onChange(next.value);
+  };
   return (
-    <div role="radiogroup" className={className ? `oa-set-segmented ${className}` : 'oa-set-segmented'} {...rest}>
+    <div role="radiogroup" className={className ? `oa-set-segmented ${className}` : 'oa-set-segmented'} {...rest} onKeyDown={onKeyDown}>
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          tabIndex={option === stop ? 0 : -1}
           data-value={option.value}
           disabled={disabled || option.disabled}
           onClick={() => option.value !== value && onChange(option.value)}

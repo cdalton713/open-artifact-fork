@@ -355,7 +355,10 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
           event.preventDefault();
           setOver(true);
         }}
-        onDragLeave={() => setOver(false)}
+        onDragLeave={(event) => {
+          // Moving onto the title, a field or a button is not leaving the form.
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+        }}
         onDrop={(event) => {
           const file = event.dataTransfer.files[0];
           if (file) event.preventDefault();

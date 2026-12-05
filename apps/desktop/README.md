@@ -34,15 +34,22 @@ switcher for the Open Artifacts sites (servers) the daemon knows.
 The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) draws the chrome and the home page:
 
 - **Sidebar** (240 px, can be folded; the choice is kept in `<userData>/settings.json`): room for the macOS traffic
-  lights, fold, back and forward over the tabs the person went to; New (the new dialog), Search (the library tab with
-  its search field focused), Library; Pinned (foldable) and Recent (the 8 most recently changed artifacts that are not
-  pinned), each with its type's colored icon; pointing at a row shows its title and, on a second line, the project it
-  was made for. It follows the library's events.
+  lights, fold, back and forward over the tabs the person went to and the library folders opened on the Library tab;
+  New (the new dialog), Search (the library tab with its search field focused), Library (from another tab: the
+  library as it was left; on the Library tab at a folder: its top level); Pinned (foldable: the pinned library folders
+  first, by name, with a folder icon, then the pinned artifacts) and Recent (the 8 most recently changed artifacts
+  that are not pinned), each artifact with its type's colored icon; pointing at a row shows its title and, on a
+  second line, the project it was made for (a folder's row: the folders it is in). A pinned folder's row opens the
+  library at that folder, from any tab; it is not a place to drop on. It follows the library's events: a folder
+  unpinned or deleted leaves, a renamed one follows.
 - **Tab bar** (`TabStrip` of `packages/ui`): the Library tab first (it cannot be closed or moved), then one tab per artifact (its type's icon in the
   type's color, title, close, a dot in place of × while it has unsaved work, reconnecting, stopped, "reload", "saving…"
-  while a close waits for the save, and "folder not found" states), and `+`. `+` opens a menu: New, one line per
-  installed type (a pick makes it at once, with no name, and opens it in a tab; ⌘N still opens the new dialog), then
-  the artifacts made for the same project as the tab in front that are not open (with none, the ones opened last; six
+  while a close waits for the save, and "folder not found" states), and `+`. `+` opens a menu: New, Folder (the
+  library page's new-folder dialog on the Library tab, making it where the library is: the folder on screen or the
+  top level), one line per installed type (a pick makes it at once, with no name, at the library's top level, and
+  opens it in a tab; ⌘N still opens the new dialog), Import
+  from link… (the home page's dialog, as File > Import from Link…), then the artifacts made for the same project as
+  the tab in front that are not open (with none, the ones opened last; six
   at most). Tabs are dragged to
   change their order (`desktop.move`; the main process keeps it, so ⌘⇧[ / ⌘⇧] follow it); ⌘⇧← / ⌘⇧→ (Ctrl+Shift
   elsewhere) moves the focused tab. A middle click, Delete or Backspace closes a tab. Tabs that do not fit go into the
@@ -58,20 +65,27 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   never said anything of its saving (`saved` null) is never asked about. The question is drawn by the window's page
   (the service panel's look, `Confirm`), with the artifact's view hidden while it shows (the overlay). While the
   overlay is up the window's page has the keyboard focus (the tab in front gets it back after), and Close Tab, Reload
-  and Move To… are off: they would act on a tab the person cannot see.
+  and Move Files To… are off: they would act on a tab the person cannot see.
 - **A folder that is gone**: the library still lists an artifact whose folder was moved, renamed or deleted outside
   the app (the Library API's `folderMissing`). Its tab loads no Shell; it shows "The folder of this artifact cannot be
   found", the folder the library had, Relocate… (the system's folder dialog, then `artifacts.relocate`; the tab opens
   from the new place, and a folder that is not the artifact's shows the daemon's answer as it is) and Remove from
   Library (the library's delete: the record goes, with Undo; no file is touched).
 - **Home**: the shared `ArtifactsPage` of `@openartifactsai/library-page`, with the page's own search and New buttons
-  hidden (the sidebar has them) and its type tiles in two groups: types that start blank and open in their editor
+  hidden at the library's top level (the sidebar has them) and its type tiles in two groups: types that start blank and open in their editor
   (`BUILTIN_START.blank`), and types an agent builds (`BUILTIN_START.agent`, made empty, the Shell shows the hand-over
   prompt). Thumbnails are taken by the main process in a hidden offscreen window of their own partition and shown
   through the `oa-thumbnail:` scheme; they are taken only while the window is on screen (or with `--thumbnails` in
   test mode). Each artifact says the project it was made for under its title (the daemon's `ArtifactView.project`, see
   [where artifacts go](../../docs/settings.md)); the filter menu's Project submenu narrows the list to one or more
   projects, and the search finds a project by its path.
+  **Library folders** (the daemon's `folders*` routes, `PageApi.folders`): the top level shows the top-level folders
+  beside the artifacts in none; a folder's card opens its page (its path back to Artifacts, what is directly in it, and
+  the page's own New: the types, New folder and Import from link; what is made there is filed in that folder,
+  `folderId` of `artifacts.create`). A card's and a folder's menus have the page's Move to (into a library folder; no
+  file moves) and Pin to sidebar / Unpin from sidebar (`pinToSidebar`); a card can be dragged onto a folder. The
+  folder on screen is part of the Library tab's place in back and forward; a new window starts at the top level.
+  Folders have no link here (no `folderLink`: no address of this app opens one for anyone else).
 - **New dialog**: the two groups (each type with its icon), a title field, Create and open; a failed create says the
   daemon's reason in the dialog, which stays open. With a folder chosen in Settings, the app names the new artifact's
   folder itself, as the daemon would: `<folder>/<slug of the title>`, `-2`, `-3`… past one that exists and is not
@@ -142,30 +156,36 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   (About, Settings… `⌘,`, Services, Hide, Quit); File (New ▸ each type in the new dialog's two groups, New… `⌘N`,
   Open Folder… `⌘O` adds a folder that holds an artifact (`artifacts.add`), Import… `⇧⌘O` a `.zip` of one
   (`artifacts.import`), Import from Link… opens the home tab's dialog for the link of an artifact shared to the web
-  or of a design canvas shared on claude.ai (the library page's Import from link; the page sends `{ url }` to
+  or of a design canvas shared on claude.ai (the library page's Import from link, as the tab bar's + menu does; the
+  home tab comes to the front first, then the dialog opens with its input taking the keyboard; the page sends `{ url }` to
   `artifacts.import` over IPC as `library:import-link`, the copy goes where the daemon puts new ones, as Import…'s
   does, and the daemon's `notes` on what a copy left out come back with it, for the dialog to say), Show in Finder `⌥⌘R`,
-  Move To…, Close Tab `⌘W`); Edit (the standard items, sent to the tab in
+  Move Files To…, Close Tab `⌘W`); Edit (the standard items, sent to the tab in
   front, or to the window's page while a dialog is over it); View (Reload Tab `⌘R`, Toggle Sidebar `⌃⌘S`, Actual
   Size, Zoom In and Out, Enter Full Screen `⌃⌘F`); Window (the standard items, Previous and Next Tab `⇧⌘[` `⇧⌘]`);
   Help (the logs folder, Run doctor in the service panel). Its labels follow the app's language. The items for an
   artifact are greyed out while the Library tab is in front, the ones that need the service while it is not
   connected. Every item is a named command of the main process.
-- **Show in Finder and Move To…**: also in a card's More menu (`cardActions` of the library page) and in a sidebar
-  row's right-click menu. Move To… asks for a folder, closes the artifact's tab once its work is saved, moves the
+- **Show in Finder and Move Files To…**: also in a card's More menu (`cardActions` of the library page) and in a
+  sidebar row's right-click menu, where it reads Move files to… (named apart from the library page's own Move to, which
+  files the artifact in a library folder and moves no file). Move Files To… asks for a folder on disk, closes the artifact's tab once its work is saved, moves the
   folder there (`<name> (2)` when the name is taken; across volumes, copied then removed), tells the daemon
   (`artifacts.relocate`) and opens the tab again; when the daemon refuses, the folder is put back.
 - **Downloads** (`src/downloads.ts`, `src/notice.ts`): what an artifact's view saves goes to `~/Downloads` with no
   dialog: an editor's export (the Shell's `saved_file`, written by the type server) and the view's own downloads (the
   folder's zip, a page's `blob:` file; ` (2)`, ` (3)`… when the name is taken). A download from anywhere the views may
   not show is cancelled and logged. A notice at the window's bottom right names the file and the folder, with Show in
-  Finder; it goes after a few seconds (not while the pointer is on it). The same notice says how Move To…, Import… and
+  Finder; it goes after a few seconds (not while the pointer is on it). The same notice says how Move Files To…, Import… and
   Open Folder… went while an artifact's tab is in front (the home page's toast says it while the library is).
 
 The page reaches the main process through a small preload bridge (`window.desktop`); every call checks that it came
-from the window's own page. The Library API calls (list, update title or pinned, delete, restore, create, thumbnails)
-are made by the main process with the daemon's token, which the page never sees; the page gets the library's events
-forwarded. The settings view's calls go the same way: `library.settings(route, { query?, body? })` takes only a
+from the window's own page. The Library API calls (list, update title or pinned, delete, restore, create, thumbnails,
+and the folders: `library.folders.list`, `create(name, parentId)`, `update(id, { name?, pinned? }, etag?)`,
+`remove(id, { etag?, contents? })`, `move({ kind, id }, to, from?)`) are made by the main process with the daemon's
+token, which the page never sees; it checks each argument first (ids, the fields a change may carry, `contents: 'up'`
+only) and passes the daemon's refusals on with their codes (`folder_stale`, `folder_cycle`, …), which the page says in
+its own words. The page gets the library's events forwarded (`folders/changed` too, which reloads the folders and so
+the sidebar's pinned ones). The settings view's calls go the same way: `library.settings(route, { query?, body? })` takes only a
 route of the view's table (`SETTINGS_ROUTES` of `@openartifactsai/library-page/library`) other than `runtime.update`
 (the app updates the runtime through the service panel), sends it with the table's method (a `GET` with `query` as
 search parameters, a `POST` with `body` as JSON) and answers the daemon's reply or its error message.
@@ -413,9 +433,11 @@ npm run check    # strict typecheck, then builds and runs development tests
 npm test         # builds, then runs test/*.test.ts one file at a time
 ```
 
-- `unit.test.ts`: the profile guards and test-mode flags, the navigation rules, back and forward over tabs, the
-  window's settings file (and the choices of the look and the language), what the page may ask of the Library API
-  (the settings view's routes too, each with its method, and the app's words agreeing with the view's),
+- `unit.test.ts`: the profile guards and test-mode flags, the navigation rules, back and forward over tabs (and the
+  Library tab's folders), the window's settings file (and the choices of the look and the language), what the page
+  may ask of the Library API (the folders' calls checked field by field and the daemon's codes passed on, the settings
+  view's routes too, each with its method, and the app's words agreeing with the view's; Move files to… named apart
+  from the page's Move to),
   the links the app takes (`open-artifacts://artifact/<id>`, and `open-artifact://` of before the rename) and the
   arguments that ask to open, what a package adds to its `Info.plist` (nothing, or the URL type with both schemes with
   `OA_DESKTOP_URL_SCHEME=1`), that no source registers the
@@ -430,10 +452,16 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   forward), `--open`, and the refusal of port 4800 and the default home.
 - `home.test.ts`: the sidebar, the tab bar and the home page in the running app: the list and its live updates,
   opening a card, pin and fold, rename, delete and undo, the new dialog (a blank doc whose typing reaches its folder,
-  an empty design with the Shell's prompt, a failed create that says why), back and forward, folding the sidebar,
+  an empty design with the Shell's prompt, a failed create that says why), the tab bar's + menu (its types, then Import
+  from link…, which opens the home tab's dialog with the keyboard in its input; the home page's heading has no button
+  for it; Folder first), back and forward, folding the sidebar,
   search, that the page never sees the token or reaches the daemon itself, and that artifacts two agent sessions made
   (kept in the Open Artifacts folder) say their project under the title and in the sidebar row's tooltip, with the
   filter menu's Project submenu narrowing the library to one project or two.
+- `folders.test.ts`: library folders in the running app: the daemon's folders on the home page and a folder's page,
+  its own New filing what it makes in that folder, a pinned folder in the sidebar (Pin to sidebar, opening the library
+  there from an artifact's tab, following a rename, leaving when unpinned or deleted), back and forward over the
+  folders opened, and the main process refusing what is not a folder call while the daemon's codes reach the page.
 - `look.test.ts`: Chinese words and the dark look (`--locale zh --theme dark`), a new artifact's thumbnail taken,
   saved at its version and shown through `oa-thumbnail:` (`--thumbnails`), and the scheme refusing what is not an id.
 - `service.test.ts`: the service panel against the real daemon (version, address, pid, the apps, the editors),
@@ -484,9 +512,9 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   a page's `blob:` file twice, each in the throwaway HOME's Downloads with no dialog and named in the notice (its Show
   in Finder and Close); a download from another loopback server cancelled.
 - `menu.test.ts`: the menu bar's structure, shortcuts and greyed-out items, and each command by name: New by type,
-  the Edit items, previous and next tab, Close Tab, Reload, the sidebar, zoom, Show in Finder, Move To… (the folder
+  the Edit items, previous and next tab, Close Tab, Reload, the sidebar, zoom, Show in Finder, Move Files To… (the folder
   moved, the artifact opening from there), Open Folder…, Import…, Import from Link… (from Settings: the home tab in
-  front with the dialog, and a link the share service took down said in it), the logs, doctor, About, Settings, and
+  front with the dialog, its input with the keyboard, and a link the share service took down said in it), the logs, doctor, About, Settings, and
   the card's and the sidebar row's menus.
 - `offline.test.ts`: with `--offline`, and the daemon and the type servers sent to a proxy of the test's that
   refuses everything: Docs, Sheets, Slides and Whiteboard each made new, edited, quit, opened again with the edit,
@@ -545,7 +573,7 @@ whitelisted environment (`OPEN_ARTIFACTS_BROWSER=none`, `OPEN_ARTIFACTS_DESKTOP_
 `OPEN_ARTIFACTS_RUNTIME_UPDATE=off`, `OPEN_ARTIFACTS_RELEASE_NOTES=off` and `OPEN_ARTIFACTS_REGISTRY` on a closed loopback port
 unless a test brings its fake registry; never the computer's policy file), and stops the daemons it started by the
 pid in their `daemon.json`. In test mode, opening a folder, Show in Finder, the folder and file dialogs, Reopen,
-About and full screen are only logged (a test gives Open Folder…, Import… and Move To… their path, and
+About and full screen are only logged (a test gives Open Folder…, Import… and Move Files To… their path, and
 `desktop.test.pickNext(path)` the next pick of a page's button such as Relocate…). Test mode only, in the bridge:
 `desktop.test.saved(id, saved)` sets what a tab's Shell said of its saving, `openUrl(url)` is macOS's `open-url`,
 `quit(force)` is ⌘Q (`force`: without asking, for a test's cleanup) and `closeWindow()` the window's close button. Set `OA_DESKTOP_KEEP=1`

@@ -13,7 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { expectStatus, postJson, until } from './lib/http.mjs';
 import { after, before, describe, it } from 'node:test';
-import { launch } from './lib/browser.mjs';
+import { launch, screenshots } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
 import { textIn } from './lib/editor.mjs';
 import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
@@ -736,6 +736,41 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await page.waitFor(`window.__copiedText === ${JSON.stringify(label)}`, 5000), `the copy key did not copy A1: ${JSON.stringify(await page.evaluateAll('window.__copiedText'))}`);
       await ctx.cli.json(['update', root, edits(revision, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'B1', rows: [[null]] }])]);
       assert.ok(await page.waitFor(shows([label, '', '7']), 10000), `B1 was not cleared on the page: ${JSON.stringify((await page.evaluateAll(rowOne)).find(Array.isArray))}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // 2026-12-05 (#128): an Enter an input method took while it composed saved the named range form: the field asked
+  // React's event for isComposing, which it never has, so only key code 229 counted. Here the key keeps its own code.
+  it('an Enter that an input method takes while it composes a name does not save the named range', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-ime'), 'book');
+    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
+    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Tea', 4]] }])]);
+    const page = await openSheet(opened.url, cellWith('Tea'));
+    const NAME = `document.querySelector('input[aria-label="Name"]')`;
+    const shots = screenshots();
+    const named = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })])).namedRanges;
+    const enter = async () => {
+      await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    };
+    try {
+      await clickOnSheet(page, cellWith('Tea'), { right: true });
+      await clickOnSheet(page, menuItem('Named ranges'));
+      await clickOnSheet(page, menuItem('Name this range'));
+      assert.ok(await page.waitFor(`${NAME} === document.activeElement`, 10000), 'the name field takes focus');
+      await page.cdp('Input.imeSetComposition', { text: 'Prices', selectionStart: 6, selectionEnd: 6 });
+      assert.ok(await page.waitFor(`${NAME}?.value === 'Prices'`, 5000), 'the composed name shows');
+      await enter();
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await shots(page, 'sheets-named-range-composing-enter.png');
+      assert.deepEqual(await named(), [], 'the Enter the input method took saved the named range');
+      assert.ok(await page.evaluate(inShellFrame(`return ${NAME} !== null`)), 'the form stays open while the name is composed');
+      await page.cdp('Input.insertText', { text: 'Prices' });
+      await enter();
+      assert.ok(await until(async () => (await named()).some(range => range.name === 'Prices'), 10000), 'an Enter after the composition saves the named range');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

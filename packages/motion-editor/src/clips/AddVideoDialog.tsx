@@ -192,7 +192,10 @@ function PickView(): ReactElement {
         event.dataTransfer.dropEffect = 'copy';
         setOver(true);
       }}
-      onDragLeave={() => setOver(false)}
+      onDragLeave={(event) => {
+        // Moving onto the icon, the words or the button is not leaving the drop zone.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
       onDrop={onDrop}
     >
       {photo ? <ImageIcon className="size-6 text-fg-muted" aria-hidden /> : <Film className="size-6 text-fg-muted" aria-hidden />}

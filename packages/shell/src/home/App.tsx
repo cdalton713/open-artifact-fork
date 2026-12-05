@@ -8,9 +8,9 @@ import { TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
 import { t } from '../lib/i18n.ts';
 import { loadArtifacts, startEvents } from './actions.ts';
-import { ArtifactList } from './components/ArtifactList.tsx';
 import { CloudLibrary, PurgeDialog, UploadButton } from './components/CloudHome.tsx';
-import { RenameDialog, UndoBar } from './components/Dialogs.tsx';
+import { FolderShareDialog } from './components/FolderShareDialog.tsx';
+import { SiteLibrary, startSiteLibrary } from './components/SiteLibrary.tsx';
 import { TypePage } from './components/SiteTypes.tsx';
 import { Account } from '../components/Account.tsx';
 import { SiteBrand, SiteHomeLinks } from '../components/SiteBrand.tsx';
@@ -30,9 +30,11 @@ export function App() {
     void loadArtifacts();
     const stopHost = startHost();
     const stopEvents = startEvents();
+    const stopLibrary = startSiteLibrary();
     return () => {
       stopHost();
       stopEvents();
+      stopLibrary();
     };
   }, []);
   return (
@@ -57,11 +59,10 @@ export function App() {
             {error}
           </p>
         ) : null}
-        {cloud && homeBoot.typePage ? <TypePage detail={homeBoot.typePage} /> : cloud?.user ? <CloudLibrary /> : <ArtifactList />}
+        {cloud && homeBoot.typePage ? <TypePage detail={homeBoot.typePage} /> : cloud?.user ? <CloudLibrary /> : <SiteLibrary />}
       </div>
-      <RenameDialog />
-      <UndoBar />
       {cloud ? <PurgeDialog /> : null}
+      {cloud?.user ? <FolderShareDialog /> : null}
     </div>
   );
 }
