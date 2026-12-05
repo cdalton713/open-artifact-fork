@@ -2860,6 +2860,26 @@ kit.scene('talk', {
       await other.type('Our shop by day');
       await other.press('Enter');
       assert.ok(await until(() => JSON.parse(readDoc(blank, 'modules/scenes.json').text).scenes[0].desc === 'Our shop by day', 10_000), 'Enter keeps the new description');
+      // 2026-12-05 (#128): the Enter and Escape an input method takes while it composes were the field's own: Enter kept
+      // the half-composed words, Escape put back the stored description over what had been typed.
+      const descOnDisk = () => JSON.parse(readDoc(blank, 'modules/scenes.json').text).scenes[0].desc;
+      const composingKey = async (key) => {
+        await other.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: 229 });
+        await other.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: 229 });
+      };
+      await other.evaluate(`${DESC}.focus(); ${DESC}.setSelectionRange(${DESC}.value.length, ${DESC}.value.length)`);
+      await other.type(' and night');
+      await other.cdp('Input.imeSetComposition', { text: 'ye', selectionStart: 2, selectionEnd: 2 });
+      assert.ok(await other.waitFor(`${DESC}?.value === 'Our shop by day and nightye'`, 5_000), 'the composed letters show');
+      await composingKey('Enter');
+      await composingKey('Escape');
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await screenshots()(other, 'motion-photo-desc-composing-keys.png');
+      assert.equal(descOnDisk(), 'Our shop by day', 'an Enter the input method takes keeps nothing');
+      assert.equal(await other.evaluate(`${DESC}.value`), 'Our shop by day and nightye', 'an Escape the input method takes leaves what was typed');
+      await other.cdp('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+      await other.press('Enter');
+      assert.ok(await until(() => descOnDisk() === 'Our shop by day and night', 10_000), 'Enter after the composition keeps what was typed');
       const checked = await run.run(['check', blank, '--json']);
       assert.equal(checked.json.findings.filter((f) => f.level === 'error').length, 0, JSON.stringify(checked.json.findings));
     } finally {

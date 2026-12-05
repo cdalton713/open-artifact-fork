@@ -9390,7 +9390,7 @@ export function SheetsPage({
     let { mode: latestMode, escapeInCells, notice: latestNotice, isFormulaBarReadOnly } = store.getView();
     let act = keyActOf(latestMode, key, null, escapeInCells === 'letsGo' ? escapeInCells : 'leaves');
     let keyOnRecords = act === null ? undefined : KEY_ACTS_ON_RECORDS.get(act.kind);
-    if (act === null || keyOnRecords === undefined || isComposingKey(event) || event.key === 'Tab') return;
+    if (act === null || keyOnRecords === undefined || isComposingKey(event.nativeEvent) || event.key === 'Tab') return;
     if (!mayKeyActHere(event, act, latestMode) || isKeyOfMenu(event)) return;
     event.preventDefault();
     if (latestNotice !== null && doesStepOutLeaveNotice(act, latestNotice, saveCard)) {

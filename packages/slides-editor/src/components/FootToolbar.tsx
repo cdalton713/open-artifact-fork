@@ -242,7 +242,7 @@ export function FootToolbar({ editing, ask, comment = false, insertBlocked }: Fo
   if (!editing && !ask && !comment) return null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (isComposingKey(event) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isComposingKey(event.nativeEvent) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (isTextField(event.target)) return;
     if (document.querySelector('[role="menu"], [role="listbox"]')) return;
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')].filter(

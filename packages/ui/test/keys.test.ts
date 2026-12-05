@@ -184,6 +184,13 @@ describe('isComposingKey', () => {
     assert.equal(isComposingKey({ isComposing: false, keyCode: 13 }), false);
     assert.equal(isComposingKey({}), false);
   });
+
+  it("takes the browser's event, not React's, which has no isComposing", () => {
+    const reactEvent = { keyCode: 13, nativeEvent: { isComposing: true, keyCode: 13 } };
+    // @ts-expect-error React's event would lose isComposing: a handler passes event.nativeEvent.
+    assert.equal(isComposingKey(reactEvent), false);
+    assert.equal(isComposingKey(reactEvent.nativeEvent), true);
+  });
 });
 
 describe('shortcutLetter', () => {

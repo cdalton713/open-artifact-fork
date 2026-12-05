@@ -3,7 +3,7 @@
 import { DATE_RANGES, projectName, SHARINGS, type ArtifactView, type DateRange, type Sharing } from '@openartifactsai/protocol';
 import { Cloud, Copy, Ellipsis, ExternalLink, Folder, Globe, Link, ListFilter, MessageSquare, Pencil, Pin, PinOff, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, EmptyState, IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, MenuSubmenu, TextInput } from '@openartifactsai/ui';
+import { Button, EmptyState, IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, MenuSubmenu, TextInput, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago } from '../../lib/format.ts';
 import { locale, t, type MessageKey } from '../../lib/i18n.ts';
@@ -217,7 +217,7 @@ function LibraryTools({ artifacts, filters, shown }: { artifacts: readonly Artif
           value={filters.query}
           onChange={(event) => set({ query: event.currentTarget.value })}
           onKeyDown={(event) => {
-            if (event.key !== 'Escape' || !filters.query) return;
+            if (event.key !== 'Escape' || !filters.query || isComposingKey(event.nativeEvent)) return;
             event.preventDefault();
             set({ query: '' });
           }}
