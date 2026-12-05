@@ -69,8 +69,14 @@ export type OpenArtifactsErrorCode =
   | 'removed'
   | 'copy_not_allowed'
   | 'checksum_mismatch'
-  /** Collections (`collections.ts`): no such collection, a shared one deleted, a site that does not offer them. */
-  | 'collection_unknown' | 'collection_shared' | 'collections_unsupported'
+  /**
+   * Collections (`collections.ts`): no such collection, a shared one deleted, a site that does not offer them, and more
+   * uploads than the account's share limit has room for (the share service's own code, said before anything is sent).
+   */
+  | 'collection_unknown'
+  | 'collection_shared'
+  | 'collections_unsupported'
+  | 'quota_exceeded'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'

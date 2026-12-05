@@ -40,6 +40,11 @@ import {
   type CloudSettings,
   type LinkDeviceStart,
   type LinkEvent,
+  type LinkHello,
+  LINK_ROUTES,
+  LINK_SHARE_SCOPE,
+  type ShareRequest,
+  type ShareView,
   type LinkRequestState,
   type LinkUser,
   type WakeItemIds,
@@ -505,6 +510,10 @@ export class LinkHub {
   private readonly reportTries = new Map<string, number>();
   /** Whether a remote takes `link.requests` (its `hello`), and until when that answer is kept. */
   private readonly follows = new Map<string, { yes: boolean; until: number }>();
+  /** Each remote's last `link.hello` (in memory, read again when stale or after a sign-in): what it offers this token. */
+  private readonly hellos = new Map<string, { hello: LinkHello; at: number }>();
+  /** One `link.hello` at a time per remote. */
+  private readonly helloReads = new Map<string, Promise<LinkHello>>();
 
   constructor(options: LinkHubOptions) {
     this.o = options;
@@ -961,6 +970,8 @@ export class LinkHub {
           ...tokenFields(token),
         };
         this.remotes.set(name, remote);
+        // A new token: what it may do (its scopes) is read again.
+        this.hellos.delete(name);
         this.o.log(`link: signed in to ${name} (${host}) as ${token.user.name || token.user.id}`);
         const client = this.clients.get(name);
         if (client) {
@@ -1048,6 +1059,7 @@ export class LinkHub {
     this.clients.delete(name);
     this.handled.delete(name);
     this.approvalsTold.delete(name);
+    this.hellos.delete(name);
     this.remotes.remove(name);
     if (sharingOf(this.o.settings()).defaultSite === name) this.o.saveCloud?.({ default: null });
     const left = this.defaultRemote();
@@ -1167,6 +1179,7 @@ export class LinkHub {
     this.streams.get(name)?.abort.abort();
     this.streams.delete(name);
     this.clients.delete(name);
+    this.hellos.delete(name);
     if (!stored.refreshToken && !stored.accessToken) return false;
     this.remotes.patch(name, { accessToken: null, refreshToken: null, expiresAt: null, user: null });
     this.o.log(`link: signed out of ${name} (${stored.host})`);
@@ -1187,8 +1200,56 @@ export class LinkHub {
 
   /** What the remote says this account has (`capabilities` in `link.hello`; `null` when it says nothing). */
   async helloCapabilities(name: string): Promise<unknown> {
-    const hello = (await this.client(name).hello()) as unknown as { capabilities?: unknown };
+    const hello = (await this.hello(name, 0)) as unknown as { capabilities?: unknown };
     return hello && typeof hello === 'object' && 'capabilities' in hello ? (hello.capabilities ?? null) : null;
+  }
+
+  /** The remote's `link.hello`, read again when it is older than `maxAgeMs` (one read at a time); kept in memory. */
+  hello(name: string, maxAgeMs = 5 * 60_000, timeoutMs?: number): Promise<LinkHello> {
+    const kept = this.hellos.get(name);
+    if (kept && Date.now() - kept.at <= maxAgeMs) return Promise.resolve(kept.hello);
+    let reading = this.helloReads.get(name);
+    if (!reading) {
+      const client = this.client(name);
+      reading = client
+        .json<LinkHello>(LINK_ROUTES.hello, timeoutMs ? { timeoutMs } : {})
+        .then((hello) => {
+          if (this.remotes.get(name)) this.hellos.set(name, { hello, at: Date.now() });
+          return hello;
+        })
+        .finally(() => this.helloReads.delete(name));
+      this.helloReads.set(name, reading);
+    }
+    return reading;
+  }
+
+  /**
+   * What this computer may do about sharing on the remote, as its last `link.hello` says (`null` when none was read):
+   * whether the site has `link.share` (`features.share`), and whether this computer's token has the `share` scope.
+   */
+  shareAccess(name: string): { offered: boolean; scoped: boolean } | null {
+    const kept = this.hellos.get(name)?.hello;
+    if (!kept) return null;
+    // A host from before `scopes` was said: `link` only.
+    const scopes = Array.isArray(kept.scopes) ? kept.scopes : ['link'];
+    return { offered: kept.features?.share === 1, scoped: scopes.includes(LINK_SHARE_SCOPE) };
+  }
+
+  /** Forgets the remote's last `link.hello` (a refusal said this computer's token is not what it said). */
+  forgetHello(name: string): void {
+    this.hellos.delete(name);
+  }
+
+  /** `GET link.share`: the published artifact's sharing on its site. */
+  shareView(record: ArtifactRecord, timeoutMs?: number): Promise<ShareView> {
+    if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    return this.client(record.remote.name).shareView(record.id, timeoutMs ? { timeoutMs } : {});
+  }
+
+  /** `POST link.share`: changes the published artifact's sharing on its site; the site's refusals as it said them. */
+  changeShare(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
+    if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    return this.client(record.remote.name).changeShare({ ...change, id: record.id });
   }
 
   /** How one published artifact syncs, as {@link status} lists it, or `null` when it is not published. */

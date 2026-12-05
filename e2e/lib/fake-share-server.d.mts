@@ -6,7 +6,9 @@ export interface FakeShareOptions {
   /** Type ids that can be shared (default: the built-in ones). */
   types?: string[];
   limits?: Partial<{ share_bytes: number; file_bytes: number; files: number }>;
-  accountLimits?: Partial<{ shares: number; total_bytes: number; share_bytes: number; file_bytes: number; files: number; new_shares_per_day: number }>;
+  accountLimits?: Partial<{ shares: number; total_bytes: number; share_bytes: number; file_bytes: number; files: number; new_shares_per_day: number; collections: number; new_collections_per_day: number }>;
+  /** The most shares one collection lists (default 500): more is 413 `too_large` with `limit: "collection_items"`. */
+  collectionItemsMax?: number;
   user?: { id: string; name: string };
   /** Device codes are approved at once. */
   autoApprove?: boolean;
@@ -62,8 +64,14 @@ export interface FakeShareServer {
   uploads: Array<{ share: string; content: string; path: string; bytes: number }>;
   /** Requests to the content origins a copy link names (each live revision has one, on 127.0.0.1). */
   contentRequests: FakeContentRequest[];
-  shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
+  shares: Map<string, { id: string; owner: string; status: string; title: string; type: string; allow_copy: boolean; visibility: 'link' | 'collection'; removed_reason?: string; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
+  /** The collections, by id; `items` holds every member listed (the answers show only the live ones). */
+  collections: Map<string, { id: string; title: string; description: string | null; sections: string[]; cover: string | null; status: 'live' | 'revoked' | 'removed'; items: Array<{ share: string; section?: string }>; created_at: string; updated_at: string; removed_reason?: string }>;
   tokens: Map<string, unknown>;
+  /** Adds a live share of another person (which the caller can never list in a collection); returns its id. */
+  addForeignShare(title?: string): string;
+  /** The service takes a collection down (`removed`, with `reason`); false when there is none. */
+  takeDownCollection(id: string, reason?: string): boolean;
   /** Approves the sign-in waiting (false when none waits). */
   approve(): boolean;
   deny(): boolean;

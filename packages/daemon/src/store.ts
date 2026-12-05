@@ -263,6 +263,21 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     return record;
   }
 
+  /** A record in the trash (taken out of the list by {@link remove}), or `null`. */
+  trashed(id: string | null | undefined): ArtifactRecord | null {
+    if (!id || !ARTIFACT_ID.test(id)) return null;
+    return readJson<ArtifactRecord | null>(join(files.trash(), `${id}.json`), null);
+  }
+
+  /** Merges `patch` into a record in the trash (its share ended meanwhile); nothing is emitted, it is in no list. */
+  updateTrashed(id: string, patch: Partial<ArtifactRecord>): ArtifactRecord | null {
+    const record = this.trashed(id);
+    if (!record) return null;
+    const next = { ...record, ...patch };
+    writeJson(join(files.trash(), `${id}.json`), next);
+    return next;
+  }
+
   /** Forgets a record (to the trash); the folder stays where it is, it is the person's. */
   remove(id: string): boolean {
     const record = this.get(id);

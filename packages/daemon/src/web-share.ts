@@ -48,6 +48,7 @@ import {
   type WebShareSignInStart,
   type WebShareStatusView,
   type WebShareUser,
+  type WebShareVisibility,
   sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
@@ -201,6 +202,11 @@ export interface WebShareHubOptions {
    * update and a change; never before a stop, a refresh or a list, so what was shared there can still be seen and stopped.
    */
   refusal?: (endpoint: string) => OpenArtifactsError | null;
+  /**
+   * An artifact's share ended here: the person stopped it (`stopped`), or reading it again found it stopped elsewhere,
+   * taken down or gone. The collections it was a member of forget it (`collections.ts`).
+   */
+  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | 'revoked' | 'removed' | 'gone') => void;
 }
 
 /** Options of a first share ({@link WebShareHub.share}). */
@@ -209,6 +215,8 @@ export interface WebShareStartOptions {
   title?: string;
   /** The endpoint to share at (a site's origin); unset: {@link WebShareHub.endpoint}. */
   endpoint?: string;
+  /** `collection`: a member of collections, with no page of its own. Unset: a page of its own. */
+  visibility?: WebShareVisibility;
 }
 
 /** The daemon's share-service side. */
@@ -617,18 +625,51 @@ export class WebShareHub {
     this.setEnded(record.id, null);
     this.save(record.id, null);
     this.o.log(`share: stopped sharing ${record.id} (${share.url})`);
+    this.o.shareEnded?.(record.id, share, 'stopped');
     return this.status(record.id);
   }
 
-  /** Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title. */
-  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string }): Promise<WebShareStatusView> {
+  /**
+   * Forgets the artifact's share because a collection change here ended it at the service (the service's `revoked`:
+   * a member with no page of its own that is in no live collection any more). Nothing is sent; nothing "ended".
+   */
+  dropShare(id: string, shareId: string): boolean {
+    const share = this.o.store.get(id)?.share;
+    if (!share || share.id !== shareId) return false;
+    this.disarm(id);
+    this.progress.delete(id);
+    this.save(id, null);
+    this.o.log(`share: ${id} is no longer shared at ${share.endpoint}: it left its last collection there`);
+    return true;
+  }
+
+  /** The service's discovery document (`/meta`): its terms, limits and types; kept a while. */
+  serviceMeta(endpoint: string): Promise<WebShareMeta> {
+    return this.meta(endpoint);
+  }
+
+  /** A client of `endpoint` for its collection calls, once this computer is signed in there. */
+  collectionClient(endpoint: string): WebShareClient {
+    if (!this.stored(endpoint)) throw notSignedIn(endpoint);
+    return this.client(endpoint);
+  }
+
+  /**
+   * Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title, and whether it has a page
+   * of its own (`visibility`, for a member of collections).
+   */
+  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string; visibility?: WebShareVisibility }): Promise<WebShareStatusView> {
     const record = this.record(rawId);
     this.requireEnabled(record.share?.endpoint);
     const share = record.share;
     if (!share) throw notShared(record.id);
     let next: ArtifactWebShare = { ...share };
-    if (patch.allow_copy !== undefined || patch.title !== undefined) {
-      const body = { ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}), ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}) };
+    if (patch.allow_copy !== undefined || patch.title !== undefined || patch.visibility !== undefined) {
+      const body = {
+        ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}),
+        ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}),
+        ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+      };
       let answer: { share: WebShare };
       try {
         answer = await this.client(share.endpoint).patch(share.id, body);
@@ -637,6 +678,11 @@ export class WebShareHub {
         throw error;
       }
       next = { ...next, allow_copy: answer.share.allow_copy, ...(body.title !== undefined ? { title: body.title } : {}) };
+      if (patch.visibility !== undefined) {
+        const now = answer.share.visibility ?? patch.visibility;
+        if (now === 'collection') next.visibility = 'collection';
+        else delete next.visibility;
+      }
     }
     if (patch.auto !== undefined) next.auto = patch.auto;
     this.save(record.id, next);
@@ -683,14 +729,20 @@ export class WebShareHub {
       });
       this.save(record.id, null);
       this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${remote?.status ?? 'gone'})`);
+      this.o.shareEnded?.(record.id, share, remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone');
     } else {
       // Another revision than the one made here (from another computer): what it holds is not known here.
       const other = !!remote.content && remote.content.id !== share.content_id;
       // Its title is the service's then, and so is that of a share kept without one (an older record).
       const title = other || share.title === undefined ? remote.title : share.title;
-      if (other || remote.allow_copy !== share.allow_copy || title !== share.title) {
+      // A service without collections says no visibility: the share has a page of its own.
+      const visibility: WebShareVisibility = remote.visibility ?? 'link';
+      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || visibility !== (share.visibility ?? 'link')) {
         const { digest: _digest, ...kept } = share;
-        this.save(record.id, { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) });
+        const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
+        if (visibility === 'collection') next.visibility = 'collection';
+        else delete next.visibility;
+        this.save(record.id, next);
       }
     }
     return { ...this.status(record.id), remote };
@@ -784,7 +836,7 @@ export class WebShareHub {
       ? await client.newContent(share.id, { title, manifest })
       : restored
         ? await client.newContent(restored, { title, manifest })
-        : await client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), manifest });
+        : await client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), ...(options.visibility === 'collection' ? { visibility: 'collection' as const } : {}), manifest });
     if (!share && !restored) this.pending(id, { endpoint, share: started.share.id, startedAt: new Date().toISOString() });
     const forget = async (): Promise<void> => {
       // An update's revision runs out by itself; the live one stays. A restored share is the service's to remove.
@@ -837,6 +889,9 @@ export class WebShareHub {
             digest: listingDigest(manifest.files),
             title,
           };
+          // An update keeps what the share was; a first share is what it was made as (the service's word when it says).
+          const visibility = share ? share.visibility : (live.visibility ?? (restored ? undefined : options.visibility));
+          if (visibility === 'collection') kept.visibility = 'collection';
           this.save(id, kept);
           this.setEnded(id, null);
           this.o.log(`share: ${share ? 'updated' : restored ? 'shared again (restored)' : 'shared'} ${id} at ${live.url} (${todo.length} file(s) sent, ${progress.files_kept} kept)`);

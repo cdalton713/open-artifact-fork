@@ -18,6 +18,9 @@
  *   site login <site> [--sync snapshot|live] [--no-browser] | logout <site>
  *   share <artifact> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--yes]
  *   share <artifact> --update | --status | --stop [--site <site>]
+ *   share <artifact> --stop --keep-in-collections | --own-link on|off [--site <site>]
+ *                                                              a member of shared collections: only its own link stops,
+ *                                                              or it gets one again
  *   share list --site <site> [--json]
  *
  * The older spellings (`share <id>` with no site, `account`, `remote`, `publish`) do what they did.
@@ -381,8 +384,12 @@ export async function siteCommand(sub: string | undefined, io: ShareCommandIo): 
       if (sync !== undefined && sync !== 'snapshot' && sync !== 'live') throw usage('--sync snapshot|live');
       io.personOnly('share-login', `open-artifacts site login ${name}${sync ? ` --sync ${sync}` : ''}${noBrowser ? ' --no-browser' : ''}`);
       const started = await io.call<SiteSignInStart>(SITES_ROUTES.signIn, { site: name, ...(sync ? { sync } : {}), ...(noBrowser ? { browse: false } : {}) });
+      // Signed in already, before the site let a computer change sharing: the approval asks again for that.
+      if (started.reconnect === 'share') {
+        io.say(`${started.site} now lets this computer change who may open your artifacts there; it asks you to approve this computer again so it can. Until you do, nothing changes: what you published stays linked and keeps syncing.`);
+      }
       const site = await signedIn(io, started);
-      return out(json ? site : `Signed in to ${site.id}${site.account ? ` as ${site.account.email ?? site.account.name}` : ''}.`);
+      return out(json ? site : `Signed in to ${site.id}${site.account ? ` as ${site.account.email ?? site.account.name}` : ''}${started.reconnect === 'share' ? ': sharing can be changed from this computer now' : ''}.`);
     }
     case 'logout': {
       const [name] = args;
@@ -465,10 +472,15 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     if (!shares.length) return out(site ? `Nothing shared on ${site}.` : 'Nothing shared.');
     return out(shares.map((s) => `${s.target.site}\t${s.target.sync}\t${s.target.url ?? '(links off)'}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
   }
-  const usageLine = 'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes] | --update | --status | --stop [--site <site>] | share list --site <site>';
+  const usageLine =
+    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes] | --update | --status | --stop [--keep-in-collections] | --own-link on|off [--site <site>] | share list --site <site>';
   if (!target || target.startsWith('--')) throw usage(usageLine);
   const update = has(args, 'update');
   const stop = has(args, 'stop');
+  const keepInCollections = has(args, 'keep-in-collections');
+  const ownLink = valueOf(args, 'own-link');
+  if (ownLink !== undefined && ownLink !== 'on' && ownLink !== 'off') throw usage('--own-link on|off');
+  if (keepInCollections && !stop) throw usage('--keep-in-collections goes with --stop');
   const statusOnly = has(args, 'status');
   const yes = has(args, 'yes');
   const noCopy = has(args, 'no-copy');
@@ -480,8 +492,8 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   if (sync !== undefined && sync !== 'snapshot' && sync !== 'live') throw usage('--sync snapshot|live');
   if (access !== undefined && access !== 'link' && access !== 'restricted' && access !== 'public') throw usage('--access link|restricted|public');
   if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
-  if ([update, stop, statusOnly].filter(Boolean).length > 1) throw usage(usageLine);
-  if ((update || stop || statusOnly) && (sync || access || role || noCopy || withType || data)) throw usage(usageLine);
+  if ([update, stop, statusOnly, ownLink !== undefined].filter(Boolean).length > 1) throw usage(usageLine);
+  if ((update || stop || statusOnly || ownLink !== undefined) && (sync || access || role || noCopy || withType || data)) throw usage(usageLine);
   if (args.length) throw usage(`What is ${args.join(' ')}? ${usageLine}`);
   const at = site ? ` --site ${site}` : '';
   const show = (view: SharesView, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${sharesText(view)}`);
@@ -497,9 +509,18 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   if (stop) {
     const { card } = await sharedOn();
     const live = card?.target?.sync === 'live' && card.site.id !== LOCAL_SITE;
-    io.personOnly(live ? 'unpublish' : 'share-stop', `open-artifacts share ${target} --stop${at}`, live ? card!.site.id : null);
-    const view = await io.call<SharesView>(SHARES_ROUTES.stop, { id: target, ...(site ? { site } : {}) });
-    return show(view, json ? undefined : `Stopped sharing ${view.id}${site ? ` on ${site}` : ''}.`);
+    io.personOnly(live ? 'unpublish' : 'share-stop', `open-artifacts share ${target} --stop${keepInCollections ? ' --keep-in-collections' : ''}${at}`, live ? card!.site.id : null);
+    const view = await io.call<SharesView>(SHARES_ROUTES.stop, { id: target, ...(site ? { site } : {}), ...(keepInCollections ? { keepInCollections: true } : {}) });
+    return show(view, json ? undefined : keepInCollections ? `${view.id} has no link of its own any more; it stays in its collections.` : `Stopped sharing ${view.id}${site ? ` on ${site}` : ''}.`);
+  }
+  if (ownLink !== undefined) {
+    // A member of collections: a link of its own (`on`), or none (`off`: reached through its collections only).
+    io.personOnly('share-settings', `open-artifacts share ${target} --own-link ${ownLink}${at}`);
+    const { card } = await sharedOn();
+    const on = site ?? card?.site.id;
+    if (!on) throw new OpenArtifactsError('invalid_argument', 'Name the site: --site <site>.');
+    const view = await io.call<SharesView>(SHARES_ROUTES.settings, { id: target, site: on, visibility: ownLink === 'on' ? 'link' : 'collection' });
+    return show(view, json ? undefined : ownLink === 'on' ? 'It has a link of its own now.' : 'It has no link of its own now; it stays in its collections.');
   }
   if (update) {
     io.personOnly('share-update', `open-artifacts share ${target} --update${at}`);

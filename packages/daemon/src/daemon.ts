@@ -31,6 +31,7 @@ import {
   WEB_SHARE_ROUTES,
   SITES_ROUTES,
   SHARES_ROUTES,
+  COLLECTIONS_ROUTES,
   LOCAL_SITE,
   OpenArtifactsError,
   PROFILE_STARTER_PREFIX,
@@ -124,6 +125,7 @@ import { LinkHub } from './link.ts';
 import { WebShareHub } from './web-share.ts';
 import { SiteRegistry } from './sites.ts';
 import { Shares } from './shares.ts';
+import { Collections } from './collections.ts';
 import { callerFromRequest, handleMcp, uiFromRequest, type McpMessage, type McpReply } from './mcp.ts';
 import { nudgeReady, nudgeSession } from './nudge.ts';
 import { startOf } from './harness-profiles.ts';
@@ -603,6 +605,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly sites: SiteRegistry;
   /** An artifact's shares on those sites (`shares.ts`). */
   readonly shares: Shares;
+  /** The person's collections, and their shares on the sites (`collections.ts`). */
+  readonly collections: Collections;
   /** Live data of published dashboards: the snapshots this computer takes for their hosts. */
   readonly data: DataRefresher;
   /** The runtimes on this computer and updates (`runtime.ts`). */
@@ -794,6 +798,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       preview: (record) => this.sharePreview(record),
       defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
       refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
+      shareEnded: (id, share) => this.collections?.shareEnded(id, share),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) >= 0 && process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS ? { autoMinIntervalMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) } : {}),
     });
@@ -839,6 +844,18 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       },
       changed: (id) => this.broadcast({ type: 'artifacts/changed', id }),
       log,
+      memberOf: (id, site) => this.collections.memberOf(id, site),
+    });
+    this.collections = new Collections({
+      store: this.store,
+      sites: this.sites,
+      webShare: this.webShare,
+      summaries: (record) => this.shares.summaries(record),
+      changed: (ids) => {
+        for (const id of ids) this.broadcast({ type: 'artifacts/changed', id });
+      },
+      log,
+      ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
     });
     this.tools = new Tools({
       types: this.types,
@@ -857,6 +874,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         this.servers.call(type, 'POST', `${TYPE_SERVER_ROUTES.actions}${encodeURIComponent(name)}`, { id: record.id, root: this.store.authorizedRoot(record), args }, undefined, ACTION_CALL_MS),
       typeActions: (type, options) => this.servers.actions(type, options),
       shareOf: (record) => this.shareOf(record),
+      created: (record) => this.collections.created(record),
+      collectionsOf: (id) => this.collections.ofArtifact(id),
       log,
       taskStarted: ({ record, type, task, action, effect, caller }) => this.taskStarted(type.id, task, { artifactId: record.id, action, caller, write: effect === 'write', at: Date.now() }),
       agentActing: (id, phase) => this.agentActing(id, phase),
@@ -954,6 +973,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         this.pageMcp.forget(record.id);
         this.requests.forget(record.id);
         this.webShare.removed(record.id);
+        this.shares.removed(record.id);
+        this.collections.trashed(record.id);
       } else this.webShare?.recordChanged(record);
       this.broadcast({ type: 'artifacts/changed', id: record.id, ...(record.removed ? { removed: true } : {}) });
     });
@@ -1368,6 +1389,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     for (const stop of [...this.pendingOpens.values()]) stop();
     this.link.close();
     this.webShare.close();
+    this.collections.close();
     this.data.close();
     for (const client of this.typeEventClients) client.res.end();
     this.harnesses.close();
@@ -3262,6 +3284,85 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
   }
 
+  /**
+   * `collections.*` (`COLLECTIONS_ROUTES`). Reading, making and changing a collection are open as the Library API is,
+   * with the agent's rules where the caller says it runs inside an agent's session (`collections.ts`). Sharing one
+   * (`collections.share*`) is gated as `shares.*`: the origin check, refused to an agent's session, an `audit:` line
+   * each.
+   */
+  private async collectionsCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
+    const C = COLLECTIONS_ROUTES;
+    const reads: string[] = [C.list, C.get, C.shareFacts, C.shareStatus];
+    if (name.startsWith('collections.share')) {
+      const refused = this.sharingGate(req, name, get, [C.shareFacts, C.shareStatus], {
+        [C.share]: 'Sharing a collection',
+        [C.shareSettings]: "Changing a shared collection's settings",
+        [C.shareStop]: 'Stopping sharing a collection',
+      });
+      if (refused) {
+        req.resume();
+        return sendJson(res, refused.status, { code: refused.code, message: refused.message.replace('open-artifacts site or open-artifacts share', 'open-artifacts collection share') });
+      }
+    } else if (reads.includes(name) !== get) {
+      req.resume();
+      throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
+    }
+    const body = get ? {} : await readJsonBody<Record<string, unknown>>(req);
+    const collections = this.collections;
+    const caller = { agent: !!req.headers['x-open-artifacts-agent'] };
+    const who = (): string => this.askedBy(req, name);
+    const query = (key: string): string | null => url.searchParams.get(key);
+    switch (name) {
+      case C.list:
+        return sendJson(res, 200, { collections: collections.list(query('artifact')) });
+      case C.get:
+        return sendJson(res, 200, { collection: collections.view(collections.require(query('id'))) });
+      case C.create: {
+        const collection = collections.create(body, caller);
+        this.log(`collections: made ${collection.id} (${collection.items.length} artifact(s), follow ${collection.follow}), asked by ${who()}`);
+        return sendJson(res, 200, { collection });
+      }
+      case C.update: {
+        const collection = collections.update(body, caller);
+        if (body.follow !== undefined) this.log(`audit: the collection ${collection.id} follows its source: ${collection.follow}, asked by ${who()}`);
+        return sendJson(res, 200, { collection });
+      }
+      case C.delete: {
+        const done = collections.delete(body, caller);
+        this.log(`collections: deleted ${String(body.id)}, asked by ${who()}`);
+        return sendJson(res, 200, done);
+      }
+      case C.items: {
+        const done = collections.items(body, caller);
+        if (done.waiting?.length) this.log(`collections: ${done.waiting.join(', ')} wait for the person in ${done.collection.id} (shared), asked by ${who()}`);
+        return sendJson(res, 200, done);
+      }
+      case C.shareFacts:
+        return sendJson(res, 200, await collections.shareFacts(query('id'), query('site')));
+      case C.shareStatus:
+        return sendJson(res, 200, await collections.shareStatus(query('id'), query('fresh') === '1'));
+      case C.share: {
+        const record = collections.require(body.id);
+        const view = await collections.share(body);
+        const sites = Object.keys(view.collection.shares);
+        this.log(`audit: shared the collection ${record.id} on ${typeof body.site === 'string' && body.site ? body.site : sites.join(', ')}, asked by ${who()}`);
+        return sendJson(res, 200, view);
+      }
+      case C.shareSettings: {
+        const done = await collections.shareSettings(body);
+        if (done.said.length) this.log(`audit: ${done.said.join(', ')} for the collection ${String(body.id)} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case C.shareStop: {
+        const done = await collections.shareStop(body);
+        this.log(`audit: stopped sharing the collection ${String(body.id)} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      default:
+        throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
+    }
+  }
+
   // ---- Library API ------------------------------------------------------------------------------------------------
 
   private async api(req: IncomingMessage, res: ServerResponse, name: string, url: URL): Promise<void> {
@@ -4110,6 +4211,18 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case SHARES_ROUTES.refresh:
       case SHARES_ROUTES.list:
         return this.sharesCall(req, res, name, url, get);
+      case COLLECTIONS_ROUTES.list:
+      case COLLECTIONS_ROUTES.get:
+      case COLLECTIONS_ROUTES.create:
+      case COLLECTIONS_ROUTES.update:
+      case COLLECTIONS_ROUTES.delete:
+      case COLLECTIONS_ROUTES.items:
+      case COLLECTIONS_ROUTES.shareFacts:
+      case COLLECTIONS_ROUTES.shareStatus:
+      case COLLECTIONS_ROUTES.share:
+      case COLLECTIONS_ROUTES.shareSettings:
+      case COLLECTIONS_ROUTES.shareStop:
+        return this.collectionsCall(req, res, name, url, get);
       default:
         throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
     }

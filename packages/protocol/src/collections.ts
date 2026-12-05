@@ -267,7 +267,10 @@ export const COLLECTIONS_ROUTES = {
   update: 'collections.update',
   /** `POST { id }` → `{ deleted: true }`: forgets the collection here (its artifacts stay); refused while it is shared. */
   delete: 'collections.delete',
-  /** `POST` {@link CollectionItemsRequest} → `{ collection: CollectionView }`. */
+  /**
+   * `POST` {@link CollectionItemsRequest} → `{ collection: CollectionView, waiting?: string[] }`. `waiting`: an `add`
+   * from an agent's session to a shared collection, put among the suggested artifacts for the person instead.
+   */
   items: 'collections.items',
   /** `GET ?id=&site=` → {@link CollectionShareFacts}. */
   shareFacts: 'collections.share.facts',
@@ -492,7 +495,10 @@ export const SITE_COLLECTION_LIST_MAX = 500;
 export const SITE_COLLECTION_ROUTES = {
   /** `GET [?trashed=1]` → `{ collections: SiteCollectionSummary[] }`: the asker's own and those shared with them by name or a link they opened (`trashed=1`: their own in the trash). */
   list: 'site.collections',
-  /** `GET ?id=` → `{ collection: SiteCollection }`. */
+  /**
+   * `GET ?id=` → `{ collection: SiteCollection }`. Someone who does not manage it and can open none of the artifacts it
+   * holds (a plugin of the site may say so) is answered as for a collection that is not there.
+   */
   get: 'site.collection',
   /** `POST` {@link SiteCollectionCreate} → `201 { collection: SiteCollection }`. */
   create: 'site.collections.create',
@@ -507,8 +513,9 @@ export const SITE_COLLECTION_ROUTES = {
   /** `POST { id }` → `{}`: deleted for good, with its sharing (its artifacts stay). */
   delete: 'site.collections.delete',
   /**
-   * The collection's sharing, as `artifact.share` is an artifact's: `GET ?id=` → `ShareView`; `POST` a `ShareRequest`
-   * (`id` the collection's; `settings` and `lan: true` refused) → the new `ShareView`.
+   * The collection's sharing, as `artifact.share` is an artifact's: `GET ?id=` → `ShareView` (its owner and the site's
+   * admins only: anyone else is answered as for a collection that is not there); `POST` a `ShareRequest` (`id` the
+   * collection's; `settings` and `lan: true` refused) → the new `ShareView`.
    */
   share: 'site.collection.share',
 } as const;

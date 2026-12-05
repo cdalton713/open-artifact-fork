@@ -670,6 +670,8 @@ export class SiteRegistry {
           ? 'ready'
           : 'signed_out';
     const pending = (entry.remote ? this.o.link.pendingSignIn(entry.remote) : null) ?? this.o.webShare.pendingSignIn(entry.url);
+    // As the site's last `link.hello` said: it lets a computer change sharing, and this one's token may not yet.
+    const access = entry.remote && signedIn.includes('live') ? this.o.link.shareAccess(entry.remote) : null;
     const pendingSync: SyncMode = entry.remote && this.o.link.pendingSignIn(entry.remote) ? 'live' : 'snapshot';
     return {
       id: entry.id,
@@ -692,6 +694,7 @@ export class SiteRegistry {
       shared,
       ...(pending ? { signIn: { sync: pendingSync, ...pending } } : {}),
       ...(offer.problem && (state === 'offline' || state === 'unsupported') ? { problem: offer.problem } : {}),
+      ...(access?.offered && !access.scoped ? { reconnect: true as const } : {}),
     };
   }
 
@@ -792,10 +795,28 @@ export class SiteRegistry {
     const browse = body.browse !== false;
     if (sync === 'live') {
       if (!entry.remote && !caps.live) throw new OpenArtifactsError('unsupported', `${entry.id} does not offer live artifacts.`, { status: 422 });
+      // Signed in already: a new approval replaces the token once it is given (the published artifacts stay linked, and
+      // what waits to sync stays); cancelled or refused, the token there is kept. Said when it brings the `share` scope.
+      let reconnect: 'share' | undefined;
+      if (entry.remote && this.o.link.remotes.get(entry.remote)?.refreshToken) {
+        await this.o.link.hello(entry.remote, 60_000, 5_000).catch(() => null);
+        const access = this.o.link.shareAccess(entry.remote);
+        if (access?.offered && !access.scoped) reconnect = 'share';
+      }
       // An address the person added already: its plain http, when it has it, was allowed then.
       const started = await this.o.link.signIn(entry.remote ?? entry.id, entry.url, { browse, insecureHttp: true });
       this.signIns.set(entry.id, { sync, origin: entry.url, added: false });
-      return { site: entry.id, url: entry.url, sync, user_code: started.user_code, verification_uri: started.verification_uri, verification_uri_complete: started.verification_uri_complete, expires_in: started.expires_in, opened: started.opened };
+      return {
+        site: entry.id,
+        url: entry.url,
+        sync,
+        user_code: started.user_code,
+        verification_uri: started.verification_uri,
+        verification_uri_complete: started.verification_uri_complete,
+        expires_in: started.expires_in,
+        opened: started.opened,
+        ...(reconnect ? { reconnect } : {}),
+      };
     }
     if (!caps.snapshot) throw new OpenArtifactsError('unsupported', `${entry.id} does not take snapshots.`, { status: 422 });
     const started = await this.o.webShare.signIn({ endpoint: entry.url, browse, app: 'cli' });

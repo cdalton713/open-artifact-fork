@@ -26,6 +26,7 @@
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
+ *   open-artifacts collection list | show | create | add | remove | hide | unhide | dismiss | follow | delete | share   collections (cli-collections.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -55,6 +56,7 @@ import { isAddress, loadTypePackage, packType, previewText, typeSourceOf } from 
 import { skillCommand } from '../cli-skill.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
+import { collectionCommand } from '../cli-collections.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -153,11 +155,19 @@ open-artifacts site login <site> [--sync snapshot|live] [--no-browser] | logout 
 open-artifacts share <id|url> --site <site> [--sync snapshot|live] [--access link|restricted|public]
                      [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes]   share it on a site
 open-artifacts share <id|url> --update | --status | --stop [--site <site>]   on a site; share list --site <site>
+open-artifacts share <id|url> --stop --keep-in-collections | --own-link on|off [--site <site>]   a member of shared
+                                                     collections: only its own link stops, or it gets one again
+open-artifacts collection list | show <id> | create <title> [--project [<dir>]] [--session <id>] [<artifact>…]
+                                                     collections: several artifacts under one name, one link when shared
+open-artifacts collection add | remove | hide | unhide | dismiss <id> <artifact>… | follow <id> off|suggest|auto | delete <id>
+open-artifacts collection share <id> [--site <site>] [--update] [--yes] | --status | --stop   share a collection on a site
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
 types enable / disable / trust / untrust / install / update / uninstall, account login, site add / remove / default /
-login / logout / enable / disable, and share, except --status, --refresh and share list).`;
+login / logout / enable / disable, share, except --status, --refresh and share list, collection share, except
+--status, and collection follow auto). Inside an agent's session, a collection that is shared can only be added to: the
+artifacts wait for the person to add them.`;
 
 /** Takes `--name <value>` out of the arguments. */
 function flag(name: string): string | undefined;
@@ -1206,6 +1216,9 @@ async function main(): Promise<void> {
       return shareCommand(sub, shareIo()).catch(shareFailed);
     case 'site':
       return siteCommand(sub, shareIo()).catch(shareFailed);
+    case 'collection':
+    case 'collections':
+      return collectionCommand(sub, { ...shareIo(), agent: AGENT ? { harness: AGENT.harness, session: AGENT.session } : null, cwd: process.cwd() }).catch(shareFailed);
     case 'publish':
       return publish(sub);
     case 'import':

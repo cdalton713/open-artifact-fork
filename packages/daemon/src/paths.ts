@@ -121,6 +121,8 @@ export const files = {
   sharePending: (): string => join(openArtifactsHome(), 'share-pending.json'),
   /** Shares that ended without this computer stopping them (taken down, stopped elsewhere), by artifact (`web-share.ts`). */
   shareEnded: (): string => join(openArtifactsHome(), 'share-ended.json'),
+  /** The person's collections (`collections.ts`). */
+  collections: (): string => join(openArtifactsHome(), 'collections.json'),
   /** What each site offers, as last read from it (`sites.ts`): kept a day, so a restart or an offline start still knows. */
   siteOffers: (): string => join(openArtifactsHome(), 'site-offers.json'),
   /** Install-time cloud presets for machines that cannot set environment variables (`preset.json`, read at start). */

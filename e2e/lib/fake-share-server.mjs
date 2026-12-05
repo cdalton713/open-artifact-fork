@@ -17,6 +17,11 @@
 // Content is kept by sha256 per share: a new revision lists as `missing` only the files whose bytes the share's live
 // revision does not have (the service's copy of unchanged files). Nothing here talks to any other host.
 //
+// Collections (`/api/v1/collections`, the protocol's `collections.ts`): an ordered list of the caller's own live shares,
+// at `/c/<id>` (each member at `/c/<id>/<share id>`). A share made with `visibility: "collection"` has no page of its
+// own (`/a/<id>` and its copy link answer 404); a collection change that leaves such a share in no live collection
+// revokes it, and the answer lists it in `revoked`. Shares of another person (`addForeignShare`) can never be members.
+//
 // Types: fake-share-server.d.mts.
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -71,8 +76,22 @@ export async function startFakeShareServer(options = {}) {
     terms_url: '',
     privacy_url: '',
   };
-  const accountLimits = { shares: 100, total_bytes: 1024 * 1024 * 1024, share_bytes: meta.limits.share_bytes, file_bytes: meta.limits.file_bytes, files: meta.limits.files, new_shares_per_day: 50, ...options.accountLimits };
+  const accountLimits = {
+    shares: 100,
+    total_bytes: 1024 * 1024 * 1024,
+    share_bytes: meta.limits.share_bytes,
+    file_bytes: meta.limits.file_bytes,
+    files: meta.limits.files,
+    new_shares_per_day: 50,
+    collections: 20,
+    new_collections_per_day: 50,
+    ...options.accountLimits,
+  };
+  /** The most shares one collection lists. */
+  const collectionItemsMax = options.collectionItemsMax ?? 500;
   const user = options.user ?? { id: 'usr_1', name: 'Pat' };
+  /** collection id → collection */
+  const collections = new Map();
   /** device_code → { user_code, state: 'pending'|'approved'|'denied'|'expired', name } */
   const devices = new Map();
   /** token → { user, device } */
@@ -135,7 +154,7 @@ export async function startFakeShareServer(options = {}) {
   async function copyLink(res, id, json) {
     const s = shares.get(id);
     const refusal =
-      !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
+      !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live) || (s.status === 'live' && s.visibility === 'collection')
         ? [404, 'not_found', 'No such share.']
         : s.status === 'removed'
           ? [410, 'removed', 'This share was taken down.']
@@ -166,8 +185,112 @@ export async function startFakeShareServer(options = {}) {
     created_at: s.created_at,
     updated_at: s.updated_at,
     content: s.status === 'live' && s.live ? { id: s.live.id, origin: `http://${s.live.id}.share.localhost`, viewer: s.live.viewer, files: s.live.files.length, bytes: s.live.files.reduce((n, f) => n + f.size, 0) } : null,
+    visibility: s.visibility ?? 'link',
     ...(s.removed_reason ? { removed_reason: s.removed_reason } : {}),
   });
+
+  /** A collection as the service answers it: only its members whose share is live, in order. */
+  const collectionView = (c) => ({
+    id: c.id,
+    url: `${meta.share_origin}/c/${c.id}`,
+    title: c.title,
+    description: c.description,
+    sections: [...c.sections],
+    cover: c.cover && shares.get(c.cover)?.status === 'live' ? c.cover : null,
+    status: c.status,
+    items: c.items
+      .map((i) => ({ i, s: shares.get(i.share) }))
+      .filter(({ s }) => s && s.status === 'live')
+      .map(({ i, s }) => ({ share: s.id, title: s.title, type: s.type, section: i.section ?? null, url: `${meta.share_origin}/c/${c.id}/${s.id}`, updated_at: s.updated_at })),
+    created_at: c.created_at,
+    updated_at: c.updated_at,
+    ...(c.removed_reason ? { removed_reason: c.removed_reason } : {}),
+  });
+
+  /** The live collections a share is in. */
+  const liveCollectionsOf = (shareId) => [...collections.values()].filter((c) => c.status === 'live' && c.items.some((i) => i.share === shareId));
+
+  /** Revokes the shares with no page of their own that `before` listed and no live collection lists now. */
+  function revokeOrphans(before) {
+    const revoked = [];
+    for (const id of new Set(before)) {
+      const s = shares.get(id);
+      if (!s || s.status !== 'live' || s.visibility !== 'collection') continue;
+      if (liveCollectionsOf(id).length) continue;
+      s.status = 'revoked';
+      s.live = null;
+      s.pending = null;
+      revoked.push(id);
+    }
+    return revoked;
+  }
+
+  /** Checks a collection's list as the service does; answers the refusal and returns null, or the list. */
+  function checkItems(raw, sections, res) {
+    if (!Array.isArray(raw)) {
+      fail(res, 400, 'invalid_request', 'items: a list.');
+      return null;
+    }
+    if (raw.length > collectionItemsMax) {
+      fail(res, 413, 'too_large', 'Too many artifacts in one collection.', { limit: 'collection_items', value: raw.length });
+      return null;
+    }
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (!item || typeof item.share !== 'string' || (item.section !== undefined && item.section !== null && typeof item.section !== 'string')) {
+        fail(res, 400, 'invalid_request', 'items: each one { share, section? }.');
+        return null;
+      }
+      if (seen.has(item.share)) {
+        fail(res, 400, 'invalid_request', `${item.share} is listed twice.`);
+        return null;
+      }
+      if (item.section != null && !sections.includes(item.section)) {
+        fail(res, 400, 'invalid_request', `No section ${item.section}.`);
+        return null;
+      }
+      const s = shares.get(item.share);
+      if (!s || s.owner !== user.id) {
+        fail(res, 404, 'not_found', 'No such share.', { share: item.share });
+        return null;
+      }
+      if (s.status !== 'live') {
+        fail(res, 409, 'conflict', `The share ${s.id} is ${s.status}.`, { share: s.id, status: s.status });
+        return null;
+      }
+      seen.add(item.share);
+      out.push({ share: item.share, ...(item.section != null ? { section: item.section } : {}) });
+    }
+    return out;
+  }
+
+  /** A collection's title, description and sections as the service checks them; the refusal is answered and null returned. */
+  function checkFields(body, res, creating) {
+    const out = {};
+    if (creating || body.title !== undefined) {
+      if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 200) {
+        fail(res, 400, 'invalid_request', 'title: 1 to 200 characters.');
+        return null;
+      }
+      out.title = body.title;
+    }
+    if (body.description !== undefined) {
+      if (body.description !== null && (typeof body.description !== 'string' || body.description.length > 2000)) {
+        fail(res, 400, 'invalid_request', 'description: at most 2000 characters, or null.');
+        return null;
+      }
+      out.description = body.description || null;
+    }
+    if (body.sections !== undefined) {
+      if (!Array.isArray(body.sections) || body.sections.length > 50 || body.sections.some((x) => typeof x !== 'string' || !x.trim() || x.length > 200) || new Set(body.sections).size !== body.sections.length) {
+        fail(res, 400, 'invalid_request', 'sections: at most 50 distinct names.');
+        return null;
+      }
+      out.sections = [...body.sections];
+    }
+    return out;
+  }
 
   const send = (res, status, body, headers = {}) => {
     if (body === undefined) {
@@ -290,8 +413,18 @@ export async function startFakeShareServer(options = {}) {
     const page = /^\/a\/([^/]+)$/.exec(path);
     if (method === 'GET' && page) {
       const s = shares.get(decodeURIComponent(page[1]));
-      const status = s?.status === 'live' ? 200 : s?.status === 'removed' ? 410 : 404;
+      // A share with no page of its own is reached only through its collections.
+      const status = s?.status === 'live' && s.visibility !== 'collection' ? 200 : s?.status === 'removed' ? 410 : 404;
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : '<!doctype html><p>Not here.</p>');
+      return;
+    }
+    const inCollection = /^\/c\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+    if (method === 'GET' && inCollection) {
+      const c = collections.get(decodeURIComponent(inCollection[1]));
+      const member = inCollection[2] ? decodeURIComponent(inCollection[2]) : null;
+      const live = c?.status === 'live' && (!member || (c.items.some((i) => i.share === member) && shares.get(member)?.status === 'live'));
+      const status = live ? 200 : c?.status === 'removed' ? 410 : 404;
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(live ? `<!doctype html><title>${c.title.replace(/[<&]/g, '')}</title><p>A collection.</p>` : '<!doctype html><p>Not here.</p>');
       return;
     }
     if (method === 'POST' && path === '/api/v1/device/start') {
@@ -328,8 +461,15 @@ export async function startFakeShareServer(options = {}) {
       return fail(res, 401, 'unauthorized', 'Sign in again.');
     }
     if (method === 'GET' && path === '/api/v1/me') {
-      const mine = [...shares.values()].filter((s) => s.status === 'live' || s.status === 'pending');
-      return send(res, 200, { user: who.user, device: who.device, limits: accountLimits, ...(options.capabilities !== undefined ? { capabilities: options.capabilities } : {}), usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) } });
+      const mine = [...shares.values()].filter((s) => s.owner === user.id && (s.status === 'live' || s.status === 'pending'));
+      const liveCollections = [...collections.values()].filter((c) => c.status === 'live').length;
+      return send(res, 200, {
+        user: who.user,
+        device: who.device,
+        limits: accountLimits,
+        ...(options.capabilities !== undefined ? { capabilities: options.capabilities } : {}),
+        usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0), collections: liveCollections },
+      });
     }
     if (method === 'POST' && path === '/api/v1/device/revoke') {
       tokens.delete(auth.replace(/^Bearer /, ''));
@@ -338,22 +478,110 @@ export async function startFakeShareServer(options = {}) {
     if (method === 'POST' && path === '/api/v1/shares') {
       const body = await json();
       if (!body || typeof body.title !== 'string') return fail(res, 400, 'invalid_request', 'title');
-      const live = [...shares.values()].filter((s) => s.status !== 'revoked');
+      if (body.visibility !== undefined && body.visibility !== 'link' && body.visibility !== 'collection') return fail(res, 400, 'invalid_request', 'visibility: link or collection');
+      const live = [...shares.values()].filter((s) => s.owner === user.id && s.status !== 'revoked');
       if (live.length >= accountLimits.shares) return fail(res, 403, 'quota_exceeded', 'You have as many shares as your account allows.', { limit: 'shares', value: live.length + 1 });
       const checked = checkManifest(body.manifest, res);
       if (!checked) return;
       const now = new Date().toISOString();
-      const share = { id: id20(), title: body.title.slice(0, 200), type: body.manifest.type, status: 'pending', allow_copy: body.allow_copy !== false, created_at: now, updated_at: now, live: null, pending: null, blobs: new Map() };
+      const share = {
+        id: id20(),
+        owner: user.id,
+        title: body.title.slice(0, 200),
+        type: body.manifest.type,
+        status: 'pending',
+        allow_copy: body.allow_copy !== false,
+        visibility: body.visibility ?? 'link',
+        created_at: now,
+        updated_at: now,
+        live: null,
+        pending: null,
+        blobs: new Map(),
+      };
       shares.set(share.id, share);
       const content = pending(share, body.manifest, checked.viewer);
       return send(res, 201, { share: shareView(share), content });
     }
     if (method === 'GET' && path === '/api/v1/shares') {
       const all = url.searchParams.get('all') === '1';
-      return send(res, 200, { shares: [...shares.values()].filter((s) => all || s.status !== 'revoked').reverse().map(shareView) });
+      return send(res, 200, { shares: [...shares.values()].filter((s) => s.owner === user.id && (all || s.status !== 'revoked')).reverse().map(shareView) });
+    }
+    if (method === 'POST' && path === '/api/v1/collections') {
+      const body = await json();
+      if (!body || typeof body !== 'object') return fail(res, 400, 'invalid_request', 'A collection.');
+      const fields = checkFields(body, res, true);
+      if (!fields) return;
+      const sections = fields.sections ?? [];
+      const items = checkItems(body.items ?? [], sections, res);
+      if (!items) return;
+      if (body.cover !== undefined && body.cover !== null && !items.some((i) => i.share === body.cover)) return fail(res, 400, 'invalid_request', 'cover: one of the items.');
+      const live = [...collections.values()].filter((c) => c.status === 'live').length;
+      if (live >= accountLimits.collections) return fail(res, 403, 'quota_exceeded', 'You have as many collections as your account allows.', { limit: 'collections', value: live + 1 });
+      const today = new Date().toISOString().slice(0, 10);
+      const madeToday = [...collections.values()].filter((c) => c.created_at.slice(0, 10) === today).length;
+      if (madeToday >= accountLimits.new_collections_per_day) return fail(res, 429, 'rate_limited', 'Too many new collections today.', { limit: 'new_collections_per_day', value: madeToday + 1 });
+      const now = new Date().toISOString();
+      const c = { id: id20(), title: fields.title, description: fields.description ?? null, sections, cover: body.cover ?? null, status: 'live', items, created_at: now, updated_at: now };
+      collections.set(c.id, c);
+      return send(res, 201, { collection: collectionView(c) });
+    }
+    if (method === 'GET' && path === '/api/v1/collections') {
+      const all = url.searchParams.get('all') === '1';
+      return send(res, 200, { collections: [...collections.values()].filter((c) => all || c.status === 'live').reverse().map(collectionView) });
+    }
+    const col = /^\/api\/v1\/collections\/([^/]+)(\/items)?$/.exec(path);
+    if (col) {
+      const c = collections.get(decodeURIComponent(col[1]));
+      if (!c) {
+        req.resume();
+        return fail(res, 404, 'not_found', 'No such collection.');
+      }
+      if (!col[2] && method === 'GET') return send(res, 200, { collection: collectionView(c) });
+      if (!col[2] && method === 'DELETE') {
+        req.resume();
+        const before = c.items.map((i) => i.share);
+        c.status = 'revoked';
+        c.updated_at = new Date().toISOString();
+        return send(res, 200, { collection: collectionView(c), revoked: revokeOrphans(before) });
+      }
+      if (c.status !== 'live') {
+        req.resume();
+        return fail(res, 409, 'conflict', `This collection is ${c.status}.`, { status: c.status });
+      }
+      if (!col[2] && method === 'PATCH') {
+        const body = await json();
+        if (!body || typeof body !== 'object') return fail(res, 400, 'invalid_request', 'A change.');
+        const fields = checkFields(body, res, false);
+        if (!fields) return;
+        if (body.cover !== undefined && body.cover !== null && !c.items.some((i) => i.share === body.cover)) return fail(res, 400, 'invalid_request', 'cover: one of the items.');
+        if (fields.title !== undefined) c.title = fields.title;
+        if (fields.description !== undefined) c.description = fields.description;
+        if (fields.sections !== undefined) {
+          c.sections = fields.sections;
+          for (const i of c.items) if (i.section != null && !c.sections.includes(i.section)) delete i.section;
+        }
+        if (body.cover !== undefined) c.cover = body.cover;
+        c.updated_at = new Date().toISOString();
+        return send(res, 200, { collection: collectionView(c) });
+      }
+      if (col[2] && method === 'PUT') {
+        const body = await json();
+        const items = checkItems(body?.items, c.sections, res);
+        if (!items) return;
+        const before = c.items.map((i) => i.share);
+        const same = JSON.stringify(before.map((share, n) => [share, c.items[n].section ?? null])) === JSON.stringify(items.map((i) => [i.share, i.section ?? null]));
+        c.items = items;
+        if (c.cover && !items.some((i) => i.share === c.cover)) c.cover = null;
+        if (!same) c.updated_at = new Date().toISOString();
+        return send(res, 200, { collection: collectionView(c), revoked: revokeOrphans(before) });
+      }
+      req.resume();
+      return fail(res, 404, 'not_found', 'No such route.');
     }
     let m = /^\/api\/v1\/shares\/([^/]+)(\/.*)?$/.exec(path);
-    const share = m ? shares.get(decodeURIComponent(m[1])) : null;
+    const found = m ? shares.get(decodeURIComponent(m[1])) : null;
+    // Another person's share is not there for this caller.
+    const share = found && found.owner === user.id ? found : null;
     if (!m || !share) {
       req.resume();
       return fail(res, 404, 'not_found', 'No such share.');
@@ -365,6 +593,10 @@ export async function startFakeShareServer(options = {}) {
       if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.');
       if (typeof body?.title === 'string') share.title = body.title.slice(0, 200);
       if (typeof body?.allow_copy === 'boolean') share.allow_copy = body.allow_copy;
+      if (body?.visibility !== undefined) {
+        if (body.visibility !== 'link' && body.visibility !== 'collection') return fail(res, 400, 'invalid_request', 'visibility: link or collection');
+        share.visibility = body.visibility;
+      }
       return send(res, 200, { share: shareView(share) });
     }
     if (rest === '' && method === 'DELETE') {
@@ -448,7 +680,23 @@ export async function startFakeShareServer(options = {}) {
     uploads,
     contentRequests,
     shares,
+    collections,
     tokens,
+    /** A live share of another person (never one the caller may list in a collection); its id. */
+    addForeignShare: (title = 'Not yours') => {
+      const now = new Date().toISOString();
+      const id = id20();
+      shares.set(id, { id, owner: 'usr_other', title, type: 'page', status: 'live', allow_copy: true, visibility: 'link', created_at: now, updated_at: now, live: null, pending: null, blobs: new Map() });
+      return id;
+    },
+    /** The service takes a collection down (`removed`, with `reason`). */
+    takeDownCollection: (id, reason = 'Taken down for a test.') => {
+      const c = collections.get(id);
+      if (!c) return false;
+      c.status = 'removed';
+      c.removed_reason = reason;
+      return true;
+    },
     approve: () => {
       const d = pendingDevice();
       if (d) d.state = 'approved';
