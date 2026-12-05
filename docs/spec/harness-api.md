@@ -475,3 +475,39 @@ Refusals are errors with the usual body `{ code, message }`:
 | `moved_elsewhere` | 409 | the `from` given is not where the item is now |
 
 `folders/changed` ([events](#events)) says folders changed, so you read `folders` again.
+
+### On a site
+
+A site (`packages/host`, [its README](../../packages/host/README.md#library-folders)) answers the same route names as its
+Library API, for the signed-in person, with the session cookie in place of the daemon's token, and with more in the same
+shapes. This computer's daemon never sends or asks for any of it.
+
+- A `FolderView` also has `role` (`owner`, `editor`, `commenter` or `viewer`: `owner` for the person's own folders and for
+  a site admin; for anyone else the highest role a share or an opened link of the folder, or of a folder it is in, gives)
+  and, for a folder in someone else's tree, `owner` (`{ id, name }`). `shared` is true when the folder is shared by itself,
+  by a share or by an open link while its general access is `link`. `can` follows the role: for `owner` all of `add_artifact`,
+  `add_child`, `delete`, `delete_keeps`, `move`, `rename` and `share`; for `editor` `add_artifact` and `add_child`; for the
+  others nothing. A folder's `path` stops at the highest folder the person can see. Pinning is the person's own, whatever
+  their role.
+- `ArtifactView.role` includes what the folder an artifact is in gives, and `ArtifactView.folderId` is the folder only
+  when the person has a role on it, else `null` (an artifact shared with them by itself is at their top level).
+- `folders.move` takes `confirm`. A move that changes who can open what is moved (it joins or leaves shared folders) is
+  refused with 409 `move_preview_required` until the request carries the `digest` of the preview as `confirm`; the
+  error's body has the preview at its top level beside `code` and `message`: `{ code, message, preview: { gains: { people, link },
+  loses: { people, link }, from, to, digest } }`. `gains` and `loses` count the people (a person, an address, a domain or a
+  group each) and say whether an open link reaches it through the folders it joins or leaves; `from` and `to` are the names
+  of the folder it is in now and the one it goes to (`null`: the top level); `digest` changes when any of that does. A
+  `confirm` that is not the preview's now is 409 `move_preview_stale` with the new `preview`. A move that changes nobody's
+  access needs no `confirm`. Only an artifact's owner moves it (403 `not_granted` otherwise), into a folder whose `can` has
+  `add_artifact`; a folder moves only inside its owner's tree (`folder_closed` otherwise).
+- `GET folder.share?id=` and `POST folder.share` read and change a folder's sharing. The `POST` body is
+  `{ id, access?, members?, links?, reset? }`: `access` is `restricted` or `link`; `members` maps a member id (as an
+  artifact's `artifact.share`: `user:<id>`, `email:<address>`, `domain:<name>`, `group:<provider>:<name>`) to `editor`, `commenter`, `viewer` or `null`
+  (remove); `links` maps a role to on or off; `reset` lists roles whose link gets a new address. It is checked whole before
+  any of it applies, and answers the new view. The view is `{ id, name, links, cloud, inherited }`: `links` and `cloud`
+  as an artifact's `ShareView` (`cloud` has `url` (the folder's page, `/f/<id>`), `access`, `owner`, `members` and
+  `canManage`, and no `settings`), and `inherited`, the shared folders above, nearest first and only those the reader has a
+  role on, each `{ id, name, access, members }`. Only the folder's owner or a site admin signed in as a person changes it
+  (403 `not_granted`); `guests`, `settings` and `lan` are refused as 400 (`invalid_argument`, `unsupported`).
+- A person with no role on a folder gets 404 `not_found` from every folder route. `folders/changed` goes only to signed-in
+  people's event streams.

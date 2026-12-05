@@ -420,6 +420,37 @@ at a file that exists in this repository.
   `PageHost.create(type, into)` / `folderLink` for New in a folder and Copy link. The daemon's page wires them to the
   routes and keeps the folder in the address (`#folder/<id>`, `hashOfFolder` in
   `packages/shell/src/home/library/page.ts`). The user guide is `docs/library.md`; `e2e/library-folders.test.mjs` drives it.
+- **Library folders on a site** (migration 14; `packages/host/src/core/catalog/folders.ts`, `authz/folders.ts`,
+  `app/folders.ts`, `app/folder-share.ts`): the same route names and shapes, answered per signed-in person (`folderAsker`).
+  `folders` holds each person's tree (one owner a tree: a folder an editor makes in someone else's is the tree owner's,
+  `created_by` says who), `artifacts.folder_id` the artifact's place, and `folder_grants`, `folder_links`,
+  `folder_guests` and `folder_pins` the sharing, shaped as the artifact's `grants`, `links` and link members so no
+  query over those by `artifact_id` changes. `folderRoles` (`authz/folders.ts`) gives a person's role on a folder: the
+  tree's owner and site admins are `owner`; anyone else the highest of the folder's and every ancestor's shares
+  (`grantMatches`, as an artifact's) and the folder links they opened while the link is on and the folder's general
+  access is `link` (capped at `linkMaxRole`); link guests of an artifact and anonymous visitors have none. `explainedRole`
+  (`authz/roles.ts`) takes the role on the folder an artifact is in with the artifact's own (the higher; the tree's
+  owner is an `editor` of what others put in). Invalidation: every write that changes who may open what raises
+  `grants_version` of each artifact in the subtree with one statement (`bumpSubtree`, a `WITH RECURSIVE` over ids, so the
+  parameters do not grow with the tree) in the same batch and hands the ids back; the routes then `ctx.access.invalidate`,
+  refresh the page connections (all at once past `REFRESH_EACH_MAX`, 50) and emit `access-changed`, and `folders-changed`
+  (`folders/changed` on the signed-in people's library streams). The query count stays fixed
+  (`app-library-cost.test.ts`, `app-folders-cost.test.ts`): neither the artifact list nor the folder list
+  asks more queries as folders are added. `folders.move` asks `movePreview` (people and open links gained and lost through the two chains, a `digest` of
+  them; only a real difference asks) and answers `move_preview_required` / `move_preview_stale` with the preview until
+  `confirm` is its digest, then asks the guard `folder.move`; `folder.share` (`GET` and `POST`) is the artifact share
+  route's shape without guests and settings, checked whole, asking the guard `folder.share`; the audit actions are
+  `folder.create`, `folder.rename`, `folder.delete`, `folder.share`, `folder.join` and `folder.move`, and no
+  `share.changed` or `share.invited` event is sent. `/f/:id` serves the home page with `HomeBoot.folderPage`, and
+  `/s/<token>` of a folder link joins a signed-in person (`folderLinkVisit`). Both routers register all of it
+  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`). The site's home page draws its Artifacts tab with
+  the library page: `SiteLibrary` (`packages/shell/src/home/components/SiteLibrary.tsx`) wires `ArtifactsPage` to
+  `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
+  keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
+  Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
+  Not built: anonymous visitors opening a folder by its link, a link between a computer's folders and a site's, public
+  folders, and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
   says `empty` (no `detect` file) and `shellBoot` returns before opening the page, and the Shell shows `EmptyArtifact`

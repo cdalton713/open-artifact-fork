@@ -7,7 +7,9 @@ Open Artifacts of their own and no account. The artifact stays on your computer;
 files and serves them at the link until you stop sharing.
 
 This is not the same as [putting artifacts on a site](hosting.md): a site is a server you run, where people sign in,
-comment and edit together. A share is one read-only copy at the official share service.
+comment and edit together. A share is one read-only copy at the official share service. (On a site you can also share a whole folder of
+artifacts with people who sign in, with a role each: [Folders on a site](library.md#folders-on-a-site). That is not a
+share to the web and has nothing to do with this page.)
 
 You share from the **Share** button of the artifact's page (and of Desktop), or from the command line. Both use the
 same daemon routes, so what you set in one shows in the other.

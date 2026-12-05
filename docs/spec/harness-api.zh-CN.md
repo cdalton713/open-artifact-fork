@@ -376,3 +376,25 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | `moved_elsewhere` | 409 | 传的 `from` 不是这一项现在所在的位置 |
 
 `folders/changed`（[事件](#事件)）表示文件夹变了，请重新读一遍 `folders`。
+
+### 在站点上
+
+站点（`packages/host`，[它的 README](../../packages/host/README.md#library-folders)）的 Library API 用同样的路由名，面向登录的人回答，用会话 cookie 代替 daemon 的令牌，并在同样的形状里多了一些东西。这台电脑的 daemon 从不发送也不要求这些。
+
+- `FolderView` 还有 `role`（`owner`、`editor`、`commenter` 或 `viewer`：这个人自己的文件夹和站点管理员是 `owner`；其他人取文件夹本身或它所在文件夹的分享、
+  已打开的链接所给的最高角色），以及在别人的树里的文件夹上有 `owner`（`{ id, name }`）。文件夹自己被分享（有分享，或一般访问权限是 `link` 且有开着的链接）时，
+  `shared` 为 true。`can` 跟着角色走：`owner` 有 `add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename` 和 `share` 全部；`editor` 有 `add_artifact` 和 `add_child`；其余没有。
+  文件夹的 `path` 到这个人能看到的最上一层为止。置顶是每个人自己的，不管什么角色。
+- `ArtifactView.role` 包含作品所在文件夹给的角色；`ArtifactView.folderId` 只在这个人对那个文件夹有角色时才是它，否则是 `null`（单独分享给他的作品在他的最上层）。
+- `folders.move` 接受 `confirm`。会改变谁能打开的移动（它加入或离开共享文件夹）会被 409 `move_preview_required` 拒绝，直到请求把预览的 `digest` 当作 `confirm` 带上；
+  错误体里，预览在顶层，和 `code`、`message` 并列：`{ code, message, preview: { gains: { people, link }, loses: { people, link }, from, to, digest } }`。
+  `gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否有开着的链接通过它要加入或离开的文件夹到达它；`from` 和 `to` 是它现在所在文件夹和要去的文件夹的名字（`null`：最上层）；
+  这些里任何一项变了，`digest` 就变。`confirm` 不再是现在预览的 `digest` 时，答 409 `move_preview_stale`，带新的 `preview`。不改变任何人访问权限的移动不需要 `confirm`。
+  只有作品的所有者能移动作品（否则 403 `not_granted`），目标文件夹的 `can` 要有 `add_artifact`；文件夹只能在它所有者的树里移动（否则 `folder_closed`）。
+- `GET folder.share?id=` 和 `POST folder.share` 读取和修改文件夹的分享。`POST` 的请求体是 `{ id, access?, members?, links?, reset? }`：`access` 是 `restricted` 或 `link`；
+  `members` 把成员 id（和作品的 `artifact.share` 一样：`user:<id>`、`email:<地址>`、`domain:<域名>`、`group:<提供方>:<名称>`）对应到 `editor`、`commenter`、`viewer` 或 `null`（移除）；
+  `links` 把角色对应到开或关；`reset` 列出要换新地址的链接角色。整个请求先检查完才应用，并返回新的视图。视图是 `{ id, name, links, cloud, inherited }`：
+  `links` 和 `cloud` 同作品的 `ShareView`（`cloud` 有 `url`（文件夹的页面，`/f/<id>`）、`access`、`owner`、`members` 和 `canManage`，没有 `settings`），
+  `inherited` 是上层的共享文件夹，最近的在前，只列读者有角色的，每项 `{ id, name, access, members }`。只有文件夹的所有者或以个人身份登录的站点管理员能改（否则 403 `not_granted`）；
+  `guests`、`settings` 和 `lan` 会被 400 拒绝（`invalid_argument`、`unsupported`）。
+- 对文件夹没有角色的人，每个文件夹路由都答 404 `not_found`。`folders/changed` 只发给登录的人的事件流。
