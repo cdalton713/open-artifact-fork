@@ -229,6 +229,8 @@ export interface WebShareAccountLimits {
   new_shares_per_day: number;
   /** Live collections an account may have (`collections.ts`); absent from a service without collections. */
   collections?: number;
+  /** Collections created per UTC day, stopped ones included; absent from a service without collections. */
+  new_collections_per_day?: number;
 }
 
 /** `GET /api/v1/me`. */
