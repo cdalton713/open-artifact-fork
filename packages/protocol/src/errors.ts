@@ -15,6 +15,11 @@ export type OpenArtifactsErrorCode =
   | 'not_found'
   | 'unauthorized'
   | 'not_granted'
+  /**
+   * A Link token without a scope the route needs (`link.share` without `share`): the computer was connected before
+   * the site offered it, and connecting it again asks the person for it.
+   */
+  | 'scope_missing'
   | 'conflict'
   | 'duplicate'
   | 'too_large'

@@ -412,6 +412,49 @@ test('an administrator mints a preset Link token (the CLI\'s link-token); nobody
   }
 });
 
+test('on the Worker a linked computer reads and changes its own artifact\'s sharing (link.share), with the share scope only', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const board = await app.artifact(ada.user, { title: 'Retro' });
+    const bobs = await app.artifact(bob.user, { title: 'Bob\'s' });
+    const issue = async (scopes: string[]): Promise<Record<string, string>> => ({
+      authorization: `Bearer ${(await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Ada laptop', scopes, accessTtlMs: 3600_000 })).accessToken}`,
+    });
+    const withShare = await issue(['link', 'share']);
+    const linkOnly = await issue(['link']);
+    const share = `${LINK_API_PREFIX}${LINK_ROUTES.share}`;
+
+    const hello = (await (await app.fetch(`${LINK_API_PREFIX}${LINK_ROUTES.hello}`, { headers: withShare })).json()) as { features?: { share?: number }; scopes?: string[] };
+    assert.equal(hello.features?.share, 1);
+    assert.deepEqual(hello.scopes, ['link', 'share']);
+
+    const read = await app.fetch(`${share}?id=${board.id}`, { headers: withShare });
+    assert.equal(read.status, 200);
+    const site = async (): Promise<unknown> => (await app.fetch(`/api/open-artifacts.artifact.share?id=${board.id}`, { cookie: ada.cookie })).json();
+    assert.deepEqual(await read.json(), await site());
+
+    const changed = await app.fetch(share, { body: { id: board.id, access: 'link', members: { 'email:new@example.org': 'viewer' } }, origin: null, headers: withShare });
+    assert.equal(changed.status, 200, await changed.clone().text());
+    const view = (await changed.json()) as { cloud?: { access: string; members: Array<{ id: string }> } };
+    assert.equal(view.cloud?.access, 'link');
+    assert.ok(view.cloud?.members.some((m) => m.id === 'email:new@example.org'));
+    assert.deepEqual(view, await site());
+    const audit = (await app.catalog.listAudit({ artifactId: board.id })).filter((row) => row.action === 'share.change');
+    assert.deepEqual(audit.map((row) => [row.actorKind, (row.detail as { via?: string }).via, (row.detail as { device?: string }).device]), [['agent', 'link', 'Ada laptop']]);
+
+    const missing = await app.fetch(`${share}?id=${board.id}`, { headers: linkOnly });
+    assert.equal(missing.status, 403);
+    assert.equal(((await missing.json()) as { code: string }).code, 'scope_missing');
+    assert.equal((await app.fetch(`${share}?id=${bobs.id}`, { headers: withShare })).status, 404);
+    assert.equal((await app.fetch(share, { body: { id: bobs.id, access: 'public' }, origin: null, headers: withShare })).status, 404);
+    assert.equal((await app.catalog.getArtifact(bobs.id))!.generalAccess, 'restricted');
+  } finally {
+    await app.close();
+  }
+});
+
 /** The one-domain layout: app and content hosts under `oa.localhost` (`OA_CONTENT_SAME_SITE`). */
 const SAME_SITE_ENV = { OA_APP_ORIGIN: 'http://app.oa.localhost:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa.localhost:4900', OA_CONTENT_SAME_SITE: 'true' };
 

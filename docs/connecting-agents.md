@@ -106,7 +106,8 @@ The page says, with your own code:
 > **Link a computer** — Open Artifacts daemon asks to be linked to your account. It says it is open-artifacts 0.16.1.
 > Code: HRHX-MHGN. You are signed in as Owner. Once linked, it can publish artifacts to this site and read and change
 > the artifacts you own here, and it hears comments and requests sent to your agent. Only approve a code you started
-> yourself.
+> yourself. It can also change who may open the artifacts you own here: share them with people, turn their links on or
+> off, and make them public where this site allows it.
 
 Check the code matches, then **Approve**. The terminal then prints:
 
@@ -115,6 +116,16 @@ Linked work (https://artifacts.example.com) as Owner.
 ```
 
 (`Owner` is the owner-key account's name; other accounts show their name or email.)
+
+**What the computer may do once linked.** It publishes, syncs and unpublishes the artifacts you own on the site, and
+hears your agent's comments and requests. It may also read and change the sharing of those artifacts (who they are
+shared with, the general access, the role links and their guests, the export and ask-the-agent settings), so the Share
+panel on your computer manages a published artifact without opening the site. That goes through the site's own rules:
+its limits (`OA_LINK_MAX_ROLE`, `OA_PUBLIC_ACCESS`), its plugins' `share.change` guard, and its audit log, which names
+the computer. It never manages an artifact someone else owns, even one shared with you. A computer linked before a site
+offered this keeps working for everything else, but it may not change sharing until it is connected to the site again
+and you approve it once more (the site answers it `scope_missing`). A token made in advance (`link-token`, below) does
+not carry it either.
 
 **Without a browser at all (tests only).** The approval is an ordinary form post, so a script that holds a session
 cookie of the person can approve the code. This is how the run for this guide approved it, with the owner key the

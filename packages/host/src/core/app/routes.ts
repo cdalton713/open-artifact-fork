@@ -25,7 +25,7 @@ import { authRoutes, signInRefusedAnswer } from '../auth/routes.ts';
 import { authenticate, hasBearer } from '../auth/session.ts';
 import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
-import { LINK_SCOPE } from '../link/services.ts';
+import { LINK_SCOPE, LINK_SHARE_SCOPE } from '../link/services.ts';
 import { assertSameOrigin, errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
 import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
@@ -147,7 +147,8 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
   const presented = /^Bearer\s+(\S+)/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1];
   const record = presented ? await ctx.catalog.findAgentTokenByAccess(presented).catch(() => undefined) : undefined;
   const link = record?.scopes.includes(LINK_SCOPE) ?? false;
-  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE) ?? false;
+  // A Link token's own scopes (`link`, `share`) do not make it an MCP token; any other scope is an MCP one.
+  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE && scope !== LINK_SHARE_SCOPE) ?? false;
   const browser = 'This route takes a signed-in browser (or a share link\'s guest), with no Authorization header.';
   let message: string;
   let fix: string;

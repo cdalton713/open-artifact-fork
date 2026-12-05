@@ -15,6 +15,11 @@
  *
  * `import` takes a new id, or the id of an artifact the same person unpublished (in their trash): that one is
  * replaced, its folder, sharing, links, guests and pins gone. Any other id in use is a `conflict`.
+ *
+ * `share` (where the platform gives `services.share`) reads and changes an artifact's sharing as the site's own Share
+ * panel does (`app/share.ts`: the same view, checks, limits, `share.change` guard, audit entry and events), for a
+ * token that also has the `share` scope (else 403 `scope_missing`) and only on the token user's own artifacts. Only a
+ * Link token reaches it: MCP tokens never carry the `link` scope, and the app's own routes refuse every Bearer token.
  */
 
 import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
@@ -22,11 +27,12 @@ import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
 import { accountCapsOf } from '../app/discovery.ts';
+import { changeShare, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
 import { linkTypeRoutes } from './types-routes.ts';
-import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, type LinkServices } from './services.ts';
+import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, LINK_SHARE_SCOPE, type LinkServices } from './services.ts';
 
 /** How often a comment keeps an event stream open through proxies, ms. */
 export const LINK_HEARTBEAT_MS = 25_000;
@@ -115,6 +121,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         requests: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
+        ...(services.share ? { share: 1 as const } : {}),
       };
       const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
@@ -125,6 +132,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         ...(Object.keys(features).length ? { features } : {}),
         ...(services.siteTypes ? { typesPublish: ctx.config.typesPublish ?? 'admins' } : {}),
         ...(capabilities ? { capabilities } : {}),
+        scopes: [...agent.scopes],
       };
       // Both markers: a daemon from before the rename checks `openArtifact === 1`.
       return json(withLegacyMarker(hello));
@@ -307,6 +315,56 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   );
 
   linkTypeRoutes(router, services.siteTypes, withAgent<C>);
+
+  const share = services.share;
+  if (share) {
+    /** The context the Share panel's code reads, over this request's and the Link services'. */
+    const shareCtx = (ctx: BaseCtx): ShareCtx => ({
+      config: ctx.config,
+      catalog: ctx.catalog,
+      now: () => ctx.now(),
+      log: (line) => ctx.log(line),
+      ...(ctx.plugins ? { plugins: ctx.plugins } : {}),
+      ...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+      events: services.events,
+      refreshAccess: (id) => services.refreshAccess(id),
+      connected: (id) => share.connected(id),
+    });
+    /** The token must carry the `share` scope too: one approved before the site offered sharing does not. */
+    const needShareScope = (agent: AgentPrincipal): void => {
+      if (agent.scopes.includes(LINK_SHARE_SCOPE)) return;
+      throw httpError('scope_missing', 'This computer was connected to the site before it could change sharing from here, so it may not.', {
+        status: 403,
+        fix: 'Connect this computer to the site again (and approve it): the approval lets it change the sharing of your artifacts.',
+      });
+    };
+    // The owner as the site's Share panel shows them: every link (made on first look), every member's address.
+    const owner = { role: 'owner', manager: true } as const;
+
+    router.get(
+      route(LINK_ROUTES.share),
+      withAgent<C>(async (request, ctx, agent) => {
+        needShareScope(agent);
+        const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
+        return json(await shareViewOf(shareCtx(ctx), artifact, owner));
+      }),
+    );
+
+    router.post(
+      route(LINK_ROUTES.share),
+      withAgent<C>(async (request, ctx, agent) => {
+        needShareScope(agent);
+        const body = await readJson<unknown>(request, SHARE_BODY_BYTES);
+        if (!isRecord(body) || typeof body.id !== 'string') throw invalid('The body is {id, …changes} (a ShareRequest).');
+        const artifact = await ownedArtifact(ctx, agent, body.id);
+        const context = shareCtx(ctx);
+        await changeShare(context, artifact, { via: 'link', principal: agent }, body, (changes) => guards.share(ctx, agent, artifact, { changes, via: 'link' }));
+        const after = await ctx.catalog.getArtifact(artifact.id);
+        if (!after || after.trashedAt !== null) throw httpError('not_found', 'The artifact is gone.', { status: 404 });
+        return json(await shareViewOf(context, after, owner));
+      }),
+    );
+  }
 
   router.post(
     route(LINK_ROUTES.ack),

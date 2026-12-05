@@ -322,7 +322,10 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 ## Roles and sharing
 
 - Each artifact has one **owner**. The owner and the site's admins decide who can open it, in the Share panel on the
-  site.
+  site. The owner can also do it from the Share panel on their own computer, through the computer linked to the site
+  (`link.share`): only for artifacts they own, under the same limits, plugin guards and audit log as on the site, and
+  only once they approved that computer on a site that offers it (the approval page says the computer may change
+  sharing). A computer linked before must be connected again to get it. The site's MCP tools cannot change sharing.
 - People get a role: **editor**, **commenter** or **viewer**. A role can go to an email, a whole email domain, or a
   sign-in group.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account

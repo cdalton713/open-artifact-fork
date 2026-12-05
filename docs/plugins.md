@@ -1117,7 +1117,7 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `artifact.import` | `{type: null, bytes, via: 'library'}` | an upload on the home page, before it is unpacked (a computer's publish is `link.publish`) |
 | `artifact.delete` | `{permanent}` | to the trash, deleting from the trash, unpublishing, an agent's delete |
 | `artifact.export` | `{format}` | downloading the artifact's `.zip` (from the site, or by a computer) |
-| `share.change` | `{changes}` (as in `share.changed`) | any change to who may open it |
+| `share.change` | `{changes, via}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |

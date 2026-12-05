@@ -468,6 +468,11 @@ again. Without a token, the daemon still adds the remote and shows an approval l
 `open-artifacts remote status`, in the Share panel and once to the agent. `link-token --revoke <id>` signs that
 computer out.
 
+A token made this way publishes and syncs, but it does not let the computer change the sharing of the person's
+artifacts (`link.share`, the `share` scope): only a computer the person approved on the site's approval page may, as
+that page tells them. The same holds for a computer approved before the site offered it: it is connected again to get
+it.
+
 ## Remote MCP
 
 Agents that only reach the host over the network use `https://artifacts.example.com/mcp`, which speaks MCP over

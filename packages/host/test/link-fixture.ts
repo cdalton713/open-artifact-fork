@@ -57,6 +57,8 @@ export async function makeLinkHost(
     action?: LinkServices['action'];
     deviceRate?: { limit: number; windowMs: number };
     pages?: LinkServices['pages'];
+    /** Sharing from the linked computer (`link.share`); left out, the host offers none. */
+    share?: LinkServices['share'];
     /** Settings, as the host reads them from its environment (`OA_SITE_NAME`, `OA_LINK_MAX_ROLE`, …). */
     env?: Record<string, string>;
     /** Host plugins to run (each `{plugin}`, its `use` its id). */
@@ -123,6 +125,7 @@ export async function makeLinkHost(
     events,
     version: '0.0.0-test',
     ...(options.pages ? { pages: options.pages } : {}),
+    ...(options.share ? { share: options.share } : {}),
   };
   const stopFeed = startLinkFeed({ catalog, events, log: (line) => logs.push(line) });
   const started = startSitePlugins({

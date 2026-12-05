@@ -712,6 +712,17 @@ at a file that exists in this repository.
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
 
 - **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS` and `OA_LINK_MAX_ROLE`; the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
+- **Sharing from the linked computer** (`link.share`, `packages/host/src/core/link/routes.ts`): `GET ?id=` answers the
+  `ShareView` the site's own Share panel reads, `POST` a `ShareRequest` changes it, for the token user's own artifacts
+  only. Both run the panel's code in `core/app/share.ts` (`shareViewOf`, `changeShare`: the same checks, `OA_LINK_MAX_ROLE`
+  and `OA_PUBLIC_ACCESS`, the `share.change` guard with the token's agent principal and `via: 'link'`, the `share.change`
+  audit entry with `actorKind: 'agent'` and the device's label, the `share.changed` event). They need the token's
+  `share` scope (`LINK_SHARE_SCOPE`) beside `link`, else 403 `scope_missing`: device approvals from this version grant
+  it and the approval page says so; older tokens and preset ones (`link-token`, the admin API) do not, and a refresh
+  keeps a token's scopes (stored as JSON in `agent_tokens.scopes`, so no migration). `hello` says `scopes` and
+  `features.share` (registered only with `LinkServices.share`, which the Node host gives from `rooms.connected` and the
+  Worker from `ctx.connected`; the hub, which serves only the event stream, has none). MCP tokens never carry `link`, so
+  the site's MCP still cannot change sharing.
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,
   publisher, visibility, sha256, capabilities, network, `unpublished`). `SiteTypes` holds the rules, pure over a

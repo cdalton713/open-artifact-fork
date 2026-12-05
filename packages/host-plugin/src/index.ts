@@ -285,8 +285,12 @@ export interface GuardDetails {
   'artifact.delete': { permanent: boolean };
   /** A download of the artifact (`format`: `zip`, or an export format such as `pdf`, `pptx`, `png`). */
   'artifact.export': { format: string };
-  /** A change of who may open the artifact. */
-  'share.change': { changes: ShareChanges };
+  /**
+   * A change of who may open the artifact: on the site's Share panel (`via: 'site'`, the principal is the person), or
+   * from the owner's linked computer (`via: 'link'`, the principal is that computer's agent principal, its `user` the
+   * person). Hosts before `via` existed leave it out (read that as `site`).
+   */
+  'share.change': { changes: ShareChanges; via?: 'site' | 'link' };
   /** A local computer links to the host (the device sign-in). */
   'link.connect': { client: { name: string; harness?: string; version?: string } };
   /** A linked computer publishes or replaces an artifact. */

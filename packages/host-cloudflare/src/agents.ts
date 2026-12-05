@@ -152,6 +152,8 @@ export function cloudflareLinkServices(site: AgentSite, ctx: AppCtx): LinkServic
     action: (id, name, args) => site.room(id).action(name, args),
     contentTitle: (id, type) => site.room(id).contentTitle(type),
     refreshAccess: (id) => ctx.refreshAccess(id),
+    // Sharing from the linked computer (`link.share`), over the same services as the site's own Share panel.
+    share: { connected: (id) => ctx.connected(id) },
     // The hub keeps who is online (its Link streams); nothing here opens one.
     presence: { connected: () => undefined, disconnected: () => undefined, online: () => false },
     events: ctx.events,
