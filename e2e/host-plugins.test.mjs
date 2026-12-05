@@ -197,11 +197,13 @@ describe('host plugins on the Node host, behind a proxy', () => {
     });
 
     it("the group member's home page lists the owner's artifact with an editor's Rename", T, async () => {
-      const card = `document.querySelector('a[href="/a/${ctx.artifact.id}"]')?.closest('.group')`;
+      const card = `document.querySelector('[data-artifact="${ctx.artifact.id}"]')`;
       const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(MEMBER)}`, { ready: `!!(${card})`, ignore: IGNORE });
       const role = await page.evaluate(`fetch('/api/open-artifacts.artifacts').then(r => r.json()).then(b => b.artifacts.find(a => a.id === ${JSON.stringify(ctx.artifact.id)})?.role)`);
       assert.equal(role, 'editor');
-      const menu = `${card}?.querySelector('button[aria-label]')`;
+      // The card's More button shows while the mouse is over the card.
+      await page.hover(...(await page.evaluate(`(() => { const r = ${card}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)));
+      const menu = `${card}?.querySelector('.oa-actions .oa-act[aria-haspopup=menu]')`;
       assert.ok(await page.waitFor(menu, 10000), 'the card has no menu button');
       const at = await page.evaluate(`(() => { const e = ${menu}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       await page.click(...at);

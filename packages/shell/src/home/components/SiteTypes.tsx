@@ -15,7 +15,7 @@ import { Button, Dialog, EmptyState, Segmented, toast } from '@openartifactsai/u
 import { ago } from '../../lib/format.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
 import { createSiteTypesApi, typePageHref } from '../../lib/site-types.ts';
-import { Chip } from './ArtifactList.tsx';
+import { Chip } from './Chip.tsx';
 
 const siteTypes = createSiteTypesApi();
 

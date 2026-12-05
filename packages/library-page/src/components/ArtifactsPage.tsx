@@ -28,7 +28,7 @@
  * the page (not into a field) or dropped on it opens the dialog with the link in it; the person still starts the copy.
  * A copy that left something out keeps the dialog open, saying what, until the person opens the copy.
  */
-import { type CSSProperties, Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageArtifact, PageFolder, TypeTile } from '../library/routes.ts';
 import { usePageEnv, useSessionTitle } from '../env.tsx';
 import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, SHARINGS, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
@@ -43,7 +43,7 @@ import { Dialog } from './Dialog.tsx';
 import { Menu, SubMenu } from './Menu.tsx';
 import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
-import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, type Entry, type Listing, type MoveSubject } from '../folders.ts';
+import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
 import { ago, useNow } from '../time.ts';
 
 /** A type's name: the page's word for it, else the daemon's title. */
@@ -823,7 +823,17 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const peekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const overPeek = useRef(false);
   const [searching, setSearching] = useState(false);
-  const [popup, setPopup] = useState<Popup | null>(null);
+  // A menu belongs to the folder on screen when it opened: the host opening another one (its address, Back) closes it.
+  const [held, setHeld] = useState<HeldPopup<Popup> | null>(null);
+  const folderNow = useRef(folderAt);
+  folderNow.current = folderAt;
+  const popup = popupOn(held, folderAt);
+  const setPopup = useCallback((next: Popup | null | ((shown: Popup | null) => Popup | null)) => {
+    setHeld((before) => {
+      const value = typeof next === 'function' ? next(popupOn(before, folderNow.current)) : next;
+      return value === null ? null : { popup: value, at: folderNow.current };
+    });
+  }, []);
   /** The button whose menu opened the rename or delete dialog. */
   const dialogAnchor = useRef<HTMLElement | null>(null);
   /** The New button, when its menu opened the import dialog; the keyboard goes back to it. */

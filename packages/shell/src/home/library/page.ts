@@ -44,14 +44,18 @@ import {
   type RuntimeStatus,
   type TypeView,
 } from '@openartifactsai/protocol';
+import { syncFolderAddress, type FolderAddress, type FolderStore } from '../folder-address.ts';
 import { forHost } from '../model.ts';
 
 /** A Library API route's address on the daemon's own origin. */
 export const routeUrl = (name: string, query?: Record<string, string>): string =>
   `/api/open-artifacts.${name}${query ? `?${new URLSearchParams(query)}` : ''}`;
 
-/** One Library API call: its JSON answer, or a throw with the daemon's words and its error code (a `RouteError`). */
-async function call<T>(fetcher: typeof fetch, name: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
+/**
+ * One Library API call: its JSON answer, or a throw with the host's words and its error code (a `RouteError`), with
+ * the error body's `preview` when it has one (a site's `move_preview_required`; the daemon sends none).
+ */
+export async function libraryCall<T>(fetcher: typeof fetch, name: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
   const response = await fetcher(routeUrl(name, init?.query), {
     cache: 'no-store',
     ...(init?.body !== undefined
@@ -60,7 +64,8 @@ async function call<T>(fetcher: typeof fetch, name: string, init?: { query?: Rec
   });
   const out = (await response.json().catch(() => ({}))) as T & { message?: unknown; code?: unknown };
   if (!response.ok) {
-    throw new RouteError(typeof out.message === 'string' && out.message ? out.message : `HTTP ${response.status}`, typeof out.code === 'string' ? out.code : undefined);
+    const preview = (out as { preview?: unknown }).preview;
+    throw new RouteError(typeof out.message === 'string' && out.message ? out.message : `HTTP ${response.status}`, typeof out.code === 'string' ? out.code : undefined, preview !== undefined ? { preview } : undefined);
   }
   return out;
 }
@@ -73,8 +78,8 @@ export function daemonApi(
   fetcher: typeof fetch = (...args) => fetch(...args),
   app: () => Pick<LibraryHostApp, 'harness' | 'library'> | null = () => null,
 ): PageApi {
-  const get = <T>(name: string, query?: Record<string, string>) => call<T>(fetcher, name, query ? { query } : undefined);
-  const post = <T>(name: string, body: unknown) => call<T>(fetcher, name, { body });
+  const get = <T>(name: string, query?: Record<string, string>) => libraryCall<T>(fetcher, name, query ? { query } : undefined);
+  const post = <T>(name: string, body: unknown) => libraryCall<T>(fetcher, name, { body });
   // No app, or one of no harness: no session is the page's to open.
   const harness = () => app()?.harness ?? '';
   const shape = (a: ArtifactView) => pageView(a, harness());
@@ -147,7 +152,7 @@ export function daemonSettings(fetcher: typeof fetch = (...args) => fetch(...arg
     call<T>(route: SettingsRoute, init?: SettingsCall): Promise<T> {
       // The type keeps the view to the table; this keeps a caller that got around it there too.
       if (!settingsRouteOf(route)) return Promise.reject(new Error(`not a settings route: ${String(route)}`));
-      return call<T>(fetcher, route, {
+      return libraryCall<T>(fetcher, route, {
         ...(init?.query ? { query: init.query } : {}),
         ...(SETTINGS_ROUTES[route] === 'POST' ? { body: init?.body ?? {} } : {}),
       });
@@ -227,7 +232,7 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
     create(type, into) {
       if (!type) return;
       const blank = builtinStartOf(type.id) === 'blank';
-      void call<Partial<ArtifactView>>(fetcher, LIBRARY_ROUTES.create, {
+      void libraryCall<Partial<ArtifactView>>(fetcher, LIBRARY_ROUTES.create, {
         body: { type: type.id, title: env.untitled(type.title), ...(blank ? { blank: true } : {}), ...(into ? { folderId: into } : {}) },
       }).then(
         (made) => {
@@ -477,51 +482,27 @@ export function folderOfHash(hash: string): string | null {
 /** The hash for a folder's page; none for the top level. */
 export const hashOfFolder = (id: string | null): string => (id === null ? '' : `#folder/${encodeURIComponent(id)}`);
 
-/** The part of the page's store {@link syncFolderHash} keeps in step. */
-export interface FolderStore {
-  getState(): { folder: string | null; settings: string | null; folders: readonly { id: string }[]; openFolder(id: string | null): void };
-  subscribe(listener: (state: { folder: string | null }, previous: { folder: string | null }) => void): () => void;
+export type { FolderStore };
+
+/** The daemon's page's address as a {@link FolderAddress}: `#folder/<id>`; the settings' hashes are not the library's. */
+export function hashFolderAddress(address: SettingsAddress): FolderAddress {
+  return {
+    read: () => {
+      const hash = address.hash() === '#' ? '' : address.hash();
+      return settingsOfHash(hash) !== null ? undefined : folderOfHash(hash);
+    },
+    push: (folder) => address.push(hashOfFolder(folder)),
+    replace: (folder) => address.replace(hashOfFolder(folder)),
+    listen: (changed) => address.listen(changed),
+  };
 }
 
 /**
- * Keeps the folder on screen and the address in step, both ways: `#folder/<id>` opens that folder's page, and opening a
- * folder (or going back to the top level) adds a history entry, so the browser's Back returns to where the person was.
- * A folder that is gone gives way to its parent in the same entry. The settings' hashes are {@link syncSettingsHash}'s:
- * left alone here. Returns a stop.
+ * Keeps the folder on screen and the hash in step, both ways ({@link syncFolderAddress}): `#folder/<id>` opens that
+ * folder's page, and opening a folder (or going back to the top level) adds a history entry, so the browser's Back
+ * returns to where the person was. A folder that is gone gives way to its parent in the same entry. The settings'
+ * hashes are {@link syncSettingsHash}'s: left alone here. Returns a stop.
  */
 export function syncFolderHash(store: FolderStore, address: SettingsAddress): () => void {
-  let applying = false;
-  const toAddress = () => {
-    if (applying) return;
-    const { folder, settings, folders } = store.getState();
-    const hash = address.hash() === '#' ? '' : address.hash();
-    if (settings !== null || settingsOfHash(hash) !== null) return;
-    const next = hashOfFolder(folder);
-    if (next === hash) return;
-    const shown = folderOfHash(hash);
-    // The folder the address names is gone: this entry shows where the page went instead.
-    if (shown !== null && !folders.some((f) => f.id === shown)) address.replace(next);
-    else address.push(next);
-  };
-  const fromAddress = () => {
-    const hash = address.hash();
-    if (settingsOfHash(hash) !== null) return;
-    const asked = folderOfHash(hash);
-    if (asked === store.getState().folder) return;
-    applying = true;
-    try {
-      store.getState().openFolder(asked);
-    } finally {
-      applying = false;
-    }
-  };
-  const unsubscribe = store.subscribe((state, previous) => {
-    if (state.folder !== previous.folder) toAddress();
-  });
-  const unlisten = address.listen(fromAddress);
-  fromAddress();
-  return () => {
-    unsubscribe();
-    unlisten();
-  };
+  return syncFolderAddress(store, hashFolderAddress(address));
 }

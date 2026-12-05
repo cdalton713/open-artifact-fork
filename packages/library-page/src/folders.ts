@@ -346,3 +346,17 @@ export function deleteFailure(error: unknown, t: Translate, what: string): strin
   if (errorCode(error) === 'folder_stale') return t('folder.deleteStale', { what });
   return t('folder.deleteFailed', { what, message: (error as Error)?.message ?? String(error) });
 }
+
+/** A popup (a menu) as the page holds it: what it is, and the folder on screen when it opened (null: the top level). */
+export interface HeldPopup<P> {
+  popup: P;
+  at: string | null;
+}
+
+/**
+ * The popup still on screen with folder `folder` showing: a menu opened over another folder's page (or the top level)
+ * goes when the host opens a folder from outside (its address, Back), as it goes when the person opens one on the page.
+ */
+export function popupOn<P>(held: HeldPopup<P> | null, folder: string | null): P | null {
+  return held !== null && held.at === folder ? held.popup : null;
+}

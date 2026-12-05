@@ -411,6 +411,21 @@ const EN = {
   homeSubCloud: 'Your artifacts and the ones shared with you.',
   noArtifactsCloud: 'No artifacts yet. Publish one from an agent with the Artifact tool, or ask someone to share one with you.',
 
+  // ---- a site's library: the trash, and sharing a library folder
+  siteTrashTitle: 'Move “{title}” to the trash?',
+  siteTrashBody: 'It goes to Trash, where you can restore it. Until then nobody it is shared with can open it.',
+  folderShareTitle: 'Share “{name}”',
+  folderShareLoadFailed: 'Could not read who has access: {error}',
+  folderShareFailed: 'That did not change: {error}',
+  folderRemoveMemberBody: 'They lose access to this folder and what is in it. You can add them again.',
+  folderAccessRestrictedSub: 'Only the people added here can open it and what is in it.',
+  folderAccessLinkSub: 'Whoever opens one of the links below while signed in gets its role on everything in it.',
+  folderInherited: 'From folders above',
+  folderInheritedNote: 'They have access through a folder this one is in. Change it in that folder’s Share.',
+  folderInheritedFrom: 'Through “{name}”',
+  folderInheritedLink: 'Anyone with a link to “{name}”',
+  folderYourRole: 'Your role here: {role}',
+
   // ---- publishing a local artifact to the web (an Open Artifacts site)
   pubTitle: 'Publish to the web',
   pubIntro: 'Give it a web address that works even when this computer is off. You choose who can open it there.',
@@ -1192,6 +1207,20 @@ const ZH: Partial<Record<MessageKey, string>> = {
   emptyBodyCloud: '还没有写入任何 {type} 内容。由 Agent 来写：先说说要做什么，再把下面这段发给它。',
   homeSubCloud: '你的作品，以及别人分享给你的。',
   noArtifactsCloud: '还没有作品。让 Agent 用 Artifact 工具发布一个，或者请别人分享给你。',
+
+  siteTrashTitle: '把「{title}」移到回收站？',
+  siteTrashBody: '它会进回收站，可以在那里恢复。恢复之前，分享给的人都打不开它。',
+  folderShareTitle: '分享「{name}」',
+  folderShareLoadFailed: '读不到谁有访问权限：{error}',
+  folderShareFailed: '没有改成：{error}',
+  folderRemoveMemberBody: '他们不能再打开这个文件夹和里面的东西。之后可以再添加。',
+  folderAccessRestrictedSub: '只有这里添加的人能打开它和里面的东西。',
+  folderAccessLinkSub: '登录后打开下面某条链接的人，对里面的所有东西获得对应角色。',
+  folderInherited: '来自上层文件夹',
+  folderInheritedNote: '他们通过这个文件夹所在的上层文件夹获得访问权限，要改请到那个文件夹的分享里改。',
+  folderInheritedFrom: '通过「{name}」',
+  folderInheritedLink: '有「{name}」链接的任何人',
+  folderYourRole: '你在这里的角色：{role}',
 
   pubTitle: '发布到网上',
   pubIntro: '给它一个网址，这台电脑关机也能打开。在那边由你决定谁能打开。',

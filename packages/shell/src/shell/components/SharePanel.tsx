@@ -17,9 +17,8 @@
  * Escape closes the confirm box (or the web share confirmation), then an open menu, then Edit details, then the panel.
  */
 
-import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
-import type { CloudMember, GeneralAccess, HostDestination, ShareCloudView, ShareGuest, ShareRole, ShareView, WebShareAccountView, WebShareFacts, WebShareProgress, WebShareStatusView } from '@openartifactsai/protocol';
+import type { GeneralAccess, HostDestination, ShareCloudView, ShareGuest, ShareRole, ShareView, WebShareAccountView, WebShareFacts, WebShareProgress, WebShareStatusView } from '@openartifactsai/protocol';
 import {
   Check,
   ChevronDown,
@@ -27,22 +26,16 @@ import {
   Cloud,
   CloudOff,
   Code,
-  Building2,
   Download,
   ExternalLink,
-  Eye,
   Globe,
   File,
   FileText,
   Folder,
   Image,
-  Link,
   LoaderCircle,
   Lock,
-  MessageCircle,
-  MoreHorizontal,
   Network,
-  Pencil,
   Presentation,
   Share2,
   Trash2,
@@ -51,10 +44,29 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton, Segmented, SelectInput, SwitchInput, TextInput, cn } from '@openartifactsai/ui';
-import { Avatar } from '../../components/Account.tsx';
-import { addMembersRequest, accessRequest, mayExport, memberRoleRequest, parseMembers, roleOf, settingRequest, showsRoleLinks } from '../../lib/cloud.ts';
+import {
+  AddPeople,
+  Circle,
+  CloudAccess,
+  CloudOwnerRow,
+  Confirm,
+  CopyLinkButton,
+  Label,
+  LayersContext,
+  LinkRow as ShareLinkRow,
+  MemberRow,
+  PanelMenu,
+  PILL,
+  ROLE_NAME,
+  ROW,
+  selectTrigger,
+  type AskSpec,
+  type Layers,
+  type ShareActions,
+} from '../../components/CloudShare.tsx';
+import { mayExport, roleOf, settingRequest, showsRoleLinks } from '../../lib/cloud.ts';
 import { ago, avatarColor, formatKind, initials, type FormatKind } from '../../lib/format.ts';
 import {
   autoText,
@@ -114,15 +126,6 @@ import { whyText } from '../labels.ts';
 import { ROLES, exportEntries, givenLink, hasExportTab, isShared, leastRole, offersArchive, shownAddresses, sortedGuests } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 
-const ROLE_NAME: Record<ShareRole, MessageKey> = { editor: 'roleEditor', commenter: 'roleCommenter', viewer: 'roleViewer' };
-const LINK_TITLE: Record<ShareRole, MessageKey> = { editor: 'linkEditor', commenter: 'linkCommenter', viewer: 'linkViewer' };
-const ROLE_NOTE: Record<ShareRole, MessageKey> = { editor: 'noteEditor', commenter: 'noteCommenter', viewer: 'noteViewer' };
-const ROLE_ICON: Record<ShareRole, ReactNode> = {
-  editor: <Pencil className="size-4" />,
-  commenter: <MessageCircle className="size-4" />,
-  viewer: <Eye className="size-4" />,
-};
-
 /** A coloured file tile. */
 function FileTile({ color, text, size, y }: { color: string; text: string; size: number; y: number }) {
   return (
@@ -151,155 +154,30 @@ const FORMAT_ICON: Record<FormatKind, ReactNode> = {
 // ---- layers over the panel: menus and the confirm box ----------------------------------------------------------------
 
 /** A confirm box over the panel. */
-interface AskSpec {
-  title: string;
-  body: string;
-  ok: string;
-  run: () => void;
-}
-
-/** What the panel's menus and buttons tell the panel, so Escape closes the top layer only. */
-interface Layers {
-  /** A menu opened or closed (`reason`: Base UI's). */
-  menu(id: string, open: boolean, reason?: string): void;
-  ask(spec: AskSpec): void;
-}
-
-const LayersContext = createContext<Layers>({ menu: () => {}, ask: (spec) => spec.run() });
-
-/** One row of a panel menu: a label, a note under it, a tick for the current choice. */
-interface PanelMenuItem {
-  key: string;
-  label: string;
-  sub?: string;
-  checked?: boolean;
-  disabled?: boolean;
-  danger?: boolean;
-  run: () => void;
-}
-
-/** A menu of the panel: under its trigger, its rows with notes. */
-function PanelMenu({ trigger, items, align = 'end' }: { trigger: ReactElement<Record<string, unknown>>; items: PanelMenuItem[]; align?: 'start' | 'end' }) {
-  const layers = useContext(LayersContext);
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  useEffect(() => () => layers.menu(id, false), [layers, id]);
-  const radio = items.some((item) => item.checked !== undefined);
-  return (
-    <BaseMenu.Root
-      open={open}
-      modal={false}
-      onOpenChange={(next, details) => {
-        setOpen(next);
-        layers.menu(id, next, details.reason);
-      }}
-    >
-      <BaseMenu.Trigger render={trigger} />
-      <BaseMenu.Portal>
-        <BaseMenu.Positioner side="bottom" align={align} sideOffset={6} collisionPadding={12} className="z-[1001]">
-          <BaseMenu.Popup
-            data-share-menu=""
-            className="min-w-[200px] max-w-[min(340px,calc(100vw-24px))] rounded-xl bg-surface p-1.5 text-[13px] text-fg shadow-popup outline-none transition-opacity duration-100 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
-          >
-            {items.map((item) => (
-              <BaseMenu.Item
-                key={item.key}
-                disabled={item.disabled}
-                onClick={item.run}
-                {...(radio ? { role: 'menuitemradio', 'aria-checked': !!item.checked } : {})}
-                className="flex w-full cursor-default select-none items-center gap-4 rounded-lg py-2 pl-3 pr-2.5 text-left outline-none data-[highlighted]:bg-hover data-[disabled]:opacity-45"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn('truncate', item.danger && 'text-danger')}>{item.label}</span>
-                  {item.sub ? <span className="text-xs text-fg-muted">{item.sub}</span> : null}
-                </span>
-                {radio ? <span className="flex w-[18px] shrink-0 justify-center text-accent">{item.checked ? <Check className="size-4" /> : null}</span> : null}
-              </BaseMenu.Item>
-            ))}
-          </BaseMenu.Popup>
-        </BaseMenu.Positioner>
-      </BaseMenu.Portal>
-    </BaseMenu.Root>
+/** The Share panel's {@link ShareActions}: the Shell's own store and actions. */
+function useShellShare(): ShareActions {
+  const me = useShell((state) => state.boot?.cloud?.user?.id);
+  const copied = useShell((state) => state.share.copied);
+  return useMemo(
+    () => ({
+      me,
+      copied,
+      copy: (which: string, url: string) => void copyShareLink(which, url),
+      change: changeCloudShare,
+      send: refreshShare,
+    }),
+    [me, copied],
   );
 }
-
-/** The confirm box, over the whole panel. */
-function Confirm({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean) => void }) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  // After the menu that asked hands focus back to its trigger.
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => cancel.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  return (
-    <div
-      role="alertdialog"
-      aria-modal="true"
-      aria-label={spec.title}
-      className="absolute inset-0 z-[2] grid place-items-center rounded-2xl bg-surface/85 p-5 backdrop-blur-[2px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onDone(false);
-      }}
-    >
-      <div className="w-full max-w-[360px] rounded-xl bg-surface p-[18px] shadow-popup">
-        <h3 className="m-0 mb-1.5 text-[15px] font-semibold">{spec.title}</h3>
-        <p className="m-0 mb-4 text-fg-muted">{spec.body}</p>
-        <div className="flex justify-end gap-2">
-          <Button ref={cancel} size="lg" onClick={() => onDone(false)}>
-            {t('cancel')}
-          </Button>
-          <Button size="lg" variant="danger" onClick={() => onDone(true)}>
-            {spec.ok}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---- small parts ---------------------------------------------------------------------------------------------------
-
-function Label({ children }: { children: ReactNode }) {
-  return <div className="mb-2 mt-[18px] text-[13px] text-fg-muted">{children}</div>;
-}
-
-function Circle({ children, dim }: { children: ReactNode; dim?: boolean }) {
-  return <div className={cn('grid size-9 shrink-0 place-items-center rounded-full bg-surface-2 text-fg', dim && 'opacity-50')}>{children}</div>;
-}
-
-const ROW = 'flex min-h-12 items-center gap-3 py-1';
-const PILL = 'border-transparent bg-surface-2 px-3 text-[13px] hover:bg-hover';
 
 /** "Copy link", then "Copied" in green for a moment. */
 function CopyButton({ which, url }: { which: string; url: string }) {
-  const copied = useShell((state) => state.share.copied === which);
-  return (
-    <Button
-      size="lg"
-      variant="ghost"
-      icon={copied ? <Check className="size-3.5" /> : <Link className="size-3.5" />}
-      className={cn(PILL, copied && 'text-success')}
-      disabled={!url}
-      onClick={() => void copyShareLink(which, url)}
-    >
-      {copied ? t('copied') : t('copyLink')}
-    </Button>
-  );
+  return <CopyLinkButton which={which} url={url} share={useShellShare()} />;
 }
 
-/** A select-looking button that opens a panel menu: its value and a chevron. */
-function selectTrigger(label: string, props: Record<string, unknown> = {}, wide = false): ReactElement<Record<string, unknown>> {
-  return (
-    <Button
-      size="lg"
-      variant="ghost"
-      className={cn('gap-1.5 px-2.5 font-normal data-[popup-open]:bg-hover', wide && '-ml-2.5 max-w-full font-medium')}
-      {...props}
-    >
-      <span className="truncate">{label}</span>
-      <ChevronDown className="size-3.5 shrink-0 text-fg-muted" />
-    </Button>
-  );
+/** A role's link: Copy link when on, Turn on when off, and its ⋯ menu. */
+function LinkRow({ role, view }: { role: ShareRole; view: ShareView }) {
+  return <ShareLinkRow role={role} view={view} share={useShellShare()} />;
 }
 
 // ---- the Share tab -------------------------------------------------------------------------------------------------
@@ -399,55 +277,6 @@ function GeneralAccess({ view }: { view: ShareView }) {
         <div className="break-words text-xs text-fg-muted">{where}</div>
         {view.lan && view.tailnet ? <div className="mt-0.5 break-words text-xs text-fg-muted">{t('onTailnet', { address: `${view.tailnet.address}${port}` })}</div> : null}
       </div>
-    </div>
-  );
-}
-
-/** A role's link: Copy link when on, Turn on when off, and its ⋯ menu. */
-function LinkRow({ role, view }: { role: ShareRole; view: ShareView }) {
-  const layers = useContext(LayersContext);
-  const link = view.links[role];
-  if (!link) return null;
-  const tailnet = view.lan && view.tailnet ? view.tailnet.links[role] : undefined;
-  const items: PanelMenuItem[] = [
-    ...(link.on && tailnet
-      ? [{ key: 'tailnet', label: t('copyTailnet'), sub: t('copyTailnetNote', { address: view.tailnet!.address }), run: () => void copyShareLink(role, tailnet) }]
-      : []),
-    link.on
-      ? { key: 'off', label: t('turnOffLink'), sub: t('turnOffNote'), run: () => void refreshShare({ links: { [role]: false } }) }
-      : { key: 'on', label: t('turnOnLink'), run: () => void refreshShare({ links: { [role]: true } }) },
-    {
-      key: 'reset',
-      label: t('resetLink'),
-      sub: t('resetNote'),
-      danger: true,
-      run: () =>
-        layers.ask({
-          title: t('resetTitle', { role: t(LINK_TITLE[role]) }),
-          body: t('resetBody'),
-          ok: t('resetLink'),
-          run: () => void refreshShare({ reset: [role] }),
-        }),
-    },
-  ];
-  return (
-    <div className={ROW} title={link.on ? link.url : undefined} data-share-link={role}>
-      <Circle dim={!link.on}>{ROLE_ICON[role]}</Circle>
-      <div className={cn('min-w-0 flex-1', !link.on && 'opacity-50')}>
-        <div className="truncate">{t(LINK_TITLE[role])}</div>
-        <div className="truncate text-xs text-fg-muted">{link.on ? t(ROLE_NOTE[role]) : t('linkOff')}</div>
-      </div>
-      {link.on ? (
-        <CopyButton which={role} url={link.url ?? ''} />
-      ) : (
-        <Button size="lg" variant="ghost" className={PILL} onClick={() => void refreshShare({ links: { [role]: true } })}>
-          {t('turnOn')}
-        </Button>
-      )}
-      <PanelMenu
-        items={items}
-        trigger={<IconButton label={t('moreFor', { role: t(LINK_TITLE[role]) })} title={t('more')} noTooltip size="lg" icon={<MoreHorizontal className="size-4" />} />}
-      />
     </div>
   );
 }
@@ -1256,168 +1085,8 @@ function WebShareSection() {
 
 // ---- the Share tab on a cloud host ----------------------------------------------------------------------------------
 
-const ACCESS_NAME: Record<GeneralAccess, MessageKey> = { restricted: 'accessRestricted', link: 'accessLink', public: 'accessPublic' };
-const ACCESS_NOTE: Record<GeneralAccess, MessageKey> = { restricted: 'accessRestrictedSub', link: 'accessLinkSub', public: 'accessPublicSub' };
-const ACCESS_ICON: Record<GeneralAccess, ReactNode> = {
-  restricted: <Lock className="size-4" />,
-  link: <Link className="size-4" />,
-  public: <Globe className="size-4" />,
-};
-
-/** The owner on a cloud host: their avatar, name and email, "(you)" when it is the person looking. */
-function CloudOwnerRow({ cloud }: { cloud: ShareCloudView }) {
-  const me = useShell((state) => state.boot?.cloud?.user?.id);
-  const owner = cloud.owner;
-  return (
-    <div className={ROW} data-share-owner="">
-      <Avatar id={owner.id} name={owner.name} avatar={owner.avatar} size={36} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate">
-          {owner.name}
-          {me === owner.id ? <span className="text-fg-muted"> {t('you')}</span> : null}
-        </div>
-        {owner.email ? <div className="truncate text-xs text-fg-muted">{owner.email}</div> : null}
-      </div>
-      <span className="inline-flex h-8 items-center px-2.5 text-fg-subtle">{t('owner')}</span>
-    </div>
-  );
-}
-
-/** One person, address, domain or group the artifact is shared with: their role menu and Remove access. */
-function MemberRow({ member, canManage }: { member: CloudMember; canManage: boolean }) {
-  const layers = useContext(LayersContext);
-  const me = useShell((state) => state.boot?.cloud?.user?.id);
-  const label = member.kind === 'domain' ? t('memberDomain', { domain: member.label.replace(/^@/, '') }) : member.label;
-  const sub = member.pending ? t('memberPending') : member.kind === 'group' ? t('memberGroup') : member.email && member.email !== member.label ? member.email : '';
-  const picture =
-    member.kind === 'domain' ? <Circle><Building2 className="size-4" /></Circle>
-    : member.kind === 'group' ? <Circle><Users className="size-4" /></Circle>
-    : <span className={cn(member.pending && 'opacity-55')}><Avatar id={member.id} name={member.label} avatar={member.avatar} size={36} /></span>;
-  return (
-    <div className={ROW} data-share-member={member.id}>
-      {picture}
-      <div className="min-w-0 flex-1">
-        <div className="truncate">
-          {label}
-          {me && member.id === `user:${me}` ? <span className="text-fg-muted"> {t('you')}</span> : null}
-        </div>
-        {sub ? <div className="truncate text-xs text-fg-muted">{sub}</div> : null}
-      </div>
-      {canManage ? (
-        <PanelMenu
-          trigger={selectTrigger(t(ROLE_NAME[member.role]), { 'aria-label': t('changeRole', { name: label }) })}
-          items={[
-            ...ROLES.map((role) => ({
-              key: role,
-              label: t(ROLE_NAME[role]),
-              sub: t(ROLE_NOTE[role]),
-              checked: role === member.role,
-              run: () => {
-                if (role !== member.role) void changeCloudShare(memberRoleRequest(member.id, role));
-              },
-            })),
-            {
-              key: 'remove',
-              label: t('removeAccess'),
-              danger: true,
-              run: () =>
-                layers.ask({
-                  title: t('removeTitle', { name: label }),
-                  body: t('removeMemberBody'),
-                  ok: t('remove'),
-                  run: () => void changeCloudShare(memberRoleRequest(member.id, null)),
-                }),
-            },
-          ]}
-        />
-      ) : (
-        <span className="inline-flex h-8 items-center px-2.5 text-fg-subtle">{t(ROLE_NAME[member.role])}</span>
-      )}
-    </div>
-  );
-}
-
-/** "Add people": email addresses or `@domain`s, the role they get, and Add. */
-function AddPeople() {
-  const [text, setText] = useState('');
-  const [role, setRole] = useState<ShareRole>('editor');
-  const [invalid, setInvalid] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (): Promise<void> => {
-    const { members, invalid: bad } = parseMembers(text);
-    if (bad.length) return setInvalid(t('addInvalid', { entries: bad.join(', ') }));
-    if (!members.length || busy) return;
-    setInvalid('');
-    setBusy(true);
-    const ok = await changeCloudShare(addMembersRequest(members, role));
-    setBusy(false);
-    if (ok) setText('');
-  };
-  return (
-    <form
-      className="mt-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <div className="flex items-center gap-1.5">
-        <TextInput
-          value={text}
-          type="text"
-          inputMode="email"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label={t('addPeople')}
-          placeholder={t('addPeoplePlaceholder')}
-          className="h-8 min-w-0 flex-1 text-[13px]"
-          onChange={(event) => {
-            setText(event.target.value);
-            if (invalid) setInvalid('');
-          }}
-        />
-        <PanelMenu
-          trigger={selectTrigger(t(ROLE_NAME[role]), { 'aria-label': t('roleFor') })}
-          items={ROLES.map((r) => ({ key: r, label: t(ROLE_NAME[r]), sub: t(ROLE_NOTE[r]), checked: r === role, run: () => setRole(r) }))}
-        />
-        <Button type="submit" size="lg" variant="primary" disabled={busy || !text.trim()}>
-          {t('add')}
-        </Button>
-      </div>
-      {invalid ? (
-        <div role="alert" className="mt-1.5 text-xs text-danger">
-          {invalid}
-        </div>
-      ) : null}
-    </form>
-  );
-}
-
-/** General access on a cloud host: Restricted, anyone with the link, or public (as a viewer). */
-function CloudAccess({ cloud }: { cloud: ShareCloudView }) {
-  const options: GeneralAccess[] = ['restricted', 'link', 'public'];
-  return (
-    <div className={cn(ROW, 'items-start')}>
-      <Circle>{ACCESS_ICON[cloud.access]}</Circle>
-      <div className="min-w-0 flex-1">
-        <PanelMenu
-          align="start"
-          trigger={selectTrigger(t(ACCESS_NAME[cloud.access]), { 'aria-label': t('generalAccess') }, true)}
-          items={options.map((access) => ({
-            key: access,
-            label: t(ACCESS_NAME[access]),
-            sub: t(ACCESS_NOTE[access]),
-            checked: access === cloud.access,
-            run: () => {
-              if (access !== cloud.access) void changeCloudShare(accessRequest(access));
-            },
-          }))}
-        />
-        <div className="break-words text-xs text-fg-muted">{t(ACCESS_NOTE[cloud.access])}</div>
-      </div>
-    </div>
-  );
-}
+/** The general access an artifact takes on a cloud host: Restricted, anyone with the link, or public (as a viewer). */
+const ARTIFACT_ACCESS: readonly GeneralAccess[] = ['restricted', 'link', 'public'];
 
 /** One on/off setting. */
 function SettingRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
@@ -1433,6 +1102,7 @@ function SettingRow({ label, checked, onChange }: { label: string; checked: bool
 function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCloudView }) {
   const agent = useAgentName();
   const role = useShell((state) => roleOf(state.boot));
+  const share = useShellShare();
   const guests = sortedGuests(view);
   const copy = (
     <div className="mt-4 flex justify-end">
@@ -1443,7 +1113,7 @@ function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCloudView
     return (
       <>
         <Label>{t('peopleWithAccess')}</Label>
-        <CloudOwnerRow cloud={cloud} />
+        <CloudOwnerRow cloud={cloud} share={share} />
         <p className="mb-0 mt-2 text-fg-muted">{t('yourRole', { role: role === 'owner' ? t('owner') : t(ROLE_NAME[role]) })}</p>
         <p className="mb-0 mt-1 text-xs text-fg-muted">{t('onlyOwnerShares')}</p>
         {copy}
@@ -1452,11 +1122,11 @@ function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCloudView
   }
   return (
     <>
-      <AddPeople />
+      <AddPeople share={share} />
       <Label>{t('peopleWithAccess')}</Label>
-      <CloudOwnerRow cloud={cloud} />
+      <CloudOwnerRow cloud={cloud} share={share} />
       {cloud.members.map((member) => (
-        <MemberRow key={member.id} member={member} canManage />
+        <MemberRow key={member.id} member={member} canManage share={share} />
       ))}
       {!cloud.members.length ? <div className="pb-0.5 pt-1.5 text-xs text-fg-muted">{t('noMembers')}</div> : null}
       {guests.length ? (
@@ -1468,7 +1138,7 @@ function CloudShareTab({ view, cloud }: { view: ShareView; cloud: ShareCloudView
         </>
       ) : null}
       <Label>{t('generalAccess')}</Label>
-      <CloudAccess cloud={cloud} />
+      <CloudAccess access={cloud.access} options={ARTIFACT_ACCESS} share={share} />
       {showsRoleLinks(cloud.access) ? (
         <>
           <Label>{t('inviteLinks')}</Label>

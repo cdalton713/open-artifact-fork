@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { FOLDER_LIMITS } from '@openartifactsai/protocol';
 import type { FolderApi, PageApi } from '../src/api.ts';
 import { NO_FILTERS } from '../src/filters.ts';
-import { folderCells, folderTimes, listing, moveOptions, refusalWords, type Entry, type FolderListQuery } from '../src/folders.ts';
+import { folderCells, folderTimes, listing, moveOptions, popupOn, refusalWords, type Entry, type FolderListQuery } from '../src/folders.ts';
 import { en, fill, type Translate } from '../src/i18n.ts';
 import { dragOffersLink, PAGE_MOVE_TYPE } from '../src/import-link.ts';
 import { RouteError, type PageArtifact, type PageFolder } from '../src/library/routes.ts';
@@ -328,5 +328,18 @@ describe('the store and folders', () => {
     assert.equal(store.getState().folderLinks, true);
     await store.getState().copyFolderLink(store.getState().folders[0]!);
     assert.equal(store.getState().toast?.message, en['toast.copied']);
+  });
+});
+
+describe('a menu and the folder on screen', () => {
+  it('keeps a menu while its folder is on screen, and drops it when another folder (or the top level) is opened', () => {
+    const menu = { kind: 'actions', id: 'art_1' };
+    assert.equal(popupOn({ popup: menu, at: null }, null), menu);
+    assert.equal(popupOn({ popup: menu, at: 'fld_a' }, 'fld_a'), menu);
+    // The host opened a folder from outside (its address, Back): the card's menu of the page before goes.
+    assert.equal(popupOn({ popup: menu, at: null }, 'fld_a'), null);
+    assert.equal(popupOn({ popup: menu, at: 'fld_a' }, 'fld_b'), null);
+    assert.equal(popupOn({ popup: menu, at: 'fld_a' }, null), null);
+    assert.equal(popupOn(null, null), null);
   });
 });
