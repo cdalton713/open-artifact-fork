@@ -45,8 +45,8 @@ const store = createPageStore({ api, host, t });
 
 | Interface | Where it goes | What it is |
 | --- | --- | --- |
-| `PageApi` | `createPageStore({ api })`, `PageEnv.api` | The host's routes as functions: `list`, `open`, `preview`, `update` (title, pinned), `remove`, `restore`, `saveThumbnail`, `thumbnailUrl`, and `events` (library events; null where there are none), and optionally `importLink(link)` (a copy of an artifact shared to the web or of a design canvas shared on claude.ai, from its link: see below). The answers are the `./library` shapes; a host's server makes them from the daemon's Library API with `artifactList`, `openAnswer`, `deleteAnswer`, `pageView` and `importedView`. |
-| `PageHost` | `createPageStore({ host })` | The app: `canCreate`, `create(type?)` (start a session, empty or to make one of `type`; the host decides what it says to the agent), `away`, `pendingWindow`, `show(answer, pending)` (show an opened artifact), `copy`, `visible`, and optionally `capture` (take a thumbnail of a page) and `storage` (where the layout choice is kept). |
+| `PageApi` | `createPageStore({ api })`, `PageEnv.api` | The host's routes as functions: `list`, `open`, `preview`, `update` (title, pinned), `remove`, `restore`, `saveThumbnail`, `thumbnailUrl`, and `events` (library events; null where there are none), and optionally `importLink(link)` (a copy of an artifact shared to the web or of a design canvas shared on claude.ai, from its link: see below) and `folders` (`FolderApi`, the library's folders: see below). `PageArtifact.folderId` names the folder an artifact is filed in. The answers are the `./library` shapes; a host's server makes them from the daemon's Library API with `artifactList`, `openAnswer`, `deleteAnswer`, `pageView` and `importedView`. |
+| `PageHost` | `createPageStore({ host })` | The app: `canCreate`, `create(type?, into?)` (start a session, empty or to make one of `type`; the host decides what it says to the agent; `into`: the folder whose page is on screen, with `PageApi.folders`, where a host that makes the artifact itself files it), optionally `folderLink(id)` (a folder's link, for its Copy link; without it there is none), `away`, `pendingWindow`, `show(answer, pending)` (show an opened artifact), `copy`, `visible`, and optionally `capture` (take a thumbnail of a page) and `storage` (where the layout choice is kept). |
 | `Translate` | `createPageStore({ t })`, `PageEnv.t` | The page's words. `translator(lookup)` wraps the host's locale lookup and falls back to the page's own words for a key it does not know. |
 | `ExternalStore<SessionsSnapshot>` | `PageEnv.sessions` | The host's conversation list (`ids`, `byId[id].title`), for the session titles a card and the search show. `EMPTY_SESSIONS` is none. |
 | `PageUpdates` | `PageEnv.updates`, optional | An update offer and its run: an `ExternalStore<UpdateState>` plus `start`, `later`, `close`, `reopen` and the panel's words `t`, and optionally `restart()`: a host that can finish an update itself (a runtime that takes effect when a service restarts) gives it, and the finished panel of a `restart: true` state then has a primary button with the word `restart` beside Close. Without `restart` the panel only says what to do (`done.restart`), as before. Without `updates` the page draws no update panel. |
@@ -66,6 +66,7 @@ const store = createPageStore({ api, host, t });
 | `tileGroups` | one row | `TileGroup[]` (`{ id, title, types }`): the type tiles in groups, each under its own heading, in the order `types` lists; a group's element carries `data-group="<id>"`. A type no group names goes at the end of the last group; a group with no installed type is left out. |
 | `headingTools` | none | A node the host puts first among the heading's tools (before filter and layout), such as a status button of its own. |
 | `cardActions` | none | The host's own items in each card's More menu, after Share: `{ id, label, icon?, run(artifact) }` (a desktop app's Show in Finder and Move To…). |
+| `pinToSidebar` | `false` | With `PageApi.folders`: a folder's pin is a place in the host's sidebar, so its menu says **Pin to sidebar** / **Unpin from sidebar** instead of **Pin** / **Unpin**. |
 | `settingsSections` | `DEFAULT_SETTINGS_SECTIONS` | The settings view's sections, in order: a shared one by id (`models`, `access`, `usage`, `types`, `about`), or a host's own, `{ id, label, icon?, description?, render() }`, drawn with the `Settings*` blocks. |
 
 The store's `focusSearch()` (in `PageActions`) asks the page to show its search box and put the keyboard in it; each
@@ -96,6 +97,39 @@ shown. When it closes, the keyboard goes back to the New button its menu hung fr
 `openImport(link?)`, `setImportLink`, `closeImport`, `importLink` and `openImported` run it; `PageState.importDialog`
 and `importing` are its state. A host with no New button (`createButton={false}`, as Desktop) gives the person its own
 entry, which calls `openImport()`.
+
+## Folders
+
+With `PageApi.folders` the library has folders, as the daemon keeps them (`folders.ts` in the protocol: a folder is how
+the person organizes the library, not a folder on disk). Without it the page shows nothing of them, and lists every
+artifact as before.
+
+| `FolderApi` | What it is |
+| --- | --- |
+| `list()` | Every folder and the limits: `FolderList` (`{ folders: PageFolder[], limits }`; `PageFolder` is the daemon's `FolderView`). `folderList()` in `./library` makes it from the daemon's `folders` answer. |
+| `create(name, parentId)` | A new folder, at the top level (`null`) or in a folder; answers it. |
+| `update(id, { name?, pinned? }, etag?)` | Renames, pins or unpins one; answers it. |
+| `remove(id, { etag?, contents? })` | Deletes one; with `contents: 'up'` what it holds moves to its parent first. |
+| `move({ kind, id }, to, from?)` | Moves an artifact or a folder into a folder, or to the top level (`to: null`). |
+
+A failure throws a `RouteError` with the daemon's code (`folder_name_invalid`, `not_found`, `folder_limit`,
+`folder_full`, `folder_depth_limit`, `folder_cycle`, `folder_closed`, `folder_not_empty`, `folder_stale`,
+`moved_elsewhere`), which the page says in its own words.
+
+The page's top level lists the top-level folders and the artifacts in none, together, sorted as the filter menu says (a
+folder by its own time or the latest of what is in it, pinned folders first). A folder card shows four places: the
+artifacts in it, then the folders in it, `+N` for the rest. Opening one shows its page (`PageState.folder`,
+`openFolder(id | null)`): its path (`Artifacts / … / name ▾`, the current one's menu), the same tools, **New** with the
+types and **New folder** (an artifact made there goes into it: `PageHost.create(type, into)`; a copy imported there is
+moved into it), and what is directly in it. A search or a filter lists everything in reach flat: the whole library, or
+the folder's subtree, folders whose name matches above the artifacts, each saying the folder it is in. The New menu's
+**Folder** makes one; a folder's menu pins, renames, moves (**Move to…**, a dialog), copies its link
+(`PageHost.folderLink`) and deletes (what it holds moves up a level); an artifact's menu has **Move to**, a panel of the
+folders (a dialog on a page narrower than 560px). A card can be dragged onto a folder, or onto the path's folders and
+**Artifacts** (out to the top level): the browser's own drag, of type `application/x-open-artifacts-move`
+(`PAGE_MOVE_TYPE`), which the page never reads as a link to import. A move shows at once and is undone when the daemon
+refuses it; what it did is said in a notice, or only to a screen reader (`role=status`) when the folder it went to is on
+screen. A host keeps the folder in its address if it likes (the daemon's page: `#folder/<id>`).
 
 ## The settings view
 

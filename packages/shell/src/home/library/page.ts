@@ -16,6 +16,7 @@ import type { ChangelogReader, PageApi, PageHost, PageUpdates, SettingsApi, Sett
 import {
   artifactList,
   deleteAnswer,
+  folderList,
   importedView,
   isNewer,
   openAnswer,
@@ -25,6 +26,7 @@ import {
   settingsRouteOf,
   thumbnailStamp,
   type ChangelogAnswer,
+  type PageFolder,
   type SettingsRoute,
 } from '@openartifactsai/library-page/library';
 import {
@@ -35,6 +37,7 @@ import {
   isShellMessage,
   shellPath,
   type ArtifactView,
+  type FolderView,
   type HomeToHost,
   type HostCaps,
   type HostLibraryFilter,
@@ -106,6 +109,18 @@ export function daemonApi(
       return response.ok ? (thumbnailStamp(out.thumbnail) ?? version) : null;
     },
     thumbnailUrl: (id, version) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }),
+    // The library's folders (`folders*`): a refusal throws a RouteError with the daemon's code.
+    folders: {
+      list: async () => folderList(await get<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders)),
+      create: async (name, parentId) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { name, parentId })),
+      update: async (id, patch, etag) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { id, ...patch, ...(etag ? { etag } : {}) })),
+      async remove(id, options) {
+        await post(LIBRARY_ROUTES.foldersDelete, { id, ...(options?.etag ? { etag: options.etag } : {}), ...(options?.contents ? { contents: options.contents } : {}) });
+      },
+      async move(what, to, from) {
+        await post(LIBRARY_ROUTES.foldersMove, { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) });
+      },
+    },
     events(onEvent, onError) {
       if (typeof EventSource === 'undefined') return null;
       const source = new EventSource(routeUrl(LIBRARY_ROUTES.events));
@@ -114,6 +129,13 @@ export function daemonApi(
       return () => source.close();
     },
   };
+}
+
+/** The folder a `folders.create` or `folders.update` answers, in the page's shape. */
+function folderOf(answer: { folder?: FolderView }): PageFolder {
+  const folder = folderList({ folders: answer.folder ? [answer.folder] : [] }).folders[0];
+  if (!folder) throw new RouteError('The daemon answered no folder.');
+  return folder;
 }
 
 /**
@@ -178,6 +200,8 @@ export interface LibraryHostEnv {
   untitled(typeTitle: string): string;
   /** An artifact's type title, from the page's list ('' when it is not there). */
   typeOf(id: string): string;
+  /** The page's own address without a hash (`<daemon>/`), for a folder's link (`#folder/<id>`); none: no Copy link. */
+  home?: string;
 }
 
 /** Shows an artifact: in the app that frames the page when it shows artifacts, else its Shell in the page's place. */
@@ -199,11 +223,12 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
   const fetcher = env.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   return {
     canCreate: () => true,
-    create(type) {
+    // Made on a folder's page, the artifact is filed in that folder as it is made.
+    create(type, into) {
       if (!type) return;
       const blank = builtinStartOf(type.id) === 'blank';
       void call<Partial<ArtifactView>>(fetcher, LIBRARY_ROUTES.create, {
-        body: { type: type.id, title: env.untitled(type.title), ...(blank ? { blank: true } : {}) },
+        body: { type: type.id, title: env.untitled(type.title), ...(blank ? { blank: true } : {}), ...(into ? { folderId: into } : {}) },
       }).then(
         (made) => {
           if (typeof made.id === 'string') showArtifact(env, { id: made.id, title: made.title || type.title, type: made.typeTitle || type.title });
@@ -227,6 +252,7 @@ export function libraryHost(env: LibraryHostEnv): PageHost {
     copy: (text) => env.copy(text),
     visible: () => env.visible(),
     storage: env.storage,
+    ...(env.home ? { folderLink: (id: string) => `${env.home}${hashOfFolder(id)}` } : {}),
   };
 }
 
@@ -434,5 +460,68 @@ export function browserAddress(win: Pick<Window, 'location' | 'history' | 'addEv
         win.removeEventListener('hashchange', changed);
       };
     },
+  };
+}
+
+/** The folder an address's hash names (`#folder/<id>`); null for any other hash: the top level of the library. */
+export function folderOfHash(hash: string): string | null {
+  const name = hash.replace(/^#/, '');
+  if (!name.startsWith('folder/')) return null;
+  try {
+    return decodeURIComponent(name.slice('folder/'.length)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hash for a folder's page; none for the top level. */
+export const hashOfFolder = (id: string | null): string => (id === null ? '' : `#folder/${encodeURIComponent(id)}`);
+
+/** The part of the page's store {@link syncFolderHash} keeps in step. */
+export interface FolderStore {
+  getState(): { folder: string | null; settings: string | null; folders: readonly { id: string }[]; openFolder(id: string | null): void };
+  subscribe(listener: (state: { folder: string | null }, previous: { folder: string | null }) => void): () => void;
+}
+
+/**
+ * Keeps the folder on screen and the address in step, both ways: `#folder/<id>` opens that folder's page, and opening a
+ * folder (or going back to the top level) adds a history entry, so the browser's Back returns to where the person was.
+ * A folder that is gone gives way to its parent in the same entry. The settings' hashes are {@link syncSettingsHash}'s:
+ * left alone here. Returns a stop.
+ */
+export function syncFolderHash(store: FolderStore, address: SettingsAddress): () => void {
+  let applying = false;
+  const toAddress = () => {
+    if (applying) return;
+    const { folder, settings, folders } = store.getState();
+    const hash = address.hash() === '#' ? '' : address.hash();
+    if (settings !== null || settingsOfHash(hash) !== null) return;
+    const next = hashOfFolder(folder);
+    if (next === hash) return;
+    const shown = folderOfHash(hash);
+    // The folder the address names is gone: this entry shows where the page went instead.
+    if (shown !== null && !folders.some((f) => f.id === shown)) address.replace(next);
+    else address.push(next);
+  };
+  const fromAddress = () => {
+    const hash = address.hash();
+    if (settingsOfHash(hash) !== null) return;
+    const asked = folderOfHash(hash);
+    if (asked === store.getState().folder) return;
+    applying = true;
+    try {
+      store.getState().openFolder(asked);
+    } finally {
+      applying = false;
+    }
+  };
+  const unsubscribe = store.subscribe((state, previous) => {
+    if (state.folder !== previous.folder) toAddress();
+  });
+  const unlisten = address.listen(fromAddress);
+  fromAddress();
+  return () => {
+    unsubscribe();
+    unlisten();
   };
 }

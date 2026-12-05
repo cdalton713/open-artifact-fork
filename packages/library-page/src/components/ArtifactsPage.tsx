@@ -29,7 +29,7 @@
  * A copy that left something out keeps the dialog open, saying what, until the person opens the copy.
  */
 import { type CSSProperties, Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PageArtifact, TypeTile } from '../library/routes.ts';
+import type { PageArtifact, PageFolder, TypeTile } from '../library/routes.ts';
 import { usePageEnv, useSessionTitle } from '../env.tsx';
 import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, SHARINGS, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
 import { isKey, type Translate } from '../i18n.ts';
@@ -40,6 +40,9 @@ import { ChangelogFooter, ChangelogView, closeChangelog, useChangelog, VersionBa
 import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { Dialog } from './Dialog.tsx';
+import { Menu, SubMenu } from './Menu.tsx';
+import { DragPill, FolderCard, FolderDeleteDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, type Entry, type Listing, type MoveSubject } from '../folders.ts';
 import { ago, useNow } from '../time.ts';
 
 /** A type's name: the page's word for it, else the daemon's title. */
@@ -76,80 +79,6 @@ function Preview({ artifact }: { artifact: PageArtifact }) {
 
 // ---------- menus and dialogs ----------
 
-const ITEMS = '[role^=menuitem]';
-
-/** Up and down move among a menu's items; right and left go in and out of a submenu; Escape closes. */
-function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => void): void {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    return;
-  }
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  event.preventDefault();
-  event.stopPropagation();
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)].filter((item) => item.closest('[role=menu]') === event.currentTarget);
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
-}
-
-/** A menu that hangs from the button that opened it, right edges together, or above it when there is no room below. */
-function Menu({ anchor, label, onClose, onKey, children }: { anchor: HTMLElement; label: string; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
-  useLayoutEffect(() => {
-    const box = anchor.getBoundingClientRect();
-    const height = ref.current?.offsetHeight ?? 0;
-    const width = ref.current?.offsetWidth ?? 0;
-    const right = Math.max(8, window.innerWidth - box.right);
-    const fits = box.bottom + 6 + height <= window.innerHeight - 8;
-    setPlace({
-      right: window.innerWidth - right - width < 8 ? window.innerWidth - width - 8 : right,
-      ...(fits ? { top: box.bottom + 6 } : { bottom: Math.max(8, window.innerHeight - box.top + 6) }),
-    });
-  }, [anchor]);
-  // Once it is placed (a hidden element takes no focus), so its keys work however it was opened.
-  const placed = place.visibility !== 'hidden';
-  useEffect(() => {
-    if (placed) ref.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true });
-  }, [placed]);
-  useEffect(() => {
-    const away = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!ref.current?.contains(target) && !anchor.contains(target)) onClose();
-    };
-    const gone = () => onClose();
-    document.addEventListener('pointerdown', away, true);
-    window.addEventListener('resize', gone);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('resize', gone);
-    };
-  }, [anchor, onClose]);
-  return (
-    <div
-      ref={ref}
-      className="oa-menu"
-      role="menu"
-      aria-label={label}
-      style={place}
-      onKeyDown={(event) => {
-        if (onKey && !event.metaKey && !event.ctrlKey && !event.altKey && onKey(event.key.toLowerCase())) {
-          event.preventDefault();
-          return;
-        }
-        menuKeys(event, () => {
-          onClose();
-          anchor.focus();
-        });
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
 function ChoiceItem({ label, on, count, onPick }: { label: string; on: boolean; count?: number; onPick(): void }) {
   return (
     <button type="button" className="oa-menu-item" role="menuitemradio" aria-checked={on} onClick={onPick}>
@@ -161,64 +90,6 @@ function ChoiceItem({ label, on, count, onPick }: { label: string; on: boolean; 
         </span>
       )}
     </button>
-  );
-}
-
-/** A row of the filter menu with its choices beside it: open while hovered or clicked. */
-function SubMenu({ id, label, value, open, setOpen, children }: { id: string; label: string; value: string; open: string | null; setOpen(id: string | null): void; children: ReactNode }) {
-  const isOpen = open === id;
-  const panel = useRef<HTMLDivElement>(null);
-  const [flip, setFlip] = useState(false);
-  useLayoutEffect(() => {
-    if (isOpen && panel.current) setFlip(panel.current.getBoundingClientRect().right + (flip ? panel.current.offsetWidth : 0) > window.innerWidth - 8);
-    // Only when it opens: flipping moves it, which would decide the other way.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
-  return (
-    <div className="oa-menu-row" onMouseEnter={() => setOpen(id)}>
-      <button
-        type="button"
-        className="oa-menu-item"
-        role="menuitem"
-        aria-haspopup="menu"
-        aria-expanded={isOpen}
-        onClick={() => setOpen(isOpen ? null : id)}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            setOpen(id);
-            requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>(ITEMS)?.focus());
-          }
-        }}
-      >
-        <span className="oa-menu-label">{label}</span>
-        <span className="oa-menu-value">{value}</span>
-        <span className="oa-menu-chev">
-          <Icon d={ICON.chevron} size={12} />
-        </span>
-      </button>
-      {isOpen && (
-        <div
-          ref={panel}
-          className="oa-submenu"
-          role="menu"
-          aria-label={label}
-          data-flip={flip}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft' || event.key === 'Escape') {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(null);
-              (event.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
-              return;
-            }
-            menuKeys(event, () => setOpen(null));
-          }}
-        >
-          {children}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -342,6 +213,7 @@ function ActionsMenu({
   act,
   extra = [],
   onExtra,
+  move,
 }: {
   anchor: HTMLElement;
   artifact: PageArtifact;
@@ -350,9 +222,12 @@ function ActionsMenu({
   act: (what: Act) => void;
   extra?: readonly CardAction[];
   onExtra?: (action: CardAction) => void;
+  /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
+  move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
 }) {
+  const [open, setOpen] = useState<string | null>(null);
   const item = (what: Exclude<Act, 'delete'>, icon: ReactNode | string, label: string, key: string) => (
-    <button type="button" className="oa-menu-item" role="menuitem" aria-keyshortcuts={key} onClick={() => act(what)}>
+    <button type="button" className="oa-menu-item" role="menuitem" aria-keyshortcuts={key} onMouseEnter={() => setOpen(null)} onClick={() => act(what)}>
       <Icon d={icon} />
       <span className="oa-menu-label">{label}</span>
       <kbd className="oa-menu-key">{key}</kbd>
@@ -374,14 +249,25 @@ function ActionsMenu({
       {item('rename', ICON.rename, t('action.rename'), 'R')}
       {item('copy', ICON.link, t('action.copy'), 'C')}
       {item('share', ICON.share, t('action.share'), 'S')}
+      {move &&
+        (move.narrow ? (
+          <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="move-to" onMouseEnter={() => setOpen(null)} onClick={move.openDialog}>
+            <Icon d={ICON.moveTo} />
+            <span className="oa-menu-label">{t('folder.moveToDialog')}</span>
+          </button>
+        ) : (
+          <SubMenu id="move" label={t('folder.moveTo')} value="" icon={ICON.moveTo} open={open} setOpen={setOpen} testId="move-to" panelClass="oa-move-panel">
+            {move.panel}
+          </SubMenu>
+        ))}
       {extra.map((action) => (
-        <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onClick={() => onExtra?.(action)}>
+        <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onMouseEnter={() => setOpen(null)} onClick={() => onExtra?.(action)}>
           <Icon d={action.icon ?? ''} />
           <span className="oa-menu-label">{action.label}</span>
         </button>
       ))}
       <div className="oa-menu-rule" role="separator" />
-      <button type="button" className="oa-menu-item" role="menuitem" data-danger="true" onClick={() => act('delete')}>
+      <button type="button" className="oa-menu-item" role="menuitem" data-danger="true" onMouseEnter={() => setOpen(null)} onClick={() => act('delete')}>
         <Icon d={ICON.trash} />
         <span className="oa-menu-label">{t('action.delete')}</span>
       </button>
@@ -393,19 +279,28 @@ function ActionsMenu({
  * The New menu: a new session (when the host starts one with no type), then each type (while the app can start one),
  * then Import from link (with the host's `importLink`).
  */
-function CreateMenu({ anchor, tiles, canCreate, session, canImport, t, onClose, create, importLink }: {
+function CreateMenu({ anchor, tiles, canCreate, session, canImport, folder, t, onClose, create, importLink, newFolder }: {
   anchor: HTMLElement;
   tiles: readonly TypeTile[];
   canCreate: boolean;
   session: boolean;
   canImport: boolean;
+  /** With the host's folders: `top` (Folder before the types), or `in` a folder's page (New folder after them). */
+  folder?: 'top' | 'in';
   t: Translate;
   onClose(): void;
   create(type?: string): void;
   importLink(): void;
+  newFolder(): void;
 }) {
   const sessionItem = session && canCreate;
   const types = canCreate ? tiles : [];
+  const folderItem = (
+    <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="new-folder" onClick={newFolder}>
+      <Icon d={folder === 'in' ? ICON.folderPlus : ICON.folder} />
+      <span className="oa-menu-label">{t(folder === 'in' ? 'folder.newFolder' : 'folder.entry')}</span>
+    </button>
+  );
   return (
     <Menu anchor={anchor} label={t('create.new')} onClose={onClose}>
       {sessionItem && (
@@ -414,7 +309,8 @@ function CreateMenu({ anchor, tiles, canCreate, session, canImport, t, onClose, 
           <span className="oa-menu-label">{t('create.session')}</span>
         </button>
       )}
-      {sessionItem && types.length > 0 && <div className="oa-menu-rule" role="separator" />}
+      {folder === 'top' && folderItem}
+      {(sessionItem || folder === 'top') && types.length > 0 && <div className="oa-menu-rule" role="separator" />}
       {types.map((tile) => (
         <button key={tile.id} type="button" className="oa-menu-item" role="menuitem" data-type={tile.id} onClick={() => create(tile.id)} style={typeStyle(tile.id)}>
           <span className="oa-menu-glyph">
@@ -423,7 +319,9 @@ function CreateMenu({ anchor, tiles, canCreate, session, canImport, t, onClose, 
           <span className="oa-menu-label">{typeLabel(t, tile.id, tile.title)}</span>
         </button>
       ))}
-      {canImport && (sessionItem || types.length > 0) && <div className="oa-menu-rule" role="separator" />}
+      {folder === 'in' && types.length > 0 && <div className="oa-menu-rule" role="separator" />}
+      {folder === 'in' && folderItem}
+      {canImport && (sessionItem || types.length > 0 || folder !== undefined) && <div className="oa-menu-rule" role="separator" />}
       {canImport && (
         <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="import-link" onClick={importLink}>
           <Icon d={ICON.link} />
@@ -619,7 +517,14 @@ interface ItemProps {
   onPin(artifact: PageArtifact): void;
   menuOpen: boolean;
   onMenu(artifact: PageArtifact, button: HTMLElement): void;
+  /** The folder it is in, said before the time (in a search with the host's folders). */
+  place?: string;
+  /** With the host's folders: what lets it be dragged onto a folder. */
+  drag?: MoveDrag;
 }
+
+/** A card's or a row's drag attributes, with the host's folders. */
+const dragOf = (artifact: PageArtifact, drag: MoveDrag | undefined) => (drag ? drag.source({ kind: 'artifact', id: artifact.id }, artifact.viewUrl || undefined) : {});
 
 /** A card's tooltip: its folder, the project it was made for when its folder is somewhere else, and its conversation. */
 const hint = (artifact: PageArtifact, conversation: string) =>
@@ -648,10 +553,10 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} style={typeStyle(artifact.type)}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
       <button type="button" className="oa-card" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
           <Preview artifact={artifact} />
@@ -669,6 +574,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           <span className="oa-text">
             <span className="oa-name">{artifact.title}</span>
             <span className="oa-meta">
+              {place ? <span className="oa-place">{place} · </span> : null}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
             </span>
@@ -683,10 +589,10 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} style={typeStyle(artifact.type)}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
       <button type="button" className="oa-row" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
         <span className="oa-name">{artifact.title}</span>
@@ -695,6 +601,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             t('card.opening')
           ) : (
             <>
+              {place ? <span className="oa-place">{place} · </span> : null}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
             </>
@@ -719,7 +626,11 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
   );
 }
 
-type Popup = { kind: 'filter'; anchor: HTMLElement } | { kind: 'create'; anchor: HTMLElement } | { kind: 'actions'; anchor: HTMLElement; id: string };
+type Popup =
+  | { kind: 'filter'; anchor: HTMLElement }
+  | { kind: 'create'; anchor: HTMLElement }
+  | { kind: 'actions'; anchor: HTMLElement; id: string }
+  | { kind: 'folder'; anchor: HTMLElement; id: string };
 
 /** How long the pointer rests on a tile before its card shows, and how long the card stays once the pointer has left. */
 const PEEK_SHOW_MS = 350;
@@ -841,10 +752,15 @@ export interface ArtifactsPageProps {
    * `['models', 'access', 'usage', 'types', 'about']`). The view is there only with `PageEnv.settings`.
    */
   settingsSections?: readonly SettingsSectionEntry[];
+  /**
+   * With the host's folders, a folder's pin is a place in the host's sidebar: its menu says Pin to sidebar and Unpin
+   * from sidebar instead of Pin and Unpin (default `false`).
+   */
+  pinToSidebar?: boolean;
 }
 
 /** The page. */
-export function ArtifactsPage({ canCreate, theme, platform, searchButton = true, createButton = true, createSession = true, tileGroups, headingTools, cardActions, settingsSections }: ArtifactsPageProps) {
+export function ArtifactsPage({ canCreate, theme, platform, searchButton = true, createButton = true, createSession = true, tileGroups, headingTools, cardActions, settingsSections, pinToSidebar = false }: ArtifactsPageProps) {
   const { t, api, settings: settingsRoutes } = usePageEnv();
   const canImport = typeof api.importLink === 'function';
   const sessionTitle = useSessionTitle();
@@ -864,12 +780,26 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const openSettings = usePage((s) => s.openSettings);
   const closeSettings = usePage((s) => s.closeSettings);
   const inSettings = settingsAt !== null && settingsRoutes !== undefined;
+  const hasFolders = api.folders !== undefined;
+  const folders = usePage((s) => s.folders);
+  const limits = usePage((s) => s.limits);
+  const foldersRead = usePage((s) => s.foldersRead);
+  const folderAt = usePage((s) => (hasFolders ? s.folder : null));
+  const folderDialog = usePage((s) => s.folderDialog);
+  const folderLinks = usePage((s) => s.folderLinks);
+  const index = useMemo(() => folderIndex(folders), [folders]);
+  const current = folderAt === null ? undefined : index.byId.get(folderAt);
+  /** A folder's page is on screen (the settings view is not). */
+  const inFolder = hasFolders && folderAt !== null && !inSettings;
   // The heading and its tabs stay; what is under them starts at its top when the tab changes.
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [inSettings]);
-  const { reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove } = usePage((s) => s);
+  }, [inSettings, folderAt]);
+  const {
+    reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove,
+    openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink,
+  } = usePage((s) => s);
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const peekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -976,9 +906,27 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     [artifacts, filters, query, now, t, sessionTitle],
   );
 
+  const locale = t('time.locale');
+  // With the host's folders: what this view lists (folders.ts), and the time each folder sorts by.
+  const view = useMemo(
+    () => (hasFolders ? listing(artifacts, folders, { filters, query, now, locale, sessionTitle, folder: folderAt }) : null),
+    [hasFolders, artifacts, folders, filters, query, now, locale, sessionTitle, folderAt],
+  );
+  const times = useMemo(() => (hasFolders ? folderTimes(folders, artifacts, filters.sort, index) : new Map<string, string>()), [hasFolders, folders, artifacts, filters.sort, index]);
+  const pill = useRef<HTMLDivElement>(null);
+  /** Moves something; a folder whose card is on screen shows where it went, so only a screen reader is told. */
+  const moveWith = (what: MoveSubject, to: string | null) => {
+    const card = to === null ? null : pageRef.current?.querySelector(`[data-folder-card="${CSS.escape(to)}"]`);
+    const box = card?.getBoundingClientRect();
+    const quiet = box !== undefined && box.bottom > 0 && box.top < window.innerHeight && box.right > 0 && box.left < window.innerWidth;
+    void move(what, to, { quiet });
+  };
+  const drag = useMoveDrag({ folders, artifacts, limits, pill, onMove: moveWith });
   const closePopup = useMemo(() => () => setPopup(null), []);
   const actionsFor = popup?.kind === 'actions' ? artifacts.find((a) => a.id === popup.id) : undefined;
   const dialogFor = dialog ? artifacts.find((a) => a.id === dialog.id) : undefined;
+  const folderFor = popup?.kind === 'folder' ? index.byId.get(popup.id) : undefined;
+  const dialogFolder = folderDialog && (folderDialog.kind === 'rename' || folderDialog.kind === 'delete') ? index.byId.get(folderDialog.id) : undefined;
   const peekTile = peek === null ? undefined : tiles.find((tile) => tile.id === peek.id);
 
   const itemProps = (artifact: PageArtifact): ItemProps => ({
@@ -991,7 +939,107 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     onPin: (a) => void pin(a, !a.pinned),
     menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
     onMenu: (a, anchor) => setPopup((p) => (p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, id: a.id })),
+    ...(hasFolders ? { drag } : {}),
   });
+
+  const onFolderMenu = (folder: PageFolder, anchor: HTMLElement) =>
+    setPopup((p) => (p?.kind === 'folder' && p.id === folder.id && p.anchor === anchor ? null : { kind: 'folder', anchor, id: folder.id }));
+  /** A folder's card or row; `place`: the folder it is in, said in a search. */
+  const folderItem = (folder: PageFolder, at: string, place?: string) => {
+    const props = {
+      key: `folder:${folder.id}`,
+      folder,
+      at,
+      ...(place ? { place } : {}),
+      now,
+      t,
+      menuOpen: popup?.kind === 'folder' && popup.id === folder.id,
+      onOpen: (f: PageFolder) => openFolder(f.id),
+      onMenu: onFolderMenu,
+      drag,
+    };
+    return layout === 'grid' ? <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} /> : <FolderRow {...props} />;
+  };
+  const artifactItem = (artifact: PageArtifact, place?: string) =>
+    layout === 'grid' ? <Card key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} /> : <Row key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} />;
+  const entryItem = (entry: Entry) => (entry.kind === 'folder' ? folderItem(entry.folder, entry.at) : artifactItem(entry.artifact));
+  const listClass = layout === 'grid' ? 'oa-grid' : 'oa-list';
+  const placeOfArtifact = (artifact: PageArtifact) => {
+    const at = index.folderOf(artifact);
+    return at === null || at === folderAt ? undefined : folderLabel(index.byId.get(at), t);
+  };
+  const placeOfFolder = (folder: PageFolder) => {
+    const at = index.parentOf(folder.id);
+    return at === null || at === folderAt ? undefined : folderLabel(index.byId.get(at), t);
+  };
+  const folderName = folderLabel(current, t);
+
+  /** What a view lists with the host's folders: folders and artifacts in one list, or a search's two sections. */
+  const folderListing = (shown: Listing): ReactNode => {
+    if (shown.kind === 'mixed') {
+      if (shown.entries.length > 0) return <ul className={listClass}>{shown.entries.map(entryItem)}</ul>;
+      if (inFolder) {
+        return (
+          <div className="oa-empty" data-testid="folder-empty">
+            <FolderMark />
+            <h2>{t('folder.empty', { name: folderName })}</h2>
+            <p>{t('folder.emptyBody')}</p>
+          </div>
+        );
+      }
+      return (
+        <div className="oa-empty">
+          <ArtifactsIcon size={28} />
+          <h2>{t('empty.title')}</h2>
+          <p>{t('empty.body')}</p>
+        </div>
+      );
+    }
+    if (shown.folders.length === 0 && shown.artifacts.length === 0) {
+      return (
+        <div className="oa-empty">
+          <p>{inFolder && query.trim() ? t('folder.noMatches', { name: folderName, search: query.trim() }) : t('empty.noMatches')}</p>
+          {isFiltered(filters) && (
+            <button type="button" className="oa-retry" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
+              {t('filter.clear')}
+            </button>
+          )}
+          {inFolder && query.trim() && (
+            <button
+              type="button"
+              className="oa-retry"
+              onClick={() => {
+                const search = query;
+                openFolder(null);
+                setQuery(search);
+              }}
+            >
+              {t('folder.searchAll')}
+            </button>
+          )}
+        </div>
+      );
+    }
+    if (shown.folders.length === 0) return <ul className={listClass}>{shown.artifacts.map((a) => artifactItem(a, placeOfArtifact(a)))}</ul>;
+    return (
+      <>
+        <section className="oa-found" aria-labelledby="oa-found-folders">
+          <h2 className="oa-section-title" id="oa-found-folders">
+            {t('folder.folders')}
+          </h2>
+          <ul className={listClass}>{shown.folders.map((f) => folderItem(f, times.get(f.id) ?? f.updatedAt, placeOfFolder(f)))}</ul>
+        </section>
+        {shown.artifacts.length > 0 && (
+          <section className="oa-found" aria-labelledby="oa-found-artifacts">
+            <h2 className="oa-section-title" id="oa-found-artifacts">
+              {t('folder.artifacts')}
+            </h2>
+            <ul className={listClass}>{shown.artifacts.map((a) => artifactItem(a, placeOfArtifact(a)))}</ul>
+          </section>
+        )}
+      </>
+    );
+  };
 
   /** One type tile, in the row or in a group. */
   const tileItem = (tile: TypeTile) => {
@@ -1041,8 +1089,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                 ref={searchBox}
                 type="search"
                 value={query}
-                placeholder={t('search')}
-                aria-label={t('search')}
+                placeholder={inFolder ? t('folder.search', { name: folderName }) : t('search')}
+                aria-label={inFolder ? t('folder.search', { name: folderName }) : t('search')}
                 onChange={(e) => setQuery(e.target.value)}
                 onBlur={() => {
                   if (!query) setSearching(false);
@@ -1086,9 +1134,24 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           >
             <Icon d={layout === 'grid' ? ICON.list : ICON.grid} size={18} />
           </button>
-          {(canCreate || canImport) && createButton && (
-            <button type="button" className="oa-tool" aria-label={t('create.new')} title={t('create.new')} aria-haspopup="menu" aria-expanded={popup?.kind === 'create'} onClick={(e) => toggle('create', e.currentTarget)}>
+          {(canCreate || canImport || hasFolders) && createButton && (
+            <button
+              type="button"
+              className="oa-tool"
+              aria-label={t('create.new')}
+              title={t('create.new')}
+              aria-haspopup="menu"
+              aria-expanded={popup?.kind === 'create'}
+              {...(inFolder ? { 'data-label': 'true' } : {})}
+              onClick={(e) => toggle('create', e.currentTarget)}
+            >
               <Icon d={ICON.plus} size={18} />
+              {inFolder && (
+                <>
+                  <span className="oa-tool-text">{t('create.new')}</span>
+                  <Icon d={ICON.caret} size={14} />
+                </>
+              )}
             </button>
           )}
         </>
@@ -1121,6 +1184,42 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     >
       <div className="oa-scroll" ref={scroller}>
         <div className="oa-content">
+          {inFolder ? (
+            current === undefined ? (
+              foldersRead && status === 'ready' ? (
+                <div className="oa-empty oa-folder-missing" data-testid="folder-missing">
+                  <h1 className="oa-sr">{t('folder.missing')}</h1>
+                  <p>
+                    {t('folder.missing')}{' '}
+                    <button type="button" className="oa-link" onClick={() => openFolder(null)}>
+                      {t('folder.back')}
+                    </button>
+                  </p>
+                </div>
+              ) : null
+            ) : (
+              <>
+                <FolderPath
+                  folder={current}
+                  path={index.path(current.id)}
+                  t={t}
+                  drag={drag}
+                  menuOpen={popup?.kind === 'folder' && popup.id === current.id && popup.anchor.closest('.oa-path') !== null}
+                  onGo={openFolder}
+                  onMenu={onFolderMenu}
+                />
+                <div className="oa-heading oa-folder-heading">
+                  <div className="oa-title">
+                    <h1 tabIndex={-1} data-testid="folder-title">
+                      {folderName}
+                    </h1>
+                  </div>
+                  {tools}
+                </div>
+              </>
+            )
+          ) : (
+          <>
           <div className="oa-heading" data-tabs={settingsRoutes !== undefined}>
             <div className="oa-title">
               <h1>{t('title')}</h1>
@@ -1141,13 +1240,15 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
               {tools}
             </div>
           )}
+          </>
+          )}
           {inSettings ? (
             <SettingsView sections={settingsSections} canCreate={canCreate} />
-          ) : (
+          ) : inFolder && current === undefined ? null : (
             <>
-              <UpdatePanel />
-              <WhatsNewPanel />
-              {canCreate && tiles.length > 0 && (
+              {!inFolder && <UpdatePanel />}
+              {!inFolder && <WhatsNewPanel />}
+              {!inFolder && canCreate && tiles.length > 0 && (
                 <>
                   {tileGroups === undefined ? (
                     <>
@@ -1201,6 +1302,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                     {t('load.retry')}
                   </button>
                 </div>
+              ) : view !== null ? (
+                folderListing(view)
               ) : artifacts.length === 0 ? (
                 <div className="oa-empty">
                   <ArtifactsIcon size={28} />
@@ -1229,7 +1332,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                   ))}
                 </ul>
               )}
-              <ChangelogFooter />
+              {!inFolder && <ChangelogFooter />}
             </>
           )}
         </div>
@@ -1242,8 +1345,14 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           canCreate={canCreate}
           session={createSession}
           canImport={canImport}
+          {...(hasFolders ? { folder: inFolder ? ('in' as const) : ('top' as const) } : {})}
           t={t}
           onClose={closePopup}
+          newFolder={() => {
+            dialogAnchor.current = popup.anchor;
+            setPopup(null);
+            openFolderDialog({ kind: 'new', parentId: inFolder ? folderAt : null });
+          }}
           create={(type) => {
             setPopup(null);
             create(type);
@@ -1262,6 +1371,34 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          {...(hasFolders
+            ? {
+                move: {
+                  narrow: (pageRef.current?.clientWidth ?? window.innerWidth) < 560,
+                  openDialog: () => {
+                    dialogAnchor.current = popup.anchor;
+                    setPopup(null);
+                    openFolderDialog({ kind: 'move', what: { kind: 'artifact', id: actionsFor.id } });
+                  },
+                  panel: (
+                    <MovePanel
+                      what={{ kind: 'artifact', id: actionsFor.id }}
+                      t={t}
+                      onMove={(to) => {
+                        setPopup(null);
+                        popup.anchor.focus({ preventScroll: true });
+                        moveWith({ kind: 'artifact', id: actionsFor.id }, to);
+                      }}
+                      onNew={(name) => {
+                        dialogAnchor.current = popup.anchor;
+                        setPopup(null);
+                        openFolderDialog({ kind: 'new', parentId: inFolder ? folderAt : null, name, then: { kind: 'artifact', id: actionsFor.id } });
+                      }}
+                    />
+                  ),
+                },
+              }
+            : {})}
           onExtra={(action) => {
             setPopup(null);
             action.run(actionsFor);
@@ -1309,6 +1446,74 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           <ChangelogView />
         </Dialog>
       )}
+      {popup?.kind === 'folder' && folderFor && (
+        <FolderMenu
+          anchor={popup.anchor}
+          folder={folderFor}
+          t={t}
+          pinToSidebar={pinToSidebar}
+          links={folderLinks}
+          onClose={closePopup}
+          act={(what: FolderAct) => {
+            setPopup(null);
+            dialogAnchor.current = popup.anchor;
+            if (what === 'pin') void pinFolder(folderFor, !folderFor.pinned);
+            else if (what === 'copy') void copyFolderLink(folderFor);
+            else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
+            else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });
+            else openFolderDialog({ kind: 'delete', id: folderFor.id });
+          }}
+        />
+      )}
+      {folderDialog?.kind === 'new' && (
+        <FolderNameDialog
+          t={t}
+          title={t('folder.newFolder')}
+          initial={folderDialog.name ?? ''}
+          submit={t(folderDialog.then ? 'folder.createMove' : 'folder.create')}
+          busyWord={t('folder.creating')}
+          returnFocus={dialogAnchor.current}
+          onClose={closeFolderDialog}
+          onSubmit={(name) => createFolder(name, folderDialog.parentId, folderDialog.then)}
+        />
+      )}
+      {folderDialog?.kind === 'rename' && dialogFolder && (
+        <FolderNameDialog
+          t={t}
+          title={t('folder.renameTitle')}
+          initial={dialogFolder.name}
+          submit={t('folder.renameSave')}
+          busyWord={t('folder.renameSave')}
+          returnFocus={dialogAnchor.current}
+          onClose={closeFolderDialog}
+          onSubmit={(name) => renameFolder(dialogFolder, name)}
+        />
+      )}
+      {folderDialog?.kind === 'delete' && dialogFolder && (
+        <FolderDeleteDialog
+          folder={dialogFolder}
+          full={folderDialog.full === true || folderHolds(dialogFolder.id, folders, artifacts)}
+          parent={index.byId.get(index.parentOf(dialogFolder.id) ?? '')}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={closeFolderDialog}
+          onDelete={() => removeFolder(dialogFolder)}
+        />
+      )}
+      {folderDialog?.kind === 'move' && (
+        <MoveDialog
+          what={folderDialog.what}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={closeFolderDialog}
+          onMove={(to) => {
+            closeFolderDialog();
+            moveWith(folderDialog.what, to);
+          }}
+        />
+      )}
+      {hasFolders && <MoveSaid />}
+      {hasFolders && <DragPill pill={pill} />}
       <ToastBar />
     </section>
   );

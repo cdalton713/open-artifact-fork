@@ -181,7 +181,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
-  it('the New button at the end of the tab row lists the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
+  it('the New button at the end of the tab row lists Folder, the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
     const page = await loadHome();
     try {
       assert.deepEqual(page.problems, []);
@@ -189,10 +189,10 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.ok(await page.waitFor("!!document.querySelector('.oa-menu [role=menuitem]')", 10000), 'the New menu opens');
       const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid ?? b.textContent.trim())");
       const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tile[data-type]')].map(b => b.dataset.type)");
-      assert.deepEqual(items, [...tiles, 'import-link'], 'the menu is the types, as the tiles are, then Import from link');
-      // One rule, between the types and Import from link.
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 1);
-      assert.equal(await page.evaluate("document.querySelector('.oa-menu .oa-menu-rule').nextElementSibling.dataset.testid"), 'import-link');
+      assert.deepEqual(items, ['new-folder', ...tiles, 'import-link'], 'the menu is Folder, the types, as the tiles are, then Import from link');
+      // Two rules: after Folder, and between the types and Import from link.
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 2);
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule')[1].nextElementSibling.dataset.testid"), 'import-link');
       await clickOn(page, '.oa-menu [role=menuitem][data-type=sheets]');
       assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate('location.href')}`);
       const record = ctx.daemon.store.require(await page.evaluate("location.pathname.split('/')[2]"));

@@ -32,7 +32,7 @@ import {
   startRuntimeUpdate,
   useRuntimeUpdate,
 } from '../components/RuntimeUpdate.tsx';
-import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncSettingsHash, type LibraryHostApp } from './page.ts';
+import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncFolderHash, syncSettingsHash, type LibraryHostApp } from './page.ts';
 import { TOKEN_CSS } from './tokens.ts';
 
 const chinese = locale === 'zh-CN';
@@ -96,6 +96,8 @@ const store = createPageStore({
       return chinese ? `未命名${name}` : `Untitled ${name}`;
     },
     typeOf: (id) => store.getState().artifacts.find((a) => a.id === id)?.typeTitle ?? '',
+    // A folder's link: the daemon's own home page at that folder.
+    home: `${location.origin}/`,
   }),
 });
 
@@ -161,8 +163,10 @@ function Page() {
   );
 }
 
-// Before the first render: an address that names a section (`#settings/types`, `#models`) opens on it.
+// Before the first render: an address that names a section (`#settings/types`, `#models`) or a folder
+// (`#folder/<id>`) opens on it.
 syncSettingsHash(store, browserAddress(window));
+syncFolderHash(store, browserAddress(window));
 
 injectStyles('open-artifacts-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
 void loadRuntimeStatus();

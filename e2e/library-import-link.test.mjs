@@ -5,7 +5,7 @@
 //
 // A page is shared the way a person shares it (`open-artifacts account login`, `open-artifacts share <id> --yes`).
 //
-//  (a) Import from link, the last item of the heading's New menu (+), after a rule; the heading has no button of its
+//  (a) Import from link, the last item of the heading's New menu (+), after a rule (New folder comes first); the heading has no button of its
 //      own for it. The dialog's input has the keyboard, Make a copy is off until the text is such a link (a hint says
 //      so for other text), and Enter makes the copy: a new artifact with the page's files, byte for byte, and a marker
 //      of its own, which then opens in the page's place (`/a/<id>`).
@@ -280,7 +280,9 @@ describe('importing a shared artifact from its link on the home page', { skip: s
         "[...document.querySelector('.oa-menu').children].map(el => el.getAttribute('role') === 'separator' ? '-' : el.dataset.type ? 'type' : el.dataset.testid ?? el.textContent.trim())",
       );
       assert.deepEqual(lines.slice(-2), ['-', 'import-link'], JSON.stringify(lines));
-      assert.ok(lines.slice(0, -2).every(line => line === 'type'), JSON.stringify(lines));
+      // New folder first, after it a rule, then the types.
+      assert.deepEqual(lines.slice(0, 2), ['new-folder', '-'], JSON.stringify(lines));
+      assert.ok(lines.slice(2, -2).every(line => line === 'type'), JSON.stringify(lines));
       assert.equal(await page.evaluate(`${q(IMPORT_ITEM)}.textContent.trim()`), 'Import from link…');
       await page.press('Escape');
       assert.ok(await page.waitFor(`!document.querySelector('.oa-menu')`, 5000), 'Escape closes the menu');

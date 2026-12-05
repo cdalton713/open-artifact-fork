@@ -4,8 +4,8 @@
  * (shape.ts), the release notes read out of CHANGELOG.md (changelog.ts), how each type's thumbnail is taken
  * (capture.ts), and the routes the settings view may call (settings-routes.ts).
  */
-export { errorCode, isNewer, latestOf, RouteError, type ArtifactList, type DeleteAnswer, type ImportedArtifact, type OpenAnswer, type PageArtifact, type TypeTile } from './routes.ts';
-export { artifactList, deleteAnswer, importedView, openAnswer, pageView, thumbnailStamp, typeTiles } from './shape.ts';
+export { errorCode, isNewer, latestOf, RouteError, type ArtifactList, type DeleteAnswer, type FolderList, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './routes.ts';
+export { artifactList, deleteAnswer, folderList, importedView, openAnswer, pageView, thumbnailStamp, typeTiles } from './shape.ts';
 export {
   fetchReleaseNotes,
   inlinePieces,
