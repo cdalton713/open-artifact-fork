@@ -13,10 +13,16 @@ import type { SiteSignIn } from '../../store.ts';
 import { Circle, PILL, ROW, openTab } from './parts.tsx';
 
 /** The code to check and the approval page, while the person approves. Without `onCancel`, no Cancel (a preset site's). */
-export function SignInCode({ start, which, onCancel }: { start: Pick<SiteSignInStart, 'url' | 'user_code' | 'verification_uri_complete'>; which: string; onCancel?: (() => void) | undefined }) {
+export function SignInCode({ start, which, host, onCancel }: {
+  start: Pick<SiteSignInStart, 'url' | 'user_code' | 'verification_uri_complete'>;
+  which: string;
+  /** Where the approval is, when not the site's own address (a live sign-in, at the site's live origin). */
+  host?: string | undefined;
+  onCancel?: (() => void) | undefined;
+}) {
   return (
     <div data-share-code={which} className="mt-2 rounded-xl border border-line p-3">
-      <div className="font-medium">{t('wsCodeTitle', { host: hostLabel(start.url) })}</div>
+      <div className="font-medium">{t('wsCodeTitle', { host: host || hostLabel(start.url) })}</div>
       <p className="mb-2 mt-1 text-xs text-fg-muted">{t('wsCodeBody')}</p>
       <div aria-label={start.user_code.split('').join(' ')} className="mb-2.5 select-all rounded-lg bg-surface-2 py-2 text-center font-mono text-xl font-semibold tracking-[0.2em]">
         {start.user_code}
@@ -63,11 +69,13 @@ export function SignInFailed({ error, which, onCancel, onRetry }: { error: strin
  * A card's sign-in: not started (what signing in is for, and Sign in), starting, the code, or failed. `which` names
  * the site for tests and styles; `intro` says what sharing there does.
  */
-export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact = false }: {
+export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact = false, second = false }: {
   flow: SiteSignIn | undefined;
   host: string;
   intro?: string | undefined;
   which: string;
+  /** A second approval on the site (live, where this computer is signed in for snapshots only): `intro` says why. */
+  second?: boolean;
   onStart: () => void;
   onCancel: () => void;
   /** A line with a button, inside a card that says the rest. */
@@ -75,7 +83,7 @@ export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact
 }) {
   if (!flow) {
     return (
-      <div className={cn(ROW, 'items-start', compact && 'min-h-10')}>
+      <div className={cn(ROW, 'items-start', compact && 'min-h-10')} data-share-signin-box={which} data-share-signin-second={second ? 'true' : undefined}>
         {compact ? null : (
           <Circle>
             <Globe className="size-4" />
@@ -83,7 +91,7 @@ export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact
         )}
         <div className="min-w-0 flex-1 pt-0.5 text-xs text-fg-muted">
           {intro ? `${intro} ` : ''}
-          {t('wsSignInHint', { host })}
+          {second ? null : t('wsSignInHint', { host })}
         </div>
         <Button size="lg" variant="ghost" className={PILL} data-share-signin={which} onClick={onStart}>
           {t('wsSignIn')}
@@ -100,7 +108,7 @@ export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact
         </div>
       );
     case 'code':
-      return <SignInCode start={flow.start} which={which} onCancel={onCancel} />;
+      return <SignInCode start={flow.start} which={which} host={host} onCancel={onCancel} />;
     case 'failed':
       return <SignInFailed error={flow.error} which={which} onCancel={onCancel} onRetry={onStart} />;
   }

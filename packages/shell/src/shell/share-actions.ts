@@ -6,13 +6,13 @@
  * Every route that changes a share answers the artifact's whole `SharesView`, which replaces what the panel shows.
  */
 
-import { LOCAL_SITE, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
+import { LOCAL_SITE, type CollectionView, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
 import { copyText } from '../lib/format.ts';
 import { t } from '../lib/i18n.ts';
 import { checkHostAddress, connectFailure, publishFailure, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
-import { openCards, sharesRouteMissing } from '../lib/share-targets.ts';
+import { failureAction, openCards, sharesRouteMissing, siteName, type FailureAction } from '../lib/share-targets.ts';
 import { webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { copyShareLink, refreshArtifact, refreshDataPublish, refreshRemotes, refreshShare, refreshWebShare } from './actions.ts';
 import { openExternal } from './bridge.ts';
@@ -38,14 +38,21 @@ function cardOf(site: string): ShareSiteView | null {
   return view?.sites.find((card) => card.site.id === site) ?? view?.lingering.find((card) => card.site.id === site) ?? null;
 }
 
+type Kind = 'start' | 'stop' | 'convert' | 'other';
+
 /** A failure on a card, as a sentence for the way that card shares. */
-function failureText(site: string, error: unknown, what: 'start' | 'stop' | 'other' = 'other'): string {
+function failureText(site: string, error: unknown, what: Kind = 'other'): string {
   const failure: WebShareFailure = error instanceof ApiError
     ? { code: error.code, message: error.message, status: error.status, ...(error.current ? { current: error.current } : {}) }
     : { code: 'error', message: errorText(error), status: 0 };
   const card = cardOf(site);
   const host = card?.site.url ?? '';
   if (site === LOCAL_SITE) return failure.status === 0 ? t('shareNoAnswer') : t('shareError', { error: failure.message });
+  // A plan without live artifacts, a connection without the `share` scope: a sentence and what to do (`failureAction`).
+  if (failure.code === 'upgrade_required') return t('shareUpgradeRequired', { site: card ? siteName(card.site) : site });
+  if (failure.code === 'scope_missing') return t('shareScopeMissing');
+  // Turning a share into the other way stops where it failed, and the daemon says where: its words.
+  if (what === 'convert' && failure.status !== 0) return t('convertFailed', { error: failure.message });
   const sync = card?.target?.sync ?? useShell.getState().sharing.picked[site] ?? card?.offers[0] ?? 'snapshot';
   if (sync === 'live') {
     const plain: Failure = { code: failure.code, message: failure.message, status: failure.status };
@@ -55,11 +62,29 @@ function failureText(site: string, error: unknown, what: 'start' | 'stop' | 'oth
   return webShareFailureText(failure, host, said);
 }
 
-function setError(site: string, message: string): void {
-  const errors = { ...useShell.getState().sharing.errors };
+function setError(site: string, message: string, action: FailureAction | null = null): void {
+  const { sharing } = useShell.getState();
+  const errors = { ...sharing.errors };
+  const actions = { ...sharing.actions };
   if (message) errors[site] = message;
   else delete errors[site];
-  useShell.getState().patchSharing({ errors });
+  if (message && action) actions[site] = action;
+  else delete actions[site];
+  useShell.getState().patchSharing({ errors, actions });
+}
+
+/** Says a failure on a card, with what it offers (Upgrade, signing in again). */
+function fail(site: string, error: unknown, what: Kind = 'other'): void {
+  const action = error instanceof ApiError && site !== LOCAL_SITE ? failureAction(error) : null;
+  setError(site, failureText(site, error, what), action);
+}
+
+/** What a change did not do (`warnings`), on its card until the next change there; or nothing. */
+function setNotices(site: string, warnings: readonly string[] | undefined): void {
+  const notices = { ...useShell.getState().sharing.notices };
+  if (warnings?.length) notices[site] = [...warnings];
+  else delete notices[site];
+  useShell.getState().patchSharing({ notices });
 }
 
 /** Takes a new view: the cards, which cards are open, and this network's state for the rest of the Shell. */
@@ -116,17 +141,21 @@ export function showSnapshotProgress(progress: WebShareProgress): void {
 }
 
 /** Runs one change on a card's share; the answer replaces the view. Resolves `false` when it failed. */
-async function run(site: string, what: string, call: (id: string) => Promise<SharesView>, kind: 'start' | 'stop' | 'other' = 'other'): Promise<boolean> {
+async function run(site: string, what: string, call: (id: string) => Promise<SharesView>, kind: Kind = 'other'): Promise<boolean> {
   const store = useShell.getState();
   if (store.sharing.busy) return false;
   store.patchSharing({ busy: `${site}:${what}` });
   setError(site, '');
+  setNotices(site, undefined);
   try {
-    take(await call(idOf()));
+    const view = await call(idOf());
+    take(view);
+    setNotices(site, view.warnings);
     void refreshArtifact();
     return true;
   } catch (error) {
-    setError(site, failureText(site, error, kind));
+    fail(site, error, kind);
+    // Read again, so the card shows where it stands now (a change that stopped part way).
     void refreshShares();
     return false;
   } finally {
@@ -152,7 +181,26 @@ export function sharingPanelClosed(): void {
   const { sharing } = useShell.getState();
   const signIns = Object.fromEntries(Object.entries(sharing.signIns).filter(([, flow]) => flow.step !== 'failed'));
   const add = sharing.add.step === 'code' || sharing.add.step === 'starting' ? sharing.add : { step: 'closed' as const };
-  useShell.getState().patchSharing({ confirm: null, errors: {}, signIns, add, open: null, picked: {} });
+  useShell.getState().patchSharing({ confirm: null, errors: {}, actions: {}, notices: {}, signIns, add, open: null, picked: {}, collections: { step: 'closed' } });
+  sitesReadFresh = false;
+}
+
+let sitesReadFresh = false;
+
+/**
+ * Once each time the panel opens: reads every site again (`GET sites?fresh=1`: its discovery document, the account's
+ * capabilities), so a card shows the site's own name and what it offers now rather than what was assumed; then the
+ * shares. The panel's polling does not.
+ */
+export async function refreshSitesOnce(): Promise<void> {
+  if (!sharesOffered() || sitesReadFresh) return;
+  sitesReadFresh = true;
+  try {
+    await api.sites(true);
+  } catch {
+    // The cards keep what they had: the shares are read all the same.
+  }
+  await refreshShares();
 }
 
 // ---- sharing --------------------------------------------------------------------------------------------------------
@@ -172,7 +220,7 @@ export async function openShareConfirm(site: string, sync: SyncMode): Promise<vo
     if (confirm?.step === 'loading' && confirm.site === site) useShell.getState().patchSharing({ confirm: { step: 'open', site, facts } });
   } catch (error) {
     useShell.getState().patchSharing({ confirm: null });
-    setError(site, failureText(site, error, 'start'));
+    fail(site, error, 'start');
     if (error instanceof ApiError && error.code === 'unauthorized') void refreshShares();
   }
 }
@@ -187,14 +235,28 @@ export function startShare(site: string, request: Omit<ShareStartRequest, 'id' |
   return run(site, 'start', (id) => api.shareStart({ id, site, ...request }), 'start');
 }
 
+/**
+ * Turns the share on a site into the other way (the person said yes in its confirmation): `shares.start` with the other
+ * `sync`. What it did not do comes back as `warnings`, said on the card; a failure says where it stopped.
+ */
+export function convertShare(site: string, request: Omit<ShareStartRequest, 'id' | 'site'> & { sync: SyncMode }): Promise<boolean> {
+  useShell.getState().patchSharing({ confirm: null });
+  return run(site, `convert:${request.sync}`, (id) => api.shareStart({ id, site, ...request }), 'convert');
+}
+
 /** A new revision now (a snapshot), or a sync now (live). */
 export function updateShare(site: string): Promise<boolean> {
   return run(site, 'update', (id) => api.shareUpdate(id, site));
 }
 
-/** Stops sharing it there. */
-export function stopShare(site: string): Promise<boolean> {
-  return run(site, 'stop', (id) => api.shareStop(id, site), 'stop');
+/** Stops sharing it there; `keepInCollections`: a snapshot in collections loses only its own link. */
+export function stopShare(site: string, keepInCollections = false): Promise<boolean> {
+  return run(site, 'stop', (id) => api.shareStop(id, site, keepInCollections), 'stop');
+}
+
+/** A snapshot in collections: a link of its own (`link`), or reached only through them (`collection`). */
+export function setOwnLink(site: string, on: boolean): Promise<boolean> {
+  return run(site, 'settings', (id) => api.shareSettings({ id, site, visibility: on ? 'link' : 'collection' }));
 }
 
 /** A share's switches: automatic updates, copies (a snapshot), a dashboard's data (live). */
@@ -223,7 +285,7 @@ export async function changeSharing(site: string, change: Omit<ShareRequest, 'id
     return true;
   } catch (error) {
     if (view && useShell.getState().sharing.view !== view) store.patchSharing({ view });
-    setError(site, failureText(site, error));
+    fail(site, error);
     return false;
   }
 }
@@ -339,7 +401,7 @@ export async function signOutSite(site: string): Promise<void> {
   try {
     await api.siteSignOut(site);
   } catch (error) {
-    setError(site, failureText(site, error));
+    fail(site, error);
   } finally {
     useShell.getState().patchSharing({ busy: null });
     await refreshShares();
@@ -409,4 +471,66 @@ export async function addSite(name: string): Promise<void> {
   useShell.getState().patchSharing({ add: { step: 'done', site: start.site, name: probe.name } });
   await refreshShares();
   setCardOpen(start.site, true);
+}
+
+// ---- collections ----------------------------------------------------------------------------------------------------
+
+/** Whether a failed `GET collections` means the daemon has no such route (one from before collections). */
+function collectionsRouteMissing(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && /^No \/api\/open-artifacts?\.collections\b/.test(error.message);
+}
+
+/** Opens "Add to collection…": the daemon's collections, each with whether this artifact is in it. */
+export async function openCollections(): Promise<void> {
+  if (!sharesOffered()) return;
+  useShell.getState().patchSharing({ collections: { step: 'loading' } });
+  try {
+    const { collections } = await api.collections();
+    if (useShell.getState().sharing.collections.step !== 'loading') return;
+    useShell.getState().patchSharing({ collections: { step: 'open', list: collections ?? [], busy: null, error: '' } });
+  } catch (error) {
+    if (useShell.getState().sharing.collections.step !== 'loading') return;
+    // A daemon without collections: the entry goes for the rest of this panel.
+    if (collectionsRouteMissing(error)) return useShell.getState().patchSharing({ collections: { step: 'missing' } });
+    useShell.getState().patchSharing({ collections: { step: 'failed', error: t('collectionsFailed', { error: errorText(error) }) } });
+  }
+}
+
+export function closeCollections(): void {
+  const step = useShell.getState().sharing.collections.step;
+  if (step !== 'missing') useShell.getState().patchSharing({ collections: { step: 'closed' } });
+}
+
+/** Runs one change of the open picker; the collection answered replaces its row. */
+async function collectionChange(which: string, call: () => Promise<{ collection: CollectionView }>): Promise<boolean> {
+  const picker = useShell.getState().sharing.collections;
+  if (picker.step !== 'open' || picker.busy) return false;
+  useShell.getState().patchSharing({ collections: { ...picker, busy: which, error: '' } });
+  try {
+    const { collection } = await call();
+    const now = useShell.getState().sharing.collections;
+    if (now.step !== 'open') return true;
+    const has = now.list.some((one) => one.id === collection.id);
+    const list = has ? now.list.map((one) => (one.id === collection.id ? collection : one)) : [...now.list, collection];
+    useShell.getState().patchSharing({ collections: { step: 'open', list, busy: null, error: '' } });
+    // A member of a shared collection shows on its card ("In …").
+    void refreshShares();
+    return true;
+  } catch (error) {
+    const now = useShell.getState().sharing.collections;
+    if (now.step === 'open') useShell.getState().patchSharing({ collections: { ...now, busy: null, error: errorText(error) } });
+    return false;
+  }
+}
+
+/** Puts this artifact in a collection, or takes it out. */
+export function setInCollection(collection: string, on: boolean): Promise<boolean> {
+  const id = idOf();
+  return collectionChange(collection, () => api.collectionItems(on ? { id: collection, add: [id] } : { id: collection, remove: [id] }));
+}
+
+/** A new collection with this artifact in it. */
+export function createCollection(title: string): Promise<boolean> {
+  const id = idOf();
+  return collectionChange('new', () => api.collectionCreate({ title: title.trim(), artifacts: [id] }));
 }

@@ -7,9 +7,13 @@
 import {
   LIBRARY_ROUTES,
   SAMPLE_LIBRARY_ROUTES,
+  COLLECTIONS_ROUTES,
   SHARES_ROUTES,
   SITES_ROUTES,
   type ArtifactDetail,
+  type CollectionCreateRequest,
+  type CollectionItemsRequest,
+  type CollectionView,
   type ArtifactView,
   type AskRequest,
   type AssignArtifactResult,
@@ -288,10 +292,19 @@ export interface LibraryApi {
   shareUpdate(id: string, site: string): Promise<SharesView>;
   /** `POST shares.settings`: a share's switches, or its access, links and people where this panel changes them. */
   shareSettings(request: ShareSettingsRequest): Promise<SharesView>;
-  /** `POST shares.stop`: stops sharing there (a site turned off too). */
-  shareStop(id: string, site: string): Promise<SharesView>;
+  /**
+   * `POST shares.stop`: stops sharing there (a site turned off too). `keepInCollections`: a snapshot in collections
+   * keeps its place in them and loses only its own link.
+   */
+  shareStop(id: string, site: string, keepInCollections?: boolean): Promise<SharesView>;
   /** `POST shares.refresh`: reads the share from its site again. */
   shareRefresh(id: string, site: string): Promise<SharesView>;
+  /** `GET collections[?artifact=]`: the collections (those holding the artifact, when one is named). */
+  collections(artifact?: string): Promise<{ collections: CollectionView[] }>;
+  /** `POST collections.create`: a new collection (with these artifacts). */
+  collectionCreate(request: CollectionCreateRequest): Promise<{ collection: CollectionView }>;
+  /** `POST collections.items`: adds artifacts to a collection, or takes them out. */
+  collectionItems(request: CollectionItemsRequest): Promise<{ collection: CollectionView; waiting?: string[] }>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -493,8 +506,11 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     shareStart: (request) => call<SharesView>(SHARES_ROUTES.start, { body: request }),
     shareUpdate: (id, site) => call<SharesView>(SHARES_ROUTES.update, { body: { id, site } }),
     shareSettings: (request) => call<SharesView>(SHARES_ROUTES.settings, { body: request }),
-    shareStop: (id, site) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site } }),
+    shareStop: (id, site, keepInCollections) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site, ...(keepInCollections ? { keepInCollections: true } : {}) } }),
     shareRefresh: (id, site) => call<SharesView>(SHARES_ROUTES.refresh, { body: { id, site } }),
+    collections: (artifact) => call<{ collections: CollectionView[] }>(COLLECTIONS_ROUTES.list, artifact ? { query: { artifact } } : {}),
+    collectionCreate: (request) => call<{ collection: CollectionView }>(COLLECTIONS_ROUTES.create, { body: request }),
+    collectionItems: (request) => call<{ collection: CollectionView; waiting?: string[] }>(COLLECTIONS_ROUTES.items, { body: request }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),

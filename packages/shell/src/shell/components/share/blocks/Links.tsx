@@ -108,11 +108,16 @@ export function LinkLineRow({ line, which, copy }: { line: LinkLine; which: stri
   );
 }
 
-/** The block: its label, then a row per role. */
-export function LinksBlock({ children }: { children: ReactNode }) {
+/** The block: its label, a note for every row (people must sign in to the site), then a row per role. */
+export function LinksBlock({ children, note }: { children: ReactNode; note?: string | undefined }) {
   return (
     <section data-share-block="links">
       <Label>{t('inviteLinks')}</Label>
+      {note ? (
+        <p data-share-links-note="" className="-mt-1 mb-1 text-xs text-fg-muted">
+          {note}
+        </p>
+      ) : null}
       {children}
     </section>
   );

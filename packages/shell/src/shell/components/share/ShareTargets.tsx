@@ -1,7 +1,8 @@
 /**
  * The Share tab on this computer: one card per site, in the sites' fixed order (this network, the official site, then
- * the sites added here), from `GET shares`. Under the cards, one line per share left on a site turned off, then
- * "Add a site…" and "Manage sites".
+ * the sites added here), from `GET shares`. A card that shares the artifact is open; with nothing shared, the default
+ * site's and this network's; the others are one row each until opened (`openCards`). Under the cards, one line per
+ * share left on a site turned off, then "Add to collection…", "Add a site…" and "Manage sites".
  */
 
 import { LOCAL_SITE, type SiteCaps } from '@openartifactsai/protocol';
@@ -14,6 +15,7 @@ import { lingeringLines, type LingeringLine } from '../../../lib/share-targets.t
 import { offersSwitch } from '../../model.ts';
 import { addSite, closeAddSite, copySiteLink, openAddSite, probeSite, stopShare } from '../../share-actions.ts';
 import { useShell } from '../../store.ts';
+import { CollectionsPicker } from './Collections.tsx';
 import { CopyButton, LayersContext, OutLink, ROW } from './parts.tsx';
 import { SignInCode, SignInFailed } from './SignIn.tsx';
 import { TargetCard } from './TargetCard.tsx';
@@ -284,6 +286,7 @@ export function ShareTargets() {
           ))}
         </section>
       ) : null}
+      <CollectionsPicker />
       <AddSite />
     </div>
   );

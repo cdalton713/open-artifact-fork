@@ -40,7 +40,7 @@ import {
   webSharePanelClosed,
 } from '../actions.ts';
 import { useAgentName, useTitle } from '../hooks.ts';
-import { closeShareConfirm, refreshShares, sharesOffered, sharingPanelClosed } from '../share-actions.ts';
+import { closeShareConfirm, refreshShares, refreshSitesOnce, sharesOffered, sharingPanelClosed } from '../share-actions.ts';
 import { DetailsCard, DetailsEditor, useDetailsRights } from './ShareDetails.tsx';
 import { whyText } from '../labels.ts';
 import { exportEntries, givenLink, hasExportTab, isShared, leastRole, offersArchive } from '../model.ts';
@@ -365,7 +365,8 @@ export function SharePanel() {
   // sync, guests who come and go). A daemon from before sites answers 404: the older pollers below take over.
   useEffect(() => {
     if (!open || !sharesOffered()) return;
-    void refreshShares();
+    // Each site read afresh once (its own name, what it offers this account), then the shares; the polling does not.
+    void refreshSitesOnce();
     const timer = setInterval(() => void refreshShares(), 4000);
     return () => {
       clearInterval(timer);
@@ -521,7 +522,8 @@ export function SharePanel() {
                   spec={asking}
                   onDone={(yes) => {
                     setAsking(null);
-                    if (yes) asking.run();
+                    if (yes === 'alt') asking.alt?.run();
+                    else if (yes) asking.run();
                   }}
                 />
               ) : null}

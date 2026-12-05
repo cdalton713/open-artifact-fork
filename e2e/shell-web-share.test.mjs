@@ -6,9 +6,9 @@
 //  (a) An agent's session cannot share: `webshare.start` and `shares.start` with the agent header are refused.
 //  (b) The cards: this network first, then the official site (marked Default), both open while nothing is shared.
 //  (c) This network from the first card: open to the network, its links, the Share button's count; Stop sharing.
-//  (d) Sign in on the official site's card: the code shows, the test approves it at the fake. The site's discovery
-//      names commenting as upcoming ("Coming soon") and the account's capabilities name editing as an upgrade
-//      ("Paid feature", with the upgrade page).
+//  (d) Sign in on the official site's card: the code shows, the test approves it at the fake. Not shared yet, the card
+//      has no access or link rows, one locked line instead: editing a paid feature (the account's capabilities, with
+//      the upgrade page), commenting coming soon (the discovery document). Once shared, the link rows say the same.
 //  (e) Share…: the confirmation shows the daemon's facts (file count, terms and privacy links, the allow-copy box);
 //      Share uploads (the card saying bytes sent of the whole meanwhile), the link shows, the fake holds those files.
 //  (f) An edit: the card says the share is behind; Update now sends the changed file alone. Uploads keep their paths.
@@ -266,14 +266,12 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     assert.ok(await page.waitFor(`document.querySelector('[data-share-manage-all="official"]')?.href === ${JSON.stringify(`${ctx.fake.origin}/account`)}`, 10000), await body(page));
     const tokens = JSON.stringify([...ctx.fake.tokens.keys()]);
     assert.ok(!(await page.evaluate('document.body.innerHTML')).includes(tokens.slice(2, 12)), 'no token in the page');
-    // Comments are coming (the discovery document); editing is a paid feature (the account's capabilities).
-    const reason = role => text(page, inCard('official', `[data-share-link="${role}"] [data-share-reason]`));
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-link="commenter"]')}')?.dataset.shareStanding === 'upcoming'`, 10000), await body(page));
-    assert.equal(await reason('commenter'), 'Coming soon');
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-link="editor"]')}')?.dataset.shareStanding === 'upgrade'`, 10000), await body(page));
-    assert.match(await reason('editor'), /^Paid feature · Upgrade$/);
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-upgrade="editor"]')}').href`), `${ctx.fake.origin}/plans`);
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="viewer"]')}').dataset.shareStanding`), 'available');
+    // Not shared yet: no greyed rows, one line for what is locked. Editing is a paid feature (the account's
+    // capabilities), comments are coming (the discovery document).
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-locked-line]')}')?.textContent === 'Edit: paid feature · Upgrade · Comment: coming soon'`, 10000), await text(page, inCard('official', '[data-share-locked-line]')));
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-upgrade="locked"]')}').href`), `${ctx.fake.origin}/plans`);
+    assert.equal(await page.evaluate(`document.querySelectorAll('${inCard('official', '[data-share-link]')}').length`), 0, 'no link rows before it is shared');
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-block="access"]')}')`), null, 'no access block before it is shared');
     await shots(page, 'card-official-signed-in.png');
   });
 
@@ -301,6 +299,14 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     ctx.shareId = status.share.id;
     assert.equal(await text(page, inCard('official', '[data-share-url]')), `${ctx.fake.meta.share_origin}/a/${ctx.shareId}`);
     assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="viewer"]')}').title`), status.share.url);
+    // Shared: its link rows, each with why it cannot be had where it cannot.
+    const reason = role => text(page, inCard('official', `[data-share-link="${role}"] [data-share-reason]`));
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="commenter"]')}').dataset.shareStanding`), 'upcoming');
+    assert.equal(await reason('commenter'), 'Coming soon');
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="editor"]')}').dataset.shareStanding`), 'upgrade');
+    assert.match(await reason('editor'), /^Paid feature · Upgrade$/);
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-upgrade="editor"]')}').href`), `${ctx.fake.origin}/plans`);
+    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="viewer"]')}').dataset.shareStanding`), 'available');
     const held = shareOf(ctx.fake, ctx.shareId);
     assert.equal(held.status, 'live');
     assert.equal(held.allow_copy, false, 'the box was unticked');

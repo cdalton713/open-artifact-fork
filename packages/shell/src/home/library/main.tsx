@@ -32,7 +32,8 @@ import {
   startRuntimeUpdate,
   useRuntimeUpdate,
 } from '../components/RuntimeUpdate.tsx';
-import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncSettingsHash, type LibraryHostApp } from './page.ts';
+import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, type LibraryHostApp } from './page.ts';
+import { syncPageHash } from '@openartifactsai/library-page/library';
 import { TOKEN_CSS } from './tokens.ts';
 
 const chinese = locale === 'zh-CN';
@@ -162,7 +163,8 @@ function Page() {
 }
 
 // Before the first render: an address that names a section (`#settings/types`, `#models`) opens on it.
-syncSettingsHash(store, browserAddress(window));
+// The settings view and the Collections tab (`#collections`, `#collections/<id>`) in the address, both ways.
+syncPageHash(store, browserAddress(window));
 
 injectStyles('open-artifacts-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
 void loadRuntimeStatus();

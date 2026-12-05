@@ -16,20 +16,45 @@ same daemon routes, so what you set in one shows in the other.
 
 ## From the Share panel
 
-The panel's **Anyone with the link** section, on your own computer's daemon:
+On your own computer's daemon, the panel has one card per site, in the order of the [site list](#sites): this network,
+the official site, then the sites you added. A card that has the artifact shared is open; with nothing shared, only this
+network and the default site are open, and the others are one row each, with the site's state and **Share**. You open
+and close cards yourself; the panel keeps that while it is open. Each time it opens it reads every site again (its name,
+what it offers your account).
 
-1. **Sign in.** The section shows a code and opens the share service in your browser; approve this computer there and
-   the panel signs in by itself. Cancel stops waiting; a refused or expired code says so, with Try again.
-2. **Share.** The confirmation says how many files and how much will be sent, what is left out, whether viewers may copy
-   it (the box), and the service's terms and privacy policy. When the service cannot take it (too large, a type it does
-   not show yet, out of quota) it says why and offers no Share button.
-3. **Shared.** The link with Copy and Open, when it was last updated, **Update now** when the artifact changed since,
-   the **Automatic updates** and **Allow copies** switches, and **Stop sharing** (it asks first). The account row
-   names who is signed in, with Sign out and **Manage all shares** (the service's page for them, `<endpoint>/account`).
+1. **Sign in.** A card whose site needs this computer signed in shows **Sign in**: a code, and the site's approval page in
+   your browser. Approve this computer there and the card goes on by itself. On a site with both ways, live is a second
+   approval, at the site's live address, and the card says so.
+2. **Choose the way.** A site with both ways shows **The version I update** (you send a version, people see that
+   version) and **Live** (people comment and edit together; the site's copy is the original). A way your plan does not
+   have is greyed, with why and **Upgrade**; one the site has not opened yet says **Coming soon**. A card not shared
+   yet has one sentence, **Share…**, and one line for what it cannot have (for example **Edit: paid feature · Upgrade**).
+3. **Share.** The confirmation says what goes (for a snapshot: how many files, how much, what is left out, whether
+   viewers may copy it; for live: that the site keeps the original, and when only people signed in can open its links),
+   with the site's terms and privacy policy. When the site cannot take it (too large, a type it does not show yet, out of
+   quota) it says why and offers no Share button.
+4. **Shared.** The people, the general access and the links the site has for that way, the link with Copy and Open,
+   and for a snapshot **Update now**, **Automatic updates** and **Allow copies**; then **Stop sharing** (it asks first).
+   The account row names who is signed in (for each way, when they differ), with Sign out and **Manage all shares**.
+
+On a shared card, picking the other way turns the share into it, after one confirmation that says what happens
+([below](#turning-a-share-into-the-other-way)). A snapshot turned live keeps one card: the live artifact, with the
+earlier link and **Copy** (it leads to the live one). What was done but not finished is said under the card; a step that
+failed says where it stopped, in the daemon's words.
+
+When the site keeps a live share read-only because your plan changed, the card says so, with **Turn back into a
+snapshot** and **Upgrade**. Sharing live on a plan without it says that it needs another plan, with **Upgrade**. When
+this computer was approved before the site let it change sharing, the card says **Sign in again to manage access from
+here**, with a button that does it.
+
+A snapshot in collections shared on the site says **In \<collection\>** (and how many more), which opens the collection on
+the home page, and has an **Its own link** switch: off, it is reached only through its collections. Its Stop asks
+**Stop everywhere** or **Keep it in its collections**. **Add to collection…**, under the cards, lists your collections
+with this artifact ticked where it is, and **New collection…**: see [Collections](collections.md).
 
 A failure is said in words, with what to do (sign in again, try again in a few minutes, remove big files). A share the
-service took down, or that you stopped from another computer, says so in the panel. The Share button and the home
-page (the library page) mark an artifact that is shared to the web.
+service took down, or that you stopped from another computer, says so on its card. The Share button and the home page
+(the library page) mark an artifact that is shared.
 
 ## Sites
 

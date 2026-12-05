@@ -24,6 +24,18 @@ import {
   standingReason,
   switchAsks,
   syncOptions,
+  accessWords,
+  accountLines,
+  collectionLine,
+  convertText,
+  failureAction,
+  joinWords,
+  lockedLine,
+  lockedWords,
+  ownLink,
+  signedInOnly,
+  signInNeed,
+  stopChoices,
 } from '../src/lib/share-targets.ts';
 
 const site = (id: string, patch: Partial<SiteView> = {}): SiteView => ({
@@ -235,7 +247,8 @@ describe('the blocks of a card', () => {
     assert.deepEqual([out.sync, out.signIn, out.start, out.refusal], ['snapshot', true, false, null]);
     const ready = site('official', { caps: snapshotCaps, signedIn: ['snapshot'], state: 'ready' });
     const unshared = blocksOf(card(ready, { offers: ['snapshot'] }));
-    assert.deepEqual([unshared.signIn, unshared.start, unshared.access, unshared.links, unshared.content, unshared.stop], [false, true, true, true, null, false]);
+    // Not shared yet: one sentence and Share…; the access and links come once it is (the calm card).
+    assert.deepEqual([unshared.signIn, unshared.start, unshared.access, unshared.links, unshared.content, unshared.stop], [false, true, false, false, null, false]);
     const shared = blocksOf(card(ready, { offers: ['snapshot'], target: snapshotTarget('official') }));
     assert.deepEqual([shared.start, shared.access, shared.links, shared.content, shared.stop], [false, true, true, 'snapshot', true]);
   });
@@ -345,5 +358,150 @@ describe('an older daemon', () => {
     assert.equal(sharesRouteMissing({ code: 'not_found', status: 404, message: 'No /api/open-artifacts.shares.' }), true);
     assert.equal(sharesRouteMissing({ code: 'not_found', status: 404, message: 'No artifact board.' }), false);
     assert.equal(sharesRouteMissing({ code: 'error', status: 500, message: 'No /api/open-artifacts.shares.' }), false);
+  });
+});
+
+describe('the calm panel', () => {
+  const sites = (...cards: ShareSiteView[]): Pick<SharesView, 'sites'> => ({ sites: cards });
+  it('three sites, nothing shared: only the default site and this network are open', () => {
+    const view = sites(card(site('local'), { local: network() }), card(site('official', { isDefault: true })), card(site('team')), card(site('lab')));
+    const open = openCards(null, view);
+    assert.deepEqual(Object.keys(open).sort(), ['local', 'official']);
+    // What the person opens and closes stays so while the panel is open.
+    assert.deepEqual(openCards({ ...open, team: true, official: false }, view), { local: true, official: false, team: true });
+  });
+
+  it('an unshared card: no access or link rows, one locked line instead', () => {
+    const caps: SiteCaps = { ...snapshotCaps, upcoming: { roles: ['commenter'] }, upgrade: { roles: ['editor'], url: 'https://official.example/plans' } };
+    const ready = site('official', { caps, signedIn: ['snapshot'], state: 'ready' });
+    const unshared = card(ready, { offers: ['snapshot'] });
+    const blocks = blocksOf(unshared);
+    assert.deepEqual([blocks.access, blocks.links, blocks.people], [false, false, false]);
+    assert.deepEqual(lockedLine(unshared, 'snapshot'), [
+      { standing: 'upgrade', roles: ['editor'], people: false, url: 'https://official.example/plans' },
+      { standing: 'upcoming', roles: ['commenter'], people: false, url: null },
+    ]);
+    // Comment and edit, both paid: one part, the roles in order.
+    const paid: SiteCaps = { ...snapshotCaps, upgrade: { roles: ['commenter', 'editor'], url: 'https://official.example/plans' } };
+    const part = lockedLine(card(site('official', { caps: paid })), 'snapshot');
+    assert.equal(part.length, 1);
+    assert.deepEqual(lockedWords(part[0]!), ['lockComment', 'lockEdit']);
+    assert.equal(joinWords(['Comment', 'Edit'], ' and ', ', '), 'Comment and edit');
+    assert.equal(joinWords(['View', 'Comment', 'Edit'], ' and ', ', '), 'View, comment and edit');
+    assert.equal(joinWords(['评论', '编辑'], '和', '、', false), '评论和编辑');
+    assert.equal(joinWords([], ' and ', ', '), '');
+    // Nothing locked: no line. This network: never.
+    assert.deepEqual(lockedLine(card(site('official', { caps: snapshotCaps })), 'snapshot'), []);
+    assert.deepEqual(lockedLine(card(site('local')), 'live'), []);
+    // Locked only because live as a whole is: said by the choice of the two ways, not again.
+    const liveLocked: SiteCaps = { ...snapshotCaps, upgrade: { live: true, url: 'https://official.example/plans' } };
+    assert.equal(lockedLine(card(site('official', { caps: liveLocked })), 'snapshot', true).length, 0);
+    assert.equal(lockedLine(card(site('official', { caps: liveLocked })), 'snapshot', false)[0]?.standing, 'upgrade');
+  });
+});
+
+describe('a site that offers both ways', () => {
+  it('the two options, live greyed with why when it is locked', () => {
+    assert.deepEqual(syncOptions(card(site('official', { caps: bothCaps })))?.map((o) => [o.sync, o.usable]), [['snapshot', true], ['live', true]]);
+    const paid = syncOptions(card(site('official', { caps: { ...snapshotCaps, upgrade: { live: true, url: 'https://official.example/plans' } } })));
+    assert.deepEqual(paid?.map((o) => [o.sync, o.standing, o.reason, o.upgradeUrl]), [
+      ['snapshot', 'available', null, null],
+      ['live', 'upgrade', 'sharePaid', 'https://official.example/plans'],
+    ]);
+    const soon = syncOptions(card(site('official', { caps: { ...snapshotCaps, upcoming: { live: true } } })));
+    assert.deepEqual(soon?.map((o) => [o.sync, o.reason]), [['snapshot', null], ['live', 'shareSoon']]);
+    // One way only, nothing named of the other: no choice.
+    assert.equal(syncOptions(card(site('official', { caps: snapshotCaps }))), null);
+  });
+
+  it('signing in for live is a second approval at the Link endpoint, said when signed in for snapshots only', () => {
+    const half = site('official', { caps: bothCaps, signedIn: ['snapshot'], liveUrl: 'https://app.official.example' });
+    assert.deepEqual(signInNeed(half, 'live'), { url: 'https://app.official.example', second: true });
+    assert.deepEqual(signInNeed(half, 'snapshot'), { url: 'https://official.example', second: false });
+    assert.deepEqual(signInNeed({ ...half, signedIn: [] }, 'live'), { url: 'https://app.official.example', second: false });
+    assert.deepEqual(signInNeed({ ...half, liveUrl: undefined }, 'live').url, 'https://official.example');
+  });
+
+  it('who it is signed in as: one line, or one per way when they differ', () => {
+    assert.deepEqual(accountLines({ account: { name: 'Pat' }, accounts: { snapshot: { name: 'Pat' }, live: { name: 'Kim' } } }), [
+      { sync: 'snapshot', name: 'Pat' },
+      { sync: 'live', name: 'Kim' },
+    ]);
+    assert.deepEqual(accountLines({ account: { name: 'Pat' }, accounts: { snapshot: { name: 'Pat' }, live: { name: 'Pat' } } }), [{ sync: null, name: 'Pat' }]);
+    assert.deepEqual(accountLines({ account: { name: '', email: 'pat@example.com' } }), [{ sync: null, name: 'pat@example.com' }]);
+    assert.deepEqual(accountLines({ account: null }), []);
+  });
+});
+
+describe('turning a share into the other way', () => {
+  it('to live: the original, the redirect, and who can open it', () => {
+    const text = convertText({ from: 'snapshot', to: 'live', url: 'https://s.example/a/abc' }, 'Official');
+    assert.equal(text.title, 'convertLiveTitle');
+    assert.equal(text.ok, 'convertLiveOk');
+    assert.deepEqual(text.lines, [
+      { key: 'convertLiveOriginal', vars: { site: 'Official' } },
+      { key: 'convertLiveRedirect', vars: { url: 'https://s.example/a/abc' } },
+      { key: 'convertLiveGuests' },
+    ]);
+    const members = convertText({ from: 'snapshot', to: 'live', url: 'https://s.example/a/abc', guests: false }, 'Official');
+    assert.deepEqual(members.lines[2], { key: 'convertLiveSignIn', vars: { site: 'Official' } });
+  });
+
+  it('back to a snapshot: the latest first, the link, what stops', () => {
+    const text = convertText({ from: 'live', to: 'snapshot', url: 'https://s.example/a/abc' }, 'Official');
+    assert.equal(text.title, 'convertSnapshotTitle');
+    assert.deepEqual(text.lines.map((line) => line.key), ['convertSnapshotLatest', 'convertSnapshotLink', 'convertSnapshotStops']);
+    assert.deepEqual(text.lines[1], { key: 'convertSnapshotLink', vars: { url: 'https://s.example/a/abc' } });
+    // Never a snapshot there before: a new link.
+    assert.deepEqual(convertText({ from: 'live', to: 'snapshot', url: 'https://app.example/a/x' }, 'Official', true).lines[1], { key: 'convertSnapshotNewLink' });
+  });
+
+  it('upgrade_required offers Upgrade at its address; scope_missing, signing in again; others nothing', () => {
+    assert.deepEqual(failureAction({ code: 'upgrade_required', current: { url: 'https://official.example/plans' } }), { kind: 'upgrade', url: 'https://official.example/plans' });
+    assert.deepEqual(failureAction({ code: 'upgrade_required', current: { url: null } }), { kind: 'upgrade', url: null });
+    assert.deepEqual(failureAction({ code: 'scope_missing' }), { kind: 'reconnect' });
+    assert.equal(failureAction({ code: 'forbidden' }), null);
+  });
+});
+
+describe('live shares that only people signed in can open', () => {
+  it('general access “link” reads “Anyone signed in with the link”', () => {
+    const live = site('official', { caps: { live: { ...liveCaps.live!, guests: false } } });
+    assert.equal(signedInOnly(card(live, { target: liveTarget('official', { guests: false }) }), 'live'), true);
+    assert.equal(signedInOnly(card(live, { target: liveTarget('official', { guests: true }) }), 'live'), false);
+    // Before it is shared: the site's caps.
+    assert.equal(signedInOnly(card(live), 'live'), true);
+    assert.equal(signedInOnly(card(site('official', { caps: liveCaps })), 'live'), false);
+    // A snapshot, this network: never.
+    assert.equal(signedInOnly(card(live, { target: snapshotTarget('official') }), 'snapshot'), false);
+    assert.equal(signedInOnly(card(site('local')), 'live'), false);
+    assert.deepEqual(accessWords('link', true), { name: 'accessLinkSignedIn', note: 'accessLinkSignedInSub' });
+    assert.deepEqual(accessWords('link', false), { name: 'accessLink', note: 'accessLinkSub' });
+    assert.deepEqual(accessWords('public', true), { name: 'accessPublic', note: 'accessPublicSub' });
+  });
+});
+
+describe('collections on a snapshot card', () => {
+  const two = [
+    { id: 'col_aaaaaaaaaaaa', title: 'Harbour' },
+    { id: 'col_bbbbbbbbbbbb', title: 'Ferries' },
+  ];
+  it('“In <collection> (+N)”', () => {
+    assert.deepEqual(collectionLine(snapshotTarget('official', { collections: two })), { id: 'col_aaaaaaaaaaaa', title: 'Harbour', more: 1 });
+    assert.equal(collectionLine(snapshotTarget('official')), null);
+    assert.equal(collectionLine(liveTarget('official', { collections: two })), null);
+    assert.equal(collectionLine(null), null);
+  });
+
+  it('the own-link switch, and what Stop sharing offers', () => {
+    const member = snapshotTarget('official', { collections: two });
+    assert.equal(ownLink(member), true);
+    assert.equal(ownLink({ ...member, visibility: 'collection' }), false);
+    assert.equal(ownLink(snapshotTarget('official')), null);
+    assert.deepEqual(stopChoices(member), ['everywhere', 'keep']);
+    // Reached only through its collections: there is no own link to take away.
+    assert.deepEqual(stopChoices({ ...member, visibility: 'collection' }), ['everywhere']);
+    assert.deepEqual(stopChoices(snapshotTarget('official')), ['everywhere']);
+    assert.deepEqual(stopChoices(null), []);
   });
 });

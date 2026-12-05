@@ -61,6 +61,17 @@ published live, keeps that share.
 A site whose plan for you has no live artifacts answers `upgrade_required` with its address; the command says so and
 sends nothing.
 
+## From an artifact's Share panel
+
+- **Add to collection…**, under the cards, lists your collections with this artifact ticked where it is; ticking adds it
+  and unticking takes it out. **New collection…** makes one with it. A collection that is shared says whether this
+  artifact is shared in it, or goes there at the collection's next send (an artifact added by hand waits for that).
+- A snapshot in collections shared on a site says so on its card: **In \<collection\>** (and how many more), which opens
+  the collection on the home page. Its **Its own link** switch gives it a link of its own or takes it away (off, it is
+  reached only through its collections; `visibility: collection`).
+- Stopping such a snapshot asks: **Stop everywhere** (its link, and its place in each of those collections) or **Keep it
+  in its collections** (only its own link goes).
+
 ## Only you share
 
 Sharing a collection, changing how it is shared, stopping it, `follow auto` and deleting a shared one are yours: they

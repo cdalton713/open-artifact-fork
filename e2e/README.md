@@ -626,7 +626,7 @@ it. Nothing calls claude.ai.
 - `webshare.start` and `shares.start` with the agent header are refused (`not_granted`), and nothing reaches the service.
 - The cards: this network first, then the official site marked Default; with nothing shared both are open, and the official card offers Sign in.
 - This network from the first card: general access "Anyone on your network" (real mouse), the viewer link has its address, the Share button counts one place and its tooltip names it, the plain-HTTP note shows; Stop sharing, confirmed, takes it back and the count goes.
-- Signing in on the official card: the device code shows, the test approves it at the fake, and the card shows who is signed in and the site's page of every share. No token is in the page. Its links: viewer available, commenter "Coming soon", editor "Paid feature" with Upgrade to the plans page.
+- Signing in on the official card: the device code shows, the test approves it at the fake, and the card shows who is signed in and the site's page of every share. No token is in the page. Before it is shared the card is calm: one sentence, Share…, and one locked line ("Edit: paid feature · Upgrade · Comment: coming soon", Upgrade to the plans page), no access block and no link rows; once shared, its links: viewer available, commenter "Coming soon", editor "Paid feature" with Upgrade.
 - Share…: the confirmation shows the daemon's facts (the file count, the terms and privacy links, the allow-copy box). Sharing with the box unticked: while the upload is held at the fake, the card says how many bytes of the whole have gone ("Sending 1.2 KB of 9.8 KB…", not files); then the link shows, the fake holds exactly the files the facts counted (no history, no agent files) with copies off, the link answers 200, and the Share button counts it.
 - An edit: the card says the share is behind; Update now sends the changed slide alone.
 - Both kinds of upload written into the folder (a bare `_blobs/<id>` with its record `<id>.json`, and `_blobs/<id>.mp4`): after Update now the fake holds each at `_blob/<id>` with its folder path as `source` and its media type (`image/png`, `video/mp4`), and the record at its own path. The fake refuses a manifest whose `_blob/<id>` has no `content_type`.
@@ -638,6 +638,31 @@ it. Nothing calls claude.ai.
 - A deck shared on the added site, then the site turned off through `sites.settings`: its card goes, a "Still shared on Team Share" line stays (Copy link, Stop sharing) and the Share button still counts it; Stop sharing on the line takes the link down.
 - `open-artifacts config set share.enabled false`: an artifact that is not shared has no Share… and no Sign in; the shared one keeps its link and Stop (no switches), and Stop still takes the link down.
 - With `OA_E2E_SHOTS=<folder>`, screenshots of the panel at each step go there.
+
+**The Share panel and a site with both ways of sharing** (`shell-share-live.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` on a free port. Its official site is the fake share service, whose discovery document names the fake Link host of the daemon's unit tests (`packages/daemon/test/fake-host.ts`, on another origin, with `share` and `pages` on and `guests: false`) as its live API; a second fake service is added as `team` and signed in through the API.
+- Three sites, nothing shared: this network's card and the default site's are open, the third is one row with Share; a card opened by the person stays open across the panel's polls.
+- The two-way card: "The version I update" and "Live", a line each. Signed in for snapshots from the card; picking Live says signing in for live is a second approval at the live origin, whose address the code box names; approved at the Link host, the account row names both people.
+- Sharing live: the confirmation says only people signed in can open it with the link; general access "Anyone signed in with the link" (picked from the menu) reaches the host, and the links say people must sign in.
+- `scope_missing` (the host takes the `share` scope away while the access menu is open): "Sign in again to manage access from here", nothing changed on the site; its button signs in again (approved at the host) and access changes from here again.
+- A snapshot turned live: the confirmation's three lines from `ShareFacts.convert` (the original, the earlier link leading to the live artifact, signing in); then one live card with "The earlier link leads here" and the snapshot's address, which the fake service redirects. Back: the confirmation's three lines; then a snapshot again at the same link, nothing left on the host.
+- The service refuses `live_url` once: the live share stands, said under the card as "Done, with one thing left:", not as an error. With the host offline, turning back stops before anything changed and says so ("It stopped part way: …"); once it answers, it goes through.
+- `upgrade_required` (the host's plan for the account changes while the confirmation is open): "Sharing live on Open Artifacts needs another plan." with Upgrade to the site's page; nothing is published, and Live is greyed with Upgrade.
+- The plan ended on a live share: the card says the site keeps it read-only, with the daemon's words, Upgrade and "Turn back into a snapshot", whose confirmation says it is shared at a new link; confirmed, it is a snapshot and gone from the host.
+- In Chinese (`--lang=zh-CN`): 我更新的版本 / 实时, and the conversion's 改为实时？.
+- With `OA_E2E_SHOTS=<folder>`, pictures of the panel at each step go there.
+
+**The Share panel and collections** (`shell-share-collections.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` on a free port, its official site the fake share service with collections, signed in through the API. A page in two collections shared there (with its own link), one in one of them only (no link of its own), one in none, one taken down.
+- The member's card: "In <first collection> (+1)", linking to `/#collections/<id>` on the home page (followed), and "Its own link" on.
+- Stop on it asks "Stop everywhere" or "Keep it in its collections"; kept, the fake's share has `visibility: collection` and the switch is off ("Reached only through its collections"); switched on, `link` again.
+- The one reached only through its collections: Stop has one choice and says it leaves them too; cancelled.
+- Add to collection…: both collections, each saying the artifact goes there at the collection's next update; ticking one adds it (the daemon's collection lists it) and its line says it waits for that update; New collection… (typed, Enter) makes one with it, ticked; unticked, it is taken out.
+- A share the fake took down, read again (`shares.refresh`): `SharesView.ended` is `removed`, the card says so with the service's reason, and offers Share… again.
+- In Chinese: the collection line (在“…”中（另有 1 个）) and the picker's 合集.
+- With `OA_E2E_SHOTS=<folder>`, pictures of the panel go there.
 
 **Collections from the command line** (`collections.test.mjs`, no browser)
 

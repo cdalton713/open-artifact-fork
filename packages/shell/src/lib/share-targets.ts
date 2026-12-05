@@ -18,8 +18,10 @@ import {
   syncStanding,
   type GeneralAccess,
   type OptionStanding,
+  type ShareConvertFacts,
   type ShareLiveDetail,
   type ShareRole,
+  type ShareTarget,
   type ShareSiteView,
   type ShareTargetSummary,
   type SharesView,
@@ -88,6 +90,149 @@ export function syncOptions(card: Pick<ShareSiteView, 'site'>): SyncOption[] | n
 /** Switching a shared artifact from one way to the other asks first when it makes the site's copy the original. */
 export function switchAsks(from: SyncMode | null, to: SyncMode): boolean {
   return from === 'snapshot' && to === 'live';
+}
+
+// ---- signing in, per way --------------------------------------------------------------------------------------------
+
+/** What a card's sign-in for `sync` says: the host the approval is at, and whether it is a second one. */
+export interface SignInNeed {
+  /** The approval page's host: the Link endpoint (`liveUrl`) for live on a site that keeps them elsewhere. */
+  url: string | null;
+  /**
+   * Live on a site this computer is signed in to for snapshots only: signing in for live is a second approval (at
+   * `url`), said in one line.
+   */
+  second: boolean;
+}
+
+/** Where signing in to a site for `sync` happens, and whether it is a second approval there. */
+export function signInNeed(site: Pick<SiteView, 'id' | 'url' | 'liveUrl' | 'signedIn'>, sync: SyncMode | null): SignInNeed {
+  const live = sync === 'live';
+  return {
+    url: live ? (site.liveUrl ?? site.url) : site.url,
+    second: live && site.signedIn.includes('snapshot') && !site.signedIn.includes('live'),
+  };
+}
+
+/** Who this computer is signed in as on a site: one line per way when the two differ, else one (`sync: null`). */
+export function accountLines(site: Pick<SiteView, 'account' | 'accounts'>): Array<{ sync: SyncMode | null; name: string }> {
+  const nameOf = (account: { name: string; email?: string } | null | undefined): string => (account ? account.name || account.email || '' : '');
+  const snapshot = nameOf(site.accounts?.snapshot);
+  const live = nameOf(site.accounts?.live);
+  if (snapshot && live && snapshot !== live) {
+    return [
+      { sync: 'snapshot', name: snapshot },
+      { sync: 'live', name: live },
+    ];
+  }
+  const one = snapshot || live || nameOf(site.account);
+  return one ? [{ sync: null, name: one }] : [];
+}
+
+// ---- what is locked, on a card not shared yet ----------------------------------------------------------------------
+
+/** One part of a card's locked line: the options that are a paid feature, or coming soon. */
+export interface LockedPart {
+  standing: 'upgrade' | 'upcoming';
+  /** The roles, widest last ("comment and edit"). */
+  roles: ShareRole[];
+  /** Sharing with named people. */
+  people: boolean;
+  /** `upgrade`: the site's page to upgrade on. */
+  url: string | null;
+}
+
+/**
+ * The single line a card not shared yet shows for what it cannot have, instead of greyed rows: the roles (and sharing
+ * with people) that are a paid feature or coming soon for `sync`. With the choice between the two ways shown
+ * (`choiceShown`), what is locked only because live as a whole is (it says that) is left out.
+ */
+export function lockedLine(card: Pick<ShareSiteView, 'site'>, sync: SyncMode | null, choiceShown = false): LockedPart[] {
+  if (!sync || isLocal(card)) return [];
+  const caps = card.site.caps;
+  const parts: LockedPart[] = [];
+  for (const standing of ['upgrade', 'upcoming'] as const) {
+    const lock = standing === 'upgrade' ? caps.upgrade : caps.upcoming;
+    if (!lock) continue;
+    const roles = (['viewer', 'commenter', 'editor'] as const).filter((role) => {
+      if (roleStanding(caps, sync, role) !== standing) return false;
+      // Locked only as a part of live: the choice between the two ways says so already.
+      return !choiceShown || !!lock.roles?.includes(role);
+    });
+    const people = !!lock.people && !caps[sync]?.people?.length && (!choiceShown || sync === 'live');
+    if (roles.length || people) parts.push({ standing, roles, people, url: standing === 'upgrade' ? (caps.upgrade?.url ?? null) : null });
+  }
+  return parts;
+}
+
+/** The words a locked part names, in order: its roles as verbs ("Comment", "Edit"), then sharing with people. */
+export function lockedWords(part: Pick<LockedPart, 'roles' | 'people'>): MessageKey[] {
+  const verb: Record<ShareRole, MessageKey> = { viewer: 'lockView', commenter: 'lockComment', editor: 'lockEdit' };
+  return [...part.roles.map((role) => verb[role]), ...(part.people ? (['lockPeople'] as const) : [])];
+}
+
+/**
+ * Joins words as a sentence starts: "Comment and edit", "View, comment and edit". `lower` lower-cases all but the first
+ * (English; a language without case is left as it is).
+ */
+export function joinWords(words: readonly string[], and: string, comma: string, lower = true): string {
+  const shown = words.map((word, i) => (i > 0 && lower ? word.toLocaleLowerCase() : word));
+  if (shown.length <= 1) return shown[0] ?? '';
+  return `${shown.slice(0, -1).join(comma)}${and}${shown[shown.length - 1]}`;
+}
+
+// ---- turning a share into the other way ------------------------------------------------------------------------------
+
+/** What the one confirmation before turning a share into the other way says, built from `ShareFacts.convert`. */
+export interface ConvertText {
+  title: MessageKey;
+  /** The lines, in order: what becomes of the original, of the link, and who can open it. */
+  lines: Said[];
+  ok: MessageKey;
+}
+
+/**
+ * The conversion's confirmation, from the daemon's facts: to live, the site's copy becomes the original and this
+ * folder a working copy, people sign in (`guests: false`), the old link redirects; back to a snapshot, the latest is
+ * brought first, then what stops (comments and editing on the site). `newLink`: back to a snapshot that never was
+ * one on the site (`convert.url` is then the live artifact's address): it gets a link of its own.
+ */
+export function convertText(convert: Pick<ShareConvertFacts, 'from' | 'to' | 'url' | 'guests'>, site: string, newLink = false): ConvertText {
+  if (convert.to === 'live') {
+    return {
+      title: 'convertLiveTitle',
+      lines: [
+        { key: 'convertLiveOriginal', vars: { site } },
+        { key: 'convertLiveRedirect', vars: { url: convert.url } },
+        convert.guests === false ? { key: 'convertLiveSignIn', vars: { site } } : { key: 'convertLiveGuests' },
+      ],
+      ok: 'convertLiveOk',
+    };
+  }
+  return {
+    title: 'convertSnapshotTitle',
+    lines: [
+      { key: 'convertSnapshotLatest', vars: { site } },
+      newLink ? { key: 'convertSnapshotNewLink' } : { key: 'convertSnapshotLink', vars: { url: convert.url } },
+      { key: 'convertSnapshotStops', vars: { site } },
+    ],
+    ok: 'convertSnapshotOk',
+  };
+}
+
+// ---- failures that come with something to do -------------------------------------------------------------------------
+
+/** What a failed action offers beside its sentence: Upgrade (`upgrade_required`), or signing in again (`scope_missing`). */
+export type FailureAction = { kind: 'upgrade'; url: string | null } | { kind: 'reconnect' };
+
+/** The action a failure offers, from its code and the daemon's `current`. */
+export function failureAction(error: { code: string; current?: Record<string, unknown> | undefined }): FailureAction | null {
+  if (error.code === 'upgrade_required') {
+    const url = typeof error.current?.url === 'string' && error.current.url ? error.current.url : null;
+    return { kind: 'upgrade', url };
+  }
+  if (error.code === 'scope_missing') return { kind: 'reconnect' };
+  return null;
 }
 
 // ---- why an option is not there -------------------------------------------------------------------------------------
@@ -220,6 +365,51 @@ export function showsLinks(access: GeneralAccess): boolean {
   return access !== 'restricted';
 }
 
+/**
+ * Whether a link works only for people signed in to the site: a live share whose target says `guests: false`, or,
+ * before it is shared live, a site whose live caps say so. This network and snapshots: never.
+ */
+export function signedInOnly(card: Pick<ShareSiteView, 'site' | 'target'>, sync: SyncMode | null): boolean {
+  if (isLocal(card) || sync !== 'live') return false;
+  if (card.target?.sync === 'live' && card.target.guests !== undefined) return card.target.guests === false;
+  return card.site.caps.live?.guests === false;
+}
+
+/** The words for a general-access level: `link` reads "Anyone signed in with the link" where only they can open it. */
+export function accessWords(access: GeneralAccess, signedIn: boolean): { name: MessageKey; note: MessageKey } {
+  if (access === 'link' && signedIn) return { name: 'accessLinkSignedIn', note: 'accessLinkSignedInSub' };
+  const name: Record<GeneralAccess, MessageKey> = { restricted: 'accessRestricted', link: 'accessLink', public: 'accessPublic' };
+  const note: Record<GeneralAccess, MessageKey> = { restricted: 'accessRestrictedSub', link: 'accessLinkSub', public: 'accessPublicSub' };
+  return { name: name[access], note: note[access] };
+}
+
+// ---- collections on a snapshot card ---------------------------------------------------------------------------------
+
+/** "In <collection> (+N)": the first collection a snapshot is in on its site, and how many more. */
+export function collectionLine(target: Pick<ShareTarget, 'sync' | 'collections'> | null): { id: string; title: string; more: number } | null {
+  const list = target?.sync === 'snapshot' ? (target.collections ?? []) : [];
+  const first = list[0];
+  return first ? { id: first.id, title: first.title, more: list.length - 1 } : null;
+}
+
+/**
+ * The "own link" switch of a snapshot in collections on its site: `true` it has a link of its own, `false` it is reached
+ * only through its collections. `null`: no switch (not a snapshot, or in no collection there).
+ */
+export function ownLink(target: Pick<ShareTarget, 'sync' | 'collections' | 'visibility'> | null): boolean | null {
+  if (target?.sync !== 'snapshot' || !target.collections?.length) return null;
+  return target.visibility !== 'collection';
+}
+
+/**
+ * What Stop sharing offers on a card: always stopping everywhere; for a snapshot in collections with a link of its own,
+ * also keeping it in its collections (`shares.stop` with `keepInCollections`, which only takes its own link away).
+ */
+export function stopChoices(target: Pick<ShareTarget, 'sync' | 'collections' | 'visibility'> | null): Array<'everywhere' | 'keep'> {
+  if (!target) return [];
+  return ownLink(target) === true ? ['everywhere', 'keep'] : ['everywhere'];
+}
+
 // ---- the blocks of a card -------------------------------------------------------------------------------------------
 
 /** Which blocks a card draws. */
@@ -284,7 +474,8 @@ export function blocksOf(card: ShareSiteView, picked?: SyncMode | null): CardBlo
   const mode = manageMode(card);
   const signedIn = signedInFor(card.site, sync);
   const hasCaps = !!sync && !!card.site.caps[sync];
-  const access = target ? target.sync === 'snapshot' || mode === 'here' || mode === 'reconnect' : hasCaps && !refusal;
+  // Before it is shared, a card says one sentence and what is locked (`lockedLine`): its access and links come once it is.
+  const access = target ? target.sync === 'snapshot' || mode === 'here' || mode === 'reconnect' : false;
   const currentlyLinks = showsLinks(target ? currentAccess(card) : 'link');
   return {
     sync,

@@ -13,7 +13,8 @@ import type { ReactNode } from 'react';
 import { cn } from '@openartifactsai/ui';
 import { t } from '../../../../lib/i18n.ts';
 import { shownAddresses } from '../../../model.ts';
-import { ACCESS_ICON, ACCESS_NAME, ACCESS_NOTE, Circle, Label, PanelMenu, ROW, selectTrigger } from '../parts.tsx';
+import { accessWords } from '../../../../lib/share-targets.ts';
+import { ACCESS_ICON, Circle, Label, PanelMenu, ROW, selectTrigger } from '../parts.tsx';
 import type { ShareChange } from './People.tsx';
 
 /** This network: only this computer, or anyone on the network with a link; where it can be opened. */
@@ -44,20 +45,27 @@ export function NetworkAccess({ view, change }: { view: ShareView; change: Share
  * A site's general access: a select of `choices` (the levels the site offers), or, with `onPick` absent, the level
  * as text. A level the site does not offer is never in the list.
  */
-export function SiteAccess({ current, choices, onPick }: { current: GeneralAccess; choices: readonly GeneralAccess[]; onPick?: ((access: GeneralAccess) => void) | undefined }) {
+export function SiteAccess({ current, choices, onPick, signedIn = false }: {
+  current: GeneralAccess;
+  choices: readonly GeneralAccess[];
+  onPick?: ((access: GeneralAccess) => void) | undefined;
+  /** A link works only for people signed in to the site: `link` reads "Anyone signed in with the link". */
+  signedIn?: boolean;
+}) {
   const pickable = !!onPick && choices.length > 1;
+  const words = (access: GeneralAccess) => accessWords(access, signedIn);
   return (
-    <div className={cn(ROW, 'items-start')} data-share-access={current}>
+    <div className={cn(ROW, 'items-start')} data-share-access={current} data-share-signed-in-only={signedIn ? 'true' : undefined}>
       <Circle>{ACCESS_ICON[current]}</Circle>
       <div className="min-w-0 flex-1">
         {pickable ? (
           <PanelMenu
             align="start"
-            trigger={selectTrigger(t(ACCESS_NAME[current]), { 'aria-label': t('generalAccess') }, true)}
+            trigger={selectTrigger(t(words(current).name), { 'aria-label': t('generalAccess') }, true)}
             items={choices.map((access) => ({
               key: access,
-              label: t(ACCESS_NAME[access]),
-              sub: t(ACCESS_NOTE[access]),
+              label: t(words(access).name),
+              sub: t(words(access).note),
               checked: access === current,
               run: () => {
                 if (access !== current) onPick(access);
@@ -66,10 +74,10 @@ export function SiteAccess({ current, choices, onPick }: { current: GeneralAcces
           />
         ) : (
           <div className="flex min-h-8 items-center font-medium" aria-label={t('generalAccess')}>
-            {t(ACCESS_NAME[current])}
+            {t(words(current).name)}
           </div>
         )}
-        <div className="break-words text-xs text-fg-muted">{t(ACCESS_NOTE[current])}</div>
+        <div className="break-words text-xs text-fg-muted">{t(words(current).note)}</div>
       </div>
     </div>
   );
