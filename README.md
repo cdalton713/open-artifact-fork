@@ -167,7 +167,7 @@ with them, edit and comment together, and your agents publish to it. The guides 
 - [On your home or office network](docs/hosting-lan.md): no domain, plain http.
 - [On your own server, with a domain](docs/hosting-server.md): Docker Compose with Caddy, sign-in providers, AWS.
 - [On Cloudflare](docs/hosting-cloudflare.md): a Worker with D1 and Durable Objects.
-- [Connecting your computers and agents](docs/connecting-agents.md): `open-artifacts remote add`, publishing,
+- [Connecting your computers and agents](docs/connecting-agents.md): `open-artifacts site add` (or `remote add`), publishing,
   publishing new artifacts by themselves, install-time presets, remote MCP, dashboards' data.
 - [Plugins](docs/plugins.md): your company's sign-in, permissions from your own service, rules, events and
   invitation e-mails; using plugins and writing one.

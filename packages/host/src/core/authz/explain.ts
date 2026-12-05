@@ -41,7 +41,7 @@ export interface AccessExplanation {
 
 /** The person's role on the artifact and how it came about; `null` when there is no such artifact. */
 export async function explainAccess(
-  input: { catalog: Catalog; config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess'>; plugins?: Plugins; now?: Date },
+  input: { catalog: Catalog; config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>; plugins?: Plugins; now?: Date },
   artifactId: string,
   email: string,
 ): Promise<AccessExplanation | null> {

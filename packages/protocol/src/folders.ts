@@ -14,6 +14,7 @@
  */
 
 import type { ArtifactRole, CloudMember, ShareCloudView, ShareRole, ShareView } from './type-server.ts';
+import type { SitePeopleKind } from './sites.ts';
 
 /** A library folder's id: `fld_` and the same kind of suffix as an artifact id's. */
 export const FOLDER_ID = /^fld_[0-9a-z]{10,40}$/;
@@ -470,6 +471,13 @@ export interface FolderShareView {
   links: ShareView['links'];
   cloud: FolderShareCloudView;
   inherited: FolderShareInherited[];
+  /**
+   * The kinds of people the site lets a folder be shared with by name (`OA_SHARE_PEOPLE`), as `ShellCloud.people`:
+   * the Share dialog's "Add people" field takes only these, and a member of another kind (here or in `inherited`) is
+   * shown as having no access. Empty: nobody by name. Absent: every kind (a host that predates it, or one that allows
+   * all three).
+   */
+  people?: SitePeopleKind[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -68,10 +68,22 @@
  *   the owner lets editors ask the agent, `editorsCanAskAgent`; never a commenter or viewer). The host does not call a
  *   connector: it adds a `data-refresh` event to the owner's outbox, like a wake, and the daemon honours it once when it
  *   is next online. The event goes through the same outbox on every host.
+ *
+ * Sharing from the computer (additive; `hello.features.share`):
+ *
+ * - `link.share` reads and changes the sharing of one of the person's own artifacts, the same view and the same change
+ *   the site's own Share panel sends (`ShareView`, `ShareRequest`), so the local Share panel manages a published
+ *   artifact without opening the site. It goes through the site's own checks, limits, plugin guards and audit log; the
+ *   audit entry and the plugins name the person's linked computer as who made the change.
+ * - It needs the {@link LINK_SHARE_SCOPE} scope, which the approval page tells the person about. A token approved
+ *   before the site offered it does not have it (refreshing does not add it) and is answered 403 `scope_missing`; it
+ *   keeps working for everything else. `hello.scopes` lists the token's scopes, so a client knows before it asks.
+ * - The site's MCP tools (their tokens are never Link tokens) still cannot change sharing.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
 import { ARTIFACT_ID } from './refs.ts';
+import type { SiteAccountCaps } from './sites.ts';
 import type { ArtifactRole } from './type-server.ts';
 import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from './wake.ts';
 
@@ -148,7 +160,26 @@ export const LINK_ROUTES = {
    * artifacts still use is only delisted (they keep opening); one nothing uses is removed.
    */
   typesUnpublish: 'types.unpublish',
+  /**
+   * The sharing of one of the person's own artifacts, as the site's own Share panel reads and changes it:
+   * `GET ?id=` → the `ShareView` (`cloud`, `links`, `guests`); `POST` a `ShareRequest` (`id`, `access`, `members`,
+   * `links`, `reset`, `guests`, `settings`) → the new `ShareView`. Only on a host whose `hello` says `features.share`,
+   * and only with a token that has the {@link LINK_SHARE_SCOPE} scope (`hello.scopes`): without it, 403
+   * `scope_missing` (the computer was connected before the site offered this; connecting it again asks for it). An
+   * artifact the person does not own (one merely shared with them included) is 404 `not_found`. A change is checked
+   * whole before any of it applies, with the site's own limits (`OA_LINK_MAX_ROLE`: a link above it is 403
+   * `not_granted`; `OA_PUBLIC_ACCESS`: `public` is 403 `not_granted` where it is off) and its plugins' `share.change`
+   * guard (403 `not_granted` with the plugin's sentence); `lan: true` is 400 `unsupported`.
+   */
+  share: 'share',
 } as const;
+
+/**
+ * The scope a Link token carries to read and change the sharing of the person's artifacts ({@link LINK_ROUTES.share}).
+ * A device approval grants it beside `link`; a token approved before a site offered it does not have it, and a
+ * refresh keeps a token's scopes as they were.
+ */
+export const LINK_SHARE_SCOPE = 'share';
 
 /** Who may publish types to a site (`OA_TYPES_PUBLISH`): nobody, site admins, or any signed-in member. */
 export type TypesPublishPolicy = 'off' | 'admins' | 'members';
@@ -345,6 +376,13 @@ export interface LinkHello {
   openArtifacts: 1;
   /** The host's version. */
   version: string;
+  /**
+   * The site as it names itself: the same `name` as its discovery document's `site.name` (at most 80 characters, one
+   * line), so a connected computer can name a site that gives no discovery document (plain `http` on a private
+   * network); where there is one, its name is used. Absent on a host from before this field; a client cuts it to one
+   * line of 80 characters and falls back to the site's address.
+   */
+  site?: { name: string };
   user: LinkUser;
   limits: {
     /** Largest request body the host takes, bytes. */
@@ -357,10 +395,25 @@ export interface LinkHello {
    * {@link LINK_ROUTES.capabilities}); absent on a host that runs none (an older one, one whose two origins share one
    * site, Cloudflare for now), where a daemon keeps a page local. `types: 1`: a type catalog
    * ({@link LINK_ROUTES.typesImport} and the other `types.*` routes): artifacts of a type published there run on it.
+   * `share: 1`: {@link LINK_ROUTES.share} (reading and changing an artifact's sharing); a token needs the
+   * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
+  /**
+   * What this host says for the signed-in account where it differs from the site's discovery document (a plan
+   * without live sharing, with the page to upgrade on): a key that is here replaces the document's, `live: null`
+   * meaning this account does not have live sharing. It only informs the Share panel; the host still enforces what the
+   * account may do. Absent: the document stands.
+   */
+  capabilities?: SiteAccountCaps;
+  /**
+   * The scopes of the token that asked (`link`, and {@link LINK_SHARE_SCOPE} when the person allowed this computer to
+   * change sharing). Absent on a host from before this field: read it as `["link"]`. With `features.share` but no
+   * `share` scope, the computer was connected before the site offered it: connecting it again asks the person.
+   */
+  scopes?: string[];
 }
 
 /** `POST link.capabilities`: a page artifact's capabilities as its `.artifact.json` declares them. */

@@ -358,6 +358,9 @@ describe('site library: sharing a folder', () => {
     assert.equal(read.cloud.access, 'restricted');
     assert.deepEqual(read.inherited, []);
     assert.deepEqual(read.links, {});
+    assert.equal('people' in read, false, 'a site that does not say allows every kind');
+    assert.deepEqual(folderShareViewOf({ ...VIEW, people: ['email'] })!.people, ['email']);
+    assert.deepEqual(folderShareViewOf({ ...VIEW, people: [] })!.people, [], 'nobody by name');
   });
 
   it('reads with a GET by id and changes with a same-origin JSON POST; a refusal throws the site\'s words', async () => {

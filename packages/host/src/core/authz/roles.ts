@@ -7,7 +7,7 @@
  * the database.
  */
 
-import type { ArtifactRole, ArtifactRow, GrantRecord, HostConfig, LinkRecord, Principal, ShareRole, UserPrincipal } from '../types.ts';
+import type { ArtifactRole, ArtifactRow, GrantRecord, GrantSubjectKind, HostConfig, LinkRecord, Principal, SharePeopleKind, ShareRole, UserPrincipal } from '../types.ts';
 
 const RANK: Record<ArtifactRole, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 
@@ -26,6 +26,19 @@ export function maxRole<R extends ArtifactRole>(...roles: Array<R | null | undef
 /** `role` lowered to at most `cap`. */
 export function capRole<R extends ArtifactRole>(role: R, cap: ShareRole): R | ShareRole {
   return RANK[role] > RANK[cap] ? cap : role;
+}
+
+/** The kind of people (`OA_SHARE_PEOPLE`) a grant's subject is: a `user` grant names a person, as an `email` one does. */
+export function peopleKindOf(subjectKind: GrantSubjectKind): SharePeopleKind {
+  return subjectKind === 'user' ? 'email' : subjectKind;
+}
+
+/**
+ * Whether the site lets artifacts be shared by name with this kind of subject now (`config.sharePeople`, absent: every
+ * kind). A grant of a kind that is off stays in the catalog but gives no role.
+ */
+export function peopleKindOn(config: Pick<HostConfig, 'sharePeople'>, subjectKind: GrantSubjectKind): boolean {
+  return !config.sharePeople || config.sharePeople.includes(peopleKindOf(subjectKind));
 }
 
 /** What {@link effectiveRole} needs besides the principal, artifact, grants and config. */
@@ -47,29 +60,23 @@ export interface EffectiveRoleOptions {
   folder?: { role: ArtifactRole | null; reason: string } | null;
 }
 
+/** The site configuration a role depends on. */
+export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>;
+
 /**
  * The principal's role on the artifact, or `null` for no access.
  *
  * 1. The artifact's owner, or a site admin → `owner`.
  * 2. An agent → its user's role (scopes narrow it later, at the tool).
  * 3. A trashed artifact → nobody else.
- * 4. Otherwise the highest of: each unexpired grant that matches a user (by
- *    id; by email only when verified; by the verified email's domain; by
- *    group `<provider>:<group>`); for a guest of this artifact, their link's
- *    role while the link is enabled and `general_access` is `link` or
- *    `public` (a `restricted` artifact turns every link off), capped at
- *    `config.linkMaxRole`; the same for each link a signed-in user opened
- *    (`options.userLinks`, decision 20); for a user, the role on the folder
- *    the artifact is in (`options.folder`; `owner` of the tree counts as
- *    `editor`); for anyone, `viewer` when `general_access` is
- *    `public` and the site allows public access (`public` never gives more
- *    than `viewer`).
+ * 4. Otherwise what the artifact's sharing gives ({@link sharedRole}), and for a user the role on the folder the
+ *    artifact is in (`options.folder`; `owner` of the tree counts as `editor`).
  */
 export function effectiveRole(
   principal: Principal,
   artifact: ArtifactRow,
   grants: readonly GrantRecord[],
-  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess'>,
+  config: RoleConfig,
   options: EffectiveRoleOptions = {},
 ): ArtifactRole | null {
   return explainedRole(principal, artifact, grants, config, options).role;
@@ -83,7 +90,7 @@ export function explainedRole(
   principal: Principal,
   artifact: ArtifactRow,
   grants: readonly GrantRecord[],
-  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess'>,
+  config: RoleConfig,
   options: EffectiveRoleOptions = {},
 ): { role: ArtifactRole | null; reason: string } {
   if (principal.kind === 'agent') return explainedRole(principal.user, artifact, grants, config, options);
@@ -91,6 +98,27 @@ export function explainedRole(
   if (principal.kind === 'user' && principal.siteRole === 'admin') return { role: 'owner', reason: 'a site admin (owner of every artifact)' };
   if (artifact.trashedAt !== null) return { role: null, reason: 'the artifact is in the trash: only its owner and site admins reach it' };
 
+  return sharedRole(principal, artifact, grants, config, options);
+}
+
+/**
+ * What an artifact's sharing gives a principal who is not its owner: the highest of each unexpired grant that matches
+ * a user (by id; by email only when verified; by the verified email's domain; by group `<provider>:<group>`) and whose
+ * kind the site still lets artifacts be shared with (`config.sharePeople`, `OA_SHARE_PEOPLE`); for a guest of this
+ * artifact, their link's role while the link is enabled and `general_access` is `link` or `public` (`restricted` turns every
+ * link off), capped at `config.linkMaxRole`, and only while the site lets guests in (`config.guests`, `OA_GUESTS`);
+ * the same for each link a signed-in user opened (`options.userLinks`, decision 20, whatever `config.guests` says);
+ * for a user, the role on the folder the artifact is in (`options.folder`, `owner` of the tree as `editor`); for anyone,
+ * `viewer` when `general_access` is `public` and the site allows public access (`public` never gives more than `viewer`).
+ */
+export function sharedRole(
+  principal: Principal,
+  artifact: Pick<ArtifactRow, 'id' | 'generalAccess'>,
+  grants: readonly GrantRecord[],
+  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests' | 'sharePeople'>,
+  options: Pick<EffectiveRoleOptions, 'links' | 'userLinks' | 'now' | 'folder'> = {},
+): { role: ShareRole | null; reason: string } {
+  if (principal.kind === 'agent') return sharedRole(principal.user, artifact, grants, config, options);
   const now = (options.now ?? new Date()).toISOString();
   let best: ShareRole | null = null;
   let reason = 'no share, link or public access gives a role';
@@ -105,6 +133,8 @@ export function explainedRole(
     for (const grant of grants) {
       if (grant.artifactId !== artifact.id) continue;
       if (grant.expiresAt !== null && grant.expiresAt <= now) continue;
+      // A share with a kind of people the site has turned off (`OA_SHARE_PEOPLE`) is kept but gives nothing.
+      if (!peopleKindOn(config, grant.subjectKind)) continue;
       if (grantMatches(grant, principal)) better(grant.role, `a share with ${grant.subjectKind} ${grant.subject} (${grant.role}${grant.expiresAt ? `, until ${grant.expiresAt}` : ''})`);
     }
   }
@@ -116,7 +146,8 @@ export function explainedRole(
     return link && link.enabled && link.artifactId === artifact.id ? capRole(link.role, config.linkMaxRole) : null;
   };
 
-  if (principal.kind === 'guest' && principal.artifact === artifact.id) better(linkRole(principal.link), 'the share link they joined through');
+  // With `OA_GUESTS=false` someone who joined by giving a name (before the switch) gets nothing: links are for people signed in.
+  if (principal.kind === 'guest' && principal.artifact === artifact.id && config.guests !== false) better(linkRole(principal.link), 'the share link they joined through');
   if (principal.kind === 'user') for (const id of options.userLinks ?? []) better(linkRole(id), 'a share link they opened');
 
   // What is in a folder inherits who may open the folder; the tree's owner edits what others put in it.

@@ -696,6 +696,14 @@ export class Catalog {
     return (await this.driver.run('DELETE FROM sessions WHERE user_id = ?', [userId])).changes;
   }
 
+  /** Ends every session and agent token of a user (the account stays): how many of each ended. */
+  async endUserSessions(userId: string): Promise<{ sessions: number; tokens: number }> {
+    // Tokens first: a token cannot mint a session, so nothing comes back between the two.
+    const tokens = (await this.driver.run('UPDATE agent_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [this.#iso(), userId])).changes;
+    const sessions = (await this.driver.run('DELETE FROM sessions WHERE user_id = ?', [userId])).changes;
+    return { sessions, tokens };
+  }
+
   /** Deletes expired sessions; returns how many. */
   async purgeExpiredSessions(): Promise<number> {
     return (await this.driver.run('DELETE FROM sessions WHERE expires_at <= ?', [this.#iso()])).changes;
@@ -749,6 +757,11 @@ export class Catalog {
       [...params, options.limit],
     );
     return rows.map((r) => ({ id: r.id, title: r.title, type: r.type, owner: r.owner_user, updatedAt: r.updated_at }));
+  }
+
+  /** How many artifacts a user owns outside the trash. */
+  async countOwnedArtifacts(userId: string): Promise<number> {
+    return Number((await this.driver.get<{ n: number }>('SELECT COUNT(*) AS n FROM artifacts WHERE owner_user = ? AND trashed_at IS NULL', [userId]))?.n ?? 0);
   }
 
   async getArtifact(id: string): Promise<ArtifactRow | undefined> {

@@ -5,6 +5,7 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, ICON } from '../look.tsx';
 
+/** What a menu's items are. */
 export const ITEMS = '[role^=menuitem]';
 
 /** Up and down move among a menu's items; right and left go in and out of a submenu; Escape closes. */

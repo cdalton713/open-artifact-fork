@@ -40,7 +40,7 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'artifact.import': { type: 'null', bytes: 'number', via: ['library'] },
   'artifact.delete': { permanent: 'boolean' },
   'artifact.export': { format: 'string' },
-  'share.change': { changes: 'object' },
+  'share.change': { changes: 'object', via: ['site', 'link'] },
   'link.connect': { client: 'object' },
   'link.publish': { type: 'string', bytes: 'number', replaces: 'boolean' },
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
@@ -193,6 +193,8 @@ test('every guarded action is asked, and every event sent, on each promised path
     const linkId = `art_${randomBytes(8).toString('hex')}`;
     await ok(fetch(link('import', `?id=${linkId}`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
     await ok(fetch(link('export', `?id=${linkId}`), { headers: bearer }));
+    // Sharing from the computer (share.change via link, share.changed).
+    await ok(fetch(link('share'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId, access: 'link' }) }));
     await ok(fetch(link('unpublish'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId }) }));
     await ok(fetch(link('import', `?id=${linkId}&type=whiteboard`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
     // A type published to the site (type.publish), then a new version of it (replaces).
@@ -234,6 +236,12 @@ test('every guarded action is asked, and every event sent, on each promised path
     const vias = (action: string) => new Set(asked.filter((a) => a.action === action).map((a) => a.detail.via));
     assert.deepEqual(vias('artifact.create'), new Set(['import', 'link', 'mcp']), 'artifact.create on the upload, the link publish and MCP');
     assert.deepEqual(vias('artifact.import'), new Set(['library']));
+    assert.deepEqual(vias('share.change'), new Set(['site', 'link']), 'share.change on the Share panel and from the linked computer');
+    assert.deepEqual(
+      asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),
+      ['user', 'agent'],
+      'the person on the site, their linked computer through the Link',
+    );
     assert.deepEqual(new Set(asked.filter((a) => a.action === 'artifact.delete').map((a) => a.detail.permanent)), new Set([false, true]));
     assert.equal(asked.filter((a) => a.action === 'artifact.delete').length, 5, 'trash (twice), purge, unpublish, MCP delete');
     assert.equal(asked.filter((a) => a.action === 'artifact.export').length, 2, 'the archive and the link export');

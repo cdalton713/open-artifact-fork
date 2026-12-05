@@ -15,6 +15,7 @@ import {
   type OpenArtifactsSettings,
   type ProjectSettings,
   type ShareSettings,
+  type SiteSettings,
 } from '@openartifactsai/protocol';
 import { defaultHomeWorkspace } from '@openartifactsai/harness-kit/legacy';
 import { expandHome, files, readJson, writeJson } from './paths.ts';
@@ -28,7 +29,7 @@ import { projectMatcher, projectOf, projectPath, type ProjectInfo } from './proj
  * (tests, dev checkouts). `$OPEN_ARTIFACTS_HOME_WORKSPACE` is the person's Open Artifacts folder (`homeWorkspace`) while
  * the file does not set it, so a test never writes into the real one; without either, `~/OpenArtifacts` (or the old
  * `~/OpenArtifact` when only that one exists). `preset` (the environment's and `preset.json`'s cloud presets, `preset.ts`) fills
- * `cloud.publish` when the file does not set it: what the person saved wins.
+ * `cloud.publish` when the file does not set it: what the person saved wins (`sharing.autoShare` over both, `sharingOf`).
  */
 export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArtifactsSettings {
   const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
@@ -66,6 +67,8 @@ export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArt
   if (typeof savedShare.enabled === 'boolean') share.enabled = savedShare.enabled;
   if (Object.keys(share).length) merged.share = share;
   else delete merged.share;
+  // `sharing` is read by `sharingOf`, which checks each key; one that is not an object is no setting.
+  if (!isObject(saved.sharing)) delete merged.sharing;
   return merged;
 }
 
@@ -79,6 +82,63 @@ export function saveCloudSettings(patch: { [K in keyof CloudSettings]?: CloudSet
   }
   const next: Partial<OpenArtifactsSettings> = { ...saved, cloud: cloud as CloudSettings };
   if (!Object.keys(cloud).length) delete next.cloud;
+  writeJson(files.settings(), next);
+}
+
+/** A change to `sharing` ({@link saveSharingSettings}): a value sets its key, `null` removes it. */
+export interface SharingPatch {
+  enabled?: boolean | null;
+  /** `''` clears the default for good: the older `cloud.default` is not read for it any more. */
+  defaultSite?: string | null;
+  autoShare?: 'manual' | 'auto' | null;
+  /** By site name: a site's keys (each `null` removes it), or `null` to forget the site's entry. */
+  sites?: Record<string, { [K in keyof SiteSettings]?: SiteSettings[K] | null } | null>;
+  /**
+   * `null` removes the older `share.endpoint`: only when the person removes the site that key alone names, which
+   * has no other key to remove.
+   */
+  legacyEndpoint?: null;
+}
+
+/**
+ * Changes `sharing` in the saved file, the keys a person's change to sharing is written to. The older keys it
+ * replaced (`share`, `cloud.default`, `cloud.publish`, `remotes.<name>.agentMayPublish`) stay as they are: they are
+ * only read (`sharingOf`), and the new keys win over them.
+ */
+export function saveSharingSettings(patch: SharingPatch): void {
+  const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
+  const sharing: Record<string, unknown> = isObject(saved.sharing) ? { ...saved.sharing } : {};
+  for (const key of ['enabled', 'defaultSite', 'autoShare'] as const) {
+    const value = patch[key];
+    if (value === null) delete sharing[key];
+    else if (value !== undefined) sharing[key] = value;
+  }
+  if (patch.sites) {
+    const sites: Record<string, unknown> = isObject(sharing.sites) ? { ...sharing.sites } : {};
+    for (const [name, change] of Object.entries(patch.sites)) {
+      if (change === null) {
+        delete sites[name];
+        continue;
+      }
+      const site: Record<string, unknown> = isObject(sites[name]) ? { ...(sites[name] as Record<string, unknown>) } : {};
+      for (const [key, value] of Object.entries(change)) {
+        if (value === null) delete site[key];
+        else if (value !== undefined) site[key] = value;
+      }
+      if (Object.keys(site).length) sites[name] = site;
+      else delete sites[name];
+    }
+    if (Object.keys(sites).length) sharing.sites = sites;
+    else delete sharing.sites;
+  }
+  const next: Record<string, unknown> = { ...saved, sharing };
+  if (!Object.keys(sharing).length) delete next.sharing;
+  if (patch.legacyEndpoint === null && isObject(saved.share)) {
+    const share: Record<string, unknown> = { ...saved.share };
+    delete share.endpoint;
+    if (Object.keys(share).length) next.share = share;
+    else delete next.share;
+  }
   writeJson(files.settings(), next);
 }
 

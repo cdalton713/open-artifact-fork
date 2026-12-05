@@ -48,6 +48,7 @@ import {
   type WebShareSignInStart,
   type WebShareStatusView,
   type WebShareUser,
+  sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
 import { sleepFor } from './remote.ts';
@@ -190,6 +191,24 @@ export interface WebShareHubOptions {
   watch?: boolean;
   /** Waits between polls of a sign-in (tests pass one that does not). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * The endpoint a sign-in or a first share goes to when none is named: the default site's (`sites.ts`). Unset:
+   * `share.endpoint`, else the official service.
+   */
+  defaultEndpoint?: () => string;
+  /**
+   * Why nothing new may go to `endpoint` (its site is turned off), or `null`. Asked before a sign-in, a first share, an
+   * update and a change; never before a stop, a refresh or a list, so what was shared there can still be seen and stopped.
+   */
+  refusal?: (endpoint: string) => OpenArtifactsError | null;
+}
+
+/** Options of a first share ({@link WebShareHub.share}). */
+export interface WebShareStartOptions {
+  allow_copy?: boolean;
+  title?: string;
+  /** The endpoint to share at (a site's origin); unset: {@link WebShareHub.endpoint}. */
+  endpoint?: string;
 }
 
 /** The daemon's share-service side. */
@@ -212,23 +231,63 @@ export class WebShareHub {
 
   // ---- settings ------------------------------------------------------------------------------------------------------
 
-  /** `share.enabled`: true unless the person turned sharing off. */
+  /** `sharing.enabled` (or the older `share.enabled`): true unless the person turned sharing off. */
   enabled(): boolean {
-    return this.o.settings().share?.enabled !== false;
+    return sharingOf(this.o.settings()).enabled;
   }
 
-  /** The endpoint new shares and sign-ins go to: `share.endpoint`, else the official service. */
+  /** The endpoint new shares and sign-ins go to: the default site's ({@link WebShareHubOptions.defaultEndpoint}). */
   endpoint(raw?: unknown): string {
-    const value = typeof raw === 'string' && raw.trim() ? raw : (this.o.settings().share?.endpoint ?? DEFAULT_SHARE_ENDPOINT);
+    const sharing = sharingOf(this.o.settings());
+    const chosen = sharing.defaultSite ? sharing.sites[sharing.defaultSite]?.url : undefined;
+    const value = typeof raw === 'string' && raw.trim() ? raw : (this.o.defaultEndpoint?.() ?? chosen ?? DEFAULT_SHARE_ENDPOINT);
     return checkShareEndpoint(value);
   }
 
-  private requireEnabled(): void {
-    if (this.enabled()) return;
-    throw new OpenArtifactsError(WEB_SHARE_DISABLED, 'Sharing to the web is turned off on this computer (share.enabled is false).', {
-      status: 403,
-      fix: 'The person turns it on: open-artifacts config set share.enabled true.',
-    });
+  /** Throws when sharing to the web is off, or when `endpoint`'s site is turned off. */
+  private requireEnabled(endpoint?: string): void {
+    if (!this.enabled()) {
+      throw new OpenArtifactsError(WEB_SHARE_DISABLED, 'Sharing to the web is turned off on this computer (share.enabled is false).', {
+        status: 403,
+        fix: 'The person turns it on: open-artifacts config set share.enabled true.',
+      });
+    }
+    const refused = endpoint ? this.o.refusal?.(endpoint) : null;
+    if (refused) throw refused;
+  }
+
+  /** Who this computer is signed in as at `endpoint` (no token), or `null`. */
+  signedInUser(endpoint: string): WebShareUser | null {
+    return this.stored(endpoint)?.user ?? null;
+  }
+
+  /** A sign-in to `endpoint` waiting for the person's approval, or `null`. */
+  pendingSignIn(endpoint: string): { user_code: string; verification_uri: string; verification_uri_complete: string; expires_at: string } | null {
+    const flow = this.flows.get(endpoint);
+    if (!flow || flow.outcome || flow.expiresAt <= Date.now()) return null;
+    return {
+      user_code: flow.start.user_code,
+      verification_uri: flow.start.verification_uri,
+      verification_uri_complete: flow.start.verification_uri_complete,
+      expires_at: new Date(flow.expiresAt).toISOString(),
+    };
+  }
+
+  /**
+   * What the service says this account has (`capabilities` in `GET /api/v1/me`), `null` when it says nothing or this
+   * computer is not signed in there.
+   */
+  async accountCapabilities(endpoint: string): Promise<unknown> {
+    if (!this.stored(endpoint)) return null;
+    const me = (await this.client(endpoint).me()) as unknown as { capabilities?: unknown };
+    return me && typeof me === 'object' && 'capabilities' in me ? (me.capabilities ?? null) : null;
+  }
+
+  /** Where the artifact's share ended without this computer stopping it, with that share's endpoint, or `null`. */
+  endedOn(id: string): { endpoint: string; ended: WebShareEnded } | null {
+    const ended = this.endedOf(id);
+    const view = endedView(ended);
+    return ended && view ? { endpoint: ended.endpoint, ended: view } : null;
   }
 
   // ---- tokens --------------------------------------------------------------------------------------------------------
@@ -313,8 +372,8 @@ export class WebShareHub {
    * computer's browser unless `browse` is false (the Shell shows the link itself).
    */
   async signIn(options: { endpoint?: unknown; browse?: boolean; app?: 'cli' | 'desktop' } = {}): Promise<WebShareSignInStart> {
-    this.requireEnabled();
     const endpoint = this.endpoint(options.endpoint);
+    this.requireEnabled(endpoint);
     this.flows.get(endpoint)?.abort.abort();
     const client = this.client(endpoint);
     const start = await client.deviceStart({ client: { name: hostname() || 'Open Artifacts', app: options.app ?? 'cli', version: this.o.version } });
@@ -462,10 +521,10 @@ export class WebShareHub {
   }
 
   /** What a first share of the artifact would upload and leave out, and whether it can go (the confirmation's facts). */
-  async facts(rawId: unknown): Promise<WebShareFacts> {
-    this.requireEnabled();
+  async facts(rawId: unknown, rawEndpoint?: unknown): Promise<WebShareFacts> {
     const record = this.record(rawId);
-    const endpoint = record.share?.endpoint ?? this.endpoint();
+    const endpoint = record.share?.endpoint ?? this.endpoint(rawEndpoint);
+    this.requireEnabled(endpoint);
     const account = this.stored(endpoint);
     const listing = this.listing(record);
     let meta: WebShareMeta | null = null;
@@ -498,20 +557,21 @@ export class WebShareHub {
   // ---- starting, updating, stopping -------------------------------------------------------------------------------------
 
   /** Shares the artifact: create, upload, commit. Resolves once it is live. */
-  async share(rawId: unknown, options: { allow_copy?: boolean; title?: string } = {}): Promise<WebShareStatusView> {
-    this.requireEnabled();
+  async share(rawId: unknown, options: WebShareStartOptions = {}): Promise<WebShareStatusView> {
     const record = this.record(rawId);
     if (record.share) {
       throw new OpenArtifactsError('conflict', `${record.id} is shared already (${record.share.url}).`, { status: 409, fix: `Update it: open-artifacts share ${record.id} --update.` });
     }
-    await this.run(record, 'start', options);
+    const endpoint = this.endpoint(options.endpoint);
+    this.requireEnabled(endpoint);
+    await this.run(record, 'start', { ...options, endpoint });
     return this.status(record.id);
   }
 
   /** A new revision of a shared artifact now: only what changed is uploaded. */
   async update(rawId: unknown): Promise<WebShareStatusView> {
-    this.requireEnabled();
     const record = this.record(rawId);
+    this.requireEnabled(record.share?.endpoint);
     if (!record.share) throw notShared(record.id);
     try {
       await this.run(record, 'update', {});
@@ -560,15 +620,23 @@ export class WebShareHub {
     return this.status(record.id);
   }
 
-  /** Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title. */
+  /** The service's discovery document (`/meta`): its terms, limits and types; kept a while. */
+  serviceMeta(endpoint: string): Promise<WebShareMeta> {
+    return this.meta(endpoint);
+  }
+
+  /** Changes a share: automatic updates (`auto`), the copy button (`allow_copy`) and the title. */
   async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string }): Promise<WebShareStatusView> {
-    this.requireEnabled();
     const record = this.record(rawId);
+    this.requireEnabled(record.share?.endpoint);
     const share = record.share;
     if (!share) throw notShared(record.id);
     let next: ArtifactWebShare = { ...share };
     if (patch.allow_copy !== undefined || patch.title !== undefined) {
-      const body = { ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}), ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}) };
+      const body = {
+        ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}),
+        ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}),
+      };
       let answer: { share: WebShare };
       try {
         answer = await this.client(share.endpoint).patch(share.id, body);
@@ -582,6 +650,40 @@ export class WebShareHub {
     this.save(record.id, next);
     if (patch.auto === true) this.arm(record.id, true);
     if (patch.auto === false) this.disarm(record.id);
+    return this.status(record.id);
+  }
+
+  /**
+   * Tells the service the share moved to a live artifact on its site (`live_url`: its page redirects there), or no
+   * longer did (`null`), and keeps it on the record. Moving it turns its automatic updates off: the live artifact is
+   * the original from then on. A service from before `live_url` refuses it (or does not say it back): `unsupported`,
+   * and nothing is kept.
+   */
+  async setLiveUrl(rawId: unknown, liveUrl: string | null): Promise<WebShareStatusView> {
+    const record = this.record(rawId);
+    const share = record.share;
+    if (!share) throw notShared(record.id);
+    let answer: { share: WebShare };
+    try {
+      answer = await this.client(share.endpoint).patch(share.id, { live_url: liveUrl });
+    } catch (error) {
+      const code = (error as OpenArtifactsError).code;
+      if (code === 'invalid_request' || code === 'invalid_argument' || (error as OpenArtifactsError).status === 400) {
+        throw new OpenArtifactsError('unsupported', `The share service at ${share.endpoint} cannot redirect a snapshot's link to a live artifact (it is older than that).`, { status: 422 });
+      }
+      throw error;
+    }
+    if (liveUrl && answer.share.live_url !== liveUrl) {
+      throw new OpenArtifactsError('unsupported', `The share service at ${share.endpoint} did not take the live artifact's address (it is older than that).`, { status: 422 });
+    }
+    const next: ArtifactWebShare = { ...share, allow_copy: answer.share.allow_copy };
+    if (liveUrl) {
+      next.live_url = liveUrl;
+      next.auto = false;
+      this.disarm(record.id);
+    } else delete next.live_url;
+    this.save(record.id, next);
+    this.o.log(`share: ${record.id}'s link ${liveUrl ? `redirects to ${liveUrl}` : 'no longer redirects'} (${share.url})`);
     return this.status(record.id);
   }
 
@@ -628,9 +730,14 @@ export class WebShareHub {
       const other = !!remote.content && remote.content.id !== share.content_id;
       // Its title is the service's then, and so is that of a share kept without one (an older record).
       const title = other || share.title === undefined ? remote.title : share.title;
-      if (other || remote.allow_copy !== share.allow_copy || title !== share.title) {
+      // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
+      const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
+      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || liveUrl !== share.live_url) {
         const { digest: _digest, ...kept } = share;
-        this.save(record.id, { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) });
+        const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
+        if (liveUrl) next.live_url = liveUrl;
+        else delete next.live_url;
+        this.save(record.id, next);
       }
     }
     return { ...this.status(record.id), remote };
@@ -664,7 +771,7 @@ export class WebShareHub {
   }
 
   /** Runs one start or update of the artifact; one at a time per artifact (`conflict` while another runs). */
-  private async run(record: ArtifactRecord, kind: 'start' | 'update', options: { allow_copy?: boolean; title?: string }): Promise<void> {
+  private async run(record: ArtifactRecord, kind: 'start' | 'update', options: WebShareStartOptions): Promise<void> {
     if (this.ops.get(record.id)) throw new OpenArtifactsError('conflict', `${record.id} is being uploaded to the share service already.`, { status: 409 });
     const abort = new AbortController();
     const op: Operation = { kind, abort, done: Promise.resolve() };
@@ -698,14 +805,14 @@ export class WebShareHub {
    * One revision: list, create (the share, or a new content of it), upload `missing`, the preview, commit, keep.
    * `true` when a file changed between listing and upload (the caller starts again).
    */
-  private async upload(id: string, kind: 'start' | 'update', options: { allow_copy?: boolean; title?: string }, progress: WebShareProgress, signal: AbortSignal): Promise<boolean> {
+  private async upload(id: string, kind: 'start' | 'update', options: WebShareStartOptions, progress: WebShareProgress, signal: AbortSignal): Promise<boolean> {
     const stopped = (): void => {
       if (signal.aborted) throw new OpenArtifactsError('cancelled', 'The upload was stopped.', { status: 409 });
     };
     const record = this.record(id);
     const share = record.share ?? null;
     if (kind === 'update' && !share) throw notShared(id);
-    const endpoint = share?.endpoint ?? this.endpoint();
+    const endpoint = share?.endpoint ?? this.endpoint(options.endpoint);
     if (!this.stored(endpoint)) throw notSignedIn(endpoint);
     const client = this.client(endpoint);
     const meta = await this.meta(endpoint);
@@ -777,6 +884,9 @@ export class WebShareHub {
             digest: listingDigest(manifest.files),
             title,
           };
+          // An update of a snapshot whose link redirects to a live artifact keeps the redirect (the service's word first).
+          const liveUrl = live.live_url === undefined ? share?.live_url : (live.live_url ?? undefined);
+          if (share && liveUrl) kept.live_url = liveUrl;
           this.save(id, kept);
           this.setEnded(id, null);
           this.o.log(`share: ${share ? 'updated' : restored ? 'shared again (restored)' : 'shared'} ${id} at ${live.url} (${todo.length} file(s) sent, ${progress.files_kept} kept)`);
@@ -1097,6 +1207,11 @@ export class WebShareHub {
     if (!record?.share?.auto) return this.disarm(id);
     if (!this.enabled()) {
       Object.assign(state, { lastError: 'Sharing to the web is turned off on this computer.', code: WEB_SHARE_DISABLED });
+      return;
+    }
+    const refused = this.o.refusal?.(record.share.endpoint);
+    if (refused) {
+      Object.assign(state, { lastError: refused.message, code: refused.code });
       return;
     }
     if (this.ops.has(id)) return this.schedule(id, this.delay());

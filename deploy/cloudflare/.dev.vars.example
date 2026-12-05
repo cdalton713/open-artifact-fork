@@ -10,6 +10,8 @@ OA_OWNER_KEY=change-me-to-a-random-owner-key
 
 # Optional (see packages/host/README.md for each):
 # OA_OWNER_NAME=Owner
+# OA_SITE_NAME=Acme Artifacts
+# OA_SITE_ICON=https://artifacts.example.com/icon.png
 # OA_AUTH=[{"kind":"owner-key"},{"kind":"github","clientId":"…","clientSecret":"…"}]
 # OA_OWNERS=you@example.com
 # OA_SIGNUP=invite

@@ -17,8 +17,12 @@ import {
   mayExport,
   memberIdOf,
   memberRoleRequest,
+  fieldKinds,
+  memberOff,
   parseMember,
   parseMembers,
+  peopleFieldWords,
+  peopleKindsOf,
   roleOf,
   settingRequest,
   showsRoleLinks,
@@ -108,7 +112,39 @@ describe('members', () => {
         { id: 'domain:x.io', kind: 'domain', label: '@x.io' },
       ],
       invalid: ['nope'],
+      refused: [],
     });
+  });
+
+  it('takes only the kinds the site shares with: the others are refused before anything is asked of it', () => {
+    assert.deepEqual(parseMembers('a@x.io @x.io', ['email']), {
+      members: [{ id: 'email:a@x.io', kind: 'email', label: 'a@x.io' }],
+      invalid: [],
+      refused: ['@x.io'],
+    });
+    assert.deepEqual(parseMembers('a@x.io @x.io', ['domain']).refused, ['a@x.io']);
+    assert.deepEqual(parseMembers('a@x.io', []).refused, ['a@x.io']);
+  });
+
+  it('reads the kinds a site allows: absent is every kind, a list is that list, in order', () => {
+    assert.deepEqual(peopleKindsOf(undefined), ['email', 'domain', 'group']);
+    assert.deepEqual(peopleKindsOf(['group', 'email', 'friends']), ['email', 'group']);
+    assert.deepEqual(peopleKindsOf([]), []);
+    assert.equal(fieldKinds(['email', 'domain', 'group']), 'both');
+    assert.equal(fieldKinds(['email', 'group']), 'email');
+    assert.equal(fieldKinds(['domain']), 'domain');
+    assert.equal(fieldKinds(['group']), 'none');
+    assert.deepEqual(peopleFieldWords('email'), { placeholder: 'addPeoplePlaceholderEmail', hint: 'peopleOnlyEmail', invalid: 'addInvalidEmail', refused: 'addRefusedEmailOnly' });
+    assert.equal(peopleFieldWords('both').hint, null);
+    assert.equal(translate('en', 'peopleOnlyEmail'), 'This site shares with people by email address only.');
+  });
+
+  it('a member of a kind the site no longer shares with has no access; a person found by account counts as email', () => {
+    assert.equal(memberOff({ kind: 'domain' }, ['email']), 'memberOffDomain');
+    assert.equal(memberOff({ kind: 'group' }, ['email']), 'memberOffGroup');
+    assert.equal(memberOff({ kind: 'user' }, ['email']), null);
+    assert.equal(memberOff({ kind: 'user' }, ['domain']), 'memberOffEmail');
+    assert.equal(memberOff({ kind: 'email' }, ['email', 'domain', 'group']), null);
   });
 
   it('reads member ids', () => {

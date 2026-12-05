@@ -129,6 +129,67 @@ describe('share view and changes', () => {
     assert.equal((await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: vic.cookie })).status, 404);
   });
 
+  it('OA_SHARE_PEOPLE: a kind that is off is refused with a sentence; a share of it made before is listed and removable but gives nothing', async () => {
+    const site = await makeApp({ env: { OA_SHARE_PEOPLE: 'email' } });
+    try {
+      const owner = await site.person('Ann', 'ann@example.com');
+      const kim = await site.person('Kim', 'kim@acme.org');
+      const art = await site.artifact(owner.user);
+      // Made while domains were allowed.
+      await site.catalog.upsertGrant({ artifactId: art.id, subjectKind: 'domain', subject: 'acme.org', role: 'editor', createdBy: owner.user.id });
+      const send = (body: Record<string, unknown>) => site.fetch(SHARE, { cookie: owner.cookie, body: { id: art.id, ...body } });
+      for (const [member, sentence] of [
+        ['domain:acme.org', 'This site does not let artifacts be shared with everyone at an email domain.'],
+        ['group:github:acme/devs', 'This site does not let artifacts be shared with a sign-in group.'],
+      ] as const) {
+        const refused = await send({ members: { [member]: 'viewer', 'email:bob@example.org': 'viewer' } });
+        assert.equal(refused.status, 403);
+        const error = (await refused.json()) as { code: string; message: string };
+        assert.equal(error.code, 'not_granted');
+        assert.equal(error.message, sentence);
+      }
+      // Nothing of a refused change applied; the old domain share is still listed, but gives Kim nothing.
+      let members = (((await (await site.fetch(`${SHARE}?id=${art.id}`, { cookie: owner.cookie })).json()) as ShareView).cloud!.members).map((m) => m.id);
+      assert.deepEqual(members, ['domain:acme.org']);
+      assert.equal((await site.fetch(`/api/open-artifacts.artifact?id=${art.id}`, { cookie: kim.cookie })).status, 404);
+      // Nor can it be given another role; it can be removed, and an email share still works.
+      assert.equal((await send({ members: { 'domain:acme.org': 'viewer' } })).status, 403);
+      const done = await send({ members: { 'domain:acme.org': null, 'email:kim@acme.org': 'commenter' } });
+      assert.equal(done.status, 200);
+      members = ((await done.json()) as ShareView).cloud!.members.map((m) => m.id);
+      assert.deepEqual(members, [`user:${kim.user.id}`]);
+      assert.equal((await site.fetch(`/api/open-artifacts.artifact?id=${art.id}`, { cookie: kim.cookie })).status, 200);
+    } finally {
+      await site.close();
+    }
+    // With the same domain share, a site that allows domains gives Kim the role.
+    const open = await makeApp();
+    try {
+      const owner = await open.person('Ann', 'ann@example.com');
+      const kim = await open.person('Kim', 'kim@acme.org');
+      const art = await open.artifact(owner.user);
+      await open.catalog.upsertGrant({ artifactId: art.id, subjectKind: 'domain', subject: 'acme.org', role: 'editor', createdBy: owner.user.id });
+      assert.equal((await open.fetch(`/api/open-artifacts.artifact?id=${art.id}`, { cookie: kim.cookie })).status, 200);
+    } finally {
+      await open.close();
+    }
+    // `none`: nobody by name, a person with an account here included.
+    const closed = await makeApp({ env: { OA_SHARE_PEOPLE: 'none' } });
+    try {
+      const owner = await closed.person('Ann', 'ann@example.com');
+      const kim = await closed.person('Kim', 'kim@acme.org');
+      const art = await closed.artifact(owner.user);
+      for (const member of ['email:kim@acme.org', `user:${kim.user.id}`, 'email:new@example.org']) {
+        const refused = await closed.fetch(SHARE, { cookie: owner.cookie, body: { id: art.id, members: { [member]: 'viewer' } } });
+        assert.equal(refused.status, 403);
+        assert.equal(((await refused.json()) as { message: string }).message, 'This site does not let artifacts be shared with a person by name or email address.');
+      }
+      assert.deepEqual(await closed.catalog.listGrants(art.id), []);
+    } finally {
+      await closed.close();
+    }
+  });
+
   it('refuses a bad change whole: nothing of it applies', async () => {
     const bad: Array<[Record<string, unknown>, number]> = [
       [{ lan: true }, 400],

@@ -89,6 +89,7 @@ export function folderShareViewOf(value: unknown): FolderShareView | null {
     links: v.links && typeof v.links === 'object' ? v.links : {},
     cloud: { ...v.cloud, access: v.cloud.access === 'link' ? 'link' : 'restricted' },
     inherited: Array.isArray(v.inherited) ? v.inherited : [],
+    ...(Array.isArray(v.people) ? { people: v.people } : {}),
   };
 }
 

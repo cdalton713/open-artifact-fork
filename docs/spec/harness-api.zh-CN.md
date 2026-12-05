@@ -395,6 +395,8 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
   `members` 把成员 id（和作品的 `artifact.share` 一样：`user:<id>`、`email:<地址>`、`domain:<域名>`、`group:<提供方>:<名称>`）对应到 `editor`、`commenter`、`viewer` 或 `null`（移除）；
   `links` 把角色对应到开或关；`reset` 列出要换新地址的链接角色。整个请求先检查完才应用，并返回新的视图。视图是 `{ id, name, links, cloud, inherited }`：
   `links` 和 `cloud` 同作品的 `ShareView`（`cloud` 有 `url`（文件夹的页面，`/f/<id>`）、`access`、`owner`、`members` 和 `canManage`，没有 `settings`），
-  `inherited` 是上层的共享文件夹，最近的在前，只列读者有角色的，每项 `{ id, name, access, members }`。只有文件夹的所有者或以个人身份登录的站点管理员能改（否则 403 `not_granted`）；
+  `inherited` 是上层的共享文件夹，最近的在前，只列读者有角色的，每项 `{ id, name, access, members }`；站点关掉了某类人（`OA_SHARE_PEOPLE`）时还有
+  `people`，即文件夹能按名字分享给的那几类人，读法同 `ShellCloud.people`（没有这个字段：所有类别都可以；其他类别的成员不给任何权限，显示为没有访问权限）。
+  只有文件夹的所有者或以个人身份登录的站点管理员能改（否则 403 `not_granted`，添加站点已关掉的那类成员也是这样）；
   `guests`、`settings` 和 `lan` 会被 400 拒绝（`invalid_argument`、`unsupported`）。
 - 对文件夹没有角色的人，每个文件夹路由都答 404 `not_found`。`folders/changed` 只发给登录的人的事件流。

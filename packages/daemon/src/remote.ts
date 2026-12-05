@@ -36,6 +36,8 @@ import {
   type LinkRequestState,
   type LinkWrite,
   type RemoteErrorCode,
+  type ShareRequest,
+  type ShareView,
   type SiteTypeVisibility,
   httpAllowance,
   PRIVATE_NETWORK_HTTP_RULE,
@@ -112,6 +114,8 @@ export function checkHost(raw: unknown, options: CheckHostOptions = {}): string 
   if (url.protocol === 'http:' && !options.insecureHttp && httpAllowance(url.hostname) === 'refused') {
     throw new OpenArtifactsError('invalid_argument', `${url.origin}: a host must use https (${PRIVATE_NETWORK_HTTP_RULE}).`, {
       fix: 'Use its https address. If it really is on a network you trust and has no https, add it with --insecure-http (OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP=1).',
+      // What a page acts on (the settings page asks the person, then sends `insecureHttp: true`); `fix` is the command line's.
+      current: { insecureHttp: true },
     });
   }
   if (url.username || url.password) throw new OpenArtifactsError('invalid_argument', 'A host address carries no user name or password.');
@@ -533,6 +537,9 @@ export class LinkClient {
         this.failed(error);
         throw error;
       }
+      // Signed in again meanwhile (a new device approval, `sites.signin`): its tokens stand, whatever this trade says.
+      const now = this.remotes.get(this.name);
+      if (now?.refreshToken && now.refreshToken !== remote.refreshToken && now.accessToken) return now.accessToken;
       if ('refused' in answer) {
         // The refresh token is no good any more: the person signs in again.
         this.remotes.patch(this.name, { accessToken: null, refreshToken: null, expiresAt: null });
@@ -683,6 +690,16 @@ export class LinkClient {
 
   async unpublish(id: string): Promise<void> {
     await this.json<unknown>(LINK_ROUTES.unpublish, { method: 'POST', json: { id } });
+  }
+
+  /** `GET link.share`: the artifact's sharing on the site, as its own Share panel reads it (`features.share`, the `share` scope). */
+  shareView(id: string, init: Pick<LinkRequest, 'signal' | 'timeoutMs'> = {}): Promise<ShareView> {
+    return this.json<ShareView>(LINK_ROUTES.share, { query: { id }, ...init });
+  }
+
+  /** `POST link.share`: a change of the artifact's sharing on the site; the new view. */
+  changeShare(change: ShareRequest): Promise<ShareView> {
+    return this.json<ShareView>(LINK_ROUTES.share, { method: 'POST', json: change });
   }
 
   /** `link.types.import`: a type package to the site's catalog (`visibility` only for a new one, or to change it). */

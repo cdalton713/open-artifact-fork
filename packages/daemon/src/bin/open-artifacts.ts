@@ -24,6 +24,8 @@
  *   open-artifacts remote default <name> | --clear       the remote used when none is named
  *   open-artifacts remote auto on|off                     publish new artifacts to the default remote by themselves
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
+ *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
+ *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -52,7 +54,7 @@ import { checkType, typeDirOf } from '../type-authoring.ts';
 import { isAddress, loadTypePackage, packType, previewText, typeSourceOf } from '../type-packages.ts';
 import { skillCommand } from '../cli-skill.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
-import { accountCommand, shareCommand, type ShareCommandIo } from '../cli-share.ts';
+import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -142,11 +144,20 @@ open-artifacts share <id|url> --update | --stop | --refresh | --status | --auto 
                                                      link stops working), read it again, show it, update by itself 30 s
                                                      after you stop changing it, let viewers copy it or not
 open-artifacts share list [--all] [--json]            your shares at the share service
+open-artifacts site list [--fresh] [--json] | status [<site>] [--json]   the sites artifacts are shared to: this network,
+                                                     the official site and the ones you added, what each offers
+open-artifacts site add <url> [--name <name>] [--no-browser] [--insecure-http]   add a site and sign in to it (live first
+                                                     when it offers both)
+open-artifacts site remove <site> [--force] | default <site>|--clear | enable <site> | disable <site> [--stop-shares]
+open-artifacts site login <site> [--sync snapshot|live] [--no-browser] | logout <site>
+open-artifacts share <id|url> --site <site> [--sync snapshot|live] [--access link|restricted|public]
+                     [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes]   share it on a site
+open-artifacts share <id|url> --update | --status | --stop [--site <site>]   on a site; share list --site <site>
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
-types enable / disable / trust / untrust / install / update / uninstall, account login, and share, except --status,
---refresh and share list).`;
+types enable / disable / trust / untrust / install / update / uninstall, account login, site add / remove / default /
+login / logout / enable / disable, and share, except --status, --refresh and share list).`;
 
 /** Takes `--name <value>` out of the arguments. */
 function flag(name: string): string | undefined;
@@ -701,7 +712,7 @@ function shareIo(): ShareCommandIo {
     args: argv,
     out,
     say: (line) => void process.stderr.write(`${line}\n`),
-    personOnly: (act, command) => personOnly(act, command),
+    personOnly: (act, command, remote) => personOnly(act, command, remote),
     call: async <T,>(name: string, body?: unknown, query?: Record<string, string | undefined>): Promise<T> => {
       const state = await ensureDaemon();
       const answer = await api<T & { code?: unknown; message?: unknown; fix?: unknown }>(state, name, body, { headers: whoHeaders(), ...(query ? { query } : {}) });
@@ -1193,6 +1204,8 @@ async function main(): Promise<void> {
       return accountCommand(sub, shareIo()).catch(shareFailed);
     case 'share':
       return shareCommand(sub, shareIo()).catch(shareFailed);
+    case 'site':
+      return siteCommand(sub, shareIo()).catch(shareFailed);
     case 'publish':
       return publish(sub);
     case 'import':

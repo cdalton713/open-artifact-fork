@@ -394,6 +394,20 @@ describe('settings route', () => {
     assert.equal(seen[1]!.body.toString(), '{}');
   });
 
+  it('forwards the sites routes of Settings → Sharing: the list (GET) and a change (POST)', async () => {
+    answers['/api/open-artifacts.sites'] = () => ({ json: { enabled: true, sites: [], defaultSite: null, autoShare: 'manual' } });
+    answers['/api/open-artifacts.sites.settings'] = (s) => ({ json: { got: JSON.parse(s.body.toString()) } });
+    const { call } = routesWith(TOKEN);
+    const list = await ask(call, 'sites', { query: { fresh: '1' } });
+    assert.equal(list.status, 200);
+    assert.deepEqual(((await list.json()) as { sites: unknown[] }).sites, []);
+    assert.equal(seen[0]!.method, 'GET');
+    assert.deepEqual(seen[0]!.query, { fresh: '1' });
+    const change = await ask(call, 'sites.settings', { body: { site: 'official', enabled: false, stopShares: true } });
+    assert.deepEqual(await change.json(), { got: { site: 'official', enabled: false, stopShares: true } });
+    assert.equal(seen[1]!.method, 'POST');
+  });
+
   it('refuses a name outside the table without calling the daemon', async () => {
     const { call } = routesWith(TOKEN);
     for (const name of ['artifacts.delete', 'models.list/../x', '__proto__', 'toString', '']) {

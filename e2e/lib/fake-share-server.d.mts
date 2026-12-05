@@ -12,6 +12,12 @@ export interface FakeShareOptions {
   autoApprove?: boolean;
   /** Seconds between polls the device start asks for (default 0.05). */
   interval?: number;
+  /** Serve this as `/.well-known/open-artifacts` (a function is given the server's origin); none by default. */
+  discovery?: unknown | ((origin: string) => unknown);
+  /** Send this as `capabilities` in `GET /api/v1/me`; none by default (`setCapabilities` changes it). */
+  capabilities?: unknown;
+  /** `false`: an older service, without `live_url` (a PATCH with it is 400 `invalid_request`, answers lack it). Default true. */
+  liveUrl?: boolean;
 }
 
 export interface FakeShareRequest {
@@ -58,8 +64,10 @@ export interface FakeShareServer {
   uploads: Array<{ share: string; content: string; path: string; bytes: number }>;
   /** Requests to the content origins a copy link names (each live revision has one, on 127.0.0.1). */
   contentRequests: FakeContentRequest[];
-  shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
+  shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live_url?: string | null; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
   tokens: Map<string, unknown>;
+  /** `capabilities` in `GET /api/v1/me` from now on (`undefined`: none). */
+  setCapabilities(capabilities: unknown): void;
   /** Approves the sign-in waiting (false when none waits). */
   approve(): boolean;
   deny(): boolean;

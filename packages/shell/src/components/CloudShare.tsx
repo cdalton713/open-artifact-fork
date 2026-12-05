@@ -9,12 +9,12 @@
  */
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
-import type { CloudMember, GeneralAccess, ShareCloudView, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
-import { Building2, Check, ChevronDown, Eye, Globe, Link, Lock, MessageCircle, MoreHorizontal, Pencil, Users } from 'lucide-react';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import type { CloudMember, GeneralAccess, ShareCloudView, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
+import { Building2, Check, ChevronDown, Eye, Globe, Link, Lock, MessageCircle, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import { Button, IconButton, TextInput, cn } from '@openartifactsai/ui';
 import { Avatar } from './Account.tsx';
-import { accessRequest, addMembersRequest, memberRoleRequest, parseMembers } from '../lib/cloud.ts';
+import { ALL_PEOPLE_KINDS, accessRequest, addMembersRequest, fieldKinds, memberOff, memberRoleRequest, parseMembers, peopleFieldWords } from '../lib/cloud.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { ROLES } from '../shell/model.ts';
 
@@ -47,6 +47,8 @@ export interface AskSpec {
   body: string;
   ok: string;
   run: () => void;
+  /** The OK button is not a danger (a change, not a loss). */
+  plain?: boolean;
 }
 
 /** What the menus and buttons tell the page that holds them, so Escape closes the top layer only. */
@@ -69,23 +71,52 @@ export interface PanelMenuItem {
   run: () => void;
 }
 
-/** A menu of the panel: under its trigger, its rows with notes. */
+/**
+ * A menu of the panel: under its trigger, its rows with notes.
+ *
+ * Base UI opens a menu on the mouse's press, in the next animation frame. A page that draws no frames (a tab behind
+ * another, such as the Shell's while the site's sign-in page is open in the browser) never gets there, so the press
+ * opened nothing while a key did. The click that ends a press opens it then, and the press's own opening, should it
+ * come later, is passed over: it was done.
+ */
 export function PanelMenu({ trigger, items, align = 'end' }: { trigger: ReactElement<Record<string, unknown>>; items: PanelMenuItem[]; align?: 'start' | 'end' }) {
   const layers = useContext(LayersContext);
   const id = useId();
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  /** The press on the trigger that should open the menu, until its click; then the press the click opened it for. */
+  const press = useRef<Event | null>(null);
+  const done = useRef<Event | null>(null);
   useEffect(() => () => layers.menu(id, false), [layers, id]);
   const radio = items.some((item) => item.checked !== undefined);
+  const change = (next: boolean, reason?: string): void => {
+    setOpen(next);
+    layers.menu(id, next, reason);
+  };
   return (
     <BaseMenu.Root
       open={open}
       modal={false}
       onOpenChange={(next, details) => {
-        setOpen(next);
-        layers.menu(id, next, details.reason);
+        // The opening of a press whose click opened the menu already (or that the person has closed since).
+        if (next && details.event && details.event === done.current) return;
+        change(next, details.reason);
       }}
     >
-      <BaseMenu.Trigger render={trigger} />
+      <BaseMenu.Trigger
+        render={trigger}
+        onMouseDown={(event: ReactMouseEvent) => {
+          press.current = event.button === 0 && !openRef.current ? event.nativeEvent : null;
+        }}
+        onClick={(event: ReactMouseEvent) => {
+          const pressed = press.current;
+          press.current = null;
+          if (!pressed || event.detail === 0 || openRef.current) return;
+          done.current = pressed;
+          change(true, 'trigger-press');
+        }}
+      />
       <BaseMenu.Portal>
         <BaseMenu.Positioner side="bottom" align={align} sideOffset={6} collisionPadding={12} className="z-[1001]">
           <BaseMenu.Popup
@@ -135,11 +166,11 @@ export function Confirm({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean
       <div className="w-full max-w-[360px] rounded-xl bg-surface p-[18px] shadow-popup">
         <h3 className="m-0 mb-1.5 text-[15px] font-semibold">{spec.title}</h3>
         <p className="m-0 mb-4 text-fg-muted">{spec.body}</p>
-        <div className="flex justify-end gap-2">
-          <Button ref={cancel} size="lg" onClick={() => onDone(false)}>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button ref={cancel} size="lg" data-ask-cancel="" onClick={() => onDone(false)}>
             {t('cancel')}
           </Button>
-          <Button size="lg" variant="danger" onClick={() => onDone(true)}>
+          <Button size="lg" data-ask-ok="" variant={spec.plain ? 'primary' : 'danger'} onClick={() => onDone(true)}>
             {spec.ok}
           </Button>
         </div>
@@ -277,27 +308,51 @@ export function CloudOwnerRow({ cloud, share }: { cloud: Pick<ShareCloudView, 'o
 
 /**
  * One person, address, domain or group something is shared with: their role menu and Remove access (`canManage`),
- * whose confirm box says `removeBody` (by default, that they lose access to the artifact).
+ * whose confirm box says `removeBody` (by default, that they lose access to the artifact). One of a kind the site does
+ * not share with (`kinds`; by default every kind) is greyed, says so, and offers Remove only: the site keeps them and
+ * gives them nothing.
  */
-export function MemberRow({ member, canManage, share, removeBody }: { member: CloudMember; canManage: boolean; share: Pick<ShareActions, 'me' | 'change'>; removeBody?: string }) {
+export function MemberRow({
+  member,
+  canManage,
+  share,
+  removeBody,
+  kinds = ALL_PEOPLE_KINDS,
+}: {
+  member: CloudMember;
+  canManage: boolean;
+  share: Pick<ShareActions, 'me' | 'change'>;
+  removeBody?: string;
+  kinds?: readonly SitePeopleKind[];
+}) {
   const layers = useContext(LayersContext);
   const label = member.kind === 'domain' ? t('memberDomain', { domain: member.label.replace(/^@/, '') }) : member.label;
-  const sub = member.pending ? t('memberPending') : member.kind === 'group' ? t('memberGroup') : member.email && member.email !== member.label ? member.email : '';
+  const off = memberOff(member, kinds);
+  const sub = off ? t(off) : member.pending ? t('memberPending') : member.kind === 'group' ? t('memberGroup') : member.email && member.email !== member.label ? member.email : '';
   const picture =
-    member.kind === 'domain' ? <Circle><Building2 className="size-4" /></Circle>
-    : member.kind === 'group' ? <Circle><Users className="size-4" /></Circle>
-    : <span className={cn(member.pending && 'opacity-55')}><Avatar id={member.id} name={member.label} avatar={member.avatar} size={36} /></span>;
+    member.kind === 'domain' ? <Circle dim={!!off}><Building2 className="size-4" /></Circle>
+    : member.kind === 'group' ? <Circle dim={!!off}><Users className="size-4" /></Circle>
+    : <span className={cn((member.pending || off) && 'opacity-55 grayscale')}><Avatar id={member.id} name={member.label} avatar={member.avatar} size={36} /></span>;
+  const remove = () =>
+    layers.ask({
+      title: t('removeTitle', { name: label }),
+      body: removeBody ?? t('removeMemberBody'),
+      ok: t('remove'),
+      run: () => void share.change(memberRoleRequest(member.id, null)),
+    });
   return (
-    <div className={ROW} data-share-member={member.id}>
+    <div className={ROW} data-share-member={member.id} data-share-member-off={off ? 'true' : undefined}>
       {picture}
-      <div className="min-w-0 flex-1">
-        <div className="truncate">
+      <div className={cn('min-w-0 flex-1', off && 'text-fg-muted')}>
+        <div className={cn('truncate', off && 'line-through decoration-fg-subtle')}>
           {label}
           {share.me && member.id === `user:${share.me}` ? <span className="text-fg-muted"> {t('you')}</span> : null}
         </div>
-        {sub ? <div className="truncate text-xs text-fg-muted">{sub}</div> : null}
+        {sub ? <div className={cn('text-xs', off ? 'text-warning' : 'truncate text-fg-muted')} data-share-member-sub="">{sub}</div> : null}
       </div>
-      {canManage ? (
+      {off && canManage ? (
+        <IconButton label={t('removeGuest', { name: label })} title={t('remove')} noTooltip size="lg" icon={<Trash2 className="size-4" />} data-share-member-remove={member.id} onClick={remove} />
+      ) : off ? null : canManage ? (
         <PanelMenu
           trigger={selectTrigger(t(ROLE_NAME[member.role]), { 'aria-label': t('changeRole', { name: label }) })}
           items={[
@@ -314,13 +369,7 @@ export function MemberRow({ member, canManage, share, removeBody }: { member: Cl
               key: 'remove',
               label: t('removeAccess'),
               danger: true,
-              run: () =>
-                layers.ask({
-                  title: t('removeTitle', { name: label }),
-                  body: removeBody ?? t('removeMemberBody'),
-                  ok: t('remove'),
-                  run: () => void share.change(memberRoleRequest(member.id, null)),
-                }),
+              run: remove,
             },
           ]}
         />
@@ -331,15 +380,30 @@ export function MemberRow({ member, canManage, share, removeBody }: { member: Cl
   );
 }
 
-/** "Add people": email addresses or `@domain`s, the role they get, and Add. */
-export function AddPeople({ share }: { share: Pick<ShareActions, 'change'> }) {
+/**
+ * "Add people": email addresses or `@domain`s, as far as the site allows them (`kinds`; by default every kind), the
+ * role they get (`roles`: the ones the site offers), and Add. An entry of a kind the site does not share with is
+ * refused here, before anything is asked of the site; a site that shares with nobody by name has no field, one line
+ * instead.
+ */
+export function AddPeople({ share, roles = ROLES, kinds = ALL_PEOPLE_KINDS }: { share: Pick<ShareActions, 'change'>; roles?: readonly ShareRole[]; kinds?: readonly SitePeopleKind[] }) {
   const [text, setText] = useState('');
-  const [role, setRole] = useState<ShareRole>('editor');
+  const [role, setRole] = useState<ShareRole>(roles[0] ?? 'viewer');
   const [invalid, setInvalid] = useState('');
   const [busy, setBusy] = useState(false);
+  const field = fieldKinds(kinds);
+  const words = peopleFieldWords(field);
+  if (field === 'none') {
+    return (
+      <p data-share-people-none="" className="mb-0 mt-3 text-xs text-fg-muted">
+        {t('peopleNone')}
+      </p>
+    );
+  }
   const submit = async (): Promise<void> => {
-    const { members, invalid: bad } = parseMembers(text);
-    if (bad.length) return setInvalid(t('addInvalid', { entries: bad.join(', ') }));
+    const { members, invalid: bad, refused } = parseMembers(text, kinds);
+    if (bad.length) return setInvalid(t(words.invalid, { entries: bad.join(', ') }));
+    if (refused.length) return setInvalid(t(words.refused, { entries: refused.join(', ') }));
     if (!members.length || busy) return;
     setInvalid('');
     setBusy(true);
@@ -363,7 +427,8 @@ export function AddPeople({ share }: { share: Pick<ShareActions, 'change'> }) {
           autoComplete="off"
           spellCheck={false}
           aria-label={t('addPeople')}
-          placeholder={t('addPeoplePlaceholder')}
+          data-share-add-people={field}
+          placeholder={t(words.placeholder)}
           className="h-8 min-w-0 flex-1 text-[13px]"
           onChange={(event) => {
             setText(event.target.value);
@@ -372,15 +437,19 @@ export function AddPeople({ share }: { share: Pick<ShareActions, 'change'> }) {
         />
         <PanelMenu
           trigger={selectTrigger(t(ROLE_NAME[role]), { 'aria-label': t('roleFor') })}
-          items={ROLES.map((r) => ({ key: r, label: t(ROLE_NAME[r]), sub: t(ROLE_NOTE[r]), checked: r === role, run: () => setRole(r) }))}
+          items={roles.map((r) => ({ key: r, label: t(ROLE_NAME[r]), sub: t(ROLE_NOTE[r]), checked: r === role, run: () => setRole(r) }))}
         />
         <Button type="submit" size="lg" variant="primary" disabled={busy || !text.trim()}>
           {t('add')}
         </Button>
       </div>
       {invalid ? (
-        <div role="alert" className="mt-1.5 text-xs text-danger">
+        <div role="alert" data-share-add-error="" className="mt-1.5 text-xs text-danger">
           {invalid}
+        </div>
+      ) : words.hint ? (
+        <div data-share-add-hint="" className="mt-1.5 text-xs text-fg-muted">
+          {t(words.hint)}
         </div>
       ) : null}
     </form>

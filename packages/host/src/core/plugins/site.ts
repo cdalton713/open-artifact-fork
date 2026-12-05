@@ -54,7 +54,15 @@ export function pluginServices(input: {
         const user = await catalog.findUserByEmail(email.trim().toLowerCase());
         return user ? userInfo(user) : null;
       },
+      bySubject: async (provider, subject) => {
+        const identity = await catalog.findIdentity(provider, subject);
+        const user = identity ? await catalog.getUser(identity.userId) : undefined;
+        return user ? userInfo(user) : null;
+      },
+      endSessions: (userId) => catalog.endUserSessions(userId),
     },
+    // Artifact sizes are not recorded in the catalog, and listing storage per call would be slow: bytes is null.
+    usage: async (userId) => ({ artifacts: await catalog.countOwnedArtifacts(userId), bytes: null }),
     artifacts: {
       get: async (id) => {
         const artifact = await catalog.getArtifact(id);

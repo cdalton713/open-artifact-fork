@@ -115,6 +115,18 @@ export class DevArtifactObject {
     this.room = new ArtifactRoom(state, env, { host: devHost, trackTimers: true, ...roomTimings(env) });
   }
 
+  webSocketMessage(ws: unknown, message: string | ArrayBuffer): Promise<void> {
+    return this.room.webSocketMessage(ws, message);
+  }
+
+  webSocketClose(ws: unknown): Promise<void> {
+    return this.room.webSocketClose(ws);
+  }
+
+  webSocketError(ws: unknown): Promise<void> {
+    return this.room.webSocketClose(ws);
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     learnOrigin(new URL(request.headers.get('x-dev-origin') ?? url.origin));
@@ -133,6 +145,7 @@ export class DevArtifactObject {
 
   private async call(id: string, call: string, request: Request, url: URL): Promise<Response> {
     const room = this.room;
+    await room.enter();
     switch (call) {
       case 'seed': {
         const files = (await request.json()) as Record<string, string>;

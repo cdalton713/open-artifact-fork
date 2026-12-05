@@ -327,11 +327,28 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 ## Roles and sharing
 
 - Each artifact has one **owner**. The owner and the site's admins decide who can open it, in the Share panel on the
-  site.
+  site. The owner can also do it from the Share panel on their own computer, through the computer linked to the site
+  (`link.share`): only for artifacts they own, under the same limits, plugin guards and audit log as on the site, and
+  only once they approved that computer on a site that offers it (the approval page says the computer may change
+  sharing). A computer linked before must be connected again to get it. The site's MCP tools cannot change sharing.
 - People get a role: **editor**, **commenter** or **viewer**. A role can go to an email, a whole email domain, or a
   sign-in group.
+- **Who can be named** (`OA_SHARE_PEOPLE`, default `email,domain,group`): the kinds of people an artifact may be shared
+  with by name, a comma list of `email` (a person, by address or by their account here),
+  `domain` (everyone with a verified address at a domain) and `group` (a sign-in group). Empty or `none`: nobody is
+  named, sharing is by link and public access only. A site whose accounts come from public sign-in providers (Google,
+  GitHub) should set `OA_SHARE_PEOPLE=email`, so nobody shares with "everyone at gmail.com". A kind that is off is left
+  out of the discovery document and of `link.hello`, and every way to share (the site's Share panel, a linked computer's
+  `link.share`) refuses it with a sentence the person sees. Shares of that kind made before are kept,
+  listed and removable, but give nobody anything while it is off (they work again if it is turned back on); they
+  cannot be given another role. Any other word is a configuration error that names the setting.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
+- **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
+  Someone without a session who opens a link is sent to sign in and comes back to the
+  link afterwards; nobody joins by giving a name. Guests who joined before give nobody anything any more: they stay
+  listed in the Share panel, marked inactive, and can be removed, but not given a role. Public access is still
+  `OA_PUBLIC_ACCESS`'s: with both off, nothing on the site is open to someone who is not signed in.
 - **Site admins** are the emails in `OA_OWNERS`, plus whoever signs in with the **owner key**, a secret sign-in address
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
@@ -339,8 +356,60 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **Folders** can be shared too: a person's library folders (the home page's folders, at `/f/<id>`) are shared in
   a **Share** dialog like an artifact's, with the same roles (**viewer**, **commenter**, **editor**), emails, domains
   and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) needs a signed-in
-  person and takes them to the folder's page. Anonymous visitors cannot open a folder, and a folder cannot be public.
-  See [Folders on a site](library.md#folders-on-a-site).
+  person and takes them to the folder's page, so `OA_GUESTS` does not change it. Anonymous visitors cannot open a
+  folder, and a folder cannot be public. `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
+  refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
+  listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
+- **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
+  [plugins](plugins.md). `OA_AUTH=[]` turns every built-in method off, the owner key included (`OA_OWNER_KEY` is then
+  not needed and its route does not exist): people sign in only through a plugin's sign-in button (`auth.signIn`) or
+  are recognised by one (`auth.authenticate`). A site with `OA_AUTH=[]` and no running plugin that does either would
+  let nobody in, so it refuses to start (on Cloudflare every request answers "Open Artifacts is not configured:
+  OA_AUTH: …").
+- **Straight to the one way in.** When the site has exactly one sign-in method and it sends people elsewhere (one OIDC
+  or GitHub provider, or one plugin's button), its sign-in page goes straight there and comes back to where the person
+  was going. `/auth/sign-in?choose=1` shows the page anyway. A sign-in that fails lands on the sign-in page with the
+  reason and a "Try again" button, never on another round trip.
+- **Linking accounts by email** (`OA_ACCOUNT_LINKING`). By default (`email`), the first sign-in of a new identity whose
+  verified address an existing account has joins that account. With `off`, only the same provider and subject find an
+  account, and a new identity always makes a new one: use it when your identity provider can hand an address to
+  someone else later (a deleted account's address reused). The address then belongs to whoever last signed in proving
+  it, and moves to them from the account that had it (audited); shares still addressed to the email, invitations, and
+  admin by `OA_OWNERS` follow it (an account already made admin stays one until an admin changes it). The cost: one person who signs in two ways gets two accounts.
+
+## What clients see of your site
+
+A person adds your site in Open Artifacts by its address. Before they sign in, their computer asks the site what it
+offers, at `GET /.well-known/open-artifacts` on the app origin, and the Share panel shows what the answer says. The host
+builds the answer from its settings, so there is nothing to write by hand:
+
+| The answer says | It comes from |
+| --- | --- |
+| The site's name | `OA_SITE_NAME` (at most 80 characters; default: the app origin's host name, `artifacts.example.com`) |
+| A picture for it | `OA_SITE_ICON`, an `https` address (default: none) |
+| Where people manage what they shared | The site's home page |
+| Live artifacts, and where the Link API is | `OA_APP_ORIGIN` |
+| `restricted`, `link`, and `public` unless it is off | `OA_PUBLIC_ACCESS` |
+| A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
+| The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
+| Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
+
+It says nothing about snapshots: a site you host offers live artifacts only. Your own sign-in
+(`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.
+
+The document is public and needs no sign-in. The app origin answers it, a content host never does. To see it:
+
+```sh
+curl https://artifacts.example.com/.well-known/open-artifacts
+```
+
+Two things to know. A site on a private network over plain `http` (`http://nas.lan:4900`) gives no document, because a
+client accepts only `https` there, and is read the older way, as an Open Artifacts host with every option. And a change
+of settings reaches computers that already know the site after a while, not at once.
+
+To tell an account something different (live sharing only on a paid plan, an upgrade page to show) use a plugin's
+[`capabilities` hook](plugins.md#what-a-linked-computers-share-panel-shows-capabilities); the full reference for the
+document is [Site discovery](spec/site-discovery.md).
 
 ## What the site does not do
 

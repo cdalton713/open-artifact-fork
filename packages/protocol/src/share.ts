@@ -24,6 +24,7 @@
 
 import { LEGACY_SHARE_ENDPOINTS } from './legacy-wire.ts';
 import { isLoopbackHostName } from './network.ts';
+import type { SiteAccountCaps } from './sites.ts';
 
 /** The share service's API origin when the settings name none. */
 export const DEFAULT_SHARE_ENDPOINT = 'https://open-artifacts.ai';
@@ -234,6 +235,8 @@ export interface WebShareMe {
   device: WebShareDevice | null;
   limits: WebShareAccountLimits;
   usage: { shares: number; bytes: number };
+  /** What the service says for this account where it differs from its discovery document (`sites.ts`). */
+  capabilities?: SiteAccountCaps;
 }
 
 // ---- shares -------------------------------------------------------------------------------------------------------
@@ -260,6 +263,11 @@ export interface WebShare {
   content: WebShareContent | null;
   /** Why an admin removed it (`status: "removed"` only). */
   removed_reason?: string;
+  /**
+   * The share moved to a live artifact on the same site: its page redirects there (`<live app origin>/a/<id>`).
+   * Absent or `null`: it did not (a service without it never says it).
+   */
+  live_url?: string | null;
 }
 
 /** One uploaded revision of a share. */
@@ -315,6 +323,13 @@ export interface WebShareContentRequest {
 export interface WebSharePatchRequest {
   title?: string;
   allow_copy?: boolean;
+  /**
+   * The share moved to a live artifact on the same site (the person turned the snapshot into a live artifact): its
+   * page redirects to this address, on the site's live origin. `null`: it no longer does (turned back into a
+   * snapshot). A service from before this field answers 400 `invalid_request`; the client then leaves the share as it
+   * was and says so.
+   */
+  live_url?: string | null;
 }
 
 /** A revision waiting for its files and its commit. */
@@ -513,6 +528,11 @@ export interface ArtifactWebShare {
    * copy is behind when the artifact's title now differs. Absent: not known (counts as changed once).
    */
   title?: string;
+  /**
+   * The snapshot was turned into a live artifact on the same site: `url` redirects to this address (the record's
+   * `remote` is that live artifact). Absent: it did not.
+   */
+  live_url?: string;
 }
 
 // ---- the daemon's routes for it -------------------------------------------------------------------------------------

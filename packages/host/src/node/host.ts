@@ -24,6 +24,7 @@ import { httpError, json, type Handler } from '../core/http.ts';
 import { linkApiRoutes } from '../core/link/routes.ts';
 import { LINK_MAX_BODY_BYTES, type LinkServices } from '../core/link/services.ts';
 import { parseMcpConfig, type McpConfig } from '../core/mcp/config.ts';
+import { ConfigError, signInMethodsProblem } from '../core/config.ts';
 import { connectedAppRoutes } from '../core/mcp/oauth.ts';
 import { isMcpPath, MCP_MAX_BODY_BYTES } from '../core/mcp/routes.ts';
 import type { McpServices } from '../core/mcp/services.ts';
@@ -198,7 +199,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       return { url, pageUrl };
     },
     refreshAccess: (id) => rooms.refresh(id),
-    refreshAllAccess: () => rooms.refreshAll(),
+    refreshAccessMany: (ids) => rooms.refreshMany(ids),
     typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
     async archive(id, method) {
       const artifact = await catalog.getArtifact(id);
@@ -309,6 +310,12 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     throw error;
   }
   const { registry: pluginRegistry, active: plugins } = started;
+  // `OA_AUTH=[]` needs a plugin that signs people in: without one, nobody could, so the host does not start.
+  const signInProblem = signInMethodsProblem(config, plugins);
+  if (signInProblem) {
+    driver.close();
+    throw new ConfigError('OA_AUTH', signInProblem);
+  }
   const pages = options.pages === false || config.contentSameSite ? null : (options.pages ?? {});
   // The published types run where pages run (they are pages of a type someone published).
   const siteTypes = pages ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log }) : null;

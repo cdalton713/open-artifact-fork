@@ -10,7 +10,7 @@
 
 - **谁可以调用：**命令行（daemon 令牌），以及 daemon 自己的 Shell 和主页。来自其他任何源的请求（包括作品页面）一律 `403` 拒绝。
 - **agent：**请求带 `X-Open-Artifacts-Agent`（在 agent 会话里运行的命令）时，`webshare.signin`、`.start`、`.update`、`.stop` 和 `.settings` 被拒绝（`403 not_granted`）。没有任何 MCP 工具能到达它们。
-- **关闭时：**`share.enabled` 为 false 时，除 `.account`、`.status`、`.signout`、`.signin.wait` 和 `.signin.cancel` 外，其余路由都回答 `403 share_disabled`。
+- **关闭时：**关闭分享到网上时（`sharing.enabled` 为 false，或它未设置时旧的 `share.enabled` 为 false），除 `.account`、`.status`、`.signout`、`.signin.wait` 和 `.signin.cancel` 外，其余路由都回答 `403 share_disabled`。
 - **方法：**`.account`、`.status`、`.facts` 和 `.list` 用 `GET`；其余用 `POST`，正文为 JSON。用错方法回答 `405`。
 - **失败**是 `{ code, message, fix?, current? }`。服务的错误码原样透传；它附带的字段（`limit`、`value`、`missing`、`retry_after` 等）放在 `current` 里。
 - **日志：**登录、退出、分享、更新、停止和修改设置，每次都写一行 `audit:`，注明是谁请求的。令牌不会出现在任何日志行或回答里。
@@ -68,7 +68,9 @@
 | `PUT <upload_url>/<path>` | 一个文件，带 `x-oa-sha256`。最多同时 6 个；连接断开、服务器失败、`rate_limited`（按 `retry-after` 等待）、`checksum_mismatch` 和超时都会重试。 |
 | `PUT …/preview` | 不超过 1 MiB 的 PNG 或 JPEG（只在作品有这两种格式之一的最新缩略图时发送）。 |
 | `POST …/commit` | 让这个版本上线。`incomplete` 会列出 `missing` 的文件，补发后再提交一次。 |
-| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`）、停止、列出。 |
+| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`、`live_url`）、停止、列出。 |
+
+用户在同一站点上把快照换成实时作品、快照页面应跳转过去时，客户端发送 `live_url`（站点实时源上的地址）；换回快照时发送 `null`。早于这个字段的服务回答 `400 invalid_request`：客户端让分享保持原样，并说明它的链接仍显示快照。服务返回的 `live_url` 会和分享一起保存在本机。
 
 清单列出每个文件的 `path`、`size` 和 `sha256`，上传文件还有 `source` 和 `content_type`；它从不包含本机上的路径。上传文件的认法和类型服务器一样：`_blobs/<id>.<ext>`，或旁边有记录文件 `_blobs/<id>.json` 的裸文件 `_blobs/<id>`（`<id>` 是 32 个小写十六进制字符）。它列在 `_blob/<id>`，`source` 是它在文件夹里的路径，`content_type` 是类型服务器提供它时用的媒体类型（小写、不带参数）：`<id>.<ext>` 按扩展名；裸文件用记录里的 `contentType`，但只限白板接受的类型（PNG、JPEG、WebP、GIF、MP4、WebM、QuickTime），其他情况、包括记录读不出来时，都是 `application/octet-stream`。`_blobs/` 里的其他文件（裸上传文件的记录、同一个 id 的第二个文件）列在各自原来的路径上，所以一个 id 在 `_blob/<id>` 上不会有两个文件。以下路径会被拒绝（客户端会把它排除）：为空或超过 512 字节（UTF-8）；以 `/` 开头或结尾；有空的、`.` 或 `..` 段，或以点开头的段；含反斜杠或控制字符；以 `_oa/` 或 `_share/` 开头（不分大小写）。小写并做 Unicode NFC 后相同的两个路径不能同时分享。
 

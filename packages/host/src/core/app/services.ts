@@ -26,10 +26,13 @@ export interface AppServices {
   /** After a sharing change: drops the page connections whose holder's role moved. */
   refreshAccess(artifactId: string): Promise<void>;
   /**
-   * After a change of who may open many artifacts at once (a folder's): every open page connection of the site works
-   * its role out again. Left out: each artifact is refreshed with {@link refreshAccess}.
+   * After one change of access to many artifacts at once (an artifact's sharing reaching many, a folder's sharing, a
+   * folder moved or deleted, an artifact filed elsewhere): has every open page of them re-checked, without one platform
+   * call per artifact in the request (Cloudflare queues them in the hub; Node re-checks only those with a page open).
+   * Answers once the re-checks are on their way, not done; it does not throw (a failure is logged, and the platform's
+   * rooms re-check on their own soon after). Absent: {@link refreshAccess} for each, a few at a time.
    */
-  refreshAllAccess?(): Promise<void>;
+  refreshAccessMany?(artifactIds: string[]): Promise<void>;
   /** A known type's title, or null when the type is not installed. */
   typeInfo(type: string): { title: string } | null;
   /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */

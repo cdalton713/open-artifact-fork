@@ -9,6 +9,8 @@
  *   token>` (an agent, only where the caller takes agents: `{agents: true}`),
  *   the session cookie (a user), the artifact's guest cookie (decision 18;
  *   only when an artifact is named). A user session wins over a guest cookie.
+ *   With `OA_GUESTS=false` no guest cookie is read at all (an old one gives
+ *   nothing; its row stays, for its owner to remove).
  *   A credential that is expired, revoked, unknown or belongs to a disabled
  *   user counts as none, but the answer says so (`invalid`), so a Bearer
  *   caller can be answered 401.
@@ -122,6 +124,14 @@ export function guestCookie(config: Pick<HostConfig, 'appOrigin'>, artifactId: s
 
 const ANONYMOUS: Principal = { kind: 'anonymous' };
 
+/**
+ * Whether the site lets people in through a share link by the name they give (`OA_GUESTS`, on unless `false`). Off,
+ * guest cookies are not read anywhere and a link sends someone not signed in to sign in.
+ */
+export function guestsOn(config: Pick<HostConfig, 'guests'>): boolean {
+  return config.guests !== false;
+}
+
 /** Whether a request carries an `Authorization: Bearer …` credential. */
 export function hasBearer(request: Request): boolean {
   return /^Bearer(?:\s|$)/i.test(request.headers.get('authorization')?.trim() ?? '');
@@ -166,7 +176,7 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
   const invalid = [...signed.invalid];
   const refused = signed.refused ? { refused: signed.refused } : {};
 
-  if (options.artifactId) {
+  if (options.artifactId && guestsOn(ctx.config)) {
     const secret = parseCookies(request.headers.get('cookie'))[guestCookie(ctx.config, options.artifactId).name];
     if (secret) {
       const guest = await catalog.findGuestBySecret(secret);

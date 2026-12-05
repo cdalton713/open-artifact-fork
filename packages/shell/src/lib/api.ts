@@ -7,6 +7,8 @@
 import {
   LIBRARY_ROUTES,
   SAMPLE_LIBRARY_ROUTES,
+  SHARES_ROUTES,
+  SITES_ROUTES,
   type ArtifactDetail,
   type ArtifactView,
   type AskRequest,
@@ -27,8 +29,17 @@ import {
   type OpenArtifactsErrorCode,
   type RuntimeStatus,
   type RuntimeUpdateResult,
+  type ShareFacts,
   type ShareRequest,
+  type ShareSettingsRequest,
+  type ShareStartRequest,
   type ShareView,
+  type SharesView,
+  type SiteProbe,
+  type SiteSignInResult,
+  type SiteSignInStart,
+  type SitesView,
+  type SyncMode,
   type ShellBoot,
   type TypesNewRequest,
   type TypesNewResponse,
@@ -253,6 +264,34 @@ export interface LibraryApi {
   webShareSettings(id: string, patch: { auto?: boolean; allow_copy?: boolean }): Promise<WebShareStatusView>;
   /** `POST webshare.refresh`: reads the share from the service again (stopped elsewhere, taken down…). */
   webShareRefresh(id: string): Promise<WebShareStatusView>;
+  /** `GET sites`: the sites artifacts are shared to, in their fixed order (`fresh` reads each one again). */
+  sites(fresh?: boolean): Promise<SitesView>;
+  /** `POST sites.probe`: what the site at an address offers, before it is added. */
+  siteProbe(url: string, insecureHttp?: boolean): Promise<SiteProbe>;
+  /** `POST sites.add`: adds a site and starts signing in there; the panel opens the approval page itself. */
+  siteAdd(url: string, name?: string, insecureHttp?: boolean): Promise<SiteSignInStart>;
+  /** `POST sites.signin`: starts signing in to a site already there; the panel opens the approval page itself. */
+  siteSignIn(site: string, sync?: SyncMode): Promise<SiteSignInStart>;
+  /** `POST sites.add.wait`: waits up to `ms` for a sign-in started by either; a refusal or a code that ran out is thrown. */
+  siteSignInWait(site: string, ms: number): Promise<SiteSignInResult>;
+  /** `POST sites.add.cancel`: stops waiting (a site added just now and never signed in is taken off again). */
+  siteSignInCancel(site: string): Promise<{ cancelled: boolean }>;
+  /** `POST sites.signout`: forgets this computer's sign-in there (what is shared stays). */
+  siteSignOut(site: string): Promise<SitesView>;
+  /** `GET shares?id=`: the artifact's share on each site, and what each card needs. */
+  shares(id: string): Promise<SharesView>;
+  /** `GET shares.facts`: what the confirmation before a first share to a site says. */
+  shareFacts(id: string, site: string, sync?: SyncMode): Promise<ShareFacts>;
+  /** `POST shares.start`: shares it to a site (a person's choice). */
+  shareStart(request: ShareStartRequest): Promise<SharesView>;
+  /** `POST shares.update`: a new revision now (`snapshot`), a sync now (`live`). */
+  shareUpdate(id: string, site: string): Promise<SharesView>;
+  /** `POST shares.settings`: a share's switches, or its access, links and people where this panel changes them. */
+  shareSettings(request: ShareSettingsRequest): Promise<SharesView>;
+  /** `POST shares.stop`: stops sharing there (a site turned off too). */
+  shareStop(id: string, site: string): Promise<SharesView>;
+  /** `POST shares.refresh`: reads the share from its site again. */
+  shareRefresh(id: string, site: string): Promise<SharesView>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -441,6 +480,21 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     webShareStop: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.stop, { body: { id } }),
     webShareSettings: (id, patch) => call<WebShareStatusView>(WEB_SHARE_ROUTES.settings, { body: { id, ...patch } }),
     webShareRefresh: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.refresh, { body: { id } }),
+    sites: (fresh) => call<SitesView>(SITES_ROUTES.list, fresh ? { query: { fresh: '1' } } : {}),
+    siteProbe: (address, insecureHttp) => call<SiteProbe>(SITES_ROUTES.probe, { body: { url: address, ...(insecureHttp ? { insecureHttp: true } : {}) } }),
+    siteAdd: (address, name, insecureHttp) =>
+      call<SiteSignInStart>(SITES_ROUTES.add, { body: { url: address, browse: false, ...(name ? { name } : {}), ...(insecureHttp ? { insecureHttp: true } : {}) } }),
+    siteSignIn: (site, sync) => call<SiteSignInStart>(SITES_ROUTES.signIn, { body: { site, browse: false, ...(sync ? { sync } : {}) } }),
+    siteSignInWait: (site, ms) => call<SiteSignInResult>(SITES_ROUTES.addWait, { body: { site, ms } }),
+    siteSignInCancel: (site) => call<{ cancelled: boolean }>(SITES_ROUTES.addCancel, { body: { site } }),
+    siteSignOut: (site) => call<SitesView>(SITES_ROUTES.signOut, { body: { site } }),
+    shares: (id) => call<SharesView>(SHARES_ROUTES.get, { query: { id } }),
+    shareFacts: (id, site, sync) => call<ShareFacts>(SHARES_ROUTES.facts, { query: { id, site, ...(sync ? { sync } : {}) }, timeoutMs: 60_000 }),
+    shareStart: (request) => call<SharesView>(SHARES_ROUTES.start, { body: request }),
+    shareUpdate: (id, site) => call<SharesView>(SHARES_ROUTES.update, { body: { id, site } }),
+    shareSettings: (request) => call<SharesView>(SHARES_ROUTES.settings, { body: request }),
+    shareStop: (id, site) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site } }),
+    shareRefresh: (id, site) => call<SharesView>(SHARES_ROUTES.refresh, { body: { id, site } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),

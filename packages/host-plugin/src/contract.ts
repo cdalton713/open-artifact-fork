@@ -72,6 +72,7 @@ export const HOOK_NAMES = [
   'authz.role',
   'authz.artifacts',
   'guard',
+  'capabilities',
   'wake.deliver',
   'routes',
   'ui',
@@ -93,7 +94,13 @@ export const CONTEXT_FEATURES: readonly string[] = [
   'ctx.host.artifacts.list',
   'ctx.host.access',
   'ctx.host.audit',
+  'ctx.host.users.bySubject',
+  'ctx.host.users.endSessions',
+  'ctx.host.usage',
 ];
+
+/** Parts of a hook a host may or may not have (`ctx.host.supports('auth.signIn.state')`). */
+export const HOOK_FEATURES: readonly string[] = ['auth.signIn.state', 'auth.signIn.reject', 'auth.signIn.language'];
 
 /** `ctx.host.artifacts.list`: the page size unless the plugin asks for another, and the most one call answers. */
 export const ARTIFACT_LIST_DEFAULT = 50;
@@ -116,6 +123,7 @@ export const ALL_FEATURES: readonly string[] = [
   ...EVENT_NAMES.map((name) => `on.${name}`),
   ...GUARD_ACTIONS.map((name) => `guard.${name}`),
   ...CONTEXT_FEATURES,
+  ...HOOK_FEATURES,
 ];
 
 /** Which kind of failure policy a hook has (decision: sign-in, permission and guard hooks fail closed). */
@@ -250,6 +258,8 @@ export interface CheckedPlugin {
   cacheSeconds: number;
   /** Whether a session `auth.authenticate` made is asked again on each request (`auth.recheck`, default true). */
   recheck: boolean;
+  /** Whether `auth.signIn` round-trips the host's `state` (`auth.signIn.state`, default false). */
+  signInState: boolean;
   routes: CheckedRoute[];
   ui: { links: NonNullable<PluginUi['links']>; brand: NonNullable<PluginUi['brand']> | null };
 }
@@ -261,9 +271,9 @@ export interface PluginCheck {
   warnings: string[];
 }
 
-const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'on', 'wake', 'routes', 'ui'];
+const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'capabilities', 'on', 'wake', 'routes', 'ui'];
 const AUTH_KEYS = ['authenticate', 'recheck', 'signIn', 'identity', 'signOutUrl'];
-const SIGN_IN_KEYS = ['label', 'start', 'finish'];
+const SIGN_IN_KEYS = ['label', 'state', 'start', 'finish'];
 const AUTHZ_KEYS = ['role', 'cacheSeconds', 'artifacts'];
 const WAKE_KEYS = ['deliver'];
 const ROUTE_KEYS = ['method', 'path', 'public', 'handler'];
@@ -378,6 +388,7 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
   };
 
   let recheck = true;
+  let signInState = false;
   if (value.auth !== undefined) {
     if (!isRecord(value.auth)) errors.push(`${named}: auth must be an object of hooks.`);
     else {
@@ -393,6 +404,8 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
         else {
           unknownKeys(`${named}, auth.signIn`, signIn, SIGN_IN_KEYS, warnings);
           if (typeof signIn.label !== 'string' || !signIn.label.trim() || signIn.label.length > 80) errors.push(`${named}: auth.signIn.label must be a button label (1-80 characters).`);
+          if (signIn.state !== undefined && typeof signIn.state !== 'boolean') errors.push(`${named}: auth.signIn.state must be true or false.`);
+          else signInState = signIn.state === true;
           if (!isFunction(signIn.start) || !isFunction(signIn.finish)) errors.push(`${named}: auth.signIn needs both start and finish functions.`);
           else hooks.push('auth.signIn');
         }
@@ -418,6 +431,7 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
   }
 
   mustBeFunction('guard', value.guard, 'guard');
+  mustBeFunction('capabilities', value.capabilities, 'capabilities');
 
   if (value.on !== undefined) {
     if (!isRecord(value.on)) errors.push(`${named}: on must be an object of event handlers ({'share.invited': handler}).`);
@@ -514,6 +528,7 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
       hooks,
       cacheSeconds,
       recheck,
+      signInState,
       routes,
       ui,
     },
@@ -928,9 +943,13 @@ export const answers = {
   signInStart(answer: unknown): Checked<Response> {
     return isResponse(answer) ? good(answer) : bad('must answer a Response (usually a redirect)');
   },
-  /** `auth.signIn.finish`: `{identity, returnTo?}` (returnTo made a path on the site). */
-  signInFinish(answer: unknown): Checked<{ identity: Identity; returnTo?: string }> {
-    if (!isRecord(answer)) return bad('must answer {identity, returnTo?}');
+  /** `auth.signIn.finish`: `{identity, returnTo?}` (returnTo made a path on the site), or `{reject: sentence}`. */
+  signInFinish(answer: unknown): Checked<{ identity: Identity; returnTo?: string } | { reject: string }> {
+    if (!isRecord(answer)) return bad('must answer {identity, returnTo?} or {reject: sentence}');
+    if ('reject' in answer) {
+      const sentence = checkSentence(answer.reject);
+      return sentence ? good({ reject: sentence }) : bad('answered {reject} without a sentence');
+    }
     const identity = checkIdentity(answer.identity);
     if (!identity) return bad('answered {identity} with something that is not an identity');
     if (answer.returnTo !== undefined && typeof answer.returnTo !== 'string') return bad('answered a returnTo that is not a string');
@@ -974,6 +993,11 @@ export const answers = {
       return sentence ? good({ deny: sentence }) : bad('answered {deny} without a sentence');
     }
     return bad('must answer nothing (allowed) or {deny: sentence}');
+  },
+  /** `capabilities`: an object of what the account has (the host reads it), or nothing (null). */
+  capabilities(answer: unknown): Checked<Record<string, unknown> | null> {
+    if (answer === undefined || answer === null) return good(null);
+    return isRecord(answer) ? good(answer) : bad('must answer {live?, upgrade?} or nothing');
   },
   /** `wake.deliver`: `{delivered: true}` (true), or nothing (false). */
   deliver(answer: unknown): Checked<boolean> {

@@ -97,6 +97,8 @@ import type { SiteTypeServices } from '@openartifactsai/host';
 export const HEALTH_PATH = '/__open-artifacts/health';
 /** Costs of this isolate, the hub and one artifact's object (`?id=`), with `OA_DEBUG_STATS=1` on a localhost app origin. */
 export const STATS_PATH = '/__open-artifacts/stats';
+/** How long `refreshAccessMany` waits before it asks the hub again after a failure, ms. */
+export const REFRESH_AGAIN_MS = 1_000;
 /** The largest uploaded archive the Cloudflare host takes, bytes (see the module comment). */
 export const CLOUDFLARE_IMPORT_MAX_BYTES = 32 * 1024 * 1024;
 /** The Library's import route. */
@@ -361,9 +363,27 @@ export class Site {
         this.access.invalidate(id);
         await this.room(id).refresh();
       },
-      refreshAllAccess: async () => {
-        this.access.invalidate();
-        await this.hub.refreshRooms();
+      // Many at once: one call to the hub, which queues a refresh of each live room and makes them from its alarm
+      // (`hub.ts`). One that fails is tried once more after the answer
+      // (`waitUntil`, {@link REFRESH_AGAIN_MS} later), then logged as a warning: every next request is judged afresh,
+      // and a room checks its own access again before a request when 30 s have passed (`revalidate` in `room-host.ts`).
+      refreshAccessMany: async (ids) => {
+        for (const id of ids) this.access.invalidate(id);
+        const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+        try {
+          await this.hub.refreshMany(ids);
+        } catch (first) {
+          exec.waitUntil(
+            (async () => {
+              await new Promise((done) => setTimeout(done, REFRESH_AGAIN_MS));
+              try {
+                await this.hub.refreshMany(ids);
+              } catch (again) {
+                this.#log(`warning: open pages of ${ids.length} artifact(s) were not told their access changed (the site hub failed twice: ${message(first)}; ${message(again)}); each room's own check drops what it must on its next request`);
+              }
+            })(),
+          );
+        }
       },
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {

@@ -271,10 +271,10 @@ export function App({ initial }: { initial: DesktopState }) {
   const frontArtifact = front ? store.getState().artifacts.find((a) => a.id === front.id) : null;
   const groups = useMemo(() => tileGroups(t), [t]);
   const onService = useCallback(() => setServicePanel({ ask: null }), []);
-  const onServers = useCallback(() => setServersOpen(true), []);
+  const onSharing = useCallback(() => openSettings('sharing'), [openSettings]);
   const sections = useMemo(
-    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, onService, onServers }),
-    [t, state.settings, service, runtime, appUpdates, servers, onService, onServers],
+    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, onService, onSharing }),
+    [t, state.settings, service, runtime, appUpdates, servers, onService, onSharing],
   );
   const collapsed = !!state.sidebarCollapsed;
 
@@ -323,7 +323,7 @@ export function App({ initial }: { initial: DesktopState }) {
                 tileGroups={groups}
                 headingTools={
                   <>
-                    <ServerButton t={t} view={servers} onOpen={onServers} />
+                    <ServerButton t={t} view={servers} onOpen={() => setServersOpen(true)} />
                     <ServiceStatus t={t} service={service} onOpen={onService} />
                   </>
                 }
@@ -342,7 +342,7 @@ export function App({ initial }: { initial: DesktopState }) {
         {newDialog && <NewDialog t={t} into={newDialog.into} onClose={() => setNewDialog(null)} />}
         {installFor && <InstallAppDialog key={installFor.id} t={t} artifact={installFor} onClose={() => setInstallFor(null)} />}
         {updatesOpen && <AppUpdateDialog t={t} view={appUpdates} onClose={() => setUpdatesOpen(false)} />}
-        {serversOpen && !servicePanel && <ServerPanel t={t} view={servers} onClose={() => setServersOpen(false)} />}
+        {serversOpen && !servicePanel && <ServerPanel t={t} view={servers} onClose={() => setServersOpen(false)} onManage={onSharing} />}
         {servicePanel && (
           <ServicePanel t={t} service={service} runtime={runtime} ask={servicePanel.ask} unsaved={unsavedNames} onClose={() => setServicePanel(null)} />
         )}

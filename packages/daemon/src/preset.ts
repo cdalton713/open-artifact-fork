@@ -9,6 +9,8 @@
  * | `OPEN_ARTIFACTS_REMOTE_TOKEN` | a Link refresh token (`open-artifacts-host link-token`): signs in with no browser approval |
  * | `OPEN_ARTIFACTS_PUBLISH` | `auto` or `manual`: `settings.cloud.publish` when `settings.json` does not set it |
  * | `OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP` | `1`: allow plain http for a host name that is not on a private network |
+ * | `OPEN_ARTIFACTS_DEFAULT_SITE` | the default site's name (`official`, or a site's name): `sharing.defaultSite` when `settings.json` does not set it |
+ * | `OPEN_ARTIFACTS_OFFICIAL_SITE` | `0` / `false` / `off`: this computer does not offer the official site at all (it is turned off and cannot be turned on) |
  *
  * A plugin's own setting arrives as `OPEN_ARTIFACTS_PLUGIN_REMOTE` (the Claude Code plugin maps its `remote` setting to
  * it, the Cursor plugin its `OPEN_ARTIFACTS_SERVER` variable, so it never hides an `OPEN_ARTIFACTS_REMOTE` the shell
@@ -40,6 +42,10 @@ export interface CloudPreset {
   token?: string;
   publish?: CloudPublishMode;
   insecureHttp?: boolean;
+  /** The default site's name, used while the person has chosen none (`sharing.defaultSite`). */
+  defaultSite?: string;
+  /** `false`: this computer does not offer the official site (a team whose artifacts may only go to its own site). */
+  officialSite?: boolean;
   /** Something wrong with how the preset is kept (a token in a file others can read), for the daemon's log. No secret. */
   warning?: string;
 }
@@ -51,6 +57,8 @@ export const PRESET_KEYS = {
   token: 'OPEN_ARTIFACTS_REMOTE_TOKEN',
   publish: 'OPEN_ARTIFACTS_PUBLISH',
   insecureHttp: 'OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP',
+  defaultSite: 'OPEN_ARTIFACTS_DEFAULT_SITE',
+  officialSite: 'OPEN_ARTIFACTS_OFFICIAL_SITE',
 } as const;
 
 /**
@@ -83,6 +91,10 @@ function presetFrom(source: Record<string, unknown>, plugin = false): CloudPrese
   if (publish) out.publish = publish;
   const insecure = yes(get('insecureHttp'));
   if (insecure !== undefined) out.insecureHttp = insecure;
+  const defaultSite = get('defaultSite');
+  if (defaultSite) out.defaultSite = defaultSite;
+  const official = get('officialSite');
+  if (official !== undefined && /^(0|false|no|off)$/i.test(official)) out.officialSite = false;
   return out;
 }
 
@@ -105,6 +117,10 @@ export function readPreset(env: NodeJS.ProcessEnv = process.env): CloudPreset {
   // The file's flag is for the file's address: it does not relax the check for an address from the environment.
   const insecure = fromEnv.insecureHttp ?? (fromEnv.remote ? undefined : fromFile.insecureHttp);
   if (insecure !== undefined) out.insecureHttp = insecure;
+  const defaultSite = fromEnv.defaultSite ?? fromFile.defaultSite;
+  if (defaultSite) out.defaultSite = defaultSite;
+  // Either source turning the official site off is enough: a managed machine's file is not undone by a variable.
+  if (fromEnv.officialSite === false || fromFile.officialSite === false) out.officialSite = false;
   const loose = fromFile.token ? readableByOthers(files.preset()) : null;
   if (loose !== null) {
     out.warning = `${files.preset()} holds a token and can be read by other users (mode ${loose.toString(8).padStart(3, '0')}): make it owner-only (chmod 600)`;

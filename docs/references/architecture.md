@@ -72,6 +72,14 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | `plugins/` | Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
 | `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`) and host plugins. See `examples/README.md`. |
 
+On Cloudflare, a room's event WebSockets use the Durable Object Hibernation API (`host-cloudflare/src/sockets.ts`): each
+socket's attachment holds its page, session ref, role, accept time and presence; after a wake, `ArtifactRoom.enter()`
+resumes every socket through the same `resolve`/`placeShell` check (expiry judged at the accept time), restores
+presence, and re-reads the artifact's access when 30 s (`REVALIDATE_MS`) have passed. Event streams, sheet clocks and
+published-type checks still hold an object in memory. Access changes for many artifacts (`AppServices.refreshAccessMany`)
+go to the site hub (`hub.ts`), which queues only rooms that reported a page open (`oa_live_rooms`) in
+`oa_refresh_queue` and refreshes them from its alarm, 40 per alarm, retried with backoff for about a minute.
+
 ### Desktop app
 
 `apps/desktop/` is Open Artifacts Desktop, an Electron app with no agent: a sidebar, a tab bar, the library page as
@@ -427,13 +435,17 @@ at a file that exists in this repository.
   `folder_guests` and `folder_pins` the sharing, shaped as the artifact's `grants`, `links` and link members so no
   query over those by `artifact_id` changes. `folderRoles` (`authz/folders.ts`) gives a person's role on a folder: the
   tree's owner and site admins are `owner`; anyone else the highest of the folder's and every ancestor's shares
-  (`grantMatches`, as an artifact's) and the folder links they opened while the link is on and the folder's general
-  access is `link` (capped at `linkMaxRole`); link guests of an artifact and anonymous visitors have none. `explainedRole`
+  (`grantMatches`, as an artifact's, skipping a share of a kind `OA_SHARE_PEOPLE` has turned off: `peopleKindOn`) and
+  the folder links they opened while the link is on and the folder's general access is `link` (capped at
+  `linkMaxRole`); link guests of an artifact and anonymous visitors have none. `folder.share` refuses a kind that is off
+  as `artifact.share` does (`peopleKindOff`), and its view carries `people` as the Shell's boot does (`sitePeople`). `explainedRole`
   (`authz/roles.ts`) takes the role on the folder an artifact is in with the artifact's own (the higher; the tree's
   owner is an `editor` of what others put in). Invalidation: every write that changes who may open what raises
   `grants_version` of each artifact in the subtree with one statement (`bumpSubtree`, a `WITH RECURSIVE` over ids, so the
   parameters do not grow with the tree) in the same batch and hands the ids back; the routes then `ctx.access.invalidate`,
-  refresh the page connections (all at once past `REFRESH_EACH_MAX`, 50) and emit `access-changed`, and `folders-changed`
+  re-check the open pages of the subtree, whatever its size, with `refreshArtifacts` (one `refreshAccessMany` call: the
+  Cloudflare hub's queue, or Node's `rooms.refreshMany`, which reads nothing for an artifact nobody has open) and emit
+  `access-changed`, and `folders-changed`
   (`folders/changed` on the signed-in people's library streams). The query count stays fixed
   (`app-library-cost.test.ts`, `app-folders-cost.test.ts`): neither the artifact list nor the folder list
   asks more queries as folders are added. `folders.move` asks `movePreview` (people and open links gained and lost through the two chains, a `digest` of
@@ -764,6 +776,52 @@ at a file that exists in this repository.
   `OA_CONTENT_SAME_SITE` the engine is off. The site MCP's `publish` takes `capabilities` for a page (owner only);
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
 
+- **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE` and `OA_SHARE_PEOPLE` (`live.people`); `link.hello` gives the same name as `site: {name}` (`siteNameOf`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
+- **Sharing from the linked computer** (`link.share`, `packages/host/src/core/link/routes.ts`): `GET ?id=` answers the
+  `ShareView` the site's own Share panel reads, `POST` a `ShareRequest` changes it, for the token user's own artifacts
+  only. Both run the panel's code in `core/app/share.ts` (`shareViewOf`, `changeShare`: the same checks, `OA_LINK_MAX_ROLE`
+  and `OA_PUBLIC_ACCESS`, the `share.change` guard with the token's agent principal and `via: 'link'`, the `share.change`
+  audit entry with `actorKind: 'agent'` and the device's label, the `share.changed` event). They need the token's
+  `share` scope (`LINK_SHARE_SCOPE`) beside `link`, else 403 `scope_missing`: device approvals from this version grant
+  it and the approval page says so; older tokens and preset ones (`link-token`, the admin API) do not, and a refresh
+  keeps a token's scopes (stored as JSON in `agent_tokens.scopes`, so no migration). `hello` says `scopes` and
+  `features.share` (registered only with `LinkServices.share`, which the Node host gives from `rooms.connected` and the
+  Worker from `ctx.connected`; the hub, which serves only the event stream, has none). MCP tokens never carry `link`, so
+  the site's MCP still cannot change sharing.
+- **Guests switch** (`OA_GUESTS`, default on): off, `/s/<token>` (an artifact's link) answers 303 to sign
+  in with `return_to` the same link, for GET and the name form's POST, writing no guest and no cookie; `authenticate`,
+  the Library stream and `sharedRole`'s guest line ignore guests (`guestsOn` in `core/auth/session.ts`); a role for a
+  guest without an account is refused 400 `unsupported` while such guests stay listed (inactive) and removable.
+  Discovery says `live.guests: false` and forces it on a plugin's `capabilities.live`.
+- **People switch** (`OA_SHARE_PEOPLE`, default `email,domain,group`; empty or `none`: none; `HostConfig.sharePeople`):
+  `checkChange` (`core/app/share.ts`, behind `artifact.share` and `link.share`) refuses a grant or role change of a kind that is off, 403 `not_granted` with a sentence,
+  before anything is written (a `user` subject counts as `email`, `peopleKindOf`); removing one is allowed.
+  `sharedRole` skips grants of a kind that is off (`peopleKindOn`), so they stay listed but give nothing. Discovery
+  lists only the kinds that are on (none: no `people`), and `accountCapsOf` drops the others from a plugin's
+  `capabilities.live.people`.
+- **Sign-in through plugins only** (`OA_AUTH=[]`, `core/config.ts`): no built-in provider, so no owner key
+  (`POST /auth/owner-key` is a 404) and no `OA_OWNER_KEY`. `signInMethodsProblem` needs a running plugin with
+  `auth.signIn` or `auth.authenticate` (`Plugins.hasSignIn`, `.hasAuthenticate`): `startHost` throws a `ConfigError`
+  without one, `plugin check` reports it, and `createAppHandler` answers every request 500 with the sentence (a
+  Worker's report). `soleRedirect` (`core/auth/routes.ts`): with exactly one redirecting method (one OAuth/OIDC
+  provider or one plugin `auth.signIn`), `GET /auth/sign-in` answers 303 to its start with `return_to`, unless
+  `choose=1` or signed in; callbacks answer the sign-in page themselves (reason, "Try again with …"), so a failing
+  provider cannot loop. A plugin with `auth.signIn.state: true` gets a `randomToken` state sealed in the flow cookie
+  (`sealFlow`, provider `plugin:<id>`) at start; the callback opens it with the `state` query parameter (`openFlow`),
+  then records the state once (`useOnce` in `core/plugins/kv.ts`: an `INSERT … ON CONFLICT DO NOTHING` into
+  `plugin_kv` under `plugin_id` `host:once`, expiring with the flow, purged by `purgeExpiredPluginKv` in the upkeep of
+  both hosts; a second use is `bad_state`) before calling `finish`, clears the cookie, and falls back to the flow's
+  `return_to`. The built-in OAuth/OIDC callbacks record nothing: the provider's code is single use. `start` and
+  `finish` get `language` (`en`/`zh-CN`, from `pageLanguage`, feature `auth.signIn.language`). `finish` may answer
+  `{reject}` (`SignInError` `plugin_refused` with the plugin's sentence).
+- **Account linking** (`OA_ACCOUNT_LINKING`, `core/auth/accounts.ts`): `email` (default) links a new identity to the
+  user holding its verified email; `off` finds users only by `(provider, subject)` and moves a verified address to the
+  user who signs in proving it (`claimEmail`: the old holder's `email` emptied, audited `user.email_moved`), since
+  `users.email` is unique and grants by email, invitations and `OA_OWNERS` follow the address.
+- **Plugin host calls** (`core/plugins/site.ts`, `registry.ts`): `ctx.host.users.bySubject` (`findIdentity`),
+  `ctx.host.users.endSessions` (`Catalog.endUserSessions`: revokes agent tokens, deletes sessions; audited
+  `user.sessions_ended` as the plugin) and `ctx.host.usage` (`countOwnedArtifacts`, outside the trash; `bytes: null`,
+  sizes are not in the catalog).
 - **Site types** (`packages/host/src/core/catalog/site-types.ts`, `core/link/types-routes.ts`,
   `packages/host/src/node/site-types.ts`): migration 10 adds the `types` table (uid primary key, id unique, version,
   publisher, visibility, sha256, capabilities, network, `unpublished`). `SiteTypes` holds the rules, pure over a
@@ -936,8 +994,9 @@ conflict merged and retried, and each `files` change event read and merged in pl
 
 ## Sharing to the web (`webshare`)
 
-One artifact gets a read-only link at the official share service (`share.endpoint`, default
-`https://open-artifacts.ai`). The person decides it: the command line (`open-artifacts account`, `open-artifacts share`,
+One artifact gets a read-only link at a share service: the official one (`https://open-artifacts.ai`) or another site
+the person added ([Sites](#sites-and-an-artifacts-shares-on-them) says how sites are kept; `share.endpoint` is the older
+key for the address). The person decides it: the command line (`open-artifacts account`, `open-artifacts share`,
 `packages/daemon/src/cli-share.ts`) and the Shell's Share panel ("Anyone with the link",
 `packages/shell/src/lib/web-share.ts` for its states and sentences, `SharePanel.tsx` for the section) drive the daemon's
 `webshare.*` routes; no MCP tool reaches
@@ -952,11 +1011,79 @@ them (`Artifact import` only reads a share, below), and a request with `X-Open-A
 
 The record keeps `share` (`ArtifactWebShare`, with the listing digest of the last revision sent, so a restart tells
 what changed while the daemon was off); `ArtifactView.webShare` shows it (the Share button and the library page mark
-it). `ShellBoot.webShare` says the daemon offers sharing. With `share.enabled` false, stop, refresh,
+it). `ShellBoot.webShare` says the daemon offers sharing. With sharing off (`sharing.enabled` false, or the older `share.enabled`), stop, refresh,
 list, status and the account still answer; share, update, facts, sign-in and settings are refused. Deleting a shared
 artifact keeps its share (the record goes to the trash and can come back): the delete answer carries
 `webShare {url, manage}` (the agent's, `web_share`). Tests use the fake service in `e2e/lib/fake-share-server.mjs` on
 `127.0.0.1` (`packages/daemon/test/web-share*.test.ts`, `e2e/shell-web-share.test.mjs`).
+
+### Sites and an artifact's shares on them
+
+Sharing is one model: an artifact is shared **to a site**, in a **sync mode** (`snapshot`: the folder here is the
+original, the share service's protocol above; `live`: the site's copy is the original, the Link, `link.ts`), with some
+**access**. `packages/protocol/src/sites.ts` holds it: the site names (`LOCAL_SITE` = `local`, `OFFICIAL_SITE` =
+`official`, added sites by `SITE_NAME`), `SyncMode`, the discovery document and its checks (`readSiteDiscovery`,
+`buildSiteDiscovery`, `SiteCaps`, `SiteAccountCaps`, the fallbacks for servers without one), the settings' reading of the
+older keys (`SharingSettings`, `sharingOf`), what a client keeps of a site (`SiteView`, `SitesView`), an artifact's share
+on a site (`ShareTarget`, `SharesView`) and the two route families. The discovery document's reference is
+[docs/spec/site-discovery.md](../spec/site-discovery.md).
+
+| Module (`packages/daemon/src/`) | Responsibility |
+| --- | --- |
+| `sites.ts` | `SiteRegistry`: the one list of sites, always `local`, `official`, then the added ones in the order added. It is read each time from three places and none is moved into another: the settings through `sharingOf` (the `sharing` keys, and the older `share`, `cloud` and `remotes` keys), `remotes.json` (the sites connected through Link, with address and tokens, presets among them) and `share-accounts.json` (sign-ins to share services); a site's address (its origin) ties them together. `readSiteOffer` reads what a site offers (its discovery document, else `GET /api/v1/meta` for a share service and `/__open-artifacts/health` for a Link site, never following a redirect, with size and time limits) and keeps it a day, in memory and in `site-offers.json`; `capabilities` in `GET /api/v1/me` and `link.hello` change it for the account. The default site (`defaultId`), the site a first snapshot goes to when none is named (`defaultSnapshotEndpoint`), `add`, `signIn`, `signOut`, `remove`, `setDefault`, `setSite`. |
+| `shares.ts` | `Shares`: an artifact's shares on the sites, over three drivers that it wraps and adds nothing to: `local` (the type server's `/__open-artifacts/share`, kept in `.sharing.json`), `snapshot` (`WebShareHub`, the record's `share`) and `live` (`LinkHub`, the record's `remote`). At most one snapshot and one live share on the web per artifact; a second on another site is refused naming the first. `view`, `facts`, `start`, `update`, `settings`, `stop`, `refresh`, `stopAll`, `list`; what a site offers decides which `access`, `role` and `sync` are accepted (`unsupported`). `ArtifactView.shares` summarizes them. |
+| `cli-share.ts` | The `site` and `share --site` commands and their text. `share` without a site-only option is the older path through `webshare.*`. |
+
+Two route families, after `/api/open-artifacts.`, served by `Daemon.sitesCall` and `Daemon.sharesCall` and gated like
+`webshare.*`: from the command line (the daemon token) or this daemon's own Shell and home page, never from an artifact's
+page or another origin, and every route that changes something is refused to a caller that says it runs inside an agent's
+session (`X-Open-Artifacts-Agent`). Each change is an `audit:` line in `daemon.log`; no answer carries a token.
+
+| Routes | |
+| --- | --- |
+| `sites` (GET, `fresh=1` reads each site again), `sites.probe`, `sites.add`, `sites.add.wait`, `sites.add.cancel`, `sites.signin`, `sites.signout`, `sites.remove`, `sites.default`, `sites.settings` | The list (`SitesView`), what a site at an address offers before it is added, adding and signing in (a device approval, waited for in a loop), forgetting a sign-in, removing a site, the default site, and a site's switches (`enabled`, `stopShares`, `agentMayPublish`) or sharing as a whole (`enabled`, `autoShare`). |
+| `shares` (GET `id`), `shares.facts`, `shares.start`, `shares.update`, `shares.settings`, `shares.stop`, `shares.refresh`, `shares.list` | An artifact's shares on every site that is on, plus the ones that linger on sites turned off (`SharesView`); what the first-share question says; start, update (a new revision, or sync now), settings (`auto`, `allow_copy`, a dashboard's `data`, and for `local` the general access and links), stop, read again, and every artifact of this computer shared anywhere or on one site. |
+
+A site turned off (`sharing.sites.<name>.enabled: false`) answers 403 `site_disabled` to everything but `shares`,
+`shares.stop` and `shares.refresh`, so what was shared before can always be seen and stopped; an unknown site is 404
+`site_unknown`. `sharing.enabled` false refuses a first share on any site on the web (`share_disabled`) and stops automatic
+updates and automatic sharing; `local` is not affected. The library list takes `sharing=shared|private` (shared on any
+site, or on none).
+
+**Settings** (`packages/protocol/src/settings.ts`, `SharingSettings`; `packages/daemon/src/settings.ts`, `config.ts`): the
+person's own file only (`projectSettingsOf` ignores `sharing`). `sharing.enabled`, `sharing.defaultSite` (an empty string
+is "none chosen": the older keys and the install preset are not read for it), `sharing.autoShare` (`manual`|`auto`) and
+`sharing.sites.<name>` (`url`, `enabled`, `agentMayPublish`, `addedAt`). `sharingOf` reads the older keys where the new
+ones are unset (`share.enabled`, `share.endpoint`, `cloud.default`, `cloud.publish`, `remotes.<name>.agentMayPublish`);
+the daemon writes only the new keys (`saveSharingSettings`) and leaves the older ones. `config set` takes
+`sharing.enabled`, `sharing.defaultSite` and `sharing.autoShare`, and still takes `share.enabled` and `share.endpoint`,
+which it writes as the new keys. Install presets add `OPEN_ARTIFACTS_DEFAULT_SITE` and `OPEN_ARTIFACTS_OFFICIAL_SITE`
+(`preset.ts`). `LinkHub` keeps `remote add | list | status | remove | default | auto` and `publish | unpublish` working on
+the same data: its default and automatic-publishing writes go to `sharing.defaultSite` and `sharing.autoShare`.
+
+The person's commands are refused inside an agent's session by `agent-session.ts`, which also tells the person's own
+`agentMayPublish` for a site: with it set, a live share to that site and its `--stop` go through for the agent (never
+`--with-type` or `--data`). Tests: `packages/daemon/test/sites.test.ts` against the fake services in `e2e/lib/`.
+
+**A site with both ways on two origins.** The official site takes snapshots on its own origin and live artifacts where
+its discovery's `live.api` says (`SiteRegistry.liveOriginOf`, `SiteView.liveUrl`); it is one site, and
+`siteIdOfRemote` maps the remote of its live origin back to it, so `Shares` and the summaries show one card. Its two
+sign-ins are kept apart (`SiteView.accounts.snapshot | live`). Capabilities come from the share service's `me` first,
+then the Link's `hello`, which wins. `syncStanding(caps, 'live') === 'upgrade'` refuses a live share with 403
+`upgrade_required` (`current.url`: the upgrade page); a live share the account may no longer change is
+`ShareTarget.locked`; a site whose live links admit only signed-in people sets `ShareTarget.guests: false`.
+
+**Turning a share into the other way** (`Shares.start` with the other `sync` on the same site, `toLive` / `toSnapshot`;
+`ShareFacts.convert` says what would happen). Snapshot to live: publish, then `WebShareHub.setLiveUrl(id, url)` PATCHes
+the share's `live_url` so its page redirects; a service without the field answers 400, which becomes a
+`SharesView.warnings` line and leaves the live share in place. Live to snapshot, in this order, stopping at the first
+failure with what was done: sync from the site, send the snapshot (update, or a new share), `setLiveUrl(null)`, then
+unpublish. A failure partway keeps its own code and carries `current: ShareConvertFailure` (`{ step, done }`); a
+warning also comes as `SharesView.warningDetails` with a `ShareWarningCode`. A converted share (`record.share.live_url`
+and `record.remote` on the same site) shows as the live share with `ShareTarget.redirectedFrom`; stopping it stops the
+snapshot first. Each conversion is an `audit:` line. An artifact waiting for automatic sharing (`LinkHub.autoState`)
+shows as `ShareSiteView.autoShare` on the card of the site it goes to; a failed try tells the panel
+(`LinkHubOptions.autoChanged` → `artifacts/changed`).
 
 **A copy from a copy link** (`packages/daemon/src/share-copy.ts`; the link's parser `parseWebShareCopyLink` and the
 shapes in `packages/protocol/src/share.ts`). Anyone may make one, an agent included: it reads a share, it shares

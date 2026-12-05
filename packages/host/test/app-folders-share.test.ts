@@ -292,3 +292,132 @@ test('the guards folder.share and folder.move refuse with their sentence, and no
     await app.close();
   }
 });
+
+test("OA_SHARE_PEOPLE on folders: a kind that is off is refused with a sentence about folders; a share of it made before is listed, gives nothing on the folder or in it, and is removable; the view says the kinds", async () => {
+  const site = await makeApp({ env: { OA_SHARE_PEOPLE: 'email' } });
+  try {
+    const ann = await site.person('Ann', 'ann@example.com');
+    const kim = await site.person('Kim', 'kim@acme.org');
+    const box = await create(site, ann.cookie, 'Box');
+    const inner = await create(site, ann.cookie, 'Inner', box.id);
+    const board = await site.artifact(ann.user);
+    expect(await call(site, 'folders.move', ann.cookie, { kind: 'artifact', id: board.id, to: inner.id }), 200);
+    // Made while domains were allowed.
+    await site.catalog.upsertFolderGrant({ folderId: box.id, subjectKind: 'domain', subject: 'acme.org', role: 'editor', createdBy: ann.user.id });
+
+    for (const [member, sentence] of [
+      ['domain:acme.org', 'This site does not let folders be shared with everyone at an email domain.'],
+      ['group:github:acme/devs', 'This site does not let folders be shared with a sign-in group.'],
+    ] as const) {
+      expect(await call(site, 'folder.share', ann.cookie, { id: box.id, members: { [member]: 'viewer', 'email:bob@example.org': 'viewer' } }), 403, 'not_granted');
+      const refused = await call(site, 'folder.share', ann.cookie, { id: box.id, members: { [member]: 'viewer' } });
+      assert.equal(refused.body.message, sentence);
+    }
+    // Nothing of a refused change applied; the old domain share is listed, and the view says which kinds the site takes.
+    const view = expect(await share(site, ann.cookie, box.id), 200) as unknown as FolderShareView;
+    assert.deepEqual(view.cloud.members.map((m) => m.id), ['domain:acme.org']);
+    assert.deepEqual(view.people, ['email']);
+    // It gives Kim nothing: not the folder, not the folder in it, not the artifact below.
+    expect(await share(site, kim.cookie, box.id), 404, 'not_found');
+    expect(await share(site, kim.cookie, inner.id), 404, 'not_found');
+    assert.deepEqual(((await call(site, 'folders', kim.cookie)).body.folders as FolderView[]).map((f) => f.id), []);
+    assert.equal(await opens(site, kim.cookie, board.id), false);
+    // A move into a folder whose only share gives nothing changes nobody's access: no preview to confirm.
+    const other = await site.artifact(ann.user);
+    expect(await call(site, 'folders.move', ann.cookie, { kind: 'artifact', id: other.id, to: box.id }), 200);
+    // Nor can it be given another role; it can be removed, and an email share still works, down the tree.
+    expect(await call(site, 'folder.share', ann.cookie, { id: box.id, members: { 'domain:acme.org': 'viewer' } }), 403, 'not_granted');
+    const done = await change(site, ann.cookie, box.id, { members: { 'domain:acme.org': null, 'email:kim@acme.org': 'commenter' } });
+    assert.deepEqual(done.cloud.members.map((m) => m.id), [`user:${kim.user.id}`]);
+    assert.equal(((await call(site, `artifact?id=${board.id}`, kim.cookie)).body as { role?: string }).role, 'commenter');
+  } finally {
+    await site.close();
+  }
+
+  // A site that allows every kind: the same domain share gives the role, and the view leaves `people` out.
+  const open = await makeApp();
+  try {
+    const ann = await open.person('Ann', 'ann@example.com');
+    const kim = await open.person('Kim', 'kim@acme.org');
+    const box = await create(open, ann.cookie, 'Box');
+    const board = await open.artifact(ann.user);
+    expect(await call(open, 'folders.move', ann.cookie, { kind: 'artifact', id: board.id, to: box.id }), 200);
+    await change(open, ann.cookie, box.id, { members: { 'domain:acme.org': 'viewer' } });
+    const view = expect(await share(open, ann.cookie, box.id), 200) as unknown as FolderShareView;
+    assert.equal(view.people, undefined);
+    assert.ok(await opens(open, kim.cookie, board.id));
+  } finally {
+    await open.close();
+  }
+
+  // `none`: nobody by name, a person with an account here included; the view says so.
+  const closed = await makeApp({ env: { OA_SHARE_PEOPLE: 'none' } });
+  try {
+    const ann = await closed.person('Ann', 'ann@example.com');
+    const kim = await closed.person('Kim', 'kim@acme.org');
+    const box = await create(closed, ann.cookie, 'Box');
+    for (const member of ['email:kim@acme.org', `user:${kim.user.id}`, 'email:new@example.org']) {
+      const refused = expect(await call(closed, 'folder.share', ann.cookie, { id: box.id, members: { [member]: 'viewer' } }), 403, 'not_granted');
+      assert.equal(refused.message, 'This site does not let folders be shared with a person by name or email address.');
+    }
+    assert.deepEqual(await closed.catalog.listFolderGrants(box.id), []);
+    assert.deepEqual((expect(await share(closed, ann.cookie, box.id), 200) as unknown as FolderShareView).people, []);
+  } finally {
+    await closed.close();
+  }
+});
+
+test("OA_GUESTS=false: a folder's link works as before (it is for signed-in people), and its view is the same", async () => {
+  const app = await makeApp({ env: { OA_GUESTS: 'false' } });
+  try {
+    const ada = await app.person('Ada');
+    const dan = await app.person('Dan');
+    const box = await create(app, ada.cookie, 'Box');
+    const board = await app.artifact(ada.user);
+    expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: box.id }), 200);
+    const view = await change(app, ada.cookie, box.id, { access: 'link', links: { viewer: true } });
+    assert.equal(view.cloud.access, 'link');
+    assert.equal(view.links.viewer?.on, true);
+    const token = tokenOf(view.links.viewer?.url);
+    const anonymous = await app.fetch(`/s/${token}`);
+    assert.equal(anonymous.status, 303);
+    assert.equal(anonymous.headers.get('location'), `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/s/${token}` })}`);
+    const joined = await app.fetch(`/s/${token}`, { cookie: dan.cookie });
+    assert.equal(joined.status, 303);
+    assert.equal(joined.headers.get('location'), `/f/${box.id}`);
+    assert.equal(((await call(app, `artifact?id=${board.id}`, dan.cookie)).body as { role?: string }).role, 'viewer');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a role that came through a folder goes when the person\'s sessions end or their account is closed, as any other', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const cy = await app.person('Cy');
+    const box = await create(app, ada.cookie, 'Box');
+    const board = await app.artifact(ada.user);
+    expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: box.id }), 200);
+    await change(app, ada.cookie, box.id, { members: { [`user:${bob.user.id}`]: 'editor', [`user:${cy.user.id}`]: 'viewer' } });
+    assert.ok(await opens(app, bob.cookie, board.id));
+    assert.ok(await opens(app, cy.cookie, board.id));
+
+    // Bob's sessions end (`ctx.host.users.endSessions`): his cookie reaches neither the folder nor what is in it.
+    await app.catalog.endUserSessions(bob.user.id);
+    assert.equal(await opens(app, bob.cookie, board.id), false);
+    expect(await share(app, bob.cookie, box.id), 401, 'unauthorized');
+    assert.equal((await call(app, 'folders', bob.cookie)).status, 401);
+
+    // Cy's account is closed: the same, and the live role lookup (page connections) has no role for her either.
+    await app.catalog.disableUser(cy.user.id);
+    app.ctx.access.invalidate();
+    assert.equal(await opens(app, cy.cookie, board.id), false);
+    assert.equal(await app.ctx.access.role(board.id, { kind: 'user', id: cy.user.id }), null);
+    // The share itself stays, as an artifact's does.
+    assert.equal((await app.catalog.listFolderGrants(box.id)).length, 2);
+  } finally {
+    await app.close();
+  }
+});

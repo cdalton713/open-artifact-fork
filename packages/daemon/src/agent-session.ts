@@ -5,13 +5,13 @@
  * The rule (decision 14, and section 21 for a dashboard's rows): only a person publishes an artifact to a site,
  * connects or disconnects a site, chooses the default site or turns automatic publishing on or off, and only a
  * person's own publish confirms that a dashboard's connector rows go to the site. The agent's tools never do these
- * (`Artifact {action: "share"}` only reports, unless the person set `remotes.<name>.agentMayPublish`). But an agent
+ * (`Artifact {action: "share"}` only reports, unless the person set `sharing.sites.<name>.agentMayPublish`). But an agent
  * that has a shell can run this command line too, and the daemon takes whoever holds its token for the person.
  *
  * So the command line looks for the variables the agent apps set in the commands their agents run (each harness
  * profile's `markers` and `sessionEnv`, the union over every profile file) and refuses those commands there, with one sentence telling the
  * agent what to do instead: ask the person. A person's own terminal has none of these variables, so nothing changes
- * for them. The one override is the person's setting `remotes.<name>.agentMayPublish` (publish and unpublish on that
+ * for them. The one override is the person's setting `sharing.sites.<name>.agentMayPublish` (publish and unpublish on that
  * site only); connecting, removing, the default site, automatic publishing and a dashboard's data have none: they
  * are done in the Share panel or a terminal of the person's own.
  *
@@ -24,7 +24,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { OpenArtifactsSettings } from '@openartifactsai/protocol';
+import { sharingOf, type OpenArtifactsSettings } from '@openartifactsai/protocol';
 
 /** An agent session a command runs in. */
 export interface AgentSession {
@@ -183,13 +183,16 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
 };
 
 /**
- * Whether the person let agents do `act` on `remote`: `remotes.<remote>.agentMayPublish` for publish and unpublish;
- * nothing else has an override.
+ * Whether the person let agents do `act` on `remote`: `sharing.sites.<remote>.agentMayPublish` (or the older
+ * `remotes.<remote>.agentMayPublish`) for publish and unpublish; nothing else has an override.
  */
-export function agentMay(act: PersonAct, remote: string | null | undefined, settings: Pick<OpenArtifactsSettings, 'remotes'>): boolean {
+export function agentMay(act: PersonAct, remote: string | null | undefined, settings: SharingKeys): boolean {
   if (act !== 'publish' && act !== 'unpublish') return false;
-  return !!remote && settings.remotes?.[remote]?.agentMayPublish === true;
+  return !!remote && sharingOf(settings).sites[remote]?.agentMayPublish === true;
 }
+
+/** The settings {@link agentMay} reads. */
+type SharingKeys = Pick<OpenArtifactsSettings, 'remotes' | 'share' | 'cloud' | 'sharing'>;
 
 /**
  * The refusal for `act` inside `agent`, or `null` when it may go ahead (no agent session, or the person allowed it).
@@ -199,7 +202,7 @@ export function agentMay(act: PersonAct, remote: string | null | undefined, sett
 export function personOnlyRefusal(
   act: PersonAct,
   agent: AgentSession | null,
-  options: { remote?: string | null; settings: Pick<OpenArtifactsSettings, 'remotes'>; command: string },
+  options: { remote?: string | null; settings: SharingKeys; command: string },
 ): string | null {
   if (!agent || agentMay(act, options.remote, options.settings)) return null;
   const text = ACT_TEXT[act];

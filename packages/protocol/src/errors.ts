@@ -15,6 +15,11 @@ export type OpenArtifactsErrorCode =
   | 'not_found'
   | 'unauthorized'
   | 'not_granted'
+  /**
+   * A Link token without a scope the route needs (`link.share` without `share`): the computer was connected before
+   * the site offered it, and connecting it again asks the person for it.
+   */
+  | 'scope_missing'
   | 'conflict'
   | 'duplicate'
   | 'too_large'
@@ -64,6 +69,12 @@ export type OpenArtifactsErrorCode =
   | 'removed'
   | 'copy_not_allowed'
   | 'checksum_mismatch'
+  /**
+   * A site offers what was asked on another plan of the person's account there (`SiteCaps.upgrade`): sharing live on
+   * a site whose plan for this account has no live artifacts. `current` is `{ url }`, the site's page to upgrade on;
+   * nothing was sent.
+   */
+  | 'upgrade_required'
   /**
    * Library folders (`folders.ts`, `FOLDER_ERRORS`): a name that cannot be a folder's, too many folders in all, in one
    * folder or in depth, a folder moved into itself, a target that does not take it, deleting a folder that holds

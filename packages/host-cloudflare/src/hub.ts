@@ -32,6 +32,15 @@
  *   (`type-changed`, {@link SiteHubOptions.notifyType}) so its open pages move to the new version at once. In memory
  *   too: a hub evicted forgets it, and the rooms fall back to their own check (`site-types.ts`).
  *
+ * - A registry of live rooms (`POST /rooms/live`, dropped by `/presence/forget` and by a refresh that finds no
+ *   connection left), kept in the hub's own SQLite: the rooms with an event connection open. An access change of many
+ *   artifacts at once (`POST /rooms/refresh-many`, one call from the Worker) queues a refresh for each of them that
+ *   is live, in the same SQLite, and the hub's alarm works the queue a batch at a time ({@link REFRESH_BATCH} rooms per alarm, {@link REFRESH_AT_ONCE} at once), retrying a room that
+ *   failed ({@link REFRESH_RETRY_MS}, about a minute in all; a call not answered in {@link REFRESH_TIMEOUT_MS} counts as failed) before it gives up and leaves it to the room's own
+ *   check (`revalidate` in `room-host.ts`). The queue outlives the request, the hub's eviction and a failed call: the
+ *   user's request makes one call, and no Worker invocation makes more calls than its plan allows. A room that is not
+ *   running is never woken for it.
+ *
  * Eviction or a redeploy ends the hub's instance: its streams close, and browsers' `EventSource` reconnects (the
  * Library then reads its list again, as after any reconnect). Nothing is lost that matters: wakes are in the D1 outbox,
  * the presence registry refills as Links reconnect (a Link whose stream closed reconnects too).
@@ -68,6 +77,27 @@ export const EVENTS_PATH = '/api/open-artifacts.events';
 export const LINK_EVENTS_PATH = `${LINK_API_PREFIX}${LINK_ROUTES.events}`;
 const BASE = 'https://hub.internal/';
 
+/** Most rooms one alarm of the hub refreshes (each is one call: well under any plan's subrequest limit). */
+export const REFRESH_BATCH = 40;
+/** Rooms refreshed at the same time within a batch. */
+export const REFRESH_AT_ONCE = 8;
+/** The waits before each retry of a room whose refresh failed, ms; after the last, it is given up (logged). */
+export const REFRESH_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000];
+/** How long one room's refresh may take before it counts as a failed attempt (one stuck room holds no batch up), ms. */
+export const REFRESH_TIMEOUT_MS = 10_000;
+/** The hub's tables: the live rooms, and the refreshes still to make. */
+export const LIVE_ROOMS_TABLE = 'oa_live_rooms';
+export const REFRESH_QUEUE_TABLE = 'oa_refresh_queue';
+/** Ids bound in one statement (the platform's limit on bound parameters is 100). */
+const IDS_PER_QUERY = 90;
+
+/** The hub object's storage, as far as the queue uses it (its SQLite and its alarm). */
+export interface HubStorage {
+  sql: { exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): { toArray(): T[] } };
+  getAlarm(): Promise<number | null>;
+  setAlarm(at: number): Promise<void>;
+}
+
 const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
 
 export interface SiteHubOptions {
@@ -87,6 +117,15 @@ export interface SiteHubOptions {
   refreshRoom?: (artifactId: string) => Promise<unknown>;
   /** Tells an artifact's room that its published type changed (the product: the room's `type-changed` call). */
   notifyType?: (artifactId: string, type: string) => Promise<unknown>;
+  /**
+   * The hub object's storage: the live rooms and the refresh queue are kept there, worked by its alarm. Absent (tests):
+   * both in memory, a queued refresh made at once.
+   */
+  storage?: HubStorage;
+  /** Clock for the queue (tests), ms. */
+  clock?: () => number;
+  /** {@link REFRESH_TIMEOUT_MS} (tests). */
+  refreshTimeoutMs?: number;
 }
 
 /** What the hub reports. */
@@ -105,6 +144,10 @@ export interface HubStats {
   awakeRooms: number;
   /** Rooms running a published type's artifact that said so. */
   typeRooms: number;
+  /** Rooms with an event connection open that said so. */
+  liveRooms: number;
+  /** Refreshes queued and not made yet. */
+  queuedRefreshes: number;
 }
 
 export class SiteHub {
@@ -130,6 +173,9 @@ export class SiteHub {
   #streams = 0;
   #linkStreams = 0;
   #emitted = 0;
+  /** Without storage: the live rooms in memory (room → when it said so). */
+  readonly #liveMemory = new Map<string, number>();
+  #tablesMade = false;
 
   constructor(options: SiteHubOptions) {
     this.#options = options;
@@ -294,6 +340,142 @@ export class SiteHub {
     return rooms.size;
   }
 
+  // ---- live rooms and the refresh queue (see the module comment) ---------------------------------------------------
+
+  #now(): number {
+    return this.#options.clock?.() ?? Date.now();
+  }
+
+  /** The hub's SQLite with its tables made, or null (no storage). */
+  get #sql(): HubStorage['sql'] | null {
+    const storage = this.#options.storage;
+    if (!storage) return null;
+    if (!this.#tablesMade) {
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${LIVE_ROOMS_TABLE} (room TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${REFRESH_QUEUE_TABLE} (room TEXT PRIMARY KEY, due INTEGER NOT NULL, attempts INTEGER NOT NULL) WITHOUT ROWID`);
+      this.#tablesMade = true;
+    }
+    return storage.sql;
+  }
+
+  /** Room `room` has an event connection open (as of `at`, ms). */
+  live(room: string, at = this.#now()): void {
+    const sql = this.#sql;
+    if (!sql) {
+      this.#liveMemory.set(room, Math.max(at, this.#liveMemory.get(room) ?? 0));
+      return;
+    }
+    sql.exec(`INSERT INTO ${LIVE_ROOMS_TABLE} (room, at) VALUES (?, ?) ON CONFLICT (room) DO UPDATE SET at = MAX(at, excluded.at)`, room, at);
+  }
+
+  /** Room `room` had nothing open as of `at`: no longer live, unless it said it was later than that. */
+  unlive(room: string, at = this.#now()): void {
+    const sql = this.#sql;
+    if (!sql) {
+      if ((this.#liveMemory.get(room) ?? Infinity) <= at) this.#liveMemory.delete(room);
+      return;
+    }
+    sql.exec(`DELETE FROM ${LIVE_ROOMS_TABLE} WHERE room = ? AND at <= ?`, room, at);
+  }
+
+  /** Which of `ids` are live rooms. */
+  #liveAmong(ids: string[]): string[] {
+    const sql = this.#sql;
+    if (!sql) return ids.filter((id) => this.#liveMemory.has(id));
+    const out: string[] = [];
+    for (let i = 0; i < ids.length; i += IDS_PER_QUERY) {
+      const chunk = ids.slice(i, i + IDS_PER_QUERY);
+      const rows = sql.exec<{ room: string }>(`SELECT room FROM ${LIVE_ROOMS_TABLE} WHERE room IN (${chunk.map(() => '?').join(', ')})`, ...chunk).toArray();
+      for (const row of rows) out.push(row.room);
+    }
+    return out;
+  }
+
+  /**
+   * After an access change of many artifacts: queues a refresh of each one's room that is live, and sets the alarm
+   * that makes them. How many were queued. Without storage, they are made now.
+   */
+  async refreshMany(ids: string[]): Promise<number> {
+    const rooms = this.#liveAmong([...new Set(ids)]);
+    if (rooms.length === 0) return 0;
+    const sql = this.#sql;
+    if (!sql) {
+      await this.#refreshEach(rooms.map((room) => ({ room, due: 0, attempts: 0 })), this.#now());
+      return rooms.length;
+    }
+    const now = this.#now();
+    for (const room of rooms) sql.exec(`INSERT OR REPLACE INTO ${REFRESH_QUEUE_TABLE} (room, due, attempts) VALUES (?, ?, 0)`, room, now);
+    await this.#schedule();
+    return rooms.length;
+  }
+
+  /** The hub's alarm: one batch of the queue, then the alarm again for what is left. */
+  async alarm(): Promise<void> {
+    const sql = this.#sql;
+    if (!sql) return;
+    const now = this.#now();
+    const due = sql.exec<{ room: string; due: number; attempts: number }>(`SELECT room, due, attempts FROM ${REFRESH_QUEUE_TABLE} WHERE due <= ? ORDER BY due LIMIT ?`, now, REFRESH_BATCH).toArray();
+    try {
+      await this.#refreshEach(due, now);
+    } finally {
+      await this.#schedule();
+    }
+  }
+
+  /** Refreshes queued rooms, a few at a time: each one made is taken off the queue; one that failed waits for its retry. */
+  async #refreshEach(rows: Array<{ room: string; due: number; attempts: number }>, started: number): Promise<void> {
+    const refresh = this.#options.refreshRoom;
+    const sql = this.#sql;
+    const log = this.#options.log ?? ((line: string) => console.log(line));
+    let next = 0;
+    const work = async (): Promise<void> => {
+      for (let row = rows[next++]; row !== undefined; row = rows[next++]) {
+        try {
+          const answer = refresh ? ((await this.#timed(refresh(row.room), row.room)) as { connections?: unknown } | undefined) : undefined;
+          // A newer change queued it again meanwhile: that one stays.
+          sql?.exec(`DELETE FROM ${REFRESH_QUEUE_TABLE} WHERE room = ? AND due = ?`, row.room, row.due);
+          if (answer && answer.connections === 0) this.unlive(row.room, started);
+        } catch (error) {
+          const attempts = row.attempts + 1;
+          const message = error instanceof Error ? error.message : String(error);
+          if (!sql || attempts > REFRESH_RETRY_MS.length) {
+            sql?.exec(`DELETE FROM ${REFRESH_QUEUE_TABLE} WHERE room = ? AND due = ?`, row.room, row.due);
+            log(`hub: refreshing ${row.room} failed${sql ? ` ${attempts} times; the room's own check takes over` : ''}: ${message}`);
+          } else {
+            sql.exec(`UPDATE ${REFRESH_QUEUE_TABLE} SET due = ?, attempts = ? WHERE room = ? AND due = ?`, this.#now() + REFRESH_RETRY_MS[attempts - 1]!, attempts, row.room, row.due);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, rows.length) }, work));
+  }
+
+  /** `call`, or a failure once {@link REFRESH_TIMEOUT_MS} has passed without an answer. */
+  async #timed<T>(call: Promise<T>, room: string): Promise<T> {
+    const ms = this.#options.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`the room ${room} did not answer within ${ms} ms`)), ms);
+    });
+    try {
+      return await Promise.race([call, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Sets the alarm for the queue's next due refresh (now, when one is due), unless one is set earlier. */
+  async #schedule(): Promise<void> {
+    const storage = this.#options.storage;
+    const sql = this.#sql;
+    if (!storage || !sql) return;
+    const next = sql.exec<{ due: number | null }>(`SELECT MIN(due) AS due FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.due;
+    if (next === null || next === undefined) return;
+    const at = Math.max(Number(next), this.#now());
+    const current = await storage.getAlarm();
+    if (current === null || current > at) await storage.setAlarm(at);
+  }
+
   /** Settles once the outbox feed listens (tests). */
   feedReady(): Promise<void> {
     return this.#feed;
@@ -302,7 +484,19 @@ export class SiteHub {
   stats(): HubStats {
     const listeners = {} as Record<HostEventName, number>;
     for (const name of EVENT_NAMES) listeners[name as HostEventName] = this.events.listenerCount(name as HostEventName);
-    return { streams: this.#streams, listeners, online: this.#online.size, links: this.#linkStreams, emitted: this.#emitted, watchingRooms: this.#roomUser.size, notified: this.#notified, awakeRooms: this.#awake.size, typeRooms: this.#roomType.size };
+    return {
+      streams: this.#streams,
+      listeners,
+      online: this.#online.size,
+      links: this.#linkStreams,
+      emitted: this.#emitted,
+      watchingRooms: this.#roomUser.size,
+      notified: this.#notified,
+      awakeRooms: this.#awake.size,
+      typeRooms: this.#roomType.size,
+      liveRooms: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${LIVE_ROOMS_TABLE}`).toArray()[0]?.n ?? 0) : this.#liveMemory.size,
+      queuedRefreshes: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.n ?? 0) : 0,
+    };
   }
 
   /** The hub's `fetch`: its calls (with {@link HUB_CALL_HEADER}) and the Library stream. */
@@ -322,10 +516,13 @@ export class SiteHub {
   async #call(request: Request, url: URL): Promise<Response> {
     switch (url.pathname) {
       case '/emit': {
-        const { name, payload } = (await request.json()) as { name: string; payload: unknown };
-        if (!EVENT_NAMES.has(name)) return Response.json({ code: 'invalid_argument', message: `No event ${name}.` }, { status: 400 });
+        // One event, or several in order (`events`: what one request of the Worker emitted).
+        const body = (await request.json()) as { name?: string; payload?: unknown; events?: Array<{ name: string; payload: unknown }> };
+        const events = Array.isArray(body.events) ? body.events : [{ name: String(body.name), payload: body.payload }];
+        const unknown = events.find((event) => !EVENT_NAMES.has(event.name));
+        if (unknown) return Response.json({ code: 'invalid_argument', message: `No event ${unknown.name}.` }, { status: 400 });
         await this.#feed;
-        this.emit(name as HostEventName, payload as HostEventMap[HostEventName]);
+        for (const event of events) this.emit(event.name as HostEventName, event.payload as HostEventMap[HostEventName]);
         return Response.json({ ok: true });
       }
       case '/presence': {
@@ -337,9 +534,22 @@ export class SiteHub {
         return Response.json({ online: this.online(url.searchParams.get('user') ?? '', url.searchParams.get('room') ?? undefined) });
       }
       case '/presence/forget': {
-        const body = (await request.json()) as { room?: unknown };
-        if (typeof body.room === 'string') this.forget(body.room);
+        const body = (await request.json()) as { room?: unknown; at?: unknown };
+        if (typeof body.room === 'string') {
+          this.forget(body.room);
+          this.unlive(body.room, typeof body.at === 'number' ? body.at : this.#now());
+        }
         return Response.json({ ok: true });
+      }
+      case '/rooms/live': {
+        const body = (await request.json()) as { room?: unknown; at?: unknown };
+        if (typeof body.room === 'string') this.live(body.room, typeof body.at === 'number' ? body.at : this.#now());
+        return Response.json({ ok: true });
+      }
+      case '/rooms/refresh-many': {
+        const body = (await request.json()) as { ids?: unknown };
+        const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === 'string') : [];
+        return Response.json({ queued: await this.refreshMany(ids) });
       }
       case '/rooms/awake': {
         const body = (await request.json()) as { room?: unknown };
@@ -464,13 +674,28 @@ export class HubClient implements HubLink {
     await (await this.#call('emit', { json: { name, payload } })).body?.cancel();
   }
 
+  /** Several events in one call, in order. */
+  async emitMany(events: Array<{ name: HostEventName; payload: unknown }>): Promise<void> {
+    await (await this.#call('emit', { json: { events } })).body?.cancel();
+  }
+
   async online(userId: string, room?: string): Promise<boolean> {
     const url = `presence?user=${encodeURIComponent(userId)}${room ? `&room=${encodeURIComponent(room)}` : ''}`;
     return ((await (await this.#call(url)).json()) as { online: boolean }).online === true;
   }
 
   async forget(room: string): Promise<void> {
-    await (await this.#call('presence/forget', { json: { room } })).body?.cancel();
+    await (await this.#call('presence/forget', { json: { room, at: Date.now() } })).body?.cancel();
+  }
+
+  /** Room `room` has an event connection open (counted among the live rooms until it forgets). */
+  async live(room: string): Promise<void> {
+    await (await this.#call('rooms/live', { json: { room, at: Date.now() } })).body?.cancel();
+  }
+
+  /** Queues a refresh of every live room among `ids` (the hub's alarm makes them); how many were queued. */
+  async refreshMany(ids: string[]): Promise<number> {
+    return ((await (await this.#call('rooms/refresh-many', { json: { ids } })).json()) as { queued: number }).queued;
   }
 
   async awake(room: string): Promise<void> {
@@ -511,13 +736,15 @@ export class HubClient implements HubLink {
 
 /**
  * The Worker's `HostEvents`: an event emitted while answering a request goes to the hub too (after the answer, through
- * `waitUntil`). The Worker has no listeners of its own.
+ * `waitUntil`). The events emitted in the same turn go in one call (a change to many artifacts emits one per artifact:
+ * one call, not hundreds). The Worker has no listeners of its own.
  */
 export class ForwardingEvents extends HostEvents {
-  readonly #hub: HubLink;
+  readonly #hub: HubLink & { emitMany?(events: Array<{ name: HostEventName; payload: unknown }>): Promise<void> };
   readonly #later: (promise: Promise<unknown>) => void;
+  #pending: Array<{ name: HostEventName; payload: unknown }> | null = null;
 
-  constructor(hub: HubLink, later: (promise: Promise<unknown>) => void, log: (line: string) => void) {
+  constructor(hub: HubLink & { emitMany?(events: Array<{ name: HostEventName; payload: unknown }>): Promise<void> }, later: (promise: Promise<unknown>) => void, log: (line: string) => void) {
     super({ onError: (error, name) => log(`event ${name}: ${error instanceof Error ? error.message : String(error)}`) });
     this.#hub = hub;
     this.#later = later;
@@ -525,6 +752,23 @@ export class ForwardingEvents extends HostEvents {
 
   override emit<N extends HostEventName>(name: N, payload: HostEventMap[N]): void {
     super.emit(name, payload);
-    this.#later(this.#hub.emit(name, payload).catch(() => undefined));
+    const hub = this.#hub;
+    if (!hub.emitMany) {
+      this.#later(hub.emit(name, payload).catch(() => undefined));
+      return;
+    }
+    if (this.#pending) {
+      this.#pending.push({ name, payload });
+      return;
+    }
+    const batch = (this.#pending = [{ name, payload }]);
+    this.#later(
+      Promise.resolve()
+        .then(() => {
+          this.#pending = null;
+          return batch.length === 1 ? hub.emit(batch[0]!.name, batch[0]!.payload as never) : hub.emitMany!(batch);
+        })
+        .catch(() => undefined),
+    );
   }
 }

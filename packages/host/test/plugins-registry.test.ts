@@ -54,7 +54,8 @@ function make(list: Array<{ plugin: unknown; entry?: Partial<PluginEntry> } | { 
   const services: PluginServices = {
     version: '0.12.3',
     appOrigin: ORIGIN,
-    users: { get: async () => null, findByEmail: async () => null },
+    users: { get: async () => null, findByEmail: async () => null, bySubject: async () => null, endSessions: async () => ({ sessions: 0, tokens: 0 }) },
+    usage: async () => ({ artifacts: 0, bytes: null }),
     artifacts: { get: async () => null, list: async () => ({ artifacts: [], next: null }) },
     invalidateAccess: (id) => void setup.invalidated.push(id),
     audit: async (entry) => void setup.audits.push(entry),

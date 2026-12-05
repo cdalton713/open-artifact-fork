@@ -21,7 +21,7 @@ import {
 } from '@openartifactsai/protocol';
 import type { ShareChanges } from '@openartifactsai/host-plugin';
 import { folderRoles } from '../authz/folders.ts';
-import { capRole, roleAtLeast } from '../authz/roles.ts';
+import { capRole, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
 import type { FolderFacts, FolderLinkRecord, FolderRow } from '../catalog/folders.ts';
 import { escapeHtml, htmlPage, type PageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
@@ -32,8 +32,8 @@ import type { ArtifactRole, GrantSubjectKind, UserRecord } from '../types.ts';
 import { accessChanged, folderAsker, folderRoleOf, libraryPath, sharedHere, type FolderAsker } from './folders.ts';
 import { signInRedirect } from './pages.ts';
 import type { AppCtx } from './services.ts';
-import { goneLink, isShareRole, linkRoles, linkUrl, memberOf, MAX_MEMBER_CHANGES, SHARE_BODY_BYTES, subjectOf } from './share.ts';
-import { personOf } from './views.ts';
+import { goneLink, isShareRole, linkRoles, linkUrl, memberOf, MAX_MEMBER_CHANGES, peopleKindOff, SHARE_BODY_BYTES, subjectOf } from './share.ts';
+import { personOf, sitePeople } from './views.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
@@ -78,7 +78,8 @@ async function folderLinksOf(ctx: AppCtx, folder: FolderRow, create: boolean): P
 /**
  * The folder's sharing as this asker may see it (`facts`: its chain, as `folderChainsAccess([id])` reads it). A
  * manager sees every link (made on first look); anyone else sees the address of a link only while it works and only up
- * to their own role. The shared folders above it are listed only where the asker has a role.
+ * to their own role. The shared folders above it are listed only where the asker has a role. `people` is the kinds of
+ * people the site lets it be shared with by name, said only when the site leaves one out.
  */
 export async function folderShareView(ctx: AppCtx, asker: Pick<FolderAsker, 'principal'>, folder: FolderRow, role: ArtifactRole, facts: FolderFacts): Promise<FolderShareView> {
   const manager = mayManageFolder(asker, role);
@@ -120,6 +121,8 @@ export async function folderShareView(ctx: AppCtx, asker: Pick<FolderAsker, 'pri
       canManage: manager,
     },
     inherited,
+    // A member of a kind the site has turned off stays listed but gives nothing: the dialog shows them without access.
+    ...sitePeople(ctx.config.sharePeople),
   };
 }
 
@@ -148,6 +151,8 @@ async function checkChange(ctx: AppCtx, folder: FolderRow, body: Record<string, 
     for (const [id, role] of entries) {
       if (role !== null && !isShareRole(role)) throw invalid('A member role is editor, commenter or viewer (null removes them).');
       const subject = await subjectOf(ctx, { ownerUser: folder.ownerUser }, id, role !== null);
+      // A kind of people the site has turned off (`OA_SHARE_PEOPLE`) cannot be added or given another role; it can be removed.
+      if (role !== null && !peopleKindOn(ctx.config, subject.subjectKind)) throw peopleKindOff(peopleKindOf(subject.subjectKind), 'folders');
       steps.push(role === null ? { kind: 'ungrant', ...subject } : { kind: 'grant', ...subject, role });
     }
   }

@@ -3,7 +3,8 @@
  *
  * - {@link folderRoles}: a person's role on a folder. The tree's owner and site admins are `owner`; anyone else gets
  *   the highest that the folder and every folder it is in give them: an unexpired share that names them (as an
- *   artifact's grant does), or a link of that folder they opened while signed in, while the link is on and the
+ *   artifact's grant does, and only while the site lets things be shared with its kind of people: `OA_SHARE_PEOPLE`,
+ *   `config.sharePeople`), or a link of that folder they opened while signed in, while the link is on and the
  *   folder's general access is `link` (capped at the site's `linkMaxRole`). Link guests of an artifact and anonymous
  *   visitors have no role on any folder.
  * - What is in a folder inherits the role on it (`explainedRole`'s `folder` option in `roles.ts`); the tree's owner
@@ -21,7 +22,7 @@ import type { FolderFacts, FolderGrantRecord, FolderGuestRecord, FolderRow, List
 import { sha256Hex } from '../crypto.ts';
 import { httpError } from '../http.ts';
 import type { ArtifactRole, HostConfig, Principal, ShareRole, UserPrincipal } from '../types.ts';
-import { capRole, grantMatches } from './roles.ts';
+import { capRole, grantMatches, peopleKindOn } from './roles.ts';
 
 const RANK: Record<ArtifactRole, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 
@@ -62,11 +63,14 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
   return out;
 }
 
+/** The site configuration a folder role depends on: the cap on links, and the kinds of people a share may name. */
+export type FolderRoleConfig = Pick<HostConfig, 'linkMaxRole' | 'sharePeople'>;
+
 /**
  * The person's role on any folder of `facts`, worked out once a folder (a list asks for many): `resolve(id)`. A folder
  * `facts` does not hold (gone, or never loaded) gives no role, and neither does a folder above it on its chain.
  */
-export function folderRoles(principal: Principal, facts: FolderFacts, config: Pick<HostConfig, 'linkMaxRole'>, now: Date = new Date()): (folderId: string | null | undefined) => ExplainedFolderRole {
+export function folderRoles(principal: Principal, facts: FolderFacts, config: FolderRoleConfig, now: Date = new Date()): (folderId: string | null | undefined) => ExplainedFolderRole {
   const person = personOf(principal);
   const at = now.toISOString();
   const byId = new Map<string, FolderRow>();
@@ -88,6 +92,8 @@ export function folderRoles(principal: Principal, facts: FolderFacts, config: Pi
     };
     for (const grant of grants.get(folder.id) ?? ([] as FolderGrantRecord[])) {
       if (grant.expiresAt !== null && grant.expiresAt <= at) continue;
+      // A share with a kind of people the site has turned off is kept but gives nothing, here or below.
+      if (!peopleKindOn(config, grant.subjectKind)) continue;
       if (grantMatches(grant, user)) better(grant.role, `a share of folder "${folder.name}" with ${grant.subjectKind} ${grant.subject} (${grant.role}${grant.expiresAt ? `, until ${grant.expiresAt}` : ''})`);
     }
     // A folder's link counts only while it is on and the folder's general access is `link`, as an artifact's does.
@@ -134,7 +140,7 @@ export function folderRoles(principal: Principal, facts: FolderFacts, config: Pi
 }
 
 /** The person's role on one folder (see {@link folderRoles}). */
-export function folderRole(principal: Principal, folderId: string, facts: FolderFacts, config: Pick<HostConfig, 'linkMaxRole'>, now: Date = new Date()): ArtifactRole | null {
+export function folderRole(principal: Principal, folderId: string, facts: FolderFacts, config: FolderRoleConfig, now: Date = new Date()): ArtifactRole | null {
   return folderRoles(principal, facts, config, now)(folderId).role;
 }
 
@@ -148,7 +154,7 @@ export function folderViews(
   principal: Principal,
   listed: FolderFacts & { folders: readonly ListedFolder[]; pins: ReadonlySet<string> },
   owners: ReadonlyMap<string, { name: string }>,
-  config: Pick<HostConfig, 'linkMaxRole'>,
+  config: FolderRoleConfig,
   now: Date = new Date(),
 ): FolderView[] {
   const person = personOf(principal);
@@ -250,7 +256,7 @@ export function checkFolderMove(input: { role: ArtifactRole | null; folder: Fold
 // What a move changes
 
 /** Who reaches what is in a folder through it and the folders it is in: people (`kind:subject`) and open link ids. */
-function reachOf(facts: FolderFacts, start: string | null, at: string): { people: Set<string>; links: Set<string> } {
+function reachOf(facts: FolderFacts, start: string | null, at: string, config: Pick<HostConfig, 'sharePeople'>): { people: Set<string>; links: Set<string> } {
   const people = new Set<string>();
   const links = new Set<string>();
   if (start === null) return { people, links };
@@ -261,7 +267,8 @@ function reachOf(facts: FolderFacts, start: string | null, at: string): { people
     // The tree's owner edits what is put in it.
     people.add(`user:${folder.ownerUser}`);
     for (const grant of facts.grants) {
-      if (grant.folderId === folder.id && (grant.expiresAt === null || grant.expiresAt > at)) people.add(`${grant.subjectKind}:${grant.subject}`);
+      if (grant.folderId !== folder.id || !peopleKindOn(config, grant.subjectKind)) continue;
+      if (grant.expiresAt === null || grant.expiresAt > at) people.add(`${grant.subjectKind}:${grant.subject}`);
     }
     if (folder.generalAccess !== 'link') continue;
     const open = new Set(facts.links.filter((link) => link.folderId === folder!.id && link.enabled).map((link) => link.id));
@@ -279,16 +286,18 @@ const minus = <T>(a: ReadonlySet<T>, b: ReadonlySet<T>): T[] => [...a].filter((i
  * way round (`loses`), its owner never counted; whether that changes anything (`changes`: a move that does needs
  * the person's confirmation); and a digest of those facts (the folders' names included), stable while they stay.
  * `facts` holds both chains (`Catalog.folderChainsAccess([from, to])`). Shares of the artifact itself, and of the
- * moved folder and what is in it, go with it and are not counted.
+ * moved folder and what is in it, go with it and are not counted, and so are shares with a kind of people the site has
+ * turned off (`config.sharePeople`), which give nothing.
  */
 export async function movePreview(
   facts: FolderFacts,
   input: { kind: 'artifact' | 'folder'; id: string; owner: string; from: string | null; to: string | null },
   now: Date = new Date(),
+  config: Pick<HostConfig, 'sharePeople'> = {},
 ): Promise<{ preview: FolderMovePreview; changes: boolean }> {
   const at = now.toISOString();
-  const before = reachOf(facts, input.from, at);
-  const after = reachOf(facts, input.to, at);
+  const before = reachOf(facts, input.from, at, config);
+  const after = reachOf(facts, input.to, at, config);
   for (const side of [before, after]) side.people.delete(`user:${input.owner}`);
   const gained = minus(after.people, before.people).sort();
   const lost = minus(before.people, after.people).sort();

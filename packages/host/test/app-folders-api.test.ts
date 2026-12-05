@@ -236,7 +236,7 @@ test('a move that changes who can open it asks for confirmation: not needed, nee
   }
 });
 
-test('events: folders-changed for every folder write, access-changed and a refresh for each artifact reached, all at once past 50', async () => {
+test('events: folders-changed for every folder write, access-changed and a refresh for each artifact reached, however many', async () => {
   const app = await makeApp();
   try {
     const ada = await app.person('Ada');
@@ -258,12 +258,14 @@ test('events: folders-changed for every folder write, access-changed and a refre
     assert.deepEqual(app.heard['access-changed'].map((e) => e.id), [board.id]);
     assert.ok(app.heard['folders-changed'].length >= 2);
 
-    // Past 50 artifacts: the site's page connections are refreshed at once ('*'), each still told.
+    // A larger subtree: each artifact in it is re-checked (never every page of the site), each told.
     for (let i = 0; i < 51; i++) await app.catalog.moveArtifactToFolder((await app.artifact(ada.user, { title: `B${i}` })).id, box.id);
     app.refreshed.length = 0;
     app.heard['access-changed'].length = 0;
     expect(await call(app, 'folder.share', ada.cookie, { id: box.id, members: { [`user:${bob.user.id}`]: null } }), 200);
-    assert.deepEqual(app.refreshed, ['*']);
+    assert.ok(!app.refreshed.includes('*'), 'no refresh of the whole site');
+    assert.equal(new Set(app.refreshed).size, 52);
+    assert.ok(app.refreshed.includes(board.id));
     assert.equal(new Set(app.heard['access-changed'].map((e) => e.id)).size, 52);
 
     // The Library's event stream of a signed-in person says folders/changed.

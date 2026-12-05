@@ -6,7 +6,7 @@ import type { ArtifactRow, GrantRecord, HostConfig, LinkRecord, Principal, UserP
 
 const ID = 'art_0abcdefghi1234';
 const NOW = new Date('2026-06-01T00:00:00Z');
-const config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess'> = { linkMaxRole: 'editor', publicAccess: true };
+const config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'sharePeople'> = { linkMaxRole: 'editor', publicAccess: true };
 const artifact = (patch: Partial<ArtifactRow> = {}): ArtifactRow => ({
   id: ID,
   type: 'design',
@@ -36,6 +36,20 @@ test('role helpers', () => {
   assert.equal(roleAtLeast(null, 'viewer'), false);
   assert.equal(capRole('editor', 'viewer'), 'viewer');
   assert.equal(capRole('viewer', 'editor'), 'viewer');
+});
+
+test('OA_SHARE_PEOPLE: a grant of a kind the site has turned off gives nothing (a user grant counts as email)', () => {
+  const verified = user({ email: 'x@example.com', emailVerified: true, groups: ['google:eng'] });
+  const grants = [grant({ role: 'viewer' }), grant({ subjectKind: 'email', subject: 'x@example.com', role: 'commenter' }), grant({ subjectKind: 'domain', subject: 'example.com', role: 'editor' }), grant({ subjectKind: 'group', subject: 'google:eng', role: 'commenter' })];
+  const under = (sharePeople: HostConfig['sharePeople']) => role(verified, artifact(), grants, [], { ...config, sharePeople });
+  assert.equal(under(undefined), 'editor');
+  assert.equal(under(['email', 'domain', 'group']), 'editor');
+  assert.equal(under(['email', 'group']), 'commenter');
+  assert.equal(under(['group']), 'commenter');
+  assert.equal(role(verified, artifact(), [grant({ role: 'editor' })], [], { ...config, sharePeople: ['domain', 'group'] }), null, 'a user grant is a person named');
+  assert.equal(under([]), null);
+  // Public access and links do not depend on it.
+  assert.equal(role(verified, artifact({ generalAccess: 'public' }), grants, [], { ...config, sharePeople: [] }), 'viewer');
 });
 
 test('the owner and site admins are owner; nobody else without a grant', () => {

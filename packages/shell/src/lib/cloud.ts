@@ -9,7 +9,7 @@
  * `boot.typeServer.role` (its LAN guests), else the owner (the local daemon only serves its owner).
  */
 
-import type { ArtifactRole, CloudAgentView, CloudSiteUi, GeneralAccess, HomeBoot, ShareCloudView, ShareRequest, ShareRole, ShareView, ShellBoot } from '@openartifactsai/protocol';
+import type { ArtifactRole, CloudAgentView, CloudMember, CloudSiteUi, GeneralAccess, HomeBoot, ShareCloudView, ShareRequest, ShareRole, ShareView, ShellBoot, SitePeopleKind } from '@openartifactsai/protocol';
 import type { MessageKey } from './i18n.ts';
 import { typePageOf } from './site-types.ts';
 import { siteSampleOf } from './site-models.ts';
@@ -292,21 +292,76 @@ export function parseMember(text: string): MemberInput | null {
   return null;
 }
 
-/** Every entry of the field (separated by commas, semicolons or white space), each once, and the ones that are not. */
-export function parseMembers(text: string): { members: MemberInput[]; invalid: string[] } {
+/** Every kind of people a site may let an artifact be shared with by name: what a site that does not say allows. */
+export const ALL_PEOPLE_KINDS: readonly SitePeopleKind[] = ['email', 'domain', 'group'];
+
+/**
+ * The kinds of people a site lets an artifact be shared with by name, as the Share panel reads them: a list the site
+ * gave (empty: nobody by name), else every kind (a site or a daemon that does not say keeps working as before).
+ */
+export function peopleKindsOf(value: unknown): SitePeopleKind[] {
+  if (!Array.isArray(value)) return [...ALL_PEOPLE_KINDS];
+  return ALL_PEOPLE_KINDS.filter((kind) => value.includes(kind));
+}
+
+/**
+ * Every entry of the field (separated by commas, semicolons or white space), each once; the ones that are neither an
+ * email address nor an `@domain` (`invalid`); and the ones of a kind the site does not share with (`refused`, by
+ * `kinds`: absent, every kind).
+ */
+export function parseMembers(text: string, kinds: readonly SitePeopleKind[] = ALL_PEOPLE_KINDS): { members: MemberInput[]; invalid: string[]; refused: string[] } {
   const members: MemberInput[] = [];
   const invalid: string[] = [];
+  const refused: string[] = [];
   const seen = new Set<string>();
   for (const part of text.split(/[\s,;]+/)) {
     if (!part) continue;
     const member = parseMember(part);
     if (!member) invalid.push(part);
+    else if (!kinds.includes(member.kind)) refused.push(member.label);
     else if (!seen.has(member.id)) {
       seen.add(member.id);
       members.push(member);
     }
   }
-  return { members, invalid };
+  return { members, invalid, refused };
+}
+
+/** The kinds the "Add people" field takes: the site's, of the two it can name (groups are not typed in). */
+export type FieldKinds = 'email' | 'domain' | 'both' | 'none';
+
+/** What the "Add people" field offers on a site that allows `kinds`. */
+export function fieldKinds(kinds: readonly SitePeopleKind[]): FieldKinds {
+  const email = kinds.includes('email');
+  const domain = kinds.includes('domain');
+  return email && domain ? 'both' : email ? 'email' : domain ? 'domain' : 'none';
+}
+
+/** The words of the "Add people" field for what it takes: its placeholder, the line under it, and its two errors. */
+export function peopleFieldWords(field: FieldKinds): { placeholder: MessageKey; hint: MessageKey | null; invalid: MessageKey; refused: MessageKey } {
+  switch (field) {
+    case 'email':
+      return { placeholder: 'addPeoplePlaceholderEmail', hint: 'peopleOnlyEmail', invalid: 'addInvalidEmail', refused: 'addRefusedEmailOnly' };
+    case 'domain':
+      return { placeholder: 'addPeoplePlaceholderDomain', hint: 'peopleOnlyDomain', invalid: 'addInvalidDomain', refused: 'addRefusedDomainOnly' };
+    default:
+      return { placeholder: 'addPeoplePlaceholder', hint: null, invalid: 'addInvalid', refused: 'addInvalid' };
+  }
+}
+
+/** The kind of people (as a site allows them) a member is: a person found by their account is named by email. */
+export function memberPeopleKind(member: Pick<CloudMember, 'kind'>): SitePeopleKind {
+  return member.kind === 'user' ? 'email' : member.kind;
+}
+
+/**
+ * A member of a kind the site no longer shares with: the site keeps them, and they give no role, so they are shown
+ * greyed with Remove. `null`: they have their role.
+ */
+export function memberOff(member: Pick<CloudMember, 'kind'>, kinds: readonly SitePeopleKind[]): MessageKey | null {
+  const kind = memberPeopleKind(member);
+  if (kinds.includes(kind)) return null;
+  return kind === 'email' ? 'memberOffEmail' : kind === 'domain' ? 'memberOffDomain' : 'memberOffGroup';
 }
 
 /** What a {@link CloudMember.id} names: its kind and the rest (`group:<provider>:<name>` keeps both parts). */

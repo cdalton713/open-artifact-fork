@@ -30,7 +30,7 @@ const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 /** The sections, in the order the view lists them. */
-const SECTIONS = ['general', 'artifacts', 'models', 'access', 'usage', 'types', 'service', 'advanced'];
+const SECTIONS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'];
 
 function on(app: DesktopTestApp) {
   const run = <T = unknown>(expression: string) => app.chrome.evaluate<T>(expression);
@@ -221,6 +221,9 @@ describe('the settings view', () => {
     assert.ok(models.ok, js(models));
     const usage = await call('usage.summary', { query: { days: '7' } });
     assert.ok(usage.ok, js(usage));
+    // The sites (Settings → Sharing) through the same list.
+    const sites = await call('sites');
+    assert.ok(sites.ok && Array.isArray((sites.value as { sites?: unknown }).sites), js(sites));
     for (const refused of ['runtime.update', 'artifacts.delete', 'desktop.settings', '__proto__', 7]) {
       const out = await call(refused, { body: {} });
       assert.equal(out.ok, false, js(refused));
@@ -229,7 +232,7 @@ describe('the settings view', () => {
     const badQuery = await call('models.catalog', { query: { refresh: 1 } });
     assert.equal(badQuery.ok, false);
     // The sections draw from those answers.
-    for (const id of ['models', 'access', 'usage', 'types']) {
+    for (const id of ['sharing', 'models', 'access', 'usage', 'types']) {
       await ui.go(id);
       const main = `.oa-set-main[data-settings-section=${id}]`;
       assert.ok(await ui.waitFor(`!!document.querySelector('${main} .oa-set-group')`, 20_000), `${id} drew nothing`);
@@ -342,7 +345,7 @@ describe("the settings by default, and under test mode's switches", () => {
     assert.ok(await ui.text('forced-locale'));
     // English: this app's section names are its own words, the shared ones the page's.
     assert.deepEqual(
-      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names[6], names[7]]),
+      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names[7], names[8]]),
       ['General', 'Artifacts', 'Service & updates', 'Advanced'],
     );
   });

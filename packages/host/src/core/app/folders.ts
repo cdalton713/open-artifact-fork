@@ -36,12 +36,11 @@ import { httpError, json, readJson, type Router } from '../http.ts';
 import { guards } from '../plugins/hooks.ts';
 import type { ArtifactRole, ArtifactRow, Principal, UserPrincipal } from '../types.ts';
 import type { AppCtx } from './services.ts';
+import { refreshArtifacts } from './share.ts';
 import { live, personOf, signedIn } from './views.ts';
 
 /** Cap on a folder write's JSON body. */
 export const FOLDER_BODY_BYTES = 64 * 1024;
-/** Above this many artifacts, a folder write refreshes every page connection of the site at once, not each artifact's. */
-export const REFRESH_EACH_MAX = 50;
 
 /** A Library API path. */
 export const libraryPath = (route: string): string => `/api/open-artifacts.${route}`;
@@ -102,15 +101,14 @@ export async function folderViewFor(ctx: AppCtx, asker: Pick<FolderAsker, 'princ
 }
 
 /**
- * After a write that changed who may open these artifacts: their page connections work their roles out again (all
- * of the site's at once past {@link REFRESH_EACH_MAX}), and the event streams hear `access-changed` for each.
+ * After a write that changed who may open these artifacts (a subtree of any size): their cached roles are forgotten,
+ * their open pages work their roles out again ({@link refreshArtifacts}: one platform call for all of them where the
+ * platform has one, `refreshAccessMany`), and the event streams hear `access-changed` for each.
  */
 export async function accessChanged(ctx: AppCtx, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   for (const id of ids) ctx.access.invalidate(id);
-  if (ids.length > REFRESH_EACH_MAX && ctx.refreshAllAccess) await ctx.refreshAllAccess();
-  else for (const id of ids) await ctx.refreshAccess(id);
-  for (const id of ids) ctx.events.emit('access-changed', { id });
+  await refreshArtifacts(ctx, ids);
 }
 
 /** A folder write's JSON body, an object. */
@@ -231,7 +229,7 @@ export function folderRoutes(router: Router<AppCtx>): void {
      * asks the guard once it does; null when it may go ahead, with the preview of a move that changes anything.
      */
     const confirmed = async (facts: FolderFacts, input: { owner: string; current: string | null }, artifact?: ArtifactRow): Promise<{ refusal: Response | null; preview: FolderMovePreview | null }> => {
-      const { preview, changes } = await movePreview(facts, { kind, id, owner: input.owner, from: input.current, to }, ctx.now());
+      const { preview, changes } = await movePreview(facts, { kind, id, owner: input.owner, from: input.current, to }, ctx.now(), ctx.config);
       if (!changes) return { refusal: null, preview: null };
       if (confirm === undefined) return { refusal: previewRefusal(FOLDER_ERRORS.movePreviewRequired, 'Moving it changes who can open it: confirm the preview.', preview), preview };
       if (confirm !== preview.digest) return { refusal: previewRefusal(FOLDER_ERRORS.movePreviewStale, 'Who can open it changed since the preview: confirm this one.', preview), preview };

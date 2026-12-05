@@ -42,7 +42,7 @@ import { signInWith } from '../core/auth/accounts.ts';
 import { ensureOwnerKey, OWNER_KEY_ATTEMPTS, OWNER_KEY_HASH, OWNER_KEY_PROVIDER, OWNER_SUBJECT } from '../core/auth/owner-key.ts';
 import { SIGN_IN_PATH } from '../core/auth/routes.ts';
 import { newArtifactId, type Catalog } from '../core/catalog/catalog.ts';
-import { ConfigError, DEFAULT_APP_ORIGIN, parseConfig, sampleSummary } from '../core/config.ts';
+import { ConfigError, DEFAULT_APP_ORIGIN, parseConfig, sampleSummary, signInMethodsProblem } from '../core/config.ts';
 import { parseTrashDays } from '../core/catalog/trash.ts';
 import { LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from '../core/link/services.ts';
 import type { HostConfig } from '../core/types.ts';
@@ -374,6 +374,11 @@ async function pluginShow(env: Env, check: boolean): Promise<void> {
   const { loaded, source } = await loadSitePlugins(filled, node.dataDir);
   if (loaded.length === 0) {
     log(`No plugins (${source.text === undefined ? `no OA_PLUGINS and no ${source.source}` : `the list in ${source.source} is empty`}).`);
+    const problem = signInMethodsProblem(config, null);
+    if (problem) {
+      log(`The host would not start: OA_AUTH: ${problem}`);
+      if (check) process.exitCode = 1;
+    }
     return;
   }
   const { catalog, driver } = await openCatalog(node.dataDir, config);
@@ -381,10 +386,12 @@ async function pluginShow(env: Env, check: boolean): Promise<void> {
     const services = pluginServices({ catalog, config, version: HOST_VERSION, invalidateAccess: async () => undefined });
     const quiet: string[] = [];
     let described: PluginDescription[];
-    let failure: PluginConfigError | null = null;
+    let failure: PluginConfigError | ConfigError | null = null;
     try {
       const plugins = createPlugins({ plugins: loaded, env: filled, services, log: (line) => quiet.push(line) });
       described = plugins.describe();
+      const problem = signInMethodsProblem(config, plugins.size > 0 ? plugins : null);
+      if (problem) failure = new ConfigError('OA_AUTH', problem);
     } catch (error) {
       if (!(error instanceof PluginConfigError)) throw error;
       failure = error;

@@ -4,7 +4,8 @@
  * links), each role's link (Copy link, on or off, reset), and the people who have it through a folder above (read
  * only, naming that folder). Drawn with the Share panel's own parts (components/CloudShare.tsx). A change is made at
  * once, as in the Share panel; the library page reads the list again after it. Someone who may not change it (anyone
- * but its owner) sees it as words.
+ * but its owner) sees it as words. As in the Share panel, Add people takes only the kinds of people the site allows
+ * (`FolderShareView.people`), and a member of another kind is shown as having no access.
  */
 
 import type { ShareRequest } from '@openartifactsai/protocol';
@@ -12,6 +13,7 @@ import { ConfirmDialog, Dialog } from '@openartifactsai/ui';
 import { Link } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddPeople, Circle, CloudAccess, CloudOwnerRow, CopyLinkButton, Label, LayersContext, LinkRow, MemberRow, ROLE_NAME, ROW, type AskSpec, type Layers, type ShareActions } from '../../components/CloudShare.tsx';
+import { peopleKindsOf } from '../../lib/cloud.ts';
 import { copyText } from '../../lib/format.ts';
 import { applyFolderShareChange, FOLDER_ACCESS, folderShareAsView, folderShareChange, inheritedAccess, readFolderShare, sendFolderShare } from '../../lib/folder-share.ts';
 import { t } from '../../lib/i18n.ts';
@@ -154,14 +156,15 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
   const manage = cloud.canManage;
   const role = folder.role ?? 'viewer';
   const above = inheritedAccess(view.inherited);
+  const kinds = peopleKindsOf(view.people);
   const linksShown = cloud.access === 'link' && ROLES.some((r) => asView.links[r]);
   return (
     <div data-folder-share={manage ? 'manage' : 'read'}>
-      {manage ? <AddPeople share={share} /> : null}
+      {manage ? <AddPeople share={share} kinds={kinds} /> : null}
       <Label>{t('peopleWithAccess')}</Label>
       <CloudOwnerRow cloud={cloud} share={share} />
       {cloud.members.map((member) => (
-        <MemberRow key={member.id} member={member} canManage={manage} share={share} removeBody={t('folderRemoveMemberBody')} />
+        <MemberRow key={member.id} member={member} canManage={manage} share={share} removeBody={t('folderRemoveMemberBody')} kinds={kinds} />
       ))}
       {manage && !cloud.members.length ? <div className="pb-0.5 pt-1.5 text-xs text-fg-muted">{t('noMembers')}</div> : null}
       {above.length ? (
@@ -171,7 +174,7 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
             <div key={from.id} data-folder-inherited-from={from.id}>
               <div className="mb-0.5 text-xs font-medium text-fg-muted">{t('folderInheritedFrom', { name: from.name })}</div>
               {from.members.map((member) => (
-                <MemberRow key={member.id} member={member} canManage={false} share={share} />
+                <MemberRow key={member.id} member={member} canManage={false} share={share} kinds={kinds} />
               ))}
               {from.link ? (
                 <div className={ROW}>

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
-import { LINK_API_PREFIX, LINK_ROUTES, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { ARTIFACT_HEADER } from '../src/room.ts';
@@ -49,7 +49,7 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 5 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8 };
 
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {
@@ -201,6 +201,39 @@ test('health answers on any host without a session; HEAD has no body', async () 
     assert.equal((await app.fetch(HEALTH_PATH, { method: 'HEAD' })).status, 200);
     const onContent = await app.fetch(`http://art-0000000000.content.localhost:4900${HEALTH_PATH}`);
     assert.equal(onContent.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the discovery document: on the app origin only, public, built from the site\'s settings', async () => {
+  const app = await makeApp({
+    env: { OA_APP_ORIGIN: 'https://oa.someone.workers.dev', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_SITE_NAME: 'Acme', OA_SITE_ICON: 'https://example.com/icon.png', OA_PUBLIC_ACCESS: 'false', OA_LINK_MAX_ROLE: 'commenter' },
+  });
+  try {
+    const ada = await app.person('Ada');
+    for (const cookie of [undefined, ada.cookie]) {
+      const response = await app.fetch(SITE_DISCOVERY_PATH, cookie ? { cookie } : {});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*');
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
+      assert.equal(response.headers.get('set-cookie'), null);
+      const read = readSiteDiscovery(await response.json(), 'https://oa.someone.workers.dev');
+      assert.ok('discovery' in read, 'problem' in read ? read.problem : '');
+      assert.equal(read.discovery.site.name, 'Acme');
+      assert.equal(read.discovery.site.icon, 'https://example.com/icon.png');
+      assert.deepEqual(read.discovery.live?.access, ['restricted', 'link']);
+      assert.deepEqual(read.discovery.live?.roles, ['viewer', 'commenter']);
+      assert.equal(read.discovery.live?.api, `https://oa.someone.workers.dev${LINK_API_PREFIX}`);
+      assert.equal(read.discovery.snapshot, undefined);
+    }
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'HEAD' })).status, 200);
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'POST', body: '{}', origin: null })).status, 405);
+    // Not on a content host, and not on another name of the zone.
+    const content = await app.fetch(`https://art-0000000000000000.example.com${SITE_DISCOVERY_PATH}`);
+    assert.equal(content.status, 404);
+    assert.doesNotMatch(await content.text(), /open_artifacts/);
+    assert.equal((await app.fetch(`https://login.example.com${SITE_DISCOVERY_PATH}`)).status, 421);
   } finally {
     await app.close();
   }
@@ -374,6 +407,49 @@ test('an administrator mints a preset Link token (the CLI\'s link-token); nobody
     assert.deepEqual(await (await revoke(admin.cookie, body.id)).json(), { revoked: body.id, already: true });
     const audit = await app.catalog.driver.all<{ action: string }>("SELECT action FROM audit WHERE action LIKE 'link.token_%'");
     assert.deepEqual(audit.map((row) => row.action).sort(), ['link.token_issued', 'link.token_revoked']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('on the Worker a linked computer reads and changes its own artifact\'s sharing (link.share), with the share scope only', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const board = await app.artifact(ada.user, { title: 'Retro' });
+    const bobs = await app.artifact(bob.user, { title: 'Bob\'s' });
+    const issue = async (scopes: string[]): Promise<Record<string, string>> => ({
+      authorization: `Bearer ${(await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Ada laptop', scopes, accessTtlMs: 3600_000 })).accessToken}`,
+    });
+    const withShare = await issue(['link', 'share']);
+    const linkOnly = await issue(['link']);
+    const share = `${LINK_API_PREFIX}${LINK_ROUTES.share}`;
+
+    const hello = (await (await app.fetch(`${LINK_API_PREFIX}${LINK_ROUTES.hello}`, { headers: withShare })).json()) as { features?: { share?: number }; scopes?: string[] };
+    assert.equal(hello.features?.share, 1);
+    assert.deepEqual(hello.scopes, ['link', 'share']);
+
+    const read = await app.fetch(`${share}?id=${board.id}`, { headers: withShare });
+    assert.equal(read.status, 200);
+    const site = async (): Promise<unknown> => (await app.fetch(`/api/open-artifacts.artifact.share?id=${board.id}`, { cookie: ada.cookie })).json();
+    assert.deepEqual(await read.json(), await site());
+
+    const changed = await app.fetch(share, { body: { id: board.id, access: 'link', members: { 'email:new@example.org': 'viewer' } }, origin: null, headers: withShare });
+    assert.equal(changed.status, 200, await changed.clone().text());
+    const view = (await changed.json()) as { cloud?: { access: string; members: Array<{ id: string }> } };
+    assert.equal(view.cloud?.access, 'link');
+    assert.ok(view.cloud?.members.some((m) => m.id === 'email:new@example.org'));
+    assert.deepEqual(view, await site());
+    const audit = (await app.catalog.listAudit({ artifactId: board.id })).filter((row) => row.action === 'share.change');
+    assert.deepEqual(audit.map((row) => [row.actorKind, (row.detail as { via?: string }).via, (row.detail as { device?: string }).device]), [['agent', 'link', 'Ada laptop']]);
+
+    const missing = await app.fetch(`${share}?id=${board.id}`, { headers: linkOnly });
+    assert.equal(missing.status, 403);
+    assert.equal(((await missing.json()) as { code: string }).code, 'scope_missing');
+    assert.equal((await app.fetch(`${share}?id=${bobs.id}`, { headers: withShare })).status, 404);
+    assert.equal((await app.fetch(share, { body: { id: bobs.id, access: 'public' }, origin: null, headers: withShare })).status, 404);
+    assert.equal((await app.catalog.getArtifact(bobs.id))!.generalAccess, 'restricted');
   } finally {
     await app.close();
   }

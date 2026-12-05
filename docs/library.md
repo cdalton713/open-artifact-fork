@@ -145,7 +145,11 @@ Share panel, for a folder:
 
 1. **Add people.** Type an email address, or `@domain` for everyone at a domain, choose their role (**Viewer**,
    **Commenter** or **Editor**) and click **Add**. Under **People with access** each person's role has a menu to change
-   it, and **Remove access** takes them off (it asks first).
+   it, and **Remove access** takes them off (it asks first). The site decides which kinds of people a folder can be
+   shared with by name, as for an artifact ([`OA_SHARE_PEOPLE`](hosting.md#roles-and-sharing)): on a site that shares
+   by email address only, the field says so and refuses a whole domain before anything is sent; on one that names
+   nobody, there is no field. Someone added before whose kind the site no longer allows is greyed, says they no longer
+   have access, and offers only Remove.
 2. **General access.** **Restricted**: only the people added can open it. **Anyone with the link**: a person who is
    signed in and opens one of its links gets that link's role. There is no public access for a folder.
 3. **Invite links.** With **Anyone with the link**, each role (**Can view**, **Can comment**, **Can edit**) has a link:

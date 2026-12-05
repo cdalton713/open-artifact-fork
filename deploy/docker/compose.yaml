@@ -31,6 +31,8 @@ services:
       OA_SIGNING_KEYS: ${OA_SIGNING_KEYS:?set OA_SIGNING_KEYS in .env}
       OA_OWNER_KEY: ${OA_OWNER_KEY:-}
       OA_OWNER_NAME: ${OA_OWNER_NAME:-}
+      OA_SITE_NAME: ${OA_SITE_NAME:-}
+      OA_SITE_ICON: ${OA_SITE_ICON:-}
       OA_AUTH: ${OA_AUTH:-}
       OA_OWNERS: ${OA_OWNERS:-}
       OA_SIGNUP: ${OA_SIGNUP:-invite}

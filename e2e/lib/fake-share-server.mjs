@@ -72,6 +72,8 @@ export async function startFakeShareServer(options = {}) {
     privacy_url: '',
   };
   const accountLimits = { shares: 100, total_bytes: 1024 * 1024 * 1024, share_bytes: meta.limits.share_bytes, file_bytes: meta.limits.file_bytes, files: meta.limits.files, new_shares_per_day: 50, ...options.accountLimits };
+  /** `capabilities` in `GET /api/v1/me`: changed with `setCapabilities` (a plan that changed). */
+  let capabilities = options.capabilities;
   const user = options.user ?? { id: 'usr_1', name: 'Pat' };
   /** device_code → { user_code, state: 'pending'|'approved'|'denied'|'expired', name } */
   const devices = new Map();
@@ -167,6 +169,8 @@ export async function startFakeShareServer(options = {}) {
     updated_at: s.updated_at,
     content: s.status === 'live' && s.live ? { id: s.live.id, origin: `http://${s.live.id}.share.localhost`, viewer: s.live.viewer, files: s.live.files.length, bytes: s.live.files.reduce((n, f) => n + f.size, 0) } : null,
     ...(s.removed_reason ? { removed_reason: s.removed_reason } : {}),
+    // Where its page redirects (a snapshot turned into a live artifact); an older service (`liveUrl: false`) has no field.
+    ...(options.liveUrl === false ? {} : { live_url: s.live_url ?? null }),
   });
 
   const send = (res, status, body, headers = {}) => {
@@ -275,6 +279,11 @@ export async function startFakeShareServer(options = {}) {
       }
     };
     if (method === 'GET' && path === '/api/v1/meta') return send(res, 200, meta);
+    // A site's discovery document (`/.well-known/open-artifacts`): served only when the test gives one (a function gets
+    // this server's origin), as an older share service has none.
+    if (method === 'GET' && path === '/.well-known/open-artifacts' && options.discovery) {
+      return send(res, 200, typeof options.discovery === 'function' ? options.discovery(origin) : options.discovery);
+    }
     if (method === 'GET' && path === '/device') {
       const code = String(url.searchParams.get('code') ?? '').replace(/[^0-9A-Z-]/g, '');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Sign in</title><p>Code ${code}</p>`);
@@ -324,7 +333,13 @@ export async function startFakeShareServer(options = {}) {
     }
     if (method === 'GET' && path === '/api/v1/me') {
       const mine = [...shares.values()].filter((s) => s.status === 'live' || s.status === 'pending');
-      return send(res, 200, { user: who.user, device: who.device, limits: accountLimits, usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) } });
+      return send(res, 200, {
+        user: who.user,
+        device: who.device,
+        limits: accountLimits,
+        ...(capabilities !== undefined ? { capabilities } : {}),
+        usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) },
+      });
     }
     if (method === 'POST' && path === '/api/v1/device/revoke') {
       tokens.delete(auth.replace(/^Bearer /, ''));
@@ -360,6 +375,12 @@ export async function startFakeShareServer(options = {}) {
       if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.');
       if (typeof body?.title === 'string') share.title = body.title.slice(0, 200);
       if (typeof body?.allow_copy === 'boolean') share.allow_copy = body.allow_copy;
+      if (body?.live_url !== undefined) {
+        // An older service does not know the field.
+        if (options.liveUrl === false) return fail(res, 400, 'invalid_request', 'Unknown field: live_url.');
+        if (body.live_url !== null && (typeof body.live_url !== 'string' || !/^https?:\/\//.test(body.live_url))) return fail(res, 400, 'invalid_request', 'live_url: an http(s) address or null');
+        share.live_url = body.live_url;
+      }
       return send(res, 200, { share: shareView(share) });
     }
     if (rest === '' && method === 'DELETE') {
@@ -444,6 +465,9 @@ export async function startFakeShareServer(options = {}) {
     contentRequests,
     shares,
     tokens,
+    setCapabilities: (next) => {
+      capabilities = next;
+    },
     approve: () => {
       const d = pendingDevice();
       if (d) d.state = 'approved';

@@ -48,6 +48,8 @@ process.env.OPEN_ARTIFACTS_ORCA = 'off';
 // Runtime updates (runtime.ts) never reach the network or this computer's policy: a registry nothing listens on
 // (tests that update start their own), no machine policy file, no user .npmrc.
 process.env.OPEN_ARTIFACTS_REGISTRY = 'http://127.0.0.1:9/';
+// The official site (`sites.ts`): an address nothing listens on, so reading what a site offers never reaches the web.
+process.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = 'http://127.0.0.1:9';
 process.env.OPEN_ARTIFACTS_MACHINE_POLICY = join(TEST_HOME, 'no-machine-policy.json');
 process.env.NPM_CONFIG_USERCONFIG = join(TEST_HOME, 'no-npmrc');
 delete process.env.OPEN_ARTIFACTS_RUNTIME_UPDATE;

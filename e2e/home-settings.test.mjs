@@ -97,6 +97,8 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       OPEN_ARTIFACTS_INSTALLED_TYPES: path.join(tmp, 'installed-types'),
       OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
       OPEN_ARTIFACTS_PORT: String(port),
+      // Settings → Sharing reads the official site: here a port nobody listens on, so nothing leaves this computer.
+      OPEN_ARTIFACTS_OFFICIAL_SITE_URL: `http://127.0.0.1:${await freePort()}`,
     });
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
     ctx.daemon = await startDaemon({ port, idleMs: 0, quiet: true, browse: null, harnessCli: async () => [] });
@@ -125,14 +127,14 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.equal(await page.evaluate("!!document.querySelector('.oa-tabbar .oa-tools .oa-tool[aria-label=\"Sort and filter\"]')"), true);
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=open-settings]')"), false, 'the gear is gone');
       const entries = await historyLength(page);
-      // The Settings tab: the first section (Models), in a new history entry.
+      // The Settings tab: the first section (Sharing), in a new history entry.
       await clickOn(page, '[data-testid=tab-settings]');
-      assert.ok(await page.waitFor(SECTION('models'), 10000), 'Settings → Models is on screen');
+      assert.ok(await page.waitFor(SECTION('sharing'), 10000), 'Settings → Sharing is on screen');
       // The title and the tabs stay, Settings now the one on screen; the library's tools are not there.
       assert.equal(await page.evaluate("document.querySelector('.oa-heading h1')?.textContent"), 'Open Artifacts');
       assert.deepEqual(await page.evaluate(TABS), [['Artifacts', null], ['Settings', 'page']]);
       assert.equal(await page.evaluate("document.querySelectorAll('.oa-tabbar .oa-tools .oa-tool').length"), 0);
-      assert.equal(await address(page), '/#settings/models');
+      assert.equal(await address(page), '/#settings/sharing');
       assert.equal(await historyLength(page), entries + 1, 'the library stays one Back away');
       // Another section takes the same entry's place.
       await clickOn(page, '.oa-set-nav-item[data-section=types]');
@@ -178,14 +180,14 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
     try {
       // The Artifacts tab: the library again, and the address without the settings.
       await clickOn(page, '[data-testid=tab-settings]');
-      assert.ok(await page.waitFor(SECTION('models'), 10000));
+      assert.ok(await page.waitFor(SECTION('sharing'), 10000));
       await clickOn(page, '[data-testid=tab-artifacts]');
       assert.ok(await page.waitFor(LIBRARY, 10000), 'the Artifacts tab shows the library');
       assert.ok(await page.waitFor("location.hash === ''", 5000), `the address: ${await address(page)}`);
 
       // The browser's Back, from another section.
       await clickOn(page, '[data-testid=tab-settings]');
-      assert.ok(await page.waitFor(SECTION('models'), 10000));
+      assert.ok(await page.waitFor(SECTION('sharing'), 10000));
       await clickOn(page, '.oa-set-nav-item[data-section=access]');
       assert.ok(await page.waitFor(SECTION('access'), 10000));
       await travel(page, -1);

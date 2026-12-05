@@ -320,13 +320,17 @@ const LATER_ITEMS = [
   (PDF, PPTX, PNG, …), \`panel: "export"\`. Only the person changes how an artifact is shared; never make share links
   yourself.`,
   `Publishing to a site, publishing a dashboard's data and connecting a site are the person's decisions too: do not run
-  \`open-artifacts publish\`, \`unpublish\` or \`remote\` commands, or call the daemon for them; ask the person, who does it
-  from the Share panel or their own terminal.`,
+  \`open-artifacts publish\`, \`unpublish\`, \`remote\`, \`site\` or \`share --site\` commands (the newer spellings of the same
+  steps), change the \`sharing\` settings, or call the daemon for them; ask the person, who does it from the Share panel
+  or their own terminal.`,
   `Sharing an artifact to the web (a read-only link anyone can open) is the person's alone: you have no tool for it, and
-  \`open-artifacts share\` and \`open-artifacts account login\` refuse inside your session. When they want a web link, open
+  \`open-artifacts share\`, \`open-artifacts account login\` and \`open-artifacts site add | login | remove | default | enable | disable\` refuse inside your session. When they want a web link, open
   the Share panel for them (\`panel: "share"\`, its "Anyone with the link" section) or tell them to run
   \`open-artifacts share <id>\` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   \`web_share\` says so; tell the person.`,
+  `A share call that answers \`scope_missing\` needs this computer connected again: the person runs
+  \`open-artifacts site login <site>\`. One that answers \`upgrade_required\`: tell the person and give them its
+  address (\`current.url\`); do not try another way.`,
   `**A copy link** (\`https://…/a/<id>/copy\`) is an artifact someone shared to the web:
   \`Artifact {action: "import", source: "<the link>"}\` (or \`open-artifacts import <the link>\`) makes a local copy
   of it, a new artifact of this computer that opens for the person. The share page's own link (\`…/a/<id>\`) works too,

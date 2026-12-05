@@ -205,6 +205,22 @@ describe('making a local copy of an artifact shared to the web', { skip: skipFor
     const listed = share.live.files.map(f => `${f.path}${f.source ? ` <- ${f.source}` : ''}`);
     assert.ok(listed.includes(`_blob/${BLOB} <- _blobs/${BLOB}.png`), listed.join('\n'));
     assert.ok(listed.includes('project/assets/team photo.png'), listed.join('\n'));
+    // The older `share.endpoint` is a site of its own, the default one; the share is on it, as `site` and the list say.
+    const sites = await cli(['site', 'list', '--json']);
+    assert.equal(sites.code, 0, sites.stderr);
+    const view = JSON.parse(sites.stdout);
+    assert.deepEqual(view.sites.slice(0, 2).map(s => s.id), ['local', 'official']);
+    const site = view.sites.find(s => s.url === ctx.fake.origin);
+    assert.ok(site, sites.stdout);
+    assert.equal(view.defaultSite, site.id);
+    assert.deepEqual(site.signedIn, ['snapshot']);
+    assert.equal(site.shared, 1);
+    const status = await cli(['share', ctx.deck.id, '--status', '--site', site.id]);
+    assert.equal(status.code, 0, status.stderr);
+    assert.match(status.stdout, new RegExp(`${site.id}\tsnapshot\tshared\t${ctx.pageLink.replace(/[.]/g, '\\.')}`));
+    const listedHere = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts?sharing=shared`, { headers: { Authorization: `Bearer ${ctx.state.token}` } }).then(r => r.json());
+    const deck = listedHere.artifacts.find(a => a.id === ctx.deck.id);
+    assert.deepEqual(deck?.shares?.map(s => [s.site, s.sync, s.url]), [[site.id, 'snapshot', ctx.pageLink]]);
     // The copy link answers for whoever opens it without Open Artifacts, too.
     const text = await fetch(ctx.copyLink);
     assert.equal(text.status, 200);

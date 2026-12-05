@@ -3,7 +3,7 @@
  */
 import { FOLDER_LIMITS, webShareAccountUrl } from '@openartifactsai/protocol';
 import type { ArtifactRole, ArtifactView, FolderView, TypeView } from '@openartifactsai/protocol';
-import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, TypeTile } from './routes.ts';
+import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, PageShare, TypeTile } from './routes.ts';
 
 /**
  * The version a thumbnail was taken at. The daemon names it either by the stamp itself or by a URL carrying it as `v`
@@ -17,6 +17,18 @@ export function thumbnailStamp(value: string | null | undefined): string | null 
   } catch {
     return value;
   }
+}
+
+/** The sites an artifact is shared on, as the page keeps them: the site, how, and the link; anything else dropped. */
+function sharesOf(shares: readonly unknown[]): PageShare[] {
+  const out: PageShare[] = [];
+  for (const raw of shares) {
+    if (!raw || typeof raw !== 'object') continue;
+    const share = raw as { site?: unknown; sync?: unknown; url?: unknown };
+    if (typeof share.site !== 'string' || !share.site) continue;
+    out.push({ site: share.site, sync: share.sync === 'snapshot' ? 'snapshot' : 'live', url: typeof share.url === 'string' && share.url ? share.url : null });
+  }
+  return out;
 }
 
 /** One artifact of the daemon's library as the page reads one; `harness` is the host's: an owner of it is its session. */
@@ -37,6 +49,7 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     updatedAt: a.contentAt ?? a.updatedAt ?? created,
     pinned: !!a.pinned,
     shared: !!a.shared,
+    ...(Array.isArray(a.shares) ? { shares: sharesOf(a.shares) } : {}),
     webShare: a.webShare?.url ? { url: a.webShare.url, manage: webShareAccountUrl(a.webShare.endpoint) } : null,
     thumbnail: thumbnailStamp(a.thumbnail),
     ...(a.thumbnailPicked ? { picked: true } : {}),

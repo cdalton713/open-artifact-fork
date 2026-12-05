@@ -4,22 +4,27 @@
  *
  * Every role may read the share view (the export rule reads its settings); only a manager (the owner or a site
  * admin, signed in as a person) changes it, and a change is checked whole before any of it is applied.
+ *
+ * The owner's linked computer reads and changes it too (`link.share`, `core/link/routes.ts`), through the same
+ * {@link shareViewOf} and {@link changeShare}: the same checks, limits, guard, audit entry and events, with the
+ * computer (the Link token's agent principal) as who acted.
  */
 
 import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { shellPath } from '@openartifactsai/protocol';
 import { principalRef, refKey, type CachedAccess } from '../authz/access.ts';
-import { capRole, roleAtLeast } from '../authz/roles.ts';
+import { capRole, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
 import { readForm } from '../auth/owner-key.ts';
 import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
-import { authenticate, guestCookie } from '../auth/session.ts';
+import { authenticate, guestCookie, guestsOn } from '../auth/session.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { fetchSite, httpError, isTopLevelNavigation, json, readJson, serializeCookie, type Router } from '../http.ts';
-import type { ArtifactRow, GrantRecord, GrantSubjectKind, LinkRecord, Principal, UserRecord } from '../types.ts';
+import type { AgentPrincipal, ArtifactRole, ArtifactRow, GrantRecord, GrantSubjectKind, LinkRecord, Principal, UserPrincipal, UserRecord } from '../types.ts';
 import type { ShareChanges } from '@openartifactsai/host-plugin';
+import type { BaseCtx } from '../http.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
-import type { AppCtx } from './services.ts';
+import type { AppCtx, AppServices } from './services.ts';
 import { personOf, reach } from './views.ts';
 import { folderLinkVisit } from './folder-share.ts';
 
@@ -53,15 +58,55 @@ export function mayManage(access: Pick<CachedAccess, 'principal' | 'role'>): boo
   return access.principal.kind === 'user' && access.role === 'owner';
 }
 
+/**
+ * What reading and changing sharing needs: the app's context, or the Link's (its catalog and config, with the Link
+ * services' `events`, `refreshAccess` and `connected`).
+ */
+export type ShareCtx = BaseCtx & Pick<AppServices, 'events' | 'refreshAccess' | 'connected'> & Partial<Pick<AppServices, 'refreshAccessMany'>>;
+
+/** Most artifacts whose open pages are re-checked at the same time by {@link refreshArtifacts}. */
+const REFRESH_AT_ONCE = 8;
+
+/**
+ * After a change to who may open many artifacts at once: re-checks their open pages (which drops a page whose holder
+ * lost access) and tells the Library streams (`access-changed`). The catalog already raised their `grants_version`, so every next request is judged afresh whatever happens here. Where the
+ * platform re-checks many at once (`refreshAccessMany`: Cloudflare queues them in the hub), that one call; otherwise
+ * `refreshAccess` for each, a few at a time. A re-check that fails is logged, not thrown.
+ */
+export async function refreshArtifacts(ctx: ShareCtx, ids: Iterable<string>): Promise<void> {
+  const queue = [...new Set(ids)];
+  if (queue.length === 0) return;
+  if (ctx.refreshAccessMany) {
+    try {
+      await ctx.refreshAccessMany(queue);
+    } catch (error) {
+      ctx.log(`refreshing access of ${queue.length} artifact(s) failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    for (const id of queue) ctx.events.emit('access-changed', { id });
+    return;
+  }
+  const work = async (): Promise<void> => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      try {
+        await ctx.refreshAccess(id);
+      } catch (error) {
+        ctx.log(`refreshing access of ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      ctx.events.emit('access-changed', { id });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, queue.length) }, work));
+}
+
 // ---- the view ------------------------------------------------------------------------------------------------------
 
 /** The share link address of a token. */
-export function linkUrl(ctx: AppCtx, token: string): string {
+export function linkUrl(ctx: ShareCtx, token: string): string {
   return `${ctx.config.appOrigin}/s/${token}`;
 }
 
 /** The roles a link may have on this host (at most `linkMaxRole`). */
-export function linkRoles(ctx: AppCtx): ShareRole[] {
+export function linkRoles(ctx: ShareCtx): ShareRole[] {
   return SHARE_ROLES.filter((role) => roleAtLeast(ctx.config.linkMaxRole, role));
 }
 
@@ -69,7 +114,7 @@ export function linkRoles(ctx: AppCtx): ShareRole[] {
  * The artifact's links by role; a manager's first look makes the missing ones, on (decision 23): the general access
  * is the switch, so with `link` they work at once and with `restricted` they exist but let nobody in.
  */
-async function linksOf(ctx: AppCtx, artifactId: string, create: boolean): Promise<Map<ShareRole, LinkRecord>> {
+async function linksOf(ctx: ShareCtx, artifactId: string, create: boolean): Promise<Map<ShareRole, LinkRecord>> {
   const byRole = new Map<ShareRole, LinkRecord>();
   for (const link of await ctx.catalog.listLinks(artifactId)) byRole.set(link.role, link);
   if (create) {
@@ -118,8 +163,12 @@ export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'r
  * address of a link only while it works and only up to their own role, so nobody can hand out more than they have.
  */
 export async function shareView(ctx: AppCtx, access: CachedAccess): Promise<ShareView> {
-  const { artifact } = access;
-  const manager = mayManage(access);
+  return shareViewOf(ctx, access.artifact, { role: access.role, manager: mayManage(access) });
+}
+
+/** The share view of `artifact` for a viewer with `role` who manages it or not (see {@link shareView}). */
+export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: { role: ArtifactRole; manager: boolean }): Promise<ShareView> {
+  const { manager } = viewer;
   const linkMap = await linksOf(ctx, artifact.id, manager);
   const linksOn = artifact.generalAccess !== 'restricted';
   const links: ShareView['links'] = {};
@@ -127,7 +176,7 @@ export async function shareView(ctx: AppCtx, access: CachedAccess): Promise<Shar
     const link = linkMap.get(role);
     if (!link) continue;
     const on = link.enabled;
-    const showUrl = manager || (on && linksOn && roleAtLeast(access.role, role));
+    const showUrl = manager || (on && linksOn && roleAtLeast(viewer.role, role));
     const token = showUrl ? await ctx.catalog.linkToken(link.id) : null;
     links[role] = { on, ...(token ? { url: linkUrl(ctx, token) } : {}) };
   }
@@ -145,7 +194,8 @@ export async function shareView(ctx: AppCtx, access: CachedAccess): Promise<Shar
       joined: guest.joinedAt,
       ...(guest.seenAt ? { seen: guest.seenAt } : {}),
       online: online.has(refKey(guest.userId ? { kind: 'user', id: guest.userId } : { kind: 'guest', id: guest.id })),
-      active: link.enabled && linksOn,
+      // With `OA_GUESTS=false` a guest who joined by a name (not a signed-in person) cannot get in any more.
+      active: link.enabled && linksOn && (guest.userId !== null || guestsOn(ctx.config)),
     });
   }
 
@@ -190,7 +240,7 @@ type Step =
  * A member id (`user:`, `email:`, `domain:`, `group:<provider>:<name>`) as a grant subject, checked. `artifact` is what
  * is shared (an artifact, or a folder by its tree's owner): its owner is never a member.
  */
-export async function subjectOf(ctx: AppCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
+export async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
   const at = id.indexOf(':');
   const kind = at > 0 ? id.slice(0, at) : '';
   const value = at > 0 ? id.slice(at + 1) : '';
@@ -231,8 +281,17 @@ export async function subjectOf(ctx: AppCtx, artifact: Pick<ArtifactRow, 'ownerU
   }
 }
 
+/**
+ * The refusal of a share with a kind of people the site does not let artifacts (or library folders) be shared with
+ * (`OA_SHARE_PEOPLE`).
+ */
+export function peopleKindOff(kind: ReturnType<typeof peopleKindOf>, what: 'artifacts' | 'folders' = 'artifacts'): Error {
+  const whom = kind === 'email' ? 'a person by name or email address' : kind === 'domain' ? 'everyone at an email domain' : 'a sign-in group';
+  return httpError('not_granted', `This site does not let ${what} be shared with ${whom}.`, { status: 403 });
+}
+
 /** Checks a whole share change and turns it into steps; throws before anything changes. */
-async function checkChange(ctx: AppCtx, artifact: ArtifactRow, body: Record<string, unknown>): Promise<Step[]> {
+async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<string, unknown>): Promise<Step[]> {
   const steps: Step[] = [];
   if (body.lan !== undefined) {
     if (body.lan === true) throw httpError('unsupported', 'A cloud host has no local network sharing.', { status: 400 });
@@ -251,6 +310,8 @@ async function checkChange(ctx: AppCtx, artifact: ArtifactRow, body: Record<stri
     for (const [id, role] of entries) {
       if (role !== null && !isShareRole(role)) throw invalid('A member role is editor, commenter or viewer (null removes them).');
       const subject = await subjectOf(ctx, artifact, id, role !== null);
+      // A kind of people the site has turned off (`OA_SHARE_PEOPLE`) cannot be added or given another role; it can be removed.
+      if (role !== null && !peopleKindOn(ctx.config, subject.subjectKind)) throw peopleKindOff(peopleKindOf(subject.subjectKind));
       steps.push(role === null ? { kind: 'ungrant', ...subject } : { kind: 'grant', ...subject, role });
     }
   }
@@ -289,6 +350,9 @@ async function checkChange(ctx: AppCtx, artifact: ArtifactRow, body: Record<stri
         continue;
       }
       if (!isShareRole(role)) throw invalid('A guest role is editor, commenter or viewer (null removes them).');
+      if (guest.userId === null && !guestsOn(ctx.config)) {
+        throw httpError('unsupported', `This site lets people in through a link only when they are signed in, so ${guest.name} (who joined by giving a name) cannot be given a role. Remove them instead.`, { status: 400 });
+      }
       const turnedOn = steps.some((s) => s.kind === 'link' && s.role === role && s.on);
       if (!turnedOn && !links.some((l) => l.role === role && l.enabled)) throw httpError('conflict', `The ${role} link is off.`, { status: 409 });
       steps.push({ kind: 'guest', id, role });
@@ -298,7 +362,7 @@ async function checkChange(ctx: AppCtx, artifact: ArtifactRow, body: Record<stri
 }
 
 /** Applies checked steps, in the order the type server's LAN sharing does: links, resets, guests. */
-async function applyChange(ctx: AppCtx, artifact: ArtifactRow, steps: readonly Step[], by: string): Promise<void> {
+async function applyChange(ctx: ShareCtx, artifact: ArtifactRow, steps: readonly Step[], by: string): Promise<void> {
   const { catalog } = ctx;
   for (const step of steps) {
     switch (step.kind) {
@@ -367,7 +431,7 @@ export function shareChangesOf(steps: readonly Step[]): ShareChanges {
  * Tells the plugins about an applied change: `share.changed`, then one `share.invited` for each person or address
  * given a role they did not have a grant for before.
  */
-async function announceChange(ctx: AppCtx, artifact: ArtifactRow, by: Principal, steps: readonly Step[], changes: ShareChanges, before: readonly GrantRecord[]): Promise<void> {
+async function announceChange(ctx: ShareCtx, artifact: ArtifactRow, by: Principal, steps: readonly Step[], changes: ShareChanges, before: readonly GrantRecord[]): Promise<void> {
   const plugins = ctx.plugins;
   if (!plugins) return;
   const base = eventBase(artifact, by);
@@ -395,6 +459,38 @@ function auditDetail(body: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Who makes a share change: the person it is made for (the grants' creator), and who acted, as the guard, the
+ * events and the audit log name them: the person themselves on the site's Share panel, or their linked computer
+ * (its Link token's agent principal, whose `user` is the person) through `link.share`.
+ */
+export type ShareActor = { via: 'site'; principal: UserPrincipal } | { via: 'link'; principal: AgentPrincipal };
+
+/**
+ * Checks a whole share change (`body`, a {@link ShareRequest}), asks the guard (`guard`, called with the changes only
+ * when the site runs plugins: each route calls `guards.share` itself), then applies it, writes the audit entry,
+ * re-checks the open pages and tells the plugins. The caller has checked that `by` may manage the artifact. Throws
+ * before anything changes when any of it is refused.
+ */
+export async function changeShare(ctx: ShareCtx, artifact: ArtifactRow, by: ShareActor, body: Record<string, unknown>, guard: (changes: ShareChanges) => Promise<void>): Promise<void> {
+  const steps = await checkChange(ctx, artifact, body as Record<string, unknown> & Partial<ShareRequest>);
+  if (steps.length === 0) return;
+  const person = by.via === 'link' ? by.principal.user : by.principal;
+  const changes = ctx.plugins ? shareChangesOf(steps) : undefined;
+  if (changes) await guard(changes);
+  const before = ctx.plugins?.listens('share.invited') ? await ctx.catalog.listGrants(artifact.id) : [];
+  await applyChange(ctx, artifact, steps, person.id);
+  await ctx.catalog.appendAudit(
+    by.via === 'link'
+      ? // The person's linked computer: the token is the actor, the person and the computer's name are in the detail.
+        { actorKind: 'agent', actorId: by.principal.id, artifactId: artifact.id, action: 'share.change', detail: { ...auditDetail(body), via: 'link', user: person.id, device: by.principal.label } }
+      : { actorKind: 'user', actorId: person.id, artifactId: artifact.id, action: 'share.change', detail: auditDetail(body) },
+  );
+  await ctx.refreshAccess(artifact.id);
+  ctx.events.emit('access-changed', { id: artifact.id });
+  if (changes) await announceChange(ctx, artifact, by.principal, steps, changes, before);
+}
+
 /** Registers `GET`/`POST /api/open-artifacts.artifact.share`. */
 export function shareRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifact.share', async (request, ctx) => {
@@ -407,19 +503,10 @@ export function shareRoutes(router: Router<AppCtx>): void {
     const body = await readJson<unknown>(request, SHARE_BODY_BYTES);
     if (!isRecord(body) || typeof body.id !== 'string') throw invalid('The body is {id, …changes}.');
     const { access } = await reach(request, ctx, body.id);
-    if (!mayManage(access)) throw httpError('not_granted', 'Only the owner changes who may open this artifact.', { status: 403 });
-    const steps = await checkChange(ctx, access.artifact, body as Record<string, unknown> & Partial<ShareRequest>);
-    if (steps.length > 0) {
-      const changes = ctx.plugins ? shareChangesOf(steps) : undefined;
-      if (changes) await guards.share(ctx, access.principal, access.artifact, { changes });
-      const before = ctx.plugins?.listens('share.invited') ? await ctx.catalog.listGrants(access.artifact.id) : [];
-      await applyChange(ctx, access.artifact, steps, access.principal.kind === 'user' ? access.principal.id : 'unknown');
-      await ctx.catalog.appendAudit({ actorKind: 'user', actorId: access.principal.kind === 'user' ? access.principal.id : null, artifactId: access.artifact.id, action: 'share.change', detail: auditDetail(body) });
-      await ctx.refreshAccess(access.artifact.id);
-      ctx.events.emit('access-changed', { id: access.artifact.id });
-      if (changes) await announceChange(ctx, access.artifact, access.principal, steps, changes, before);
-    }
-    const after = await ctx.access.role(access.artifact.id, principalRef(access.principal));
+    const principal = access.principal;
+    if (!mayManage(access) || principal.kind !== 'user') throw httpError('not_granted', 'Only the owner changes who may open this artifact.', { status: 403 });
+    await changeShare(ctx, access.artifact, { via: 'site', principal }, body, (changes) => guards.share(ctx, principal, access.artifact, { changes, via: 'site' }));
+    const after = await ctx.access.role(access.artifact.id, principalRef(principal));
     if (!after) throw httpError('not_found', 'The artifact is gone.', { status: 404 });
     return json(await shareView(ctx, after));
   });
@@ -452,6 +539,15 @@ const LINK_WORDS = {
   },
 } satisfies Record<PageLanguage, unknown>;
 
+/**
+ * `OA_GUESTS=false`: someone not signed in who opens a working link (or posts its name form) is sent to sign in, with
+ * the link as where to come back to, so they join as the person they sign in as. No guest row, no cookie.
+ */
+function signInFirst(request: Request): Response {
+  const url = new URL(request.url);
+  return redirect(`${SIGN_IN_PATH}?${new URLSearchParams({ return_to: url.pathname + url.search })}`);
+}
+
 /** The link page for a link that does not let anyone in. */
 export async function goneLink(lang: PageLanguage): Promise<Response> {
   const w = LINK_WORDS[lang];
@@ -481,10 +577,11 @@ function destinationOf(request: Request, artifact: ArtifactRow): string {
 }
 
 /**
- * `/s/<token>` (a folder's link is `folder-share.ts`'s). A signed-in person joins at once (decision 20: a guest row with their user id, no cookie) unless
- * they already have at least the link's role. Anyone else: `GET` shows the name form (straight in for a guest
- * already in through this link); `POST` joins and sets the guest cookie (decision 18). A link that is off, reset,
- * over the host's maximum, or whose artifact is restricted, trashed or gone, "does not work".
+ * `/s/<token>` (a folder's link is `folder-share.ts`'s). A signed-in person joins at once (decision 20: a guest row
+ * with their user id, no cookie) unless they already have at least the link's role. Anyone else: `GET` shows the name form (straight in for a guest
+ * already in through this link); `POST` joins and sets the guest cookie (decision 18). With `OA_GUESTS=false` anyone
+ * else is sent to sign in, coming back to the link ({@link signInFirst}), and nothing is written. A link that is off,
+ * reset, over the host's maximum, or whose artifact is restricted, trashed or gone, "does not work".
  */
 export function linkRoutes(router: Router<AppCtx>): void {
   const handle = async (request: Request, ctx: AppCtx & { params: Record<string, string> }): Promise<Response> => {
@@ -529,6 +626,7 @@ export function linkRoutes(router: Router<AppCtx>): void {
       return redirect(to);
     }
 
+    if (!guestsOn(ctx.config)) return signInFirst(request);
     const current: Principal = auth.principal;
     if (request.method !== 'POST') {
       if (current.kind === 'guest' && current.link === link.id) return redirect(to);
@@ -560,3 +658,4 @@ export function linkRoutes(router: Router<AppCtx>): void {
   router.get('/s/:token', handle);
   router.post('/s/:token', handle);
 }
+

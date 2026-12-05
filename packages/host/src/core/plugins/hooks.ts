@@ -30,7 +30,10 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
   'artifact.import': ['POST /api/open-artifacts.artifacts.import'],
   'artifact.delete': ['POST /api/open-artifacts.artifacts.delete', 'POST /api/open-artifacts.artifacts.purge', 'POST /api/open-artifacts.link.unpublish', 'MCP Artifact delete'],
   'artifact.export': ['GET /api/open-artifacts.artifact.archive', 'GET /api/open-artifacts.link.export'],
-  'share.change': ['POST /api/open-artifacts.artifact.share'],
+  'share.change': [
+    'POST /api/open-artifacts.artifact.share',
+    'POST /api/open-artifacts.link.share',
+  ],
   'link.connect': ['POST /link/device (approve)'],
   'link.publish': ['POST /api/open-artifacts.link.import'],
   'type.publish': ['POST /api/open-artifacts.link.types.import'],

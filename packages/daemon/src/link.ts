@@ -40,6 +40,11 @@ import {
   type CloudSettings,
   type LinkDeviceStart,
   type LinkEvent,
+  type LinkHello,
+  LINK_ROUTES,
+  LINK_SHARE_SCOPE,
+  type ShareRequest,
+  type ShareView,
   type LinkRequestState,
   type LinkUser,
   type WakeItemIds,
@@ -60,6 +65,9 @@ import {
   type TypesUnpublishResponse,
   TYPE_PUBLISHER_HEADER,
   headerOrLegacy,
+  SITE_DISABLED,
+  WEB_SHARE_DISABLED,
+  sharingOf,
 } from '@openartifactsai/protocol';
 import type { Inbox } from './inbox.ts';
 import { inside, writeFileAtomic } from './paths.ts';
@@ -247,7 +255,7 @@ export interface RemoteStatus {
   code: RemoteErrorCode | null;
   /** While the host cannot be reached: says plainly that edits are queued on this computer ({@link queuedNote}). */
   note?: string;
-  /** The remote used when none is named (`settings.cloud.default`, or the only one); absent when it is not. */
+  /** The remote used when none is named (`sharing.defaultSite`, the older `cloud.default`, or the only one); absent when it is not. */
   default?: boolean;
   /** Added by an install-time preset (`OPEN_ARTIFACTS_REMOTE`, `preset.json`). */
   preset?: boolean;
@@ -342,10 +350,20 @@ export interface LinkHubOptions {
   log: (line: string) => void;
   version: string;
   fetch?: typeof fetch;
-  /** Saves a change to `settings.cloud` (the default remote) and makes it the settings in effect. */
+  /**
+   * Saves the person's change to the default site or to automatic publishing and makes it the settings in effect. The
+   * daemon writes it to `sharing.defaultSite` and `sharing.autoShare` (`null` clears the default).
+   */
   saveCloud?: (patch: { [K in keyof CloudSettings]?: CloudSettings[K] | null }) => void;
+  /**
+   * Where artifacts are published by themselves: the default site when it is a remote this computer is connected to
+   * (`sites.ts`), else `null`. Unset: {@link LinkHub.defaultRemote}.
+   */
+  autoSite?: () => string | null;
   /** Plain http is allowed for any host (`OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP=1`). */
   insecureHttp?: () => boolean;
+  /** An automatic publish of the artifact failed (what {@link LinkHub.autoState} answers changed): its Share panel is told. */
+  autoChanged?: (id: string) => void;
   /** Live data of published dashboards (`data-refresh.ts`): told of publishes, unpublishes and refresh requests. */
   data?: LinkDataHooks;
   /**
@@ -494,6 +512,10 @@ export class LinkHub {
   private readonly reportTries = new Map<string, number>();
   /** Whether a remote takes `link.requests` (its `hello`), and until when that answer is kept. */
   private readonly follows = new Map<string, { yes: boolean; until: number }>();
+  /** Each remote's last `link.hello` (in memory, read again when stale or after a sign-in): what it offers this token. */
+  private readonly hellos = new Map<string, { hello: LinkHello; at: number }>();
+  /** One `link.hello` at a time per remote. */
+  private readonly helloReads = new Map<string, Promise<LinkHello>>();
 
   constructor(options: LinkHubOptions) {
     this.o = options;
@@ -612,23 +634,36 @@ export class LinkHub {
 
   // ---- the default remote and presets --------------------------------------------------------------------------------
 
-  /** The remote used when none is named: `settings.cloud.default` while it exists, else the only remote, else `null`. */
+  /**
+   * The remote used when none is named: the default site (`sharing.defaultSite`, or the older `cloud.default`) while it
+   * is a remote that is not turned off, else the only remote that is not turned off, else `null`.
+   */
   defaultRemote(): string | null {
-    const names = Object.keys(this.remotes.list());
-    const chosen = this.o.settings().cloud?.default;
+    const sharing = sharingOf(this.o.settings());
+    const names = Object.keys(this.remotes.list()).filter((name) => sharing.sites[name]?.enabled !== false);
+    const chosen = sharing.defaultSite;
     if (chosen && names.includes(chosen)) return chosen;
     return names.length === 1 ? names[0]! : null;
   }
 
-  /** Whether new artifacts are published by themselves (`settings.cloud.publish`). */
+  /** Whether new artifacts are published by themselves (`sharing.autoShare`, or the older `cloud.publish`). */
   autoMode(): boolean {
-    return this.o.settings().cloud?.publish === 'auto';
+    return sharingOf(this.o.settings()).autoShare === 'auto';
   }
 
-  /** Makes a remote the default the first time one is added (a person's later choice is never replaced). */
+  /** Where an artifact is published by itself: {@link LinkHubOptions.autoSite}, else the default remote. */
+  private autoRemote(): string | null {
+    return this.o.autoSite ? this.o.autoSite() : this.defaultRemote();
+  }
+
+  /**
+   * Makes a remote the default the first time one is added, while no site is the default (a person's later choice is
+   * never replaced): a site already chosen, the official one among them, stays.
+   */
   private firstDefault(name: string): void {
-    const chosen = this.o.settings().cloud?.default;
-    if (chosen && this.remotes.get(chosen)) return;
+    const sharing = sharingOf(this.o.settings());
+    const chosen = sharing.defaultSite;
+    if (chosen && (this.remotes.get(chosen) || sharing.sites[chosen])) return;
     this.o.saveCloud?.({ default: name });
   }
 
@@ -766,6 +801,7 @@ export class LinkHub {
   /** {@link CloudStatus}. */
   cloudStatus(): CloudStatus {
     const name = this.defaultRemote();
+    const target = this.autoRemote();
     const pending = this.o.store
       .list()
       .filter((record) => record.autoPublish === 'pending' && !record.remote)
@@ -775,7 +811,7 @@ export class LinkHub {
           id: record.id,
           url: artifactUrl(record.id),
           title: record.title,
-          remote: name,
+          remote: target,
           attempts: state?.attempts ?? 0,
           lastError: state?.lastError ?? null,
           code: state?.lastError ? (state.lastCode ?? 'error') : null,
@@ -792,7 +828,7 @@ export class LinkHub {
    * marked to be published and the publish starts in the background; `true` then (the tool says so). Never throws.
    */
   created(record: ArtifactRecord): boolean {
-    if (!this.autoMode() || record.remote || record.autoPublish || this.o.localOnly?.(record) || this.o.siteType?.(record)) return false;
+    if (!this.autoMode() || !sharingOf(this.o.settings()).enabled || record.remote || record.autoPublish || this.o.localOnly?.(record) || this.o.siteType?.(record)) return false;
     try {
       this.o.store.update(record.id, { autoPublish: 'pending', updatedAt: record.updatedAt });
     } catch {
@@ -807,9 +843,19 @@ export class LinkHub {
     return record.autoPublish === 'pending' && !record.remote && this.autoMode();
   }
 
+  /**
+   * Where an artifact waiting to be published by itself stands, for the Share panel: the remote it goes to (`null`:
+   * none to go to), and the last failure, if the last try failed. `null` when it is not waiting.
+   */
+  autoState(record: ArtifactRecord): { remote: string | null; lastError: string | null; code: string | null } | null {
+    if (!this.autoPending(record)) return null;
+    const state = this.autos.get(record.id);
+    return { remote: this.autoRemote(), lastError: state?.lastError ?? null, code: state?.lastError ? (state.lastCode ?? 'error') : null };
+  }
+
   /** Where an artifact waiting to be published goes, for the tool's note: the default remote's host, or `null`. */
   autoTarget(): string | null {
-    const name = this.defaultRemote();
+    const name = this.autoRemote();
     return name ? (this.remotes.get(name)?.host ?? null) : null;
   }
 
@@ -836,7 +882,7 @@ export class LinkHub {
     }
     state.nextAt = null;
     state.running = (async () => {
-      const name = this.defaultRemote();
+      const name = this.autoRemote();
       try {
         if (!name) throw new OpenArtifactsError('not_found', 'There is no site to publish to.', { fix: 'Add one: open-artifacts remote add <name> <https://host>, or choose the default with open-artifacts remote default <name>.' });
         await this.publish(record, name);
@@ -859,10 +905,16 @@ export class LinkHub {
         }
         // A site that does not run this artifact (a page on an older site) refuses it every time: no retry until the
         // daemon starts again (the site may be updated by then).
-        if ((error as OpenArtifactsError).code === 'unsupported') {
-          if (this.autos.get(id) === state) this.autos.delete(id);
+        // Nor while sharing to the web, or that site, is turned off: the person turns it on again, and the next start
+        // (or the next sign-in) tries it.
+        const code = (error as OpenArtifactsError).code;
+        if (code === 'unsupported' || code === WEB_SHARE_DISABLED || code === SITE_DISABLED) {
+          // Kept without a timer, so the failure can still be shown; a later start or sign-in tries again.
+          state.nextAt = null;
+          this.o.autoChanged?.(id);
           return;
         }
+        this.o.autoChanged?.(id);
         if (!this.closed && this.autos.get(id) === state) {
           const wait = this.backoff(state.attempts - 1);
           state.nextAt = Date.now() + wait;
@@ -933,6 +985,8 @@ export class LinkHub {
           ...tokenFields(token),
         };
         this.remotes.set(name, remote);
+        // A new token: what it may do (its scopes) is read again.
+        this.hellos.delete(name);
         this.o.log(`link: signed in to ${name} (${host}) as ${token.user.name || token.user.id}`);
         const client = this.clients.get(name);
         if (client) {
@@ -1020,8 +1074,9 @@ export class LinkHub {
     this.clients.delete(name);
     this.handled.delete(name);
     this.approvalsTold.delete(name);
+    this.hellos.delete(name);
     this.remotes.remove(name);
-    if (this.o.settings().cloud?.default === name) this.o.saveCloud?.({ default: null });
+    if (sharingOf(this.o.settings()).defaultSite === name) this.o.saveCloud?.({ default: null });
     const left = this.defaultRemote();
     if (this.autoMode() && !left) {
       this.setCloud({ publish: 'manual' });
@@ -1100,9 +1155,144 @@ export class LinkHub {
 
   // ---- publishing ----------------------------------------------------------------------------------------------------
 
-  /** Whether the person lets the agent publish to `name` (`remotes.<name>.agentMayPublish` in settings). */
+  /** Whether the person lets the agent publish to `name` (`sharing.sites.<name>.agentMayPublish`, or the older `remotes.<name>.agentMayPublish`). */
   agentMayPublish(name: string): boolean {
-    return this.o.settings().remotes?.[name]?.agentMayPublish === true;
+    return sharingOf(this.o.settings()).sites[name]?.agentMayPublish === true;
+  }
+
+  /**
+   * Why nothing new may go to the remote `name` now, or `null`: this computer shares nothing to the web
+   * (`sharing.enabled: false`), or the site is turned off (`sharing.sites.<name>.enabled: false`). What is published
+   * there already keeps syncing, and can be taken off.
+   */
+  publishRefusal(name: string): OpenArtifactsError | null {
+    const sharing = sharingOf(this.o.settings());
+    if (!sharing.enabled) {
+      return new OpenArtifactsError(WEB_SHARE_DISABLED, 'Sharing to the web is turned off on this computer (sharing.enabled is false).', {
+        status: 403,
+        fix: 'The person turns it on: open-artifacts config set sharing.enabled true.',
+      });
+    }
+    if (sharing.sites[name]?.enabled === false) {
+      return new OpenArtifactsError(SITE_DISABLED, `The site ${name} is turned off on this computer.`, {
+        status: 403,
+        fix: `The person turns it on in the settings (Sharing), or runs open-artifacts site enable ${name}.`,
+      });
+    }
+    return null;
+  }
+
+  /**
+   * Forgets this computer's sign-in to the remote `name` (its tokens; the site cannot be told, Link has no revoke): the
+   * remote stays, and so does what is published there, which waits to sync until the next sign-in. `false` when it was
+   * not signed in.
+   */
+  signOut(name: string): boolean {
+    const stored = this.remotes.get(name);
+    if (!stored) throw new OpenArtifactsError('not_found', `No remote ${name}.`);
+    this.cancelSignIn(name);
+    this.streams.get(name)?.abort.abort();
+    this.streams.delete(name);
+    this.clients.delete(name);
+    this.hellos.delete(name);
+    if (!stored.refreshToken && !stored.accessToken) return false;
+    this.remotes.patch(name, { accessToken: null, refreshToken: null, expiresAt: null, user: null });
+    this.o.log(`link: signed out of ${name} (${stored.host})`);
+    return true;
+  }
+
+  /** A device sign-in to `name` waiting for the person's approval, or `null`. */
+  pendingSignIn(name: string): { user_code: string; verification_uri: string; verification_uri_complete: string; expires_at: string } | null {
+    const flow = this.flows.get(name);
+    if (!flow || flow.outcome || flow.expiresAt <= Date.now()) return null;
+    return {
+      user_code: flow.start.user_code,
+      verification_uri: flow.start.verification_uri,
+      verification_uri_complete: flow.start.verification_uri_complete,
+      expires_at: new Date(flow.expiresAt).toISOString(),
+    };
+  }
+
+  /** What the remote says this account has (`capabilities` in `link.hello`; `null` when it says nothing). */
+  async helloCapabilities(name: string): Promise<unknown> {
+    const hello = (await this.hello(name, 0)) as unknown as { capabilities?: unknown };
+    return hello && typeof hello === 'object' && 'capabilities' in hello ? (hello.capabilities ?? null) : null;
+  }
+
+  /**
+   * The name the site gives itself in its last `link.hello` (`site.name`, which a host may send), cut to one line of
+   * at most 80 characters; `null` when none was read or it gives none.
+   */
+  helloSiteName(name: string): string | null {
+    const site = (this.hellos.get(name)?.hello as { site?: { name?: unknown } } | undefined)?.site;
+    const raw = typeof site?.name === 'string' ? plainText(site.name, 80).trim() : '';
+    return raw || null;
+  }
+
+  /** The remote's `link.hello`, read again when it is older than `maxAgeMs` (one read at a time); kept in memory. */
+  hello(name: string, maxAgeMs = 5 * 60_000, timeoutMs?: number): Promise<LinkHello> {
+    const kept = this.hellos.get(name);
+    if (kept && Date.now() - kept.at <= maxAgeMs) return Promise.resolve(kept.hello);
+    let reading = this.helloReads.get(name);
+    if (!reading) {
+      const client = this.client(name);
+      reading = client
+        .json<LinkHello>(LINK_ROUTES.hello, timeoutMs ? { timeoutMs } : {})
+        .then((hello) => {
+          if (this.remotes.get(name)) this.hellos.set(name, { hello, at: Date.now() });
+          return hello;
+        })
+        .finally(() => this.helloReads.delete(name));
+      this.helloReads.set(name, reading);
+    }
+    return reading;
+  }
+
+  /**
+   * What this computer may do about sharing on the remote, as its last `link.hello` says (`null` when none was read):
+   * whether the site has `link.share` (`features.share`), and whether this computer's token has the `share` scope.
+   */
+  shareAccess(name: string): { offered: boolean; scoped: boolean } | null {
+    const kept = this.hellos.get(name)?.hello;
+    if (!kept) return null;
+    // A host from before `scopes` was said: `link` only.
+    const scopes = Array.isArray(kept.scopes) ? kept.scopes : ['link'];
+    return { offered: kept.features?.share === 1, scoped: scopes.includes(LINK_SHARE_SCOPE) };
+  }
+
+  /** Forgets the remote's last `link.hello` (a refusal said this computer's token is not what it said). */
+  forgetHello(name: string): void {
+    this.hellos.delete(name);
+  }
+
+  /** `GET link.share`: the published artifact's sharing on its site. */
+  shareView(record: ArtifactRecord, timeoutMs?: number): Promise<ShareView> {
+    if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    return this.client(record.remote.name).shareView(record.id, timeoutMs ? { timeoutMs } : {});
+  }
+
+  /** `POST link.share`: changes the published artifact's sharing on its site; the site's refusals as it said them. */
+  changeShare(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
+    if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    return this.client(record.remote.name).changeShare({ ...change, id: record.id });
+  }
+
+  /** How one published artifact syncs, as {@link status} lists it, or `null` when it is not published. */
+  artifactStatus(id: string): RemoteArtifactStatus | null {
+    const record = this.o.store.get(id);
+    if (!record?.remote) return null;
+    const state = this.syncs.get(id);
+    return {
+      id,
+      url: artifactUrl(id),
+      title: record.title,
+      view_url: record.remote.url,
+      syncedAt: record.remote.syncedAt,
+      lastSyncAt: state?.lastSyncAt ?? null,
+      pending: state?.pending ?? [],
+      lastError: state?.lastError ?? null,
+      code: state?.lastError ? (state.lastCode ?? 'error') : null,
+    };
   }
 
   /**
@@ -1116,6 +1306,8 @@ export class LinkHub {
       if (record.remote.name === name) return record;
       throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} is published to ${record.remote.name} already.`, { fix: 'Unpublish it first (open-artifacts unpublish <id>).' });
     }
+    const refused = this.publishRefusal(name);
+    if (refused) throw refused;
     const client = this.client(name);
     if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `not signed in to ${name}`, { fix: `Sign in again: open-artifacts remote add ${name} ${client.host}` });
     const page = this.o.needsPages?.(record) === true;

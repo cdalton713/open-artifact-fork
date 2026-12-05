@@ -507,7 +507,10 @@ shapes. This computer's daemon never sends or asks for any of it.
   any of it applies, and answers the new view. The view is `{ id, name, links, cloud, inherited }`: `links` and `cloud`
   as an artifact's `ShareView` (`cloud` has `url` (the folder's page, `/f/<id>`), `access`, `owner`, `members` and
   `canManage`, and no `settings`), and `inherited`, the shared folders above, nearest first and only those the reader has a
-  role on, each `{ id, name, access, members }`. Only the folder's owner or a site admin signed in as a person changes it
-  (403 `not_granted`); `guests`, `settings` and `lan` are refused as 400 (`invalid_argument`, `unsupported`).
+  role on, each `{ id, name, access, members }`; on a site that leaves a kind of people out (`OA_SHARE_PEOPLE`), also
+  `people`, the kinds it lets a folder be shared with by name, read as `ShellCloud.people` (absent: every kind; a member
+  of another kind gives nothing and is shown without access). Only the folder's owner or a site admin signed in as a
+  person changes it (403 `not_granted`, also for adding a member of a kind the site has turned off); `guests`,
+  `settings` and `lan` are refused as 400 (`invalid_argument`, `unsupported`).
 - A person with no role on a folder gets 404 `not_found` from every folder route. `folders/changed` goes only to signed-in
   people's event streams.

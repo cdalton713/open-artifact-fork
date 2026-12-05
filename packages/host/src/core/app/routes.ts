@@ -12,6 +12,9 @@
  * - a request that carries one of the app's cookies twice (cookie tossing from a sibling host) is handled without
  *   them, its sessions ended and the copies deleted ({@link guardAppOrigin}).
  *
+ * `GET /.well-known/open-artifacts` (the site's discovery document, `discovery.ts`) is answered before all of this: public,
+ * no cookie read or set.
+ *
  * A site's plugins answer `/plugins/<id>/…` ({@link answerPluginRoute}) before any of this: their routes take a
  * webhook's own `Authorization` header, and a route the plugin did not mark `public` refuses a write from another
  * origin; the security headers and a body cap ({@link PLUGIN_ROUTE_MAX_BYTES}) apply to them too.
@@ -19,12 +22,14 @@
 
 import { LINK_API_PREFIX } from '@openartifactsai/protocol';
 import { authRoutes, signInRefusedAnswer } from '../auth/routes.ts';
+import { signInMethodsProblem } from '../config.ts';
 import { authenticate, hasBearer } from '../auth/session.ts';
 import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
-import { LINK_SCOPE } from '../link/services.ts';
+import { LINK_SCOPE, LINK_SHARE_SCOPE } from '../link/services.ts';
 import { assertSameOrigin, errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
+import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
 import { asPageWhenNavigating } from './error-page.ts';
 import { folderShareRoutes } from './folder-share.ts';
 import { folderRoutes } from './folders.ts';
@@ -147,7 +152,8 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
   const presented = /^Bearer\s+(\S+)/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1];
   const record = presented ? await ctx.catalog.findAgentTokenByAccess(presented).catch(() => undefined) : undefined;
   const link = record?.scopes.includes(LINK_SCOPE) ?? false;
-  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE) ?? false;
+  // A Link token's own scopes (`link`, `share`) do not make it an MCP token; any other scope is an MCP one.
+  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE && scope !== LINK_SHARE_SCOPE) ?? false;
   const browser = 'This route takes a signed-in browser (or a share link\'s guest), with no Authorization header.';
   let message: string;
   let fix: string;
@@ -173,7 +179,7 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
 /** The app origin's handler: {@link appRouter} behind the origin rules of the module comment. */
 export function createAppHandler(options: { providers?: ProviderDeps; router?: Router<AppCtx> } = {}): Handler<AppCtx> {
   const router = options.router ?? appRouter(options);
-  return guardAppOrigin<AppCtx>(async (request, ctx) => {
+  const guarded = guardAppOrigin<AppCtx>(async (request, ctx) => {
     let response: Response;
     const plugin = await answerPluginRoute(request, ctx);
     if (plugin) return plugin;
@@ -192,4 +198,12 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     }
     return withAppHeaders(await asPageWhenNavigating(request, response), ctx.config);
   });
+  // The site's discovery document is public and cookie-free: answered ahead of the app's rules and its cookie guard.
+  return async (request, ctx) => {
+    // `OA_AUTH=[]` and no plugin that signs anyone in: a site nobody could enter says so on every request (the Node
+    // host refuses to start on it; this is where a Worker, which starts per request, reports it).
+    const problem = signInMethodsProblem(ctx.config, ctx.plugins);
+    if (problem) return new Response(`Open Artifacts is not configured: OA_AUTH: ${problem}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    return isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx);
+  };
 }

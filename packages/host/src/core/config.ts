@@ -9,16 +9,21 @@
  * | `OA_APP_ORIGIN` | `http://localhost:4900` |
  * | `OA_CONTENT_ORIGIN` | `http://{id}.content.localhost:4900` |
  * | `OA_SIGNING_KEYS` | required: comma-separated, each at least 32 characters; the first signs |
- * | `OA_AUTH` | `[{"kind":"owner-key"}]` (JSON array of `AuthConfig`) |
+ * | `OA_AUTH` | `[{"kind":"owner-key"}]` (JSON array of `AuthConfig`; `[]`: no built-in sign-in, plugins only) |
+ * | `OA_ACCOUNT_LINKING` | `email` (`email`, `off`): whether a new sign-in links to the user with its verified e-mail address |
  * | `OA_OWNERS` | none (comma-separated emails) |
  * | `OA_SIGNUP` | `invite` (`owners-only`, `invite`, `domain:<name>`, `open`) |
  * | `OA_LINK_MAX_ROLE` | `editor` |
  * | `OA_PUBLIC_ACCESS` | `true` |
+ * | `OA_SITE_NAME` | the app origin's host: the name a client shows for the site (at most 80 characters) |
+ * | `OA_SITE_ICON` | none: an https address of a picture for it |
  * | `OA_OWNER_KEY` | none: the owner-key sign-in secret, at least 24 characters (without it the host generates one) |
  * | `OA_OWNER_NAME` | none: the name the owner-key user starts with (`Owner`) |
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
  * | `OA_CONTENT_SAME_SITE` | `false`: `true` lets the content origin be on the app origin's registrable domain (one domain for both) |
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
+ * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
+ * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
  *
  * The content origin is on another site than the app origin (another registrable domain) unless
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
@@ -32,7 +37,7 @@
  */
 
 import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
-import type { AuthConfig, HostConfig, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
+import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
 export const DEFAULT_APP_ORIGIN = 'http://localhost:4900';
@@ -80,6 +85,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   if (signingKeys.some((key) => key.length < MIN_SIGNING_KEY_LENGTH)) throw new ConfigError('OA_SIGNING_KEYS', `every key must be at least ${MIN_SIGNING_KEY_LENGTH} characters.`);
 
   const auth = parseAuth(value('OA_AUTH'));
+  const accountLinking = parseAccountLinking(value('OA_ACCOUNT_LINKING'));
   const owners = (value('OA_OWNERS') ?? '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
   for (const email of owners) if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ConfigError('OA_OWNERS', `"${email}" is not an email address.`);
 
@@ -87,10 +93,14 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const linkMaxRole = value('OA_LINK_MAX_ROLE') ?? 'editor';
   if (!isShareRole(linkMaxRole)) throw new ConfigError('OA_LINK_MAX_ROLE', `must be editor, commenter or viewer, not "${linkMaxRole}".`);
   const publicAccess = parseBoolean('OA_PUBLIC_ACCESS', value('OA_PUBLIC_ACCESS') ?? 'true');
+  const guests = parseBoolean('OA_GUESTS', value('OA_GUESTS') ?? 'true');
+  const sharePeople = parseSharePeople(env.OA_SHARE_PEOPLE);
 
   const ownerKey = value('OA_OWNER_KEY');
   if (ownerKey !== undefined && ownerKey.length < MIN_OWNER_KEY_LENGTH) throw new ConfigError('OA_OWNER_KEY', `must be at least ${MIN_OWNER_KEY_LENGTH} characters (leave it unset and the host generates one).`);
   const ownerName = value('OA_OWNER_NAME');
+  const siteName = parseSiteName(value('OA_SITE_NAME'));
+  const siteIcon = parseSiteIcon(value('OA_SITE_ICON'));
   const typesPublish = parseTypesPublish(value('OA_TYPES_PUBLISH'), contentSameSite);
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
@@ -100,17 +110,66 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     contentOrigin,
     signingKeys,
     auth,
+    accountLinking,
     owners,
     signup,
     linkMaxRole,
     publicAccess,
+    guests,
+    sharePeople,
     typesPublish,
     sample,
+    ...(siteName !== undefined ? { siteName } : {}),
+    ...(siteIcon !== undefined ? { siteIcon } : {}),
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
   };
+}
+
+/** Every kind of people an artifact may be shared with by name, in the order the discovery document lists them. */
+export const SHARE_PEOPLE_KINDS: readonly SharePeopleKind[] = ['email', 'domain', 'group'];
+
+/**
+ * `OA_SHARE_PEOPLE`: a comma list of `email`, `domain` and `group`. Unset: all three. Set but empty, or `none`: none
+ * (nobody can be named). Listed once each, in {@link SHARE_PEOPLE_KINDS}' order; any other word is a configuration
+ * error naming the variable.
+ */
+export function parseSharePeople(text: string | undefined): SharePeopleKind[] {
+  if (text === undefined) return [...SHARE_PEOPLE_KINDS];
+  const words = text.split(',').map((word) => word.trim().toLowerCase()).filter(Boolean);
+  if (words.length === 0 || (words.length === 1 && words[0] === 'none')) return [];
+  for (const word of words) {
+    if (!(SHARE_PEOPLE_KINDS as readonly string[]).includes(word)) {
+      throw new ConfigError('OA_SHARE_PEOPLE', `lists email, domain and group, separated by commas (or is none), not "${word}".`);
+    }
+  }
+  return SHARE_PEOPLE_KINDS.filter((kind) => words.includes(kind));
+}
+
+/** The longest `OA_SITE_NAME`: what a client keeps of a site's name. */
+export const MAX_SITE_NAME_LENGTH = 80;
+
+/** `OA_SITE_NAME`: one line of at most {@link MAX_SITE_NAME_LENGTH} characters, no control characters. */
+function parseSiteName(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw new ConfigError('OA_SITE_NAME', 'must be one line of text.');
+  if (text.length > MAX_SITE_NAME_LENGTH) throw new ConfigError('OA_SITE_NAME', `must be at most ${MAX_SITE_NAME_LENGTH} characters.`);
+  return text;
+}
+
+/** `OA_SITE_ICON`: an https address (a picture, on any host), without a sign-in in it. */
+function parseSiteIcon(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ConfigError('OA_SITE_ICON', `"${text}" is not a URL.`);
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new ConfigError('OA_SITE_ICON', `must be an https address of a picture (https://example.com/icon.png), not ${text}`);
+  return url.href;
 }
 
 /**
@@ -240,7 +299,17 @@ function siteOf(url: URL): string {
   return `${url.protocol}//${labels.slice(-take).join('.')}`;
 }
 
-/** `OA_AUTH`: a JSON array of sign-in methods. */
+/** `OA_ACCOUNT_LINKING`: `email` (the default) or `off`. */
+function parseAccountLinking(text: string | undefined): AccountLinking {
+  const v = (text ?? 'email').toLowerCase();
+  if (v === 'email' || v === 'off') return v;
+  throw new ConfigError('OA_ACCOUNT_LINKING', `must be email or off, not "${text}".`);
+}
+
+/**
+ * `OA_AUTH`: a JSON array of sign-in methods. `[]` is no built-in method at all: people then sign in only through
+ * plugins, which the platform checks once the plugins are loaded ({@link signInMethodsProblem}).
+ */
 function parseAuth(text: string | undefined): AuthConfig[] {
   const variable = 'OA_AUTH';
   if (!text) return [{ kind: 'owner-key' }];
@@ -250,7 +319,7 @@ function parseAuth(text: string | undefined): AuthConfig[] {
   } catch {
     throw new ConfigError(variable, 'is not JSON (expected an array such as [{"kind":"owner-key"}]).');
   }
-  if (!Array.isArray(value) || value.length === 0) throw new ConfigError(variable, 'must be a non-empty JSON array of sign-in methods.');
+  if (!Array.isArray(value)) throw new ConfigError(variable, 'must be a JSON array of sign-in methods ([] for none: sign-in through plugins only).');
   const ids = new Set<string>();
   return value.map((entry: unknown, index): AuthConfig => {
     const where = `entry ${index}`;
@@ -315,6 +384,17 @@ function parseAuth(text: string | undefined): AuthConfig[] {
     ids.add(key);
     return out;
   });
+}
+
+/**
+ * Why the site has no way to sign in, or null when it has one (a sentence for a {@link ConfigError} on `OA_AUTH`): with `OA_AUTH=[]` (no built-in method) at least one
+ * running plugin must offer `auth.signIn` or `auth.authenticate`. Asked once the plugins are loaded: the Node host
+ * refuses to start on it, and the app handler answers every request with it (a Worker reports it there).
+ */
+export function signInMethodsProblem(config: Pick<HostConfig, 'auth'>, plugins: { hasSignIn?: boolean; hasAuthenticate?: boolean } | null | undefined): string | null {
+  if (config.auth.length > 0) return null;
+  if (plugins?.hasSignIn || plugins?.hasAuthenticate) return null;
+  return 'is [] (no built-in sign-in), but no plugin that runs offers auth.signIn or auth.authenticate, so nobody could sign in. List such a plugin in the plugin list (OA_PLUGINS), or give OA_AUTH a sign-in method.';
 }
 
 /**

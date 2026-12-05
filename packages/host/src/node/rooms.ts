@@ -82,6 +82,9 @@ export interface RoomsOptions {
   frames?: { types: SiteFrameTypes; network: PageNetwork; siteTypes?: NodeSiteTypes | null } | null;
 }
 
+/** Most artifacts {@link HostRooms.refreshMany} works on at the same time. */
+const REFRESH_AT_ONCE = 8;
+
 /** How long an artifact nobody uses stays open on the Node host: ten minutes. */
 export const ROOM_IDLE_CLOSE_MS = 10 * 60_000;
 
@@ -102,6 +105,12 @@ export interface HostRooms {
   refresh(id: string): Promise<void>;
   /** {@link refresh} for every artifact a page was opened for since the start (a plugin forgot every cached role). */
   refreshAll(): Promise<void>;
+  /**
+   * {@link refresh} for many artifacts at once (a folder's sharing changed, or one moved): forgets their cached roles,
+   * and works the holders' roles out again only for those with a page opened or connected now, a few at a time, so an
+   * artifact nobody has open costs no catalog read. Does not throw: a failure is logged.
+   */
+  refreshMany(ids: readonly string[]): Promise<void>;
   /** The principals that have a page of the artifact open now (each once). */
   connected(id: string): PrincipalRef[];
   /** Calls an action of the embedded type server on behalf of the host (`/__open-artifacts/actions/<name>`); the answer's JSON. */
@@ -154,7 +163,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
   const secret = randomBytes(32).toString('hex');
   const cache = new AccessCache(catalog, config, { ...options.access, now, ...(options.plugins ? { plugins: options.plugins } : {}) });
   const plugins = options.plugins;
-  /** The artifacts a page token was made for (what {@link HostRooms.refreshAll} goes through). */
+  /** The artifacts a page token was made for (what {@link HostRooms.refreshAll} and {@link HostRooms.refreshMany} go through). */
   const opened = new Set<string>();
 
   const rootOf = (id: string): string => {
@@ -474,6 +483,24 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
         await rooms.refresh(id);
         if (rooms.connected(id).length === 0) opened.delete(id);
       }
+    },
+
+    async refreshMany(ids) {
+      const queue: string[] = [];
+      for (const id of new Set(ids)) {
+        cache.invalidate(id);
+        if (opened.has(id) || rooms.connected(id).length > 0) queue.push(id);
+      }
+      const work = async (): Promise<void> => {
+        for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+          try {
+            await rooms.refresh(id);
+          } catch (error) {
+            log(`refreshing access of ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, queue.length) }, work));
     },
 
     connected(id) {

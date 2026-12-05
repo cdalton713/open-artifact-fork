@@ -3,13 +3,14 @@
  * artifacts this request's principals may see, fed by `HostEvents`.
  *
  * The principals are the signed-in person (or agent), plus each link guest whose cookie the request carries (the
- * Shell of a guest listens too), plus anonymous (public artifacts). An event about an artifact goes out when one of
- * them may open it now; an artifact the stream knew that nobody of them may open any more goes out as `removed`.
+ * Shell of a guest listens too; none with `OA_GUESTS=false`), plus anonymous (public artifacts). An event about an
+ * artifact goes out when one of them may open it now; an artifact the stream knew that nobody of them may open any
+ * more goes out as `removed`.
  */
 
 import { artifactIdOfLabel, type LibraryEvent } from '@openartifactsai/protocol';
 import { principalRef, type PrincipalRef } from '../authz/access.ts';
-import { authenticate } from '../auth/session.ts';
+import { authenticate, guestsOn } from '../auth/session.ts';
 import { httpError, parseCookies, type Ctx, type Router } from '../http.ts';
 import type { UserPrincipal } from '../types.ts';
 import type { AppServices } from './services.ts';
@@ -31,7 +32,8 @@ async function principalsOf(request: Request, ctx: EventStreamCtx): Promise<{ re
   const auth = await authenticate(request, ctx);
   if (auth.invalid.includes('bearer')) throw httpError('unauthorized', 'The access token is expired, revoked or unknown.', { status: 401 });
   const refs: PrincipalRef[] = [principalRef(auth.principal)];
-  if (auth.principal.kind === 'anonymous' || auth.principal.kind === 'user') {
+  // Guest cookies count only while the site lets guests in (`OA_GUESTS`).
+  if ((auth.principal.kind === 'anonymous' || auth.principal.kind === 'user') && guestsOn(ctx.config)) {
     for (const name of Object.keys(parseCookies(request.headers.get('cookie')))) {
       const label = GUEST_COOKIE.exec(name)?.[1];
       const id = label ? artifactIdOfLabel(label) : null;
