@@ -13,6 +13,8 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
+import type { ArtifactRole } from './type-server.ts';
+
 /** A library folder's id: `fld_` and the same kind of suffix as an artifact id's. */
 export const FOLDER_ID = /^fld_[0-9a-z]{10,40}$/;
 
@@ -53,6 +55,28 @@ export interface FolderView {
   shared: boolean;
   /** What can be done with it; this computer's own library allows everything but `share`. */
   can: FolderCan[];
+  /**
+   * A site's library only: the person's role on it (`owner` for their own tree and for a site admin; otherwise the
+   * highest a share or an opened link gives on it or a folder it is in). Absent on this computer's own library.
+   */
+  role?: ArtifactRole;
+  /** A site's library only: whose tree it is in, when that is someone else's. */
+  owner?: { id: string; name: string };
+}
+
+/**
+ * What moving something into or out of shared folders changes, on a site (`folders.move` answers it with
+ * `move_preview_required` until it is confirmed): the people (a person, an email, a domain or a group each) and the
+ * open links that reach it through the folders it would join (`gains`) or leave (`loses`), the names of the folder it
+ * is in now and the one it goes to (`null`: the top level), and a digest of those facts to confirm with: when any of
+ * them changes, so does the digest.
+ */
+export interface FolderMovePreview {
+  gains: { people: number; link: boolean };
+  loses: { people: number; link: boolean };
+  from: string | null;
+  to: string | null;
+  digest: string;
 }
 
 /**

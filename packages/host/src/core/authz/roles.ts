@@ -39,6 +39,12 @@ export interface EffectiveRoleOptions {
   userLinks?: readonly string[];
   /** The clock for grant expiry (default: now). */
   now?: Date;
+  /**
+   * The person's role on the folder the artifact is in, and what gave it (`folderRoles` in `folders.ts`): the
+   * artifact inherits it, `owner` (the tree's owner, on someone else's artifact) as `editor`. Absent or null: the
+   * artifact is in no folder, or the person has no role on it.
+   */
+  folder?: { role: ArtifactRole | null; reason: string } | null;
 }
 
 /**
@@ -53,7 +59,9 @@ export interface EffectiveRoleOptions {
  *    role while the link is enabled and `general_access` is `link` or
  *    `public` (a `restricted` artifact turns every link off), capped at
  *    `config.linkMaxRole`; the same for each link a signed-in user opened
- *    (`options.userLinks`, decision 20); for anyone, `viewer` when `general_access` is
+ *    (`options.userLinks`, decision 20); for a user, the role on the folder
+ *    the artifact is in (`options.folder`; `owner` of the tree counts as
+ *    `editor`); for anyone, `viewer` when `general_access` is
  *    `public` and the site allows public access (`public` never gives more
  *    than `viewer`).
  */
@@ -111,12 +119,19 @@ export function explainedRole(
   if (principal.kind === 'guest' && principal.artifact === artifact.id) better(linkRole(principal.link), 'the share link they joined through');
   if (principal.kind === 'user') for (const id of options.userLinks ?? []) better(linkRole(id), 'a share link they opened');
 
+  // What is in a folder inherits who may open the folder; the tree's owner edits what others put in it.
+  const folder = options.folder;
+  if (principal.kind === 'user' && folder?.role) {
+    better(folder.role === 'owner' ? 'editor' : folder.role, `the folder it is in: ${folder.reason}${folder.role === 'owner' ? ' (an editor of what others put in it)' : ''}`);
+  }
+
   if (artifact.generalAccess === 'public' && config.publicAccess) better('viewer', 'public access (anyone may view)');
 
   return { role: best, reason };
 }
 
-function grantMatches(grant: GrantRecord, user: UserPrincipal): boolean {
+/** Whether a share names the user: by id, by verified email or its domain, by group (an artifact's or a folder's). */
+export function grantMatches(grant: Pick<GrantRecord, 'subjectKind' | 'subject'>, user: UserPrincipal): boolean {
   switch (grant.subjectKind) {
     case 'user':
       return grant.subject === user.id;

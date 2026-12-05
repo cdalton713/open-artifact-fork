@@ -338,6 +338,71 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX request_states_outbox ON request_states (outbox_id)',
     ],
   },
+  {
+    version: 14,
+    name: 'library-folders',
+    // Library folders (`catalog/folders.ts`): each person's tree, one owner a tree (a folder made by an editor in
+    // someone else's folder is the tree owner's; `created_by` says who made it), and an artifact's place in it
+    // (`artifacts.folder_id`). Who may open a folder has tables of its own, shaped as the artifact's `grants`, `links`
+    // and link members (decision 20), so no query over those three by `artifact_id` changes; what is in a folder
+    // inherits them. Pins are per person, as an artifact's are.
+    statements: [
+      `CREATE TABLE folders (
+        id TEXT PRIMARY KEY,
+        owner_user TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        name TEXT NOT NULL,
+        parent_id TEXT,
+        general_access TEXT NOT NULL DEFAULT 'restricted',
+        description TEXT,
+        etag INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      'CREATE INDEX folders_owner ON folders (owner_user)',
+      'CREATE INDEX folders_parent ON folders (parent_id)',
+      'ALTER TABLE artifacts ADD COLUMN folder_id TEXT',
+      'CREATE INDEX artifacts_folder ON artifacts (folder_id)',
+      `CREATE TABLE folder_grants (
+        folder_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        role TEXT NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        PRIMARY KEY (folder_id, subject_kind, subject)
+      )`,
+      'CREATE INDEX folder_grants_subject ON folder_grants (subject_kind, subject)',
+      `CREATE TABLE folder_links (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_enc TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        UNIQUE (folder_id, role)
+      )`,
+      `CREATE TABLE folder_guests (
+        link_id TEXT NOT NULL,
+        folder_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        joined_at TEXT NOT NULL,
+        PRIMARY KEY (link_id, user_id)
+      )`,
+      // A person's folder links are read by person on every list; a folder's by folder when it is shared or deleted.
+      'CREATE INDEX folder_guests_user ON folder_guests (user_id)',
+      'CREATE INDEX folder_guests_folder ON folder_guests (folder_id)',
+      `CREATE TABLE folder_pins (
+        user_id TEXT NOT NULL,
+        folder_id TEXT NOT NULL,
+        pinned_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, folder_id)
+      )`,
+      'CREATE INDEX folder_pins_folder ON folder_pins (folder_id)',
+    ],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */
