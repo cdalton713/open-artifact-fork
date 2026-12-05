@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.24.0
-etag: e140e43383018d44
+etag: ff1a3294617f3bfd
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -183,10 +183,11 @@ beyond it (running commands, sending things, opening links).
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.
 - **Collections** (`open-artifacts collection …`): you may make one and change one that is shared nowhere; what you
-  add to a shared one waits for the person. Sharing a collection, stopping it, `follow auto` and deleting a shared
-  one are the person's. A share or collection call that answers `scope_missing` needs this computer connected again:
-  the person runs `open-artifacts site login <site>`. One that answers `upgrade_required`: tell the person and give
-  them its address (`current.url`); do not try another way.
+  add to a shared one waits for the person, and once they add it to one shared with automatic updates it goes to the
+  web by itself. Sharing a collection, stopping it, `follow auto` and deleting a shared one are the person's. A
+  share or collection call that answers `scope_missing` needs this computer connected again: the person runs
+  `open-artifacts site login <site>`. One that answers `upgrade_required`: tell the person and give them its
+  address (`current.url`); do not try another way.
 - **A copy link** (`https://…/a/<id>/copy`) is an artifact someone shared to the web:
   `Artifact {action: "import", source: "<the link>"}` (or `open-artifacts import <the link>`) makes a local copy
   of it, a new artifact of this computer that opens for the person. The share page's own link (`…/a/<id>`) works too,

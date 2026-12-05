@@ -10,6 +10,9 @@
 //      (`/a/<id>` 404), each at its address inside the collection (200).
 //  (b) A third deck of the project waits among the suggested ones; `collection add`, then `collection share` again:
 //      one upload, the same collection, three artifacts in order.
+//  (b2) With automatic updates on (`collection share --auto on`) a deck the person adds goes there by itself; with them
+//      off, a deck taken out is not sent, `collection show` says the shared copy is behind, and `--update` brings it
+//      level.
 //  (c) One member gets a link of its own (`share --own-link on`); another is stopped (`share --stop`): its share ends
 //      and it is hidden in the collection.
 //  (d) Inside an agent's session (`CLAUDECODE=1`) `collection share` is refused, and an add to the shared collection
@@ -75,6 +78,8 @@ describe('collections from the command line', { skip: skipFor('slides') }, () =>
       OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
       OPEN_ARTIFACTS_BROWSER: 'none',
       OPEN_ARTIFACTS_IDLE_MS: '0',
+      // A change to a collection shared with automatic updates goes after this many ms, not half a minute.
+      OPEN_ARTIFACTS_SHARE_AUTO_MS: '200',
       // The official site: an address nothing listens on.
       OPEN_ARTIFACTS_OFFICIAL_SITE_URL: 'http://127.0.0.1:9',
     };
@@ -187,6 +192,29 @@ describe('collections from the command line', { skip: skipFor('slides') }, () =>
     assert.deepEqual([...newShares], [shareOf(third).id], 'only the new deck went up');
     assert.equal(ctx.fake.collections.size, 1, 'the same collection');
     const [remote] = ctx.fake.collections.values();
+    assert.deepEqual(remote.items.map(i => i.share), ctx.decks.map(id => shareOf(id).id));
+  });
+
+  it('(b2) with automatic updates a deck added goes by itself; without them the collection reads as behind', T, async () => {
+    const on = await cli(['collection', 'share', ctx.id, '--site', 'team', '--auto', 'on']);
+    assert.equal(on.code, 0, on.stderr);
+    const deck = await ctx.deck('Deck auto');
+    const added = await json(['collection', 'add', ctx.id, deck]);
+    assert.ok(added.collection.items.some(i => i.artifact === deck));
+    const [remote] = ctx.fake.collections.values();
+    assert.ok(await until(() => remote.items.length === 4, 30000), 'sent by itself');
+    assert.equal(shareOf(deck).visibility, 'collection');
+    assert.equal((await json(['collection', 'show', ctx.id])).shares.team.behind, false);
+    const off = await cli(['collection', 'share', ctx.id, '--site', 'team', '--auto', 'off']);
+    assert.equal(off.code, 0, off.stderr);
+    // Off: taken out here, still listed there, and said to be behind.
+    await json(['collection', 'remove', ctx.id, deck]);
+    await sleep(1000);
+    assert.equal(remote.items.length, 4, 'nothing sent');
+    const shown = await cli(['collection', 'show', ctx.id]);
+    assert.match(shown.stdout, /Shared on team: http\S+; behind: the list/);
+    const level = await json(['collection', 'share', ctx.id, '--site', 'team', '--update', '--yes']);
+    assert.equal(level.collection.shares.team.behind, false);
     assert.deepEqual(remote.items.map(i => i.share), ctx.decks.map(id => shareOf(id).id));
   });
 

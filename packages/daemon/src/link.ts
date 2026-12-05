@@ -362,6 +362,8 @@ export interface LinkHubOptions {
   autoSite?: () => string | null;
   /** Plain http is allowed for any host (`OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP=1`). */
   insecureHttp?: () => boolean;
+  /** An automatic publish of the artifact failed (what {@link LinkHub.autoState} answers changed): its Share panel is told. */
+  autoChanged?: (id: string) => void;
   /** Live data of published dashboards (`data-refresh.ts`): told of publishes, unpublishes and refresh requests. */
   data?: LinkDataHooks;
   /**
@@ -841,6 +843,16 @@ export class LinkHub {
     return record.autoPublish === 'pending' && !record.remote && this.autoMode();
   }
 
+  /**
+   * Where an artifact waiting to be published by itself stands, for the Share panel: the remote it goes to (`null`:
+   * none to go to), and the last failure, if the last try failed. `null` when it is not waiting.
+   */
+  autoState(record: ArtifactRecord): { remote: string | null; lastError: string | null; code: string | null } | null {
+    if (!this.autoPending(record)) return null;
+    const state = this.autos.get(record.id);
+    return { remote: this.autoRemote(), lastError: state?.lastError ?? null, code: state?.lastError ? (state.lastCode ?? 'error') : null };
+  }
+
   /** Where an artifact waiting to be published goes, for the tool's note: the default remote's host, or `null`. */
   autoTarget(): string | null {
     const name = this.autoRemote();
@@ -897,9 +909,12 @@ export class LinkHub {
         // (or the next sign-in) tries it.
         const code = (error as OpenArtifactsError).code;
         if (code === 'unsupported' || code === WEB_SHARE_DISABLED || code === SITE_DISABLED) {
-          if (this.autos.get(id) === state) this.autos.delete(id);
+          // Kept without a timer, so the failure can still be shown; a later start or sign-in tries again.
+          state.nextAt = null;
+          this.o.autoChanged?.(id);
           return;
         }
+        this.o.autoChanged?.(id);
         if (!this.closed && this.autos.get(id) === state) {
           const wait = this.backoff(state.attempts - 1);
           state.nextAt = Date.now() + wait;

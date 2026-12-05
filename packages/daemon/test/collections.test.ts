@@ -121,7 +121,9 @@ test('the store: collections.json, an id, a cleaned title, items, sections, cove
   assert.equal(view.cover, b);
   assert.equal((await call(COLLECTIONS_ROUTES.update, { id: c.id, sections: ['A', 'A'] })).code, 'invalid_argument');
   view = (await items({ id: c.id, items: [{ artifact: b, section: 'Later' }, { artifact: a, hidden: true }] })).collection;
-  assert.deepEqual(view.items.map((i) => [i.artifact, i.section ?? null, i.hidden ?? false]), [[b, 'Later', false], [a, null, true]]);
+  // In the order shown: before the first section, then each section's.
+  assert.deepEqual(view.items.map((i) => [i.artifact, i.section ?? null, i.hidden ?? false]), [[a, null, true], [b, 'Later', false]]);
+  assert.deepEqual(JSON.parse(readFileSync(files.collections(), 'utf8')).collections.find((x: { id: string }) => x.id === c.id).items.map((i: { artifact: string }) => i.artifact), [a, b], 'kept so');
   assert.equal((await items({ id: c.id, items: [{ artifact: a, section: 'Nowhere' }] })).code, 'invalid_argument');
   assert.equal((await items({ id: c.id, add: [a], remove: [b] })).code, 'invalid_argument', 'one at a time');
   view = (await call<{ collection: CollectionView }>(COLLECTIONS_ROUTES.update, { id: c.id, sections: ['Intro'] })).collection;
@@ -139,6 +141,8 @@ test('the store: collections.json, an id, a cleaned title, items, sections, cove
 
 test('views: a missing artifact, what a project suggests, follow auto', async () => {
   const one = artifact('P one', { project });
+  // Made in another millisecond: the source's artifacts are in the order they were made.
+  await new Promise((done) => setTimeout(done, 5));
   const two = artifact('P two', { project });
   const c = (await create({ title: 'Project', source: { kind: 'project', project } })).collection;
   assert.deepEqual(c.items.map((i) => i.artifact), [one, two], 'every artifact of the source');

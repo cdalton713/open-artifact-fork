@@ -1053,8 +1053,12 @@ then the Link's `hello`, which wins. `syncStanding(caps, 'live') === 'upgrade'` 
 the share's `live_url` so its page redirects; a service without the field answers 400, which becomes a
 `SharesView.warnings` line and leaves the live share in place. Live to snapshot, in this order, stopping at the first
 failure with what was done: sync from the site, send the snapshot (update, or a new share), `setLiveUrl(null)`, then
-unpublish. A converted share (`record.share.live_url` and `record.remote` on the same site) shows as the live share with
-`ShareTarget.redirectedFrom`; stopping it stops the snapshot first. Each conversion is an `audit:` line.
+unpublish. A failure partway keeps its own code and carries `current: ShareConvertFailure` (`{ step, done }`); a
+warning also comes as `SharesView.warningDetails` with a `ShareWarningCode`. A converted share (`record.share.live_url`
+and `record.remote` on the same site) shows as the live share with `ShareTarget.redirectedFrom`; stopping it stops the
+snapshot first. Each conversion is an `audit:` line. An artifact waiting for automatic sharing (`LinkHub.autoState`)
+shows as `ShareSiteView.autoShare` on the card of the site it goes to; a failed try tells the panel
+(`LinkHubOptions.autoChanged` → `artifacts/changed`).
 
 **Collections** (`packages/daemon/src/collections.ts`, `cli-collections.ts`; protocol `collections.ts`): the person's
 collections in `<home>/collections.json`, routes `collections*` (`COLLECTIONS_ROUTES`, `Daemon.collectionsCall`), gated
@@ -1064,8 +1068,15 @@ is a `WebCollection` (`/collections`, `web-share-client.ts`) whose members are s
 says `features.collections`, `sync: 'live'` makes it the site's own under the same `col_` id
 (`link.collections`, with the `share` scope; a scope the computer lacks is `scope_missing`, fixed by `site login`): the
 members not live there yet are published first, then the whole list is put; access is changed through
-`link.collection.share` (`CollectionShareView.live[site].manage`: `here`, `reconnect` or `site`). Tests:
-`packages/daemon/test/collections.test.ts`, `two-way-site.test.ts` (with `test/fake-host.ts`), `e2e/collections.test.mjs`.
+`link.collection.share` (`CollectionShareView.live[site].manage`: `here`, `reconnect` or `site`). Items are kept and
+answered in the order shown (`shownOrder`: before the first section, then each section's). Every send records what it
+had (`CollectionShare.sent`, stripped from the view); `CollectionSiteShare.behind`/`behindBy` compare it with what a send
+would have now (`wanted`, `+<id>` for an artifact not there yet) and each snapshot member's `WebShareHub.status().behind`.
+A person's change to a collection shared with `auto` is sent by itself after `autoDelayMs` (`sendChanges` → `later`,
+never sharing anew; a refusal before the send is put in the progress). Every write emits `collections/changed`, every
+progress step `collections/progress` (`CollectionsLibraryEvent`, `Daemon.libraryEvent`: the Library stream only). Tests:
+`packages/daemon/test/collections.test.ts`, `collections-updates.test.ts`, `two-way-site.test.ts` (with
+`test/fake-host.ts`), `e2e/collections.test.mjs`.
 
 **A copy from a copy link** (`packages/daemon/src/share-copy.ts`; the link's parser `parseWebShareCopyLink` and the
 shapes in `packages/protocol/src/share.ts`). Anyone may make one, an agent included: it reads a share, it shares

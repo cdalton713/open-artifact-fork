@@ -709,7 +709,7 @@ export interface ShareTarget {
   /**
    * `live`: the site no longer lets this account share live (its plan changed; `SiteCaps.upgrade`), so the site keeps
    * the artifact read-only. Nothing is changed by itself: the person upgrades (`url`), or turns it back into a snapshot
-   * (`snapshot`: the site takes snapshots; `fix` is the command).
+   * (`snapshot`: the site takes snapshots; `fix` is the command). `message` names the site by its name ({@link SiteView.name}).
    */
   locked?: { code: 'upgrade_required'; message: string; fix: string; url?: string; snapshot: boolean };
 }
@@ -757,6 +757,36 @@ export interface ShareSiteView {
   manage?: 'here' | 'reconnect' | 'site';
   /** `live`, with `manage: 'here'`: the site's sharing state, as its own Share panel reads it (`link.share`). */
   sharing?: ShareView;
+  /**
+   * Automatic sharing (`sharing.autoShare: 'auto'`) has not got the artifact onto this site yet: `pending`, it is being
+   * shared by itself (soon, or again after a failure); `failed`, the last try failed (`message`, `code`) and it is tried
+   * again by itself unless the failure cannot pass by itself (`unsupported`, sharing or the site turned off). On the
+   * card of the site automatic sharing goes to; absent once the artifact is shared there, or when it is not waiting.
+   */
+  autoShare?: { state: 'pending' | 'failed'; message?: string; code?: string };
+}
+
+/**
+ * The codes of {@link SharesView.warningDetails}: `redirect_unsupported`, the site's share service is older than
+ * redirecting a snapshot link to the live artifact; `redirect_failed`, it could not be told to (try again).
+ */
+export type ShareWarningCode = 'redirect_unsupported' | 'redirect_failed';
+
+/**
+ * The steps of turning a share into the other way ({@link ShareStartRequest.sync}). To `live`: `publish`, then
+ * `redirect` (a failure there is a warning, not a refusal). To `snapshot`: `pull` (the latest from the site), `send`
+ * (a new revision, or a first snapshot), `unredirect` (the snapshot link stops redirecting), `unpublish` (the live
+ * artifact off the site).
+ */
+export type ShareConvertStep = 'publish' | 'redirect' | 'pull' | 'send' | 'unredirect' | 'unpublish';
+
+/**
+ * A refusal of `shares.start` that turns a share into the other way carries this as its `current` (the error's code
+ * stays the failure's own): the step it stopped at and those done before it, in order.
+ */
+export interface ShareConvertFailure {
+  step: ShareConvertStep;
+  done: ShareConvertStep[];
 }
 
 /** `GET shares?id=` and the answer of every route that changes a share. */
@@ -779,6 +809,8 @@ export interface SharesView {
    * share service could not be told to redirect its link: the live share stands, the snapshot link stays as it was).
    */
   warnings?: string[];
+  /** {@link warnings} with a stable code each, in the same order: a client shows its own sentence for a code it knows. */
+  warningDetails?: Array<{ code: ShareWarningCode; message: string }>;
 }
 
 /**
@@ -838,7 +870,8 @@ export interface ShareStartRequest {
    * site now turns that share into this one ({@link ShareFacts.convert} says what happens; the person confirms first):
    * `live` on a snapshot publishes it through Link and has the snapshot link redirect there; `snapshot` on a live
    * artifact reads the latest from the site, sends a new revision, ends the redirect, then takes the live artifact off.
-   * A site whose plan for this account has no live artifacts answers `upgrade_required` (`current.url`).
+   * A site whose plan for this account has no live artifacts answers `upgrade_required` (`current.url`). A turn that
+   * fails partway answers the failure's own code with {@link ShareConvertFailure} as `current`.
    */
   sync?: SyncMode;
   /**

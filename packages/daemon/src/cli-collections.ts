@@ -5,7 +5,8 @@
  *   collection show <id> [--json]                              one collection: its artifacts, where it is shared, what waits
  *   collection create <title> [--project [<dir>]] [--session <id> [--harness <name>]] [--follow off|suggest|auto]
  *                     [--description <text>] [<artifact>…]    a new one; with a source and no artifact named, all of the source's
- *   collection add <id> <artifact>… [--section <name>]         append (inside an agent session, to a shared one: waits for the person)
+ *   collection add <id> <artifact>… [--section <name>]         append (inside an agent session, to a shared one: waits for the person;
+ *                                                              the person's, to one shared with automatic updates: sent by itself)
  *   collection remove | hide | unhide | dismiss <id> <artifact>…
  *   collection follow <id> off|suggest|auto                    what happens to the source's new artifacts
  *   collection delete <id>                                     forget it here (its artifacts stay); refused while shared
@@ -60,7 +61,12 @@ export function collectionText(view: CollectionView): string {
   const lines = [`${view.title} (${view.id})${view.description ? `\n${view.description}` : ''}`];
   const source = view.source ? (view.source.kind === 'project' ? `the project ${view.source.project}` : `the session ${view.source.harness} ${view.source.session}`) : null;
   lines.push(source ? `Follows ${source}: ${view.follow}.` : 'No source.');
-  for (const [site, share] of Object.entries(view.shares)) lines.push(`Shared on ${site}${share.sync === 'live' ? ' (live artifacts)' : ''}: ${share.url}${share.auto && share.sync !== 'live' ? ' (automatic updates)' : ''}`);
+  for (const [site, share] of Object.entries(view.shares)) {
+    const behind = share.behind
+      ? `; behind: ${[share.behindBy?.list ? 'the list' : '', share.behindBy?.members.length ? `${share.behindBy.members.length} artifact(s) changed` : ''].filter(Boolean).join(', ') || 'changed'} (collection share ${view.id} --update --site ${site})`
+      : '';
+    lines.push(`Shared on ${site}${share.sync === 'live' ? ' (live artifacts)' : ''}: ${share.url}${share.auto && share.sync !== 'live' ? ' (automatic updates)' : ''}${behind}`);
+  }
   for (const [site, ended] of Object.entries(view.ended ?? {})) lines.push(`No longer shared on ${site} (${ended.status}): ${ended.url}`);
   if (!view.items.length) lines.push('No artifacts.');
   let section: string | undefined;
@@ -74,7 +80,7 @@ export function collectionText(view: CollectionView): string {
   }
   if (view.suggested.length) {
     lines.push('Waiting to be added (collection add, or collection dismiss):');
-    for (const s of view.suggested) lines.push(`- ${s.title} (${s.id}, ${s.type})`);
+    for (const s of view.suggested) lines.push(`- ${s.title} (${s.id}, ${s.type})${s.source === 'agent' ? ', asked by an agent' : ''}`);
   }
   return lines.join('\n');
 }
@@ -82,7 +88,11 @@ export function collectionText(view: CollectionView): string {
 function shareText(view: CollectionShareView): string {
   const lines = [collectionText(view.collection)];
   for (const [site, p] of Object.entries(view.progress)) {
-    if (p.phase === 'failed') lines.push(`On ${site}: ${p.error ?? 'failed'}${p.code ? ` (${p.code})` : ''}.`);
+    if (p.phase === 'failed') {
+      lines.push(`On ${site}: ${p.error ?? 'failed'}${p.code ? ` (${p.code})` : ''}.`);
+      // Every artifact that did not go, when more than the one above.
+      if ((p.failures?.length ?? 0) > 1) for (const f of p.failures!) lines.push(`  ${f.title ?? f.artifact} (${f.artifact}) did not go: ${f.message}${f.code ? ` (${f.code})` : ''}`);
+    }
     else if (p.phase !== 'done') lines.push(`On ${site}: ${p.phase} ${p.artifacts_done} of ${p.artifacts_total}…`);
   }
   for (const [site, live] of Object.entries(view.live ?? {})) {

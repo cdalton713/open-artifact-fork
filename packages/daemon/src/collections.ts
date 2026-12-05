@@ -15,6 +15,14 @@
  * Inside an agent's session (the caller's word, `X-Open-Artifacts-Agent`) a collection that is shared nowhere can be
  * made and changed; one that is shared somewhere only takes an `add`, which waits among the suggested artifacts for the
  * person. Sharing, `follow: auto` and deleting are the person's.
+ *
+ * Where a collection is shared with automatic updates (`CollectionShare.auto`, the person's), a change of what its
+ * shared copy shows (an artifact the person added, showed again, took out or hid; its title, sections, cover) is sent
+ * by itself a while later, as a source's new artifact under `follow: auto` is. Every send records what it had
+ * (`CollectionShare.sent`), so a client is told when the shared copy is behind (`CollectionSiteShare.behind`).
+ *
+ * Every change is told to the daemon's pages as a `collections/changed` event, and a send's progress as
+ * `collections/progress` (`CollectionsLibraryEvent`).
  */
 
 import { randomBytes } from 'node:crypto';
@@ -45,7 +53,13 @@ import {
   type CollectionRecord,
   type CollectionShare,
   type CollectionShareFacts,
+  type CollectionShareFailure,
   type CollectionShareProgress,
+  type CollectionSent,
+  type CollectionSiteShare,
+  type CollectionSuggestion,
+  type CollectionSuggestionSource,
+  type CollectionsLibraryEvent,
   type CollectionShareView,
   type CollectionSource,
   type CollectionView,
@@ -85,6 +99,8 @@ export interface CollectionsOptions {
   link?: Pick<LinkHub, 'publish' | 'collectionsClient' | 'collectionAccess' | 'hello' | 'forgetHello' | 'remotes'>;
   /** Ms the share routes wait for a live site's answer about a collection's sharing before answering without it. Default 1.5 s. */
   liveWaitMs?: number;
+  /** Tells the daemon's pages (the Library event stream) that a collection changed, or how a send of one stands. */
+  emit?: (event: CollectionsLibraryEvent) => void;
 }
 
 /** What a share route works with: the site, and which way the collection is (or will be) shared there. */
@@ -127,6 +143,23 @@ export function cleanText(raw: unknown, max: number, lines = false): string {
     .trim();
 }
 
+/**
+ * A collection's items in the order shown: those before the first section (no section, or one that is not listed),
+ * then each section's in the order of `sections`; the order within each kept.
+ */
+export function shownOrder<T extends { section?: string }>(items: readonly T[], sections: readonly string[] | undefined): T[] {
+  const rank = (section: string | undefined): number => (section === undefined ? -1 : (sections ?? []).indexOf(section));
+  return items
+    .map((item, at) => ({ item, at, rank: rank(item.section) }))
+    .sort((a, b) => a.rank - b.rank || a.at - b.at)
+    .map((x) => x.item);
+}
+
+/** How long `collections/changed` events are gathered before they go (one per collection). */
+const CHANGED_EVENT_MS = 100;
+
+const sameSent = (a: CollectionSent, b: CollectionSent): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 /** A new collection id: `col_` and 12 characters of `[a-z0-9]`. */
 export function newCollectionId(): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -152,6 +185,9 @@ export class Collections {
   /** Sends waiting after a source's new artifact was added by itself, by `<collection> <site>`. */
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
+  /** Collections to tell the pages about at the next turn, and whether each is gone ({@link told}). */
+  private readonly toTell = new Map<string, boolean>();
+  private telling: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: CollectionsOptions) {
     this.o = options;
@@ -197,8 +233,28 @@ export class Collections {
     const record = data.collections.find((c) => c.id === id);
     if (!record) throw unknown(id);
     change(record);
+    record.items = shownOrder(record.items, record.sections);
     this.write(data);
+    this.told(id);
     return record;
+  }
+
+  /**
+   * Tells the daemon's pages that a collection changed (or is gone): once per collection for the writes of
+   * {@link CHANGED_EVENT_MS}, and after the route that made the change has answered, so the page that asked has its
+   * answer (and has acted on it) first.
+   */
+  private told(id: string, removed = false): void {
+    if (!this.o.emit) return;
+    this.toTell.set(id, removed || this.toTell.get(id) === true);
+    if (this.telling) return;
+    this.telling = setTimeout(() => {
+      this.telling = null;
+      const all = [...this.toTell];
+      this.toTell.clear();
+      for (const [one, gone] of all) this.o.emit?.({ type: 'collections/changed', id: one, ...(gone ? { removed: true as const } : {}) });
+    }, CHANGED_EVENT_MS);
+    this.telling.unref?.();
   }
 
   // ---- what a client sees ------------------------------------------------------------------------------------------
@@ -260,32 +316,97 @@ export class Collections {
   }
 
   /** What waits to be added: an agent's asks, then (`suggest`) the source's artifacts not in it and not passed over. */
-  private suggestedIds(record: CollectionRecord): string[] {
+  private suggestedIds(record: CollectionRecord): Array<{ id: string; source: CollectionSuggestionSource }> {
     const inside = new Set(record.items.map((i) => i.artifact));
-    const out = (record.pending ?? []).filter((id) => !inside.has(id));
+    const out: Array<{ id: string; source: CollectionSuggestionSource }> = [];
+    for (const id of record.pending ?? []) if (!inside.has(id) && !out.some((o) => o.id === id)) out.push({ id, source: 'agent' });
     if (record.follow === 'suggest' && record.source) {
       const passed = new Set(record.dismissed ?? []);
       for (const artifact of this.sourceArtifacts(record.source)) {
-        if (!inside.has(artifact.id) && !passed.has(artifact.id) && !out.includes(artifact.id)) out.push(artifact.id);
+        if (!inside.has(artifact.id) && !passed.has(artifact.id) && !out.some((o) => o.id === artifact.id)) out.push({ id: artifact.id, source: record.source.kind });
       }
     }
     return out;
   }
 
+  /**
+   * What a send of the collection to a site would have now, as {@link CollectionShare.sent} records it: an artifact not
+   * on the site yet that would go is `+<artifact id>`; hidden ones, missing ones and ones shared on another site are
+   * left out, as a send leaves them out.
+   */
+  private wanted(record: CollectionRecord, site: string, share: CollectionShare): CollectionSent {
+    const remote = share.sync === 'live' ? (this.o.sites.get(site)?.remote ?? this.o.sites.siteOfEndpoint(share.endpoint)?.remote ?? null) : null;
+    const keys = new Map<string, string>();
+    const items: Array<[string, string | null]> = [];
+    for (const item of shownOrder(record.items, record.sections)) {
+      if (item.hidden) continue;
+      const artifact = this.o.store.get(item.artifact);
+      if (!artifact) continue;
+      let key: string | null;
+      if (share.sync === 'live') key = artifact.remote ? (remote && artifact.remote.name === remote ? artifact.id : null) : `+${artifact.id}`;
+      else key = artifact.share ? (this.o.sites.siteIdOfEndpoint(artifact.share.endpoint) === site ? artifact.share.id : null) : `+${artifact.id}`;
+      if (!key || [...keys.values()].includes(key)) continue;
+      keys.set(artifact.id, key);
+      items.push([key, item.section && record.sections?.includes(item.section) ? item.section : null]);
+    }
+    return { title: record.title, description: record.description ?? '', sections: record.sections ?? [], cover: (record.cover && keys.get(record.cover)) || null, items };
+  }
+
+  /** Whether what the collection's shared copy on a site shows (its list, title, sections, cover) differs from what a send would put. */
+  private listBehind(record: CollectionRecord, site: string, share: CollectionShare): boolean {
+    const wanted = this.wanted(record, site, share);
+    if (share.sent) return !sameSent(wanted, share.sent);
+    // Sent before this was recorded: only the members can be compared.
+    const sent = new Set(Object.values(share.members));
+    return wanted.items.length !== sent.size || wanted.items.some(([key]) => !sent.has(key));
+  }
+
+  /** A collection's share on a site as a client sees it: without {@link CollectionShare.sent}, with whether it is behind. */
+  private siteShare(record: CollectionRecord, site: string, share: CollectionShare): CollectionSiteShare {
+    const { sent: _sent, ...rest } = share;
+    const list = this.listBehind(record, site, share);
+    const members: string[] = [];
+    if (share.sync !== 'live') {
+      for (const [artifact, shareId] of Object.entries(share.members)) {
+        if (this.o.store.get(artifact)?.share?.id !== shareId) continue;
+        try {
+          if (this.o.webShare.status(artifact).behind) members.push(artifact);
+        } catch {
+          /* gone meanwhile */
+        }
+      }
+    }
+    const behind = list || members.length > 0;
+    return { ...rest, behind, ...(behind ? { behindBy: { list, members } } : {}) };
+  }
+
   /** A collection as a client sees it. */
   view(record: CollectionRecord): CollectionView {
-    const items: CollectionItemView[] = record.items.map((item) => {
+    const items: CollectionItemView[] = shownOrder(record.items, record.sections).map((item) => {
       const artifact = this.o.store.get(item.artifact);
       const shared: Record<string, CollectionMemberState> = {};
       for (const [site, share] of Object.entries(record.shares)) shared[site] = this.memberState(share, site, item, artifact);
       return { ...item, summary: artifact ? this.summary(artifact) : null, ...(Object.keys(shared).length ? { shared } : {}) };
     });
-    const suggested = this.suggestedIds(record)
-      .map((id) => this.o.store.get(id))
-      .filter((r): r is ArtifactRecord => !!r)
-      .map((r) => this.summary(r));
-    const { items: _items, pending: _pending, dismissed: _dismissed, ended, ...rest } = record;
-    return { ...rest, items, suggested, ...(ended && Object.keys(ended).length ? { ended } : {}) };
+    const suggested: CollectionSuggestion[] = [];
+    for (const { id, source } of this.suggestedIds(record)) {
+      const artifact = this.o.store.get(id);
+      if (artifact) suggested.push({ ...this.summary(artifact), source });
+    }
+    const shares: Record<string, CollectionSiteShare> = {};
+    for (const [site, share] of Object.entries(record.shares)) shares[site] = this.siteShare(record, site, share);
+    const { items: _items, pending: _pending, dismissed: _dismissed, ended, shares: _shares, ...rest } = record;
+    return { ...rest, items, shares, suggested, ...(ended && Object.keys(ended).length ? { ended } : {}) };
+  }
+
+  /**
+   * After the person's change: each site the collection is shared on with automatic updates, whose shared copy now
+   * shows something else than the collection here, is sent it a while later ({@link later}).
+   */
+  private sendChanges(record: CollectionRecord): void {
+    for (const [site, share] of Object.entries(record.shares)) {
+      if (share.auto && this.listBehind(record, site, share)) this.later(record.id, site);
+    }
   }
 
   /** `GET collections[?artifact=]`. */
@@ -405,18 +526,25 @@ export class Collections {
     };
     data.collections.push(record);
     this.write(data);
+    this.told(record.id);
     return this.view(record);
   }
 
   /** `POST collections.update`. */
   update(body: Record<string, unknown>, caller: CollectionCaller): CollectionView {
     const current = this.require(body.id);
-    if (caller.agent && this.sharedAnywhere(current) && (body.title !== undefined || body.description !== undefined || body.cover !== undefined || body.sections !== undefined)) {
+    if (
+      caller.agent &&
+      this.sharedAnywhere(current) &&
+      (body.title !== undefined || body.description !== undefined || body.cover !== undefined || body.sections !== undefined || body.renameSection !== undefined)
+    ) {
       throw notGranted('Changing a collection that is shared');
     }
     const title = body.title === undefined ? undefined : this.title(body.title);
     const description = body.description === undefined ? undefined : body.description === null ? '' : cleanText(body.description, COLLECTION_DESCRIPTION_MAX, true);
     const sections = body.sections === undefined ? undefined : this.sections(body.sections);
+    const rename = body.renameSection === undefined || body.renameSection === null ? undefined : this.rename(body.renameSection, current);
+    if (rename && sections !== undefined) throw new OpenArtifactsError('invalid_argument', 'renameSection: not with sections in the same call.');
     const follow = this.follow(body.follow, caller);
     let cover: string | null | undefined;
     if (body.cover === null) cover = null;
@@ -436,12 +564,30 @@ export class Collections {
         // An item whose section is gone moves before the first section.
         for (const item of c.items) if (item.section !== undefined && !sections.includes(item.section)) delete item.section;
       }
+      if (rename && c.sections) {
+        // In place: its artifacts stay in it.
+        c.sections = c.sections.map((name) => (name === rename.from ? rename.to : name));
+        for (const item of c.items) if (item.section === rename.from) item.section = rename.to;
+      }
       if (follow !== undefined) c.follow = follow;
       if (cover === null) delete c.cover;
       else if (cover !== undefined) c.cover = cover;
       c.updatedAt = now();
     });
+    if (!caller.agent) this.sendChanges(record);
     return this.view(record);
+  }
+
+  /** `renameSection` of `collections.update`: a section of the collection, and a title no other section has. */
+  private rename(raw: unknown, current: CollectionRecord): { from: string; to: string } {
+    if (!isRecord(raw)) throw new OpenArtifactsError('invalid_argument', 'renameSection: { from, to }.');
+    const from = cleanText(raw.from, COLLECTION_SECTION_MAX);
+    const to = cleanText(raw.to, COLLECTION_SECTION_MAX);
+    const sections = current.sections ?? [];
+    if (!sections.includes(from)) throw new OpenArtifactsError('invalid_argument', `renameSection.from: the collection has no section ${JSON.stringify(from)}.`);
+    if (!to) throw new OpenArtifactsError('invalid_argument', 'renameSection.to: a section needs a title.');
+    if (to !== from && sections.includes(to)) throw new OpenArtifactsError('invalid_argument', `renameSection.to: the collection has a section ${JSON.stringify(to)} already.`);
+    return { from, to };
   }
 
   /** `POST collections.delete`: refused while it is shared anywhere. */
@@ -458,6 +604,7 @@ export class Collections {
     data.collections = data.collections.filter((c) => c.id !== current.id);
     this.write(data);
     this.progress.delete(current.id);
+    this.told(current.id, true);
     return { deleted: true };
   }
 
@@ -536,6 +683,8 @@ export class Collections {
         if (c.pending && !c.pending.length) delete c.pending;
       });
     }
+    // The person's change to a collection shared with automatic updates goes there by itself.
+    if (kind !== 'dismiss') this.sendChanges(record);
     return { collection: this.view(record) };
   }
 
@@ -554,17 +703,24 @@ export class Collections {
     }
     const added: CollectionRecord[] = [];
     for (const c of data.collections) {
-      if (c.follow !== 'auto' || !c.source) continue;
+      if (c.follow === 'off' || !c.source) continue;
       if (c.items.some((i) => i.artifact === record.id) || (c.dismissed ?? []).includes(record.id)) continue;
-      if (c.items.length >= COLLECTION_MAX_ITEMS) continue;
       if (!this.sourceArtifacts(c.source).some((r) => r.id === record.id)) continue;
+      // `suggest`: it is suggested now (nothing is written: the suggestions are read from the source).
+      if (c.follow === 'suggest') {
+        this.told(c.id);
+        continue;
+      }
+      if (c.items.length >= COLLECTION_MAX_ITEMS) continue;
       c.items.push({ artifact: record.id, added_at: now() });
+      c.items = shownOrder(c.items, c.sections);
       c.updatedAt = now();
       added.push(c);
     }
     if (!added.length) return;
     this.write(data);
     for (const c of added) {
+      this.told(c.id);
       const from = c.source!.kind === 'project' ? `the project ${c.source!.project}` : `the session ${c.source!.harness} ${c.source!.session}`;
       this.o.log(`audit: added ${record.id} to the collection ${c.id} by itself (it follows ${from})`);
       for (const [site, share] of Object.entries(c.shares)) if (share.auto) this.later(c.id, site);
@@ -578,7 +734,28 @@ export class Collections {
     clearTimeout(this.timers.get(key));
     const timer = setTimeout(() => {
       this.timers.delete(key);
-      this.share({ id, site }, { automatic: true }).catch((error) => this.o.log(`collections: sending ${id} to ${site} by itself failed: ${message(error)}`));
+      // Never shared anew by itself: only while it is still shared there with automatic updates.
+      let kept: CollectionShare | undefined;
+      try {
+        kept = this.require(id).shares[site];
+      } catch {
+        return;
+      }
+      if (!kept?.auto) return;
+      // A send under way: this change goes with the next one.
+      if (this.running.has(key)) {
+        this.later(id, site);
+        return;
+      }
+      const before = this.progress.get(id)?.[site];
+      this.share({ id, site }, { automatic: true }).catch((error) => {
+        const failed = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('error', message(error));
+        this.o.log(`collections: sending ${id} to ${site} by itself failed: ${failed.code}: ${failed.message}`);
+        // Refused before anything was sent (sharing or the site turned off, the quota): said in the progress, as a failed send is.
+        if (this.progress.get(id)?.[site] === before) {
+          this.setProgress(id, site, { phase: 'failed', artifacts_done: 0, artifacts_total: 0, current: null, error: failed.message, code: failed.code, failures: [], at: now() });
+        }
+      });
     }, this.o.autoDelayMs ?? 30_000);
     timer.unref?.();
     this.timers.set(key, timer);
@@ -673,8 +850,12 @@ export class Collections {
     const reused: string[] = [];
     const uploads: ArtifactRecord[] = [];
     const skipped: Array<{ artifact: string; code: string; message: string }> = [];
-    for (const item of record.items) {
-      if (item.hidden) continue;
+    for (const item of shownOrder(record.items, record.sections)) {
+      if (item.hidden) {
+        const artifact = this.o.store.get(item.artifact);
+        if (artifact) skipped.push({ artifact: artifact.id, code: 'hidden', message: 'Hidden: kept here and left out of shared copies.' });
+        continue;
+      }
       const artifact = this.o.store.get(item.artifact);
       if (!artifact) continue;
       if (artifact.share) {
@@ -693,8 +874,12 @@ export class Collections {
     const reused: string[] = [];
     const publishes: ArtifactRecord[] = [];
     const skipped: Array<{ artifact: string; code: string; message: string }> = [];
-    for (const item of record.items) {
-      if (item.hidden) continue;
+    for (const item of shownOrder(record.items, record.sections)) {
+      if (item.hidden) {
+        const artifact = this.o.store.get(item.artifact);
+        if (artifact) skipped.push({ artifact: artifact.id, code: 'hidden', message: 'Hidden: kept here and left out of shared copies.' });
+        continue;
+      }
       const artifact = this.o.store.get(item.artifact);
       if (!artifact) continue;
       if (artifact.remote) {
@@ -793,8 +978,16 @@ export class Collections {
 
   private setProgress(id: string, site: string, progress: CollectionShareProgress): void {
     const all = this.progress.get(id) ?? {};
-    all[site] = { ...progress, at: now() };
+    const kept: CollectionShareProgress = { ...progress, failures: [...(progress.failures ?? [])], at: now() };
+    all[site] = kept;
     this.progress.set(id, all);
+    this.o.emit?.({ type: 'collections/progress', id, site, progress: kept });
+  }
+
+  /** One artifact that did not go, as the progress lists it. */
+  private failureOf(artifact: string, error: OpenArtifactsError): CollectionShareFailure {
+    const title = this.o.store.get(artifact)?.title;
+    return { artifact, ...(title ? { title } : {}), code: error.code, message: error.message };
   }
 
   /** `collections.share.status` and the answer of the share routes (without what live sites say: {@link liveView}). */
@@ -928,10 +1121,10 @@ export class Collections {
   }
 
   /** The list a send of the collection gives the site: its items that are shared there now, in order. */
-  private listing(record: CollectionRecord, entry: SiteEntry): { items: Array<{ share: string; section?: string }>; members: Record<string, string>; cover: string | null } {
+  private listing(record: CollectionRecord, entry: SiteEntry): { items: Array<{ share: string; section?: string }>; members: Record<string, string>; cover: string | null; sent: CollectionSent } {
     const items: Array<{ share: string; section?: string }> = [];
     const members: Record<string, string> = {};
-    for (const item of record.items) {
+    for (const item of shownOrder(record.items, record.sections)) {
       if (item.hidden) continue;
       const artifact = this.o.store.get(item.artifact);
       if (!artifact?.share || this.o.sites.siteIdOfEndpoint(artifact.share.endpoint) !== entry.id) continue;
@@ -941,7 +1134,15 @@ export class Collections {
     }
     const coverArtifact = record.cover ?? null;
     const cover = coverArtifact && members[coverArtifact] ? members[coverArtifact] : null;
-    return { items, members, cover };
+    const sections = record.sections ?? [];
+    const sent: CollectionSent = {
+      title: record.title,
+      description: record.description ?? '',
+      sections,
+      cover,
+      items: items.map((i) => [i.share, i.section && sections.includes(i.section) ? i.section : null]),
+    };
+    return { items, members, cover, sent };
   }
 
   /**
@@ -1012,10 +1213,10 @@ export class Collections {
   }
 
   /** The list a put of the collection gives a live site: its items live there now, in order. */
-  private liveListing(record: CollectionRecord, entry: SiteEntry): { put: LinkCollectionPut; members: Record<string, string> } {
+  private liveListing(record: CollectionRecord, entry: SiteEntry): { put: LinkCollectionPut; members: Record<string, string>; sent: CollectionSent } {
     const items: LinkCollectionPut['items'] = [];
     const members: Record<string, string> = {};
-    for (const item of record.items) {
+    for (const item of shownOrder(record.items, record.sections)) {
       if (item.hidden) continue;
       const artifact = this.o.store.get(item.artifact);
       if (!artifact?.remote || artifact.remote.name !== entry.remote || members[artifact.id]) continue;
@@ -1025,9 +1226,11 @@ export class Collections {
       members[artifact.id] = artifact.id;
     }
     const cover = record.cover && members[record.cover] ? record.cover : null;
+    const sent: CollectionSent = { title: record.title, description: record.description ?? '', sections: record.sections ?? [], cover, items: items.map((i) => [i.artifact, i.section ?? null]) };
     return {
       put: { title: record.title, ...(record.description ? { description: record.description } : {}), sections: record.sections ?? [], cover, items },
       members,
+      sent,
     };
   }
 
@@ -1045,7 +1248,7 @@ export class Collections {
     const link = this.o.link!;
     const remote = entry.remote!;
     const total = plan.publishes.length;
-    const progress: CollectionShareProgress = { phase: 'uploading', artifacts_done: 0, artifacts_total: total, current: null, error: null, code: null, at: now() };
+    const progress: CollectionShareProgress = { phase: 'uploading', artifacts_done: 0, artifacts_total: total, current: null, error: null, code: null, failures: [], at: now() };
     this.setProgress(id, entry.id, progress);
     let failure: OpenArtifactsError | null = null;
     const touched = new Set<string>();
@@ -1062,6 +1265,7 @@ export class Collections {
       } catch (error) {
         const failed = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('error', message(error));
         failure ??= failed;
+        progress.failures!.push(this.failureOf(artifact.id, failed));
         this.o.log(`collections: ${artifact.id} was left out of ${id} on ${entry.id}: ${failed.code}: ${failed.message}`);
       }
       progress.artifacts_done++;
@@ -1095,6 +1299,7 @@ export class Collections {
         allow_copy: options.allowCopy,
         updated_at: collection.updatedAt,
         members: list.members,
+        sent: list.sent,
       };
       const before = kept?.members ?? {};
       this.patch(id, (c) => {
@@ -1125,7 +1330,7 @@ export class Collections {
   ): Promise<void> {
     const endpoint = entry.url!;
     const total = plan.uploads.length;
-    const progress: CollectionShareProgress = { phase: 'uploading', artifacts_done: 0, artifacts_total: total, current: null, error: null, code: null, at: now() };
+    const progress: CollectionShareProgress = { phase: 'uploading', artifacts_done: 0, artifacts_total: total, current: null, error: null, code: null, failures: [], at: now() };
     this.setProgress(id, entry.id, progress);
     let failure: OpenArtifactsError | null = null;
     const touched = new Set<string>();
@@ -1143,6 +1348,7 @@ export class Collections {
       } catch (error) {
         const failed = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('error', message(error));
         failure ??= failed;
+        progress.failures!.push(this.failureOf(artifact.id, failed));
         this.o.log(`collections: ${artifact.id} was left out of ${id} on ${entry.id}: ${failed.code}: ${failed.message}`);
       }
       progress.artifacts_done++;
@@ -1159,6 +1365,7 @@ export class Collections {
         } catch (error) {
           const failed = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('error', message(error));
           failure ??= failed;
+          progress.failures!.push(this.failureOf(artifactId, failed));
           this.o.log(`collections: the new revision of ${artifactId} did not go to ${entry.id}: ${failed.code}: ${failed.message}`);
         }
       }
@@ -1208,6 +1415,7 @@ export class Collections {
         allow_copy: options.allowCopy,
         updated_at: remote.updated_at,
         members: list.members,
+        sent: list.sent,
       };
       const before = kept?.members ?? {};
       this.patch(id, (c) => {
@@ -1336,15 +1544,23 @@ export class Collections {
   shareEnded(artifact: string, share: ArtifactWebShare): void {
     const data = this.read();
     let changed = false;
+    const told = new Set<string>();
     for (const c of data.collections) {
       for (const kept of Object.values(c.shares)) {
         if (kept.endpoint !== share.endpoint || kept.members[artifact] !== share.id) continue;
         delete kept.members[artifact];
+        // The service shows the collection without it from now on.
+        if (kept.sent) {
+          kept.sent.items = kept.sent.items.filter(([key]) => key !== share.id);
+          if (kept.sent.cover === share.id) kept.sent.cover = null;
+        }
         for (const item of c.items) if (item.artifact === artifact) item.hidden = true;
         changed = true;
+        told.add(c.id);
       }
     }
     if (changed) this.write(data);
+    for (const id of told) this.told(id);
   }
 
   /**
@@ -1374,6 +1590,7 @@ export class Collections {
         const kept = c.shares[site];
         if (kept?.id === share.id) {
           kept.members = list.members;
+          kept.sent = list.sent;
           kept.updated_at = put.updatedAt;
         }
       });
@@ -1384,10 +1601,12 @@ export class Collections {
     const client = this.o.webShare.collectionClient(share.endpoint);
     const changed = await client.putCollectionItems(share.id, list.items);
     if ((changed.collection.cover ?? null) !== list.cover) await client.patchCollection(share.id, { cover: list.cover }).catch(() => undefined);
+    // Only the list and the cover were sent: the title, sections and the like stay as the last send had them.
     this.patch(id, (c) => {
       const kept = c.shares[site];
       if (kept?.id === share.id) {
         kept.members = list.members;
+        if (share.sent) kept.sent = { ...share.sent, cover: list.cover, items: list.sent.items };
         kept.updated_at = changed.collection.updated_at;
       }
     });

@@ -19,6 +19,7 @@
  * ({@link COLLECTIONS_ROUTES}) and the share service's wire shapes for collections ({@link WebCollection}).
  */
 
+import type { OpenArtifactsErrorCode } from './errors.ts';
 import type { WebShareErrorDetail } from './share.ts';
 import type { ShareTargetSummary, SyncMode } from './sites.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
@@ -46,7 +47,11 @@ export const COLLECTION_TITLE_MAX = 200;
 export const COLLECTION_DESCRIPTION_MAX = 2000;
 export const COLLECTION_SECTION_MAX = 200;
 
-/** One artifact of a collection. The array's order is the order shown. */
+/**
+ * One artifact of a collection. The array's order is the order shown: the artifacts before the first section, then
+ * each section's in the order of {@link CollectionRecord.sections} (the daemon keeps the list grouped so, and answers
+ * it so).
+ */
 export interface CollectionItem {
   /** The artifact's id. */
   artifact: string;
@@ -93,6 +98,39 @@ export interface CollectionShare {
    * (`visibility: 'collection'`).
    */
   members: Record<string, string>;
+  /** What the last send had, kept by the daemon to tell whether the shared copy is behind; not in a {@link CollectionView}. */
+  sent?: CollectionSent;
+}
+
+/** What the last send of a collection to a site had (the daemon's record, {@link CollectionShare.sent}). */
+export interface CollectionSent {
+  title: string;
+  description: string;
+  sections: string[];
+  /** The member that stands for it on the site (its id there), or `null`. */
+  cover: string | null;
+  /** In order: each member's id on the site and its section (`null`: before the first section). */
+  items: Array<[string, string | null]>;
+}
+
+/**
+ * A collection's share on one site as a client sees it ({@link CollectionView.shares}): the record without
+ * {@link CollectionShare.sent}, and whether the shared copy is behind the collection here.
+ */
+export interface CollectionSiteShare extends Omit<CollectionShare, 'sent'> {
+  /**
+   * An update (`collections.share` with `update: true`) would change what people see: the list of members, their
+   * sections and order, the collection's title, description, sections or cover differ from what was sent (hidden
+   * artifacts and ones that cannot go there left out), or a member has a revision here newer than the one people see.
+   * Changing `follow`, or anything that is not shared (a hidden artifact, a cover that is not a member there), does not
+   * set it. Always set by the daemon; absent from an older one.
+   */
+  behind?: boolean;
+  /**
+   * With `behind`: what is behind. `list`: the list, or the title, description, sections or cover. `members`: the
+   * artifacts whose revision people see is older than the folder here (snapshots only: a live member syncs by itself).
+   */
+  behindBy?: { list: boolean; members: string[] };
 }
 
 /** A collection as the daemon keeps it. */
@@ -153,17 +191,32 @@ export interface CollectionMemberState {
   ownLink?: boolean;
   /** The folder changed since the revision people see. */
   behind?: boolean;
-  reason?: { code: string; message: string };
+  reason?: { code: CollectionLeftOutCode; message: string };
+}
+
+/**
+ * Why a suggested artifact is suggested: an agent asked to add it to the collection while it was shared (`agent`), or
+ * it is a new artifact of the collection's source under `follow: suggest` (`project` or `session`, the source's kind).
+ */
+export type CollectionSuggestionSource = 'agent' | CollectionSource['kind'];
+
+/** One artifact waiting to be added to a collection. */
+export interface CollectionSuggestion extends CollectionArtifact {
+  /** Where it comes from; always set by the daemon, absent from an older one. */
+  source?: CollectionSuggestionSource;
 }
 
 /** A collection as a client sees it. */
-export interface CollectionView extends Omit<CollectionRecord, 'items' | 'pending' | 'dismissed'> {
+export interface CollectionView extends Omit<CollectionRecord, 'items' | 'pending' | 'dismissed' | 'shares'> {
+  /** In the order shown (grouped by section, {@link CollectionItem}). */
   items: CollectionItemView[];
+  /** Where it is shared, by site. */
+  shares: Record<string, CollectionSiteShare>;
   /**
-   * Artifacts waiting to be added: the source's new ones under `suggest`, and those an agent asked for. The person
-   * adds them or passes them over.
+   * Artifacts waiting to be added: those an agent asked for first, then the source's new ones under `suggest`. The
+   * person adds them or passes them over.
    */
-  suggested: CollectionArtifact[];
+  suggested: CollectionSuggestion[];
   /** A share that ended without this computer stopping it (stopped elsewhere, taken down), by site. */
   ended?: Record<string, CollectionEnded>;
 }
@@ -187,6 +240,11 @@ export interface CollectionUpdateRequest {
   /** An artifact of the collection, or `null` for the first one. */
   cover?: string | null;
   sections?: string[];
+  /**
+   * Renames one section in place: its artifacts stay in it, under the new title. Not with `sections` in the same call;
+   * `to` must not be another section's title.
+   */
+  renameSection?: { from: string; to: string };
   follow?: CollectionFollow;
 }
 
@@ -215,8 +273,11 @@ export interface CollectionShareFacts {
   reused: string[];
   /** Artifacts that would be uploaded, with what each sends. */
   uploads: Array<{ artifact: string; files: number; bytes: number }>;
-  /** Artifacts that cannot go, and why (type not supported, too large, no viewer…). Hidden and missing ones are not listed. */
-  skipped: Array<{ artifact: string; code: string; message: string }>;
+  /**
+   * Artifacts that cannot go, and why: `hidden` (kept here, left out of shared copies), `conflict` (shared on another
+   * site), or the service's refusal (type not supported, too large, no viewer…). Missing ones are not listed.
+   */
+  skipped: Array<{ artifact: string; code: CollectionLeftOutCode; message: string }>;
   /** Places of the account's share limit the uploads would take, and how many are left now. */
   places: { needed: number; left: number | null };
   /** How it is shared there: `live` on a site whose live artifacts take collections. Absent: `snapshot`. */
@@ -250,6 +311,24 @@ export interface CollectionShareRequest {
   role?: ShareRole;
 }
 
+/**
+ * Why an artifact is left out of a collection's shared copy, or did not go: `hidden`, `missing` (gone or in the
+ * trash), `conflict` (shared on another site), or an error code (`OpenArtifactsErrorCode`: the share service's or the
+ * site's refusal, `quota_exceeded`, `unsupported_type`, `too_large`, `connect_failed`…). A client shows its own
+ * sentence for the codes it knows and the English `message` for the others.
+ */
+export type CollectionLeftOutCode = 'hidden' | 'missing' | 'conflict' | OpenArtifactsErrorCode;
+
+/** One artifact a send of a collection could not upload, publish or update ({@link CollectionShareProgress.failures}). */
+export interface CollectionShareFailure {
+  artifact: string;
+  /** Its title here, when it is still here. */
+  title?: string;
+  code?: CollectionLeftOutCode;
+  /** One English sentence. */
+  message: string;
+}
+
 /** Where sharing or updating a collection stands (the uploads of its artifacts run one after another). */
 export interface CollectionShareProgress {
   phase: 'uploading' | 'listing' | 'done' | 'failed';
@@ -257,10 +336,28 @@ export interface CollectionShareProgress {
   artifacts_total: number;
   /** The artifact being uploaded now. */
   current: string | null;
+  /** The first failure (an artifact's, or the list's when the list could not be sent), one English sentence. */
   error: string | null;
+  /** {@link error}'s code (`OpenArtifactsErrorCode`). */
   code: string | null;
+  /** Every artifact that did not go, in order; empty when none. Always set by the daemon, absent from an older one. */
+  failures?: CollectionShareFailure[];
   at: string;
 }
+
+/**
+ * Collections on the Library event stream (`GET /api/open-artifacts.events`, as `LibraryEvent`), for the daemon's own
+ * pages; agent apps and type servers are not sent them.
+ *
+ * - `collections/changed`: a collection, its artifacts, what it suggests or where it is shared changed (from a page,
+ *   the command line, an agent, a source's new artifact, a send, a share that ended). `removed`: it was deleted. Read
+ *   it again (`collections.get`, `collections.share.status`).
+ * - `collections/progress`: a send of it to a site moved on (at most once per artifact and phase); the same
+ *   {@link CollectionShareProgress} as `collections.share.status` answers, which still answers it.
+ */
+export type CollectionsLibraryEvent =
+  | { type: 'collections/changed'; id: string; removed?: true }
+  | { type: 'collections/progress'; id: string; site: string; progress: CollectionShareProgress };
 
 /** `collections.share.status` and the answer of the routes that share a collection. */
 export interface CollectionShareView {
@@ -302,13 +399,17 @@ export const COLLECTIONS_ROUTES = {
   get: 'collections.get',
   /** `POST` {@link CollectionCreateRequest} → `{ collection: CollectionView }`. */
   create: 'collections.create',
-  /** `POST` {@link CollectionUpdateRequest} → `{ collection: CollectionView }`. */
+  /** `POST` {@link CollectionUpdateRequest} → `{ collection: CollectionView }`. A person's change to one shared with automatic updates is sent by itself, as {@link items}. */
   update: 'collections.update',
   /** `POST { id }` → `{ deleted: true }`: forgets the collection here (its artifacts stay); refused while it is shared. */
   delete: 'collections.delete',
   /**
    * `POST` {@link CollectionItemsRequest} → `{ collection: CollectionView, waiting?: string[] }`. `waiting`: an `add`
-   * from an agent's session to a shared collection, put among the suggested artifacts for the person instead.
+   * from an agent's session to a shared collection, put among the suggested artifacts for the person instead. Where
+   * the collection is shared with automatic updates (`CollectionShare.auto`), the person's change (an artifact added,
+   * shown again, taken out, hidden, moved) is sent there by itself a while later, as a source's new artifact under
+   * `follow: auto` is: uploaded, and the list sent; a failure is said in the progress. Without automatic updates
+   * nothing is sent, and the share reads as behind ({@link CollectionSiteShare.behind}).
    */
   items: 'collections.items',
   /** `GET ?id=&site=` → {@link CollectionShareFacts}. */

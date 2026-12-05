@@ -192,6 +192,8 @@ test('a plan without live artifacts: upgrade_required with the address, nothing 
   const target = card(view, 'official').target!;
   assert.equal(target.sync, 'live');
   assert.equal(target.locked?.code, 'upgrade_required');
+  // What the person reads names the site by its name, not its id.
+  assert.match(target.locked?.message ?? '', /^Official keeps it read-only/);
   assert.equal(target.locked?.url, upgrade.url);
   assert.equal(target.locked?.snapshot, true);
   assert.match(target.locked?.fix ?? '', new RegExp(`share ${id} --site official --sync snapshot`));
@@ -291,6 +293,7 @@ test('back into a snapshot, each failure: it stops there, says what was done, an
   host.setOffline(false);
   assert.ok(answer.code, JSON.stringify(answer));
   assert.match(answer.message ?? '', /Nothing was changed/);
+  assert.deepEqual(answer.current, { step: 'pull', done: [] });
   assert.ok(daemon.store.get(id)!.remote);
   assert.ok(daemon.store.get(id)!.share!.live_url);
   // 2. The new revision fails.
@@ -298,6 +301,7 @@ test('back into a snapshot, each failure: it stops there, says what was done, an
   answer = await back();
   assert.equal(answer.code, 'forbidden', JSON.stringify(answer));
   assert.match(answer.message ?? '', /send a new revision/);
+  assert.deepEqual(answer.current, { step: 'send', done: ['pull'] });
   assert.match(answer.message ?? '', /Done: the latest was brought/);
   assert.ok(daemon.store.get(id)!.remote);
   assert.ok(service.shares.get(shareId)!.live_url);
@@ -306,6 +310,7 @@ test('back into a snapshot, each failure: it stops there, says what was done, an
   answer = await back();
   assert.equal(answer.code, 'forbidden', JSON.stringify(answer));
   assert.match(answer.message ?? '', /stop the snapshot link redirecting/);
+  assert.deepEqual(answer.current, { step: 'unredirect', done: ['pull', 'send'] });
   assert.ok(daemon.store.get(id)!.remote);
   assert.ok(host.artifacts.has(id));
   assert.ok(service.shares.get(shareId)!.live_url);
@@ -314,6 +319,7 @@ test('back into a snapshot, each failure: it stops there, says what was done, an
   answer = await back();
   assert.equal(answer.code, 'server_failed', JSON.stringify(answer));
   assert.match(answer.message ?? '', /take the live artifact off official/);
+  assert.deepEqual(answer.current, { step: 'unpublish', done: ['pull', 'send', 'unredirect'] });
   assert.match(answer.message ?? '', /the snapshot link no longer redirects/);
   assert.equal(service.shares.get(shareId)!.live_url, null);
   assert.ok(daemon.store.get(id)!.remote);
@@ -363,6 +369,8 @@ test('a live site that offers both: an older service turns the snapshot live wit
   assert.equal(view.code, undefined, JSON.stringify(view));
   assert.equal(view.warnings?.length, 1);
   assert.match(view.warnings![0]!, /older than redirecting/);
+  // The same, with a code a client can say in its own words.
+  assert.deepEqual(view.warningDetails, [{ code: 'redirect_unsupported', message: view.warnings![0]! }]);
   assert.ok(daemon.store.get(id)!.remote);
   assert.equal(daemon.store.get(id)!.share?.live_url, undefined);
   // Both stand, on one site: the card shows the live one, the list both.
@@ -371,6 +379,7 @@ test('a live site that offers both: an older service turns the snapshot live wit
   // The same command again tells the service again (it takes it now).
   const again = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'live' });
   assert.equal(again.warnings, undefined);
+  assert.equal(again.warningDetails, undefined);
   assert.equal(card(again, 'official').target!.redirectedFrom, snapshot.url);
 });
 
@@ -455,6 +464,34 @@ test('every collection write comes from the command line or the daemon’s own p
     assert.equal((await call(route, body, undefined, { 'Sec-Fetch-Site': 'cross-site' })).code, 'not_granted', route);
   }
   assert.ok(Array.isArray((await call<{ collections: CollectionView[] }>(COLLECTIONS_ROUTES.list, undefined, undefined, evil)).collections));
+});
+
+test('automatic sharing: the card of the site it goes to says it waits, then that it failed and why; gone once shared', async () => {
+  assert.equal((await call(SITES_ROUTES.settings, { autoShare: 'auto' })).code, undefined);
+  try {
+    const id = artifact('Shared by itself');
+    // Not waiting: nothing said.
+    assert.equal(card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'official').autoShare, undefined);
+    host.setOffline(true);
+    assert.equal(daemon.link.created(daemon.store.require(id)), true);
+    const first = card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'official');
+    assert.equal(first.target, null);
+    assert.ok(first.autoShare, JSON.stringify(first));
+    await until(async () => card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'official').autoShare?.state === 'failed', 10_000);
+    const failed = card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'official').autoShare!;
+    assert.ok(failed.message, JSON.stringify(failed));
+    assert.ok(failed.code, JSON.stringify(failed));
+    // Only on that site's card.
+    assert.equal(card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'local').autoShare, undefined);
+    host.setOffline(false);
+    await until(() => !!daemon.store.get(id)?.remote, 20_000);
+    const done = card(await call<SharesView>(SHARES_ROUTES.get, undefined, { id }), 'official');
+    assert.equal(done.autoShare, undefined);
+    assert.equal(done.target?.sync, 'live');
+  } finally {
+    host.setOffline(false);
+    await call(SITES_ROUTES.settings, { autoShare: 'manual' });
+  }
 });
 
 test('the command line: --status --site, --agent-may-publish, --auto/--copy/--refresh --site, site remove', async () => {

@@ -283,11 +283,14 @@ what you share. It is the older "publish new artifacts by themselves" (`remote a
 open-artifacts config set sharing.autoShare auto
 ```
 
+Until it is there, the default site's card on the artifact's Share panel says it is being shared automatically, or that
+the last try failed and why; it is tried again by itself.
+
 ### Collections
 
 Several artifacts can be shared together as a **collection**, one link for all of them: as snapshots on a share service,
-or as the site's own collection of live artifacts on a site whose live artifacts take collections. See
-[Collections](collections.md).
+or as the site's own collection of live artifacts on a site whose live artifacts take collections. Shared with
+automatic updates, what you add to it goes there by itself. See [Collections](collections.md).
 
 ## Before the first share: sign in
 

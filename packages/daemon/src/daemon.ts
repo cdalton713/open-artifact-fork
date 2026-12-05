@@ -32,6 +32,7 @@ import {
   SITES_ROUTES,
   SHARES_ROUTES,
   COLLECTIONS_ROUTES,
+  type CollectionsLibraryEvent,
   LOCAL_SITE,
   OpenArtifactsError,
   PROFILE_STARTER_PREFIX,
@@ -775,6 +776,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       },
       autoSite: () => this.sites.autoSite(),
       insecureHttp: () => this.preset.insecureHttp === true,
+      // A failed automatic publish: the artifact's Share panel reads its card again (`ShareSiteView.autoShare`).
+      autoChanged: (id) => this.broadcast({ type: 'artifacts/changed', id }),
       localOnly: (record) => siteRefusal(this.types.get(record.type, record.owner?.workspace ?? undefined)),
       needsPages: (record) => isBuiltinPage(this.types.get(record.type, record.owner?.workspace ?? undefined)),
       siteType: (record) => {
@@ -856,6 +859,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       },
       link: this.link,
       log,
+      emit: (event) => this.libraryEvent(event),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
     });
     this.tools = new Tools({
@@ -1429,9 +1433,10 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   /**
    * Sends an event to the Library event streams only: the Shells and the home page, not adapters or type servers. A
    * page's model use (`grant/ask`, `grant/answered`, `sample/used`) goes this way: the question is the person's to
-   * answer, so it is not handed to the agent apps. So is where an upload to the share service stands (`webshare/*`).
+   * answer, so it is not handed to the agent apps. So is where an upload to the share service stands (`webshare/*`),
+   * and what changed in the person's collections (`collections/*`).
    */
-  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | Extract<LibraryEvent, { type: 'webshare/progress' | 'webshare/account' }>): void {
+  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | CollectionsLibraryEvent | Extract<LibraryEvent, { type: 'webshare/progress' | 'webshare/account' }>): void {
     const line = `data: ${JSON.stringify(event)}\n\n`;
     for (const res of this.eventClients) res.write(line);
   }

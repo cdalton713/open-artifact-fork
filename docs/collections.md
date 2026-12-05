@@ -26,6 +26,8 @@ open-artifacts collection delete <id>
   default): `collection show` lists it as waiting, and it goes in when you `add` it (`dismiss` passes it over). `auto`
   adds it by itself, and sends it where the collection is shared; `off` does neither.
 - `hide` keeps an artifact in the collection here and leaves it out of every shared copy, from the next send.
+- The artifacts are listed as they are shown: those before the first section, then each section's in order. Renaming a
+  section (from the home page) keeps its artifacts in it.
 - `delete` forgets the collection here; its artifacts stay. It is refused while the collection is shared: stop it first.
 - A collection holds at most 500 artifacts.
 
@@ -47,6 +49,12 @@ for one artifact; one collection is shared one way on a site.
   them. `--auto on` lets the artifacts uploaded for it update by themselves when they change; `--no-copy` stops people
   copying the artifacts uploaded now. `--update` sends a new revision of each artifact that changed since the one people
   see.
+- **With automatic updates** (`--auto on`), what you change in the collection goes there by itself too, about half a
+  minute later: an artifact you add (or show again) is uploaded and listed, one you take out or hide leaves the list,
+  and a new title, order or sections are sent. What an agent adds still waits for you; once you add it, it goes. If a
+  send fails (sharing turned off, the account's share limit, an artifact the service refuses), `--status` says so and
+  nothing else changes. Without automatic updates nothing is sent until you share it again (`--update`): `--status`
+  and the home page say the shared copy is behind.
 - **Live artifacts** (`--sync live`, on a site whose live artifacts take collections; the first the site offers when
   `--sync` is not given). The collection becomes the site's own, under the same id, and holds the site's live
   artifacts: an artifact not live there yet is published first (the site's copy becomes the original, the folder a
@@ -55,7 +63,7 @@ for one artifact; one collection is shared one way on a site.
   connected before the site offered this runs `open-artifacts site login <site>` to be connected again). `--auto` and
   `--copy` do not apply.
 
-`--stop` takes the collection's link down. The artifacts in it stay as they are: an artifact shared on its own, or
+`--status` lists every artifact that did not go, with why. `--stop` takes the collection's link down. The artifacts in it stay as they are: an artifact shared on its own, or
 published live, keeps that share.
 
 A site whose plan for you has no live artifacts answers `upgrade_required` with its address; the command says so and
@@ -65,7 +73,8 @@ sends nothing.
 
 - **Add to collection…**, under the cards, lists your collections with this artifact ticked where it is; ticking adds it
   and unticking takes it out. **New collection…** makes one with it. A collection that is shared says whether this
-  artifact is shared in it, or goes there at the collection's next send (an artifact added by hand waits for that).
+  artifact is shared in it, or goes there at the collection's next send (an artifact added by hand waits for that, unless
+  the collection is shared with automatic updates: then it goes by itself).
 - A snapshot in collections shared on a site says so on its card: **In \<collection\>** (and how many more), which opens
   the collection on the home page. Its **Its own link** switch gives it a link of its own or takes it away (off, it is
   reached only through its collections; `visibility: collection`).
