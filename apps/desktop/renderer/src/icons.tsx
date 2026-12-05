@@ -82,3 +82,7 @@ export const ServiceIcon = () =>
   );
 
 export const AdvancedIcon = () => sectionGlyph(<path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5" />);
+
+/** Import from link in the tab bar's + menu: a link, drawn as the page draws its own. */
+export const LinkIcon = () =>
+  sectionGlyph(<path d="M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.25-2.25a2.5 2.5 0 0 0-3.54-3.54l-.75.75M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.46 9a2.5 2.5 0 0 0 3.54 3.54l.75-.75" />);

@@ -30,6 +30,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const [state, setState] = useState(initial);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [searchWanted, setSearchWanted] = useState(0);
+  const [importWanted, setImportWanted] = useState(0);
   // The service panel (`{ ask }`: opened with a question asked).
   const [servicePanel, setServicePanel] = useState<{ ask: 'restart' | 'stop' | null } | null>(null);
   const [updatesOpen, setUpdatesOpen] = useState(false);
@@ -107,24 +108,33 @@ export function App({ initial }: { initial: DesktopState }) {
     [store],
   );
 
+  // Import from link (the menu bar's, the tab bar's +): the library comes to the front (out of the settings view too),
+  // the keyboard comes back to this page, then the page's own dialog opens over it, its input taking the keyboard (a
+  // hidden home page's input could not).
+  const importLink = useCallback(() => {
+    store.getState().closeSettings();
+    void window.desktop.select('home');
+    setImportWanted((n) => n + 1);
+  }, [store]);
+  useEffect(() => {
+    if (!importWanted || state.current !== 'home') return;
+    void window.desktop.focus().then(() => store.getState().openImport());
+    setImportWanted(0);
+  }, [importWanted, state.current, store]);
+
   // What the menu bar asks of this page.
   useEffect(
     () =>
       window.desktop.onCommand(({ name, arg }) => {
         if (name === 'settings') openSettings(typeof arg?.section === 'string' && arg.section ? arg.section : 'general');
         else if (name === 'new-dialog') setDialogOpen(true);
-        else if (name === 'import-link') {
-          // The page's own dialog, over the library on the home tab.
-          store.getState().closeSettings();
-          store.getState().openImport();
-          void window.desktop.select('home').then(() => window.desktop.focus());
-        }
+        else if (name === 'import-link') importLink();
         else if (name === 'service') setServicePanel({ ask: null });
         else if (name === 'servers') setServersOpen(true);
         else if (name === 'install-app' && typeof arg?.id === 'string') setInstallFor({ id: arg.id, title: titleOfId(arg.id) });
         else if (name === 'toast' && typeof arg?.message === 'string') store.getState().showToast(arg.message, arg.kind === 'error' ? 'error' : 'info');
       }),
-    [store, openSettings],
+    [store, openSettings, importLink],
   );
 
   // Show in Finder and Move To… in each card's More menu (and the sidebar's right-click menu): the main process's.
@@ -237,7 +247,7 @@ export function App({ initial }: { initial: DesktopState }) {
             />
           )}
           <div className="main">
-            <TabBar t={t} state={state} platform={platform} onCreate={createOfType} onInstallApp={installApp} onPopupChange={setTabPopup} />
+            <TabBar t={t} state={state} platform={platform} onCreate={createOfType} onImport={importLink} onInstallApp={installApp} onPopupChange={setTabPopup} />
             <main className="content" data-testid="home" hidden={state.current !== 'home'}>
               <ArtifactsPage
                 canCreate

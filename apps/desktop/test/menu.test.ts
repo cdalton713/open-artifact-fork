@@ -313,7 +313,8 @@ describe('the menu bar', () => {
     await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
     try {
       const link = `http://127.0.0.1:${(gone.address() as AddressInfo).port}/a/abcdefghij0123456789/copy`;
-      await app.chrome.evaluate<boolean>(`document.querySelector('${dialog} input').focus(), true`);
+      // The dialog opened once the home page was in front: its input has the keyboard.
+      assert.ok(await app.chrome.waitFor(`document.activeElement === document.querySelector('${dialog} input')`, 5000), 'the input does not have the keyboard');
       await app.chrome.type(link);
       await app.chrome.evaluate<boolean>(`document.querySelector('${dialog} [data-primary=true]').click(), true`);
       assert.ok(

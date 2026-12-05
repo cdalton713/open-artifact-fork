@@ -5,14 +5,16 @@ import type { InstallApp, WindowProps, WordsProps } from './types.ts';
 // to change their order; the ones that do not fit go into the list behind ▾. A tab's right-click menu has Install as
 // App… and the Close items. Its empty part moves the window.
 //
-// "+" opens a menu: New, one line per installed type (picking one makes it at once, with no name, and opens it), then
-// the artifacts made for the same project as the tab in front that are not open (or, with none, the ones opened last).
+// "+" opens a menu: New, one line per installed type (picking one makes it at once, with no name, and opens it), Import
+// from link (the home page's dialog, over the library), then the artifacts made for the same project as the tab in
+// front that are not open (or, with none, the ones opened last).
 //
 // The row is the UI kit's TabStrip (styled by ui.css). Its menus drop below the bar, where the view of the tab in front is drawn: `onPopupChange` tells the window's page,
 // which hides the view while one is open.
 import { ArtifactsIcon, TypeIcon, typeStyle, usePage, type PageArtifact } from '@openartifactsai/library-page';
 import { TabStrip, type TabStripMenuItem, type TabStripTab, type TabStripWords } from '@openartifactsai/ui/tab-strip';
 import { useMemo } from 'react';
+import { LinkIcon } from './icons.tsx';
 import { WindowControls } from './Sidebar.tsx';
 import { typeName } from './words.ts';
 
@@ -69,9 +71,10 @@ export function TabBar({
   state,
   platform,
   onCreate,
+  onImport,
   onInstallApp,
   onPopupChange,
-}: WindowProps & { onCreate(type: string): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
+}: WindowProps & { onCreate(type: string): void; onImport(): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const types = usePage((s) => s.types);
   const collapsed = !!state.sidebarCollapsed;
@@ -136,7 +139,9 @@ export function TabBar({
         onSelect: () => onCreate(tile.id),
       }),
     ),
-    ...(newTypes.length && related.length ? ['separator' as const] : []),
+    ...(newTypes.length ? ['separator' as const] : []),
+    { key: 'import-link', label: t('tabs.importLink'), icon: <LinkIcon />, testId: 'tab-import-link', opensDialog: true, onSelect: onImport },
+    ...(related.length ? ['separator' as const] : []),
     ...(related.length ? [{ heading: relatedHeading }] : []),
     ...related.slice(0, RELATED_MAX).map(
       (a): TabStripMenuItem => ({

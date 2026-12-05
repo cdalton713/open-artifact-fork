@@ -102,8 +102,8 @@ agent makes the copy from it (`Artifact {action: "import", source: "<copy link>"
 copy also offers the files as a `.zip` to download, for someone without Open Artifacts.
 
 Without an agent, make the copy on the home page (`open-artifacts open`, the library page Open Artifacts Desktop shows
-as its home tab too). **Import from link** (the link button at the top of the library; in Desktop also **File > Import
-from Link…**) asks for the link, either the copy link or the share page's own address, and **Make a copy** makes the
+as its home tab too). **Import from link…** (in the **+** menu at the top of the library; in Desktop in the **+** menu
+of the tab bar, and **File > Import from Link…**) asks for the link, either the copy link or the share page's own address, and **Make a copy** makes the
 copy in your Open Artifacts folder and opens it. It takes the link of a design canvas shared on claude.ai too
 ([Bring a design over from claude.ai](types/design.md#bring-a-design-over-from-claudeai)). A link pasted on the page
 outside any field, or dragged onto it, opens the same dialog with the link in it; nothing is copied until you choose

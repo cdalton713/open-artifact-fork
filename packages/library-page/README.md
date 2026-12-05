@@ -57,13 +57,12 @@ const store = createPageStore({ api, host, t });
 
 | Prop | Default | What it does |
 | --- | --- | --- |
-| `canCreate` | (required) | The app can start something from here: the type tiles and the New button. |
+| `canCreate` | (required) | The app can start something from here: the type tiles and the New button's types. |
 | `theme` | light | `dark` draws the dark look (see the root attributes). |
 | `platform` | none | `darwin` leaves room for a macOS title bar. |
 | `searchButton` | `true` | The search button in the heading. With `false` the search box shows only after the host calls the store's `focusSearch()`, or while there is a query. |
-| `createButton` | `true` | The New button in the heading (with `canCreate`). The type tiles stay either way. |
+| `createButton` | `true` | The New button (+) in the heading, with `canCreate` or `PageApi.importLink`: its menu has the types (with `canCreate`), then a rule and **Import from link…** (with `importLink`). The type tiles stay either way; without the button a pasted or dropped link and the store's `openImport()` still open the import dialog. |
 | `createSession` | `true` | The New menu's first item, **New session** (a session with no type). Off where `create` only makes an artifact of a type and starts no session, as on the daemon's own page: the menu then lists the types only. |
-| `importButton` | `true` | The Import from link button in the heading (with `PageApi.importLink`). With `false` the dialog still opens from a pasted or dropped link and from the store's `openImport()`. |
 | `tileGroups` | one row | `TileGroup[]` (`{ id, title, types }`): the type tiles in groups, each under its own heading, in the order `types` lists; a group's element carries `data-group="<id>"`. A type no group names goes at the end of the last group; a group with no installed type is left out. |
 | `headingTools` | none | A node the host puts first among the heading's tools (before filter and layout), such as a status button of its own. |
 | `cardActions` | none | The host's own items in each card's More menu, after Share: `{ id, label, icon?, run(artifact) }` (a desktop app's Show in Finder and Move To…). |
@@ -74,7 +73,8 @@ call counts up `searchFocus` in `PageState`, so the page focuses it again even w
 
 ## Importing from a link
 
-With `PageApi.importLink`, the heading's Import from link button opens a dialog for the link of an artifact shared to
+With `PageApi.importLink`, **Import from link…**, the New menu's last item (after a rule; the heading has no button of
+its own for it), opens a dialog for the link of an artifact shared to
 the web (its copy link `https://<share origin>/a/<id>/copy`, or the share page's own address), or of a design canvas
 shared on claude.ai (`https://claude.ai/artifact/<id>`, with or without its `#page-…` fragment), as the protocol's
 `importLinkKind` reads them (`sharedLinkIn` here). Make a copy calls `importLink(link)`, which sends `{ url }` to the
@@ -92,8 +92,10 @@ opened again, starts a new import. A failure says the page's words for the daemo
 (`importFailure(error, t, link)`): the host's `importLink` throws a `RouteError` (from `./library`) whose `code` is the
 daemon's (`not_found`, `removed`, `copy_not_allowed`, `checksum_mismatch`, `too_large`, `type_missing`,
 `invalid_argument`, and for a claude.ai link `not_found` and `unsupported` in words of their own), else its message is
-shown. In `PageActions`, `openImport(link?)`, `setImportLink`, `closeImport`, `importLink` and `openImported` run it;
-`PageState.importDialog` and `importing` are its state.
+shown. When it closes, the keyboard goes back to the New button its menu hung from. In `PageActions`,
+`openImport(link?)`, `setImportLink`, `closeImport`, `importLink` and `openImported` run it; `PageState.importDialog`
+and `importing` are its state. A host with no New button (`createButton={false}`, as Desktop) gives the person its own
+entry, which calls `openImport()`.
 
 ## The settings view
 

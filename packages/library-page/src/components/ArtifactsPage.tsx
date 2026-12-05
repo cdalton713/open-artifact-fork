@@ -23,10 +23,10 @@
  * With the host's settings routes (`PageEnv.settings`) the heading ends with a gear that swaps the library for the
  * settings view (SettingsView.tsx) in the same page; the store's `settings` says which section is on screen.
  *
- * With the host's `PageApi.importLink` the heading has Import from link: a dialog that makes a copy of an artifact
- * shared to the web, or of a design canvas shared on claude.ai, from its link. A link pasted on the page (not into a
- * field) or dropped on it opens the dialog with the link in it; the person still starts the copy. A copy that left
- * something out keeps the dialog open, saying what, until the person opens the copy.
+ * With the host's `PageApi.importLink` the New menu (+ in the heading) ends with Import from link: a dialog that makes
+ * a copy of an artifact shared to the web, or of a design canvas shared on claude.ai, from its link. A link pasted on
+ * the page (not into a field) or dropped on it opens the dialog with the link in it; the person still starts the copy.
+ * A copy that left something out keeps the dialog open, saying what, until the person opens the copy.
  */
 import { type CSSProperties, Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PageArtifact, TypeTile } from '../library/routes.ts';
@@ -389,18 +389,33 @@ function ActionsMenu({
   );
 }
 
-/** The New menu: a new session (when the host starts one with no type), then each type. */
-function CreateMenu({ anchor, tiles, canCreate, session, t, onClose, create }: { anchor: HTMLElement; tiles: readonly TypeTile[]; canCreate: boolean; session: boolean; t: Translate; onClose(): void; create(type?: string): void }) {
+/**
+ * The New menu: a new session (when the host starts one with no type), then each type (while the app can start one),
+ * then Import from link (with the host's `importLink`).
+ */
+function CreateMenu({ anchor, tiles, canCreate, session, canImport, t, onClose, create, importLink }: {
+  anchor: HTMLElement;
+  tiles: readonly TypeTile[];
+  canCreate: boolean;
+  session: boolean;
+  canImport: boolean;
+  t: Translate;
+  onClose(): void;
+  create(type?: string): void;
+  importLink(): void;
+}) {
+  const sessionItem = session && canCreate;
+  const types = canCreate ? tiles : [];
   return (
     <Menu anchor={anchor} label={t('create.new')} onClose={onClose}>
-      {session && (
-        <button type="button" className="oa-menu-item" role="menuitem" disabled={!canCreate} onClick={() => create()}>
+      {sessionItem && (
+        <button type="button" className="oa-menu-item" role="menuitem" onClick={() => create()}>
           <Icon d={ICON.chat} />
           <span className="oa-menu-label">{t('create.session')}</span>
         </button>
       )}
-      {session && tiles.length > 0 && <div className="oa-menu-rule" role="separator" />}
-      {tiles.map((tile) => (
+      {sessionItem && types.length > 0 && <div className="oa-menu-rule" role="separator" />}
+      {types.map((tile) => (
         <button key={tile.id} type="button" className="oa-menu-item" role="menuitem" data-type={tile.id} onClick={() => create(tile.id)} style={typeStyle(tile.id)}>
           <span className="oa-menu-glyph">
             <TypeIcon type={tile.id} size={16} />
@@ -408,6 +423,13 @@ function CreateMenu({ anchor, tiles, canCreate, session, t, onClose, create }: {
           <span className="oa-menu-label">{typeLabel(t, tile.id, tile.title)}</span>
         </button>
       ))}
+      {canImport && (sessionItem || types.length > 0) && <div className="oa-menu-rule" role="separator" />}
+      {canImport && (
+        <button type="button" className="oa-menu-item" role="menuitem" aria-haspopup="dialog" data-testid="import-link" onClick={importLink}>
+          <Icon d={ICON.link} />
+          <span className="oa-menu-label">{t('importLink.entry')}</span>
+        </button>
+      )}
     </Menu>
   );
 }
@@ -464,7 +486,8 @@ function DeleteDialog({ artifact, t, onClose, onDelete, returnFocus }: { artifac
   );
 }
 
-function ImportDialog({ t }: { t: Translate }) {
+/** `returnFocus`: where the keyboard goes when the dialog closes, when it was opened from a menu's item (gone by then). */
+function ImportDialog({ t, returnFocus }: { t: Translate; returnFocus: HTMLElement | null }) {
   const state = usePage((s) => s.importDialog);
   const busy = usePage((s) => s.importing);
   const setLink = usePage((s) => s.setImportLink);
@@ -488,7 +511,7 @@ function ImportDialog({ t }: { t: Translate }) {
   const valid = sharedLinkIn(typed) !== null;
   const hint = typed !== '' && !valid && done === null;
   return (
-    <Dialog label={t('importLink.title')} onClose={close} testId="import-link-dialog">
+    <Dialog label={t('importLink.title')} onClose={close} testId="import-link-dialog" returnFocus={returnFocus}>
       <form
         ref={form}
         className="oa-import"
@@ -792,7 +815,11 @@ export interface ArtifactsPageProps {
   canCreate: boolean;
   /** The search button in the heading (default `true`). Without it the search box shows only when the host asks for it (`focusSearch`) or while there is a query. */
   searchButton?: boolean;
-  /** The New button in the heading, with `canCreate` (default `true`). The tiles stay either way. */
+  /**
+   * The New button in the heading, with `canCreate` or the host's `PageApi.importLink` (default `true`): its menu has
+   * the types, then Import from link. The tiles stay either way; without the button a link pasted or dropped on the
+   * page still opens the import dialog, and so does the store's `openImport` (a host's own entry, such as a menu item).
+   */
   createButton?: boolean;
   /**
    * The New menu's first item, a new session with no type (default `true`). Off for a host whose `create` makes an
@@ -814,16 +841,10 @@ export interface ArtifactsPageProps {
    * `['models', 'access', 'usage', 'types', 'about']`). The view is there only with `PageEnv.settings`.
    */
   settingsSections?: readonly SettingsSectionEntry[];
-  /**
-   * The Import from link button in the heading, with the host's `PageApi.importLink` (default `true`). Without the
-   * button a link pasted or dropped on the page still opens the dialog, and so does the store's `openImport` (a host's
-   * own entry, such as a menu item).
-   */
-  importButton?: boolean;
 }
 
 /** The page. */
-export function ArtifactsPage({ canCreate, theme, platform, searchButton = true, createButton = true, createSession = true, importButton = true, tileGroups, headingTools, cardActions, settingsSections }: ArtifactsPageProps) {
+export function ArtifactsPage({ canCreate, theme, platform, searchButton = true, createButton = true, createSession = true, tileGroups, headingTools, cardActions, settingsSections }: ArtifactsPageProps) {
   const { t, api, settings: settingsRoutes } = usePageEnv();
   const canImport = typeof api.importLink === 'function';
   const sessionTitle = useSessionTitle();
@@ -857,6 +878,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const [popup, setPopup] = useState<Popup | null>(null);
   /** The button whose menu opened the rename or delete dialog. */
   const dialogAnchor = useRef<HTMLElement | null>(null);
+  /** The New button, when its menu opened the import dialog; the keyboard goes back to it. */
+  const importAnchor = useRef<HTMLElement | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLElement>(null);
   const now = useNow();
@@ -874,6 +897,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     return () => document.removeEventListener('visibilitychange', again);
   }, [reload]);
   useEffect(() => watchEvents(), [watchEvents]);
+  // The dialog has given the keyboard back: the next one may open some other way.
+  useEffect(() => {
+    if (importDialog === null) importAnchor.current = null;
+  }, [importDialog]);
   useEffect(() => watchThumbnails(), [watchThumbnails]);
   useEffect(() => {
     if (!linkLands) return;
@@ -1059,12 +1086,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           >
             <Icon d={layout === 'grid' ? ICON.list : ICON.grid} size={18} />
           </button>
-          {canImport && importButton && (
-            <button type="button" className="oa-tool" aria-label={t('importLink.entry')} title={t('importLink.entry')} aria-haspopup="dialog" data-testid="import-link" onClick={() => openImport()}>
-              <Icon d={ICON.importLink} size={18} />
-            </button>
-          )}
-          {canCreate && createButton && (
+          {(canCreate || canImport) && createButton && (
             <button type="button" className="oa-tool" aria-label={t('create.new')} title={t('create.new')} aria-haspopup="menu" aria-expanded={popup?.kind === 'create'} onClick={(e) => toggle('create', e.currentTarget)}>
               <Icon d={ICON.plus} size={18} />
             </button>
@@ -1219,11 +1241,17 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           tiles={tiles}
           canCreate={canCreate}
           session={createSession}
+          canImport={canImport}
           t={t}
           onClose={closePopup}
           create={(type) => {
             setPopup(null);
             create(type);
+          }}
+          importLink={() => {
+            importAnchor.current = popup.anchor;
+            setPopup(null);
+            openImport();
           }}
         />
       )}
@@ -1275,7 +1303,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           }}
         />
       )}
-      {canImport && importDialog !== null && <ImportDialog t={t} />}
+      {canImport && importDialog !== null && <ImportDialog t={t} returnFocus={importAnchor.current} />}
       {changelogOpen && (
         <Dialog label={t('changelog.title')} onClose={closeChangelog} wide initialFocus="panel">
           <ChangelogView />
