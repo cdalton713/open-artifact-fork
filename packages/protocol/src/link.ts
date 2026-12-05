@@ -79,12 +79,26 @@
  *   before the site offered it does not have it (refreshing does not add it) and is answered 403 `scope_missing`; it
  *   keeps working for everything else. `hello.scopes` lists the token's scopes, so a client knows before it asks.
  * - The site's MCP tools (their tokens are never Link tokens) still cannot change sharing.
+ *
+ * Library folders shared from the computer (additive; `hello.features.folders`, routes {@link LINK_FOLDER_ROUTES}):
+ *
+ * - `link.folders` makes or brings up to date, whole, a folder of the person's own tree on the site that stands for a
+ *   folder of the computer's library ({@link LinkFolderPut}): its subfolders, name, description, home page, and where
+ *   the person's artifacts in it are. The site knows it by its owner and the computer's folder id (`key`), so sending
+ *   it again never makes a second one. It changes only what it made: artifacts and subfolders others put in the folder
+ *   there are left as they are.
+ * - Who may open it is the site's: `link.folder.share` reads and changes the folder's sharing as `link.share` does an
+ *   artifact's (`FolderShareView`, `FolderShareRequest`), and `link.folders.stop` makes it its owner's alone again and
+ *   ends the correspondence; the folder and its artifacts stay in the person's library there.
+ * - Every one of them needs the {@link LINK_SHARE_SCOPE} scope: putting an artifact into a shared folder changes who may
+ *   open it.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
 import { ARTIFACT_ID } from './refs.ts';
 import type { SiteAccountCaps } from './sites.ts';
-import type { ArtifactRole } from './type-server.ts';
+import type { FolderGeneralAccess } from './folders.ts';
+import type { ArtifactRole, ShareRole } from './type-server.ts';
 import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from './wake.ts';
 
 /** What every Link route's path starts with. */
@@ -173,6 +187,67 @@ export const LINK_ROUTES = {
    */
   share: 'share',
 } as const;
+
+/**
+ * The Link routes for library folders shared from the computer, after {@link LINK_API_PREFIX}: only on a host whose
+ * `hello` says `features.folders`, and only with a token that has the {@link LINK_SHARE_SCOPE} scope (403
+ * `scope_missing` without it). A folder that is not the person's own is 404 `not_found`.
+ */
+export const LINK_FOLDER_ROUTES = {
+  /**
+   * `POST` {@link LinkFolderPut} → {@link LinkFolderPutResult}: the folder made, or brought up to date whole. Only the
+   * person's own artifacts can be its items (another's, one merely shared with them included, is 404 `not_found`). A
+   * subfolder sent before and not now goes as the site deletes a folder: what it holds moves up a level.
+   */
+  folders: 'folders',
+  /** `POST` {@link LinkFolderStopRequest} → `{}`: no members, no links, and no longer the computer's folder. */
+  foldersStop: 'folders.stop',
+  /**
+   * A folder's sharing, as {@link LINK_ROUTES.share} is an artifact's: `GET ?id=` → `FolderShareView`; `POST` a
+   * `FolderShareRequest` (`id` the folder's on the site) → the new `FolderShareView`. The site's plugins' guards are asked.
+   */
+  folderShare: 'folder.share',
+} as const;
+
+/** One subfolder of a {@link LinkFolderPut}: its key (the computer's folder id), its name, and its parent's key. */
+export interface LinkFolderPutSub {
+  key: string;
+  name: string;
+  /** `null`: directly in the folder being put. */
+  parent: string | null;
+}
+
+/** `POST link.folders`: a folder of the person's tree on the site, made or brought up to date whole. */
+export interface LinkFolderPut {
+  /** The computer's folder id; the site knows the folder by its owner and this. */
+  key: string;
+  name: string;
+  /** Plain text; absent or empty: none. */
+  description?: string;
+  /** An artifact id on the site, one of `items` directly in the folder; `null` or absent: the generated listing. */
+  home?: string | null;
+  /** Its subfolders, at any depth: the whole list. */
+  folders: LinkFolderPutSub[];
+  /** The person's artifacts on the site in it: each one's id there, and the key of its subfolder (`null`: the folder). */
+  items: Array<{ artifact: string; folder: string | null }>;
+  /** Used only when the folder is made: its general access, and for `link` the role its link gives. Absent: `restricted`. */
+  access?: { general: FolderGeneralAccess; role: ShareRole };
+}
+
+/** `POST link.folders`'s answer. */
+export interface LinkFolderPutResult {
+  /** The folder on the site: its id and its page (`<app origin>/f/<id>`). */
+  folder: { id: string; url: string };
+  /** Each subfolder's key → its folder id on the site. */
+  folders: Record<string, string>;
+  /** Whether this call made it. */
+  created: boolean;
+}
+
+/** `POST link.folders.stop`: the folder put with this `key`. */
+export interface LinkFolderStopRequest {
+  key: string;
+}
 
 /**
  * The scope a Link token carries to read and change the sharing of the person's artifacts ({@link LINK_ROUTES.share}).
@@ -397,8 +472,10 @@ export interface LinkHello {
    * ({@link LINK_ROUTES.typesImport} and the other `types.*` routes): artifacts of a type published there run on it.
    * `share: 1`: {@link LINK_ROUTES.share} (reading and changing an artifact's sharing); a token needs the
    * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
+   * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
+   * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**

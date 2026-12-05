@@ -91,6 +91,16 @@ export type OpenArtifactsErrorCode =
   | 'moved_elsewhere'
   | 'move_preview_required'
   | 'move_preview_stale'
+  /**
+   * A folder's home page that is not an artifact directly in it, a description that cannot be one; deleting a folder
+   * that is shared to a site (or holds one that is); a site that does not take folders; and more uploads than the
+   * account's share limit has room for (the share service's own code, said before anything is sent).
+   */
+  | 'folder_home_invalid'
+  | 'folder_description_invalid'
+  | 'folder_shared'
+  | 'folders_unsupported'
+  | 'quota_exceeded'
   | 'no_daemon'
   | 'daemon_failed'
   | 'connect_failed'
