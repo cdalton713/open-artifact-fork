@@ -26,6 +26,7 @@ test('defaults', () => {
     linkMaxRole: 'editor',
     publicAccess: true,
     collections: true,
+    guests: true,
     typesPublish: 'admins',
     sample: { mode: 'viewer-key' },
   });
@@ -42,6 +43,7 @@ test('every variable is read and normalised', () => {
     OA_LINK_MAX_ROLE: 'commenter',
     OA_PUBLIC_ACCESS: 'false',
     OA_COLLECTIONS: 'false',
+    OA_GUESTS: 'off',
   });
   assert.equal(config.appOrigin, 'https://artifacts.example.com');
   assert.equal(config.contentOrigin, 'https://{id}.oa-content.example.net');
@@ -52,6 +54,13 @@ test('every variable is read and normalised', () => {
   assert.equal(config.linkMaxRole, 'commenter');
   assert.equal(config.publicAccess, false);
   assert.equal(config.collections, false);
+  assert.equal(config.guests, false);
+});
+
+test('OA_GUESTS: true or false, named when it is neither', () => {
+  assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_GUESTS: 'true' }).guests, true);
+  assert.equal(parseConfig({ OA_SIGNING_KEYS: KEY, OA_GUESTS: '0' }).guests, false);
+  fails({ OA_GUESTS: 'maybe' }, 'OA_GUESTS', /true or false/);
 });
 
 test('OA_PAGE_CDN_ORIGINS: https origins, by commas or spaces, lower case and once; anything else names it', () => {

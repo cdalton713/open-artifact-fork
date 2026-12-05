@@ -19,7 +19,7 @@ import { capRole, roleAtLeast } from '../authz/roles.ts';
 import { readForm } from '../auth/owner-key.ts';
 import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
-import { authenticate, guestCookie } from '../auth/session.ts';
+import { authenticate, guestCookie, guestsOn } from '../auth/session.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { fetchSite, httpError, isTopLevelNavigation, json, parseCookies, readJson, serializeCookie, type Router } from '../http.ts';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, CollectionRow, GrantRecord, GrantSubjectKind, LinkRecord, Principal, UserPrincipal, UserRecord } from '../types.ts';
@@ -66,7 +66,7 @@ export function mayManage(access: Pick<CachedAccess, 'principal' | 'role'>): boo
  * What reading and changing sharing needs: the app's context, or the Link's (its catalog and config, with the Link
  * services' `events`, `refreshAccess` and `connected`).
  */
-export type ShareCtx = BaseCtx & Pick<AppServices, 'events' | 'refreshAccess' | 'connected'>;
+export type ShareCtx = BaseCtx & Pick<AppServices, 'events' | 'refreshAccess' | 'connected'> & Partial<Pick<AppServices, 'refreshAccessMany'>>;
 
 /** What sharing is read and changed on: an artifact, or a collection (whose sharing every artifact in it inherits). */
 export type SharedObject = { kind: 'artifact'; row: ArtifactRow } | { kind: 'collection'; row: CollectionRow };
@@ -81,12 +81,23 @@ const REFRESH_AT_ONCE = 8;
 
 /**
  * After a change to who may open these artifacts (a collection's sharing, list or trash state): re-checks their open
- * pages (`refreshAccess`, which drops a page whose holder lost access) and tells the Library streams
- * (`access-changed`), a few at a time. The catalog already raised their `grants_version`, so every next request is
- * judged afresh whatever happens here; a re-check that fails is logged, not thrown.
+ * pages (which drops a page whose holder lost access) and tells the Library streams (`access-changed`). The catalog
+ * already raised their `grants_version`, so every next request is judged afresh whatever happens here. Where the
+ * platform re-checks many at once (`refreshAccessMany`: Cloudflare queues them in the hub), that one call; otherwise
+ * `refreshAccess` for each, a few at a time. A re-check that fails is logged, not thrown.
  */
 export async function refreshArtifacts(ctx: ShareCtx, ids: Iterable<string>): Promise<void> {
   const queue = [...new Set(ids)];
+  if (queue.length === 0) return;
+  if (ctx.refreshAccessMany) {
+    try {
+      await ctx.refreshAccessMany(queue);
+    } catch (error) {
+      ctx.log(`refreshing access of ${queue.length} artifact(s) failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    for (const id of queue) ctx.events.emit('access-changed', { id });
+    return;
+  }
   const work = async (): Promise<void> => {
     for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
       try {
@@ -215,7 +226,8 @@ async function objectShareView(ctx: ShareCtx, object: SharedObject, viewer: { ro
       joined: guest.joinedAt,
       ...(guest.seenAt ? { seen: guest.seenAt } : {}),
       online: online.has(refKey(guest.userId ? { kind: 'user', id: guest.userId } : { kind: 'guest', id: guest.id })),
-      active: link.enabled && linksOn,
+      // With `OA_GUESTS=false` a guest who joined by a name (not a signed-in person) cannot get in any more.
+      active: link.enabled && linksOn && (guest.userId !== null || guestsOn(ctx.config)),
     });
   }
 
@@ -358,6 +370,9 @@ async function checkChange(ctx: ShareCtx, object: SharedObject, body: Record<str
         continue;
       }
       if (!isShareRole(role)) throw invalid('A guest role is editor, commenter or viewer (null removes them).');
+      if (guest.userId === null && !guestsOn(ctx.config)) {
+        throw httpError('unsupported', `This site lets people in through a link only when they are signed in, so ${guest.name} (who joined by giving a name) cannot be given a role. Remove them instead.`, { status: 400 });
+      }
       const turnedOn = steps.some((s) => s.kind === 'link' && s.role === role && s.on);
       if (!turnedOn && !links.some((l) => l.role === role && l.enabled)) throw httpError('conflict', `The ${role} link is off.`, { status: 409 });
       steps.push({ kind: 'guest', id, role });
@@ -577,6 +592,15 @@ const LINK_WORDS = {
   },
 } satisfies Record<PageLanguage, unknown>;
 
+/**
+ * `OA_GUESTS=false`: someone not signed in who opens a working link (or posts its name form) is sent to sign in, with
+ * the link as where to come back to, so they join as the person they sign in as. No guest row, no cookie.
+ */
+function signInFirst(request: Request): Response {
+  const url = new URL(request.url);
+  return redirect(`${SIGN_IN_PATH}?${new URLSearchParams({ return_to: url.pathname + url.search })}`);
+}
+
 /** The link page for a link that does not let anyone in. */
 async function goneLink(lang: PageLanguage): Promise<Response> {
   const w = LINK_WORDS[lang];
@@ -627,8 +651,9 @@ function destinationOf(request: Request, artifact: ArtifactRow): string {
 /**
  * `/s/<token>`. A signed-in person joins at once (decision 20: a guest row with their user id, no cookie) unless
  * they already have at least the link's role. Anyone else: `GET` shows the name form (straight in for a guest
- * already in through this link); `POST` joins and sets the guest cookie (decision 18). A link that is off, reset,
- * over the host's maximum, or whose artifact is restricted, trashed or gone, "does not work".
+ * already in through this link); `POST` joins and sets the guest cookie (decision 18). With `OA_GUESTS=false` anyone
+ * else is sent to sign in, coming back to the link ({@link signInFirst}), and nothing is written. A link that is off,
+ * reset, over the host's maximum, or whose artifact is restricted, trashed or gone, "does not work".
  */
 export function linkRoutes(router: Router<AppCtx>): void {
   const handle = async (request: Request, ctx: AppCtx & { params: Record<string, string> }): Promise<Response> => {
@@ -668,6 +693,7 @@ export function linkRoutes(router: Router<AppCtx>): void {
       return redirect(to);
     }
 
+    if (!guestsOn(ctx.config)) return signInFirst(request);
     const current: Principal = auth.principal;
     if (request.method !== 'POST') {
       if (current.kind === 'guest' && current.link === link.id) return redirect(to);
@@ -732,6 +758,7 @@ async function joinCollection(request: Request, ctx: AppCtx, link: LinkRecord, c
     return redirect(to);
   }
 
+  if (!guestsOn(ctx.config)) return signInFirst(request);
   const cookie = collectionGuestCookie(ctx.config, collection.id);
   const held = parseCookies(request.headers.get('cookie'))[cookie.name];
   const current = held ? await ctx.catalog.findGuestBySecret(held) : undefined;

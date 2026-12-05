@@ -92,3 +92,9 @@ test("OA_SAMPLE and OA_SAMPLE_ENDPOINTS are the core's: viewer-key by default, o
   refused({ ...BASE, OA_SAMPLE: 'server' }, 'OA_SAMPLE');
   refused({ ...BASE, OA_SAMPLE_ENDPOINTS: 'http://models.example.com' }, 'OA_SAMPLE_ENDPOINTS');
 });
+
+test("OA_GUESTS is the core's: on by default, off by a vars entry, refused when it is not a yes or no", () => {
+  assert.equal(parseCloudflareConfig(BASE).guests, true);
+  assert.equal(parseCloudflareConfig({ ...BASE, OA_GUESTS: 'false' }).guests, false);
+  refused({ ...BASE, OA_GUESTS: 'sometimes' }, 'OA_GUESTS');
+});

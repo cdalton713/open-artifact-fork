@@ -173,7 +173,7 @@ cp wrangler.jsonc wrangler.local.jsonc
 
 你现在可能还不知道 `<your-subdomain>`：第一次部署后才会显示（第 6 步）。先留着占位符。
 
-其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_PUBLIC_ACCESS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
+其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
 Node 版相同（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#先决定)）。`OA_AUTH` 里有客户端密钥：把它设成 secret
 （第 7 步），不要放在 `vars` 里。Cloudflare 上不接受 `OA_ALLOW_HTTP`。
 

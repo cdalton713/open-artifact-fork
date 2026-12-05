@@ -185,7 +185,7 @@ Then change these parts of `wrangler.local.jsonc` and leave the rest as it is:
 
 You may not know `<your-subdomain>` yet: it is shown after the first deploy (step 6). Leave the placeholder for now.
 
-The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
+The other settings (`OA_SIGNUP`, `OA_OWNERS`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_LINK_MAX_ROLE`, `OA_TRASH_DAYS`, …) go in
 `vars` with the same meanings as on Node ([hosting-server.md](hosting-server.md#decide)). `OA_AUTH` holds client
 secrets: set it as a secret (step 7), not in `vars`. `OA_ALLOW_HTTP` is refused on Cloudflare.
 

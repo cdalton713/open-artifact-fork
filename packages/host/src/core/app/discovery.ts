@@ -13,6 +13,7 @@
  * What it says of live sharing: the Link API's address and protocol version; the general-access levels (`public` only
  * when `OA_PUBLIC_ACCESS` allows it); the roles a link may give (up to `OA_LINK_MAX_ROLE`); and that a role may go to
  * an email address, an email domain or a sign-in group. It offers no snapshots; it offers collections (`live.collections`) unless `OA_COLLECTIONS=false`.
+ * With `OA_GUESTS=false` it says `live.guests: false`: a link works only for people signed in to the site.
  */
 
 import { buildSiteDiscovery, LINK_API_PREFIX, SITE_DISCOVERY_PATH, siteOrigin, withAccountCaps, type GeneralAccess, type LinkHello, type ShareRole, type SiteAccountCaps, type SiteDiscovery } from '@openartifactsai/protocol';
@@ -36,7 +37,7 @@ function rolesOf(config: Pick<HostConfig, 'linkMaxRole'>): ShareRole[] {
  * The site's discovery document for its configuration, or null when the protocol's checks refuse it (the app origin
  * is plain `http` beyond this computer).
  */
-export function siteDiscoveryOf(config: Pick<HostConfig, 'appOrigin' | 'linkMaxRole' | 'publicAccess' | 'siteName' | 'siteIcon' | 'collections'>): SiteDiscovery | null {
+export function siteDiscoveryOf(config: Pick<HostConfig, 'appOrigin' | 'linkMaxRole' | 'publicAccess' | 'siteName' | 'siteIcon' | 'collections' | 'guests'>): SiteDiscovery | null {
   const access: GeneralAccess[] = config.publicAccess ? ['restricted', 'link', 'public'] : ['restricted', 'link'];
   try {
     return buildSiteDiscovery(config.appOrigin, {
@@ -45,7 +46,7 @@ export function siteDiscoveryOf(config: Pick<HostConfig, 'appOrigin' | 'linkMaxR
         ...(config.siteIcon ? { icon: config.siteIcon } : {}),
         account_url: `${config.appOrigin}/`,
       },
-      live: { protocol: LINK_PROTOCOL_VERSION, api: `${config.appOrigin}${LINK_API_PREFIX}`, access, roles: rolesOf(config), people: ['email', 'domain', 'group'], ...(config.collections !== false ? { collections: true } : {}) },
+      live: { protocol: LINK_PROTOCOL_VERSION, api: `${config.appOrigin}${LINK_API_PREFIX}`, access, roles: rolesOf(config), people: ['email', 'domain', 'group'], ...(config.collections !== false ? { collections: true } : {}), ...(config.guests === false ? { guests: false } : {}) },
     });
   } catch {
     return null;
@@ -102,8 +103,10 @@ export async function accountCapsOf(ctx: Pick<BaseCtx, 'plugins' | 'config' | 'l
   }
   if (!said) return undefined;
   const read = withAccountCaps({}, said, ctx.config.appOrigin);
+  // A plugin's `live` replaces the document's: it cannot say guests may join where the site lets none (`OA_GUESTS`).
+  const live = read.live && ctx.config.guests === false ? { ...read.live, guests: false } : read.live;
   const out: SiteAccountCaps = {
-    ...(said.live === null ? { live: null } : read.live ? { live: read.live } : {}),
+    ...(said.live === null ? { live: null } : live ? { live } : {}),
     ...(read.upgrade ? { upgrade: read.upgrade } : {}),
   };
   return Object.keys(out).length ? out : undefined;

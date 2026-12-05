@@ -292,6 +292,7 @@ made with it is still needed.
 | `OA_SIGNUP` | `invite` | Who can create an account: `owners-only`, `invite`, `domain:<name>` or `open`. |
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
 | `OA_PUBLIC_ACCESS` | `true` | Whether an artifact can be made public, meaning anyone with the address can view it. |
+| `OA_GUESTS` | `true` | Whether someone who is not signed in can join through a share link by giving a name (a guest). `false`: a link works only for people who are signed in; see [Sign-in, sign-up and sharing](#sign-in-sign-up-and-sharing). |
 | `OA_COLLECTIONS` | `true` | Whether people can put their artifacts in collections and share a collection; see [Collections](#collections). `false`: the collection routes answer `unsupported` and collections already made give nobody anything. |
 
 ### The Node process
@@ -379,8 +380,16 @@ Sharing works like this:
 3. General access is `restricted`, `link` (a role link), or `public` (anyone can view, if `OA_PUBLIC_ACCESS` allows
    it).
 4. A role link gives at most `OA_LINK_MAX_ROLE`. Signed-in people join through it as themselves; anyone else joins
-   as a named guest.
+   as a named guest, unless `OA_GUESTS=false`.
 5. Access is checked again on every request, so removing someone or changing their role applies at once.
+
+With `OA_GUESTS=false`, a link (`/s/<token>`, for an artifact or a collection) sends someone without a session to sign
+in, with `return_to` set to the same link; no guest is made and no cookie is set, and a posted name is refused the same
+way. Guest cookies are ignored everywhere (`authenticate`, the event stream, the guest line of `sharedRole`), so
+guests who joined before give nobody anything. They are still listed in the Share panel, marked inactive, and can be
+removed; giving one of them a role is refused (400 `unsupported`). The discovery document says `live.guests: false`,
+and a plugin's `capabilities.live` gets it too. Public access stays `OA_PUBLIC_ACCESS`'s: with both off, a request
+without a session gets no role, content, page token, event or title.
 
 ### Collections
 
@@ -406,8 +415,27 @@ The app origin's routes, for a signed-in person (writes are the owner's or a sit
 `site.collections.restore`, `site.collections.delete`, and `site.collection.share` (`GET`/`POST`, the Share panel's
 `ShareView` and `ShareRequest`; `settings` and `lan` are refused), all under `/api/open-artifacts.`. The owner's linked
 computer uses `link.collections`, `link.collections.delete` and `link.collection.share`, which need the `share` scope
-for writes and for the sharing. The shapes are in `packages/protocol/src/collections.ts`. There is no collection page
-yet: `/c/<id>`, where a collection's address and its links lead, answers 404.
+for writes and for the sharing. The shapes are in `packages/protocol/src/collections.ts`.
+
+#### The collection page
+
+`/c/<id>` and `/c/<id>/<artifact id>` (`src/core/app/collection-page.ts`) show a collection: a rail with its title,
+description, count and items (those under no section first, then each section in order), each a real link with a mark
+for its type, and the open item (the one named, else the first) shown as `/a/<id>` shows it. Who sees the page is
+exactly who `GET site.collection` lets read the collection. Without access, for an unknown collection, for one in the
+trash (to anyone but its managers) and with `OA_COLLECTIONS=false`, it answers as `/a/<id>` does for an artifact
+nobody may open (sign-in for someone without a session, the "no access" page otherwise). An item that is not in the
+collection or not visible to the person answers 302 to `/c/<id>` with `cache-control: no-store`. A collection with
+nothing visible shows the rail and one sentence. Its managers get a link home in the rail's header.
+
+The page is the Shell's own document with the rail written into it by the server, not a frame around the Shell, so
+it keeps the same headers as `/a/<id>`: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, and a CSP whose only script
+is the Shell's boot script, by its hash. The rail is HTML and CSS only: it works with JavaScript off, follows the
+reader's language (English or Chinese) and light or dark scheme. Below 720 px it becomes a drawer (the HTML `popover`
+attribute) opened from a bar that shows the title, the position ("3 / 12") and previous / next links; Escape or a
+press beside it closes it, the focus goes to the open item and back to the bar's button. Open Graph tags are added
+only when the collection is public and `OA_PUBLIC_ACCESS` is on. The Cloudflare adapter serves it through the same
+`pageRoutes`.
 
 ## Getting artifacts onto the host
 

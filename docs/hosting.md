@@ -330,6 +330,11 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   sign-in group.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
+- **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
+  Someone without a session who opens a link (an artifact's or a collection's) is sent to sign in and comes back to the
+  link afterwards; nobody joins by giving a name. Guests who joined before give nobody anything any more: they stay
+  listed in the Share panel, marked inactive, and can be removed, but not given a role. Public access is still
+  `OA_PUBLIC_ACCESS`'s: with both off, nothing on the site is open to someone who is not signed in.
 - **Site admins** are the emails in `OA_OWNERS`, plus whoever signs in with the **owner key**, a secret sign-in address
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
@@ -362,8 +367,14 @@ A collection puts several artifacts of one owner under one name, to share them t
   whole before any of it is written.
 - **Who sees it**: someone it is shared with who can open none of its artifacts (a plugin's `authz.role` may keep them
   out) is answered as if it did not exist; who it is shared with is shown to its owner and the site's admins only.
-- This version has the server side only: the site's routes and the Link API. There is no collection page yet: a
-  collection's address (`/c/<id>`) and its links lead nowhere useful until there is.
+- **The collection page**: a collection's address (`/c/<id>`) shows a list of its artifacts beside the open one (the
+  first, or the one in the address, `/c/<id>/<artifact id>`), each shown as on its own page. The list has the title,
+  the description, the count, the artifacts not in a section, then each section in order. On a phone the list is a
+  drawer opened from a bar with the title, the position ("3 / 12") and previous / next. The page works with JavaScript
+  off, in light and dark, and its owner and the site's admins get a link back to their artifacts. Whoever the
+  collection is not shared with, or who can open none of its artifacts, gets the same answer as for an artifact they
+  cannot open (sign in, or "no access"); so does everyone but its owner and the admins while it is in the trash. A
+  link preview (title, description) is given only for a public collection on a site that allows public access.
 - With `OA_COLLECTIONS=false` the collection routes answer `unsupported`, the site's discovery document does not offer
   collections, and collections already made give nobody anything (they are kept).
 
@@ -380,6 +391,7 @@ builds the answer from its settings, so there is nothing to write by hand:
 | Where people manage what they shared | The site's home page |
 | Live artifacts, and where the Link API is | `OA_APP_ORIGIN` |
 | `restricted`, `link`, and `public` unless it is off | `OA_PUBLIC_ACCESS` |
+| A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
 | Sharing with an email, an email domain or a sign-in group | Always: the roles above apply to all three |
 

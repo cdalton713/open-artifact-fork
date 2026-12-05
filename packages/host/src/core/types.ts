@@ -150,6 +150,12 @@ export interface HostConfig {
    * turns every collection route off and makes existing collections give nobody anything. Absent reads as on.
    */
   collections?: boolean;
+  /**
+   * `OA_GUESTS`: whether a share link lets in someone who is not signed in, by the name they give (a guest). `false`:
+   * a link works only for people signed in to the site (someone else is sent to sign in first), and the guests who
+   * joined before get nothing any more. Absent reads as on.
+   */
+  guests?: boolean;
 }
 
 /** {@link HostConfig.sample}. */

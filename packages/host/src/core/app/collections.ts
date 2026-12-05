@@ -47,7 +47,7 @@ import { OpenArtifactsError } from '@openartifactsai/protocol';
 import type { ShareChanges } from '@openartifactsai/host-plugin';
 import { guestPrincipal } from '../authz/access.ts';
 import { collectionRole, effectiveRole, roleAtLeast, type CollectionAccess } from '../authz/roles.ts';
-import { authenticate, collectionGuestCookie, SESSION_TOUCH_MS } from '../auth/session.ts';
+import { authenticate, collectionGuestCookie, guestsOn, SESSION_TOUCH_MS } from '../auth/session.ts';
 import type { CollectionPatch, GrantSubjectQuery } from '../catalog/catalog.ts';
 import { randomBytes } from '../crypto.ts';
 import { httpError, json, parseCookies, readJson, type Router } from '../http.ts';
@@ -568,13 +568,13 @@ function noCollection(principal: Principal): Error {
 }
 
 /**
- * Who asks about a collection: the request's person, else the collection's guest by its cookie, else anonymous.
- * A Bearer token never reaches here (the app handler refuses it on every app route).
+ * Who asks about a collection: the request's person, else the collection's guest by its cookie (while the site lets
+ * guests in, `OA_GUESTS`), else anonymous. A Bearer token never reaches here (the app handler refuses it on every app route).
  */
 async function askerOf(request: Request, ctx: AppCtx, collectionId: string): Promise<Principal> {
   const auth = await authenticate(request, ctx);
   if (auth.invalid.includes('bearer')) throw httpError('unauthorized', 'The access token is expired, revoked or unknown.', { status: 401 });
-  if (auth.principal.kind !== 'anonymous' || !COLLECTION_ID.test(collectionId)) return auth.principal;
+  if (auth.principal.kind !== 'anonymous' || !COLLECTION_ID.test(collectionId) || !guestsOn(ctx.config)) return auth.principal;
   const secret = parseCookies(request.headers.get('cookie'))[collectionGuestCookie(ctx.config, collectionId).name];
   const guest = secret ? await ctx.catalog.findGuestBySecret(secret) : undefined;
   if (!guest || guest.artifactId !== collectionId) return auth.principal;
@@ -589,6 +589,33 @@ async function reachCollection(request: Request, ctx: AppCtx, id: string): Promi
   const role = collection ? await roleOnCollection(ctx, principal, collection) : null;
   if (!collection || !role) throw noCollection(principal);
   return { principal, collection, role };
+}
+
+/** A collection as someone may see it now: the collection, their role on it, and what of it they see. */
+export interface SeenCollection {
+  collection: CollectionRow;
+  role: ArtifactRole;
+  view: SiteCollection;
+}
+
+/**
+ * Who asks, and the collection `id` names as they may see it, or `seen: null` when it is answered as if it were not
+ * there: unknown, collections off (`OA_COLLECTIONS=false`), no role on it, in the trash for anyone but those who manage
+ * it, or (for anyone but them) nothing in it they can open once the plugins' `authz.role` had its say while it holds
+ * something. What `GET site.collection` answers, and the collection page (`collection-page.ts`) shows.
+ */
+export async function collectionAsSeen(request: Request, ctx: AppCtx, id: string): Promise<{ principal: Principal; seen: SeenCollection | null }> {
+  const principal = await askerOf(request, ctx, id);
+  if (ctx.config.collections === false) return { principal, seen: null };
+  const collection = COLLECTION_ID.test(id) ? await ctx.catalog.getCollection(id) : undefined;
+  const role = collection ? await roleOnCollection(ctx, principal, collection) : null;
+  if (!collection || !role) return { principal, seen: null };
+  // Only its owner (and the site's admins) see a collection in the trash.
+  if (collection.trashedAt !== null && role !== 'owner') return { principal, seen: null };
+  const { view, held } = await viewOf(ctx, collection, principal, role);
+  // Anyone else sees it only while they can open something in it (a plugin's `authz.role` may say they cannot).
+  if (!seesCollection(role, held, view.items.length)) return { principal, seen: null };
+  return { principal, seen: { collection, role, view } };
 }
 
 /** The collection `id` names, for a change by its owner or a site admin signed in as a person; else 403 or the {@link noCollection} error. */
@@ -636,13 +663,9 @@ export function collectionRoutes(router: Router<AppCtx>): void {
   router.get(route(R.get), async (request, ctx) => {
     collectionsOn(ctx.config);
     const id = new URL(request.url).searchParams.get('id') ?? '';
-    const { principal, collection, role } = await reachCollection(request, ctx, id);
-    // Only its owner (and the site's admins) see a collection in the trash.
-    if (collection.trashedAt !== null && role !== 'owner') throw noCollection(principal);
-    const { view, held } = await viewOf(ctx, collection, principal, role);
-    // Anyone else sees it only while they can open something in it (a plugin's `authz.role` may say they cannot).
-    if (!seesCollection(role, held, view.items.length)) throw noCollection(principal);
-    return json({ collection: view });
+    const { principal, seen } = await collectionAsSeen(request, ctx, id);
+    if (!seen) throw noCollection(principal);
+    return json({ collection: seen.view });
   });
 
   router.post(route(R.create), async (request, ctx) => {

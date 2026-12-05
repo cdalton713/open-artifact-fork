@@ -60,7 +60,7 @@ export interface EffectiveRoleOptions {
 }
 
 /** The site configuration a role depends on. */
-export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'collections'>;
+export type RoleConfig = Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>;
 
 /**
  * The principal's role on the artifact, or `null` for no access.
@@ -140,15 +140,16 @@ export function collectionRole(
  * where its grants, links and guests point): the highest of each unexpired grant that matches a user (by id; by email
  * only when verified; by the verified email's domain; by group `<provider>:<group>`); for a guest of this object,
  * their link's role while the link is enabled and `general_access` is `link` or `public` (`restricted` turns every
- * link off), capped at `config.linkMaxRole`; the same for each link a signed-in user opened (`options.userLinks`,
- * decision 20); for anyone, `viewer` when `general_access` is `public` and the site allows public access (`public`
- * never gives more than `viewer`).
+ * link off), capped at `config.linkMaxRole`, and only while the site lets guests in (`config.guests`, `OA_GUESTS`);
+ * the same for each link a signed-in user opened (`options.userLinks`, decision 20, whatever `config.guests` says);
+ * for anyone, `viewer` when `general_access` is `public` and the site allows public access (`public` never gives more
+ * than `viewer`).
  */
 export function sharedRole(
   principal: Principal,
   object: { id: string; generalAccess: ArtifactRow['generalAccess'] },
   grants: readonly GrantRecord[],
-  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess'>,
+  config: Pick<HostConfig, 'linkMaxRole' | 'publicAccess' | 'guests'>,
   options: Pick<EffectiveRoleOptions, 'links' | 'userLinks' | 'now'> = {},
 ): { role: ShareRole | null; reason: string } {
   if (principal.kind === 'agent') return sharedRole(principal.user, object, grants, config, options);
@@ -178,7 +179,8 @@ export function sharedRole(
   };
 
   // A guest's `artifact` is the object their link belongs to: an artifact's guest never matches a collection, nor the reverse.
-  if (principal.kind === 'guest' && principal.artifact === object.id) better(linkRole(principal.link), 'the share link they joined through');
+  // With `OA_GUESTS=false` someone who joined by giving a name (before the switch) gets nothing: links are for people signed in.
+  if (principal.kind === 'guest' && principal.artifact === object.id && config.guests !== false) better(linkRole(principal.link), 'the share link they joined through');
   if (principal.kind === 'user') for (const id of options.userLinks ?? []) better(linkRole(id), 'a share link they opened');
 
   if (object.generalAccess === 'public' && config.publicAccess) better('viewer', 'public access (anyone may view)');

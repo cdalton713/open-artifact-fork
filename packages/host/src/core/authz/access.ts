@@ -154,7 +154,7 @@ export async function loadPrincipal(catalog: Catalog, config: Pick<HostConfig, '
 /** {@link currentRole} with the earliest future grant expiry it relied on (when the answer may change on its own). */
 async function computeAccess(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -188,7 +188,7 @@ async function computeAccess(
  */
 export async function currentRole(
   catalog: Catalog,
-  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>,
+  config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>,
   artifactId: string,
   ref: PrincipalRef,
   now: Date,
@@ -243,7 +243,7 @@ interface Entry {
  */
 export class AccessCache {
   readonly #catalog: Catalog;
-  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>;
+  readonly #config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>;
   readonly #options: CurrentRoleOptions;
   readonly #now: () => Date;
   readonly #maxAgeMs: number;
@@ -253,7 +253,7 @@ export class AccessCache {
   /** The plugins' answers: `artifact \n principal \n host role` → role and until when it may be reused. */
   readonly #pluginAnswers = new Map<string, { role: ArtifactRole | null; until: number; generation: number; grantsVersion: number }>();
 
-  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections'>, options: AccessCacheOptions = {}) {
+  constructor(catalog: Catalog, config: Pick<HostConfig, 'owners' | 'linkMaxRole' | 'publicAccess' | 'collections' | 'guests'>, options: AccessCacheOptions = {}) {
     this.#catalog = catalog;
     this.#config = config;
     this.#options = options.groupsOf ? { groupsOf: options.groupsOf } : {};

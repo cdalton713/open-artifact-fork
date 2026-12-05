@@ -108,6 +108,11 @@ describe('the document the app origin answers', () => {
     assert.equal((await documentOf({ ...HTTPS, OA_COLLECTIONS: 'true' })).discovery.live?.collections, true);
   });
 
+  it('says a link lets in only people signed in when OA_GUESTS is off', async () => {
+    assert.equal((await documentOf({ ...HTTPS, OA_GUESTS: 'false' })).discovery.live?.guests, false);
+    assert.equal((await documentOf({ ...HTTPS, OA_GUESTS: 'true' })).discovery.live?.guests, undefined, 'absent: guests may join');
+  });
+
   it('gives the roles up to OA_LINK_MAX_ROLE', async () => {
     assert.deepEqual((await documentOf({ ...HTTPS, OA_LINK_MAX_ROLE: 'editor' })).discovery.live?.roles, ['viewer', 'commenter', 'editor']);
     assert.deepEqual((await documentOf({ ...HTTPS, OA_LINK_MAX_ROLE: 'commenter' })).discovery.live?.roles, ['viewer', 'commenter']);
@@ -288,6 +293,15 @@ describe('link.hello and the plugins\' capabilities', () => {
         live: { access: ['restricted', 'link'], roles: ['viewer', 'commenter'], people: ['email'] },
         upgrade: { roles: ['editor'], url: UPGRADE },
       });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('keeps guests out of a plugin\'s live offer when OA_GUESTS is off', async () => {
+    const host = await makeLinkHost({ env: { ...HTTPS, OA_GUESTS: 'false' }, plugins: [withCaps('plans', { live: { access: ['restricted', 'link'], roles: ['viewer'] } })] });
+    try {
+      assert.deepEqual((await hello(host)).capabilities, { live: { access: ['restricted', 'link'], roles: ['viewer'], guests: false } });
     } finally {
       await host.close();
     }
