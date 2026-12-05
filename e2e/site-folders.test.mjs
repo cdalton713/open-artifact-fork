@@ -4,7 +4,8 @@
 // site's own Library API as each person.
 //
 //  (a) Ann makes a folder with the library page's New, moves an artifact into it from the card's menu and opens it: the
-//      address is `/f/<id>` and stays on a reload; Back goes to `/`.
+//      address is `/f/<id>` and stays on a reload; Back goes to `/`. The folder's menu says Delete, an artifact's Move
+//      to trash.
 //  (b) Ann shares the folder with Bob as a viewer in its Share dialog; Bob's home page shows it as shared with him, he
 //      opens the artifact in it, and its menu has no Rename, Move to or Move to trash; his Share dialog only says.
 //  (c) Moving another artifact into the shared folder asks first: Cancel changes nothing; confirming lets Bob see it;
@@ -203,6 +204,16 @@ describe('library folders on a site', { skip: skip() }, () => {
       assert.ok(await until(async () => (await filedIn(ANN, ids.alpha)) === ids.team, 10000), 'the site files it in Team');
       assert.ok(await page.waitFor(`!${q(card(ids.alpha))}`, 10000), 'it leaves the home page');
       await shots(page, 'site-home-folders.png');
+      // A folder is deleted (what is in it moves up); an artifact goes to the site's trash. The menus say which.
+      const dangerOf = async item => {
+        await moreOf(page, item);
+        const said = await page.evaluate("document.querySelector('.oa-menu [data-danger=true] .oa-menu-label')?.textContent");
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`!${q('.oa-menu')}`, 5000), 'Escape closes the menu');
+        return said;
+      };
+      assert.equal(await dangerOf(folderCard(ids.team)), 'Delete');
+      assert.equal(await dangerOf(card(ids.beta)), 'Move to trash');
       await clickOn(page, `${folderCard(ids.team)} .oa-card`);
       assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Team' && !!${q(card(ids.alpha))}`, 10000), "the folder's page, with the artifact");
       assert.equal(await page.evaluate('location.pathname'), `/f/${ids.team}`);

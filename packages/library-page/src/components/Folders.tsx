@@ -422,7 +422,7 @@ export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, onCl
       {acts.share && item('share', ICON.share, t('action.share'), { dialog: true })}
       {acts.copy && item('copy', ICON.link, t('action.copy'))}
       {acts.delete && <div className="oa-menu-rule" role="separator" />}
-      {acts.delete && item('delete', ICON.trash, t('action.delete'), { dialog: true, danger: true })}
+      {acts.delete && item('delete', ICON.trash, t('folder.delete'), { dialog: true, danger: true })}
     </Menu>
   );
 }

@@ -198,6 +198,9 @@ describe('site library: the home page', () => {
     assert.equal(en('action.delete'), 'moveToTrash');
     assert.equal(en('toast.deleted', { title: 'Deck' }), 'movedToTrash:Deck');
     assert.equal(en('empty.body'), 'noArtifactsCloud');
+    // A folder is deleted, not moved to the trash: what was in it moves up.
+    assert.equal(en('folder.delete'), 'Delete');
+    assert.equal(siteWords(true, home)('folder.delete'), '删除');
     assert.equal(en('folder.sharedWithYou'), 'Shared with you');
     assert.equal(siteWords(true, home)('folder.sharedWithYou'), '共享给你的');
     assert.equal(en('no.such.key'), 'no.such.key');
