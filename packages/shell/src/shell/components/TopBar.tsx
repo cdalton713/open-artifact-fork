@@ -1,7 +1,7 @@
 /**
  * The Shell's bar: the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, Translate (when the page
- * can be translated), comments, Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
+ * can be translated; hidden for now), comments, Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
  * link, the title (which opens the snapshot's menu) and the read-only mark on
  * the left, and the embedding page's main action on the right.
  */

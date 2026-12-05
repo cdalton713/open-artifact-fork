@@ -18,6 +18,12 @@ import {
 } from './model.ts';
 import { toPage } from './bridge.ts';
 
+/**
+ * Translate is hidden for now: the Shell does not ask the page what language it is in, and the bar offers nothing.
+ * Set to true to offer it again, and the same constant in e2e/page-viewer.test.mjs.
+ */
+export const OFFER_TRANSLATE = false;
+
 const PROBE_EVERY_MS = 1200;
 const PROBES = 15;
 /** How long the language pack may go without progress before the Shell gives up making the translator. */
@@ -90,6 +96,7 @@ export function resetTranslation(): void {
 
 /** Starts asking the page (while `hasPage`) what language it is in; returns a function that stops. */
 export function startProbing(hasPage: () => boolean): () => void {
+  if (!OFFER_TRANSLATE) return () => {};
   const timer = setInterval(() => {
     if (!hasPage() || probes >= PROBES) return;
     probes++;
