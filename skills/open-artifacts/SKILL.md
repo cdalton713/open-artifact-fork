@@ -123,7 +123,8 @@ that alone is no reason to refuse an artifact they asked for.
    Do not call `quickstart` first when the type is chosen.
    Open Artifacts chooses the folder and names it from the title: do not make up a path. When the person asks
    for it in the project, add `location: "workspace"`; in their Open Artifacts folder, `location: "home"`; and
-   `folder` only when they name an exact path.
+   `folder` only when they name an exact path. Add `library_folder: "fld_…"` only when the person or your prompt gave a
+   library folder id (a folder of the library page, not a place on disk); never guess one or file artifacts on your own.
 4. **Fill it.** The result carries the artifact's `url`, its `root` folder, its `view_url` and the type's own
    `instructions`. Follow those instructions exactly: they say which files to write into `root` (with your own file
    tools) and how to check them (`Artifact {action: "call", url, name: "check"}`); fix what the check reports. To see

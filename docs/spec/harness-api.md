@@ -340,6 +340,7 @@ Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([abov
 | `type` | Fields | When |
 | --- | --- | --- |
 | `artifacts/changed` | `id`, `author?`, `paths?`, `removed?` | an artifact was created, written or removed |
+| `folders/changed` | — | a library folder was made, renamed, pinned, moved or deleted: read `folders` again (an artifact filed in another folder comes as `artifacts/changed`) |
 | `types/changed` | — | types were installed, removed or changed |
 | `harness/changed` | — | adapters or sessions changed |
 | `wake/state` | `artifactId`, `via`, `status?` | how a wake went; `via: "taken"` when the owner session took its waiting wakes from the inbox |
@@ -421,3 +422,56 @@ or `wake.deliver`: their wakes arrive as `session.wait` messages.
 | `GET /api/open-artifacts.harnesses.models?adapter=<id>` | the models a new session of the app of adapter connection `adapter` (`adapters[].id` of `harnesses`) can run on: your `session.models` answer, cut down as [above](#sessionmodels), `{ models, default? }`. `{ models: [] }` for an adapter that does not declare `caps.sessions.start` and `caps.sessions.models`, is not connected, or did not answer. With `adapter=profile:<harness>` (a `starters[].id`): the models the running app lists when that profile's `start` has `modelsFrom`, else its `models`, each `{ id, label }`, with no efforts and no `default`. With `adapter=host:<host>:<agent>`: the models that host lists for that agent (`paseo provider models --json -- <provider>`, each with its thinking options as efforts; `orca agent models --agent=<agent> --json`, each with its efforts, and the model Orca marks as its default as `default`), kept a minute; none for an agent that takes no model at launch. From the Shell or the command line only (`not_granted`, 403, from another origin); `invalid_argument` without `adapter`, and for a `POST` (405) |
 | `POST /api/open-artifacts.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails |
 | `GET /api/open-artifacts.embed` | the declared host origins (`hosts`) and `embed.origins` |
+
+## Library folders
+
+The person organizes the library into folders on the library page ([guide](../library.md)). A library folder is not a
+folder on disk: an artifact's files stay where they are (`ArtifactView.root`), the folders are kept in `folders.json` in
+the Open Artifacts home, and each artifact's record names the folder it is filed in. The routes below are the Library
+API's, called with `Authorization: Bearer <token>` (`daemon.json`), like the routes above. `GET /api/open-artifacts.folders`
+is a `GET`; the others are `POST`s with a JSON body (a `GET` of one of them is refused with 405 `invalid_argument`). A
+folder id is `fld_` and 10 to 40 lowercase letters and digits.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `GET /api/open-artifacts.folders` | | `{ folders, limits }`: every folder as a `FolderView`, and the limits `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
+| `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`: how many moved up a level |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
+
+A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can }`. `parentId` is `null` at
+the top level. `path` is the folders it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every
+write of the folder; give it back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change
+you have not seen. `shared` is always `false` on this computer's library. `can` lists what can be done with it:
+`add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename` (and `share`, which this computer's library never
+gives).
+
+- A name is trimmed; it cannot be empty, hold a control, invisible or line-separating character (a paste's usual
+  leftovers), or have more than 200 code points. Two folders may have the same name.
+- `folders.delete` without `contents` deletes an empty folder only (`folder_not_empty` otherwise). With `contents: "up"`
+  what it holds, folders and artifacts, moves to its parent (or the top level) first. No artifact is ever deleted by it.
+- `folders.move` with `from` is refused (`moved_elsewhere`) when the item is not in that folder now (`null` for the top
+  level). Moving something to where it is already is done, not an error. A folder cannot move into itself or into a
+  folder in it.
+- `ArtifactView.folderId` (of `artifacts`, `artifact` and what the routes above answer) is the folder an artifact is filed
+  in, or `null`; a folder that is gone reads as `null`. `artifacts.create` takes `folderId` to file the new artifact
+  there; a folder that is not there is `not_found` and nothing is made. A duplicate is filed where the original is.
+  Filing an artifact moves none of its files.
+
+Refusals are errors with the usual body `{ code, message }`:
+
+| `code` | HTTP | When |
+| --- | --- | --- |
+| `folder_name_invalid` | 400 | the name is empty, holds a character it cannot, or is too long |
+| `not_found` | 404 | the folder, the artifact, the target or the parent is not there |
+| `folder_limit` | 409 | the library holds 1,000 folders |
+| `folder_full` | 409 | the target (or the parent) holds 1,000 folders |
+| `folder_depth_limit` | 409 | the folder, with what is in it, would be deeper than 8 levels |
+| `folder_cycle` | 409 | a folder moved into itself or into a folder in it |
+| `folder_closed` | 409 | the target does not take it (its `can` lacks `add_artifact` or `add_child`) |
+| `folder_not_empty` | 409 | `folders.delete` of a folder that holds something, without `contents: "up"` |
+| `folder_stale` | 409 | the `etag` given is not the folder's now |
+| `moved_elsewhere` | 409 | the `from` given is not where the item is now |
+
+`folders/changed` ([events](#events)) says folders changed, so you read `folders` again.

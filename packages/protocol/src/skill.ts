@@ -206,7 +206,8 @@ const STEP_MATERIAL = `**Material.** Gather what goes in it before you create it
  */
 const FOLDER_RULE = `Open Artifacts chooses the folder and names it from the title: do not make up a path. When the person asks
    for it in the project, add \`location: "workspace"\`; in their Open Artifacts folder, \`location: "home"\`; and
-   \`folder\` only when they name an exact path.`;
+   \`folder\` only when they name an exact path. Add \`library_folder: "fld_…"\` only when the person or your prompt gave a
+   library folder id (a folder of the library page, not a place on disk); never guess one or file artifacts on your own.`;
 
 const STEP_CREATE = `**Create it:** \`Artifact {action: "publish", type_url: "open-artifacts://type/<type id>", title: "<a short title>", open: "after_first_write"}\`.
    Do not call \`quickstart\` first when the type is chosen.

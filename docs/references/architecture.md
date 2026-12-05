@@ -398,6 +398,28 @@ at a file that exists in this repository.
   refuses `runtime.update` from the page too: the app updates the runtime it carries). A host forwards a name only
   when `settingsRouteOf` knows it, with the table's method. On the daemon's page the address follows the view
   (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library.
+- **Library folders** (`packages/protocol/src/folders.ts`, `packages/daemon/src/folders.ts`): how the person organizes
+  the library, apart from where an artifact's files are (`ArtifactRecord.root`, which filing never touches; "folder"
+  alone is the artifact's folder on disk, hence `folderId` and `folders.*`). `FolderStore` keeps every folder as a
+  `FolderRecord` in `<home>/folders.json` (`{ version: 1, folders }`, written whole by `writeJson`, reread when the
+  file's mtime or size changes; a file that cannot be read means no folders and is renamed to
+  `folders.json.broken-<time>` before the next write), and an artifact names its folder with `ArtifactRecord.folderId`
+  (`ArtifactView.folderId`, which reads `null` for a folder that is gone, as does an artifact in a deleted folder).
+  Every call reads, checks and writes before it returns, so two requests cannot interleave. The rules (`folderName`,
+  `moveRefusal`, `FOLDER_LIMITS`: 8 levels, 1,000 folders, 1,000 folders in one, 200 code points) are the protocol's,
+  shared with the pages, and every walk of the tree stands bad data (a `parentId` naming no folder is the top level, a
+  cycle is walked once). The Library API routes `folders` (GET: `FoldersResponse`), `folders.create`,
+  `folders.update` (rename, pin, `etag`), `folders.delete` (`contents: 'up'` moves what it holds to the parent first;
+  no artifact is deleted) and `folders.move` (an artifact or a folder; `from` is checked) answer refusals with
+  `FOLDER_ERRORS` (400 `folder_name_invalid`, 404 `not_found`, 409 for the rest; `statusOf` in `daemon.ts`), and a
+  write of `folders.json` emits `folders/changed` on the Library event stream and, as a `HarnessEvent`, to subscribed
+  adapters. `artifacts.create` takes `folderId` (checked before anything is made) and a duplicate keeps the original's. An agent's create takes the `Artifact` tool's `library_folder` (`ArtifactArgs.library_folder`, a `fld_` id; `libraryFolderOf` in `packages/daemon/src/tools.ts` checks it against the library before anything is made and refuses a missing one with `not_found`; other calls ignore it; the tool's own text says to pass it only when the person or the prompt gave the id, and that it is not `folder`). Only this computer's library knows it (a site's MCP tool ignores it). The DeepSeek Harness plugin sends it in the prompt it gives the agent when New is used on a folder's page of a session-less library (`promptFor` in `plugins/dsh/src/client/page-host.ts`, the `prompt.folder` words); the daemon's page and Desktop call `artifacts.create` with `folderId` themselves.
+  `FolderView.can`, `shared`, `role` and `owner` are there for a site's library; this computer's allows everything but
+  `share`. The library page gets them through the optional host interface `PageApi.folders` (`FolderApi`:
+  `list`, `create`, `update`, `remove`, `move`; without it the page lists every artifact flat and shows no folder), and
+  `PageHost.create(type, into)` / `folderLink` for New in a folder and Copy link. The daemon's page wires them to the
+  routes and keeps the folder in the address (`#folder/<id>`, `hashOfFolder` in
+  `packages/shell/src/home/library/page.ts`). The user guide is `docs/library.md`; `e2e/library-folders.test.mjs` drives it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
   says `empty` (no `detect` file) and `shellBoot` returns before opening the page, and the Shell shows `EmptyArtifact`
