@@ -38,6 +38,7 @@ import {
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
+import { WebShareClient } from '../src/web-share-client.ts';
 import { startFoldersShareServer, type FoldersShareServer } from './fake-share-folders.ts';
 
 const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
@@ -177,7 +178,7 @@ test('a source: suggestions, dismissing them, and follow auto filing a new artif
   assert.match(log(), new RegExp(`audit: filed ${s3} in the folder ${f.id} by itself`));
 });
 
-test('sharing a tree: uploads with no page of their own, reuse, subfolders, what changed', async () => {
+test('sharing a tree: uploads with no page of their own, reuse, subfolders, what changed', async (t) => {
   const top = (await create({ name: 'Shared tree', description: 'For the team' })).folder;
   const sub = (await create({ name: 'Drafts', parentId: top.id })).folder;
   const own = artifact('Own link', { folderId: top.id });
@@ -249,15 +250,27 @@ test('sharing a tree: uploads with no page of their own, reuse, subfolders, what
   assert.equal(team.fake.shares.get(s1.id)!.allow_copy, false);
   assert.equal(view.folder.shares!.team!.auto, true);
 
-  // With automatic updates, the person's change goes by itself.
+  // Trash an artifact after the automatic update computed the tree it is about to send.
+  const putFolderItems = WebShareClient.prototype.putFolderItems;
+  const put = t.mock.method(WebShareClient.prototype, 'putFolderItems', function (
+    this: WebShareClient,
+    ...args: Parameters<typeof putFolderItems>
+  ) {
+    put.mock.restore();
+    assert.equal(args[0], kept.id);
+    assert.ok(args[1].items.some((item) => item.share === s1.id));
+    daemon.store.remove(m1);
+    return putFolderItems.apply(this, args);
+  });
   await update({ id: top.id, description: 'Changed by the person' });
   await until(() => remote.description === 'Changed by the person', 10_000);
 
-  // In the trash: the tree goes again without it, and the service ends it; restored, it goes back.
-  daemon.store.remove(m1);
+  // The next send must remove it even though the previous send was still in flight.
   await until(() => team.fake.shares.get(s1.id)!.status === 'revoked', 10_000);
+  await until(async () => (await status(top.id)).progress.team?.phase === 'done');
   await call(R.restore, { id: m1 });
   await until(() => remote.items.length === 3, 10_000);
+  await until(async () => (await status(top.id)).progress.team?.phase === 'done');
 
   // Stopping: its link goes; members with no page of their own end; one with its own link stays.
   view = await call<FolderShareStatus>(R.foldersShareStop, { id: top.id, site: 'team' });

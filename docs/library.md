@@ -228,7 +228,8 @@ open-artifacts folder move <artifact|folder> <folder> --yes --publish # moved an
 - What joins one waits, not sent, unless you say `--publish`; it goes with the next send.
 - A move that joins or leaves no shared folder just happens. A move asked from an agent's session is never asked and
   never sent: it only moves, and what joins waits for you.
-- An artifact in the **trash** leaves every shared copy at once; restored, it goes back to each.
+- An artifact in the **trash** leaves every shared copy. Restoring it adds it back. If a folder is already sending when
+  you move or restore an artifact, the change goes in a follow-up send.
 - A folder that is shared, or holds a shared folder, cannot be deleted (`folder_shared`): stop its share first
   (`open-artifacts folder share <id> --stop --site <site>`).
 

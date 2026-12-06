@@ -971,7 +971,25 @@ export class FolderShares {
     // A send nobody asked for goes only where the folder is still shared.
     if (options.extra && !kept) return this.liveView(record.id);
     const key = `${record.id} ${entry.id}`;
-    if (this.running.has(key)) throw new OpenArtifactsError('conflict', `The folder ${record.id} is being sent to ${entry.id} already.`, { status: 409 });
+    const previous = this.running.get(key);
+    if (previous) {
+      if (!options.extra) throw new OpenArtifactsError('conflict', `The folder ${record.id} is being sent to ${entry.id} already.`, { status: 409 });
+      await previous.catch(() => undefined);
+      if (this.closed) return this.liveView(record.id);
+      // An artifact can move, go to the trash, or come back while the site is receiving the previous tree.
+      return this.share({ ...body, site: entry.id }, how);
+    }
+    const work = this.sendPlanned(record, entry, sync, kept, body, options);
+    this.running.set(key, work);
+    try {
+      await work;
+    } finally {
+      this.running.delete(key);
+    }
+    return this.liveView(record.id);
+  }
+
+  private async sendPlanned(record: FolderRecord, entry: SiteEntry, sync: SyncMode, kept: FolderShare | undefined, body: Record<string, unknown>, options: SendOptions): Promise<void> {
     let plan = this.plan(record, entry, sync, kept);
     const large = this.tooLarge(plan.content, sync);
     if (large) throw large;
@@ -1001,14 +1019,8 @@ export class FolderShares {
         throw new OpenArtifactsError('quota_exceeded', `The account at ${entry.id} has as many shared folders as it may: stop sharing one first.`, { status: 403, current: { limit: 'folders', value: 1 } });
       }
     }
-    const work = sync === 'live' ? this.sendLive(record.id, entry, plan, options) : this.send(record.id, entry, this.o.webShare.folderClient(entry.url!), plan, options);
-    this.running.set(key, work);
-    try {
-      await work;
-    } finally {
-      this.running.delete(key);
-    }
-    return this.liveView(record.id);
+    if (sync === 'live') await this.sendLive(record.id, entry, plan, options);
+    else await this.send(record.id, entry, this.o.webShare.folderClient(entry.url!), plan, options);
   }
 
   /** Who may be on the tree a send gives: every artifact (the person's send), or what was there and what it may put up. */
