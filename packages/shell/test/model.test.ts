@@ -545,7 +545,7 @@ describe('the Share tab', () => {
 
 describe('peers and following', async () => {
   const { MAX_CHROME_PEERS } = await import('@openartifactsai/protocol');
-  const { followedPeer, inkOnColor, normalizeReport, offersFollow, peerColorOf, peerInitials } = await import('../src/shell/model.ts');
+  const { followedPeer, inkOnColor, normalizeReport, offersFollow, ownName, peerColorOf, peerInitials } = await import('../src/shell/model.ts');
 
   it('keeps valid peers once each, and following as a key or null', () => {
     const report = normalizeReport({
@@ -584,6 +584,12 @@ describe('peers and following', async () => {
     assert.equal(peerColorOf({ key: 'x' }), peerColorOf({ key: 'x' }));
     assert.equal(inkOnColor('#fbb315'), '#0b0b0b');
     assert.equal(inkOnColor('#257de0'), '#ffffff');
+  });
+
+  it('names the viewer only by a name of their own', () => {
+    assert.equal(ownName('  Ada '), 'Ada');
+    assert.equal(ownName('You'), '');
+    assert.equal(ownName(''), '');
   });
 });
 

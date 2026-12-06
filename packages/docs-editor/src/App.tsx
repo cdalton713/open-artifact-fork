@@ -64,6 +64,7 @@ function DocShell(): ReactNode {
           </main>
           <ViewCard />
           <FootBar />
+          <Slot name="margin" />
         </div>
         <TabsCard />
         <Slot name="float" />

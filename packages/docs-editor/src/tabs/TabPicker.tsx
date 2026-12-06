@@ -1,6 +1,7 @@
 /**
- * The tabs card at the top left of the page: the open tab's name, which opens the tab list with new tab, import, deleted
- * tabs and where the tabs show. While the tabs show beside the text, only its icon, and the menu only says where they show.
+ * The tabs card at the top left of the page: ☰ with the open tab's name, which opens the tab list with new tab, import,
+ * deleted tabs and where the tabs show. While the tabs show beside the text the name is gone: "Tabs" folds out of ☰ on
+ * hover or focus, and the menu only says where they show.
  */
 import { ChromeButton, ChromeDivider, ChromePopover, PanelEdge, usePanelWidth } from '@openartifactsai/editor-kit/react';
 import { cn, SwitchInput } from '@openartifactsai/ui';
@@ -21,25 +22,43 @@ const PANEL_WIDTH = 288;
 const PANEL_MIN = 224;
 const PANEL_MAX = 480;
 
+/** What a doc of one unnamed tab calls it: not worth keeping on the card. */
+const LONE_BLANK_TAB = 'Tab 1';
+
+const FOLD_SHUT =
+  'grid-cols-[0fr] opacity-0 delay-150 group-hover/readout:grid-cols-[1fr] group-hover/readout:opacity-100 group-hover/readout:delay-0 group-focus-visible/readout:grid-cols-[1fr] group-focus-visible/readout:opacity-100 group-focus-visible/readout:delay-0 group-data-[popup-open]/readout:grid-cols-[1fr] group-data-[popup-open]/readout:opacity-100 group-data-[popup-open]/readout:delay-0';
+
 export function TabPicker(): ReactNode {
   const files = useDocs(state => state.project?.files);
   const activeTab = useDocs(state => state.activeTab);
   const writable = useDocs(state => state.writable);
   const open = useTabsUi(state => state.pickerOpen);
   const panel = usePanelWidth('docs.tabs.width', PANEL_WIDTH, PANEL_MIN, PANEL_MAX, typeof window === 'undefined' ? Infinity : window.innerWidth - 32);
-  const name = useMemo(() => (activeTab ? displayNames(tabTree(files ?? [])).get(activeTab) : undefined), [files, activeTab]);
+  const names = useMemo(() => displayNames(tabTree(files ?? [])), [files]);
   // Someone who can't change where the tabs show still gets the list.
   const onPage = useTabsOnPage() && writable;
+  const name = !onPage && activeTab ? names.get(activeTab) : undefined;
+  const held = name !== undefined && (names.size > 1 || name !== LONE_BLANK_TAB);
 
-  const trigger = onPage ? (
-    <ChromeButton square aria-label="Tabs" title="Document tabs" className="data-[popup-open]:bg-chrome-hover">
-      <Menu className="size-4" strokeWidth={1.75} />
-    </ChromeButton>
-  ) : (
-    <ChromeButton aria-label={name ? `${name}, tabs` : 'Tabs'} title="Document tabs" className="min-w-0 max-w-56 shrink gap-1.5 px-2 data-[popup-open]:bg-chrome-hover">
-      <Menu className="size-4 shrink-0" strokeWidth={1.75} />
-      <span className="min-w-0 truncate font-medium">{name ?? 'Tabs'}</span>
-      <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={2} />
+  const trigger = (
+    <ChromeButton
+      aria-label={name ? `${name}, tabs` : 'Tabs'}
+      title="Document tabs"
+      data-testid="tabs-trigger"
+      className="group/readout min-w-0 max-w-64 shrink gap-0 px-2 data-[popup-open]:bg-chrome-hover"
+    >
+      <Menu className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+      <span
+        data-card-fold={held ? 'held-open' : 'shut-at-rest'}
+        className={cn('-mr-1.5 grid transition-[grid-template-columns,opacity] duration-150 ease-out motion-reduce:transition-none', held ? 'grid-cols-[1fr]' : FOLD_SHUT)}
+      >
+        <span className="min-w-0 overflow-hidden">
+          <span className="flex w-max items-center gap-1 pl-1.5 pr-0.5">
+            <span className="min-w-0 max-w-40 truncate font-medium">{name ?? 'Tabs'}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={2} />
+          </span>
+        </span>
+      </span>
     </ChromeButton>
   );
 
@@ -79,7 +98,6 @@ function TabsMenu({ writable }: { writable: boolean }): ReactNode {
       <TabsError />
       {writable ? (
         <>
-          <ChromeDivider vertical={false} />
           <ChromeButton className="w-full justify-start gap-2 px-2 text-chrome-muted" onClick={() => void createTab()}>
             <Plus className="size-4" strokeWidth={1.75} />
             New tab…

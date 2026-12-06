@@ -5,7 +5,7 @@ import { AGENT_COLOR, type PeerView } from '@openartifactsai/editor-kit';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import { pmDocOf } from '../src/editor/binding.ts';
 import type { AgentPresenceState } from '../src/presence/agent-presence.ts';
-import { AGENT_ENTRY, peopleHere, peopleOnTab } from '../src/presence/people.ts';
+import { AGENT_ENTRY, colorOf, peopleHere, peopleOnTab, shellPeers } from '../src/presence/people.ts';
 import { type DocsPresence, agentCaretOf, blockRange, parseDocsPresence, rangeOf, selectionPlaces } from '../src/presence/places.ts';
 
 const mine = { sess: 's1', next: 1 };
@@ -134,5 +134,27 @@ describe('the people here', () => {
     const writing = peopleHere([], { ...idle, available: true, busy: true, wrote: { tab: 't1', blocks: ['b1'], at: 1 } }, null);
     assert.equal(writing[0]!.color, AGENT_COLOR);
     assert.deepEqual(peopleOnTab(writing, 't1').map(person => person.id), [AGENT_ENTRY]);
+  });
+
+  it('tells the Shell each page of each person, marks this person’s other pages, and leaves the agent out', () => {
+    const peers = [
+      peer('p1', 'Ana', { who: 'ana', tab: 't1', color: { c: '#019c7f', t: 1 } }),
+      peer('p2', 'Me', { who: 'me', tab: 't2' }),
+      peer('a1', 'Agent', null, 'agent'),
+      peer('bad key!', 'Bo', { who: 'bo' }),
+      peer('p3', '  ', null),
+    ];
+    const listed = shellPeers(peers, 'me');
+    assert.deepEqual(
+      listed.map(({ key, name, self }) => [key, name, self ?? false]),
+      [
+        ['p1', 'Ana', false],
+        ['p2', 'Me', true],
+        ['p3', 'Someone', false],
+      ],
+    );
+    assert.deepEqual(listed.map(entry => entry.color), [peers[0]!, peers[1]!, peers[4]!].map(colorOf));
+    assert.equal(listed[0]!.color, '#019c7f');
+    assert.deepEqual(shellPeers([], 'me'), []);
   });
 });

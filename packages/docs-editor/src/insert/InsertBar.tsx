@@ -5,11 +5,11 @@
 import { announce } from '@openartifactsai/editor-kit';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ToolButton } from '@openartifactsai/editor-kit/react';
 import { ImagePlus, ListChecks, MoreHorizontal, SquareChevronDown, Table2 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useDisplay, useDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { writeDisplay } from '../page/display.ts';
-import { WordCount } from '../topbar/MoreMenu.tsx';
+import { WordCount } from '../topbar/DocMenu.tsx';
 import { ItemIcon } from './icons.tsx';
 import { useCanPickImage } from './image.ts';
 import { canWrite } from './plugin.ts';
@@ -17,8 +17,8 @@ import { ORDERED_ITEMS, type SlashItem, fitsPlace, slashPlace } from './slash-it
 
 const itemById = (id: string) => ORDERED_ITEMS.find(item => item.id === id)!;
 
-/** The blocks More offers, in its order; the others have their own button. */
-const MORE_ITEMS = ['bullet-list', 'ordered-list', 'quote', 'code', 'divider', 'toc', 'date'];
+/** The blocks More offers, in its order and groups; the others have their own button. */
+const MORE_GROUPS = [['bullet-list', 'ordered-list'], ['quote', 'code', 'divider', 'toc'], ['date']];
 
 /** Runs an item at the caret of the editor shown now. */
 function runItem(item: SlashItem): void {
@@ -61,17 +61,21 @@ export function InsertBar(): ReactNode {
   );
 }
 
-/** More's blocks that fit at the caret. */
+/** More's blocks that fit at the caret, a line between groups. */
 function MoreItems(): ReactNode {
   const state = useEditor(hold => hold.state);
   const place = state ? slashPlace(state) : { inTable: false, inQuoteOrItem: false, canPickImage: false };
-  return MORE_ITEMS.map(itemById)
-    .filter(item => fitsPlace(item, place))
-    .map(item => (
-      <ChromeMenuItem key={item.id} icon={<ItemIcon icon={item.icon} />} onSelect={() => setTimeout(() => runItem(item), 0)}>
-        {item.label}
-      </ChromeMenuItem>
-    ));
+  const groups = MORE_GROUPS.map(ids => ids.map(itemById).filter(item => fitsPlace(item, place))).filter(group => group.length > 0);
+  return groups.map((group, index) => (
+    <Fragment key={group[0]!.id}>
+      {index > 0 ? <ChromeMenuSeparator /> : null}
+      {group.map(item => (
+        <ChromeMenuItem key={item.id} icon={<ItemIcon icon={item.icon} />} onSelect={() => setTimeout(() => runItem(item), 0)}>
+          {item.label}
+        </ChromeMenuItem>
+      ))}
+    </Fragment>
+  ));
 }
 
 /** "Make page wide": the page at its default width, or wide. */

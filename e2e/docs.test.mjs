@@ -2288,7 +2288,7 @@ describe(`${TYPE} in Chrome: tables of contents`, { skip: skip() || chromeSkip()
       const selected = `document.querySelector('.doc-text .contents-block.ProseMirror-selectednode') !== null`;
       await clickInEditor(page, `document.querySelector('button[aria-label="Editing, mode"]')`);
       await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Suggesting'))`);
-      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"] [data-suggest-glyph]')`, 5000), 'Suggesting did not come on with its own icon');
 
       // A press beside its links selects it; Enter reaches them and Escape comes back.
       const blank = await page.evaluate(`(() => {
@@ -2718,7 +2718,7 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       const lines = async () => (await page.evaluateAll(`[...(document.querySelector('[data-doc-word-count]')?.children ?? [])].map(line => line.textContent)`)).find(list => list?.length) ?? [];
       const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
       const openMore = async () => {
-        await clickInEditor(page, `document.querySelector('button[aria-label="More"]')`);
+        await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
         assert.ok(await until(async () => (await lines()).length === 2, 5000), 'More did not show the count');
         return lines();
       };
@@ -2726,10 +2726,6 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       // "Count", four words, three words.
       assert.deepEqual(await openMore(), ['8 words in this tab', '47 characters']);
       assert.ok(await until(() => said('8 words in this tab, 47 characters'), 5000), 'the count was not said');
-      // Rows that turn something on or off (Show all comments, Version history) keep their icons in line with the rest.
-      const iconLefts = (await page.evaluateAll(`[...document.querySelectorAll('[role=menuitem] [data-chrome-icon]')].map(icon => Math.round(icon.getBoundingClientRect().left))`)).find(list => list?.length) ?? [];
-      assert.ok(iconLefts.length >= 4, `too few menu icons: ${iconLefts}`);
-      assert.equal(new Set(iconLefts).size, 1, `the More menu's icons are not in line: ${iconLefts}`);
       await page.press('Escape');
       assert.ok(await until(async () => (await lines()).length === 0, 5000), 'Escape did not close the menu');
 
@@ -2750,12 +2746,16 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.deepEqual(await openMore(), ['4 of 8 words selected', '23 of 47 characters']);
 
-      // A locked doc can't be edited: More has no count then.
-      await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Lock document'))`);
+      // The owner locks the doc from the Shell's title menu. A locked doc can't be edited: no toolbar, so no count.
+      await page.press('Escape');
+      assert.ok(await until(async () => (await lines()).length === 0, 5000), 'Escape did not close More');
+      await clickOn(page, buttonNamed('Artifact options'));
+      await clickOn(page, buttonNamed('Lock document'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-text[contenteditable="false"]')`, 10000), 'locking did not stop editing');
-      await clickInEditor(page, `document.querySelector('button[aria-label="More"]')`);
-      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role^=menuitem]')].some(item => item.textContent.includes('Unlock document'))`, 5000), 'More did not open on the locked doc');
-      assert.deepEqual(await lines(), []);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid="doc-foot-more"]')`, 5000), 'the locked doc still offers More');
+      await clickOn(page, buttonNamed('Artifact options'));
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role^=menuitem]')].some(item => item.textContent.trim() === 'Unlock document')`, 5000), 'the title menu does not offer Unlock document');
+      await page.press('Escape');
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
@@ -2791,6 +2791,12 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
 
       // No bar under the top bar: the tabs card at the top left, the mode and the zoom at the top right.
       assert.ok(await page.waitFor(`${FOOT} && document.querySelector('[data-doc-page-card="tabs"] button[aria-label$=", tabs"]') && document.querySelector('[data-doc-page-card="view"] [data-testid="doc-zoom"]')?.textContent === '100%'`, 10000), 'the cards or the foot toolbar did not show');
+      // The top right card holds only the mode and the zoom; who is here shows in the Shell's bar, the viewer last.
+      const viewCard = (await page.evaluateAll(`[...(document.querySelector('[data-doc-page-card="view"]')?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label'))`)).find(list => list?.length) ?? [];
+      assert.deepEqual(viewCard, ['Editing, mode', 'Zoom, 100%']);
+      assert.ok(await page.waitFor(`document.querySelector('[data-peers] [data-peer-self]')`, 10000), 'the Shell does not show the viewer');
+      // A doc of one unnamed tab keeps only ☰ on its card; the name folds out on hover or focus.
+      assert.equal((await page.evaluateAll(`document.querySelector('[data-doc-page-card="tabs"] [data-card-fold]')?.dataset.cardFold`)).find(Boolean), 'shut-at-rest');
       const tools = (await page.evaluateAll(`[...(${FOOT}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`)).find(list => list?.length) ?? [];
       assert.deepEqual(tools.filter(name => name !== 'Image'), ['Font', 'Table', 'Checklist', 'Dropdown', 'More']);
 
@@ -2800,6 +2806,8 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       assert.ok(await until(async () => (await items()).length > 0, 5000), 'More did not open');
       assert.ok(await page.waitFor(`document.querySelector('[data-doc-word-count]')`, 3000), 'More has no word count');
       assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Make page wide']);
+      const rows = (await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem], [role=menu] [role=separator]')].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`)).find(list => list?.length) ?? [];
+      assert.deepEqual(rows, ['—', 'Bulleted list', 'Numbered list', '—', 'Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Date', '—', 'Make page wide']);
       await clickInEditor(page, named('Make page wide'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-page')?.dataset.width === 'wide'`, 5000), 'Make page wide did not widen the page');
       assert.ok(await until(async () => (await items()).length === 0, 5000), 'More did not close');
@@ -2815,6 +2823,18 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       // A table's room is set in the text's own pixels: the page does not scroll sideways.
       assert.ok(await page.waitFor(`(m => m.scrollWidth <= m.clientWidth)(document.querySelector('[data-doc-scroll]'))`, 5000), 'the zoomed page scrolls sideways');
       assert.ok(await until(async () => (await items()).length === 0, 5000), 'the zoom menu did not close');
+
+      // The version list and the comments list take each other's place, and the margin keeps left of the list.
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]')`, 5000), 'Version history did not open');
+      await clickOn(page, buttonNamed('Comment options'));
+      await clickOn(page, buttonNamed('Show all comments'));
+      assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]') && !document.querySelector('[data-testid=history-panel]')`, 5000), 'the comments list did not take the version list’s place');
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]') && !document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the version list did not take the comments list’s place');
+      assert.ok(await page.waitFor(`(m => !m || m.getBoundingClientRect().right <= document.querySelector('[data-testid=history-panel]').getBoundingClientRect().left + 1)(document.querySelector('[data-margin]'))`, 5000), 'the margin lies over the version list');
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid=history-panel]')`, 5000), 'Version history did not close');
 
       // Escape in the text goes to the toolbar at the foot.
       await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'More words.')`);

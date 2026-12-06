@@ -16,7 +16,7 @@ import { provideSuggestionReply } from '../suggest/reply.ts';
 import { commentOnSelection, commentOnSuggestion, revealThread, selectionCommentable } from './actions.ts';
 import { CommentsButton } from './CommentsButton.tsx';
 import { commentsPlugin, rangeAt } from './plugin.ts';
-import { CommentsRail } from './Rail.tsx';
+import { CommentsMargin, CommentsRail } from './Rail.tsx';
 import { SelectionReactionPicker } from './Reactions.tsx';
 import { startReads } from './reads.ts';
 import { RefusedDrafts } from './RefusedDrafts.tsx';
@@ -28,6 +28,7 @@ addEditorExtension({ plugins: () => [commentsPlugin()] });
 
 fillSlot('topBar', 'comments', CommentsButton, 30);
 fillSlot('rail', 'comments', CommentsRail, 10);
+fillSlot('margin', 'comments', CommentsMargin, 10);
 fillSlot('overlay', 'comment-reaction-picker', SelectionReactionPicker);
 fillSlot('float', 'refused-comments', RefusedDrafts, 40);
 

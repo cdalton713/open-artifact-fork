@@ -21,6 +21,7 @@ import {
   List,
   MessageCircle,
   MessageSquare,
+  Lock,
   Pencil,
   Pin,
   PinOff,
@@ -74,6 +75,7 @@ const ACTION_ICON: Record<string, ReactNode> = {
   comment_selection: <MessageCircle className="size-3.5" />,
   open_page_list: <List className="size-3.5" />,
   hand_off_code: <Code className="size-3.5" />,
+  lock_doc: <Lock className="size-3.5" />,
 };
 
 /** The title in place, as a field: Enter or leaving it saves, Escape cancels. */
@@ -232,6 +234,7 @@ export function TitleMenu() {
     />
   );
 
+  const lockAction = actionOf(report, 'lock_doc');
   if (boot.typeServer && boot.type === 'docs') return <>
     <Menu trigger={<button type="button" aria-label={t('artifactOptions')} className="flex min-w-0 items-center gap-1 px-2">
       <span className="truncate">{title}</span><ChevronDown className="size-3.5" />
@@ -244,6 +247,7 @@ export function TitleMenu() {
       <MenuItem onSelect={() => store.openShare('share')}>{t('share')}</MenuItem>
       {boot.typeServer.role === 'owner' && <MenuItem onSelect={() => store.openShare('export')}>{t('export')}</MenuItem>}
       <MenuItem onSelect={() => command({ cmd: 'history' })}>{t('versionHistory')}</MenuItem>
+      {lockAction && <MenuItem onSelect={() => runAction('lock_doc')}>{actionLabel(lockAction)}</MenuItem>}
     </Menu>
     {copying && <DocCopyDialog title={title} close={() => setCopying(false)} />}
   </>;

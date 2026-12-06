@@ -1,11 +1,12 @@
 /**
- * The top bar’s More menu: the open tab’s word count (while it can be edited), rename, the comments list and margin,
- * version history, locking the doc (owners) and the keyboard shortcuts.
+ * The doc's menu, opened from its name in the top bar (a page opened on its own): the comments list and margin, version
+ * history, rename, locking the doc (owners) and the keyboard shortcuts. Also the open tab's word count, which the
+ * toolbar's More shows.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ALT, MOD } from '@openartifactsai/editor-kit/react';
-import { Check, History, Keyboard, Lock, LockOpen, MessageSquareOff, MessagesSquare, MoreHorizontal, Pencil } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ALT, MOD } from '@openartifactsai/editor-kit/react';
+import { Check, History, Keyboard, Lock, LockOpen, MessageSquareOff, MessagesSquare, Pencil } from 'lucide-react';
+import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
 import { maybeSession } from '../app/session.ts';
 import { setDocs, useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
@@ -45,30 +46,16 @@ export function WordCount(): ReactNode {
   );
 }
 
-export function MoreMenu(): ReactNode {
-  const ready = useDocs(state => state.phase.kind === 'ready');
+/** The doc's menu under `trigger`, the doc's name. */
+export function DocMenu({ trigger }: { trigger: ReactElement<Record<string, unknown>> }): ReactNode {
   const writable = useDocs(state => state.writable);
   const comments = useDocs(state => state.comments);
   const history = useDocs(state => state.history);
   const locked = useDocs(state => !!state.project?.locked);
-  if (!ready) return null;
   const hasComments = !!maybeSession()?.comments;
+  const lockable = mayLock();
   return (
-    <ChromeMenu
-      align="end"
-      tip={{ label: 'More' }}
-      trigger={
-        <ChromeButton square aria-label="More">
-          <MoreHorizontal className="size-4" strokeWidth={1.5} />
-        </ChromeButton>
-      }
-    >
-      <WordCount />
-      {writable ? (
-        <ChromeMenuItem icon={<Pencil className={ICON} strokeWidth={1.5} />} onSelect={() => setTopBar({ renaming: true })}>
-          Rename
-        </ChromeMenuItem>
-      ) : null}
+    <ChromeMenu align="start" trigger={trigger}>
       {hasComments ? (
         <ChromeMenuItem
           icon={toggleIcon(comments === 'all', <MessagesSquare className={ICON} strokeWidth={1.5} />)}
@@ -89,7 +76,13 @@ export function MoreMenu(): ReactNode {
       <ChromeMenuItem icon={toggleIcon(history, <History className={ICON} strokeWidth={1.5} />)} onSelect={() => setDocs({ history: !history })}>
         Version history
       </ChromeMenuItem>
-      {mayLock() ? (
+      {writable || lockable ? <ChromeMenuSeparator /> : null}
+      {writable ? (
+        <ChromeMenuItem icon={<Pencil className={ICON} strokeWidth={1.5} />} onSelect={() => setTopBar({ renaming: true })}>
+          Rename
+        </ChromeMenuItem>
+      ) : null}
+      {lockable ? (
         <ChromeMenuItem
           icon={locked ? <LockOpen className={ICON} strokeWidth={1.5} /> : <Lock className={ICON} strokeWidth={1.5} />}
           onSelect={() => void setLocked(!locked)}

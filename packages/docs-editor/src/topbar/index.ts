@@ -1,15 +1,13 @@
-/** The top bar's controls: Export and More, the keyboard shortcuts sheet, and ⌘/ or ? to open it. */
+/** The top bar's controls: Export, the keyboard shortcuts sheet, and ⌘/ or ? to open it. The doc's menu is its name's. */
 import { isTextField } from '@openartifactsai/editor-kit';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { provideAction } from '../app/actions.ts';
 import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { ExportMenu } from './ExportMenu.tsx';
-import { MoreMenu } from './MoreMenu.tsx';
 import { ShortcutsDialog, toggleShortcuts } from './ShortcutsDialog.tsx';
 
 fillSlot('topBar', 'export', ExportMenu, 80);
-fillSlot('topBar', 'more', MoreMenu, 90);
 fillSlot('overlay', 'shortcuts', ShortcutsDialog);
 provideAction('shortcuts', toggleShortcuts);
 

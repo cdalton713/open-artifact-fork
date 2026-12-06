@@ -20,7 +20,6 @@ export function PageBar(): ReactNode {
       {framed && <>
         <div className="flex-1" />
         {renaming ? <DocTitle /> : <AccessBadge />}
-        <Slot name="topBar" only={['presence', 'more']} />
       </>}
     </div>
   );

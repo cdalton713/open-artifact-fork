@@ -1,5 +1,5 @@
 /**
- * Who else is here (`report.peers`), beside History and Share: their
+ * Who is here (`report.peers`, then you), beside History and Share: their
  * avatars, and a list with each person's Follow, or Stop while this view
  * follows them, where the page offers following (`report.following`).
  * Escape in the Shell stops following, as it does in the page.
@@ -10,8 +10,8 @@ import type { ChromePeer } from '@openartifactsai/protocol';
 import { Menu, MenuItem, MenuLabel, cn, isComposingKey, toast } from '@openartifactsai/ui';
 import { t } from '../../lib/i18n.ts';
 import { command } from '../bridge.ts';
-import { followedPeer, inkOnColor, offersFollow, peerColorOf, peerInitials } from '../model.ts';
-import { useShell } from '../store.ts';
+import { followedPeer, inkOnColor, offersFollow, ownName, peerColorOf, peerInitials } from '../model.ts';
+import { useBoot, useShell } from '../store.ts';
 
 /** Avatars shown on the bar before "+N". */
 const SHOWN = 3;
@@ -21,12 +21,13 @@ const OWNS_ESCAPE = 'input, textarea, select, [contenteditable]:not([contentedit
 /** A peer's name in the list; `inSentence`, as the object of "Follow …", "Following …". */
 const nameOf = (peer: ChromePeer, inSentence = false): string => (peer.self ? t(inSentence ? 'yourOtherTab' : 'youOtherTab') : peer.name);
 
-function Avatar({ peer, ring, className }: { peer: ChromePeer; ring?: boolean; className?: string }) {
+function Avatar({ peer, ring, self, className }: { peer: ChromePeer; ring?: boolean; self?: boolean; className?: string }) {
   const color = peerColorOf(peer);
   return (
     <span
       aria-hidden
-      data-peer-avatar={peer.key}
+      data-peer-avatar={self ? undefined : peer.key}
+      data-peer-self={self ? '' : undefined}
       className={cn(
         'inline-flex size-6 shrink-0 select-none items-center justify-center rounded-full text-[10px] font-semibold ring-2 ring-surface',
         ring && 'outline-2 outline-offset-1',
@@ -57,8 +58,9 @@ function useFollowNotes(peers: ChromePeer[] | undefined, following: string | nul
   }, [peers, following]);
 }
 
-/** The bar's people: nothing while nobody else is here. */
+/** The bar's people: the others, then you; nothing while the page says nothing of who is here. */
 export function Peers() {
+  const boot = useBoot();
   const peers = useShell((state) => state.report.peers);
   const following = useShell((state) => state.report.following);
   const followed = useShell((state) => followedPeer(state.report));
@@ -77,12 +79,15 @@ export function Peers() {
     return () => window.removeEventListener('keydown', onKey);
   }, [followed]);
 
-  if (!peers?.length) return null;
+  if (!peers) return null;
   // The followed person first, so their ring is always on the bar.
   const ordered = followed ? [followed, ...peers.filter((peer) => peer !== followed)] : peers;
+  const named = ownName(boot.userName);
+  const you: ChromePeer = { key: `you${named}`, name: named || t('youAlone') };
+  const youRow = named ? t('youNamed', { name: named }) : t('youAlone');
   const shown = ordered.slice(0, SHOWN);
   const more = ordered.length - shown.length;
-  const names = ordered.map((peer) => nameOf(peer)).join(', ');
+  const names = [...ordered.map((peer) => nameOf(peer)), youRow].join(', ');
   const label = followed ? `${t('followingName', { name: nameOf(followed, true) })} · ${t('peopleHereNames', { names })}` : t('peopleHereNames', { names });
 
   return (
@@ -100,6 +105,7 @@ export function Peers() {
             {shown.map((peer, index) => (
               <Avatar key={peer.key} peer={peer} ring={peer === followed} className={index > 0 ? '-ml-1.5' : undefined} />
             ))}
+            <Avatar peer={you} self className={shown.length ? '-ml-1.5' : undefined} />
             {more > 0 ? <span className="ml-1 text-xs text-fg-muted">{t('peopleMore', { count: more })}</span> : null}
           </span>
         </button>
@@ -136,6 +142,12 @@ export function Peers() {
           </div>
         );
       })}
+      <div data-peer-row-self="" className="px-2 py-1.5 text-sm">
+        <span className="flex min-w-56 items-center gap-2.5">
+          <Avatar peer={you} self />
+          <span className="min-w-0 flex-1 truncate">{youRow}</span>
+        </span>
+      </div>
     </Menu>
   );
 }

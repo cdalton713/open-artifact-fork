@@ -227,9 +227,10 @@ more than filling a pending block.
   text. A write that would leave it over either is refused whole with `doc_too_large` (`data`: `dim`
   `doc_blocks` or `doc_text_bytes`, `limit`, `got`); a write that shrinks the tab still lands. Put the rest in
   another tab or a new doc, and say so; don't cut the person's text to make room.
-- **Locked.** An owner can lock the doc (the page's ⋯ menu, Lock document): until an owner unlocks it, every write
-  (yours and the page's: text, tabs, the doc's name, restores) is refused with `locked`, "this document is locked;
-  nobody can edit it until an owner unlocks it", and `data.lockedBy` says who. Reads and comments still work.
+- **Locked.** An owner can lock the doc (Lock document, in the menu under the doc's title): until an owner unlocks
+  it, every write (yours and the page's: text, tabs, the doc's name, restores) is refused with `locked`, "this
+  document is locked; nobody can edit it until an owner unlocks it", and `data.lockedBy` says who. Reads and comments
+  still work.
   `read <root>` shows the lock as `locked: {by, at, note?}`. Don't unlock it yourself to get a write through: tell
   the person, and unlock only when they ask (`reference/tabs.md`).
 

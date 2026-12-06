@@ -6,6 +6,10 @@ import { docComments } from '../comments/store.ts';
 import { selectionCommentable } from '../comments/actions.ts';
 import { tabNews, useReads } from '../comments/reads.ts';
 import { useEditor } from '../editor/format.ts';
+import { shellPeers } from '../presence/people.ts';
+import { usePresence } from '../presence/presence.ts';
+import { mayLock, setLocked } from '../saving/lock.ts';
+import { LOCK_MENU_WORDS } from '../saving/words.ts';
 import { followDocLink } from '../selbar/navigate.ts';
 import { renameDoc } from '../topbar/DocTitle.tsx';
 import { exportAsking, exportDoc, mayExportDoc } from '../topbar/export.ts';
@@ -47,13 +51,22 @@ export function startDocShell(): void {
     const { available, threads } = docComments.store.getState();
     const states = Object.values(saving);
     const dirty = states.includes('unsaved') || states.includes('stopped');
+    const presence = usePresence.getState();
     bridge.setShellReport({
       title: project?.name,
       comments: { available, on: comments !== 'hidden', open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab) },
       share: true, history: true, exports: !!maybeSession() && mayExportDoc(), formats: formats(), hasContent: !!project?.files.length,
       saved: dirty ? 'unsaved' : states.includes('reconnecting') ? 'reconnecting' : states.includes('saving') || states.includes('syncing') ? 'saving' : !writable ? 'readonly' : 'saved',
       leaveLosesWork: dirty || states.includes('saving'),
-      actions: [{ id: 'open_find' }, { id: 'open_page_list' }, ...(writable ? [{ id: 'rename_doc', label: 'Rename' }] : []), ...(selectionCommentable(useEditor.getState().state) ? [{ id: 'comment_selection' }] : [])],
+      actions: [
+        { id: 'open_find' },
+        { id: 'open_page_list' },
+        ...(writable ? [{ id: 'rename_doc', label: 'Rename' }] : []),
+        ...(selectionCommentable(useEditor.getState().state) ? [{ id: 'comment_selection' }] : []),
+        ...(mayLock() ? [{ id: 'lock_doc', label: project?.locked ? LOCK_MENU_WORDS.unlock : LOCK_MENU_WORDS.lock }] : []),
+      ],
+      // Who else is here shows in the Shell's bar, not on the page.
+      ...(presence.available ? { peers: shellPeers(presence.peers, maybeSession()?.viewer.id ?? null) } : {}),
     });
   };
   bridge.onShellCommand(command => {
@@ -74,6 +87,7 @@ export function startDocShell(): void {
         if (command.id === 'open_page_list') setTabsUi({ pickerOpen: !getTabsUi().pickerOpen });
         if (command.id === 'open_find') editorActions.find('find');
         if (command.id === 'comment_selection') editorActions.comment();
+        if (command.id === 'lock_doc' && mayLock()) void setLocked(!getDocs().project?.locked);
         break;
       case 'exports': return formats().map(f => ({ label: f.label! }));
       case 'export': {
@@ -104,4 +118,5 @@ export function startDocShell(): void {
   useReads.subscribe(report);
   useEditor.subscribe(report);
   useTopBar.subscribe(report);
+  usePresence.subscribe(report);
 }

@@ -29,15 +29,21 @@ import { isReactionThread } from './threads.ts';
 const COLUMN_WIDTH = 320;
 const MARKER_HEIGHT = 26;
 
+/** The comments list beside the page, while it is open. */
 export function CommentsRail(): ReactNode {
+  const view = useDocs(state => state.comments);
+  const available = docComments.store(state => state.available);
+  return available && view === 'all' ? <CommentList /> : null;
+}
+
+/** The comments beside their words while the list is shut: a column over the page's right side, or on a phone a sheet. */
+export function CommentsMargin(): ReactNode {
   const view = useDocs(state => state.comments);
   const tab = useDocs(state => state.activeTab);
   const available = docComments.store(state => state.available);
   const room = useMarginRoom();
   const phone = useMedia(PHONE_QUERY, false);
-  if (!available) return null;
-  if (view === 'all') return <CommentList />;
-  if (view === 'hidden' || !tab) return null;
+  if (!available || view !== 'margin' || !tab) return null;
   return phone ? <CommentSheet tab={tab} /> : <Margin tab={tab} room={room} />;
 }
 

@@ -844,6 +844,12 @@ export function inkOnColor(hex: string): '#0b0b0b' | '#ffffff' {
 }
 
 /** Initials for a peer's avatar: the first letters of the first two words. */
+/** The viewer's own name, or '' while the server only has the stand-in it gives a viewer it can't name. */
+export function ownName(userName: string): string {
+  const name = userName.trim();
+  return name.toLowerCase() === 'you' ? '' : name;
+}
+
 export function peerInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = words.slice(0, 2).map((word) => [...word][0] ?? '');
