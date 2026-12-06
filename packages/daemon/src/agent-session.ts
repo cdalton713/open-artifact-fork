@@ -142,7 +142,9 @@ export type PersonAct =
   | 'folder-share'
   | 'folder-stop'
   | 'folder-follow'
-  | 'daemon-restart';
+  | 'daemon-restart'
+  | 'agent-plugin'
+  | 'agent-skill';
 
 /** What each act is, in the refusal. */
 const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
@@ -187,6 +189,9 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   'folder-follow': { what: 'Letting a library folder file new artifacts of its source by itself (follow auto)', panel: 'run the command' },
   // Every harness's connection drops and every open page reconnects: the person's call, not one session's.
   'daemon-restart': { what: 'Restarting the Open Artifacts daemon (every connected app and open page reconnects)', panel: 'restart it' },
+  // What another agent app loads and runs: one agent never installs into, or takes out of, another.
+  'agent-plugin': { what: 'Installing, updating or removing the Open Artifacts plugin of an agent app', panel: 'do it in Open Artifacts Desktop (Settings, Agent apps)' },
+  'agent-skill': { what: 'Installing, updating or removing a copy of the Open Artifacts skill', panel: 'do it in Open Artifacts Desktop (Settings, Agent apps)' },
 };
 
 /**

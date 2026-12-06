@@ -1,0 +1,6 @@
+[marketplaces.open-artifacts]
+source_type = "local"
+source = "<MARKET>"
+
+[plugins."open-artifacts@open-artifacts"]
+enabled = true

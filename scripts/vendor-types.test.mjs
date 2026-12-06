@@ -18,6 +18,7 @@ import {
   serverTypeIds,
   vendorTypes,
 } from './vendor-types.mjs';
+import { requiredAgentPluginEntries } from './plugin-wrappers.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dirs = [];
@@ -92,6 +93,8 @@ describe('vendor-types completeness checks', () => {
     touch(join(vendor, 'home', 'index.html'));
     touch(join(vendor, 'frame-host', 'frame-host.mjs'));
     mkdirSync(join(vendor, 'harnesses'), { recursive: true });
+    // The agent apps' plugins without the skill (scripts/plugin-wrappers.mjs), which the `agents` command assembles.
+    for (const path of requiredAgentPluginEntries()) mkdirSync(join(skill, path), { recursive: true });
     // The old entry and bundle (scripts/legacy-runtime.mjs) are part of a whole runtime folder.
     assert.deepEqual(missingSkillVendorFiles(skill, { repo, types }), ['scripts/open-artifact.mjs', 'vendor/open-artifact.mjs']);
     touch(join(skill, 'scripts', 'open-artifact.mjs'));

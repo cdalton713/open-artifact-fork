@@ -10,6 +10,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:
 import { join } from 'node:path';
 import { api, daemonHealth } from '@openartifactsai/harness-kit';
 import { HARNESS_NAME, harnessProviderRef, type DaemonHealth, type HarnessesResponse, type ModelsListResponse, type ToolDefinition } from '@openartifactsai/protocol';
+import { AGENT_PLUGIN_CHECKS } from './agent-apps/doctor.ts';
 import type { DoctorCheck } from './doctor.ts';
 import { CONFORMANCE_CHECKS } from './doctor-conformance.ts';
 import { LOCATION_CHECKS } from './doctor-location.ts';
@@ -229,4 +230,4 @@ const settings: DoctorCheck = {
 };
 
 /** Every check, in the order they run. Append another module's checks here. */
-export const DOCTOR_CHECKS: readonly DoctorCheck[] = [node, home, settings, daemon, nodeChildren, runtime, types, harnessProfileCheck, harnessAdapter, harnessGenerate, tools, ...LOCATION_CHECKS, ...REMOTE_CHECKS, ...CONFORMANCE_CHECKS];
+export const DOCTOR_CHECKS: readonly DoctorCheck[] = [node, home, settings, daemon, nodeChildren, runtime, types, harnessProfileCheck, harnessAdapter, harnessGenerate, ...AGENT_PLUGIN_CHECKS, tools, ...LOCATION_CHECKS, ...REMOTE_CHECKS, ...CONFORMANCE_CHECKS];

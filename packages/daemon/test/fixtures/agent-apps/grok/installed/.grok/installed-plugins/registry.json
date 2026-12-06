@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "repos": {
+    "grok-aee04c82": {
+      "kind": {
+        "type": "Local",
+        "source_path": "<MARKET>/grok"
+      },
+      "installed_at": "2026-12-06T04:43:28.798637+00:00",
+      "updated_at": "2026-12-06T04:43:28.798637+00:00",
+      "path": "<HOME>/.grok/installed-plugins/grok-aee04c82",
+      "plugins": {
+        "open-artifacts": {
+          "version": "0.25.0"
+        }
+      }
+    }
+  }
+}

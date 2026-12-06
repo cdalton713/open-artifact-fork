@@ -57,6 +57,7 @@ const REQUIRED = [
   'vendor/home/index.html',
   'vendor/frame-host/frame-host.mjs',
   'vendor/harnesses',
+  'vendor/agent-plugins',
   'vendor/type-server/cli.mjs',
   'vendor/type-server/support.js',
   'vendor/type-server/sheets.wasm',

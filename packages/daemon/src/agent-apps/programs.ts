@@ -1,0 +1,100 @@
+/**
+ * Finding an agent app's command line, and `node`, the way a person's terminal would: an app started from the Finder
+ * does not get the terminal's PATH. In order, the first that exists:
+ *
+ *   1. `OPEN_ARTIFACTS_<PROGRAM>_BIN` (as the profiles' `generate.command` already read: CLAUDE, CODEX, COPILOT, …);
+ *   2. this process's PATH;
+ *   3. the login shell's PATH (not on Windows; read at most once, `context.ts`);
+ *   4. the usual places: /opt/homebrew/bin, /usr/local/bin, ~/.local/bin, ~/.bun/bin, ~/.npm-global/bin, and the app's
+ *      own places (inside its `.app`).
+ *
+ * On Windows only an `.exe` is taken: npm's `.cmd` commands cannot be run without a shell.
+ */
+
+import { posix, win32 } from 'node:path';
+import { compareVersions } from '@openartifactsai/harness-kit';
+import type { AgentsContext } from './context.ts';
+
+/** The oldest Node.js the plugins run on. */
+export const NODE_MIN = '22.18.0';
+
+/** The variable that names a program's path (`claude` → `OPEN_ARTIFACTS_CLAUDE_BIN`). */
+export const programVariable = (program: string): string => `OPEN_ARTIFACTS_${program.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
+
+/** The PATH the engine runs programs with: this process's, then the login shell's, then the usual places (no repeats). */
+export function mergedPath(ctx: AgentsContext): string {
+  const { delimiter } = ctx.platform === 'win32' ? win32 : posix;
+  const dirs: string[] = [];
+  const add = (list: string | null | undefined): void => {
+    for (const dir of String(list ?? '').split(delimiter)) if (dir && !dirs.includes(dir)) dirs.push(dir);
+  };
+  add(ctx.env.PATH ?? ctx.env.Path);
+  add(ctx.loginPath());
+  for (const dir of usualDirs(ctx)) if (!dirs.includes(dir)) dirs.push(dir);
+  return dirs.join(delimiter);
+}
+
+/** The usual places command lines are installed to. */
+function usualDirs(ctx: AgentsContext): string[] {
+  if (ctx.platform === 'win32') return [...ctx.binDirs];
+  const { join } = posix;
+  return [...ctx.binDirs, join(ctx.userHome, '.local', 'bin'), join(ctx.userHome, '.bun', 'bin'), join(ctx.userHome, '.npm-global', 'bin')];
+}
+
+/**
+ * Where `program` is (absolute), or `null`. `places` are the app's own places, looked at last. The login shell is
+ * asked only when nothing earlier has it.
+ */
+export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = []): string | null {
+  const path = ctx.platform === 'win32' ? win32 : posix;
+  const named = ctx.env[programVariable(program)]?.trim();
+  if (named) return path.isAbsolute(named) && ctx.exists(named) ? named : null;
+  const file = ctx.platform === 'win32' ? `${program}.exe` : program;
+  const inDirs = (list: string | null | undefined): string | null => {
+    for (const dir of String(list ?? '').split(path.delimiter)) {
+      if (!dir || !path.isAbsolute(dir)) continue;
+      const candidate = path.join(dir, file);
+      if (ctx.exists(candidate)) return candidate;
+    }
+    return null;
+  };
+  return (
+    inDirs(ctx.env.PATH ?? ctx.env.Path) ??
+    inDirs(ctx.loginPath()) ??
+    usualDirs(ctx)
+      .map((dir) => path.join(dir, file))
+      .find((candidate) => ctx.exists(candidate)) ??
+    places.find((candidate) => ctx.exists(candidate)) ??
+    null
+  );
+}
+
+/** The `.app` of an app among the context's app folders (macOS), or `null`. */
+export function findBundle(ctx: AgentsContext, names: readonly string[]): string | null {
+  if (ctx.platform !== 'darwin') return null;
+  for (const dir of ctx.appDirs) {
+    for (const name of names) {
+      const candidate = posix.join(dir, name);
+      if (ctx.exists(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/** The environment a program is run with: this process's, with the merged PATH (so `#!/usr/bin/env node` finds node). */
+export function childEnv(ctx: AgentsContext): NodeJS.ProcessEnv {
+  const env = { ...ctx.env };
+  const merged = mergedPath(ctx);
+  if (ctx.platform === 'win32' && env.Path !== undefined && env.PATH === undefined) env.Path = merged;
+  else env.PATH = merged;
+  return env;
+}
+
+/** `node`: where it is, its version, and whether it is new enough. */
+export async function probeNode(ctx: AgentsContext): Promise<{ path: string | null; version: string | null; ok: boolean }> {
+  const path = findProgram(ctx, 'node');
+  if (!path) return { path: null, version: null, ok: false };
+  const run = await ctx.exec(path, ['--version'], { env: childEnv(ctx), timeoutMs: 3000 });
+  const version = run.code === 0 ? (/v?(\d+\.\d+\.\d+)/.exec(run.stdout)?.[1] ?? null) : null;
+  return { path, version, ok: !!version && compareVersions(version, NODE_MIN) >= 0 };
+}

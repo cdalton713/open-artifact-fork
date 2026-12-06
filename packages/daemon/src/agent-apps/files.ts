@@ -1,0 +1,184 @@
+/**
+ * The engine's own file work: reading the apps' registries (never writing them), reading a plugin folder's manifest
+ * and version, assembling a plugin from the runtime folder, and replacing or removing a folder by renames, so that a
+ * failure leaves the old one where it was.
+ */
+
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import type { AgentsContext } from './context.ts';
+
+/** The skill folder's entries a plugin and a whole skill copy carry (`skills/open-artifacts/` in a plugin). */
+export const SKILL_ENTRIES = ['SKILL.md', 'reference', 'scripts', 'vendor'] as const;
+
+/** The plugin's name, and its name before 0.23. */
+export const PLUGIN_NAME = 'open-artifacts';
+export const LEGACY_NAME = 'open-artifact';
+
+/** A JSON file's value, or `null` when it is missing or not JSON. */
+export function readJsonFile(file: string): unknown {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** A file's text, or `null`. */
+export function readText(file: string): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** `value` as a plain object, or `null`. */
+export const record = (value: unknown): Record<string, unknown> | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
+
+/** `value` when it is a non-empty string. */
+export const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+/** Whether `path` is a symbolic link (or a junction). */
+export function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `path` exists (a dangling link counts). */
+export function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What a plugin folder says about itself. */
+export interface PluginFolder {
+  /** The manifest's `name`, or `null` when it cannot be read. */
+  name: string | null;
+  /** The manifest's `version`. */
+  version: string | null;
+  /** The version its skill's `vendor/runtime.json` says (`skills/open-artifacts`, or `skills/open-artifact` of an old one). */
+  runtime: string | null;
+  /** Whether the manifest could be read. */
+  readable: boolean;
+}
+
+/** Reads a plugin folder: its manifest (`manifest`, relative) and its skill's runtime version. */
+export function readPluginFolder(dir: string, manifest: string): PluginFolder {
+  const value = record(readJsonFile(join(dir, manifest)));
+  const runtimeOf = (skill: string): string | null => text(record(readJsonFile(join(dir, 'skills', skill, 'vendor', 'runtime.json')))?.version);
+  return {
+    name: text(value?.name),
+    version: text(value?.version),
+    runtime: runtimeOf(PLUGIN_NAME) ?? runtimeOf(LEGACY_NAME),
+    readable: !!value,
+  };
+}
+
+/** A sibling path for a folder being replaced (`.<name>.<what>-<time>`), which no app takes for a plugin. */
+function sibling(target: string, what: 'next' | 'old', now: Date): string {
+  return join(dirname(target), `.${basename(target)}.${what}-${now.getTime().toString(36)}`);
+}
+
+/** A folder put in place: keep it (`commit`, which deletes the one it replaced) or undo it (`rollback`). */
+export interface FolderSwap {
+  target: string;
+  commit(): void;
+  rollback(): void;
+}
+
+/**
+ * Builds a new folder next to `target` (`build` writes it) and puts it in place by renames: the old one moves aside,
+ * the new one takes its name; when that fails the old one moves back. Nothing is deleted until `commit`.
+ */
+export async function replaceFolder(ctx: AgentsContext, target: string, build: (dir: string) => Promise<void>): Promise<FolderSwap> {
+  mkdirSync(dirname(target), { recursive: true });
+  const now = ctx.now();
+  const next = sibling(target, 'next', now);
+  rmSync(next, { recursive: true, force: true });
+  try {
+    await build(next);
+  } catch (error) {
+    rmSync(next, { recursive: true, force: true });
+    throw error;
+  }
+  const old = present(target) ? sibling(target, 'old', now) : null;
+  if (old) renameSync(target, old);
+  try {
+    renameSync(next, target);
+  } catch (error) {
+    if (old) renameSync(old, target);
+    rmSync(next, { recursive: true, force: true });
+    throw error;
+  }
+  let settled = false;
+  return {
+    target,
+    commit() {
+      if (settled) return;
+      settled = true;
+      if (old) rmSync(old, { recursive: true, force: true });
+    },
+    rollback() {
+      if (settled) return;
+      settled = true;
+      rmSync(target, { recursive: true, force: true });
+      if (old) renameSync(old, target);
+    },
+  };
+}
+
+/** Moves a folder aside (to be deleted on `commit`, or put back on `rollback`). Nothing there: a swap that does nothing. */
+export function removeFolder(ctx: AgentsContext, target: string): FolderSwap {
+  const old = present(target) ? sibling(target, 'old', ctx.now()) : null;
+  if (old) renameSync(target, old);
+  let settled = false;
+  return {
+    target,
+    commit() {
+      if (settled) return;
+      settled = true;
+      if (old) rmSync(old, { recursive: true, force: true });
+    },
+    rollback() {
+      if (settled) return;
+      settled = true;
+      if (old && !present(target)) renameSync(old, target);
+    },
+  };
+}
+
+/** The runtime's folder of plugin wrappers (`vendor/agent-plugins`), or `null` when it has none. */
+export function wrappersOf(ctx: AgentsContext): string | null {
+  if (!ctx.runtimeDir) return null;
+  const dir = join(ctx.runtimeDir, 'vendor', 'agent-plugins');
+  return existsSync(dir) ? dir : null;
+}
+
+/**
+ * Assembles a whole plugin at `dest` (which must not exist): the app's wrapper, then the runtime folder's skill
+ * entries as `skills/open-artifacts/`. The same, byte for byte, as `dist/plugins/<wrapper>/` of the build it came from.
+ */
+export async function assemblePlugin(ctx: AgentsContext, wrapper: string, dest: string): Promise<void> {
+  const wrappers = wrappersOf(ctx);
+  if (!wrappers || !ctx.runtimeDir || !existsSync(join(wrappers, wrapper))) throw new Error(`no plugin files for ${wrapper} in ${wrappers ?? ctx.runtimeDir ?? 'this runtime'}`);
+  await ctx.copyTree(join(wrappers, wrapper), dest);
+  await copySkill(ctx, join(dest, 'skills', PLUGIN_NAME));
+}
+
+/** Copies the runtime folder's skill entries to `dest` (a whole copy of the skill, which runs on its own). */
+export async function copySkill(ctx: AgentsContext, dest: string): Promise<void> {
+  if (!ctx.runtimeDir) throw new Error('no runtime folder to copy the skill from');
+  mkdirSync(dest, { recursive: true });
+  for (const entry of SKILL_ENTRIES) {
+    const from = join(ctx.runtimeDir, entry);
+    if (existsSync(from)) await ctx.copyTree(from, join(dest, entry));
+  }
+}

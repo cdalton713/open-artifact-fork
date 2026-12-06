@@ -22,6 +22,9 @@
  *     type-server/                                 the built type server every built-in type runs (dist/server/)
  *     artifact-types/<id>/                         the built-in types, each scripts/cli.mjs running type-server/
  *                                                  (scripts/vendor-types.mjs)
+ *     agent-plugins/<name>/                        the agent apps' plugins without the skill (their wrappers), which the
+ *                                                  `agents` command assembles with this folder into a whole plugin, and
+ *     agent-plugins/marketplace/                   the marketplace files (scripts/plugin-wrappers.mjs)
  *
  * Run `node scripts/build.mjs` first (the Shell, frame-host and the type server come from it); missing or incomplete
  * build outputs fail the build so skills and plugins never ship with missing editors.
@@ -36,6 +39,7 @@ import { localSkill } from '../packages/harness-kit/src/skill.ts';
 import { renderSkill, renderedSkillFile } from '../packages/protocol/src/skill.ts';
 import { PROTOCOL_MAX, PROTOCOL_MIN } from '../packages/protocol/src/harness.ts';
 import { writeLegacyBundle } from './legacy-runtime.mjs';
+import { writeAgentPlugins } from './plugin-wrappers.mjs';
 import { assertSkillVendorComplete, readBuiltinTypeIds, vendorTypes } from './vendor-types.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,6 +117,9 @@ function main() {
   vendorCopy(join(repo, 'packages', 'daemon', 'harnesses'), join(vendor, 'harnesses'), 'the harness profiles');
   // One type server for every type, not a copy in each (scripts/vendor-types.mjs).
   vendorTypes({ repo, vendor, types: TYPES, warn, log });
+  // The plugins' own files, the same as dist/plugins/ has them, for the `agents` command to assemble plugins from.
+  writeAgentPlugins({ repo, vendor });
+  log('vendor/agent-plugins/');
   assertSkillVendorComplete(skill, { repo, types: TYPES, label: 'open-artifacts skill build' });
   log('vendor/');
   const i = process.argv.indexOf('--out');

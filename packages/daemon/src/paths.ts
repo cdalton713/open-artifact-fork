@@ -133,7 +133,21 @@ export const files = {
   typesIndex: (): string => join(openArtifactsHome(), 'types.json'),
   /** Packages read for an install the person has not confirmed yet (the home page's preview), by sha256. */
   typesStaging: (): string => join(openArtifactsHome(), 'types-staging'),
+  /** The agent apps' plugins the `agents` command installed, as the marketplace folder they come from (`agent-apps/`). */
+  agentPlugins: (): string => agentPluginsOf(openArtifactsHome()),
+  /** What the `agents` command installed, and where (`installs.json`). */
+  agentInstalls: (): string => agentInstallsOf(openArtifactsHome()),
 };
+
+/** `<home>/agent-plugins`: the plugins the `agents` command assembled, laid out as a marketplace folder. */
+export function agentPluginsOf(home: string): string {
+  return join(home, 'agent-plugins');
+}
+
+/** `<home>/agent-plugins/installs.json`: what the `agents` command installed (apps and skill folders), and when. */
+export function agentInstallsOf(home: string): string {
+  return join(agentPluginsOf(home), 'installs.json');
+}
 
 /** Creates a folder (and its parents) and returns it. */
 export function ensureDir(dir: string, mode?: number): string {

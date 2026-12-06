@@ -17,6 +17,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { LEGACY_RUNTIME_FILES } from './legacy-runtime.mjs';
+import { requiredAgentPluginEntries } from './plugin-wrappers.mjs';
 
 const isDir = (path) => existsSync(path) && statSync(path).isDirectory();
 const isFile = (path) => existsSync(path) && statSync(path).isFile();
@@ -81,6 +82,8 @@ export function missingSkillVendorFiles(skillDir, { repo, types = readBuiltinTyp
     ...requiredTypeServerEntries(serverTypes).map(({ path, kind }) => ({ path: `vendor/type-server/${path}`, kind })),
     ...types.map((type) => ({ path: `vendor/artifact-types/${type}/artifact-type.json`, kind: 'file' })),
     ...serverTypes.map((type) => ({ path: `vendor/artifact-types/${type}/scripts/cli.mjs`, kind: 'file' })),
+    // The agent apps' plugins without the skill, which the `agents` command assembles (scripts/plugin-wrappers.mjs).
+    ...requiredAgentPluginEntries().map((path) => ({ path, kind: 'dir' })),
   ];
   return required
     .filter(({ path, kind }) => (kind === 'dir' ? !isDir(join(skillDir, path)) : !isFile(join(skillDir, path))))

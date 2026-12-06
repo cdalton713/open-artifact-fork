@@ -55,6 +55,7 @@ import { checkType, typeDirOf } from '../type-authoring.ts';
 import { isAddress, loadTypePackage, packType, previewText, typeSourceOf } from '../type-packages.ts';
 import { skillCommand } from '../cli-skill.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
+import { agentsCommand } from '../agent-apps/cli.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
 import { folderCommand } from '../cli-folders.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
@@ -122,6 +123,19 @@ open-artifacts runtime update [--version <x.y.z>]     install the newest compati
 open-artifacts runtime pin <range> | --clear          keep the runtime within a version range, e.g. ^0.14
 open-artifacts runtime policy [auto|prompt|bundled|default]   the update policy in effect and where it comes from; a word
                                                      sets yours (default removes it)
+open-artifacts agents list [--json]                  the agent apps here and their Open Artifacts plugin: found or not,
+                                                     its state (absent, current, outdated, newer, legacy, broken, dev),
+                                                     what can be done; the copies of the skill; node
+open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+                                                     change an app's plugin with its own command line (or by copying its
+                                                     folder); --replace: one from elsewhere is replaced; --restart-daemon:
+                                                     the daemon runs from a folder this changes
+open-artifacts agents update --all [--restart-daemon] [--json]   update every outdated plugin
+open-artifacts agents guide <app> [--json]            the steps to do it by hand (an app that installs its plugin itself)
+open-artifacts agents skill list [--json]             the copies of the skill, the folders it can go to, an MCP server entry
+open-artifacts agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--json]
+                                                     a whole copy (global), or a SKILL.md in a project that runs it
+open-artifacts agents skill update | remove <path> [--json]
 open-artifacts doctor [--harness <name>] [--workspace <dir>] [--json]   check this computer's setup, and where a session
                                                      of that app in this folder keeps new artifacts; exits non-zero
                                                      when a check fails
@@ -167,10 +181,10 @@ open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--updat
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
-types enable / disable / trust / untrust / install / update / uninstall, account login, site add / remove / default /
-login / logout / enable / disable, share, except --status, --refresh and share list, folder share, except --status,
-and folder follow auto). Inside an agent's session, what is filed in a shared folder waits there, not sent, for the
-person.`;
+types enable / disable / trust / untrust / install / update / uninstall, agents, except list, guide and skill list,
+account login, site add / remove / default / login / logout / enable / disable, share, except --status, --refresh and
+share list, folder share, except --status, and folder follow auto). Inside an agent's session, what is filed in a
+shared folder waits there, not sent, for the person.`;
 
 /** Takes `--name <value>` out of the arguments. */
 function flag(name: string): string | undefined;
@@ -1208,6 +1222,14 @@ async function main(): Promise<void> {
         const { message, fix } = error as { message?: string; fix?: string };
         die(`${message ?? String(error)}${fix ? `\n  ${fix}` : ''}`);
       });
+    case 'agents':
+      return agentsCommand(sub, { args: argv, out, personOnly: (act, command) => personOnly(act, command) }).then(
+        (code) => void (process.exitCode = code || process.exitCode),
+        (error: unknown) => {
+          if (error instanceof CommandEnded) throw error;
+          die(errorText(error));
+        },
+      );
     case 'doctor': {
       if (sub) argv.unshift(sub);
       const json = argv.includes('--json');

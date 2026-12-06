@@ -68,6 +68,12 @@ and which serves each file and each upload (`/_blob/<id>`, 404 for one it does n
 whether it carried a token or a cookie (`requests`). `claude-import.test.mjs` and `library-import-link.test.mjs` use
 it. Nothing calls claude.ai.
 
+`lib/fake-agent-apps.mjs` stands in for the `plugin` commands of Claude Code, Codex, GitHub Copilot CLI and Grok Build:
+each writes its registry under the home folder it is given, in the shapes and with the exit codes the real ones have
+(`packages/daemon/test/fixtures/agent-apps/`). `lib/fake-agent-bin.mjs` runs it as a program and appends its argv to
+`$FAKE_AGENT_LOG`. `agents.test.mjs` puts a `claude`, `codex`, `copilot` and `grok` script running it on PATH; the
+engine's unit tests (`packages/daemon/test/agent-apps-*.test.ts`) run it in process.
+
 ## What is covered
 
 `lib/editor.mjs` holds the path both types share. Each `*.test.mjs` file adds what only its type has.
@@ -531,6 +537,18 @@ it. Nothing calls claude.ai.
 - (d) The installed bridge, run through its old entry (`runtime status --json --check`, the registry in `OPEN_ARTIFACT_REGISTRY`), finds `@openartifactsai/cli` 99.0.0 as its update and asks the registry for no other package.
 - (e) The built skill folder, registered in `runtimes.json` as an adapter of this release registers its runtime, is a candidate for the 0.22 kit by its old entry and `vendor/runtime.json`.
 - The pieces (the shims, the bridge packages, the deprecations, a 0.22 runtime beside a new one, an update of the bridge, the old `.npmrc` scope, the profiles of 0.22) have unit tests in `scripts/legacy-runtime.test.mjs`, `packages/daemon/test/runtime-legacy.test.ts` and `packages/daemon/test/harness-profiles-legacy.test.ts`.
+
+**Agent apps and their plugin** (`agents.test.mjs`, no browser; skipped, and says why, on Windows or before `npm run build` and `node scripts/build-skill.mjs`)
+
+- The built command line (`skills/open-artifacts/scripts/open-artifacts.mjs agents …`) on a throwaway HOME and `OPEN_ARTIFACTS_HOME`, with only the suite's environment: no agent session, no login shell (`OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL=off`), no `.app` folders (`OPEN_ARTIFACTS_AGENTS_APP_DIRS=`), and fake `claude`, `codex`, `copilot` and `grok` on PATH (`lib/fake-agent-bin.mjs`). No real agent app runs and no daemon starts.
+- (a) `agents list --json`: every app absent, the four command lines found, `node` new enough; no app command runs and the Open Artifacts home is not made.
+- (b) `agents install` into the four apps from an older runtime (`OPEN_ARTIFACTS_AGENTS_RUNTIME`), each app's exact commands (Claude Code: `marketplace add`, `install`; Codex: `marketplace add`, `plugin add`; Copilot: `marketplace add`, `install`; Grok: `install <folder> --trust`); `installs.json` lists them. The list says `outdated`; `agents update --all` brings each to the built runtime (Claude Code `plugin update`, Codex `plugin add` again, Copilot nothing, Grok uninstall and install), and the plugin the app runs carries the built skill.
+- (c) Cursor and Antigravity: `agents install` copies the plugin into their plugin folder with `.open-artifacts-install.json`.
+- (d) `agents uninstall` of all six: the apps' registries are empty again (Copilot's key stays `false`), and `<home>/agent-plugins/` holds only `installs.json`.
+- (e) `agents migrate codex` (the old name from a checkout: removed, then the new one installed), `agents remove-legacy claude-code` (a leftover old marketplace), `agents migrate cursor` (a folder copied by hand).
+- (f) `agents skill install --global` (a whole copy in `~/.agents/skills/open-artifacts`), `--project <dir>` (a light SKILL.md whose commands run the global copy by a `~` path, with no home folder path in it), `skill list --json` (both, and the MCP entry), `skill remove`.
+- (g) With `CLAUDECODE=1`, install, uninstall, `update --all` and `skill install` exit 1 with the person-only refusal and the command to run, and nothing runs or changes; `list` and `guide` still answer.
+- Each driver's detection against the fixtures, the states, actions and notes, the apps' quirks, the refusals (another source, the daemon in use, a link, another plugin's folder), the folder swap and its rollback, finding programs, the skill copies and the assembly being `dist/plugins/<name>/` byte for byte are unit tests in `packages/daemon/test/agent-apps-*.test.ts`.
 
 **Type servers in worker threads** (`node-threads.test.mjs`, no browser)
 
