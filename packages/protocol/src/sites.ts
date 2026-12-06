@@ -23,7 +23,7 @@
 import { isLoopbackHostName } from './network.ts';
 import type { OpenArtifactsSettings } from './settings.ts';
 import { DEFAULT_SHARE_ENDPOINT } from './share.ts';
-import type { WebShareEnded, WebShareFacts, WebShareStatusView } from './share.ts';
+import type { WebShareEnded, WebShareFacts, WebShareStatusView, WebShareVisibility } from './share.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
 // ---- names --------------------------------------------------------------------------------------------------------
@@ -76,6 +76,22 @@ export interface SyncCaps {
    * a link also lets a guest in.
    */
   guests?: boolean;
+  /**
+   * A library folder can be shared there this way, as one link that opens its whole tree (`folder-shares.ts`). Absent:
+   * it cannot. A document may say `true` for `{}`.
+   */
+  folders?: SyncFolderCaps;
+}
+
+/** How a site takes shared library folders one way ({@link SyncCaps.folders}). */
+export interface SyncFolderCaps {
+  /** The most folders one account may have shared there at once. Absent: the site names no limit. */
+  max?: number;
+  /**
+   * `true`: a folder's link opens only for people signed in to the site. Absent: anyone with the link (`snapshot`), or
+   * as the site's `guests` says (`live`).
+   */
+  sign_in?: boolean;
 }
 
 /** Options a site names without offering them: not built yet ({@link SiteCaps.upcoming}) or not on this account ({@link SiteCaps.upgrade}). */
@@ -206,18 +222,30 @@ function anyOrigin(address: unknown): string | null {
   return siteOrigin(address) ? String(address).trim() : null;
 }
 
+function readFolderCaps(value: unknown): SyncFolderCaps | undefined {
+  if (value === true) return {};
+  if (!isRecord(value)) return undefined;
+  const max = value.max;
+  return {
+    ...(typeof max === 'number' && Number.isInteger(max) && max > 0 ? { max } : {}),
+    ...(value.sign_in === true ? { sign_in: true } : {}),
+  };
+}
+
 function readSyncCaps(value: unknown): SyncCaps | null {
   if (!isRecord(value)) return null;
   const access = pick(value.access, GENERAL_ACCESSES);
   const roles = pick(value.roles, SHARE_ROLES);
   if (!access.length || !roles.length) return null;
   const people = pick(value.people, PEOPLE_KINDS);
+  const folders = readFolderCaps(value.folders);
   return {
     access,
     roles,
     ...(people.length ? { people } : {}),
     ...(value.copy === true ? { copy: true } : {}),
     ...(value.guests === false ? { guests: false } : {}),
+    ...(folders ? { folders } : {}),
   };
 }
 
@@ -376,6 +404,11 @@ export function syncStanding(caps: SiteCaps, sync: SyncMode): OptionStanding {
 /** The {@link SyncMode}s a site shares as, the one a first share uses first: `live` when it has it, as publishing was. */
 export function syncModesOf(caps: SiteCaps): SyncMode[] {
   return [...(caps.live ? (['live'] as const) : []), ...(caps.snapshot ? (['snapshot'] as const) : [])];
+}
+
+/** The {@link SyncMode}s a site takes a library folder as ({@link SyncCaps.folders}), `live` first as {@link syncModesOf}. */
+export function folderSyncModesOf(caps: SiteCaps): SyncMode[] {
+  return syncModesOf(caps).filter((mode) => caps[mode]?.folders);
 }
 
 // ---- the settings -------------------------------------------------------------------------------------------------
@@ -693,6 +726,13 @@ export interface ShareTarget {
   /** `on`: shared. `working`: an upload or a first publish under way. `failed`: the last upload or sync failed (`error`). */
   state: 'on' | 'working' | 'failed';
   error?: { code: string; message: string };
+  /** The library folders of this computer shared on this site whose share takes it (`folder-shares.ts`). */
+  folders?: { id: string; name: string }[];
+  /**
+   * `snapshot`: `folder` when it has no link of its own and is reached only through {@link folders} (`url` is then its
+   * address inside the first of them, not a page of its own). Absent: a link of its own.
+   */
+  visibility?: WebShareVisibility;
   /**
    * `live` on a site on the web: whether someone who is not signed in to the site can join through a link (the site's
    * `live.guests`). `false`: a link works only for people signed in to the site ("anyone signed in with the link").
@@ -712,7 +752,7 @@ export interface ShareTarget {
 }
 
 /** What a list shows of an artifact's share on a site (`ArtifactView.shares`). */
-export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state'>;
+export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state' | 'visibility'>;
 
 /** `live` on an added site: what the Link has of it. */
 export interface ShareLiveDetail {
@@ -899,13 +939,24 @@ export interface ShareSettingsRequest {
   data?: boolean;
   /** `local` (and, where the site lets this computer, `live`): general access, links, guests and members. */
   sharing?: Omit<ShareRequest, 'id'>;
+  /**
+   * `snapshot`, an artifact in a folder shared on the site: `link` gives it a link of its own, `folder` takes that
+   * link away (it stays in the shared folder; refused for one no shared folder takes: stop sharing it instead).
+   */
+  visibility?: WebShareVisibility;
 }
 
-/** `POST shares.stop`. */
+/**
+ * `POST shares.stop`. An artifact that a shared folder also takes on the site: by default everything stops (its own
+ * link, and its place in each such folder's share, where it is added to `excluded` so a later send does not upload it
+ * again). With `keepInFolders`, only its own link goes: it stays in the shared folders, reached through them only
+ * (refused for one that has no link of its own).
+ */
 export interface ShareStopRequest {
   id: string;
   /** Unset: the one site on the web it is shared on. */
   site?: string;
+  keepInFolders?: boolean;
 }
 
 /** One artifact shared somewhere, in `GET shares.list`. */

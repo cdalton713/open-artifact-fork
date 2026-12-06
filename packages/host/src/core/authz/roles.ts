@@ -108,7 +108,8 @@ export function explainedRole(
  * artifact, their link's role while the link is enabled and `general_access` is `link` or `public` (`restricted` turns every
  * link off), capped at `config.linkMaxRole`, and only while the site lets guests in (`config.guests`, `OA_GUESTS`);
  * the same for each link a signed-in user opened (`options.userLinks`, decision 20, whatever `config.guests` says);
- * for a user, the role on the folder the artifact is in (`options.folder`, `owner` of the tree as `editor`); for anyone,
+ * for a user or a guest of a folder's link, the role on the folder the artifact is in (`options.folder`, `owner` of the
+ * tree as `editor`); for anyone,
  * `viewer` when `general_access` is `public` and the site allows public access (`public` never gives more than `viewer`).
  */
 export function sharedRole(
@@ -152,7 +153,8 @@ export function sharedRole(
 
   // What is in a folder inherits who may open the folder; the tree's owner edits what others put in it.
   const folder = options.folder;
-  if (principal.kind === 'user' && folder?.role) {
+  // A guest of a folder's link has the role it gives there (`folderRoles`), as a signed-in person has a share's.
+  if ((principal.kind === 'user' || (principal.kind === 'guest' && principal.folder)) && folder?.role) {
     better(folder.role === 'owner' ? 'editor' : folder.role, `the folder it is in: ${folder.reason}${folder.role === 'owner' ? ' (an editor of what others put in it)' : ''}`);
   }
 

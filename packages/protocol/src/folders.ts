@@ -10,11 +10,24 @@
  * that breaks them, and by pages, which say why a target cannot be chosen. Every walk of the tree stands bad data: a
  * `parentId` naming no folder counts as the top level, and a cycle is walked once.
  *
+ * A folder can also be shared from this computer to a site, as one link that opens its whole tree: its description,
+ * its home page, its source and its shares are kept on its record, and the rules and routes for them are in
+ * `folder-shares.ts`.
+ *
  * Platform neutral: no Node or DOM APIs.
  */
 
-import type { ArtifactRole, CloudMember, ShareCloudView, ShareRole, ShareView } from './type-server.ts';
+import type { ArtifactRole, CloudMember, ShareCloudView, ShareGuest, ShareRole, ShareView } from './type-server.ts';
 import type { SitePeopleKind } from './sites.ts';
+import type {
+  FolderFollow,
+  FolderMovePreviewSite,
+  FolderShare,
+  FolderShareEnded,
+  FolderShareSite,
+  FolderSiteShare,
+  FolderSource,
+} from './folder-shares.ts';
 
 /** A library folder's id: `fld_` and the same kind of suffix as an artifact id's. */
 export const FOLDER_ID = /^fld_[0-9a-z]{10,40}$/;
@@ -32,6 +45,23 @@ export interface FolderRecord {
   pinnedAt: string | null;
   /** One more on every write of this record: what `etag` in a request is checked against. */
   etag: number;
+  /** Plain text shown on the folder's home page ({@link folderDescription}); absent or empty: none. */
+  description?: string;
+  /**
+   * An artifact directly in the folder, shown first when the folder's link opens. Absent, or naming an artifact that is
+   * no longer directly in it ({@link folderHomeOf}): the generated listing is shown instead.
+   */
+  home?: string;
+  /** Where its artifacts come from by themselves: a project or an agent session. */
+  source?: FolderSource;
+  /** What happens to a new artifact of {@link source}; absent: `suggest`. */
+  follow?: FolderFollow;
+  /** Artifacts of {@link source} the person passed over: not suggested again. */
+  dismissed?: string[];
+  /** Where it is shared from this computer, by site (`sites.ts`). A share covers the folder's whole tree. */
+  shares?: Record<string, FolderShare>;
+  /** A share that ended without this computer stopping it, by site: kept until it is shared there again. */
+  ended?: Record<string, FolderShareEnded>;
 }
 
 /**
@@ -52,9 +82,15 @@ export interface FolderView {
   pinned: boolean;
   /** {@link FolderRecord.etag} as a string: given back in `folders.update` and `folders.delete` to refuse a stale write. */
   etag: string;
-  /** Shared with other people. Always `false` on this computer's own library. */
+  /**
+   * Shared with other people. On this computer's own library: it or a folder it is in is shared to a site, and that
+   * share takes it ({@link folderShared}).
+   */
   shared: boolean;
-  /** What can be done with it; this computer's own library allows everything but `share`. */
+  /**
+   * What can be done with it. This computer's own library allows everything; `share` where a site this computer may
+   * share to takes folders.
+   */
   can: FolderCan[];
   /**
    * A site's library only: the person's role on it (`owner` for their own tree and for a site admin; otherwise the
@@ -63,11 +99,33 @@ export interface FolderView {
   role?: ArtifactRole;
   /** A site's library only: whose tree it is in, when that is someone else's. */
   owner?: { id: string; name: string };
+  /** Plain text shown on the folder's home page, here or on a site ({@link folderDescription}); absent: none. */
+  description?: string;
+  /**
+   * The home page artifact ({@link folderHomeOf} here; on a site the one `folders.update` set, cleared when it leaves
+   * the folder), or `null` for the generated listing.
+   */
+  home?: string | null;
+  /** This computer's library: {@link FolderRecord.source}. */
+  source?: FolderSource;
+  /** This computer's library: {@link FolderRecord.follow}, `suggest` when unset. */
+  follow?: FolderFollow;
+  /** This computer's library: how many artifacts of its source are suggested for it (`folders.suggestions`). */
+  suggested?: number;
+  /** This computer's library: where it is shared itself, by site. */
+  shares?: Record<string, FolderSiteShare>;
+  /**
+   * This computer's library: the shares of folders above it that take it, the nearest one per site
+   * ({@link folderSharesOver}). Absent or empty: none.
+   */
+  sharedBy?: FolderShareSite[];
+  /** This computer's library: {@link FolderRecord.ended}. */
+  ended?: Record<string, FolderShareEnded>;
 }
 
 /**
- * What moving something into or out of shared folders changes, on a site (`folders.move` answers it with
- * `move_preview_required` until it is confirmed): the people (a person, an email, a domain or a group each) and the
+ * What moving something into or out of shared folders changes (`folders.move` answers it with
+ * `move_preview_required` until it is confirmed): on a site, the people (a person, an email, a domain or a group each) and the
  * open links that reach it through the folders it would join (`gains`) or leave (`loses`), the names of the folder it
  * is in now and the one it goes to (`null`: the top level), and a digest of those facts to confirm with: when any of
  * them changes, so does the digest.
@@ -78,6 +136,11 @@ export interface FolderMovePreview {
   from: string | null;
   to: string | null;
   digest: string;
+  /**
+   * This computer's library: the sites the move publishes it to (a folder it joins is shared there) or takes it off
+   * ({@link FolderMovePreviewSite.leaves}), from {@link folderMoveShares}.
+   */
+  sites?: FolderMovePreviewSite[];
 }
 
 /**
@@ -356,6 +419,16 @@ export interface CreateFolderRequest {
   name: string;
   /** The folder to make it in; absent or `null` for the top level. */
   parentId?: string | null;
+  /** Checked as {@link folderDescription}. */
+  description?: string;
+  /**
+   * Artifacts to move into it once it is made. Absent with a `source`: every artifact of the source that is in no
+   * folder yet.
+   */
+  artifacts?: string[];
+  source?: FolderSource;
+  /** `suggest` when unset. `auto` is the person's to set: refused inside an agent's session. */
+  follow?: FolderFollow;
 }
 
 /** What `folders.create` and `folders.update` answer. */
@@ -372,12 +445,20 @@ export interface UpdateFolderRequest {
   name?: string;
   pinned?: boolean;
   etag?: string;
+  /** Checked as {@link folderDescription}; empty clears it. */
+  description?: string;
+  /** An artifact directly in the folder ({@link isFolderHome}; else `folder_home_invalid`), or `null` to clear it. */
+  home?: string | null;
+  /** `auto` is the person's to set: refused inside an agent's session. */
+  follow?: FolderFollow;
 }
 
 /**
  * `POST /api/open-artifacts.folders.delete`. Without `contents` only an empty folder is deleted (`folder_not_empty`
  * otherwise); with `'up'`, what it holds (folders and artifacts) moves to its parent, or to the top level, first. No
- * artifact is deleted either way. With `etag`, refused (`folder_stale`) when the folder changed since.
+ * artifact is deleted either way. With `etag`, refused (`folder_stale`) when the folder changed since. On this
+ * computer, a folder that is shared, or holds one that is, at any depth ({@link folderSharedWithin}), is refused
+ * (`folder_shared`): its sharing is stopped first.
  */
 export interface DeleteFolderRequest {
   id: string;
@@ -397,15 +478,26 @@ export interface DeleteFolderResult {
  * On a site, a move that changes who can open what is moved (it joins or leaves shared folders) is answered with
  * `move_preview_required` and a {@link FolderMovePreview} (the error's `preview`) until the request carries that
  * preview's `digest` as `confirm`; a `confirm` that is no longer the preview's is answered with `move_preview_stale`
- * and the preview as it is now. This computer's own library shares nothing and never asks.
+ * and the preview as it is now.
+ *
+ * On this computer, a move into or out of a folder shared to a site ({@link folderMoveShares}) is answered the same
+ * way, the preview naming those sites ({@link FolderMovePreview.sites}); the confirmed move says with `publish` whether
+ * what joins a share goes up now. A move asked from an agent's session is not previewed: it only moves, and what
+ * joins a share waits, not sent, for the person.
  */
 export interface MoveToFolderRequest {
   kind: 'artifact' | 'folder';
   id: string;
   to: string | null;
   from?: string | null;
-  /** A site's library only: the `digest` of the {@link FolderMovePreview} the person confirmed. */
+  /** The `digest` of the {@link FolderMovePreview} the person confirmed. */
   confirm?: string;
+  /**
+   * This computer's library, with `confirm`: `true` sends what joins a shared folder there now; `false` (the default)
+   * only moves it, and it waits there, not sent (`FolderSiteShare.unsent`). What leaves a share is taken off its site
+   * either way, unless it has a link of its own there.
+   */
+  publish?: boolean;
 }
 
 /** What `folders.move` answers: where it is now, and a moved folder as it is now. */
@@ -439,6 +531,8 @@ export interface FolderShareRequest {
   links?: Partial<Record<ShareRole, boolean>>;
   /** Roles whose link gets a new address: the old one stops working and the people who opened it lose what it gave. */
   reset?: ShareRole[];
+  /** {@link ShareGuest.id} → `null`: removes someone who came in through one of the folder's links. */
+  guests?: Record<string, null>;
 }
 
 /** {@link FolderShareView.cloud}: as an artifact's {@link ShareCloudView}, without its settings. */
@@ -471,6 +565,16 @@ export interface FolderShareView {
   links: ShareView['links'];
   cloud: FolderShareCloudView;
   inherited: FolderShareInherited[];
+  /**
+   * The people who came in through the folder's links, as an artifact's Share view lists them: given to the folder's
+   * owner (anyone else gets none), and never online, since a folder has no page of its own to be connected to.
+   */
+  guests?: ShareGuest[];
+  /**
+   * The site's links work only for a signed-in person (`OA_GUESTS=false`): the dialog words "Anyone with the link" as
+   * "Anyone signed in with the link". Absent: a link also lets in someone who is not signed in, as a guest.
+   */
+  signIn?: true;
   /**
    * The kinds of people the site lets a folder be shared with by name (`OA_SHARE_PEOPLE`), as `ShellCloud.people`:
    * the Share dialog's "Add people" field takes only these, and a member of another kind (here or in `inherited`) is
@@ -505,10 +609,21 @@ export const FOLDER_ERRORS = {
   stale: 'folder_stale',
   /** 409: the `from` given is not where it is now. */
   movedElsewhere: 'moved_elsewhere',
-  /** 409, a site's library only: the move changes who can open it; the error's `preview` says how ({@link FolderMovePreview}). */
+  /**
+   * 409: the move changes who can open it (on a site), or where it is shared (on this computer); the error's `preview`
+   * says how ({@link FolderMovePreview}).
+   */
   movePreviewRequired: 'move_preview_required',
-  /** 409, a site's library only: the `confirm` given is not the preview's digest now; the error's `preview` is the new one. */
+  /** 409: the `confirm` given is not the preview's digest now; the error's `preview` is the new one. */
   movePreviewStale: 'move_preview_stale',
+  /** 400: a `home` that is not an artifact directly in the folder ({@link isFolderHome}). */
+  homeInvalid: 'folder_home_invalid',
+  /** 400: a `description` that holds a character it cannot, or is too long ({@link folderDescription}). */
+  descriptionInvalid: 'folder_description_invalid',
+  /** 409, this computer: deleting a folder that is shared to a site, or holds one that is; its sharing is stopped first. */
+  shared: 'folder_shared',
+  /** 400, this computer: sharing a folder to a site that does not take folders (`SyncCaps.folders`). */
+  unsupported: 'folders_unsupported',
 } as const;
 
 export type FolderErrorCode = (typeof FOLDER_ERRORS)[keyof typeof FOLDER_ERRORS];

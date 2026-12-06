@@ -403,6 +403,19 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX folder_pins_folder ON folder_pins (folder_id)',
     ],
   },
+  {
+    version: 15,
+    name: 'folder-home-link',
+    // A folder's home page (an artifact directly in it; none when that artifact leaves it, goes to the trash or is
+    // deleted), and the key under which a computer put it there through the Link (`link.folders`): the computer's
+    // folder id, unique in its owner's tree. An anonymous guest of a folder's link is a row of `guests` whose
+    // `artifact_id` is the folder's id and whose `link_id` is the folder link's: no new table.
+    statements: [
+      'ALTER TABLE folders ADD COLUMN home_artifact TEXT',
+      'ALTER TABLE folders ADD COLUMN link_key TEXT',
+      'CREATE UNIQUE INDEX folders_link_key ON folders (owner_user, link_key)',
+    ],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

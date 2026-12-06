@@ -1,8 +1,9 @@
 /**
  * The page's words, in two languages (`zh`, `en`), the settings view's among them (settings/words.ts, also exported on
- * their own for a host that keeps its own dictionary). The host's locale service picks one ({@link translator});
+ * their own for a host that keeps its own dictionary) and a folder's sharing (folder-words.ts). The host's locale service picks one ({@link translator});
  * without one (tests, an app without the service) {@link fallbackTranslate} uses English.
  */
+import { FOLDER_SHARE_EN, FOLDER_SHARE_ZH } from './folder-words.ts';
 import { SETTINGS_EN, SETTINGS_ZH } from './settings/words.ts';
 
 export { SETTINGS_EN, SETTINGS_ZH, type SettingsKey } from './settings/words.ts';
@@ -10,6 +11,7 @@ export { SETTINGS_EN, SETTINGS_ZH, type SettingsKey } from './settings/words.ts'
 /** Chinese. The keys of every dictionary. */
 export const zh = {
   ...SETTINGS_ZH,
+  ...FOLDER_SHARE_ZH,
   panel: 'Open Artifacts',
   title: 'Open Artifacts',
   'time.locale': 'zh-CN',
@@ -263,6 +265,7 @@ export const isKey = (key: string): key is Key => Object.prototype.hasOwnPropert
 /** English. */
 export const en: Record<Key, string> = {
   ...SETTINGS_EN,
+  ...FOLDER_SHARE_EN,
   panel: 'Open Artifacts',
   title: 'Open Artifacts',
   'time.locale': 'en',

@@ -13,7 +13,7 @@
 // - The type's page (`/t/<id>`, the site runs pages): for its publisher (its SKILL.md as text, the install command,
 //   who sees it), for a second account per visibility (private: the unknown-id answer; site; link), signed out (a link
 //   type shows, a publisher named by an email address is not named; anything else is sent to sign in); the package's
-//   HEAD and GET with the package's length; the home page's Types tab; the site's MCP lists it with the third-party
+//   HEAD and GET with the package's length; the home page's Settings → Types; the site's MCP lists it with the third-party
 //   notice and makes an artifact of it that opens, and refuses a delisted one; `types install <site>/t/<id>` from a
 //   second home with no remote (the public package address).
 //
@@ -164,7 +164,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const linkToken = Object.values(remotes)[0]?.accessToken;
     assert.ok(linkToken, 'the daemon keeps no Link token');
     const hello = await (await fetch(`${app}/api/open-artifacts.link.hello`, { headers: { authorization: `Bearer ${linkToken}` } })).json();
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1 }, JSON.stringify(hello));
+    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 }, JSON.stringify(hello));
     assert.equal(hello.typesPublish, 'admins', JSON.stringify(hello));
 
     // 3. The owner's own type, and an artifact of it the agent makes; not on the site yet: refused.
@@ -270,7 +270,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.match(laterOut.stderr, /unpublished/);
   });
 
-  it('shows a type\'s page per visibility and signed out, the Types tab, streams its package, offers it in the site\'s MCP, and installs it with no remote', T, async () => {
+  it('shows a type\'s page per visibility and signed out, Settings → Types, streams its package, offers it in the site\'s MCP, and installs it with no remote', T, async () => {
     // Builds on the test above: its site, the owner's Chrome and computer (ctx.cli, ctx.userTypes); team-poll is delisted.
     assert.ok(ctx.cli && ctx.userTypes, 'runs after the test above');
     const { owner, app, cli } = ctx;
@@ -371,9 +371,11 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.equal(body.byteLength, stored.bytes);
     assert.equal(createHash('sha256').update(body).digest('hex'), stored.sha256);
 
-    // 5. The home page's Types tab lists the owner's types, each a link to its page; a delisted one marked.
-    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-home-site-types]')", ignore: IGNORE });
-    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'the Types tab lists team-tally');
+    // 5. The home page's Settings → Types (`/#types`, the older address) lists the owner's types, each a link to its
+    // page; a delisted one marked.
+    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-settings-section=types] [data-home-site-types]')", ignore: IGNORE });
+    assert.equal(await tab.evaluate('location.hash'), '#settings/types');
+    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'Settings → Types lists team-tally');
     assert.ok(await tab.evaluate("!!document.querySelector('[data-site-type=team-poll]')"), 'its publisher sees a delisted one');
     await tab.close();
 

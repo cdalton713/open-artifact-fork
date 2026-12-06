@@ -5,19 +5,22 @@
  *   last upload failed.
  * - Live: its address on the site, the earlier snapshot link that leads to it, how the sync stands and the changes
  *   waiting, Sync now, and a dashboard's data.
+ * - Either, in library folders shared on the site: the first of them ("In the folder X", and how many more), and for a
+ *   snapshot the switch between a link of its own and being reached only through its folders.
  */
 
 import type { ShareSiteView, WebShareProgress } from '@openartifactsai/protocol';
-import { Check, CloudOff, ExternalLink, Globe, LoaderCircle } from 'lucide-react';
+import { Check, CloudOff, ExternalLink, Folder, Globe, LoaderCircle } from 'lucide-react';
 import { useContext } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { ago } from '../../../../lib/format.ts';
 import { locale, t } from '../../../../lib/i18n.ts';
 import { hostLabel, syncText, type SyncView } from '../../../../lib/publish.ts';
-import { liveSync } from '../../../../lib/share-targets.ts';
+import { folderLine, liveSync, ownLink } from '../../../../lib/share-targets.ts';
+import { offersSwitch } from '../../../model.ts';
 import { autoNote, isRunning, progressShare, progressText } from '../../../../lib/web-share.ts';
 import { refreshDataHere, setDataPublish } from '../../../actions.ts';
-import { copySiteLink, setShareSetting, signInSite, updateShare } from '../../../share-actions.ts';
+import { copySiteLink, setOwnLink, setShareSetting, signInSite, updateShare } from '../../../share-actions.ts';
 import { useShell } from '../../../store.ts';
 import { Circle, CopyButton, Label, LayersContext, PILL, ROW, SettingSwitch, openTab } from '../parts.tsx';
 
@@ -56,6 +59,57 @@ function UrlRow({ url, which }: { url: string; which: string }) {
   );
 }
 
+/**
+ * The library folders shared on the card's site that take the artifact: "In the folder X" (and how many more), which
+ * opens that folder on the home page where this Shell may leave the artifact (a host with its own way between artifacts
+ * keeps it as words), and, for a snapshot, the switch between a link of its own and being reached only through them.
+ */
+function FoldersOf({ card, enabled }: { card: ShareSiteView; enabled: boolean }) {
+  const busy = useShell((state) => state.sharing.busy);
+  const navigate = useShell((state) => offersSwitch(state.host));
+  const target = card.target!;
+  const line = folderLine(target);
+  const own = ownLink(target);
+  if (!line) return null;
+  const href = `/#folder/${encodeURIComponent(line.id)}`;
+  const label = t('folderIn', { name: line.name });
+  return (
+    <div data-share-folders={card.site.id} className="mt-1">
+      <div className="flex min-h-8 items-center gap-1.5 text-xs text-fg-muted">
+        <Folder className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          {navigate ? (
+            <a
+              href={href}
+              data-share-folder={line.id}
+              className="text-accent hover:underline"
+              onClick={(event) => {
+                event.preventDefault();
+                location.href = href;
+              }}
+            >
+              {label}
+            </a>
+          ) : (
+            <span data-share-folder={line.id}>{label}</span>
+          )}
+          {line.more ? <span data-share-folder-more={line.more}>{t('folderMore', { count: String(line.more) })}</span> : null}
+        </span>
+      </div>
+      {own !== null && enabled ? (
+        <SettingSwitch
+          which="own-link"
+          label={t('ownLinkLabel')}
+          hint={t(own ? 'ownLinkOn' : 'ownLinkOff')}
+          checked={own}
+          disabled={!!busy || !card.site.signedIn.includes('snapshot')}
+          onChange={(on) => void setOwnLink(card.site.id, on)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 /** A snapshot on a site: its revision and its switches. `enabled`: sharing to the web is on here. */
 export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enabled: boolean }) {
   const busy = useShell((state) => state.sharing.busy);
@@ -72,6 +126,7 @@ export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enable
     <section data-share-block="content" data-share-content="snapshot">
       <Label>{t('contentLabel')}</Label>
       {target.url ? <UrlRow url={target.url} which={`${site}:url`} /> : null}
+      <FoldersOf card={card} enabled={enabled} />
       {target.updated_at ? (
         <div className="flex min-h-9 items-center gap-2">
           <span data-share-updated="" className="min-w-0 flex-1 truncate text-fg-muted">
@@ -155,6 +210,7 @@ export function LiveContent({ card }: { card: ShareSiteView }) {
         <Label>{t('contentLabel')}</Label>
         {target.url ? <UrlRow url={target.url} which={`${site}:url`} /> : null}
         <RedirectedFrom card={card} />
+        <FoldersOf card={card} enabled />
       </section>
     );
   }
@@ -166,6 +222,7 @@ export function LiveContent({ card }: { card: ShareSiteView }) {
       <Label>{t('contentLabel')}</Label>
       <UrlRow url={detail.view_url} which={`${site}:url`} />
       <RedirectedFrom card={card} />
+      <FoldersOf card={card} enabled />
       {detail.autoPending ? (
         <div role="status" data-share-auto-pending="" className="mt-0.5 flex items-start gap-1.5 text-xs text-fg-muted">
           <LoaderCircle className="mt-px size-3.5 shrink-0 animate-spin" />

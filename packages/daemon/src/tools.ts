@@ -382,6 +382,11 @@ function autoNote(host: string | null): string {
   return `This artifact is being published to ${host ?? 'the default site'} by itself, in the background: view_url is this computer's address until that finishes, then its web address (a later result's view_url, or Artifact {action: "read"}). Nothing for you to do.`;
 }
 
+/** `library_folder` in a listed artifact: the library folder it is filed in (id and path of names), when it is in one. */
+function libraryFolderField(of: { id: string; path: string } | null): { library_folder?: { id: string; path: string } } {
+  return of ? { library_folder: of } : {};
+}
+
 /** Options of {@link Tools}. */
 export interface ToolsOptions {
   types: TypeRegistry;
@@ -395,6 +400,10 @@ export interface ToolsOptions {
   viewUrl: (id: string) => string;
   /** Whether the library has a folder of this id (`folders.ts`): what `library_folder` on a create is checked against. */
   libraryFolder?: (id: string) => boolean;
+  /** The library folder an artifact is filed in, as its id and path of names (`Artifact list` says it), or `null`. */
+  folderPathOf?: (id: string) => { id: string; path: string } | null;
+  /** A new artifact was made (folders that follow its source file it or suggest it, `folder-shares.ts`). */
+  created?: (record: ArtifactRecord) => void;
   /** The daemon's library (home) page address, shown when `ShowArtifact` is launched with no `url` (e.g. sidebar entrypoint). */
   homeUrl?: () => string;
   /** Opens (resolves) the artifact's page, starting its type server when needed. */
@@ -940,6 +949,7 @@ export class Tools {
         mine: mine(a),
         owner: a.owner ? sessionKeyOf(a.owner) : null,
         changed: changed(a),
+        ...libraryFolderField(this.o.folderPathOf?.(a.id) ?? null),
       })),
       total: shown.length,
       ...(offset + limit < shown.length ? { next_cursor: String(offset + limit) } : {}),
@@ -1169,6 +1179,7 @@ export class Tools {
     // A folder outside the session's working folder: say so, since an app may not let its agent write there.
     const outside = !!caller.workspace && caller.harness !== HOME_HARNESS && !inFolder(root, caller.workspace);
     const auto = this.o.link?.created?.(record) === true;
+    this.o.created?.(record);
     const actions = await this.knownActions(type, false);
     const check = this.hasCheck(type, actions);
     // open: "after_first_write" (the default) shows the page once the content lands; "now" at once; "never" not at
@@ -1874,6 +1885,7 @@ export class Tools {
       ...(workspace ? { workspaceDirectory: workspace.identity } : {}),
     });
     const auto = this.o.link?.created?.(record) === true;
+    this.o.created?.(record);
     const actions = type ? await this.knownActions(type, false) : null;
     return {
       url: artifactUrl(record.id),

@@ -56,15 +56,17 @@ The product and the code use different words for the same things. The guides use
   to your agent. If your computer is off, they wait on the site.
 - **Unpublish** moves the site's copy to the site's trash. The folder stays on your computer with the latest changes.
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
-  the home page's trash says how long. The home page's **Upload** takes a `.zip` up to the site's limit (100 MiB on
-  Node, 32 MiB on Cloudflare) and refuses a larger one before sending it.
-- The home page's **Artifacts** tab is the [library page](library.md): it lists your artifacts and those shared with
-  you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
+  the home page's **Settings → Trash** says how long. **Upload**, at the top of the home page (or a `.zip` dropped on
+  it), takes a `.zip` up to the site's limit (100 MiB on Node, 32 MiB on Cloudflare) and refuses a larger one before
+  sending it.
+- The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open
+  Artifacts"), with your account (or **Sign in**) beside Upload and the site's links at the foot of the window. Its
+  **Artifacts** tab lists your artifacts and those shared with you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
   filter** sorts them (last opened, which on a site is when it last changed; last edited; date created; name) and
   narrows them by type, date, sharing and **Pinned**; **Clear filters** brings them all back. Search and filters stay
   on the page; nothing is saved. A card's menu (**More actions**) has **Pin**, **Rename** (editors and owners),
   **Copy link**, **Share…**, **Move to** and **Move to trash** (owners): moving to the trash asks first and can be
-  undone from the notice or from the **Trash** tab. **New** has **New folder**: the page sorts artifacts into folders
+  undone from the notice or from **Settings → Trash**. **New** has **New folder**: the page sorts artifacts into folders
   ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder.
 - An agent that cannot run Open Artifacts locally can use the site directly over **remote MCP** (`/mcp` on the site).
 
@@ -256,8 +258,8 @@ A page that declares `sample`, and an editor's model feature (Sheets' Suggest to
 Cloudflare) with **the viewer's own key**. The site has no key of its own, no sign-in with a provider, and lists no
 agent apps.
 
-- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or on the home
-  page's **Models** tab: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
+- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or in the home
+  page's **Settings → Models**: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
   the signed-in account (`anon` for someone not signed in). **This tab only** keeps it in the tab's memory instead,
   gone on reload. **Forget** removes it. Signing out removes the account's keys from that browser first, before the
   site is told; what the viewer allowed and the usage stay. A saved key is kept when its source is changed only while
@@ -277,7 +279,8 @@ agent apps.
   a browser may also refuse a public site's call to an address on the viewer's own network unless the endpoint allows
   it.
 - Permissions, limits, the AI mark and its usage panel work as on a computer, and are kept per browser and account.
-- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` there is no Models tab and no dialog; a page's call
+- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` the home page's Settings has no Models section and
+  there is no dialog; a page's call
   rejects `tools_unavailable`, and editors do not offer their model features. The start-up line `models:` says which.
 - **`OA_SAMPLE_ENDPOINTS`**: the only endpoints a viewer may use, as comma-separated origins
   (`https://api.openai.com,https://gateway.example.com`). Unset, any https endpoint. The app origin's `connect-src`
@@ -309,7 +312,7 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   the first `uid` that took it; a built-in id is never taken. Every publish and unpublish is in the audit log
   (`type.publish`, `type.unpublish`), and so is a change of who sees one (`type.visibility`); a plugin can refuse a
   publish with the `type.publish` guard ([Plugins](plugins.md)).
-- **Type pages**: each type has a page at `/t/<id>`, and the home page a **Types** tab
+- **Type pages**: each type has a page at `/t/<id>`, and the home page's Settings a **Types** section
   ([A type's page on a site](custom-types.md#a-types-page-on-a-site)). The page and the routes behind it
   (`/api/open-artifacts.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`) show a type to whoever
   may download it and answer anyone else as for an unknown id. Someone not signed in gets a `link` type only with
@@ -320,7 +323,7 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   as their publisher's (`third_party_notice`), and makes artifacts of them; a delisted one takes no new artifacts, and
   no MCP tool publishes, changes or unpublishes a type.
 - The Cloudflare host keeps published types too, in D1, with a 16 MiB limit per package
-  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, the Types tab and published
+  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, Settings → Types and published
   types in the site's MCP too, while it runs pages (not with `OA_CONTENT_SAME_SITE`); a download there streams the
   package from D1.
 
@@ -355,9 +358,14 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   `domain:<name>` or `open`.
 - **Folders** can be shared too: a person's library folders (the home page's folders, at `/f/<id>`) are shared in
   a **Share** dialog like an artifact's, with the same roles (**viewer**, **commenter**, **editor**), emails, domains
-  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) needs a signed-in
-  person and takes them to the folder's page, so `OA_GUESTS` does not change it. Anonymous visitors cannot open a
-  folder, and a folder cannot be public. `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
+  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) takes a signed-in
+  person to the folder's page; with `OA_GUESTS` on, someone without a session joins by giving a name and becomes a
+  guest of that folder (one cookie per folder), with the link's role on everything in it and no library of their own;
+  with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
+  page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
+  folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
   refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
   listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
 - **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
@@ -393,6 +401,7 @@ builds the answer from its settings, so there is nothing to write by hand:
 | A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
 | Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
+| Library folders can be shared, up to how many a person has (`folders`, with `sign_in: true` when a folder's link needs a signed-in person) | Always on; `sign_in` from `OA_GUESTS=false` |
 
 It says nothing about snapshots: a site you host offers live artifacts only. Your own sign-in
 (`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.

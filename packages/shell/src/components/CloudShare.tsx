@@ -9,12 +9,13 @@
  */
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
-import type { CloudMember, GeneralAccess, ShareCloudView, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
+import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
 import { Building2, Check, ChevronDown, Eye, Globe, Link, Lock, MessageCircle, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
 import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import { Button, IconButton, TextInput, cn } from '@openartifactsai/ui';
 import { Avatar } from './Account.tsx';
 import { ALL_PEOPLE_KINDS, accessRequest, addMembersRequest, fieldKinds, memberOff, memberRoleRequest, parseMembers, peopleFieldWords } from '../lib/cloud.ts';
+import { ago, avatarColor, initials } from '../lib/format.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { ROLES } from '../shell/model.ts';
 
@@ -49,6 +50,8 @@ export interface AskSpec {
   run: () => void;
   /** The OK button is not a danger (a change, not a loss). */
   plain?: boolean;
+  /** A second answer beside OK (the other of two ways to do it), not a danger. */
+  alt?: { label: string; run: () => void };
 }
 
 /** What the menus and buttons tell the page that holds them, so Escape closes the top layer only. */
@@ -146,7 +149,7 @@ export function PanelMenu({ trigger, items, align = 'end' }: { trigger: ReactEle
 }
 
 /** The confirm box, over the whole panel (or dialog: its nearest positioned box). */
-export function Confirm({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean) => void }) {
+export function Confirm({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean | 'alt') => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // After the menu that asked hands focus back to its trigger.
   useEffect(() => {
@@ -170,6 +173,11 @@ export function Confirm({ spec, onDone }: { spec: AskSpec; onDone: (yes: boolean
           <Button ref={cancel} size="lg" data-ask-cancel="" onClick={() => onDone(false)}>
             {t('cancel')}
           </Button>
+          {spec.alt ? (
+            <Button size="lg" data-ask-alt="" onClick={() => onDone('alt')}>
+              {spec.alt.label}
+            </Button>
+          ) : null}
           <Button size="lg" data-ask-ok="" variant={spec.plain ? 'primary' : 'danger'} onClick={() => onDone(true)}>
             {spec.ok}
           </Button>
@@ -381,6 +389,72 @@ export function MemberRow({
 }
 
 /**
+ * Someone who came in through a link: their initials, online or when last seen (or that their link is off), their role
+ * (a menu of the roles whose link is on, with `links` and `pick`; else as words), and Remove, which asks first and says
+ * `removeBody`.
+ */
+export function GuestRow({
+  guest,
+  remove,
+  removeBody,
+  links,
+  pick,
+}: {
+  guest: ShareGuest;
+  remove: () => void;
+  removeBody: string;
+  links?: ShareView['links'];
+  pick?: (role: ShareRole) => void;
+}) {
+  const layers = useContext(LayersContext);
+  const status = guest.online ? t('online') : guest.active ? t('seenAgo', { when: ago(guest.seen ?? guest.joined) }) : t('guestPaused');
+  return (
+    <div className={ROW} data-share-guest={guest.id}>
+      <div
+        className={cn('relative grid size-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white', !guest.active && 'opacity-55 grayscale')}
+        style={{ background: avatarColor(guest.id) }}
+      >
+        {initials(guest.name)}
+        {guest.online ? <span aria-hidden className="absolute -bottom-px -right-px size-2.5 rounded-full border-2 border-surface bg-success" /> : null}
+      </div>
+      <div className={cn('min-w-0 flex-1', !guest.active && 'opacity-70')}>
+        <div className="truncate">{guest.name}</div>
+        <div className={cn('truncate text-xs', guest.online ? 'text-success' : 'text-fg-muted')}>{status}</div>
+      </div>
+      {links && pick ? (
+        <PanelMenu
+          trigger={selectTrigger(t(ROLE_NAME[guest.role]), { 'aria-label': t('changeRole', { name: guest.name }) })}
+          items={ROLES.map((role) => {
+            const on = !!links[role]?.on;
+            return {
+              key: role,
+              label: t(ROLE_NAME[role]),
+              ...(on ? {} : { sub: t('roleLinkOff') }),
+              checked: role === guest.role,
+              disabled: !on,
+              run: () => {
+                if (role !== guest.role) pick(role);
+              },
+            };
+          })}
+        />
+      ) : (
+        <span className="inline-flex h-8 items-center px-2.5 text-fg-subtle">{t(ROLE_NAME[guest.role])}</span>
+      )}
+      <IconButton
+        label={t('removeGuest', { name: guest.name })}
+        title={t('remove')}
+        noTooltip
+        size="lg"
+        icon={<Trash2 className="size-4" />}
+        data-share-guest-remove={guest.id}
+        onClick={() => layers.ask({ title: t('removeTitle', { name: guest.name }), body: removeBody, ok: t('remove'), run: remove })}
+      />
+    </div>
+  );
+}
+
+/**
  * "Add people": email addresses or `@domain`s, as far as the site allows them (`kinds`; by default every kind), the
  * role they get (`roles`: the ones the site offers), and Add. An entry of a kind the site does not share with is
  * refused here, before anything is asked of the site; a site that shares with nobody by name has no field, one line
@@ -458,23 +532,27 @@ export function AddPeople({ share, roles = ROLES, kinds = ALL_PEOPLE_KINDS }: { 
 
 /**
  * General access on a site: the choices `options` (an artifact: Restricted, anyone with the link, or public as a
- * viewer; a folder: the first two), each with its note (`notes`: other words for some). `canManage`: false shows it as
- * words only.
+ * viewer; a folder: the first two), each with its name and note (`names`, `notes`: other words for some, such as
+ * "Anyone signed in with the link" on a site whose links need a signed-in person). `canManage`: false shows it as words
+ * only.
  */
 export function CloudAccess({
   access,
   options,
   share,
   canManage = true,
+  names = {},
   notes = {},
 }: {
   access: GeneralAccess;
   options: readonly GeneralAccess[];
   share: Pick<ShareActions, 'change'>;
   canManage?: boolean;
+  names?: Partial<Record<GeneralAccess, MessageKey>>;
   notes?: Partial<Record<GeneralAccess, MessageKey>>;
 }) {
   const note = (option: GeneralAccess): string => t(notes[option] ?? ACCESS_NOTE[option]);
+  const name = (option: GeneralAccess): string => t(names[option] ?? ACCESS_NAME[option]);
   return (
     <div className={cn(ROW, 'items-start')} data-share-access={access}>
       <Circle>{ACCESS_ICON[access]}</Circle>
@@ -482,10 +560,10 @@ export function CloudAccess({
         {canManage ? (
           <PanelMenu
             align="start"
-            trigger={selectTrigger(t(ACCESS_NAME[access]), { 'aria-label': t('generalAccess') }, true)}
+            trigger={selectTrigger(name(access), { 'aria-label': t('generalAccess') }, true)}
             items={options.map((option) => ({
               key: option,
-              label: t(ACCESS_NAME[option]),
+              label: name(option),
               sub: note(option),
               checked: option === access,
               run: () => {
@@ -494,7 +572,7 @@ export function CloudAccess({
             }))}
           />
         ) : (
-          <div className="flex min-h-8 items-center font-medium">{t(ACCESS_NAME[access])}</div>
+          <div className="flex min-h-8 items-center font-medium">{name(access)}</div>
         )}
         <div className="break-words text-xs text-fg-muted">{note(access)}</div>
       </div>

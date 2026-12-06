@@ -60,6 +60,9 @@ export interface SourceFormProps {
 /** The form. Enter in a field saves. */
 export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceFormProps) {
   const { api, t } = useSettings();
+  // Kept in this browser (a site's page): the key goes only to the endpoint, with no environment to read it from.
+  const browser = api.browserKeys;
+  const [tabOnly, setTabOnly] = useState(initial ? (initial as { tabOnly?: boolean }).tabOnly === true : false);
   const [draft, setDraft] = useState<SourceDraft>(() => (initial ? draftOfView(initial) : emptyDraft()));
   // A key saved for this source stays only while the kind and the endpoint's origin do; else it must be typed again.
   const keptKey = initial ? savedKeyText(initial) : '';
@@ -75,9 +78,18 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
   const keyHost = hostOf(draft.baseUrl) || draft.baseUrl;
   const keyHint = keyLost
     ? t('sourceKeyReenter', { host: keyHost })
-    : savedKey
+    : browser
+      ? savedKey
+        ? t('browserKeyKeepHint', { key: savedKey, host: keyHost })
+        : t('browserKeyHint', { host: keyHost })
+      : savedKey
       ? t('sourceKeyKeepHint', { key: savedKey, example: ENV_EXAMPLE })
       : t('sourceKeyHint', { example: ENV_EXAMPLE });
+  const endpointHint = browser
+    ? browser.endpoints?.length
+      ? t('browserEndpointHintAllowed', { allowed: browser.endpoints.join(', ') })
+      : t('browserEndpointHint')
+    : t('sourceEndpointHint');
 
   const problem = draftProblem(draft, taken, initial);
   const patch = (next: Partial<SourceDraft>) => {
@@ -99,7 +111,8 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
     try {
       result = await api.call<ModelsTestResult>('models.test', { body: testRequestOf(draft, initial) });
     } catch (error) {
-      result = { ok: false, message: t('sourceCouldNotReach', { error: errorText(error) }) };
+      // From a browser the call's own words say it (it never reached a computer to fail on).
+      result = { ok: false, message: browser ? errorText(error) : t('sourceCouldNotReach', { error: errorText(error) }) };
     }
     setBusy(null);
     const models = Array.isArray(result.models) ? result.models.filter((m): m is string => typeof m === 'string') : [];
@@ -128,6 +141,7 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
         draft,
         taken,
         initial,
+        browser && tabOnly ? { tabOnly: true } : {},
       );
       // The key is saved: the form no longer holds it.
       setDraft((current) => ({ ...current, apiKey: '' }));
@@ -204,7 +218,7 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
           onChange={(event) => patch({ name: event.target.value })}
         />
       </Field>
-      <Field id={ids.endpoint} label={t('sourceEndpoint')} hint={t('sourceEndpointHint')}>
+      <Field id={ids.endpoint} label={t('sourceEndpoint')} hint={endpointHint}>
         <input
           id={ids.endpoint}
           className="oa-set-input"
@@ -231,6 +245,15 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
           onChange={(event) => connectionChanged({ apiKey: event.target.value })}
         />
       </Field>
+      {browser && (
+        <label className="oa-set-check">
+          <input type="checkbox" data-testid="source-tab-only" checked={tabOnly} onChange={(event) => setTabOnly(event.target.checked)} />
+          <span>
+            <span className="oa-set-field-label">{t('browserTabOnly')}</span>
+            <span className="oa-set-hint">{t('browserTabOnlyHint')}</span>
+          </span>
+        </label>
+      )}
       <div className="oa-set-form-head">
         <span className="oa-set-field-label">{t('sourceModels')}</span>
         <SettingsButton disabled={!!busy} onClick={() => void test('fetch')}>

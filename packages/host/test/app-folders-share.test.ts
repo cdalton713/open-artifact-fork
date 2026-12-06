@@ -28,6 +28,9 @@ async function create(app: TestApp, cookie: string, name: string, parentId?: str
   return expect(await call(app, 'folders.create', cookie, { name, ...(parentId ? { parentId } : {}) }), 201).folder as FolderView;
 }
 
+/** Text as `escapeHtml` writes it into an attribute (only `&` occurs in a sign-in address). */
+const escapeAmp = (text: string): string => text.replace(/&/g, '&amp;');
+
 const share = async (app: TestApp, cookie: string | undefined, id: string): Promise<Answer> => call(app, `folder.share?id=${encodeURIComponent(id)}`, cookie);
 const change = async (app: TestApp, cookie: string, id: string, body: Record<string, unknown>): Promise<FolderShareView> => expect(await call(app, 'folder.share', cookie, { id, ...body }), 200) as unknown as FolderShareView;
 
@@ -137,7 +140,7 @@ test('inherited: the shared folders above one, nearest first, only those the rea
   }
 });
 
-test("a folder's link: a signed-in person joins and goes to the folder's page, an anonymous one signs in first; off, restricted or reset, it does not work", async () => {
+test("a folder's link: a signed-in person joins and goes to the folder's page, an anonymous one is asked a name; off, restricted or reset, it does not work", async () => {
   const app = await makeApp();
   try {
     const ada = await app.person('Ada');
@@ -148,10 +151,12 @@ test("a folder's link: a signed-in person joins and goes to the folder's page, a
     const view = await change(app, ada.cookie, box.id, { access: 'link', links: { commenter: true } });
     const token = tokenOf(view.links.commenter?.url);
 
-    // Anonymous: to the sign-in, which comes back here.
+    // Anonymous: the name form (guests are on), with a way to sign in instead that comes back here.
     const anonymous = await app.fetch(`/s/${token}`);
-    assert.equal(anonymous.status, 303);
-    assert.equal(anonymous.headers.get('location'), `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/s/${token}` })}`);
+    assert.equal(anonymous.status, 200);
+    const form = await anonymous.text();
+    assert.match(form, /<input id="n" name="name"/);
+    assert.ok(form.includes(escapeAmp(`${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/s/${token}` })}`)));
 
     // A request that is not the person's own visit asks first and joins nobody.
     const framed = await app.fetch(`/s/${token}`, { cookie: dan.cookie, headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate' } });
@@ -281,7 +286,8 @@ test('the guards folder.share and folder.move refuse with their sentence, and no
     assert.equal(await app.catalog.artifactFolderId(board.id), null);
     assert.equal(await opens(app, bob.cookie, board.id), false);
     const move = asked.find((a) => a.action === 'folder.move')!;
-    assert.deepEqual(move.detail, { kind: 'artifact', id: board.id, from: null, to: box.id, gains: { people: 2, link: false }, loses: { people: 0, link: false } });
+    assert.deepEqual(move.detail, { kind: 'artifact', id: board.id, from: null, to: box.id, gains: { people: 2, link: false }, loses: { people: 0, link: false }, via: 'site' });
+    assert.equal(share.detail.via, 'site');
     assert.equal(move.artifact?.id, board.id);
     // A move that changes nothing is not asked.
     const other = await create(app, ada.cookie, 'Other');

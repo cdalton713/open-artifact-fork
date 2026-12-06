@@ -2,7 +2,7 @@
  * The shapes the library page reads: what a host's routes answer with once they have asked the daemon's Library API
  * (shape.ts makes them). No Node or DOM code here, so both a host's server and the page can import it.
  */
-import type { ArtifactRole, FolderLimits, FolderMovePreview, FolderView, OwnerStatus } from '@openartifactsai/protocol';
+import type { ArtifactRole, FolderLimits, FolderMovePreview, FolderMovePreviewSite, FolderView, OwnerStatus } from '@openartifactsai/protocol';
 
 /** Whether version `a` is later than version `b` (`x.y.z`, a prerelease coming before its release). */
 export function isNewer(a: string, b: string): boolean {
@@ -149,8 +149,8 @@ export interface DeleteAnswer {
 export class RouteError extends Error {
   readonly code: string | undefined;
   /**
-   * What a site's `folders.move` refusal carries (`move_preview_required`, `move_preview_stale`): who would gain or lose
-   * access by the move. A host passes the error body's `preview` on as it is ({@link errorPreview} reads it).
+   * What a `folders.move` refusal carries (`move_preview_required`, `move_preview_stale`): who would gain or lose access
+   * by the move (a site's library), or the sites it publishes to or takes off (this computer's). A host passes the error body's `preview` on as it is ({@link errorPreview} reads it).
    */
   readonly preview: FolderMovePreview | undefined;
   constructor(message: string, code?: string, details?: { preview?: unknown }) {
@@ -174,11 +174,28 @@ const side = (value: unknown): { people: number; link: boolean } => {
 };
 const nameOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
+/** The sites of a preview of this computer's library ({@link FolderMovePreview.sites}), those that are not one left out. */
+function previewSites(value: unknown): FolderMovePreviewSite[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const sites: FolderMovePreviewSite[] = [];
+  for (const one of value as Array<Record<string, unknown> | null>) {
+    if (!one || typeof one !== 'object' || typeof one.site !== 'string' || !one.site) continue;
+    sites.push({
+      site: one.site,
+      name: typeof one.name === 'string' && one.name ? one.name : one.site,
+      url: typeof one.url === 'string' ? one.url : '',
+      ...(one.leaves === true ? { leaves: true as const } : {}),
+    });
+  }
+  return sites;
+}
+
 /** A move preview as the page reads one ({@link FolderMovePreview}), or undefined when `value` is not one (no `digest`). */
 export function movePreview(value: unknown): FolderMovePreview | undefined {
   const v = value as Partial<Record<keyof FolderMovePreview, unknown>> | null | undefined;
   if (!v || typeof v !== 'object' || typeof v.digest !== 'string' || !v.digest) return undefined;
-  return { gains: side(v.gains), loses: side(v.loses), from: nameOrNull(v.from), to: nameOrNull(v.to), digest: v.digest };
+  const sites = previewSites(v.sites);
+  return { gains: side(v.gains), loses: side(v.loses), from: nameOrNull(v.from), to: nameOrNull(v.to), digest: v.digest, ...(sites ? { sites } : {}) };
 }
 
 /** The move preview a failure carries (a `preview` on it, {@link RouteError.preview}); undefined when it has none. */

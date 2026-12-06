@@ -13,9 +13,11 @@
 // - A new version reaches the open page. `types unpublish` delists it (one artifact uses it): the artifact still opens.
 // - `publish --with-type` sends a fresh type first. Who may publish under OA_TYPES_PUBLISH: admins (the default: the
 //   member is refused), members (the member publishes), off (nobody), the host restarted on the same data each time.
-// - The type's page (`/t/<id>`): its publisher's name, its SKILL.md as text, the install command; the home page's Types
-//   tab. Its publisher changes who sees it there; the member's computer installs it from the page's address (through
+// - The type's page (`/t/<id>`), in the library page's look under the site's name: its publisher's name, its SKILL.md
+//   as text, the install command; someone not signed in sees it with Sign in and nothing to manage; the home page's
+//   Settings → Types (`/#types` still opens it). Its publisher changes who sees it there; the member's computer installs it from the page's address (through
 //   its remote of the site) only while it is shared, then makes an artifact of it; a delisted one is "not shared".
+// - `OA_E2E_SHOTS=<folder>`: the type page (its publisher's, and a visitor's) and Settings → Types go there.
 //
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -23,7 +25,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -107,6 +109,7 @@ function placeType(root, id, { uid, version = '1.0.0' } = {}) {
   return dir;
 }
 
+const shots = screenshots();
 const IGNORE = [/favicon\.ico/, /not_granted|forbidden|not available in this view/i, /HTTP 40[134]/, /Failed to load resource/, /Content Security Policy|Refused to connect/];
 
 describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
@@ -361,7 +364,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     await stillThere.close();
   });
 
-  it('shows a type\'s page and the Types tab, changes who sees it there, and installs it on another computer from its address', T, async () => {
+  it('shows a type\'s page and Settings → Types, changes who sees it there, and installs it on another computer from its address', T, async () => {
     // Builds on the test above: its host, its two computers (ctx.memberCli, ctx.memberTool) and the types it published.
     assert.ok(ctx.memberCli && ctx.memberTool, 'runs after the test above');
     const { owner, app } = ctx;
@@ -374,12 +377,30 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.match(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').textContent"), /team-tally/, 'its SKILL.md, as text');
     assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').children.length"), 0, 'drawn as text, not HTML');
     assert.ok(await tp.evaluate("!!document.querySelector('[data-site-type-manage]')"), 'its publisher manages it here');
+    // The library page's look: the site's name as the one title, leading home; the account in its tools.
+    assert.equal(await tp.evaluate("document.querySelectorAll('h1').length"), 1);
+    assert.equal(await tp.evaluate("document.querySelector('.oa-heading h1 a')?.getAttribute('href')"), '/');
+    assert.equal(await tp.evaluate("document.querySelector('.oa-heading h1').textContent"), 'Open Artifacts');
+    assert.ok(await tp.evaluate("!!document.querySelector('.oa-heading .oa-tools button[aria-label^=\"Account\"]')"), 'no account in the tools');
+    assert.equal(await tp.evaluate('document.title'), await tp.evaluate("document.querySelector('[data-testid=type-page-name]').textContent"));
+    await shots(tp, 'site-type-page.png');
     const csp = (await fetch(pageUrl, { redirect: 'manual' })).headers;
     assert.equal(csp.get('x-frame-options'), 'DENY');
     assert.match(csp.get('content-security-policy') ?? '', /script-src 'self' 'sha256-/);
 
     // Not signed in: a link type is shown where the site allows public access (the default); its package too.
     assert.equal((await fetch(pageUrl, { redirect: 'manual' })).status, 200);
+    const visitor = await launch();
+    try {
+      const seen = await visitor.load(pageUrl, { ready: "document.querySelector('[data-type-page=team-tally]')", ignore: IGNORE });
+      assert.ok(await seen.waitFor("[...document.querySelectorAll('.oa-heading .oa-tools a')].some(a => a.textContent.trim() === 'Sign in' && a.getAttribute('href').includes('sign-in'))", 5000), 'no Sign in');
+      assert.equal(await seen.evaluate("!!document.querySelector('[data-site-type-manage]')"), false, 'a visitor manages it');
+      assert.equal(await seen.evaluate("!!document.querySelector('.oa-site-back')"), false, 'a visitor has no way to the site types');
+      assert.match(await seen.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), /^open-artifacts types install /);
+      await shots(seen, 'site-type-page-visitor.png');
+    } finally {
+      await visitor.close();
+    }
     const anonymousPackage = await fetch(`${app}/api/open-artifacts.types.package?id=team-tally`, { redirect: 'manual' });
     assert.equal(anonymousPackage.status, 200);
     assert.equal(anonymousPackage.headers.get('content-type'), 'application/zip');
@@ -421,10 +442,14 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.notEqual(delisted.code, 0);
     assert.match(delisted.stderr, /or it is not shared with you/);
 
-    // The home page's Types tab lists the owner's types, each a link to its page.
-    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-home-site-types]')", ignore: IGNORE });
-    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'the Types tab lists team-tally');
+    // The home page's Settings → Types lists the owner's types, each a link to its page; `/#types` (the older address)
+    // opens it, and the address then says so the settings' way.
+    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-settings-section=types] [data-home-site-types]')", ignore: IGNORE });
+    assert.equal(await tab.evaluate('location.hash'), '#settings/types');
+    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'Settings → Types lists team-tally');
     assert.ok(await tab.evaluate("!!document.querySelector('[data-site-type=team-poll]')"), 'its publisher sees a delisted one, marked');
+    assert.match(await tab.evaluate("document.querySelector('[data-site-type-row=team-poll]').textContent"), /Unpublished/);
+    await shots(tab, 'site-settings-types.png');
     await tab.close();
   });
 });

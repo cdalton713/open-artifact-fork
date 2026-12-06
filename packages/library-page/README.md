@@ -50,7 +50,7 @@ const store = createPageStore({ api, host, t });
 | `Translate` | `createPageStore({ t })`, `PageEnv.t` | The page's words. `translator(lookup)` wraps the host's locale lookup and falls back to the page's own words for a key it does not know. |
 | `ExternalStore<SessionsSnapshot>` | `PageEnv.sessions` | The host's conversation list (`ids`, `byId[id].title`), for the session titles a card and the search show. `EMPTY_SESSIONS` is none. |
 | `PageUpdates` | `PageEnv.updates`, optional | An update offer and its run: an `ExternalStore<UpdateState>` plus `start`, `later`, `close`, `reopen` and the panel's words `t`, and optionally `restart()`: a host that can finish an update itself (a runtime that takes effect when a service restarts) gives it, and the finished panel of a `restart: true` state then has a primary button with the word `restart` beside Close. Without `restart` the panel only says what to do (`done.restart`), as before. Without `updates` the page draws no update panel. |
-| `SettingsApi` | `PageEnv.settings`, optional | `call(route, { query?, body? })`: one of the daemon's Library API routes in `SETTINGS_ROUTES`, sent with the method the table gives it (a `GET` with `query` as search parameters, a `POST` with `body` as JSON, `{}` when there is none), answered with its JSON. A failure throws an `Error` whose message is the daemon's own words. A host that forwards calls from somewhere else checks the name with `settingsRouteOf` first. Without `settings` the page draws no settings button and no settings view. |
+| `SettingsApi` | `PageEnv.settings`, optional | `call(route, { query?, body? })`: one of the daemon's Library API routes in `SETTINGS_ROUTES`, sent with the method the table gives it (a `GET` with `query` as search parameters, a `POST` with `body` as JSON, `{}` when there is none), answered with its JSON. A failure throws an `Error` whose message is the daemon's own words. A host that forwards calls from somewhere else checks the name with `settingsRouteOf` first. Without `settings` the page draws no settings button and no settings view. Optional `browserKeys: { endpoints? }`: the model keys are kept in this browser, not by a daemon (a site's page, where the browser calls the endpoint): Models says so, the source form says where the key goes and offers **This tab only** (sent to `models.set` as `tabOnly: true`; such a source is marked), and Remove is **Forget**. `endpoints`, when set, are the only ones the host allows, and the form names them. |
 | `ChangelogReader` | `PageEnv.changelog`, optional | `(upcoming) => Promise<ChangelogAnswer \| null>`: the version installed and the release notes, for the version beside the title, "What's new", the offer's notes and the changelog. Without it the page shows none of them. A new reader is read again (a host that runs another version gives one). |
 
 `ArtifactsPage` takes these props:
@@ -107,14 +107,15 @@ artifact as before.
 | `FolderApi` | What it is |
 | --- | --- |
 | `list()` | Every folder and the limits: `FolderList` (`{ folders: PageFolder[], limits }`; `PageFolder` is the daemon's `FolderView`). `folderList()` in `./library` makes it from the daemon's `folders` answer. |
-| `create(name, parentId)` | A new folder, at the top level (`null`) or in a folder; answers it. |
-| `update(id, { name?, pinned? }, etag?)` | Renames, pins or unpins one; answers it. |
+| `create(name, parentId, options?)` | A new folder, at the top level (`null`) or in a folder; answers it. `options` (`FolderCreateOptions`, this computer's library): `description`, `source` (a project or a session), `follow` and `artifacts`; with a source and no artifacts, the daemon files the source's artifacts in no folder. |
+| `update(id, patch, etag?)` | Changes one; answers it. `patch` (`FolderPatch`): `name`, `pinned`, `description` (empty clears it), `home` (an artifact directly in it, or `null`) and, on this computer's library, `follow`. |
 | `remove(id, { etag?, contents? })` | Deletes one; with `contents: 'up'` what it holds moves to its parent first. |
-| `move({ kind, id }, to, from?, { confirm }?)` | Moves an artifact or a folder into a folder, or to the top level (`to: null`). `confirm` (a site's library only) is the digest of the move preview the person agreed to; the page passes it only after a `move_preview_required`. |
+| `move({ kind, id }, to, from?, { confirm, publish }?)` | Moves an artifact or a folder into a folder, or to the top level (`to: null`). `confirm` is the digest of the move preview the person agreed to; the page passes it only after a `move_preview_required`. `publish` (this computer's library): what joins a shared folder is sent now (`true`) or waits (`false`). |
+| `call?(route, { query?, body? })` | This computer's library only: one of the daemon's folder routes by name (`FolderRoute`, the `FOLDER_ROUTES` table in `./library`, each with its method): `folders.share.facts`, `folders.share.status`, `folders.share`, `folders.share.settings`, `folders.share.stop`, `folders.share.exclude`, `folders.suggestions`, `folders.suggestions.dismiss`. Its JSON answer, or a `RouteError`. A host that has it is this computer's library: the page shares folders itself (below). |
 
 A failure throws a `RouteError` with the daemon's code (`folder_name_invalid`, `not_found`, `folder_limit`,
 `folder_full`, `folder_depth_limit`, `folder_cycle`, `folder_closed`, `folder_not_empty`, `folder_stale`,
-`moved_elsewhere`), which the page says in its own words.
+`moved_elsewhere`, `folder_shared`), which the page says in its own words.
 
 The page's top level lists the top-level folders and the artifacts in none, together, sorted as the filter menu says (a
 folder by its own time or the latest of what is in it, pinned folders first). A folder card shows four places: the
@@ -134,8 +135,8 @@ screen. A host keeps the folder in its address if it likes (the daemon's page: `
 ### Shared folders (a site's library)
 
 A site's library says who may do what, and the page offers only that. A host on this computer's own library (the
-daemon's page, DSH, Desktop) has nothing to do here: it sends no roles, no owners and no shares, its folders' `can` is
-everything but `share`, it never asks before a move, and the page looks and works as above.
+daemon's page, DSH, Desktop) has nothing to do here: it sends no roles and no owners, and the page looks and works as
+above, with sharing from this computer (below).
 
 | What the host gives | What the page does with it |
 | --- | --- |
@@ -149,6 +150,39 @@ everything but `share`, it never asks before a move, and the page looks and work
 The host passes the error body of a 409 on as it is: `new RouteError(message, code, { preview })` (the third argument),
 or its own error with `code` and `preview`. `errorPreview()` in `./library` reads it back. Without the `preview` the page
 cannot ask, and says the move failed.
+
+### A description and a home page
+
+A folder's `description` shows under its name on its page, and its `home` marks that artifact's card **Home page**, for
+everyone who can open the folder. Whoever may rename it (`can` has `rename`) has **Edit description…** in its menu and,
+in the menu of an artifact directly in it, **Set as folder home page** / **Remove as home page**: both go through
+`FolderApi.update`. This is the same on a site's library and on this computer's.
+
+### Sharing from this computer
+
+With `FolderApi.call` (the daemon's page, Desktop, DSH) the page shares the library's folders itself, through the
+daemon's folder routes; the sites and signing in come from `PageEnv.settings`. A site's library has none of it.
+
+- **Share** on a folder's page and **Sharing…** in its menu (for a folder whose `can` has `share`, or that is shared)
+  open the folder's sharing: a card per site that takes folders (`sites`, read afresh once). **Share** asks first from
+  `folders.share.facts` (the way when the site takes both, what goes, its subfolders, what is left out, who can open
+  it, copies, automatic updates, the shares it uses; signing in when the computer is not), then `folders.share`. While
+  it runs, the card shows the `folders/progress` events `PageApi.events` passes on (the page's store keeps the newest
+  per folder and site, `folderProgressOf`). Shared, the card has the link, Copy link and Open, what is behind or not
+  sent with **Send now** (`update: true`), the switches (`folders.share.settings`), what did not go, what is left out
+  with **Share with the folder**, and **Stop sharing** (asked first, `folders.share.stop`). A live share's access and
+  people are changed there too, through `folders.share.settings`.
+- In a folder, an artifact's menu has **Do not share with the folder** / **Share with the folder** per site
+  (`folders.share.exclude`); the card of one left out is marked **Not shared**.
+- Above a folder's contents: what its source suggests (`folders.suggestions`; **Add** is a move, **Pass over**
+  `folders.suggestions.dismiss`), and each share with artifacts not sent yet, with **Send now**.
+- The filter menu, with one project chosen, has **File this project’s artifacts in a folder** (`create` with the project
+  as `source`); a folder with a source has **New artifacts from …** in its menu (`follow`).
+- A move that joins a shared folder asks with **Move and share** (`publish: true`), **Move only** (`publish: false`) and
+  Cancel. Delete of a shared folder (`deleteBlocked`, or a `folder_shared` refusal) says so and opens its sharing.
+
+`PageApi.events(onEvent, onError)` passes each event's data to `onEvent` (the daemon's page parses each message, Desktop
+and DSH pass on what their servers read); a host that has none calls it with nothing, and the page reloads.
 
 ## The settings view
 

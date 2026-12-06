@@ -21,6 +21,9 @@
  *                                                              the other --sync than it is shared there turns it into that
  *   share <artifact> --update | --status | --stop | --refresh [--site <site>]
  *   share <artifact> --site <site> --auto on|off | --copy | --no-copy   a snapshot's settings
+ *   share <artifact> --stop --keep-in-folders | --own-link on|off [--site <site>]
+ *                                                              an artifact in a shared folder: only its own link stops,
+ *                                                              or it gets one again
  *   share list --site <site> [--json]
  *
  * The older spellings (`share <id>` with no site, `account`, `remote`, `publish`) do what they did.
@@ -532,7 +535,7 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     return out(shares.map((s) => `${s.target.site}\t${s.target.sync}\t${s.target.url ?? '(links off)'}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
   }
   const usageLine =
-    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--auto on|off] [--with-type] [--data] [--yes] | --update | --status | --refresh | --stop | --auto on|off | --copy | --no-copy [--site <site>] | share list --site <site>';
+    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--auto on|off] [--with-type] [--data] [--yes] | --update | --status | --refresh | --stop [--keep-in-folders] | --own-link on|off | --auto on|off | --copy | --no-copy [--site <site>] | share list --site <site>';
   if (!target || target.startsWith('--')) throw usage(usageLine);
   const update = has(args, 'update');
   const stop = has(args, 'stop');
@@ -540,6 +543,10 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   const copy = has(args, 'copy');
   const auto = valueOf(args, 'auto');
   if (auto !== undefined && auto !== 'on' && auto !== 'off') throw usage('--auto on|off');
+  const keepInFolders = has(args, 'keep-in-folders');
+  const ownLink = valueOf(args, 'own-link');
+  if (ownLink !== undefined && ownLink !== 'on' && ownLink !== 'off') throw usage('--own-link on|off');
+  if (keepInFolders && !stop) throw usage('--keep-in-folders goes with --stop');
   const statusOnly = has(args, 'status');
   const yes = has(args, 'yes');
   const noCopy = has(args, 'no-copy');
@@ -552,8 +559,8 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   if (access !== undefined && access !== 'link' && access !== 'restricted' && access !== 'public') throw usage('--access link|restricted|public');
   if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
   if (copy && noCopy) throw usage('--copy or --no-copy, not both');
-  if ([update, stop, statusOnly, refresh].filter(Boolean).length > 1) throw usage(usageLine);
-  if ((update || stop || statusOnly || refresh) && (sync || access || role || noCopy || copy || auto || withType || data)) throw usage(usageLine);
+  if ([update, stop, statusOnly, refresh, ownLink !== undefined].filter(Boolean).length > 1) throw usage(usageLine);
+  if ((update || stop || statusOnly || refresh || ownLink !== undefined) && (sync || access || role || noCopy || copy || auto || withType || data)) throw usage(usageLine);
   if (args.length) throw usage(`What is ${args.join(' ')}? ${usageLine}`);
   const at = site ? ` --site ${site}` : '';
   const show = (view: SharesView, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${sharesText(view)}`);
@@ -580,9 +587,18 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   if (stop) {
     const { card } = await sharedOn();
     const live = card?.target?.sync === 'live' && card.site.id !== LOCAL_SITE;
-    io.personOnly(live ? 'unpublish' : 'share-stop', `open-artifacts share ${target} --stop${at}`, live ? card!.site.id : null);
-    const view = await io.call<SharesView>(SHARES_ROUTES.stop, { id: target, ...(site ? { site } : {}) });
-    return show(view, json ? undefined : `Stopped sharing ${view.id}${site ? ` on ${site}` : ''}.`);
+    io.personOnly(live ? 'unpublish' : 'share-stop', `open-artifacts share ${target} --stop${keepInFolders ? ' --keep-in-folders' : ''}${at}`, live ? card!.site.id : null);
+    const view = await io.call<SharesView>(SHARES_ROUTES.stop, { id: target, ...(site ? { site } : {}), ...(keepInFolders ? { keepInFolders: true } : {}) });
+    return show(view, json ? undefined : keepInFolders ? `${view.id} has no link of its own any more; it stays in its shared folders.` : `Stopped sharing ${view.id}${site ? ` on ${site}` : ''}.`);
+  }
+  if (ownLink !== undefined) {
+    // An artifact in a shared folder: a link of its own (`on`), or none (`off`: reached through its folders only).
+    io.personOnly('share-settings', `open-artifacts share ${target} --own-link ${ownLink}${at}`);
+    const { card } = await sharedOn();
+    const on = site ?? card?.site.id;
+    if (!on) throw new OpenArtifactsError('invalid_argument', 'Name the site: --site <site>.');
+    const view = await io.call<SharesView>(SHARES_ROUTES.settings, { id: target, site: on, visibility: ownLink === 'on' ? 'link' : 'folder' });
+    return show(view, json ? undefined : ownLink === 'on' ? 'It has a link of its own now.' : 'It has no link of its own now; it stays in its shared folders.');
   }
   const allowCopy = copy ? true : noCopy ? false : undefined;
   /** A snapshot's automatic updates and copy button, through `shares.settings`. */

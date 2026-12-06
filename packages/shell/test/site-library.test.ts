@@ -1,7 +1,8 @@
 /**
- * A site's home page lists the library with the shared library page (src/home/site-library.ts): its routes over the
- * site's Library API (what each sends, a move's confirmation and the preview a refusal carries), what it asks of the
- * home page, its words for the trash, the folder in the address (`/f/<id>`, src/home/folder-address.ts), and the
+ * A site's home page is the shared library page (src/home/site-library.ts): its routes over the site's Library API
+ * (what each sends, a move's confirmation and the preview a refusal carries), what it asks of the site, its words (its
+ * name as the title, the trash), its Settings (the sections a person has, this browser's models as the settings
+ * routes), the folder in the address (`/f/<id>`, src/home/folder-address.ts), and the
  * folder Share dialog's pure parts (src/lib/folder-share.ts).
  */
 import assert from 'node:assert/strict';
@@ -11,10 +12,11 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderOfPath, pathFolderAddress, pathOfFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteHost, siteWords, type SiteHostEnv } from '../src/home/site-library.ts';
+import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
+  folderGuests,
   folderShareAsView,
   folderShareChange,
   folderShareUrl,
@@ -122,6 +124,13 @@ describe('site library: routes', () => {
     assert.deepEqual(bodyOf(calls[4]!), { kind: 'artifact', id: 'art_1', to: FOLDER.id });
     await folders.move({ kind: 'folder', id: 'fld_b' }, null, FOLDER.id, { confirm: 'tok_1' });
     assert.deepEqual(bodyOf(calls[5]!), { kind: 'folder', id: 'fld_b', to: null, from: FOLDER.id, confirm: 'tok_1' });
+     // The owner's home page and description go to the site's folders.update as they are; null clears the home page.
+    await folders.update(FOLDER.id, { home: 'art_1', description: 'What it is for' });
+    assert.deepEqual(bodyOf(calls[6]!), { id: FOLDER.id, home: 'art_1', description: 'What it is for' });
+    await folders.update(FOLDER.id, { home: null });
+    assert.deepEqual(bodyOf(calls[7]!), { id: FOLDER.id, home: null });
+    // A site has none of this computer's folder routes (suggestions, sharing to a site).
+    assert.equal(folders.call, undefined);
   });
 
   it("throws a move's refusal with the site's code and the preview the page asks about", async () => {
@@ -204,6 +213,67 @@ describe('site library: the home page', () => {
     assert.equal(en('folder.sharedWithYou'), 'Shared with you');
     assert.equal(siteWords(true, home)('folder.sharedWithYou'), '共享给你的');
     assert.equal(en('no.such.key'), 'no.such.key');
+  });
+
+  it("titles the page with the site's name, the page's own without one", () => {
+    const home = (key: string) => key;
+    assert.equal(siteWords(false, home, 'Acme Artifacts')('title'), 'Acme Artifacts');
+    assert.equal(siteWords(true, home, 'Acme Artifacts')('title'), 'Acme Artifacts');
+    assert.equal(siteWords(false, home)('title'), 'Open Artifacts');
+    assert.equal(siteWords(false, home, '')('title'), 'Open Artifacts');
+  });
+});
+
+describe('site library: Settings', () => {
+  it('has sections only for a person who is signed in: Types where the site keeps them, the models where `sample` is the viewer’s, Trash always', () => {
+    assert.deepEqual(siteSections({ signedIn: false, types: true, models: true }), []);
+    assert.deepEqual(siteSections({ signedIn: true, types: false, models: false }), ['trash']);
+    assert.deepEqual(siteSections({ signedIn: true, types: true, models: false }), ['types', 'trash']);
+    assert.deepEqual(siteSections({ signedIn: true, types: true, models: true }), ['types', 'models', 'access', 'usage', 'trash']);
+  });
+
+  it("answers the settings view's model routes from this browser's, and refuses the rest", async () => {
+    const calls: unknown[][] = [];
+    const record = (name: string) => async (...args: unknown[]) => {
+      calls.push([name, ...args]);
+      return { from: name };
+    };
+    const routes = {
+      modelsList: record('modelsList'),
+      modelsSet: record('modelsSet'),
+      modelsRemove: record('modelsRemove'),
+      modelsTest: record('modelsTest'),
+      grantsList: record('grantsList'),
+      grantsRevoke: record('grantsRevoke'),
+      usageSummary: record('usageSummary'),
+    } as unknown as SiteModelRoutes;
+    const api = siteSettings(routes, ['https://api.example.com']);
+    assert.deepEqual(api.browserKeys, { endpoints: ['https://api.example.com'] });
+    assert.deepEqual(siteSettings(routes).browserKeys, {});
+    assert.deepEqual(await api.call('models.list'), { from: 'modelsList' });
+    await api.call('models.set', { body: { name: 'k', tabOnly: true } });
+    await api.call('models.remove', { body: { name: 'k' } });
+    await api.call('models.test', { body: { name: 'k' } });
+    await api.call('grants.list', { query: { id: 'art_1' } });
+    await api.call('grants.revoke', { body: { scope: 'all' } });
+    await api.call('usage.summary');
+    assert.deepEqual(calls, [
+      ['modelsList'],
+      ['modelsSet', { name: 'k', tabOnly: true }],
+      ['modelsRemove', 'k'],
+      ['modelsTest', { name: 'k' }],
+      ['grantsList', 'art_1'],
+      ['grantsRevoke', { scope: 'all' }],
+      ['usageSummary', undefined],
+    ]);
+    // A site lists no types of a computer: an allowance is named by its type's id.
+    assert.deepEqual(await api.call('types'), { types: [] });
+    await assert.rejects(api.call('sites'), /not offered on a site/);
+    await assert.rejects(api.call('runtime.status'), /not offered on a site/);
+    // `sample` off: nothing is answered, and the keys are not said to be here.
+    const none = siteSettings(null);
+    assert.equal(none.browserKeys, undefined);
+    await assert.rejects(none.call('models.list'), /not offered on a site/);
   });
 });
 
@@ -329,7 +399,10 @@ describe('site library: sharing a folder', () => {
 
   it("asks only what a folder has of an artifact's change", () => {
     assert.deepEqual(folderShareChange({ access: 'public' }), {});
-    assert.deepEqual(folderShareChange({ access: 'link', settings: { viewersCanExport: true }, guests: { g: null } } as never), { access: 'link' });
+    assert.deepEqual(folderShareChange({ access: 'link', settings: { viewersCanExport: true } } as never), { access: 'link' });
+    // A guest who came in through its link is removed; a folder's guest has no role of their own to change.
+    assert.deepEqual(folderShareChange({ guests: { g1: null, g2: 'editor' } }), { guests: { g1: null } });
+    assert.deepEqual(folderShareChange({ guests: { g2: 'editor' } }), {});
     assert.deepEqual(folderShareChange({ members: { 'user:u2': null }, links: { viewer: false }, reset: [] }), { members: { 'user:u2': null }, links: { viewer: false } });
     assert.deepEqual(folderShareChange({ reset: ['editor'] }), { reset: ['editor'] });
   });
@@ -361,7 +434,21 @@ describe('site library: sharing a folder', () => {
     assert.equal('people' in read, false, 'a site that does not say allows every kind');
     assert.deepEqual(folderShareViewOf({ ...VIEW, people: ['email'] })!.people, ['email']);
     assert.deepEqual(folderShareViewOf({ ...VIEW, people: [] })!.people, [], 'nobody by name');
+    assert.equal('guests' in read, false);
+    assert.equal('signIn' in read, false, 'links let guests in');
+    assert.equal(folderShareViewOf({ ...VIEW, signIn: true })!.signIn, true, 'links need a signed-in person');
+    assert.equal('signIn' in folderShareViewOf({ ...VIEW, signIn: 'yes' })!, false);
+    const guest = { id: 'g1', name: 'Kim', role: 'viewer', joined: '2026-12-01T00:00:00Z', online: false, active: true };
+    assert.deepEqual(folderShareViewOf({ ...VIEW, guests: [guest, null, { id: 3 }] })!.guests, [guest]);
   });
+
+  it('lists who came in through its links as the Share panel lists guests: online first, then the one seen last', () => {
+    const at = (id: string, seen: string, online = false) => ({ id, name: id, role: 'viewer' as const, joined: '2026-12-01T00:00:00Z', seen, online, active: true });
+    const order = folderGuests({ guests: [at('old', '2026-12-02T00:00:00Z'), at('new', '2026-12-04T00:00:00Z'), at('here', '2026-12-01T00:00:00Z', true)] });
+    assert.deepEqual(order.map((g) => g.id), ['here', 'new', 'old']);
+    assert.deepEqual(folderGuests({}), []);
+  });
+
 
   it('reads with a GET by id and changes with a same-origin JSON POST; a refusal throws the site\'s words', async () => {
     assert.equal(folderShareUrl('a b'), '/api/open-artifacts.folder.share?id=a+b');

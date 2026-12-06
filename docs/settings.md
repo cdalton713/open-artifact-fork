@@ -225,6 +225,12 @@ sections around these: General, Artifacts, Models, Access & limits, Usage, Types
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
 
+On a [site](hosting.md) the home page is the same page, titled with the site's name. Its Settings has the site's own
+sections, each only where it applies: **Types** (the types published to the site that you may see, each a link to its
+page), **Models**, **Access & limits** and **Usage** (your model keys kept in this browser, when the site lets viewers
+use their own key), and **Trash** (Restore, and Delete forever for the owner). Someone not signed in has no Settings.
+`/#types`, `/#models` and `/#trash`, the site's addresses from before, open those sections.
+
 ## Models, permissions and connectors
 
 A page can ask a model to write (`use("sample")`), and so can a built-in editor (Sheets). You choose which **model

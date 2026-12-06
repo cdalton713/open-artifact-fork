@@ -29,9 +29,9 @@ import {
   usageRows,
   type UsageRow,
 } from '../src/lib/usage.ts';
-import { alwaysAllowOf, alwaysAllowRequest, alwaysSourceOf, limitsRequestOf, typeAllowancesOf } from '../src/home/settings.ts';
+import { alwaysAllowOf, alwaysAllowRequest, alwaysSourceOf, limitsRequestOf, typeAllowancesOf } from '@openartifactsai/library-page/settings';
 import { settingsOfHash } from '../src/home/library/page.ts';
-import { initialCloudTab } from '../src/home/store.ts';
+import { siteSettingsHash } from '../src/home/site-library.ts';
 import { badgeOf, badgeText, hostTakesUsage, modelNoticeMessage, modelUseMessage, noticeAfter, noticeInPage, noticeOnEvent, type UsageNotice } from '../src/shell/usage.ts';
 import { toHostMessage } from '../src/shell/model.ts';
 import { pageBehindDialog } from '../src/shell/page-inert.ts';
@@ -445,9 +445,10 @@ describe('Settings → Models', () => {
     assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1' }), { problem: 'perArtifactPerHour' });
   });
 
-  it("the AI models panel's /#models lands on Models: the local library page's settings, a cloud home page's tab", () => {
+  it("the AI models panel's /#models lands on Settings → Models, on this computer's library page and on a site's", () => {
     assert.equal(settingsOfHash('#models'), 'models');
-    assert.equal(initialCloudTab('#models'), 'models');
+    // A site's page reads the hash the same way: nothing of its own to change for `#models`.
+    assert.equal(siteSettingsHash('#models'), null);
     assert.equal(settingsOfHash('#types'), null);
   });
 });

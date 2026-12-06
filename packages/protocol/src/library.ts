@@ -18,6 +18,7 @@ import type { ArtifactRole, ShareCloudView } from './type-server.ts';
 import type { WorkspaceDirectoryIdentity } from './workspace-files.ts';
 import { SAMPLE_LIBRARY_ROUTES, type SampleLibraryEvent } from './sample.ts';
 import type { PageMcpLibraryEvent } from './page-mcp.ts';
+import type { FolderProgressEvent } from './folder-shares.ts';
 import type { ArtifactRequest, RequestState } from './wake.ts';
 
 /** The record the daemon keeps for one artifact (`artifacts/<id>.json`). */
@@ -432,10 +433,13 @@ export type LibraryEvent =
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
   | PageMcpLibraryEvent
   /**
-   * A library folder was made, renamed, pinned or unpinned, moved or deleted: read `folders` again. An artifact filed
-   * in another folder comes as `artifacts/changed`.
+   * A library folder was made, renamed, pinned or unpinned, moved or deleted, or its description, home page, source,
+   * suggestions or shares changed: read `folders` again. An artifact filed in another folder comes as
+   * `artifacts/changed`.
    */
-  | { type: 'folders/changed' };
+  | { type: 'folders/changed' }
+  /** A send of a folder to a site moved on (`folder-shares.ts`). */
+  | FolderProgressEvent;
 
 /** `POST /api/open-artifacts.artifacts.create`. */
 export interface CreateArtifactRequest {
@@ -767,9 +771,32 @@ export const LIBRARY_ROUTES = {
   foldersDelete: 'folders.delete',
   foldersMove: 'folders.move',
   /**
+   * The artifacts of a folder's source suggested for it (`folder-shares.ts`): `GET folders.suggestions?id=` →
+   * `FolderSuggestionsResponse`; `POST folders.suggestions.dismiss` (`FolderSuggestionsDismissRequest`) passes over
+   * some and answers the rest. Moving one in is `folders.move`.
+   */
+  foldersSuggestions: 'folders.suggestions',
+  foldersSuggestionsDismiss: 'folders.suggestions.dismiss',
+  /**
+   * Sharing a folder of this computer's library to a site (`folder-shares.ts`). `GET folders.share.facts?id=&site=
+   * [&sync=]` → `FolderShareFacts`; `GET folders.share.status?id=[&fresh=1]` → `FolderShareStatus` (`fresh=1` reads
+   * each of its shares from its site again). These `POST`s answer `FolderShareStatus`: `folders.share`
+   * (`FolderShareStartRequest`: shares it, or sends what changed since; an artifact that could not go is left out and
+   * said in the progress, the tree goes all the same), `folders.share.settings` (`FolderShareSettingsRequest`),
+   * `folders.share.stop` (`FolderShareStopRequest`) and `folders.share.exclude` (`FolderShareExcludeRequest`). A site
+   * that does not take folders is refused (`folders_unsupported`). Each one but the two `GET`s is the person's:
+   * refused inside an agent's session, as sharing an artifact is.
+   */
+  foldersShareFacts: 'folders.share.facts',
+  foldersShareStatus: 'folders.share.status',
+  foldersShare: 'folders.share',
+  foldersShareSettings: 'folders.share.settings',
+  foldersShareStop: 'folders.share.stop',
+  foldersShareExclude: 'folders.share.exclude',
+  /**
    * A site's library only: `GET ?id=` reads a folder's sharing ({@link FolderShareView}), `POST`
-   * ({@link FolderShareRequest}) changes it (its owner only) and answers it as it is then. This computer's own library
-   * shares no folder.
+   * ({@link FolderShareRequest}) changes it (its owner only) and answers it as it is then. A folder of this computer's
+   * own library is shared to a site with `folders.share` instead.
    */
   folderShare: 'folder.share',
   delete: 'artifacts.delete',

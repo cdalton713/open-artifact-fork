@@ -994,8 +994,8 @@ export default {
 | `ui` | （一个对象）`{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
 身份是 `{subject, email?, emailVerified?, name?, avatar?, groups?}`。principal 是 `{kind: 'user', id, name, email?,
-groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；不认识的 kind 就什么都
-不返回。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
+groups?, siteRole}`、`{kind: 'guest', id, name, artifact, folder?}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；
+不认识的 kind 就什么都不返回。通过作品库文件夹链接加入的访客带 `folder`，是那个文件夹的 id（`artifact` 也是这个 id）：他对文件夹里所有东西有这条链接的角色。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
 `editor`（编辑者）、`commenter`（评论者）、`viewer`（查看者）。
 
 **你自己的登录按钮**（`auth.signIn`）。站点在登录页上显示 `label`；按钮运行 `start`，它通常跳到你们的登录页，并带上要回来的
@@ -1062,8 +1062,10 @@ capabilities({ principal }, ctx) {
 | `audit` | `action`、`actor`、`artifact`、`detail`：每条审计记录，插件自己写的除外 |
 
 文件夹不会发出 `share.changed` 或 `share.invited` 事件，也不会发邀请邮件：这两个事件带的是作品，而文件夹的共享是关于文件夹的。插件想知道，从 `audit` 事件里看：
-`folder.create`、`folder.rename`、`folder.delete`、`folder.join`（有人打开了文件夹的链接）、`folder.share`（`detail` 里有文件夹、它的所有者和请求的内容：
-`access`、`members`、`links`、`reset`）和 `folder.move`（只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。
+`folder.create`、`folder.rename`、`folder.update`（简介或主页）、`folder.delete`、`folder.join`（有人打开了文件夹的链接；填名字加入时 actor 是访客）、
+`folder.share`（`detail` 里有文件夹、它的所有者、请求的内容：`access`、`members`、`links`、`reset`、`guests`，以及 `via`）和 `folder.move`
+（只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。已连接电脑的文件夹写 `link.folders` 和
+`link.folders.stop`，以及带 `via: 'link'` 的 `folder.delete` 和 `folder.move`。
 
 ### 受守卫的操作
 
@@ -1074,8 +1076,9 @@ capabilities({ principal }, ctx) {
 | `artifact.delete` | `{permanent}` | 移到回收站、从回收站彻底删除、取消发布、Agent 删除 |
 | `artifact.export` | `{format}` | 下载作品的 `.zip`（从站点下载，或由电脑下载） |
 | `share.change` | `{changes, via}`（`changes` 同 `share.changed`；`via`：`site`、`link`） | 任何对“谁能打开”的修改：在站点的分享面板上（`site`，principal 是本人），或者从所有者关联的电脑上（`link`，principal 是那台电脑，`kind: 'agent'`，它的 `user` 是本人）。加入 `via` 之前的站点不带这个字段。 |
-| `folder.share` | `{folder {id, name, owner}, changes}`（`changes` 同 `share.changed`，没有 `guests` 和 `settings`；`access` 是 `restricted` 或 `link`；`owner` 是文件夹所在树的所有者的用户 id） | 任何对“谁能打开某个[作品库文件夹](library.zh-CN.md#在站点上的文件夹)”的修改，也就是对它里面所有东西的修改；改动检查通过后、应用任何一项之前询问。没有 `artifact`。 |
-| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}`（`from`、`to` 是文件夹 id，`null` 表示最上层；`gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否通过这些文件夹得到或失去了公开链接） | 把作品或文件夹移进或移出共享文件夹，只在会改变谁能打开、并且这个人已经确认之后询问。被移动的作品同时作为守卫的 `artifact`。 |
+| `folder.share` | `{folder {id, name, owner}, changes, via}`（`changes` 同 `share.changed`，没有 `settings`，`guests` 只用于移除；`access` 是 `restricted` 或 `link`；`owner` 是文件夹所在树的所有者的用户 id；`via`：`site`、`link`） | 任何对“谁能打开某个[作品库文件夹](library.zh-CN.md#在站点上的文件夹)”的修改，也就是对它里面所有东西的修改：在站点的分享对话框里（`site`），或者从所有者已连接的电脑上（`link`：`link.folder.share`、建文件夹的 `link.folders` 要求的访问权限，以及 `link.folders.stop`）；改动检查通过后、应用任何一项之前询问。没有 `artifact`。 |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}`（`from`、`to` 是文件夹 id，`null` 表示最上层；`gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否通过这些文件夹得到或失去了公开链接） | 把作品或文件夹移进或移出共享文件夹，只在会改变谁能打开、并且这个人已经确认之后询问（`via: 'site'`），或者在已连接电脑的 `link.folders` 把它的作品放进文件夹时询问（`via: 'link'`，不需要确认）。被移动的作品同时作为守卫的 `artifact`。 |
+| `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}`（`key` 是电脑给它的文件夹的 id，`artifacts` 是放进去的作品 id，`remove` 是之后拿出来的作品 id（仍是本人的、仍在文件夹里的会回到最上层）；文件夹已在站点上时 `replaces` 为 true，并带 `folder {id, name, owner}`） | 已连接的电脑把它作品库里的一个文件夹放到站点上（`link.folders`），在建或改任何东西之前。principal 是那台电脑。 |
 | `link.connect` | `{client {name, harness?, version?}}` | 批准一台电脑连接 |
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
@@ -1179,9 +1182,9 @@ routes: [
 
 ### 链接和品牌
 
-`ui.links` 往账户菜单（只对登录用户显示）或首页加链接。`href` 是站点上的路径，或 `https:`/`http:` 地址（页面会去掉其他主机
+`ui.links` 往账户菜单（只对登录用户显示）或首页（以及类型的页面）加链接，后者放在窗口底部。`href` 是站点上的路径，或 `https:`/`http:` 地址（页面会去掉其他主机
 上的 `http:` 地址）；其他写法会阻止站点启动。`ui.brand {name, logoUrl}` 替换 Open Artifacts 的名字和标志；第一个设置它的
-插件生效。
+插件生效。名字是首页的标题（也是浏览器标签页的标题）；标志显示在 Shell 顶栏的名字旁边。
 
 ### 辅助函数
 

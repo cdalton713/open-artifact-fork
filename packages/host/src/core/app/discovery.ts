@@ -15,9 +15,13 @@
  * an email address, an email domain or a sign-in group, as far as `OA_SHARE_PEOPLE` allows (none: `people` is left out,
  * which the contract reads as nobody by name). It offers no snapshots.
  * With `OA_GUESTS=false` it says `live.guests: false`: a link works only for people signed in to the site.
+ *
+ * It says `live.folders`: a library folder can be shared here as one link that opens its whole tree (the Link's
+ * `link.folders`), at most `max` folders (the folder limit of one person's tree), and with `OA_GUESTS=false`
+ * `sign_in: true` (a folder's link opens only for people signed in).
  */
 
-import { buildSiteDiscovery, LINK_API_PREFIX, SITE_DISCOVERY_PATH, siteOrigin, withAccountCaps, type GeneralAccess, type LinkHello, type ShareRole, type SiteAccountCaps, type SiteDiscovery, type SitePeopleKind } from '@openartifactsai/protocol';
+import { buildSiteDiscovery, FOLDER_LIMITS, LINK_API_PREFIX, SITE_DISCOVERY_PATH, siteOrigin, withAccountCaps, type GeneralAccess, type LinkHello, type ShareRole, type SiteAccountCaps, type SiteDiscovery, type SitePeopleKind, type SyncFolderCaps } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import type { BaseCtx } from '../http.ts';
 import type { HostConfig, Principal } from '../types.ts';
@@ -47,6 +51,11 @@ function rolesOf(config: Pick<HostConfig, 'linkMaxRole'>): ShareRole[] {
   return (['viewer', 'commenter', 'editor'] as const).filter((role) => roleAtLeast(config.linkMaxRole, role));
 }
 
+/** How this site takes a shared library folder (`live.folders`). */
+export function folderCapsOf(config: Pick<HostConfig, 'guests'>): SyncFolderCaps {
+  return { max: FOLDER_LIMITS.folders, ...(config.guests === false ? { sign_in: true } : {}) };
+}
+
 /**
  * The site's discovery document for its configuration, or null when the protocol's checks refuse it (the app origin
  * is plain `http` beyond this computer).
@@ -61,7 +70,15 @@ export function siteDiscoveryOf(config: Pick<HostConfig, 'appOrigin' | 'linkMaxR
         ...(config.siteIcon ? { icon: config.siteIcon } : {}),
         account_url: `${config.appOrigin}/`,
       },
-      live: { protocol: LINK_PROTOCOL_VERSION, api: `${config.appOrigin}${LINK_API_PREFIX}`, access, roles: rolesOf(config), ...(people.length ? { people } : {}), ...(config.guests === false ? { guests: false } : {}) },
+      live: {
+        protocol: LINK_PROTOCOL_VERSION,
+        api: `${config.appOrigin}${LINK_API_PREFIX}`,
+        access,
+        roles: rolesOf(config),
+        ...(people.length ? { people } : {}),
+        ...(config.guests === false ? { guests: false } : {}),
+        folders: folderCapsOf(config),
+      },
     });
   } catch {
     return null;
@@ -121,6 +138,11 @@ export async function accountCapsOf(ctx: Pick<BaseCtx, 'plugins' | 'config' | 'l
   // A plugin's `live` replaces the document's: it cannot say guests may join where the site lets none (`OA_GUESTS`),
   // nor offer a kind of people the site does not let artifacts be shared with (`OA_SHARE_PEOPLE`).
   let live = read.live && ctx.config.guests === false ? { ...read.live, guests: false } : read.live;
+  // Nor more folders than a tree holds, nor folder links for people not signed in where guests are off.
+  if (live?.folders) {
+    const max = Math.min(live.folders.max ?? FOLDER_LIMITS.folders, FOLDER_LIMITS.folders);
+    live = { ...live, folders: { ...live.folders, max, ...(ctx.config.guests === false ? { sign_in: true } : {}) } };
+  }
   if (live?.people) {
     const allowed = peopleOf(ctx.config);
     const { people: said, ...rest } = live;

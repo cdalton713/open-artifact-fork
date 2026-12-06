@@ -69,6 +69,7 @@ import {
   type MoveToFolderRequest,
   type MoveToFolderResult,
   type UpdateFolderRequest,
+  FOLDER_ERRORS,
   FOLDER_LIMITS,
   type RelocateArtifactRequest,
   type DaemonHealth,
@@ -172,6 +173,7 @@ import { startDaemonProcess } from '@openartifactsai/harness-kit';
 import { configSet } from './config.ts';
 import { loadSettings, saveSettings, saveSharingSettings, type SharingPatch } from './settings.ts';
 import { ArtifactStore, sessionKeyOf, userEditsAfter, type StoreChange } from './store.ts';
+import { FolderShares, checkedSource } from './folder-shares.ts';
 import { FolderStore } from './folders.ts';
 import { ModelService, SAMPLE_BODY_LIMIT, type SampleArtifact } from './models/service.ts';
 import { PageMcpService, routePageMcp, type McpArtifact } from './page-mcp.ts';
@@ -623,6 +625,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly sites: SiteRegistry;
   /** An artifact's shares on those sites (`shares.ts`). */
   readonly shares: Shares;
+  /** Library folders shared to sites, their sources and suggestions (`folder-shares.ts`). */
+  readonly folderShares: FolderShares;
   /** Live data of published dashboards: the snapshots this computer takes for their hosts. */
   readonly data: DataRefresher;
   /** The runtimes on this computer and updates (`runtime.ts`). */
@@ -817,6 +821,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       preview: (record) => this.sharePreview(record),
       defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
       refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
+      shareEnded: (id, share) => this.folderShares?.shareEnded(id, share),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) >= 0 && process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS ? { autoMinIntervalMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) } : {}),
     });
@@ -861,8 +866,25 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         return !!type && isSiteKindType(type);
       },
       changed: (id) => this.broadcast({ type: 'artifacts/changed', id }),
+      memberOf: (id, site) => this.folderShares.memberOf(id, site),
+      foldersOf: (record, site) => this.folderShares.foldersOf(record, site),
+      excludeEverywhere: (id, site) => this.folderShares.excludeEverywhere(id, site),
       log,
     });
+    this.folderShares = new FolderShares({
+      store: this.store,
+      folders: this.folders,
+      sites: this.sites,
+      webShare: this.webShare,
+      link: this.link,
+      changed: (ids) => {
+        for (const id of ids) this.broadcast({ type: 'artifacts/changed', id });
+      },
+      emit: (event) => this.libraryEvent(event),
+      log,
+      ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
+    });
+    this.folders.extend = (view, record, all, artifacts) => this.folderShares.extendView(view, record, all, artifacts);
     this.tools = new Tools({
       types: this.types,
       store: this.store,
@@ -872,6 +894,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       workspaceFoldersOnly: options.workspaceFoldersOnly === true,
       viewUrl: (id) => this.viewUrl(id),
       libraryFolder: (id) => this.folders.get(id) !== null,
+      folderPathOf: (id) => this.folders.pathOf(this.store.get(id)?.folderId),
+      created: (record) => this.folderShares.created(record),
       // The library page, or the home page when this build has none.
       homeUrl: () => `${this.origin}${existsSync(join(this.homeDir, 'library', 'index.html')) ? LIBRARY_PATH : '/'}`,
       openPage: (record) => this.openPage(record),
@@ -979,6 +1003,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         this.requests.forget(record.id);
         this.webShare.removed(record.id);
         this.shares.removed(record.id);
+        this.folderShares.trashed(record.id);
       } else this.webShare?.recordChanged(record);
       this.broadcast({ type: 'artifacts/changed', id: record.id, ...(record.removed ? { removed: true } : {}) });
     });
@@ -1394,6 +1419,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     for (const stop of [...this.pendingOpens.values()]) stop();
     this.link.close();
     this.webShare.close();
+    this.folderShares.close();
     this.data.close();
     for (const client of this.typeEventClients) client.res.end();
     this.harnesses.close();
@@ -1434,7 +1460,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
    * page's model use (`grant/ask`, `grant/answered`, `sample/used`) goes this way: the question is the person's to
    * answer, so it is not handed to the agent apps. So is where an upload to the share service stands (`webshare/*`).
    */
-  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | Extract<LibraryEvent, { type: 'webshare/progress' | 'webshare/account' }>): void {
+  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | Extract<LibraryEvent, { type: 'webshare/progress' | 'webshare/account' | 'folders/progress' }>): void {
     const line = `data: ${JSON.stringify(event)}\n\n`;
     for (const res of this.eventClients) res.write(line);
   }
@@ -3136,6 +3162,68 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return null;
   }
 
+  /** Who asks a folder route: a caller that says it runs inside an agent's session (`X-Open-Artifacts-Agent`), or the person. */
+  private folderCaller(req: IncomingMessage): { agent: boolean } {
+    return { agent: !!req.headers['x-open-artifacts-agent'] };
+  }
+
+  /**
+   * `folders.share*`: a folder of this library shared to a site (`folder-shares.ts`). Gated as `shares.*`: the origin
+   * check, and every route but the two reads refused to a caller inside an agent's session; each change is an `audit:`
+   * line.
+   */
+  private async folderSharesCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
+    const R = LIBRARY_ROUTES;
+    const refusal = this.originRefusal(req, name);
+    if (refusal) {
+      req.resume();
+      return sendJson(res, 403, { code: 'not_granted', message: refusal });
+    }
+    const reads: string[] = [R.foldersShareFacts, R.foldersShareStatus];
+    if (reads.includes(name) !== get) throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
+    if (!get && req.headers['x-open-artifacts-agent']) {
+      req.resume();
+      return sendJson(res, 403, {
+        code: 'not_granted',
+        message: 'Sharing a folder is for the person to decide: they run open-artifacts folder share in their own terminal, or use the folder\'s Share button in the library.',
+      });
+    }
+    const body = get ? {} : await readJsonBody<Record<string, unknown>>(req);
+    const folders = this.folderShares;
+    const who = (): string => this.askedBy(req, name);
+    const query = (key: string): string | null => url.searchParams.get(key);
+    switch (name) {
+      case R.foldersShareFacts:
+        return sendJson(res, 200, await folders.shareFacts(query('id'), query('site') ?? undefined, query('sync') ?? undefined));
+      case R.foldersShareStatus:
+        return sendJson(res, 200, await folders.shareStatus(query('id'), query('fresh') === '1'));
+      case R.foldersShare: {
+        const record = folders.require(body.id);
+        const view = await folders.share(body);
+        const site = typeof body.site === 'string' && body.site ? body.site : 'the default site';
+        this.log(`audit: ${body.update === true ? 'updated the share of' : 'shared'} the folder ${record.id} on ${site}, asked by ${who()}`);
+        return sendJson(res, 200, view);
+      }
+      case R.foldersShareSettings: {
+        const done = await folders.shareSettings(body);
+        if (done.said.length) this.log(`audit: the folder ${String(body.id)} on ${done.site}: ${done.said.join(', ')}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case R.foldersShareStop: {
+        const done = await folders.shareStop(body);
+        this.log(`audit: stopped sharing the folder ${String(body.id)} on ${done.site}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      case R.foldersShareExclude: {
+        const done = await folders.shareExclude(body);
+        if (done.said.length) this.log(`audit: the folder ${String(body.id)} on ${done.site}: ${done.said.join(', ')}, asked by ${who()}`);
+        return sendJson(res, 200, done.view);
+      }
+      default:
+        throw new OpenArtifactsError('not_found', `No /api/open-artifacts.${name}.`);
+    }
+  }
+
   /**
    * `sites.*` (`SITES_ROUTES`): the sites artifacts are shared to, for the person. Gated as `webshare.*`: only from the
    * command line or this daemon's own Shell and home page; every route that changes something is refused to a caller
@@ -3576,6 +3664,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const body = await readJsonBody<{ id: string }>(req);
         const record = this.store.restore(artifactIdOf(body.id));
         if (!record) throw new OpenArtifactsError('not_found', 'Nothing to restore.');
+        this.folderShares.restored(record);
         return sendJson(res, 200, this.artifactView(record));
       }
       case R.open: {
@@ -3893,20 +3982,42 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersCreate} is a write (POST).`, { status: 405 });
         const body = await readJsonBody<CreateFolderRequest>(req);
         const parentId = typeof body.parentId === 'string' && body.parentId ? body.parentId : null;
-        const answer: FolderResponse = { folder: this.folders.view(this.folders.create(body.name, parentId)) };
+        const caller = this.folderCaller(req);
+        const source = checkedSource(body.source);
+        this.folderShares.checkFollow(body.follow, caller);
+        // Checked before the folder is made: a wrong id makes nothing.
+        const filed = this.folderShares.artifactsToFile(body.artifacts, source);
+        const record = this.folders.create(body.name, parentId, {
+          ...(body.description !== undefined ? { description: body.description } : {}),
+          ...(source ? { source } : {}),
+          ...(body.follow !== undefined ? { follow: body.follow } : {}),
+        });
+        if (filed.length) this.folderShares.fileInto(record.id, filed);
+        this.folderShares.personChanged([parentId], caller);
+        const answer: FolderResponse = { folder: this.folders.view(this.folders.get(record.id) ?? record) };
         return sendJson(res, 201, answer);
       }
       case R.foldersUpdate: {
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersUpdate} is a write (POST).`, { status: 405 });
         const body = await readJsonBody<UpdateFolderRequest>(req);
-        const record = this.folders.update(String(body.id ?? ''), { name: body.name, pinned: body.pinned }, body.etag);
+        const caller = this.folderCaller(req);
+        if (body.follow !== undefined) this.folderShares.checkFollow(body.follow, caller);
+        const record = this.folders.update(
+          String(body.id ?? ''),
+          { name: body.name, pinned: body.pinned, description: body.description, home: body.home, follow: body.follow },
+          body.etag,
+        );
+        this.folderShares.personChanged([record.id], caller);
         const answer: FolderResponse = { folder: this.folders.view(record) };
         return sendJson(res, 200, answer);
       }
       case R.foldersDelete: {
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersDelete} is a write (POST).`, { status: 405 });
         const body = await readJsonBody<DeleteFolderRequest>(req);
-        return sendJson(res, 200, this.folders.remove(String(body.id ?? ''), { etag: body.etag, contents: body.contents }));
+        const parentId = this.folders.get(String(body.id ?? ''))?.parentId ?? null;
+        const done = this.folders.remove(String(body.id ?? ''), { etag: body.etag, contents: body.contents });
+        this.folderShares.personChanged([parentId], this.folderCaller(req));
+        return sendJson(res, 200, done);
       }
       case R.foldersMove: {
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersMove} is a write (POST).`, { status: 405 });
@@ -3914,16 +4025,62 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (body.kind !== 'artifact' && body.kind !== 'folder') throw new OpenArtifactsError('invalid_argument', "kind: 'artifact' or 'folder'.");
         const to = typeof body.to === 'string' && body.to ? body.to : null;
         const from = body.from === undefined ? undefined : typeof body.from === 'string' && body.from ? body.from : null;
-        if (body.kind === 'artifact') {
-          const { artifact } = this.folders.moveArtifact(body.id, to, from);
-          const answer: MoveToFolderResult = { kind: 'artifact', id: artifact.id, folderId: this.folders.liveId(artifact.folderId) };
-          return sendJson(res, 200, answer);
+        if (body.publish !== undefined && typeof body.publish !== 'boolean') throw new OpenArtifactsError('invalid_argument', 'publish: true or false.');
+        const caller = this.folderCaller(req);
+        const what = body.kind === 'artifact' ? { kind: 'artifact' as const, id: this.store.require(body.id).id } : { kind: 'folder' as const, id: String(body.id ?? '') };
+        const place = (): string | null =>
+          what.kind === 'artifact' ? this.folders.liveId(this.store.get(what.id)?.folderId) : (this.folders.get(what.id)?.parentId ?? null);
+        const before = place();
+        // The person's move into or out of a shared folder is previewed first; an agent's only moves (what joins waits).
+        let shares: ReturnType<FolderShares['moveShares']> | null = null;
+        if (!caller.agent) {
+          const preview = this.folderShares.movePreview(what, to);
+          if (preview) {
+            // What a shared folder holds is a sharing decision: only from the command line or this daemon's own pages.
+            const refusal = this.originRefusal(req, name);
+            if (refusal) return sendJson(res, 403, { code: 'not_granted', message: refusal });
+            if (body.confirm !== preview.digest) {
+              const stale = typeof body.confirm === 'string' && body.confirm !== '';
+              const names = (preview.sites ?? []).map((site) => site.name).join(', ') || 'a site';
+              return sendJson(res, 409, {
+                code: stale ? FOLDER_ERRORS.movePreviewStale : FOLDER_ERRORS.movePreviewRequired,
+                message: stale
+                  ? `What this move changes on ${names} is not what was confirmed any more: confirm the preview again.`
+                  : `This move changes what is shared on ${names}: confirm the preview (confirm: its digest).`,
+                preview,
+              });
+            }
+            shares = this.folderShares.moveShares(what, to);
+          }
         }
-        const { folder } = this.folders.move(String(body.id ?? ''), to, from);
-        const view = this.folders.view(folder);
-        const answer: MoveToFolderResult = { kind: 'folder', id: folder.id, folderId: view.parentId, folder: view };
+        let answer: MoveToFolderResult;
+        if (what.kind === 'artifact') {
+          const { artifact } = this.folders.moveArtifact(what.id, to, from);
+          answer = { kind: 'artifact', id: artifact.id, folderId: this.folders.liveId(artifact.folderId) };
+        } else {
+          const { folder } = this.folders.move(what.id, to, from);
+          const view = this.folders.view(folder);
+          answer = { kind: 'folder', id: folder.id, folderId: view.parentId, folder: view };
+        }
+        if (shares) {
+          this.log(`audit: moved the ${what.kind} ${what.id} ${to === null ? 'to the top level' : `into the folder ${to}`} (shared on ${[...new Set([...shares.gains, ...shares.loses].map((over) => over.site))].join(', ')}${body.publish === true ? ', sent now' : ''}), asked by ${this.askedBy(req, name)}`);
+          this.folderShares.moved(what, shares, body.publish === true, [before, to]);
+        } else this.folderShares.personChanged([before, to], caller);
         return sendJson(res, 200, answer);
       }
+      case R.foldersSuggestions:
+        return sendJson(res, 200, this.folderShares.suggestions(url.searchParams.get('id')));
+      case R.foldersSuggestionsDismiss: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${R.foldersSuggestionsDismiss} is a write (POST).`, { status: 405 });
+        return sendJson(res, 200, this.folderShares.dismiss(await readJsonBody<Record<string, unknown>>(req)));
+      }
+      case R.foldersShareFacts:
+      case R.foldersShareStatus:
+      case R.foldersShare:
+      case R.foldersShareSettings:
+      case R.foldersShareStop:
+      case R.foldersShareExclude:
+        return this.folderSharesCall(req, res, name, url, get);
       case R.duplicate: {
         const body = await readJsonBody<{ id: string; url: string; name?: string }>(req);
         return sendJson(res, 201, this.artifactView(await this.duplicate(this.store.require(body.id ?? body.url), body.name)));

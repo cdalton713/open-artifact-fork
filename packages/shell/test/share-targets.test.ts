@@ -35,6 +35,9 @@ import {
   lockedWords,
   signedInOnly,
   signInNeed,
+  folderLine,
+  ownLink,
+  stopChoices,
 } from '../src/lib/share-targets.ts';
 
 const site = (id: string, patch: Partial<SiteView> = {}): SiteView => ({
@@ -499,5 +502,35 @@ describe('where turning a share into the other way stopped', () => {
     assert.deepEqual(convertStopped({ step: 'redirect', done: ['publish'] }, 'No.'), { key: 'convertStoppedAfter', vars: { step: 'convertStepRedirect', done: 'convertStepPublish', error: 'No.' } });
     assert.equal(convertStopped({ step: 'something_new' }, 'x'), null);
     assert.equal(convertStopped(undefined, 'x'), null);
+  });
+});
+
+describe('an artifact in shared folders, on its card', () => {
+  const two = [
+    { id: 'fld_aaaaaaaaaaaa', name: 'Harbour' },
+    { id: 'fld_bbbbbbbbbbbb', name: 'Ferries' },
+  ];
+  it('“In the folder <name>”, and how many more, live or a snapshot', () => {
+    assert.deepEqual(folderLine(snapshotTarget('official', { folders: two })), { id: 'fld_aaaaaaaaaaaa', name: 'Harbour', more: 1 });
+    assert.deepEqual(folderLine(liveTarget('official', { folders: two.slice(1) })), { id: 'fld_bbbbbbbbbbbb', name: 'Ferries', more: 0 });
+    assert.equal(folderLine(snapshotTarget('official')), null);
+    assert.equal(folderLine(snapshotTarget('official', { folders: [] })), null);
+    assert.equal(folderLine(null), null);
+  });
+
+  it('the own-link switch, and what Stop sharing offers', () => {
+    const member = snapshotTarget('official', { folders: two });
+    assert.equal(ownLink(member), true);
+    assert.equal(ownLink({ ...member, visibility: 'link' }), true);
+    assert.equal(ownLink({ ...member, visibility: 'folder' }), false);
+    assert.equal(ownLink(snapshotTarget('official')), null);
+    // Live has no link to take away by itself: no switch, and stopping stops everywhere.
+    assert.equal(ownLink(liveTarget('official', { folders: two })), null);
+    assert.deepEqual(stopChoices(liveTarget('official', { folders: two })), ['everywhere']);
+    assert.deepEqual(stopChoices(member), ['everywhere', 'keep']);
+    // Reached only through its folders: there is no link of its own to take away.
+    assert.deepEqual(stopChoices({ ...member, visibility: 'folder' }), ['everywhere']);
+    assert.deepEqual(stopChoices(snapshotTarget('official')), ['everywhere']);
+    assert.deepEqual(stopChoices(null), []);
   });
 });

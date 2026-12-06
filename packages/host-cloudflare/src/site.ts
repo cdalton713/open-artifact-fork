@@ -63,6 +63,7 @@ import {
   shareRoutes,
   folderRoutes,
   folderShareRoutes,
+  folderPageRoutes,
   signPageToken,
   json,
   emitEvent,
@@ -158,6 +159,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   const router = new Router<AppCtx>();
   authRoutes(router, options.providers);
   pageRoutes(router);
+  folderPageRoutes(router);
   // The import route with this host's cap on the body, then the core's (registered first, it is matched first).
   const library = new Router<AppCtx>();
   libraryRoutes(library);

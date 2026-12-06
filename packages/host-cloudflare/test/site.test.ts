@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
-import { LINK_API_PREFIX, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { ARTIFACT_HEADER } from '../src/room.ts';
@@ -49,7 +49,7 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7 };
 
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {
@@ -75,7 +75,7 @@ test("the Worker's router has the core's routes, the Link and connected-app rout
   const extra = [...new Set(product)].filter((route) => !core.has(route));
   const link = (route: string): boolean => route.split(' ')[1]!.startsWith(LINK_API_PREFIX) || route.endsWith(' /link/device');
   assert.deepEqual(extra.filter((route) => !link(route)).sort(), [`POST ${ADMIN_LINK_TOKENS_PATH}`, `POST ${ADMIN_LINK_TOKENS_REVOKE_PATH}`], 'the only others are the Link API, its device page and the admin token routes');
-  for (const name of Object.values(LINK_ROUTES)) assert.ok(product.some((route) => route.endsWith(` ${LINK_API_PREFIX}${name}`)), name);
+  for (const name of [...Object.values(LINK_ROUTES), ...Object.values(LINK_FOLDER_ROUTES)]) assert.ok(product.some((route) => route.endsWith(` ${LINK_API_PREFIX}${name}`)), name);
   assert.ok(product.indexOf(`POST ${IMPORT_PATH}`) < product.lastIndexOf(`POST ${IMPORT_PATH}`), 'the capped import route is matched first');
   // No pages: none of the site type routes.
   const typeRouter = new Router<AppCtx>();
@@ -450,6 +450,62 @@ test('on the Worker a linked computer reads and changes its own artifact\'s shar
     assert.equal((await app.fetch(`${share}?id=${bobs.id}`, { headers: withShare })).status, 404);
     assert.equal((await app.fetch(share, { body: { id: bobs.id, access: 'public' }, origin: null, headers: withShare })).status, 404);
     assert.equal((await app.catalog.getArtifact(bobs.id))!.generalAccess, 'restricted');
+  } finally {
+    await app.close();
+  }
+});
+
+test('on the Worker a linked computer puts a library folder (link.folders) twice as one, stops it, and needs the share scope', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const one = await app.artifact(ada.user, { title: 'One' });
+    const two = await app.artifact(ada.user, { title: 'Two' });
+    const token = async (scopes: string[]): Promise<Record<string, string>> => ({
+      authorization: `Bearer ${(await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Ada laptop', scopes, accessTtlMs: 3600_000 })).accessToken}`,
+    });
+    const withShare = await token(['link', 'share']);
+    const linkOnly = await token(['link']);
+    const route = (name: string): string => `${LINK_API_PREFIX}${name}`;
+    const hello = (await (await app.fetch(route(LINK_ROUTES.hello), { headers: withShare })).json()) as { features?: { folders?: number } };
+    assert.equal(hello.features?.folders, 1);
+
+    const body = {
+      key: 'fld_local0000000001',
+      name: 'Notes',
+      folders: [{ key: 'fld_local0000000002', name: 'Drafts', parent: null }],
+      items: [
+        { artifact: one.id, folder: null },
+        { artifact: two.id, folder: 'fld_local0000000002' },
+      ],
+      home: one.id,
+      access: { general: 'link', role: 'viewer' },
+    };
+    const missing = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: linkOnly });
+    assert.equal(missing.status, 403);
+    assert.equal(((await missing.json()) as { code: string }).code, 'scope_missing');
+
+    const made = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: withShare });
+    assert.equal(made.status, 201, await made.clone().text());
+    const first = (await made.json()) as { folder: { id: string }; folders: Record<string, string>; created: boolean };
+    const again = (await (await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: withShare })).json()) as typeof first;
+    assert.deepEqual([again.folder.id, again.folders, again.created], [first.folder.id, first.folders, false]);
+    assert.equal(await app.catalog.artifactFolderId(two.id), first.folders['fld_local0000000002']);
+    const root = (await app.catalog.getFolder(first.folder.id))!;
+    assert.deepEqual([root.homeArtifact, root.generalAccess], [one.id, 'link']);
+    // The reading view of the home page.
+    const page = await app.fetch(`/f/${root.id}`, { cookie: ada.cookie });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /class="oa-f-rail"/);
+    // Two taken out on the computer: to the top level.
+    const removed = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body: { ...body, items: [body.items[0]], remove: [two.id] }, origin: null, headers: withShare });
+    assert.equal(removed.status, 200, await removed.clone().text());
+    assert.equal(await app.catalog.artifactFolderId(two.id), null);
+
+    assert.equal((await app.fetch(route(LINK_FOLDER_ROUTES.foldersStop), { body: { key: body.key }, origin: null, headers: withShare })).status, 200);
+    const stopped = (await app.catalog.getFolder(root.id))!;
+    assert.deepEqual([stopped.generalAccess, stopped.linkKey], ['restricted', null]);
+    assert.equal(await app.catalog.artifactFolderId(one.id), root.id);
   } finally {
     await app.close();
   }

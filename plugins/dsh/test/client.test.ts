@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { errorCode } from '@openartifactsai/library-page/library';
+import { errorCode, errorPreview } from '@openartifactsai/library-page/library';
 import { httpApi, httpFolders } from '../src/client/api.ts';
 import { PATHS } from '../src/shared/routes.ts';
 import { LEGACY_WAKE_SOURCE_KIND, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
@@ -224,6 +224,24 @@ describe('folder calls', () => {
       { id: 'fld_aaaaaaaaaa', contents: 'up' },
       { kind: 'artifact', id: 'a1', to: null, from: 'fld_aaaaaaaaaa' },
     ]);
+  });
+
+  it("sends a move's digest and publish, a folder's source, and a folder route by name", async () => {
+    stub(200, { id: 'fld_aaaaaaaaaa' });
+    await httpFolders.create('deck', null, { source: { kind: 'project', project: '/p' }, follow: 'suggest' });
+    await httpFolders.move({ kind: 'artifact', id: 'a1' }, 'fld_aaaaaaaaaa', undefined, { confirm: 'd1', publish: true });
+    await httpFolders.call!('folders.share.status', { query: { id: 'fld_aaaaaaaaaa' } });
+    assert.deepEqual(calls.map((c) => JSON.parse(String(c.init!.body))), [
+      { name: 'deck', parentId: null, source: { kind: 'project', project: '/p' }, follow: 'suggest' },
+      { kind: 'artifact', id: 'a1', to: 'fld_aaaaaaaaaa', confirm: 'd1', publish: true },
+      { query: { id: 'fld_aaaaaaaaaa' } },
+    ]);
+    assert.equal(calls[2]!.url, `${PATHS.folderCall.slice(1)}?route=folders.share.status`);
+  });
+
+  it("throws a move's preview with its code", async () => {
+    stub(409, { error: 'Confirm.', code: 'move_preview_required', preview: { digest: 'd1' } });
+    await assert.rejects(httpFolders.move({ kind: 'artifact', id: 'a1' }, null), (error: unknown) => errorCode(error) === 'move_preview_required' && errorPreview(error)?.digest === 'd1');
   });
 
   it("throws the daemon's code on a refusal", async () => {

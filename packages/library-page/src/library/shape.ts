@@ -2,7 +2,7 @@
  * The daemon's Library API answers, in the page's shapes (routes.ts): what a host's routes answer the page with.
  */
 import { FOLDER_LIMITS, webShareAccountUrl } from '@openartifactsai/protocol';
-import type { ArtifactRole, ArtifactView, FolderView, TypeView } from '@openartifactsai/protocol';
+import type { ArtifactRole, ArtifactView, FolderSource, FolderView, TypeView } from '@openartifactsai/protocol';
 import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, PageShare, TypeTile } from './routes.ts';
 
 /**
@@ -95,10 +95,17 @@ export function deleteAnswer(out: { deleted?: string; folderKept?: string }, id:
   return { trash: out.deleted ?? id, path: out.folderKept ?? '' };
 }
 
+/** A folder's source as the daemon sends it: a project, or an agent session. */
+const isSource = (value: unknown): value is FolderSource => {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as { kind?: unknown; project?: unknown; harness?: unknown; session?: unknown };
+  return (v.kind === 'project' && typeof v.project === 'string') || (v.kind === 'session' && typeof v.harness === 'string' && typeof v.session === 'string');
+};
+
 /**
  * The folders route's answer, from the Library API's `folders` (`{ folders, limits }`): folders without an id left out,
  * and the protocol's limits for any the daemon did not send. A site's `role` and `owner` are kept when they are well
- * formed; this computer's own library sends neither.
+ * formed; this computer's own library sends neither, and sends a folder's source, follow, suggestions and shares.
  */
 export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: Partial<FolderList['limits']> }): FolderList {
   const folders: PageFolder[] = [];
@@ -119,6 +126,16 @@ export function folderList(answer: { folders?: Partial<FolderView>[]; limits?: P
       ...(f.owner && typeof f.owner === 'object' && typeof f.owner.id === 'string' && f.owner.id
         ? { owner: { id: f.owner.id, name: typeof f.owner.name === 'string' ? f.owner.name : '' } }
         : {}),
+      ...(typeof f.description === 'string' && f.description ? { description: f.description } : {}),
+      ...(typeof f.home === 'string' || f.home === null ? { home: f.home } : {}),
+      // This computer's library: its source and what it does with the source's new artifacts, the suggestions, and
+      // where it is shared.
+      ...(isSource(f.source) ? { source: f.source } : {}),
+      ...(f.follow === 'off' || f.follow === 'suggest' || f.follow === 'auto' ? { follow: f.follow } : {}),
+      ...(typeof f.suggested === 'number' && f.suggested >= 0 ? { suggested: f.suggested } : {}),
+      ...(f.shares && typeof f.shares === 'object' ? { shares: f.shares } : {}),
+      ...(Array.isArray(f.sharedBy) ? { sharedBy: f.sharedBy } : {}),
+      ...(f.ended && typeof f.ended === 'object' ? { ended: f.ended } : {}),
     });
   }
   return { folders, limits: { ...FOLDER_LIMITS, ...answer.limits } };

@@ -50,12 +50,13 @@ Open Artifacts 在你自己的电脑上生成作品：幻灯片、文档、表�
 - 别人在站点上发给 Agent 的评论和请求，会送到你电脑上的 Open Artifacts，再交给你的 Agent。你的电脑关机时，它们在站点
   上等着。
 - **取消发布**把站点上那份移到站点的回收站。你电脑上的文件夹保留，并带上站点上的最新改动。回收站保留
-  `OA_TRASH_DAYS` 天（默认 30 天；`0` 表示一直保留，直到所有者永久删除），首页的回收站会写明保留多久。首页的**上传**接收
-  不超过站点上限的 `.zip`（Node 上 100 MiB，Cloudflare 上 32 MiB），更大的文件在发送前就会被拒绝。
-- 首页的**作品**标签就是[作品库页面](library.zh-CN.md)：以卡片（或列表：**网格视图** / **列表视图**）列出你的作品和别人分享给你的作品。搜索按钮按标题找作品，
+  `OA_TRASH_DAYS` 天（默认 30 天；`0` 表示一直保留，直到所有者永久删除），首页的**设置 → 回收站**会写明保留多久。首页顶上的
+  **上传**（或者把 `.zip` 拖到首页上）接收不超过站点上限的 `.zip`（Node 上 100 MiB，Cloudflare 上 32 MiB），更大的文件在发送前就会被拒绝。
+- 首页就是[作品库页面](library.zh-CN.md)，标题是站点的名字（插件给的品牌名，没有就是“Open Artifacts”），上传旁边是你的账号（没登录时是
+  **登录**），站点的链接在窗口底部。它的**作品**标签以卡片（或列表：**网格视图** / **列表视图**）列出你的作品和别人分享给你的作品。搜索按钮按标题找作品，
   **排序和筛选**可以排序（最近打开，在站点上就是最近一次改动；最近修改；创建时间；名称），也可以按类型、日期、共享情况和**已固定**缩小范围；**清除筛选**
   把它们都找回来。搜索和筛选只在当前页面有效，不会保存。卡片的菜单（**更多操作**）有**固定**、**重命名**（编辑者和所有者）、
-  **复制链接**、**分享…**、**移动到**和**移到回收站**（所有者）：移到回收站会先确认，可以在提示里或**回收站**标签里撤销。**新建**里有**新建文件夹**：
+  **复制链接**、**分享…**、**移动到**和**移到回收站**（所有者）：移到回收站会先确认，可以在提示里或**设置 → 回收站**里撤销。**新建**里有**新建文件夹**：
   页面把作品分到文件夹里（[在站点上的文件夹](library.zh-CN.md#在站点上的文件夹)），用**移动到**把作品放进文件夹。
 - 没法在本地运行 Open Artifacts 的 Agent，可以通过**远程 MCP**（站点上的 `/mcp`）直接使用站点。
 
@@ -218,8 +219,8 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 声明了 `sample` 的页面，以及编辑器里用模型的功能（Sheets 的 **Suggest tools**），在站点上（Node 或 Cloudflare）用的是**看的人自己
 的 key**。站点自己没有 key，不用登录模型服务商，也不会列出 Agent 应用。
 
-- 第一次调用会弹出和电脑上一样的授权对话框。看的人在那里添加模型来源，也可以在主页的**模型**标签页里添加：endpoint、API
-  key 和要用的模型。key 存在这个浏览器里，按应用源和登录的账号分开（没登录的人记在 `anon` 下）。勾选**只在这个标签页用**，
+- 第一次调用会弹出和电脑上一样的授权对话框。看的人在那里添加模型来源，也可以在首页的**设置 → 模型**里添加：endpoint、API
+  key 和要用的模型。key 存在这个浏览器里，按应用源和登录的账号分开（没登录的人记在 `anon` 下）。勾选**只在这个标签页用，不保存**，
   key 只留在标签页的内存里，刷新就没了。**忘掉**会把它删掉。退出登录会先从这个浏览器里删掉这个账号的 key，再通知站点；允许过什么、
   用量记录都还在。改一个已存的来源时，只有类型和 endpoint 的源都没变，key 才会保留；改了其中任何一个，都要重新填 key。
 - 只有在看的人自己在站点上拥有的作品里，才能把页面允许给“所有 Page 作品”或“所有作品”。别人的作品里，对话框只提供“这个页面”，
@@ -233,7 +234,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   连接”会说明浏览器连不上。https 站点上，endpoint 要是 https（或 `localhost`）；公网站点调用看的人自己网络里的地址，浏览器
   也可能拦下，除非 endpoint 允许。
 - 允许、限额、AI 标记和它的用量面板和电脑上一样，按浏览器和账号分别记。
-- **`OA_SAMPLE`**：`viewer-key`（默认）或 `off`。`off` 时没有模型标签页，也不弹对话框；页面的调用以 `tools_unavailable`
+- **`OA_SAMPLE`**：`viewer-key`（默认）或 `off`。`off` 时首页的设置里没有模型，也不弹对话框；页面的调用以 `tools_unavailable`
   拒绝，编辑器也不提供用模型的功能。启动输出里的 `models:` 一行会写明。
 - **`OA_SAMPLE_ENDPOINTS`**：看的人只能用这些 endpoint，用逗号分隔的源（`https://api.openai.com,https://gateway.example.com`）。
   不设就是任意 https endpoint。应用源的 `connect-src` 放行这个列表（或 `https:`）；页面自己的源从不放宽。
@@ -260,7 +261,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   打开）；没有作品再用时才会删除。一个 id 归第一个占用它的 `uid`；内置类型的 id 永远不会被占用。每次发布和取消发布都记入审计
   日志（`type.publish`、`type.unpublish`），改变谁能看到也会记入（`type.visibility`）；插件可以用 `type.publish` 守卫
   拒绝一次发布（见[插件](plugins.zh-CN.md)）。
-- **类型页面**：每个类型在 `/t/<id>` 有一个页面，主页有一个 **类型** 标签页（见
+- **类型页面**：每个类型在 `/t/<id>` 有一个页面，首页的设置里有 **类型**（见
   [网站上类型的页面](custom-types.zh-CN.md#网站上类型的页面)）。页面和背后的接口（`/api/open-artifacts.types`、`.type`、
   `.types.package`、`.types.update`、`.types.unpublish`）只把类型显示给能下载它的人，对其他人的回答和不存在的 id 一样。
   没登录的人只有在 `OA_PUBLIC_ACCESS=true` 时才能看到 `link` 类型。发布者或管理员可以在页面上改变谁能看到它或取消发布；
@@ -269,7 +270,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 - **站点上的 agent**：站点的 MCP 在内置类型旁边列出这个人能列出的已发布类型，标明出自发布者（`third_party_notice`），
   并能用它们做作品；已下架的类型不能再做新作品，MCP 的工具都不能发布、修改或取消发布类型。
 - Cloudflare 站点也保存发布的类型，存在 D1 里，每个包最多 16 MiB（见 [Cloudflare 上发布的类型](hosting-cloudflare.zh-CN.md#发布的类型)）。
-  站点运行页面时（不是 `OA_CONTENT_SAME_SITE`），它也有类型页面、类型标签页和站点 MCP 里的已发布类型；在那里下载时，包从 D1
+  站点运行页面时（不是 `OA_CONTENT_SAME_SITE`），它也有类型页面、设置 → 类型和站点 MCP 里的已发布类型；在那里下载时，包从 D1
   以流的方式发出。
 
 ## 角色和分享
@@ -294,8 +295,11 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   `OA_OWNERS` 为空时，第一个创建的账号也是管理员。
 - **谁可以注册**（`OA_SIGNUP`）：`invite`（默认：有作品分享给他的人）、`owners-only`、`domain:<域名>` 或 `open`。
 - **文件夹**也能分享：每个人的作品库文件夹（首页上的文件夹，地址是 `/f/<id>`）在**分享**对话框里分享，和作品的一样：同样的角色（**查看者**、**评论者**、**编辑者**）、
-  邮箱、域名和按角色的链接，共享文件夹里的东西都跟着它。文件夹的链接（`/s/<令牌>`）需要登录，登录后带人到文件夹页面，所以
-  `OA_GUESTS` 不影响它。匿名访客不能打开文件夹，文件夹也不能公开。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
+  邮箱、域名和按角色的链接，共享文件夹里的东西都跟着它。文件夹的链接（`/s/<令牌>`）把已登录的人带到文件夹页面；`OA_GUESTS`
+  开着时，没有会话的人填一个名字加入，成为这个文件夹的访客（每个文件夹一个 cookie），对里面所有东西有这条链接的角色，但没有自己的
+  作品库；设了 `OA_GUESTS=false` 时，他要先登录。文件夹不能公开。文件夹可以有简介和主页：有主页时 `/f/<id>` 在阅读视图里打开它
+  （`/f/<id>/<作品 id>`：和 `/a/` 一样的作品，旁边是服务器写出的文件夹目录树，不需要脚本），`/f/<id>?list` 打开列表。已连接的电脑
+  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
   （"This site does not let folders be shared with …"），之前已经做出的这类文件夹分享仍列出，但不给任何权限，对文件夹本身和
   其中的任何东西都是。见[在站点上的文件夹](library.zh-CN.md#在站点上的文件夹)。
 - **怎么登录**（`OA_AUTH`）：默认是 owner key，还可以用 OIDC、GitHub、Cloudflare Access 和[插件](plugins.zh-CN.md)。
@@ -324,6 +328,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 | 链接只对登录了的人有效（`guests: false`） | `OA_GUESTS=false` |
 | 链接能给的角色，到最高的那个为止 | `OA_LINK_MAX_ROLE` |
 | 按邮箱、邮箱域名或登录群组分享（`people`） | `OA_SHARE_PEOPLE`（默认三者都有；一个都没有时不写 `people`，客户端理解为不能点名分享） |
+| 作品库文件夹可以分享，以及每人最多有多少个（`folders`；文件夹链接需要登录时带 `sign_in: true`） | 始终开启；`sign_in` 来自 `OA_GUESTS=false` |
 
 它不提快照：你托管的站点只提供实时作品。你自己的登录方式（`OA_AUTH`、插件）和谁可以注册（`OA_SIGNUP`）决定谁能用这个站点，它们不在这份文档里。
 

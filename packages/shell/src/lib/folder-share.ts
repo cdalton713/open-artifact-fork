@@ -12,6 +12,7 @@ import {
   type FolderShareInherited,
   type FolderShareRequest,
   type FolderShareView,
+  type ShareGuest,
   type ShareRequest,
   type ShareView,
 } from '@openartifactsai/protocol';
@@ -36,17 +37,27 @@ export function folderShareAsView(view: FolderShareView): ShareView {
 }
 
 /**
- * What a change asks of a folder: its members, general access (`restricted` or `link`), links on or off, and links
- * reset. The parts of an artifact's change a folder does not have (the local network, guests, settings, `public`) are
- * left out.
+ * What a change asks of a folder: its members, general access (`restricted` or `link`), links on or off, links reset,
+ * and guests removed. The parts of an artifact's change a folder does not have (the local network, a guest's new role,
+ * settings, `public`) are left out.
  */
 export function folderShareChange(change: Omit<ShareRequest, 'id'>): FolderShareChange {
+  const removed = Object.entries(change.guests ?? {}).filter(([, role]) => role === null);
   return {
     ...(change.access === 'restricted' || change.access === 'link' ? { access: change.access } : {}),
     ...(change.members ? { members: change.members } : {}),
     ...(change.links ? { links: change.links } : {}),
     ...(change.reset?.length ? { reset: change.reset } : {}),
+    ...(removed.length ? { guests: Object.fromEntries(removed.map(([id]) => [id, null])) } : {}),
   };
+}
+
+/**
+ * The people who came in through the folder's links, in the order the artifact's Share panel lists its guests: online
+ * first, then the one seen (or joined) last.
+ */
+export function folderGuests(view: Pick<FolderShareView, 'guests'>): ShareGuest[] {
+  return [...(view.guests ?? [])].sort((a, b) => Number(b.online) - Number(a.online) || (b.seen ?? b.joined).localeCompare(a.seen ?? a.joined));
 }
 
 /**
@@ -89,6 +100,8 @@ export function folderShareViewOf(value: unknown): FolderShareView | null {
     links: v.links && typeof v.links === 'object' ? v.links : {},
     cloud: { ...v.cloud, access: v.cloud.access === 'link' ? 'link' : 'restricted' },
     inherited: Array.isArray(v.inherited) ? v.inherited : [],
+    ...(Array.isArray(v.guests) ? { guests: v.guests.filter((g) => !!g && typeof g.id === 'string' && typeof g.name === 'string') } : {}),
+    ...(v.signIn === true ? { signIn: true as const } : {}),
     ...(Array.isArray(v.people) ? { people: v.people } : {}),
   };
 }
@@ -121,3 +134,4 @@ export async function sendFolderShare(id: string, change: FolderShareChange, fet
   if (!view) throw new Error('The site answered no folder share.');
   return view;
 }
+

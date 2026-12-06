@@ -288,8 +288,11 @@ export interface LibraryApi {
   shareUpdate(id: string, site: string): Promise<SharesView>;
   /** `POST shares.settings`: a share's switches, or its access, links and people where this panel changes them. */
   shareSettings(request: ShareSettingsRequest): Promise<SharesView>;
-  /** `POST shares.stop`: stops sharing there (a site turned off too). */
-  shareStop(id: string, site: string): Promise<SharesView>;
+  /**
+   * `POST shares.stop`: stops sharing there (a site turned off too). `keepInFolders`: an artifact in shared folders
+   * loses only its own link and stays in them.
+   */
+  shareStop(id: string, site: string, keepInFolders?: boolean): Promise<SharesView>;
   /** `POST shares.refresh`: reads the share from its site again. */
   shareRefresh(id: string, site: string): Promise<SharesView>;
   /** The URL of the event stream. */
@@ -493,7 +496,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     shareStart: (request) => call<SharesView>(SHARES_ROUTES.start, { body: request }),
     shareUpdate: (id, site) => call<SharesView>(SHARES_ROUTES.update, { body: { id, site } }),
     shareSettings: (request) => call<SharesView>(SHARES_ROUTES.settings, { body: request }),
-    shareStop: (id, site) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site } }),
+    shareStop: (id, site, keepInFolders) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site, ...(keepInFolders ? { keepInFolders: true } : {}) } }),
     shareRefresh: (id, site) => call<SharesView>(SHARES_ROUTES.refresh, { body: { id, site } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),

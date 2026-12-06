@@ -356,8 +356,49 @@ describe('folder routes', () => {
     assert.equal(await (await call(PATHS.events)).text(), event);
   });
 
+  it("sends a folder's description, home page, source and follow, and a move's digest and publish", async () => {
+    answers['/api/open-artifacts.folders.create'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { name: 'deck' }) } });
+    answers['/api/open-artifacts.folders.update'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb', { description: 'About', home: 'a1' }) } });
+    answers['/api/open-artifacts.folders.move'] = () => ({ json: {} });
+    const { call } = routesWith(TOKEN);
+    const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+    await post(PATHS.foldersCreate, { name: 'deck', parentId: null, source: { kind: 'project', project: '/p' }, follow: 'suggest', artifacts: ['a1'], description: 'x', root: '/x' });
+    assert.deepEqual(sent('/api/open-artifacts.folders.create'), { name: 'deck', parentId: null, description: 'x', source: { kind: 'project', project: '/p' }, follow: 'suggest', artifacts: ['a1'] });
+    const updated = await post(PATHS.foldersUpdate, { id: 'fld_bbbbbbbbbb', description: 'About', home: 'a1', follow: 'auto', evil: 1 });
+    assert.equal(((await updated.json()) as { home: string }).home, 'a1');
+    assert.deepEqual(sent('/api/open-artifacts.folders.update'), { id: 'fld_bbbbbbbbbb', description: 'About', home: 'a1', follow: 'auto' });
+    await post(PATHS.foldersMove, { kind: 'artifact', id: 'a1', to: 'fld_bbbbbbbbbb', confirm: 'd1', publish: false });
+    assert.deepEqual(sent('/api/open-artifacts.folders.move'), { kind: 'artifact', id: 'a1', to: 'fld_bbbbbbbbbb', confirm: 'd1', publish: false });
+  });
+
+  it("passes a move's preview on with the daemon's code", async () => {
+    const preview = { gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: null, to: 'Talks', digest: 'd1', sites: [{ site: 'a', name: 'A', url: '' }] };
+    answers['/api/open-artifacts.folders.move'] = () => ({ status: 409, json: { code: 'move_preview_required', message: 'Confirm.', preview } });
+    const { call } = routesWith(TOKEN);
+    const moved = await call(PATHS.foldersMove, { method: 'POST', body: JSON.stringify({ kind: 'artifact', id: 'a1', to: 'fld_bbbbbbbbbb' }) });
+    assert.equal(moved.status, 409);
+    assert.deepEqual(await moved.json(), { error: 'Confirm.', code: 'move_preview_required', preview });
+  });
+
+  it("forwards a folder's suggestions and sharing routes with their method, and nothing else", async () => {
+    answers['/api/open-artifacts.folders.share.status'] = () => ({ json: { folder: folder('fld_bbbbbbbbbb'), progress: {} } });
+    answers['/api/open-artifacts.folders.share'] = (s) => ({ json: { got: JSON.parse(s.body.toString()) } });
+    const { call } = routesWith(TOKEN);
+    const ask = (route: string, input: unknown) => call(PATHS.folderCall, { method: 'POST', query: { route }, headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+    const status = await ask('folders.share.status', { query: { id: 'fld_bbbbbbbbbb' } });
+    assert.equal(status.status, 200);
+    assert.equal(seen[0]!.method, 'GET');
+    assert.deepEqual(seen[0]!.query, { id: 'fld_bbbbbbbbbb' });
+    const sent = await ask('folders.share', { body: { id: 'fld_bbbbbbbbbb', site: 'a', update: true } });
+    assert.deepEqual(await sent.json(), { got: { id: 'fld_bbbbbbbbbb', site: 'a', update: true } });
+    assert.equal(seen[1]!.method, 'POST');
+    for (const name of ['folders.delete', 'sites', 'artifacts.delete', '']) assert.equal((await ask(name, {})).status, 400, name);
+    assert.equal(seen.length, 2);
+  });
+
   it('answers POST only on the write routes', () => {
     const { routes } = routesWith(TOKEN);
+    assert.deepEqual(routes.get(PATHS.folderCall)!.methods, ['POST']);
     for (const path of [PATHS.foldersCreate, PATHS.foldersUpdate, PATHS.foldersDelete, PATHS.foldersMove]) assert.deepEqual(routes.get(path)!.methods, ['POST']);
     assert.deepEqual(routes.get(PATHS.folders)!.methods, ['GET']);
   });

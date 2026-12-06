@@ -42,7 +42,8 @@ GET https://artifacts.example.com/.well-known/open-artifacts
     "api": "https://artifacts.example.com/api/open-artifacts.link.",
     "access": ["restricted", "link", "public"],
     "roles": ["viewer", "commenter", "editor"],
-    "people": ["email", "domain", "group"]
+    "people": ["email", "domain", "group"],
+    "folders": { "max": 1000 }
   }
 }
 ```
@@ -75,6 +76,7 @@ Each is an object with the same fields:
 | `people` | The kinds of people an artifact can be shared with by name: `email`, `domain`, `group`. Absent or empty: none. The Open Artifacts host lists the kinds `OA_SHARE_PEOPLE` allows (all three by default) and leaves `people` out when it allows none. |
 | `copy` | `snapshot` only: the owner can let people make a copy. |
 | `guests` | `live` only: `false` when a link works only for people signed in to the site, so nobody joins by giving a name. Absent: a link also lets a guest in. The panel then says "anyone signed in with the link". |
+| `folders` | Library folders can be shared there. `max`: the most folders one account may have there (absent: no limit named). `sign_in: true`: a folder's link opens only for people signed in to the site; absent, `snapshot` lets anyone with the link in and `live` goes by its `guests`. `true` alone is read as `{}`. Absent: folders are not shared there. For `live`, the site also says `features.folders` in `link.hello` and takes the folder calls of the Link API. The Open Artifacts host gives `{"max": 1000}`, with `sign_in: true` when `OA_GUESTS=false`. |
 
 The document says which options exist and how far they go. Sizes, types and other details are still answered by each
 protocol's own calls (`GET /api/v1/meta`, `link.hello`), not repeated here.

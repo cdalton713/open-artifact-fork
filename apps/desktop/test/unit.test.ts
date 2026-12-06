@@ -20,10 +20,13 @@ import {
   LibraryError,
   createArg,
   etagArg,
+  folderCreateArg,
   folderDeleteArg,
   folderIdArg,
   folderNameArg,
   folderPatchArg,
+  folderRouteArg,
+  moveOptionsArg,
   idArg,
   libraryClient,
   linkArg,
@@ -714,6 +717,55 @@ describe('what the home page may ask', () => {
     ]) {
       assert.throws(() => moveSubjectArg(bad), LibraryError, JSON.stringify(bad));
     }
+  });
+
+  it("a folder's description, home page and follow; a new folder's source; a move's digest and publish; only the folder routes", () => {
+    assert.deepEqual(folderPatchArg({ description: 'About', home: 'art_abc', follow: 'auto' }), { description: 'About', home: 'art_abc', follow: 'auto' });
+    assert.deepEqual(folderPatchArg({ home: null }), { home: null });
+    for (const bad of [{ home: '../x' }, { follow: 'always' }, { description: 3 }, { description: 'x'.repeat(8001) }]) assert.throws(() => folderPatchArg(bad), LibraryError, JSON.stringify(bad).slice(0, 40));
+    assert.deepEqual(folderCreateArg({ source: { kind: 'project', project: '/work/deck' }, follow: 'suggest', artifacts: ['art_abc'] }), { source: { kind: 'project', project: '/work/deck' }, follow: 'suggest', artifacts: ['art_abc'] });
+    assert.deepEqual(folderCreateArg({ source: { kind: 'session', harness: 'h', session: 's' } }), { source: { kind: 'session', harness: 'h', session: 's' } });
+    assert.deepEqual(folderCreateArg(undefined), {});
+    for (const bad of [{ source: { kind: 'project' } }, { source: { kind: 'project', project: '/p', extra: 1 } }, { artifacts: ['../x'] }, { parentId: null }, []]) {
+      assert.throws(() => folderCreateArg(bad), LibraryError, JSON.stringify(bad));
+    }
+    assert.deepEqual(moveOptionsArg({ confirm: 'd1', publish: false }), { confirm: 'd1', publish: false });
+    assert.deepEqual(moveOptionsArg(undefined), {});
+    for (const bad of [{ publish: 'yes' }, { confirm: 3 }, { to: null }]) assert.throws(() => moveOptionsArg(bad), LibraryError, JSON.stringify(bad));
+    assert.equal(folderRouteArg('folders.share.status'), 'folders.share.status');
+    for (const bad of ['folders.delete', 'sites', 'runtime.update', '', 3]) assert.throws(() => folderRouteArg(bad), LibraryError, String(bad));
+  });
+
+  it("a folder route goes with its method; a move's preview reaches the page; the event stream's folder progress is read", async () => {
+    const sent: { url: string; method?: string; body: unknown }[] = [];
+    const preview = { gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: null, to: 'Trips', digest: 'd1', sites: [{ site: 'a', name: 'A', url: '' }] };
+    const stream = [`data: ${JSON.stringify({ type: 'folders/changed' })}\n\n`, `data: ${JSON.stringify({ type: 'folders/progress', id: 'fld_trips00000a', site: 'a', progress: { phase: 'done', artifacts_done: 1, artifacts_total: 1, current: null, error: null, code: null, failures: [], at: '2026-12-05T00:00:00Z' } })}\n`, `\n: ping\n\n`];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const route = String(url).split('open-artifacts.')[1]!.split('?')[0];
+      sent.push({ url: String(url).replace('http://127.0.0.1:4891/api/open-artifacts.', ''), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (route === 'folders.move') return new Response(JSON.stringify({ code: 'move_preview_required', message: 'Confirm.', preview }), { status: 409 });
+      if (route === 'events') {
+        const encoder = new TextEncoder();
+        return new Response(new ReadableStream({ start: (c) => (stream.forEach((part) => c.enqueue(encoder.encode(part))), c.close()) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const client = libraryClient({ state: () => ({ url: 'http://127.0.0.1:4891', token: 'secret' }), fetchImpl });
+    await client.folderCall('folders.share.status', { query: { id: 'fld_trips00000a' } });
+    await client.folderCall('folders.share', { body: { id: 'fld_trips00000a', site: 'a' } });
+    assert.deepEqual(sent.slice(0, 2), [
+      { url: 'folders.share.status?id=fld_trips00000a', method: 'GET', body: undefined },
+      { url: 'folders.share', method: 'POST', body: { id: 'fld_trips00000a', site: 'a' } },
+    ]);
+    const refused = await client.folders.move({ kind: 'artifact', id: 'art_abc' }, 'fld_trips00000a', null, { confirm: 'd0', publish: true }).then(
+      () => null,
+      (error: unknown) => failureReply(error),
+    );
+    assert.deepEqual(refused, { ok: false, error: 'Confirm.', code: 'move_preview_required', preview });
+    assert.deepEqual(sent[2]!.body, { kind: 'artifact', id: 'art_abc', to: 'fld_trips00000a', from: null, confirm: 'd0', publish: true });
+    const heard: unknown[] = [];
+    await client.folderProgress((event) => heard.push(event), new AbortController().signal);
+    assert.deepEqual(heard.map((e) => (e as { type: string; site: string }).site), ['a']);
   });
 
   it("the folders' calls go to the daemon's folder routes with the token; a refusal keeps the daemon's code over the bridge", async () => {

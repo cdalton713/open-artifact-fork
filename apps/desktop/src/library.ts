@@ -103,8 +103,8 @@ export type LibraryClient = ReturnType<typeof libraryClient>;
  * the link "Copy link" copies) carries nothing secret and is passed on as it is. The page's settings view reaches the
  * routes of its table (`SETTINGS_ROUTES`) the same way, by name, never `runtime.update`.
  */
-import { artifactList, deleteAnswer, folderList, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, builtinStartOf, importLinkKind } from '@openartifactsai/protocol';
+import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type FolderRoute, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
+import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, builtinStartOf, importLinkKind, type FolderFollow, type FolderProgressEvent, type FolderSource } from '@openartifactsai/protocol';
 import { artifactIdOf } from './navigation.ts';
 
 /** The harness this app is to the daemon: an artifact a session of it owns would be its own (it attaches none). */
@@ -119,10 +119,13 @@ const LINK_MAX = 2048;
 export class LibraryError extends Error {
   status: number;
   code: string;
-  constructor(message: string, { status = 0, code = '' } = {}) {
+  /** What a move would change (`move_preview_required`, `move_preview_stale`): the page asks first, then sends it again. */
+  preview?: unknown;
+  constructor(message: string, { status = 0, code = '', preview }: { status?: number; code?: string; preview?: unknown } = {}) {
     super(message);
     this.status = status;
     this.code = code;
+    if (preview !== undefined) this.preview = preview;
   }
 }
 
@@ -209,17 +212,87 @@ export function etagArg(value: unknown): string | undefined {
   return value;
 }
 
-/** The fields a folder's `update` may change (name, pinned), checked; a throw for anything else. */
+/**
+ * The longest description the page may send. The daemon checks a description's own rules (`folderDescription`: at most
+ * 2000 code points) and refuses one with its code; this only keeps one far past that from crossing to the daemon.
+ */
+const DESCRIPTION_MAX = 8000;
+
+/** A folder's description the page sent, as it is (the daemon checks it), or a throw. */
+export function folderDescriptionArg(value: unknown): string {
+  if (typeof value !== 'string' || value.length > DESCRIPTION_MAX) throw new LibraryError('not a description');
+  return value;
+}
+
+/** What a folder does with its source's new artifacts, or a throw. */
+export function folderFollowArg(value: unknown): FolderFollow {
+  if (value === 'off' || value === 'suggest' || value === 'auto') return value;
+  throw new LibraryError('not a follow setting');
+}
+
+/** A folder's source the page sent: a project (a folder's path) or an agent session, or a throw. */
+export function folderSourceArg(value: unknown): FolderSource {
+  const raw = objectOf(value);
+  if (raw.kind === 'project' && typeof raw.project === 'string' && raw.project.length > 0 && raw.project.length <= 4096 && Object.keys(raw).length === 2) {
+    return { kind: 'project', project: raw.project };
+  }
+  if (raw.kind === 'session' && typeof raw.harness === 'string' && typeof raw.session === 'string' && raw.harness.length <= 200 && raw.session.length <= 200 && Object.keys(raw).length === 3) {
+    return { kind: 'session', harness: raw.harness, session: raw.session };
+  }
+  throw new LibraryError('not a folder source');
+}
+
+/** The fields a folder's `update` may change (name, pinned, description, home page, follow), checked; a throw for anything else. */
 export function folderPatchArg(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a change');
-  const out: { name?: string; pinned?: boolean } = {};
+  const out: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow } = {};
   for (const [key, field] of Object.entries(objectOf(value))) {
     if (key === 'name') out.name = folderNameArg(field);
     else if (key === 'pinned' && typeof field === 'boolean') out.pinned = field;
+    else if (key === 'description') out.description = folderDescriptionArg(field);
+    else if (key === 'home') out.home = field === null ? null : idArg(field);
+    else if (key === 'follow') out.follow = folderFollowArg(field);
     else throw new LibraryError(`cannot change ${key}`);
   }
   if (!Object.keys(out).length) throw new LibraryError('nothing to change');
   return out;
+}
+
+/** What a new folder may carry besides its name and place: a description, a source, its follow setting, the artifacts to move in. */
+export function folderCreateArg(value: unknown): { description?: string; source?: FolderSource; follow?: FolderFollow; artifacts?: string[] } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a new folder');
+  const out: { description?: string; source?: FolderSource; follow?: FolderFollow; artifacts?: string[] } = {};
+  for (const [key, field] of Object.entries(objectOf(value))) {
+    if (field === undefined) continue;
+    if (key === 'description') out.description = folderDescriptionArg(field);
+    else if (key === 'source') out.source = folderSourceArg(field);
+    else if (key === 'follow') out.follow = folderFollowArg(field);
+    else if (key === 'artifacts' && Array.isArray(field) && field.length <= 10_000) out.artifacts = field.map(idArg);
+    else throw new LibraryError(`cannot make a folder with ${key}`);
+  }
+  return out;
+}
+
+/** What a move may carry: the digest of the preview the person agreed to, and whether what joins a shared folder goes up now. */
+export function moveOptionsArg(value: unknown): { confirm?: string; publish?: boolean } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a move');
+  const out: { confirm?: string; publish?: boolean } = {};
+  for (const [key, field] of Object.entries(objectOf(value))) {
+    if (field === undefined) continue;
+    if (key === 'confirm' && typeof field === 'string' && field.length <= 200) out.confirm = field;
+    else if (key === 'publish' && typeof field === 'boolean') out.publish = field;
+    else throw new LibraryError(`cannot move with ${key}`);
+  }
+  return out;
+}
+
+/** A folder route the page asked for (`FOLDER_ROUTES`: a folder's suggestions and sharing), or a throw. */
+export function folderRouteArg(value: unknown): FolderRoute {
+  const route = folderRouteOf(value);
+  if (!route) throw new LibraryError(`not a folder route: ${typeof value === 'string' ? value.slice(0, 80) : typeof value}`);
+  return route;
 }
 
 /** What a folder's `delete` may carry: its `etag`, and `contents: 'up'` (what it holds moves to its parent first). */
@@ -309,6 +382,7 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       throw new LibraryError(typeof out?.message === 'string' && out.message ? out.message : `HTTP ${response.status}`, {
         status: response.status,
         code: typeof out.code === 'string' ? out.code : '',
+        ...(out.preview !== undefined ? { preview: out.preview } : {}),
       });
     return raw;
   };
@@ -326,6 +400,49 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
     async settings(route: SettingsRoute, { query, body }: { query?: Record<string, string>; body?: unknown } = {}) {
       const method = SETTINGS_ROUTES[route];
       return answer(route, { method, ...(query ? { query } : {}), ...(method === 'POST' ? { body: body ?? {} } : {}) });
+    },
+    /**
+     * A call of a folder's suggestions or sharing (checked by `folderRouteArg` and `settingsCallArg` first), with the
+     * method `FOLDER_ROUTES` gives it; the daemon's JSON passed on as it is.
+     */
+    async folderCall(route: FolderRoute, { query, body }: { query?: Record<string, string>; body?: unknown } = {}) {
+      const method = FOLDER_ROUTES[route];
+      return answer(route, { method, ...(query ? { query } : {}), ...(method === 'POST' ? { body: body ?? {} } : {}) });
+    },
+    /**
+     * The Library event stream's `folders/progress` (where a folder's send stands), which the daemon sends to its event
+     * stream only, not to an app's connection: read until `signal` aborts or the stream ends (the promise settles then).
+     */
+    async folderProgress(onProgress: (event: FolderProgressEvent) => void, signal: AbortSignal) {
+      const response = await send(LIBRARY_ROUTES.events, { signal });
+      if (!response.ok || !response.body) throw new LibraryError(`HTTP ${response.status}`, { status: response.status });
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffer += decoder.decode(value, { stream: true });
+        let at: number;
+        while ((at = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, at);
+          buffer = buffer.slice(at + 2);
+          const data = block
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart())
+            .join('\n');
+          if (!data) continue;
+          let event: unknown;
+          try {
+            event = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          const e = objectOf(event);
+          if (e.type === 'folders/progress' && typeof e.id === 'string' && typeof e.site === 'string' && e.progress && typeof e.progress === 'object') onProgress(event as FolderProgressEvent);
+        }
+      }
     },
     async list() {
       const [list, types] = await Promise.all([call(LIBRARY_ROUTES.artifacts), call(LIBRARY_ROUTES.types)]);
@@ -396,18 +513,18 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       async list() {
         return folderList(await call(LIBRARY_ROUTES.folders));
       },
-      async create(name: string, parentId: string | null) {
-        return folderOf(await call(LIBRARY_ROUTES.foldersCreate, { body: { name, parentId } }));
+      async create(name: string, parentId: string | null, options: { description?: string; source?: FolderSource; follow?: FolderFollow; artifacts?: string[] } = {}) {
+        return folderOf(await call(LIBRARY_ROUTES.foldersCreate, { body: { name, parentId, ...options } }));
       },
-      async update(id: string, patch: { name?: string; pinned?: boolean }, etag?: string) {
+      async update(id: string, patch: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow }, etag?: string) {
         return folderOf(await call(LIBRARY_ROUTES.foldersUpdate, { body: { id, ...patch, ...(etag ? { etag } : {}) } }));
       },
       async remove(id: string, { etag, contents }: { etag?: string; contents?: 'up' } = {}) {
         await call(LIBRARY_ROUTES.foldersDelete, { body: { id, ...(etag ? { etag } : {}), ...(contents ? { contents } : {}) } });
         return true;
       },
-      async move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null) {
-        await call(LIBRARY_ROUTES.foldersMove, { body: { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) } });
+      async move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null, options: { confirm?: string; publish?: boolean } = {}) {
+        await call(LIBRARY_ROUTES.foldersMove, { body: { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}), ...options } });
         return true;
       },
     },

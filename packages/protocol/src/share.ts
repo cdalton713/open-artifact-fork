@@ -227,6 +227,8 @@ export interface WebShareAccountLimits {
   file_bytes: number;
   files: number;
   new_shares_per_day: number;
+  /** Shared folders an account may have at once ({@link WEB_FOLDER_LIMITS}); absent from a service without folders. */
+  folders?: number;
 }
 
 /** `GET /api/v1/me`. */
@@ -234,12 +236,20 @@ export interface WebShareMe {
   user: WebShareUser;
   device: WebShareDevice | null;
   limits: WebShareAccountLimits;
-  usage: { shares: number; bytes: number };
+  /** `folders`: the account's shared folders that are live; absent from a service without folders. */
+  usage: { shares: number; bytes: number; folders?: number };
   /** What the service says for this account where it differs from its discovery document (`sites.ts`). */
   capabilities?: SiteAccountCaps;
 }
 
 // ---- shares -------------------------------------------------------------------------------------------------------
+
+/**
+ * Whether a share has a page of its own (`link`, the default) or is reached only through the shared folders it is in
+ * (`folder`: its own page, copy link and player answer 404 while it stays live; a change of a folder that leaves it in
+ * no live folder of its owner stops it).
+ */
+export type WebShareVisibility = 'link' | 'folder';
 
 /** Where a share stands. */
 export type WebShareStatus = 'pending' | 'live' | 'revoked' | 'removed';
@@ -256,6 +266,8 @@ export interface WebShare {
   type: string;
   status: WebShareStatus;
   allow_copy: boolean;
+  /** Absent from a service without folders: `link`. */
+  visibility?: WebShareVisibility;
   created_at: string;
   /** When the live content last changed. */
   updated_at: string;
@@ -310,6 +322,8 @@ export interface WebShareCreateRequest {
   title: string;
   /** Default true. */
   allow_copy?: boolean;
+  /** Absent: `link`. `folder`: a member of the caller's shared folders, with no page of its own ({@link WebShareVisibility}). */
+  visibility?: WebShareVisibility;
   manifest: WebShareManifest;
 }
 
@@ -323,6 +337,8 @@ export interface WebShareContentRequest {
 export interface WebSharePatchRequest {
   title?: string;
   allow_copy?: boolean;
+  /** Gives a member of shared folders a page of its own (`link`), or takes it away (`folder`). */
+  visibility?: WebShareVisibility;
   /**
    * The share moved to a live artifact on the same site (the person turned the snapshot into a live artifact): its
    * page redirects to this address, on the site's live origin. `null`: it no longer does (turned back into a
@@ -529,6 +545,11 @@ export interface ArtifactWebShare {
    */
   title?: string;
   /**
+   * `folder`: the share has no page of its own: it is reached only through the shared folders that take it
+   * (`FolderShare.members`), and `url` answers 404. Absent: `link`, a page of its own.
+   */
+  visibility?: WebShareVisibility;
+  /**
    * The snapshot was turned into a live artifact on the same site: `url` redirects to this address (the record's
    * `remote` is that live artifact). Absent: it did not.
    */
@@ -707,4 +728,108 @@ export interface WebShareFacts {
 export interface WebShareListed extends WebShare {
   /** The artifact on this computer shared as it, or `null`. */
   artifact: string | null;
+}
+
+// ---- shared folders ---------------------------------------------------------------------------------------------------
+
+/**
+ * The service's calls for shared folders (a library folder shared as snapshots, `folder-shares.ts`), under its API
+ * prefix: `POST /folders` ({@link WebFolderCreate} → `201 { folder }`), `GET /folders[?all=1]` (`{ folders }`, the
+ * caller's, newest first), `GET /folders/<id>` (`{ folder }`), `PATCH /folders/<id>` ({@link WebFolderPatch} →
+ * `{ folder }`), `PUT /folders/<id>/items` ({@link WebFolderItemsPut}: the whole tree, idempotent →
+ * {@link WebFolderChanged}) and `DELETE /folders/<id>` (→ {@link WebFolderChanged}). Only the caller's own live shares
+ * can be its items. Refusals: `invalid_request` (a malformed tree, a share or a key twice, an unknown or cyclic
+ * parent, a `home` that is not an item directly in the shared folder, a bad title or description), `too_large` with
+ * `limit` `folder_items`, `folder_folders` or `folder_depth` ({@link WEB_FOLDER_LIMITS}), `not_found` with `share`
+ * (unknown, or another person's), `conflict` with `share` and `status` (the caller's share, not live; or the folder is
+ * not live), `quota_exceeded` with `limit: "folders"`.
+ *
+ * Its pages, on the share origin: `/f/<id>` (the home page artifact, or the generated listing), `/f/<id>/all` (the
+ * listing), `/f/<id>/in/<key>` (a subfolder's listing), `/f/<id>/<share id>` (an artifact inside it).
+ */
+export const WEB_FOLDERS_PATH = '/folders';
+
+/**
+ * The service's limits on shared folders: shared folders one account has at once, artifacts in one, subfolders in
+ * one, levels of subfolders below the shared folder plus one (the shared folder is level 1, as in `FOLDER_LIMITS`).
+ */
+export const WEB_FOLDER_LIMITS = { folders: 50, items: 500, subfolders: 200, depth: 8 } as const;
+
+/** One subfolder of a shared folder: its key (its library folder id on the computer that shared it), name and parent. */
+export interface WebFolderSub {
+  key: string;
+  name: string;
+  /** The parent's key; `null` (absent when sent): directly in the shared folder. */
+  parent: string | null;
+}
+
+/** `POST /api/v1/folders`'s body. */
+export interface WebFolderCreate {
+  /** The folder's name, at most 200 characters. */
+  title: string;
+  /** Plain text, at most 2000 characters. */
+  description?: string;
+  /** The share id of an item directly in the shared folder, shown first when its link opens. */
+  home?: string;
+  /** Its subfolders; a `parent` absent is the shared folder. */
+  folders?: Array<Omit<WebFolderSub, 'parent'> & { parent?: string }>;
+  /** Its artifacts: each one's share, and the key of the subfolder it is in (absent: the shared folder). */
+  items: Array<{ share: string; folder?: string }>;
+}
+
+/** `PATCH /api/v1/folders/<id>`'s body: each field only when it changes; `null` clears the description or the home page. */
+export interface WebFolderPatch {
+  title?: string;
+  description?: string | null;
+  home?: string | null;
+}
+
+/** `PUT /api/v1/folders/<id>/items`'s body: the whole tree, replacing the one there. */
+export interface WebFolderItemsPut {
+  folders: WebFolderCreate['folders'];
+  items: WebFolderCreate['items'];
+  /** Set the home page in the same call (an item of this tree); `null` clears it. Absent: unchanged while it is still an item directly in the shared folder, else cleared. */
+  home?: string | null;
+}
+
+/** One artifact of a {@link WebFolder}, as the service lists it. */
+export interface WebFolderItem {
+  /** The share's id. */
+  share: string;
+  title: string;
+  type: string;
+  /** The key of the subfolder it is in; `null`: the shared folder. */
+  folder: string | null;
+  /** Its address inside the folder (`<share origin>/f/<folder id>/<share id>`). */
+  url: string;
+  updated_at: string;
+  /** The snapshot was turned into a live artifact on the same site: `url` redirects to this address. Absent: it was not. */
+  live_url?: string;
+}
+
+/** A shared folder at the share service. */
+export interface WebFolder {
+  id: string;
+  /** `<share origin>/f/<id>`. */
+  url: string;
+  title: string;
+  description: string | null;
+  /** The share id of its home page artifact, or `null` for the generated listing. */
+  home: string | null;
+  status: 'live' | 'revoked' | 'removed';
+  folders: WebFolderSub[];
+  /** Only the items whose share is live. */
+  items: WebFolderItem[];
+  created_at: string;
+  /** When the folder itself last changed (its title, description, home page or tree). */
+  updated_at: string;
+  /** Why the service took it down (`removed` only). */
+  removed_reason?: string;
+}
+
+/** `PUT /api/v1/folders/<id>/items`'s and `DELETE /api/v1/folders/<id>`'s answer. */
+export interface WebFolderChanged {
+  folder: WebFolder;
+  /** Shares the call ended: items with no page of their own (`visibility: 'folder'`) that are in no other live folder. */
+  revoked: string[];
 }

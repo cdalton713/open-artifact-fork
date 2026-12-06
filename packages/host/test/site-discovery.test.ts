@@ -74,6 +74,7 @@ describe('the document the app origin answers', () => {
         access: ['restricted', 'link', 'public'],
         roles: ['viewer', 'commenter', 'editor'],
         people: ['email', 'domain', 'group'],
+        folders: { max: 1000 },
       },
     });
     assert.equal(discovery.snapshot, undefined, 'a self-hosted site serves no snapshots');
@@ -105,6 +106,11 @@ describe('the document the app origin answers', () => {
   it('says a link lets in only people signed in when OA_GUESTS is off', async () => {
     assert.equal((await documentOf({ ...HTTPS, OA_GUESTS: 'false' })).discovery.live?.guests, false);
     assert.equal((await documentOf({ ...HTTPS, OA_GUESTS: 'true' })).discovery.live?.guests, undefined, 'absent: guests may join');
+  });
+
+  it("says folders can be shared, up to the folder limit, and that a folder's link needs a sign-in when OA_GUESTS is off", async () => {
+    assert.deepEqual((await documentOf({ ...HTTPS, OA_GUESTS: 'false' })).discovery.live?.folders, { max: 1000, sign_in: true });
+    assert.deepEqual((await documentOf({ ...HTTPS, OA_GUESTS: 'true' })).discovery.live?.folders, { max: 1000 });
   });
 
   it('gives the roles up to OA_LINK_MAX_ROLE', async () => {
@@ -348,6 +354,19 @@ describe('link.hello and the plugins\' capabilities', () => {
       assert.deepEqual((await hello(host)).capabilities, { live: { access: ['restricted', 'link'], roles: ['viewer'], guests: false } });
     } finally {
       await host.close();
+    }
+  });
+
+  it("keeps a plugin's folder offer within the folder limit, and says a sign-in is needed when OA_GUESTS is off", async () => {
+    const live = { access: ['restricted', 'link'], roles: ['viewer'], folders: { max: 5000 } };
+    const off = await makeLinkHost({ env: { ...HTTPS, OA_GUESTS: 'false' }, plugins: [withCaps('plans', { live })] });
+    const on = await makeLinkHost({ env: HTTPS, plugins: [withCaps('plans', { live: { ...live, folders: { max: 3 } } })] });
+    try {
+      assert.deepEqual((await hello(off)).capabilities?.live?.folders, { max: 1000, sign_in: true });
+      assert.deepEqual((await hello(on)).capabilities?.live?.folders, { max: 3 });
+    } finally {
+      await off.close();
+      await on.close();
     }
   });
 

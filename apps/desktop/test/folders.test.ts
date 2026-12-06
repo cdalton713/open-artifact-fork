@@ -9,7 +9,7 @@ import type { TestProfile } from './lib/env.ts';
  * makes is filed there, a pinned folder is in the sidebar's Pinned (and leaves it when unpinned or deleted, and follows
  * a rename), it opens the library at that folder from any tab, back and forward go up and down the folders opened,
  * and the main process checks what the page asks of the folders while the daemon's refusals reach the page with their
- * codes.
+ * codes. A folder is shared from its page to a fake share service, the daemon's progress events reaching the page.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
+import { startFakeShareServer, type FakeShareServer } from '../../../e2e/lib/fake-share-server.mjs';
 
 const T = { timeout: 120_000 };
 const js = (value: unknown) => JSON.stringify(value);
@@ -186,5 +187,117 @@ describe('library folders in the app', () => {
     // The page never had the daemon's token.
     const token = present(daemon()).token;
     assert.equal(await run<boolean>(`document.documentElement.outerHTML.includes(${js(token)})`), false);
+  });
+});
+
+/**
+ * Sharing a folder from the app's library: the official site is a fake share service that takes folders (never a real
+ * one). The folder's Share opens its sharing in the page; Share, the confirmation, then the card follows the upload as
+ * the daemon's progress events say (they reach the page through the main process), and ends shared with the folder's
+ * link. An artifact filed without sending makes the folder's page say so, with Send now; Stop sharing ends it.
+ */
+describe('sharing a library folder from the app', () => {
+  let profile: TestProfile;
+  let app: DesktopTestApp;
+  let page: TestPage;
+  let service: FakeShareServer;
+  let notes: ArtifactView;
+  let later: ArtifactView;
+  let walks: FolderView;
+  let coast: FolderView;
+
+  const run = <T = unknown>(expression: string) => page.evaluate<T>(expression);
+  const waitFor = (expression: string, timeoutMs = 15_000) => page.waitFor(expression, timeoutMs);
+  const daemon = () => daemonState(profile);
+  const body = () => run<string>('document.body.innerText');
+  const CARD = `document.querySelector('[data-testid=folder-share-dialog] [data-testid=folder-share-site][data-site=official]')`;
+  const click = (selector: string) => run<boolean>(`document.querySelector(${js(selector)}).click(), true`);
+  const folderView = async (id: string) => (await library(daemon(), 'folders')).folders.find((f) => f.id === id)!;
+
+  before(async () => {
+    service = await startFakeShareServer({
+      folders: true,
+      discovery: (origin: string) => ({
+        open_artifacts: 1,
+        site: { name: 'Open Artifacts', account_url: `${origin}/account` },
+        snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: { max: 50 } },
+      }),
+    });
+    profile = makeProfile('oa-desktop-folder-share-');
+    const port = await freePort();
+    app = await launchApp(profile, port, { env: { OPEN_ARTIFACTS_OFFICIAL_SITE_URL: service.origin } });
+    await app.line(/\[desktop\] ready /);
+    await app.connect();
+    page = app.chrome;
+    // Signed in to the site, as the command line does.
+    const started = (await library(daemon(), 'sites.signin', { site: 'official', browse: false })) as { site: string };
+    assert.ok(await until(() => service.approve(), 10_000), 'a sign-in waits at the service');
+    let done: { status: string };
+    do done = (await library(daemon(), 'sites.add.wait', { site: started.site, ms: 5000 })) as { status: string };
+    while (done.status === 'pending');
+    assert.equal(done.status, 'done', js(done));
+    notes = await library(daemon(), 'artifacts.create', { type: 'docs', title: 'Coast notes', blank: true, folder: join(profile.artifacts, 'coast-notes') });
+    later = await library(daemon(), 'artifacts.create', { type: 'docs', title: 'Tide table', blank: true, folder: join(profile.artifacts, 'tide-table') });
+    walks = (await library(daemon(), 'folders.create', { name: 'Walks', parentId: null, artifacts: [notes.id] })).folder;
+    coast = (await library(daemon(), 'folders.create', { name: 'Coast', parentId: walks.id })).folder;
+    assert.ok(notes.id && later.id && walks.id && coast.id, js({ notes, later, walks, coast }));
+  });
+
+  after(async () => {
+    await app?.quit();
+    await stopDaemon(profile);
+    await service?.close();
+    const left = leftovers(profile);
+    if (!process.env.OA_DESKTOP_KEEP) rmSync(profile.root, { recursive: true, force: true });
+    assert.deepEqual(left, [], 'processes of the test profile still run');
+  });
+
+  it("shares a folder from its page: the confirmation, the progress from the daemon's events, then its link", T, async () => {
+    assert.ok(await waitFor(`!!document.querySelector('[data-folder-card=${js(walks.id)}] .oa-card')`), await body());
+    await run<boolean>(`document.querySelector('[data-folder-card=${js(walks.id)}] .oa-card').click(), true`);
+    assert.ok(await waitFor(`document.querySelector('[data-testid=folder-title]')?.textContent === 'Walks'`), await body());
+    await click('[data-testid=folder-share]');
+    assert.ok(await waitFor(`${CARD}?.dataset.state === 'off'`), await body());
+    await run<boolean>(`${CARD}.querySelector('[data-testid=folder-share-start]').click(), true`);
+    assert.ok(await waitFor(`document.querySelector('[data-testid=folder-share-facts]')?.dataset.sync === 'snapshot'`), await body());
+    assert.equal(await run<string | null>(`document.querySelector('[data-testid=folder-share-subfolders]')?.textContent ?? null`), 'Its subfolder goes with it.');
+    const release = service.holdUploads();
+    try {
+      await click('[data-testid=folder-share-confirm]');
+      assert.ok(await waitFor(`${CARD}?.dataset.state === 'working' && ${CARD}.querySelector('[data-testid=folder-share-progress]')?.dataset.phase === 'uploading'`), await body());
+    } finally {
+      release();
+    }
+    assert.ok(await waitFor(`${CARD}?.dataset.state === 'on'`, 20_000), await body());
+    const url = await run<string>(`${CARD}.querySelector('[data-testid=folder-share-url]').href`);
+    assert.ok(url.startsWith(`${service.origin}/f/`), url);
+    const shared = [...service.folders.values()].find((f) => f.title === 'Walks' && f.status === 'live');
+    assert.ok(shared, 'the service has the folder');
+    assert.deepEqual(shared.folders.map((f) => f.name), ['Coast']);
+    assert.equal(shared.items.length, 1);
+    await click('[data-testid=folder-share-done]');
+  });
+
+  it('an artifact filed without sending: the folder says so, and Send now sends it; Stop sharing ends it', T, async () => {
+    // Asked first: the refusal carries what the move changes, through the main process.
+    const moved = await run<{ ok: boolean; code?: string; preview?: { digest: string; sites?: unknown[] } }>(`desktop.library.folders.move({ kind: 'artifact', id: ${js(later.id)} }, ${js(walks.id)}, null)`);
+    assert.deepEqual([moved.ok, moved.code], [false, 'move_preview_required'], js(moved));
+    assert.ok(moved.preview?.digest && moved.preview.sites?.length, js(moved));
+    // Move only: confirmed, not sent.
+    const only = await run<{ ok: boolean }>(`desktop.library.folders.move({ kind: 'artifact', id: ${js(later.id)} }, ${js(walks.id)}, null, { confirm: ${js(moved.preview.digest)}, publish: false })`);
+    assert.equal(only.ok, true, js(only));
+    const strip = `document.querySelector('[data-testid=folder-unsent][data-site=official]')`;
+    assert.ok(await waitFor(`${strip}?.dataset.count === '1'`), await body());
+    await run<boolean>(`${strip}.querySelector('[data-testid=folder-unsent-send]').click(), true`);
+    assert.ok(await waitFor(`!${strip}`, 20_000), await body());
+    assert.ok((await folderView(walks.id)).shares?.official?.members[later.id], 'sent');
+    await click('[data-testid=folder-share]');
+    assert.ok(await waitFor(`${CARD}?.dataset.state === 'on'`), await body());
+    await run<boolean>(`${CARD}.querySelector('[data-testid=folder-share-stop]').click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('[data-testid=folder-share-stop-confirm]')`), await body());
+    await click('[data-testid=folder-share-stop-confirm]');
+    assert.ok(await waitFor(`${CARD}?.dataset.state === 'off'`, 20_000), await body());
+    assert.equal((await folderView(walks.id)).shares?.official, undefined);
+    assert.ok([...service.folders.values()].every((f) => f.title !== 'Walks' || f.status === 'revoked'), 'the service ended it');
   });
 });

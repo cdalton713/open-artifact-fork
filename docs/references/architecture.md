@@ -395,7 +395,8 @@ at a file that exists in this repository.
 - **The home page and its settings** (`homePage` and `UI_PATHS` in `packages/daemon/src/daemon.ts`,
   `packages/shell/src/home/library/`): the daemon's `/` (and `/index.html`) serves the library page, the same build as
   `/_open-artifacts/home/library/` (`LIBRARY_PATH`), and `/_open-artifacts/home/` redirects to `/`; the older home
-  bundle (`dist/daemon/home/index.html`, `packages/shell/src/home/`) is now only a site's home page. The
+  bundle (`dist/daemon/home/index.html`, `packages/shell/src/home/main.tsx`) is now only a site's home page: the same
+  library page on the site's API (below), or a site type's page. The
   page's settings view (`packages/library-page/src/settings/`) calls only the Library API routes in `SETTINGS_ROUTES`
   (`packages/library-page/src/library/settings-routes.ts`: `models.*`, `grants.*`, `usage.summary`, `runtime.status`,
   `runtime.check`, `runtime.update`, `types` and `types.*`, each with its method), through the host's
@@ -405,7 +406,9 @@ at a file that exists in this repository.
   the runtime is updated with the plugin); Desktop over IPC (`library:settings`, `apps/desktop/src/library.ts`, which
   refuses `runtime.update` from the page too: the app updates the runtime it carries). A host forwards a name only
   when `settingsRouteOf` knows it, with the table's method. On the daemon's page the address follows the view
-  (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library.
+  (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library. A site's page
+  does the same; `siteSettingsHash` (`packages/shell/src/home/site-library.ts`) turns its older `#types` and `#trash`
+  into `#settings/types` and `#settings/trash`.
 - **Library folders** (`packages/protocol/src/folders.ts`, `packages/daemon/src/folders.ts`): how the person organizes
   the library, apart from where an artifact's files are (`ArtifactRecord.root`, which filing never touches; "folder"
   alone is the artifact's folder on disk, hence `folderId` and `folders.*`). `FolderStore` keeps every folder as a
@@ -428,6 +431,28 @@ at a file that exists in this repository.
   `PageHost.create(type, into)` / `folderLink` for New in a folder and Copy link. The daemon's page wires them to the
   routes and keeps the folder in the address (`#folder/<id>`, `hashOfFolder` in
   `packages/shell/src/home/library/page.ts`). The user guide is `docs/library.md`; `e2e/library-folders.test.mjs` drives it.
+- **Folders shared from this computer** (`packages/protocol/src/folder-shares.ts`, `packages/daemon/src/folder-shares.ts`,
+  `cli-folders.ts`): a `FolderRecord` also keeps `description`, `home`, `source` (a project or a session), `follow`
+  (`suggest`, `auto`, `off`), `dismissed`, `shares` (by site: `FolderShare`) and `ended`. `FolderStore.view` adds the
+  rule-derived fields (`shared`, `sharedBy`, `home` through `folderHomeOf`), and `FolderShares.extendView` (wired as
+  `FolderStore.extend`) the share state (`shares` with `behind`, `behindBy`, `unsent`, `suggested`, `can` `share`). A
+  share covers the folder's tree minus `excluded` (`folderShareContent`). To a share service (`snapshot.folders`) it
+  uploads each artifact not there as a share with `visibility: 'folder'` (through `WebShareHub`, so the artifact's
+  `share` is that share) and sends the tree with `WebShareClient.createFolder | patchFolder | putFolderItems |
+  deleteFolder`, forgetting the shares the service answers `revoked`; to a live site (`hello.features.folders`, the
+  `share` scope) it publishes the artifacts not live there (`LinkHub.publish`) and sends `LinkFolderPut` through
+  `LinkHub.foldersClient` (`putFolder`, `stopFolder`, `folderShareView`, `changeFolderShare`). Each send records
+  `members` and `sent` (`folderSentOf`), so `folderSentBehind` says when a share is behind. The routes `folders.share*`
+  go through the same origin check as `shares.*` and refuse writes to `X-Open-Artifacts-Agent`, each an `audit:` line;
+  progress is `folders/progress` on the Library event stream. `folders.move` previews (`movePreview`, a sha256
+  `digest`) a person's move that joins or leaves a share (`folderMoveShares`), answering 409 `move_preview_required`
+  with the preview; confirmed, `moved` pushes the lost shares at once and, with `publish`, the gained ones. A person's
+  change to a folder with `auto` on schedules a send after `OPEN_ARTIFACTS_SHARE_AUTO_MS` (30 s); an agent's is never
+  sent. The store's removal pushes every share holding the artifact (`trashed`), `artifacts.restore` pushes it back
+  (`restored`); `Tools.created` lets a `follow: 'auto'` folder file a new artifact. `Shares` asks it for
+  `ShareTarget.folders` and the address inside a folder (`memberOf`, `foldersOf`), and an artifact's stop leaves it out
+  of the folders (`excludeEverywhere`, `WebShareHub.shareEnded`). `Artifact list` rows carry `library_folder`
+  (`FolderStore.pathOf`). The test share service with folders is `packages/daemon/test/fake-share-folders.ts`.
 - **Library folders on a site** (migration 14; `packages/host/src/core/catalog/folders.ts`, `authz/folders.ts`,
   `app/folders.ts`, `app/folder-share.ts`): the same route names and shapes, answered per signed-in person (`folderAsker`).
   `folders` holds each person's tree (one owner a tree: a folder an editor makes in someone else's is the tree owner's,
@@ -437,7 +462,8 @@ at a file that exists in this repository.
   tree's owner and site admins are `owner`; anyone else the highest of the folder's and every ancestor's shares
   (`grantMatches`, as an artifact's, skipping a share of a kind `OA_SHARE_PEOPLE` has turned off: `peopleKindOn`) and
   the folder links they opened while the link is on and the folder's general access is `link` (capped at
-  `linkMaxRole`); link guests of an artifact and anonymous visitors have none. `folder.share` refuses a kind that is off
+  `linkMaxRole`); a guest of the folder's link (below) has that link's role on the folder's subtree on the same
+  conditions, and while `OA_GUESTS` is on; link guests of an artifact and anonymous visitors have none. `folder.share` refuses a kind that is off
   as `artifact.share` does (`peopleKindOff`), and its view carries `people` as the Shell's boot does (`sitePeople`). `explainedRole`
   (`authz/roles.ts`) takes the role on the folder an artifact is in with the artifact's own (the higher; the tree's
   owner is an `editor` of what others put in). Invalidation: every write that changes who may open what raises
@@ -451,17 +477,45 @@ at a file that exists in this repository.
   asks more queries as folders are added. `folders.move` asks `movePreview` (people and open links gained and lost through the two chains, a `digest` of
   them; only a real difference asks) and answers `move_preview_required` / `move_preview_stale` with the preview until
   `confirm` is its digest, then asks the guard `folder.move`; `folder.share` (`GET` and `POST`) is the artifact share
-  route's shape without guests and settings, checked whole, asking the guard `folder.share`; the audit actions are
-  `folder.create`, `folder.rename`, `folder.delete`, `folder.share`, `folder.join` and `folder.move`, and no
-  `share.changed` or `share.invited` event is sent. `/f/:id` serves the home page with `HomeBoot.folderPage`, and
-  `/s/<token>` of a folder link joins a signed-in person (`folderLinkVisit`). Both routers register all of it
-  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`). The site's home page draws its Artifacts tab with
-  the library page: `SiteLibrary` (`packages/shell/src/home/components/SiteLibrary.tsx`) wires `ArtifactsPage` to
+  route's shape without settings (its view lists the link's guests to the owner, and `guests` only removes them),
+  checked whole (`changeFolderShare`, which every caller hands its guard call), asking the guard `folder.share` with
+  `via`; the audit actions are `folder.create`, `folder.rename`, `folder.update`, `folder.delete`, `folder.share`,
+  `folder.join` and `folder.move`, and no `share.changed` or `share.invited` event is sent. Migration 15 adds
+  `folders.home_artifact` (`folders.update`'s `home`: an artifact directly in the folder; cleared, with an etag bump,
+  when it is moved out, trashed or deleted) and `folders.link_key` (unique per owner). **Pages** (`app/folder-page.ts`):
+  `/f/:id` serves the home artifact's reading view, or with no home or `?list` the home page with
+  `HomeBoot.folderPage` (a folder guest, who has no library, gets a server-written listing); `/f/:id/:item` is the
+  reading view, the Shell booted as `/a/` boots it with a server-written rail (`withRail`: the folder's name, All
+  contents, a `<details>` tree of what the person can open, a `popover` drawer below `NARROW_PX`, no script); an item
+  outside the subtree or not openable is a `302` to `/f/<id>`; no Open Graph tags, a generic title. **Guests**
+  (`OA_GUESTS` on): `/s/<token>` of a folder link joins an anonymous visitor by name (`folderGuestVisit`) as a `guests`
+  row whose `artifact_id` is the folder id, with a cookie per folder (`oa_fguest_<folder id>`, `__Host-` on https; at
+  most `MAX_FOLDER_GUEST_COOKIES` read, `core/auth/session.ts`); `authenticate` takes the page's `folderId`, and with an
+  artifact guest cookie too the link that gives more now wins (`guestStanding`). Such a principal is a `GuestPrincipal`
+  with `folder`; `sharedRole` gives it the folder role, sessions, page tokens and streams treat it as an artifact's
+  guest (the stream's known set is the subtree). Deleting the folder or resetting its link removes its guests. A
+  signed-in person joins with a `folder_guests` row (`folderLinkVisit`). **Discovery** says `live.folders` (`max` from
+  `FOLDER_LIMITS.folders`, `sign_in: true` when guests are off; a plugin's `capabilities.live.folders` is capped the same
+  way). **The Link** (`core/link/folders.ts`, `LINK_FOLDER_ROUTES`, `share` scope, `hello.features.folders`):
+  `link.folders` puts a computer's folder whole, found by owner and `link_key` (guard `folder.publish` first; `access`
+  only when it makes the folder, through `changeFolderShare` with `via: 'link'`; subfolders by key within the root's
+  subtree, a key used elsewhere 409; subfolders no longer sent deleted with `contents: 'up'`; items filed with no
+  preview to confirm, the guard `folder.move` and an audit entry when access changes; `remove` names artifacts the
+  computer took out, each moved to the top level by the same path while it is the caller's own and in the subtree
+  (trashed or not; any other id skipped silently); 201 when made);
+  `link.folders.stop` makes it restricted, removes its shares, turns its links off and forgets the keys of its subtree;
+  `link.folder.share` is the Share route for the caller's own folders. Both routers register all of it
+  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
+  the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
-  keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
+  with the site's name as the title (`siteWords`), Upload (button and drop) and the account (or Sign in) in
+  `headingTools`, and the site's links (`siteLinks(…, 'home')`) at the foot of the window. Its Settings
+  (`siteSections`, `siteSettings`) are the site's own sections in `settingsSections` (Types and Trash,
+  `components/SiteSettings.tsx`) and, when the site lets viewers use their own key, the shared Models, Access & limits
+  and Usage sections on the browser-kept model routes (`SettingsApi.browserKeys`); someone not signed in gets no
+  Settings and no folders. It keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
   Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
-  Not built: anonymous visitors opening a folder by its link, a link between a computer's folders and a site's, public
-  folders, and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
+  Not built: public folders and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
   it.
 - **Starting without an agent** (`libraryCall` in `packages/daemon/src/daemon.ts`): `artifacts.create` makes an
   artifact as `open-artifacts-home`, then clears `owner` and `createdBy`; it writes only `.artifact.json`, so `bootOf`
@@ -480,8 +534,7 @@ at a file that exists in this repository.
   (`packages/protocol/src/library.ts`) is the one list of which built-ins a home page's New starts blank
   (`docs`, `sheets`, `whiteboard`, `slides`, `design-system`) and which it makes as before for an agent (`design`, `data`,
   `motion`, `page`; a Page is never empty); the library page's type tiles (`libraryHost` in
-  `packages/shell/src/home/library/page.ts`, Desktop's `tileGroups`), a site's home page (`createGroupOf` in
-  `packages/shell/src/home/model.ts`) and the Shell's `EmptyArtifact` read it, and types people make are made empty,
+  `packages/shell/src/home/library/page.ts`, Desktop's `tileGroups`), and the Shell's `EmptyArtifact` read it, and types people make are made empty,
   for an agent. `artifacts.add { folder }` adds an artifact
   folder on this computer through `adoptFolder` (its `.artifact.json`, else a type's marker files; owned by nobody),
   answers a folder the library has already as it is (its owner kept), and refuses with `conflict` a moved folder whose
@@ -856,7 +909,8 @@ at a file that exists in this repository.
   `published_by`, `third_party_notice`), creates them (`scaffold` writes `.artifact.json` with `typeUid` and
   `typeSource`; instructions = notice + SKILL.md) and refuses a delisted one (`not_granted` to managers,
   `type_missing` otherwise); its initialize prompt names built-in types only. The Shell home (`lib/site-types.ts`,
-  `home/components/SiteTypes.tsx`) draws the Types tab (`cloud.siteTypes`) and the type page as text. The daemon
+  `home/components/SiteSettings.tsx`, `home/components/TypePage.tsx`) draws Settings → Types (`cloud.siteTypes`) and
+  the type page, in the library page's look, as text. The daemon
   installs from `https://<site>/t/<id>` (`siteTypePageOf`): `LinkHub.siteTypePackage` uses the remote of that exact
   origin (`LinkClient.typesArchive`), else the public `types.package` address without credentials
   (`fetchTypePackageAnswer`); 401/403/404 become `unauthorized` / `not_granted` / `not_found` with the fix, the

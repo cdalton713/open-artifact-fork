@@ -18,6 +18,24 @@ export interface FakeShareOptions {
   capabilities?: unknown;
   /** `false`: an older service, without `live_url` (a PATCH with it is 400 `invalid_request`, answers lack it). Default true. */
   liveUrl?: boolean;
+  /**
+   * Keep shared folders (`/api/v1/folders*`), each share's `visibility`, the folder limit (`max`, default 50) and usage
+   * in `/me`, and serve folder pages (`/f/<id>`, `/f/<id>/<share>`). Off by default: an older service.
+   */
+  folders?: boolean | { max?: number };
+}
+
+/** A shared folder the fake keeps (`folders`). */
+export interface FakeShareFolder {
+  id: string;
+  title: string;
+  description: string | null;
+  home: string | null;
+  status: 'live' | 'revoked';
+  folders: Array<{ key: string; name: string; parent: string | null }>;
+  items: Array<{ share: string; folder: string | null }>;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface FakeShareRequest {
@@ -66,6 +84,12 @@ export interface FakeShareServer {
   contentRequests: FakeContentRequest[];
   shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live_url?: string | null; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
   tokens: Map<string, unknown>;
+  /** Shared folders by id (with `folders`). */
+  folders: Map<string, FakeShareFolder>;
+  /** Each share's visibility, as it was made or last changed (with `folders`). */
+  visibility: Map<string, 'link' | 'folder'>;
+  /** Every folder call, in order (with `folders`). */
+  folderCalls: Array<{ method: string; path: string; body: unknown }>;
   /** `capabilities` in `GET /api/v1/me` from now on (`undefined`: none). */
   setCapabilities(capabilities: unknown): void;
   /** Approves the sign-in waiting (false when none waits). */

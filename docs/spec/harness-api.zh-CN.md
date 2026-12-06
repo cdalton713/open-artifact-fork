@@ -348,12 +348,41 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | 路由 | 请求体 | 回答 |
 | --- | --- | --- |
 | `GET /api/open-artifacts.folders` | | `{ folders, limits }`：每个文件夹的 `FolderView`，以及上限 `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
-| `POST /api/open-artifacts.folders.create` | `{ name, parentId? }`（`parentId` 不写或为 `null`：最上层） | 201 `{ folder }` |
-| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, etag? }` | `{ folder }`；检查后名称没变就什么都不改 |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId?, description?, source?, follow?, artifacts? }`（`parentId` 不写或为 `null`：最上层） | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, etag? }` | `{ folder }`；检查后名称没变就什么都不改 |
 | `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`：上移了多少 |
-| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from? }`（`to`：文件夹 id，或 `null` 表示最上层） | `{ kind, id, folderId, folder? }`：它现在在哪，移动的文件夹则带上它现在的样子 |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }`（`to`：文件夹 id，或 `null` 表示最上层） | `{ kind, id, folderId, folder? }`：它现在在哪，移动的文件夹则带上它现在的样子 |
+| `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`：文件夹来源里不在任何文件夹的作品，新的在前，每项 `{ id, title, type, updatedAt, source }` |
+| `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`：跳过的不再推荐 |
 
-`FolderView` 是 `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can }`。`parentId` 在最上层时是 `null`。`path` 是它所在的各级文件夹，从上到下，每项 `{ id, name }`。`etag` 是字符串，文件夹每次写入都会变；在 `folders.update` 和 `folders.delete` 里原样作为 `etag` 传回，就能拒绝覆盖你没看到的改动。`shared` 在这台电脑的库里永远是 `false`。`can` 列出能对它做什么：`add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename`（还有 `share`，这台电脑的库从不给）。
+`FolderView` 是 `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home, source?, follow, suggested?, shares?, sharedBy?, ended? }`。`parentId` 在最上层时是 `null`。`path` 是它所在的各级文件夹，从上到下，每项 `{ id, name }`。`etag` 是字符串，文件夹每次写入都会变；在 `folders.update` 和 `folders.delete` 里原样作为 `etag` 传回，就能拒绝覆盖你没看到的改动。`can` 列出能对它做什么：`add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename`，分享打开且有站点接收文件夹时还有 `share`。在这台电脑上：
+
+- `description` 是最多 2,000 个字符的纯文本（否则 `folder_description_invalid`）；空的就清掉。
+- `home` 是直接放在文件夹里的一个作品，或 `null`（其他的答 `folder_home_invalid`）。
+- `source` 是 `{ kind: "project", project }`（磁盘上的一个文件夹）或 `{ kind: "session", harness, session }`。它里面不在任何文件夹的作品是 `suggested`（个数；`folders.suggestions` 列出它们）。`folders.create` 带 `source` 而不带 `artifacts` 时，会把来源里还不在任何文件夹的作品放进来；`artifacts`（id 或 URL）放进新文件夹，有一个不存在就什么都不建（`not_found`）。
+- `follow` 是 `suggest`（默认）、`auto`（来源通过 `Artifact` 工具新建、又不在任何文件夹的作品，放进用 `auto` 跟随它来源的最早的文件夹，记一行 `audit:`）或 `off`。带 `X-Open-Artifacts-Agent` 的调用方设 `auto` 会被拒绝（`not_granted`）。
+- 文件夹自己或它上层文件夹的某个分享包含它时，`shared` 为 true。`shares`（按站点）是文件夹自己的分享：`{ id, url, endpoint, sync, auto, allow_copy, updated_at, members, folders?, excluded?, behind?, behindBy?, unsent? }`。`sharedBy` 列出每个站点上它上层最近的分享，`{ site, id, name }`。`ended`（按站点）说明没经这台电脑停止就结束了的分享（`revoked`、`removed`、`gone`）。
+
+#### 分享文件夹
+
+这些路由把这台电脑作品库里的文件夹连同里面的一切分享到站点（`packages/daemon/src/folder-shares.ts`）。它们和 `shares.*` 一样把关：只接受命令行和 daemon 自己的页面（其他来源答 `403 not_granted`），除两个 `GET` 外，带 `X-Open-Artifacts-Agent` 的调用方一律被拒绝（`403 not_granted`）。每次改动记一行 `audit:`。
+
+| 路由 | 请求体 | 回答 |
+| --- | --- | --- |
+| `GET folders.share.facts?id=&site=[&sync=]` | | `FolderShareFacts`：方式（`sync`）、沿用的（`reused`）、要上传的（`uploads`）或要发布的（`publishes`）、子文件夹、跳过的（`skipped`）、占用的分享名额、`can_share` 和 `refusal` |
+| `GET folders.share.status?id=[&fresh=1]` | | `FolderShareStatus`：`{ folder, progress, live? }`；`fresh=1` 会从各个站点重新读它的分享 |
+| `POST folders.share` | `{ id, site?, sync?, allow_copy?, auto?, update?, access?, role? }` | 发送完成后答 `FolderShareStatus` |
+| `POST folders.share.settings` | `{ id, site, auto?, allow_copy?, sharing? }` | `FolderShareStatus`；`sharing` 是实时站点上的访问权限、成员和链接 |
+| `POST folders.share.stop` | `{ id, site }` | `FolderShareStatus` |
+| `POST folders.share.exclude` | `{ id, site, exclude?, include? }` | `FolderShareStatus`；排除的东西随下一次发送生效 |
+
+发到分享服务时，文件夹以快照方式发送：还没在那里的作品用 `visibility: "folder"`（没有自己的页面）上传，然后发送结构（`POST /folders` 或 `PUT /folders/<id>/items`；见[分享服务](share-service.zh-CN.md#共享文件夹)）。发到实时站点时，以 `link.folders` 发送（以文件夹 id 为键的 `LinkFolderPut`），里面还没在那里实时发布的作品先发布；`remove` 列出之前发送时放进去、现在已不在文件夹里的作品，站点把它们移到这个人在那里的作品库最上层。两种都不接收的站点答 `folders_unsupported`（400）。发送进度通过作品库事件流以 `{ type: "folders/progress", id, site, progress }` 发出。
+
+分享的 `auto` 打开时，人做的改动（名字、简介、主页、移进移出的作品、新版本）大约 30 秒后自动发送；除了 `follow: auto` 的来源自动归档的作品和人带 `publish: true` 移进来的作品，不会上传新东西。agent 做的改动从不发送。放进回收站的作品立刻离开所有分享，`artifacts.restore` 把它放回每一个。
+
+#### 共享文件夹的移动和删除
+
+让一项加入或离开共享文件夹（`folderMoveShares`）的 `folders.move` 会被 409 `move_preview_required` 拒绝，并在 `code`、`message` 旁带上 `preview`（`FolderMovePreview`：`gains`、`loses`、`from`、`to`、`sites`（离开的站点带 `leaves`）和 `digest`），直到请求把预览的 `digest` 当作 `confirm` 带上；`confirm` 不再是预览的 `digest` 时答 `move_preview_stale`，带现在的预览。这样的移动从其他来源发起会被拒绝。确认后，离开分享的东西立刻从站点撤下；加入分享的东西带 `publish: true` 时立刻发送，否则等着、不发送。带 `X-Open-Artifacts-Agent` 的调用方的移动不预览，也什么都不发送。`folders.delete` 删除已共享、或里面有已共享文件夹的文件夹，会被 409 `folder_shared` 拒绝。
 
 - 名称会去掉首尾空白；不能为空，不能含控制字符、不可见字符或换行分隔符（粘贴时常带进来的那些），不能超过 200 个码点。两个文件夹可以同名。
 - `folders.delete` 不带 `contents` 时只能删空文件夹（否则 `folder_not_empty`）。带 `contents: "up"` 时，里面的文件夹和作品先移到它的父文件夹（或最上层）。它从不删除任何作品。
@@ -374,8 +403,13 @@ WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` �
 | `folder_not_empty` | 409 | `folders.delete` 删一个有内容的文件夹，又没带 `contents: "up"` |
 | `folder_stale` | 409 | 传的 `etag` 已不是文件夹现在的 |
 | `moved_elsewhere` | 409 | 传的 `from` 不是这一项现在所在的位置 |
+| `folder_description_invalid` | 400 | 简介超过 2,000 个字符或不是文本 |
+| `folder_home_invalid` | 400 | 主页不是直接放在文件夹里的作品 |
+| `folder_shared` | 409 | `folders.delete` 删除已共享、或里面有已共享文件夹的文件夹 |
+| `move_preview_required`、`move_preview_stale` | 409 | 移进或移出共享文件夹而未确认（带 `preview`） |
+| `folders_unsupported` | 400 | `folders.share` 到不接收文件夹的站点 |
 
-`folders/changed`（[事件](#事件)）表示文件夹变了，请重新读一遍 `folders`。
+`folders/changed`（[事件](#事件)）表示文件夹变了（记录、推荐或分享），请重新读一遍 `folders`。
 
 ### 在站点上
 

@@ -85,7 +85,13 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   `folderId` of `artifacts.create`). A card's and a folder's menus have the page's Move to (into a library folder; no
   file moves) and Pin to sidebar / Unpin from sidebar (`pinToSidebar`); a card can be dragged onto a folder. The
   folder on screen is part of the Library tab's place in back and forward; a new window starts at the top level.
-  Folders have no link here (no `folderLink`: no address of this app opens one for anyone else).
+  Folders have no link here (no `folderLink`: no address of this app opens one for anyone else). A folder is shared
+  from its page as on the daemon's (its description, home page, source, the sharing dialog, the strips, Move and share
+  / Move only): `folders.create`, `folders.update` and `folders.move` carry the new fields, checked by the main
+  process, and the page's other folder routes go by name over `library:folders.call` (only the routes of
+  `FOLDER_ROUTES`, each with its method). A refusal keeps its code and the move's `preview`. The daemon sends a send's
+  progress (`folders/progress`) to its Library event stream only, so while connected the main process reads
+  `/api/open-artifacts.events` itself (with its token) and passes each one to the page as a library event.
 - **New dialog**: the two groups (each type with its icon), a title field, Create and open; a failed create says the
   daemon's reason in the dialog, which stays open. With a folder chosen in Settings, the app names the new artifact's
   folder itself, as the daemon would: `<folder>/<slug of the title>`, `-2`, `-3`… past one that exists and is not

@@ -32,7 +32,8 @@ GET https://artifacts.example.com/.well-known/open-artifacts
     "api": "https://artifacts.example.com/api/open-artifacts.link.",
     "access": ["restricted", "link", "public"],
     "roles": ["viewer", "commenter", "editor"],
-    "people": ["email", "domain", "group"]
+    "people": ["email", "domain", "group"],
+    "folders": { "max": 1000 }
   }
 }
 ```
@@ -64,6 +65,7 @@ GET https://artifacts.example.com/.well-known/open-artifacts
 | `people` | 可以按名字分享给哪几类人：`email`、`domain`、`group`。没有或为空：不能。Open Artifacts 主机列出 `OA_SHARE_PEOPLE` 允许的那几类（默认三类都有），一类都不允许时不写 `people`。 |
 | `copy` | 仅 `snapshot`：所有者可以让人做副本。 |
 | `guests` | 仅 `live`：`false` 表示链接只对登录了这个站点的人有效，没有人能填个名字就进来。没有：链接也让访客进来。面板这时写“登录后凭链接”。 |
+| `folders` | 可以在这里分享作品库文件夹。`max`：一个账号在这里最多能有多少个文件夹（没有：不设上限）。`sign_in: true`：文件夹的链接只对登录了这个站点的人有效；没有时，`snapshot` 让知道链接的任何人进来，`live` 按它的 `guests`。只写 `true` 等同于 `{}`。没有：这里不能分享文件夹。对 `live`，站点还会在 `link.hello` 里声明 `features.folders`，并接受 Link API 的文件夹调用。Open Artifacts 主机给出 `{"max": 1000}`，设了 `OA_GUESTS=false` 时带 `sign_in: true`。 |
 
 文档只说有哪些选项、各到什么程度。大小上限、类型这些细节，仍然由各协议自己的调用回答（`GET /api/v1/meta`、`link.hello`），这里不重复。
 

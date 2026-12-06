@@ -68,11 +68,24 @@
 | `PUT <upload_url>/<path>` | 一个文件，带 `x-oa-sha256`。最多同时 6 个；连接断开、服务器失败、`rate_limited`（按 `retry-after` 等待）、`checksum_mismatch` 和超时都会重试。 |
 | `PUT …/preview` | 不超过 1 MiB 的 PNG 或 JPEG（只在作品有这两种格式之一的最新缩略图时发送）。 |
 | `POST …/commit` | 让这个版本上线。`incomplete` 会列出 `missing` 的文件，补发后再提交一次。 |
-| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`、`live_url`）、停止、列出。 |
+| `GET`、`PATCH`、`DELETE /shares/<id>`；`GET /shares[?all=1]` | 读取、修改（`title`、`allow_copy`、`live_url`、`visibility`）、停止、列出。 |
+| `POST /folders`、`GET /folders[?all=1]`、`GET`、`PATCH`、`DELETE /folders/<id>`、`PUT /folders/<id>/items` | 共享文件夹：见[共享文件夹](#共享文件夹)。 |
 
 用户在同一站点上把快照换成实时作品、快照页面应跳转过去时，客户端发送 `live_url`（站点实时源上的地址）；换回快照时发送 `null`。早于这个字段的服务回答 `400 invalid_request`：客户端让分享保持原样，并说明它的链接仍显示快照。服务返回的 `live_url` 会和分享一起保存在本机。
 
 清单列出每个文件的 `path`、`size` 和 `sha256`，上传文件还有 `source` 和 `content_type`；它从不包含本机上的路径。上传文件的认法和类型服务器一样：`_blobs/<id>.<ext>`，或旁边有记录文件 `_blobs/<id>.json` 的裸文件 `_blobs/<id>`（`<id>` 是 32 个小写十六进制字符）。它列在 `_blob/<id>`，`source` 是它在文件夹里的路径，`content_type` 是类型服务器提供它时用的媒体类型（小写、不带参数）：`<id>.<ext>` 按扩展名；裸文件用记录里的 `contentType`，但只限白板接受的类型（PNG、JPEG、WebP、GIF、MP4、WebM、QuickTime），其他情况、包括记录读不出来时，都是 `application/octet-stream`。`_blobs/` 里的其他文件（裸上传文件的记录、同一个 id 的第二个文件）列在各自原来的路径上，所以一个 id 在 `_blob/<id>` 上不会有两个文件。以下路径会被拒绝（客户端会把它排除）：为空或超过 512 字节（UTF-8）；以 `/` 开头或结尾；有空的、`.` 或 `..` 段，或以点开头的段；含反斜杠或控制字符；以 `_oa/` 或 `_share/` 开头（不分大小写）。小写并做 Unicode NFC 后相同的两个路径不能同时分享。
+
+## 共享文件夹
+
+这台电脑作品库里的文件夹，可以作为一个链接、连同里面的一切，分享到接收文件夹的服务（它的发现文档声明 `snapshot.folders`；这时 `GET /me` 带 `limits.folders` 和 `usage.folders`）（`folders.share*`，见 [Harness API](harness-api.zh-CN.md#分享文件夹)）。客户端：
+
+1. 把结构里在那里还没有分享的每个作品，用带 `visibility: "folder"` 的 `POST /shares` 上传：它没有自己的页面（页面、复制链接和播放器都回 404），只能在它所在的文件夹里打开。已经在那里分享过的作品原样沿用。作品记录把这个分享存为它的 `share`，带 `visibility: "folder"`，所以更新它和自动更新都和普通分享一样。
+2. 发送结构：第一次用 `POST /folders`（`WebFolderCreate`：`title`、`description`、`home`（一个分享 id）、`folders`（每个子文件夹的 `key`，即库文件夹 id，它的 `name` 和父文件夹的 `key`）、`items`（每个作品的 `share` 和它所在文件夹的 `key`）），之后用 `PATCH /folders/<id>`（`title`、`description`、`home`）和 `PUT /folders/<id>/items`（整个结构）。服务已经没有的文件夹（`not_found`，或者不是 live 时的 `conflict`）会重新建。
+3. 忘掉服务结束的东西：`PUT …/items` 和 `DELETE /folders/<id>` 回答 `{ folder, revoked }`，即不再在任何 live 文件夹里、又没有自己页面的分享；客户端把它们从作品记录里清掉。
+
+文件夹的链接是 `<share origin>/f/<id>`，里面的作品是 `<share origin>/f/<id>/<share id>`。保存的是 `folders.json` 里文件夹的记录（`FolderRecord.shares[<site>]`：服务上的文件夹 id 和 URL、`members`（作品 id → 分享 id）、`folders`（key → 名字）、`excluded`、`sent`（上次发送的内容）、`auto`、`allow_copy`）。有了自己链接的分享（`PATCH` `visibility: "link"`）在它的文件夹停止分享后仍保留；用 `keepInFolders` 停掉的分享回到 `visibility: "folder"`。作品自己的分享被彻底停掉后，此后那个服务上的文件夹分享都不再放它（`excluded`）。
+
+服务的拒绝原样传出：`quota_exceeded`（`limit: "folders"`），`too_large`（`limit` 为 `folder_items`、`folder_folders` 或 `folder_depth`；`WEB_FOLDER_LIMITS`：50 个文件夹、500 个作品、200 个子文件夹、8 层），带 `share` 的 `not_found` 或 `conflict`。
 
 ## 复制链接
 
