@@ -70,7 +70,10 @@ See [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) f
 ## Releasing
 
 Every release gets a `CHANGELOG.md` entry written from commit history; the Publish to npm workflow refuses a tag
-without one and uses the entry as the GitHub release notes. A release is done when that workflow has passed. The
+without one and uses the entry as the GitHub release notes. The same run commits each agent plugin's build to the
+repository its app installs it from (`scripts/publish-plugin-repo.mjs --all`: `open-artifacts-claude-code`, `-codex`,
+`-copilot`, `-cursor`, `-devin`, `-zcode`, `-hermes`, `-agy`, `-grok`), the Orca plugin to `open-artifacts-orca` and the
+skill to `open-artifacts-skills`. A release is done when that workflow has passed. The
 website (open-artifacts.ai) is maintained outside this repository and is deployed separately after a release.
 
 1. Raise the version everywhere it is kept (`@openartifactsai/*` packages, `plugins/dsh`, `plugins/pi`, `plugins/omp`, `plugins/hermes`, every plugin

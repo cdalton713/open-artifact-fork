@@ -8,34 +8,47 @@ one local page where you view, edit and comment: `/open-artifacts slides …`, `
 ## Install
 
 `open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Settings → Agent apps**), but not
-whether it has the plugin or which version: that cannot be read from Devin's files, so check in Devin.
-`open-artifacts agents prepare devin` (Desktop: **Prepare the Folder**) assembles the plugin folder in
-`<home>/agent-plugins/devin/` for the steps below; `open-artifacts agents guide devin` prints them.
+whether it has the plugin or which version: that cannot be read from Devin's files, so check in Devin. Open Artifacts
+does not install into Devin; it gives the steps (`open-artifacts agents guide devin`, Desktop: **Steps**).
 
-Download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) and
-extract it to a permanent location. Then, signed in to Devin (`devin auth login`), install the `devin/` folder on this
-computer:
+Signed in to Devin (`devin auth login`), install the plugin from its
+[prebuilt repository](https://github.com/openartifactsai/open-artifacts-devin). Nothing is downloaded by hand:
 
 ```bash
-devin plugins install --local "/path/to/open-artifacts-plugins/devin"
+devin plugins install openartifactsai/open-artifacts-devin
 ```
 
-Devin lists what the plugin adds (the skill, the MCP server and the hooks) and asks you to trust it. A plugin from a
-local folder installs only with `--local`: it is linked to that folder and loads in new sessions of the Devin CLI
-and of Devin Desktop's local agent. `devin plugins list` shows it as `open-artifacts`; `/hooks` in a session lists its
-hooks.
+Devin lists what the plugin adds (the skill, the MCP server and the hooks) and asks you to trust it. It is added to
+your personal plugins and loads in new sessions of the Devin CLI and of Devin Desktop's local agent; with `--local`
+it is installed on this computer only. `devin plugins list` shows it as `open-artifacts`; `/hooks` in a session lists
+its hooks.
+
+The steps `open-artifacts agents guide devin` prints use a local folder instead of the repository, for a computer that
+cannot reach GitHub or to install the plugin that this Open Artifacts carries. `open-artifacts agents prepare devin`
+(Desktop: **Prepare the Folder**) assembles that folder in `<home>/agent-plugins/devin/` from the plugin Open Artifacts
+carries (nothing is downloaded), and the last step is `devin plugins install --local <that folder>`.
+
+Without network access to GitHub and without Open Artifacts, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+extract it to a permanent location and install its `devin/` folder:
+`devin plugins install --local "/path/to/open-artifacts-plugins/devin"`. A plugin from a local folder installs only
+with `--local`, and is linked to that folder.
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP, then start a new session. A `--local`
-install reads the folder it was linked to, so there is nothing to reinstall. To move it elsewhere, run
-`devin plugins remove open-artifacts --local` and install the new path.
+```bash
+devin plugins update open-artifacts
+```
+
+Then start a new session. An install from a local folder reads the folder it was linked to: after updating Open
+Artifacts, run `open-artifacts agents prepare devin` again (Desktop: **Prepare the Folder**) to bring the prepared
+folder up to date, or replace the extracted folder at the same path with the one from the new ZIP. To move from the ZIP to the repository, run
+`devin plugins remove open-artifacts --local`, then follow [Install](#install).
 
 ## Switching from `open-artifact`
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch, remove the old plugin, then install the new `devin/` folder as in [Install](#install):
+To switch, remove the old plugin, then install `open-artifacts` as in [Install](#install):
 
 ```bash
 devin plugins remove open-artifact --local

@@ -3,7 +3,8 @@
 # so bump the versions you want released, then push a tag (v0.2.0) or run the workflow by hand.
 #
 # On a tag, CHANGELOG.md must have that version's entry (written from `node scripts/changelog.mjs`): the run stops
-# before publishing without one. The GitHub release gets those notes and a prebuilt plugin bundle.
+# before publishing without one. The GitHub release gets those notes and a prebuilt plugin bundle. The run then
+# commits each plugin's build to the repository its app installs it from, and the skill to the skills repository.
 #
 # npm signs in by trusted publishing (OIDC): each package names this repository and this file as its trusted
 # publisher on npmjs.com (`npm trust github <package> --file publish-npm.yml --repo openartifactsai/open-artifacts --allow-publish`).
@@ -95,29 +96,31 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "$bundle" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
           fi
 
-      - name: Sync Antigravity plugin repo
+      # Each agent plugin's own repository (scripts/publish-plugin-repo.mjs has the table). A repository with no
+      # deploy key or token here is skipped with a notice; one that fails does not stop the others.
+      - name: Sync plugin repos
         if: github.ref_type == 'tag' && !inputs.dry-run
         env:
+          PLUGIN_REPOS_TOKEN: ${{ secrets.PLUGIN_REPOS_TOKEN }}
           ANTIGRAVITY_DEPLOY_KEY: ${{ secrets.ANTIGRAVITY_DEPLOY_KEY }}
           ANTIGRAVITY_REPO_TOKEN: ${{ secrets.ANTIGRAVITY_REPO_TOKEN }}
-        run: |
-          if [[ -z "$ANTIGRAVITY_DEPLOY_KEY" && -z "$ANTIGRAVITY_REPO_TOKEN" ]]; then
-            echo "::notice::Neither ANTIGRAVITY_DEPLOY_KEY nor ANTIGRAVITY_REPO_TOKEN is set; skipping sync to openartifactsai/open-artifacts-agy."
-            exit 0
-          fi
-          node scripts/publish-antigravity-repo.mjs --version "$GITHUB_REF_NAME"
-
-      - name: Sync Grok Build plugin repo
-        if: github.ref_type == 'tag' && !inputs.dry-run
-        env:
           GROK_PLUGIN_DEPLOY_KEY: ${{ secrets.GROK_PLUGIN_DEPLOY_KEY }}
           GROK_PLUGIN_REPO_TOKEN: ${{ secrets.GROK_PLUGIN_REPO_TOKEN }}
-        run: |
-          if [[ -z "$GROK_PLUGIN_DEPLOY_KEY" && -z "$GROK_PLUGIN_REPO_TOKEN" ]]; then
-            echo "::notice::Neither GROK_PLUGIN_DEPLOY_KEY nor GROK_PLUGIN_REPO_TOKEN is set; skipping sync to openartifactsai/open-artifacts-grok."
-            exit 0
-          fi
-          node scripts/publish-grok-repo.mjs --version "$GITHUB_REF_NAME"
+          CLAUDE_CODE_PLUGIN_DEPLOY_KEY: ${{ secrets.CLAUDE_CODE_PLUGIN_DEPLOY_KEY }}
+          CLAUDE_CODE_PLUGIN_REPO_TOKEN: ${{ secrets.CLAUDE_CODE_PLUGIN_REPO_TOKEN }}
+          CODEX_PLUGIN_DEPLOY_KEY: ${{ secrets.CODEX_PLUGIN_DEPLOY_KEY }}
+          CODEX_PLUGIN_REPO_TOKEN: ${{ secrets.CODEX_PLUGIN_REPO_TOKEN }}
+          COPILOT_PLUGIN_DEPLOY_KEY: ${{ secrets.COPILOT_PLUGIN_DEPLOY_KEY }}
+          COPILOT_PLUGIN_REPO_TOKEN: ${{ secrets.COPILOT_PLUGIN_REPO_TOKEN }}
+          CURSOR_PLUGIN_DEPLOY_KEY: ${{ secrets.CURSOR_PLUGIN_DEPLOY_KEY }}
+          CURSOR_PLUGIN_REPO_TOKEN: ${{ secrets.CURSOR_PLUGIN_REPO_TOKEN }}
+          DEVIN_PLUGIN_DEPLOY_KEY: ${{ secrets.DEVIN_PLUGIN_DEPLOY_KEY }}
+          DEVIN_PLUGIN_REPO_TOKEN: ${{ secrets.DEVIN_PLUGIN_REPO_TOKEN }}
+          ZCODE_PLUGIN_DEPLOY_KEY: ${{ secrets.ZCODE_PLUGIN_DEPLOY_KEY }}
+          ZCODE_PLUGIN_REPO_TOKEN: ${{ secrets.ZCODE_PLUGIN_REPO_TOKEN }}
+          HERMES_PLUGIN_DEPLOY_KEY: ${{ secrets.HERMES_PLUGIN_DEPLOY_KEY }}
+          HERMES_PLUGIN_REPO_TOKEN: ${{ secrets.HERMES_PLUGIN_REPO_TOKEN }}
+        run: node scripts/publish-plugin-repo.mjs --all --skip-unauthenticated --version "$GITHUB_REF_NAME"
 
       - name: Sync Orca plugin repo
         if: github.ref_type == 'tag' && !inputs.dry-run

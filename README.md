@@ -70,12 +70,14 @@ file format, `artifact-type.json` describes it to hosts, and `scripts/` (built) 
 
 ### 1. As a plugin in your agent app (recommended)
 
-Install **Node.js 22.18+**, then download `open-artifacts-plugins.zip` from the **Assets** section of a
-[GitHub Release](https://github.com/openartifactsai/open-artifacts/releases). Extract it to a permanent location and use the
-extracted `open-artifacts-plugins/` folder in the steps below. The plugins include the skill, daemon and editors.
-DeepSeek Harness installs its prebuilt package directly from npm.
+Install **Node.js 22.18+**, then install the plugin for your app from its own prebuilt repository or npm package:
+there is nothing to download by hand, and the plugins include the skill, daemon and editors. Without network access
+to GitHub, download `open-artifacts-plugins.zip` from the **Assets** section of a
+[GitHub Release](https://github.com/openartifactsai/open-artifacts/releases) instead, extract it to a permanent location, and
+follow the ZIP steps in your app's guide.
 
-Or let Open Artifacts do it. With Open Artifacts Desktop (**Settings → Agent apps**) or the command line
+If you already have Open Artifacts, let it do this instead, from the plugin it carries (nothing is downloaded, and it
+works offline). With Open Artifacts Desktop (**Settings → Agent apps**) or the command line
 (`npm install -g @openartifactsai/cli`), it finds your agent apps, shows the plugin version in each, and installs,
 updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor and Antigravity:
 
@@ -86,29 +88,33 @@ open-artifacts agents install claude-code
 
 For the other apps (Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode) it shows what it can read of their state and
 prints the steps (`open-artifacts agents guide <app>`) for you to follow, and for Hermes, Devin and ZCode prepares the
-plugin folder they use (`open-artifacts agents prepare <app>`); the table below is the same by hand. [Install and upgrade](plugins/README.md#install-and-upgrade) has the details.
+plugin folder they use (`open-artifacts agents prepare <app>`). The table below is the other way, from each plugin's
+own repository with the app's own commands. Keep to one way per computer;
+[Install and upgrade](plugins/README.md#install-and-upgrade) has the details, including what happens when you switch.
 
 | Agent app | Install |
 |---|---|
-| [Claude Code](plugins/claude-code/README.md) (CLI, desktop, IDE) | Add the extracted root as a marketplace, then install `open-artifacts@open-artifacts`. |
-| [Codex](plugins/codex/README.md) (CLI, app) and ChatGPT desktop | Add the extracted root with `codex plugin marketplace add`, then install **Open Artifacts** in Plugins. |
-| [Cursor](plugins/cursor/README.md) | Copy the extracted `cursor/` folder to `~/.cursor/plugins/local/open-artifacts`, then run **Developer: Reload Window**. |
-| [GitHub Copilot](plugins/copilot/README.md) CLI | Add the extracted root as a marketplace, then install `open-artifacts@open-artifacts`. |
-| [GitHub Copilot](plugins/copilot/README.md) in VS Code | Run **Chat: Install Plugin from Source** and select the extracted `copilot/` folder. |
+| [Claude Code](plugins/claude-code/README.md) (CLI, desktop, IDE) | Run `claude plugin marketplace add openartifactsai/open-artifacts-claude-code`, then `claude plugin install open-artifacts@open-artifacts`. |
+| [Codex](plugins/codex/README.md) (CLI, app) and ChatGPT desktop | Run `codex plugin marketplace add openartifactsai/open-artifacts-codex`, then install **Open Artifacts** in Plugins. |
+| [Cursor](plugins/cursor/README.md) | Run `git clone --depth 1 https://github.com/openartifactsai/open-artifacts-cursor ~/.cursor/plugins/local/open-artifacts`, then run **Developer: Reload Window**. |
+| [GitHub Copilot](plugins/copilot/README.md) CLI | Run `copilot plugin marketplace add openartifactsai/open-artifacts-copilot`, then `copilot plugin install open-artifacts@open-artifacts`. |
+| [GitHub Copilot](plugins/copilot/README.md) in VS Code | Clone `https://github.com/openartifactsai/open-artifacts-copilot`, run **Chat: Install Plugin from Source** and select the cloned folder. |
 | [Antigravity](plugins/antigravity/README.md) | Run `agy plugin install https://github.com/openartifactsai/open-artifacts-agy` (or copy the extracted `antigravity/` folder to `~/.gemini/config/plugins/open-artifacts`), then restart the app. |
 | [Grok Build](plugins/grok/README.md) | Run `grok plugin install openartifactsai/open-artifacts-grok --trust` (or `grok plugin install` the extracted `grok/` folder), then start a new `grok` session. |
-| [ZCode](plugins/zcode/README.md) | In Plugin Marketplace, add the extracted `zcode/` folder as a plugin marketplace, then install **Open Artifacts** from the listing. |
-| [Devin](plugins/devin/README.md) (CLI, Devin Desktop) | Run `devin plugins install --local "/path/to/open-artifacts-plugins/devin"`, then start a new session. |
+| [ZCode](plugins/zcode/README.md) | Clone `https://github.com/openartifactsai/open-artifacts-zcode` to a permanent location, add that folder as a plugin marketplace in Plugin Marketplace, then install **Open Artifacts** from the listing. |
+| [Devin](plugins/devin/README.md) (CLI, Devin Desktop) | Run `devin plugins install openartifactsai/open-artifacts-devin`, then start a new session. |
 | [Orca](plugins/orca/README.md) (1.4.276+) | Alongside your agents' own plugins: run `orca plugin install https://github.com/openartifactsai/open-artifacts-orca`, then run it again with the `--approve <fingerprint>` it prints to approve the access it lists. |
 | [ChatGPT on the web](plugins/chatgpt/README.md) | Run the prebuilt connector from the extracted `chatgpt/` folder and connect it over HTTPS. |
 | [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | In Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI, run `dsh plugin --profile web add dsh-open-artifacts` for the web profile. |
 | [Pi](plugins/pi/README.md) | Run `pi install npm:pi-open-artifacts`, then start a new Pi session. |
 | [OMP](plugins/omp/README.md) | Run `omp plugin install npm:omp-open-artifacts`, then start a new OMP session. |
-| [Hermes Agent](plugins/hermes/README.md) | Link the extracted `hermes/` folder as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
+| [Hermes Agent](plugins/hermes/README.md) | Clone `https://github.com/openartifactsai/open-artifacts-hermes` as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
 
-To upgrade, run `open-artifacts agents update --all` (for the apps it installs in one command), or download the new
-ZIP, replace the extracted folder at the same path, and follow your app's update steps in the linked guide. If your marketplace still points to a source checkout, register the extracted
-folder using the migration steps in your app's guide.
+To upgrade, run your app's update command from the linked guide (`claude plugin update`, `codex plugin marketplace
+upgrade`, `copilot plugin update`, `devin plugins update`, `git pull` in a cloned folder): each release updates these
+repositories. If you installed with `open-artifacts agents install`, run `open-artifacts agents update --all` after
+updating Open Artifacts instead. If you installed from the ZIP or a source checkout, the guide's Upgrade section says
+how to switch to the repository, or how to replace the extracted folder with the new ZIP's.
 
 Coming from Open Artifact (0.22 and earlier), whose plugins were named `open-artifact`: the old plugin keeps
 working, and its runtime keeps updating, until you switch. To switch, run `open-artifacts agents migrate <app>`, or
@@ -236,7 +242,10 @@ JavaScript with type declarations), `@openartifactsai/cli` (the `open-artifacts`
    compare link at the bottom.
 3. Commit, then push a tag (`v0.9.0`). The [Publish to npm](.github/workflows/publish-npm.yml) workflow requires a
    changelog entry for the tag. It publishes new package versions through npm trusted publishing, attaches
-   `open-artifacts-plugins.zip` to the tag's GitHub release and uses the changelog entry as its release notes. The
+   `open-artifacts-plugins.zip` to the tag's GitHub release and uses the changelog entry as its release notes. It
+   then commits each plugin's build to the repository its app installs it from (`open-artifacts-claude-code`,
+   `-codex`, `-copilot`, `-cursor`, `-devin`, `-zcode`, `-hermes`, `-agy`, `-grok`, `-orca`) and the skill to
+   `open-artifacts-skills`, tagged with the version, so installed plugins update with their app's own command. The
    website is maintained outside this repository and is deployed separately after a release.
 
 A package npm doesn't have yet is claimed once from a computer before its first release:

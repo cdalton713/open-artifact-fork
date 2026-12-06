@@ -5,8 +5,9 @@ and comment. Ask for `/open-artifacts slides …`, `design …`, `whiteboard …
 
 ## Install
 
-One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
-Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
+Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
+**Settings → Agent apps** (**Install**). It is the same version as your command line or Desktop, and nothing is
+downloaded:
 
 ```bash
 open-artifacts agents install codex
@@ -17,32 +18,43 @@ add` and `codex plugin add` for you, from a folder it keeps in `<home>/agent-plu
 the plugin's hooks in `/hooks`. `open-artifacts agents list` shows the installed version and whether it needs an
 update. Node.js 22.18+ must be installed.
 
-By hand:
-
-With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
-and extract it to a permanent location. Register the extracted folder using the [Codex CLI](https://developers.openai.com/codex/cli/):
+Or install it from the plugin's repository with the [Codex CLI](https://developers.openai.com/codex/cli/). With
+Node.js 22.18+ installed, add the [prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-codex)
+as a marketplace. Nothing is downloaded by hand:
 
 ```bash
-codex plugin marketplace add "/path/to/open-artifacts-plugins"
+codex plugin marketplace add openartifactsai/open-artifacts-codex
 ```
 
 Then install **Open Artifacts** from `/plugins` in the Codex CLI or the Plugins tab of the Codex or ChatGPT desktop app
 (or `codex plugin add open-artifacts@open-artifacts`), and start a new session. Codex runs plugin hooks only once you
 approve them in `/hooks` (again after each update); the tools work before that.
 
+Without network access to GitHub, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+extract it to a permanent location and register that folder instead:
+`codex plugin marketplace add "/path/to/open-artifacts-plugins"`.
+
 ## Upgrade
 
-`open-artifacts agents update codex` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
-updates every app whose plugin is older), then restart Codex and approve the hooks in `/hooks` again: Codex asks after
-every update. `agents uninstall codex` removes it. If the plugin came from another folder, the command asks for
-`--replace`.
+From Open Artifacts: `open-artifacts agents update codex` (or **Update** in Desktop's **Settings → Agent apps**;
+`agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then restart
+Codex and approve the hooks in `/hooks` again: Codex asks after every update. `agents uninstall codex` removes it. If
+the plugin was installed from the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree:
+Desktop asks, and the command needs `--replace`.
 
-By hand: replace the extracted folder at the same path with the one from the new ZIP. Restart the desktop app to refresh
-the plugin. You can also run `codex plugin add open-artifacts@open-artifacts` again. Start a new session after updating.
+From the repository, with Codex's own command:
 
-If you originally registered a checkout's `dist/plugins` directory, run
-`codex plugin marketplace remove open-artifacts` once, then follow the installation steps to register the extracted
-folder and install the plugin from there.
+```bash
+codex plugin marketplace upgrade open-artifacts
+```
+
+This fetches the newest release and updates the installed plugin. Restart the desktop app to refresh the plugin, and
+start a new session.
+
+If you registered the extracted ZIP or a checkout's `dist/plugins` directory, run
+`codex plugin marketplace remove open-artifacts` once, then follow [Install](#install) to switch to the repository.
+To stay on the ZIP, replace the extracted folder at the same path with the one from the new ZIP and run
+`codex plugin add open-artifacts@open-artifacts` again.
 
 ## Switching from `open-artifact`
 
@@ -50,8 +62,7 @@ Up to 0.22 the plugin was named `open-artifact`. It keeps working until you swit
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
 To switch, run `open-artifacts agents migrate codex` (Desktop: **Migrate**), which removes the old plugin and installs
 the new one. By hand, remove the old plugin and its catalog (or uninstall **Open Artifact** in `/plugins` or the
-Plugins tab),
-then follow [Install](#install) with the new ZIP:
+Plugins tab), then follow [Install](#install):
 
 ```bash
 codex plugin remove open-artifact@open-artifact

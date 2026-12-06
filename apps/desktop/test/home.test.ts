@@ -11,7 +11,8 @@ import type { TestProfile } from './lib/env.ts';
  * blank doc that opens in its editor (typing reaches its folder) and an empty design that opens on the Shell's
  * hand-to-an-agent prompt, back and forward go over the tabs, the sidebar collapses (and stays so in the app's
  * settings), Search brings the library forward with its search field focused, the daemon's token is nowhere the
- * page can reach, and an agent's artifacts say their project, which the filter's Project submenu narrows the library to.
+ * page can reach, a link of the page that asks for a new window (a share's Open) goes to the system browser, and an agent's
+ * artifacts say their project, which the filter's Project submenu narrows the library to.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
@@ -331,6 +332,37 @@ describe('the home page, the sidebar and the tab bar', () => {
     await fill('.oa-search input', 'Budget');
     assert.ok(await waitFor(`!!(${card('2027 Budget')}) && !(${card('Ferry timetable')})`), 'the search did not filter');
     await fill('.oa-search input', '');
+  });
+
+  it("a link of the page that opens a new window (a share's Open, a sign-in page) goes to the system browser, and no window opens", T, async () => {
+    const pages = async () => (await app.cdp.targets()).filter((target) => target.type === 'page').length;
+    const before = await pages();
+    // As the page's own links are written (`<a target="_blank" rel="noopener noreferrer">`), clicked as a person would.
+    const click = (href: string) =>
+      run<boolean>(`(() => {
+        const a = document.createElement('a');
+        a.href = ${js(href)};
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        return true;
+      })()`);
+    assert.equal(await click('https://share.example.org/f/1623fqr8xuhimeixu4ej'), true);
+    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] external https://share.example.org/f/1623fqr8xuhimeixu4ej')), 10_000), app.lines.join('\n'));
+    // Only http(s) leaves the app, and a password in the address is dropped first.
+    assert.equal(await click('file:///etc/hosts'), true);
+    assert.equal(await click('https://user:pw@share.example.org/x?token=secret'), true);
+    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] external https://share.example.org/x')), 10_000), app.lines.join('\n'));
+    assert.ok(app.lines.some((line) => line.includes('[desktop] blocked external')), app.lines.join('\n'));
+    assert.equal(
+      app.lines.some((line) => line.includes('/etc/hosts') || line.includes('user:pw') || line.includes('token=secret')),
+      false,
+      app.lines.filter((line) => line.includes('external')).join('\n'),
+    );
+    assert.equal(await pages(), before, 'a window was opened');
+    assert.equal(await run<boolean>('location.pathname.endsWith("/renderer/index.html")'), true, 'the page navigated away');
   });
 
   it("the daemon's token is nowhere the page can reach", T, async () => {

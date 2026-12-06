@@ -65,35 +65,49 @@ Artifact をその一部にできます。エージェントは自身のツー�
 
 ### 1. エージェントアプリのプラグインとして使う（推奨）
 
-**Node.js 22.18+** をインストールしてから、
-[GitHub Release](https://github.com/openartifactsai/open-artifacts/releases) の **Assets** セクションから `open-artifacts-plugins.zip` をダウンロードします。恒久的な場所に展開し、
-以下の手順では展開した `open-artifacts-plugins/` フォルダーを使ってください。プラグインには skill、デーモン、エディターが含まれています。
-DeepSeek Harness は、ビルド済みのパッケージを npm から直接インストールします。
+**Node.js 22.18+** をインストールしてから、お使いのアプリ用のプラグインを、専用のビルド済みリポジトリーまたは npm パッケージからインストールします。
+手動でダウンロードするものはなく、プラグインには skill、デーモン、エディターが含まれています。GitHub に接続できない場合は、
+[GitHub Release](https://github.com/openartifactsai/open-artifacts/releases) の **Assets** セクションから `open-artifacts-plugins.zip` をダウンロードして恒久的な場所に展開し、
+各アプリのガイドにある ZIP の手順に従ってください。
+
+すでに Open Artifacts がある場合は、Open Artifacts 自身が持っているプラグインを使って、これを代わりに任せることもできます（ダウンロードは不要で、オフラインでも動きます）。
+Open Artifacts Desktop（**Settings → Agent apps**）またはコマンドライン（`npm install -g @openartifactsai/cli`）を使うと、コンピューター上のエージェントアプリを見つけ、
+それぞれのプラグインのバージョンを表示し、Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor、Antigravity のプラグインをインストール、更新、削除できます。
+
+```bash
+open-artifacts agents list
+open-artifacts agents install claude-code
+```
+
+そのほかのアプリ（Hermes、Devin、Pi、OMP、DeepSeek Harness、Orca、ZCode）では、読み取れる状態を表示し、手順（`open-artifacts agents guide <app>`）を示すので、それに従って操作します。
+Hermes、Devin、ZCode では、使うプラグインフォルダーも用意できます（`open-artifacts agents prepare <app>`）。下の表は、もう一つの方法で、各プラグイン専用のリポジトリーからアプリ自身のコマンドでインストールします。
+1 台のコンピューターでは、どちらか一方に統一してください。切り替えたときの動作は [Install and upgrade](plugins/README.md#install-and-upgrade) にあります。
 
 | エージェントアプリ | インストール |
 |---|---|
-| [Claude Code](plugins/claude-code/README.md)（CLI、デスクトップ、IDE） | 展開したルートをマーケットプレイスとして追加し、`open-artifacts@open-artifacts` をインストールします。 |
-| [Codex](plugins/codex/README.md)（CLI、アプリ）と ChatGPT デスクトップ | `codex plugin marketplace add` で展開したルートを追加し、Plugins で **Open Artifacts** をインストールします。 |
-| [Cursor](plugins/cursor/README.md) | 展開した `cursor/` フォルダーを `~/.cursor/plugins/local/open-artifacts` にコピーし、**Developer: Reload Window** を実行します。 |
-| [GitHub Copilot](plugins/copilot/README.md) CLI | 展開したルートをマーケットプレイスとして追加し、`open-artifacts@open-artifacts` をインストールします。 |
-| VS Code の [GitHub Copilot](plugins/copilot/README.md) | **Chat: Install Plugin from Source** を実行し、展開した `copilot/` フォルダーを選びます。 |
+| [Claude Code](plugins/claude-code/README.md)（CLI、デスクトップ、IDE） | `claude plugin marketplace add openartifactsai/open-artifacts-claude-code` を実行し、続けて `claude plugin install open-artifacts@open-artifacts` を実行します。 |
+| [Codex](plugins/codex/README.md)（CLI、アプリ）と ChatGPT デスクトップ | `codex plugin marketplace add openartifactsai/open-artifacts-codex` を実行し、Plugins で **Open Artifacts** をインストールします。 |
+| [Cursor](plugins/cursor/README.md) | `git clone --depth 1 https://github.com/openartifactsai/open-artifacts-cursor ~/.cursor/plugins/local/open-artifacts` を実行し、**Developer: Reload Window** を実行します。 |
+| [GitHub Copilot](plugins/copilot/README.md) CLI | `copilot plugin marketplace add openartifactsai/open-artifacts-copilot` を実行し、続けて `copilot plugin install open-artifacts@open-artifacts` を実行します。 |
+| VS Code の [GitHub Copilot](plugins/copilot/README.md) | `https://github.com/openartifactsai/open-artifacts-copilot` をクローンし、**Chat: Install Plugin from Source** を実行して、クローンしたフォルダーを選びます。 |
 | [Antigravity](plugins/antigravity/README.md) | `agy plugin install https://github.com/openartifactsai/open-artifacts-agy` を実行する（または展開した `antigravity/` フォルダーを `~/.gemini/config/plugins/open-artifacts` にコピーする）してから、アプリを再起動します。 |
 | [Grok Build](plugins/grok/README.md) | `grok plugin install openartifactsai/open-artifacts-grok --trust` を実行し（または展開した `grok/` フォルダーを `grok plugin install` でインストールし）、新しい `grok` セッションを始めます。 |
-| [ZCode](plugins/zcode/README.md) | Plugin Marketplace で、展開した `zcode/` フォルダーをプラグインマーケットプレイスとして追加し、一覧から **Open Artifacts** をインストールします。 |
-| [Devin](plugins/devin/README.md)（CLI、Devin Desktop） | `devin plugins install --local "/path/to/open-artifacts-plugins/devin"` を実行し、新しいセッションを始めます。 |
+| [ZCode](plugins/zcode/README.md) | `https://github.com/openartifactsai/open-artifacts-zcode` を恒久的な場所にクローンし、Plugin Marketplace でそのフォルダーをプラグインマーケットプレイスとして追加して、一覧から **Open Artifacts** をインストールします。 |
+| [Devin](plugins/devin/README.md)（CLI、Devin Desktop） | `devin plugins install openartifactsai/open-artifacts-devin` を実行し、新しいセッションを始めます。 |
 | [Orca](plugins/orca/README.md)（1.4.276 以降） | 各エージェント自身のプラグインと併用します。`orca plugin install https://github.com/openartifactsai/open-artifacts-orca` を実行し、表示されるアクセス権を確認してから、出力された `--approve <fingerprint>` を付けてもう一度実行します。 |
 | [Web 版の ChatGPT](plugins/chatgpt/README.md) | 展開した `chatgpt/` フォルダーにあるビルド済みのコネクターを実行し、HTTPS で接続します。 |
 | [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | Plugins で **Add plugin** を選び、npm パッケージとして `dsh-open-artifacts` を入力します。CLI では、Web プロファイル向けに `dsh plugin --profile web add dsh-open-artifacts` を実行します。 |
 | [Pi](plugins/pi/README.md) | `pi install npm:pi-open-artifacts` を実行してから、Pi の新しいセッションを始めます。 |
 | [OMP](plugins/omp/README.md) | `omp plugin install npm:omp-open-artifacts` を実行してから、OMP の新しいセッションを始めます。 |
-| [Hermes Agent](plugins/hermes/README.md) | 展開した `hermes/` フォルダーを `~/.hermes/plugins/open-artifacts` としてリンクし、`hermes plugins enable open-artifacts` を実行してから、`hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` でターンの開始を許可します。 |
+| [Hermes Agent](plugins/hermes/README.md) | `https://github.com/openartifactsai/open-artifacts-hermes` を `~/.hermes/plugins/open-artifacts` としてクローンし、`hermes plugins enable open-artifacts` を実行してから、`hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` でターンの開始を許可します。 |
 
-アップグレードするには、新しい ZIP をダウンロードして、展開済みのフォルダーを同じパスで置き換え、リンク先のガイドにある
-アプリごとの更新手順に従ってください。マーケットプレイスがまだソースのチェックアウトを指している場合は、アプリのガイドにある移行手順で
-展開したフォルダーを登録してください。
+アップグレードするには、リンク先のガイドにあるアプリごとの更新コマンド（`claude plugin update`、`codex plugin marketplace upgrade`、
+`copilot plugin update`、`devin plugins update`、クローンしたフォルダーでは `git pull`）を実行してください。これらのリポジトリーはリリースのたびに更新されます。
+`open-artifacts agents install` でインストールした場合は、Open Artifacts を更新したあとに `open-artifacts agents update --all` を実行します。
+ZIP またはソースのチェックアウトからインストールした場合は、ガイドの Upgrade の節に、リポジトリーへの切り替え方と、新しい ZIP で展開済みフォルダーを置き換える方法があります。
 
 Open Artifact（0.22 以前、プラグイン名は `open-artifact`）から移る場合：切り替えるまで古いプラグインはそのまま動き、
-ランタイムも自動で更新され続けます。切り替えは、古いプラグインをアンインストールしてから、上の表のとおり `open-artifacts` を
+ランタイムも自動で更新され続けます。切り替えは、`open-artifacts agents migrate <app>` を実行するか、古いプラグインをアンインストールしてから、上の表のとおり `open-artifacts` を
 インストールします。詳しくは [Switching from the `open-artifact` plugin](plugins/README.md#switching-from-the-open-artifact-plugin)、
 アプリごとのコマンドは各ガイドにあります。
 
@@ -130,7 +144,9 @@ DeepSeek Harness では、新しいバージョンが提供されたら、Open A
 npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
-`npx skills update` でアップグレードします。各リリースは [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
+`npx skills update` でアップグレードします。Open Artifacts 自身でも skill をインストールできます。`open-artifacts agents skill install --global`（`~/.agents/skills` に完全なコピー）、
+または `open-artifacts agents skill install --project <folder>`（プロジェクト用の小さな `SKILL.md`で、コミットしても安全）です。
+詳しくは [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill) を参照してください。各リリースは [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
 にコミットされ、`vX.Y.Z` タグが付きます。Skills CLI を使わない場合は、展開したプラグインバンドルから
 `codex/skills/open-artifacts/` をエージェントの skill ディレクトリにコピーします。展開したバンドルのルートで、次を試せます。
 
@@ -206,6 +222,9 @@ JavaScript にコンパイル）、`@openartifactsai/cli`（デーモンを同�
 3. コミットしてから、タグ（`v0.9.0`）をプッシュします。[Publish to npm](.github/workflows/publish-npm.yml) ワークフローは、
    そのタグの変更履歴のエントリーを必須とします。npm の trusted publishing で新しいバージョンのパッケージを公開し、
    タグの GitHub リリースに `open-artifacts-plugins.zip` を添付して、変更履歴のエントリーをリリースノートとして使います。
+   続いて、各プラグインのビルドを、アプリがインストール元にするリポジトリー（`open-artifacts-claude-code`、`-codex`、`-copilot`、
+   `-cursor`、`-devin`、`-zcode`、`-hermes`、`-agy`、`-grok`、`-orca`）に、skill を `open-artifacts-skills` にコミットし、
+   バージョンのタグを付けます。インストール済みのプラグインは、各アプリの更新コマンドで更新できます。
    ウェブサイトはこのリポジトリの外で管理され、リリースの後に別途デプロイされます。
 
 npm にまだ存在しないパッケージは、最初のリリースの前に一度だけコンピューターから名前を確保します。

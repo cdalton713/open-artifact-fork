@@ -143,7 +143,8 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   (`embedArtifact` with a transport over `shellCommand` and the `shell` events). The token stays in the main process.
 - **Navigation**: a view shows only the daemon's origin and the origins `embed.origins` lists (refreshed on
   `embed/origins`); another artifact's `/a/<id>` (Duplicate, Copy as) opens a tab, `/` goes to the first tab, the web
-  goes to the system browser (`external.ts`: only http(s), the userinfo dropped), new windows are denied; subframes
+  goes to the system browser (`external.ts`: only http(s), the userinfo dropped), new windows are denied (the window's own
+  page, the library, sends its `target="_blank"` links the same way); subframes
   are checked at `will-frame-navigate` and again at each `will-redirect` (allowed origins, plus the video players a
   slide frames, `VIDEO_PLAYERS` in `navigation.ts`, and the frames inside one). Permissions are denied except
   `clipboard-sanitized-write` and `fullscreen`. A page in HTML full screen (a deck's Present → Full screen) takes the

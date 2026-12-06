@@ -108,6 +108,22 @@ comments into your sessions, on `@openartifactsai/harness-kit` or over `open-art
 
 ## Install and upgrade
 
+Follow your app's guide above. An app gets the plugin in one of three ways:
+
+- **From Open Artifacts** (Desktop's **Settings → Agent apps**, or `open-artifacts agents install <app>`), for someone
+  who already has Open Artifacts Desktop or the command line. The plugin is the one that Open Artifacts carries, so it
+  works offline, its version always matches that Open Artifacts, and it is updated with `agents update` (Desktop:
+  **Update**) after Open Artifacts is.
+- **From the plugin's own repository, with the app's own commands**, for someone starting from the agent app. Each
+  release updates the repository, and the plugin updates through the app's own plugin update.
+- **From the ZIP** (`open-artifacts-plugins.zip` on GitHub Releases), the offline fallback: each guide has the steps.
+
+Keep to one way per computer. If the plugin was installed from a repository, the ZIP or a checkout and you then use
+**Install** or **Update** in Desktop or `agents install | update`, Open Artifacts says the plugin came from elsewhere
+and replaces it only after you agree: Desktop asks, and the command line needs `--replace`.
+
+### From Open Artifacts
+
 Open Artifacts can put its plugin into the agent apps it finds on the computer, show which version each has, and
 update or remove it. In Open Artifacts Desktop that is **Settings → Agent apps**; in a terminal:
 
@@ -128,7 +144,7 @@ and you run `update`.
 |---|---|---|
 | Claude Code, Codex (also the `codex` inside the ChatGPT desktop app), GitHub Copilot CLI, Grok Build | Through the app's own command line (`claude plugin …`, `codex plugin …`, `copilot plugin …`, `grok plugin …`), from a marketplace folder Open Artifacts keeps in `<home>/agent-plugins/` | Claude Code: `/reload-plugins` or a new session. Codex: restart it, and approve the plugin's hooks in `/hooks` after every update. Copilot CLI: a new session or `/restart`. Grok Build: a new session |
 | Cursor, Antigravity | The plugin folder is copied into the app's own plugin folder (`~/.cursor/plugins/local/open-artifacts`, `~/.gemini/config/plugins/open-artifacts`) | Cursor: **Developer: Reload Window**. Antigravity: restart it; its first Open Artifacts tool call asks for permission once |
-| Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode | Detected, and the version shown where it can be read; `agents guide <app>` prints the steps and you do them (the app's guide below has the same). Nothing is changed in the app. For Hermes, Devin and ZCode, `agents prepare <app>` assembles the plugin folder those steps use, in `<home>/agent-plugins/<app>/` | Restart the app |
+| Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode | Detected, and the version shown where it can be read; `agents guide <app>` prints the steps and you do them (the app's own guide has the steps for its repository; for Hermes, Devin and ZCode the printed ones use the prepared folder instead, the offline way). Nothing is changed in the app. For Hermes, Devin and ZCode, `agents prepare <app>` assembles the plugin folder those steps use, in `<home>/agent-plugins/<app>/` | Restart the app |
 
 ChatGPT on the web and GitHub Copilot in VS Code are not covered: use their guides.
 
@@ -169,7 +185,7 @@ Things to know:
 - Changing commands (`install`, `update`, `uninstall`, `migrate`, `repair`, `remove-legacy`, `prepare`,
   `update --all`, and `skill install | update | remove`) are yours to run: they are refused inside an agent's
   session. `list`, `guide` and `skill list` only read.
-- `--replace`: the plugin there came from somewhere else (a checkout, an unpacked ZIP, a copy by hand); without it the
+- `--replace`: the plugin there came from somewhere else (a plugin repository's marketplace, a checkout, an unpacked ZIP, a copy by hand); without it the
   command stops with `needs_replace` and changes nothing.
 - `--restart-daemon`: the Open Artifacts daemon runs from a folder the action replaces or removes; without it the
   command stops with `daemon_in_use`. With it the daemon is stopped, the change made and the daemon started again;
@@ -182,10 +198,40 @@ Things to know:
 - `--json` prints the same as data, which is what Desktop shows. `open-artifacts doctor --harness <name>` has an
   `harness-plugin` check that says the same for one app and names the command that fixes it.
 
-By hand, as before: GitHub Releases includes `open-artifacts-plugins.zip` with the prebuilt plugin folders, the ChatGPT
-web connector and the local marketplace catalogs; follow your app's guide above. The [quick
-start](../README.md#1-as-a-plugin-in-your-agent-app-recommended) covers installation from npm for DeepSeek Harness,
-Pi and OMP.
+### From the plugin's repository
+
+Each of these plugins has a repository of its own that holds the prebuilt plugin, so an app installs it with its own
+command and upgrades it the same way, with nothing downloaded by hand:
+
+| App | Repository | Install | Upgrade |
+|---|---|---|---|
+| Claude Code | [`open-artifacts-claude-code`](https://github.com/openartifactsai/open-artifacts-claude-code) | `claude plugin marketplace add openartifactsai/open-artifacts-claude-code`, `claude plugin install open-artifacts@open-artifacts` | `claude plugin marketplace update open-artifacts`, `claude plugin update open-artifacts@open-artifacts` |
+| Codex, ChatGPT desktop | [`open-artifacts-codex`](https://github.com/openartifactsai/open-artifacts-codex) | `codex plugin marketplace add openartifactsai/open-artifacts-codex`, then install it in Plugins | `codex plugin marketplace upgrade open-artifacts` |
+| GitHub Copilot CLI | [`open-artifacts-copilot`](https://github.com/openartifactsai/open-artifacts-copilot) | `copilot plugin marketplace add openartifactsai/open-artifacts-copilot`, `copilot plugin install open-artifacts@open-artifacts` | `copilot plugin update open-artifacts@open-artifacts` |
+| Cursor | [`open-artifacts-cursor`](https://github.com/openartifactsai/open-artifacts-cursor) | `git clone` into `~/.cursor/plugins/local/open-artifacts` | `git pull` there |
+| Devin | [`open-artifacts-devin`](https://github.com/openartifactsai/open-artifacts-devin) | `devin plugins install openartifactsai/open-artifacts-devin` | `devin plugins update open-artifacts` |
+| ZCode | [`open-artifacts-zcode`](https://github.com/openartifactsai/open-artifacts-zcode) | `git clone`, then add the folder as a plugin marketplace | `git pull` there, then update in the plugin store |
+| Hermes Agent | [`open-artifacts-hermes`](https://github.com/openartifactsai/open-artifacts-hermes) | `git clone` as `~/.hermes/plugins/open-artifacts` | `git pull` there |
+| Antigravity | [`open-artifacts-agy`](https://github.com/openartifactsai/open-artifacts-agy) | `agy plugin install https://github.com/openartifactsai/open-artifacts-agy` | the same command |
+| Grok Build | [`open-artifacts-grok`](https://github.com/openartifactsai/open-artifacts-grok) | `grok plugin install openartifactsai/open-artifacts-grok --trust` | `grok plugin update open-artifacts` |
+| Orca | [`open-artifacts-orca`](https://github.com/openartifactsai/open-artifacts-orca) | `orca plugin install https://github.com/openartifactsai/open-artifacts-orca` | the same command |
+
+Each release's Publish to npm run commits the build to every one of them and tags it `vX.Y.Z`
+([Build from source](#build-from-source) says how). Checked with the apps' own command lines against copies of these
+repositories: Claude Code 2.1.337, Codex CLI 0.171 and Copilot CLI 1.0.121 install and upgrade as above; Hermes Agent 0.23.4
+refuses `hermes plugins install` for this plugin (its scan reads the minified runtime as obfuscated code), which is
+why its guide clones. Devin's commands are as its help describes them, and were not run.
+
+Each release's Publish to npm run commits the build to every one of them and tags it `vX.Y.Z`
+([Build from source](#build-from-source) says how). Checked with the apps' own command lines against copies of these
+repositories: Claude Code 2.1.337, Codex CLI 0.171 and Copilot CLI 1.0.121 install and upgrade as above; Hermes Agent 0.23.4
+refuses `hermes plugins install` for this plugin (its scan reads the minified runtime as obfuscated code), which is
+why its guide clones. Devin's commands are as its help describes them, and were not run.
+
+GitHub Releases also includes `open-artifacts-plugins.zip` with the same prebuilt plugin folders, the ChatGPT web
+connector and the local marketplace catalogs, for a computer that cannot reach those repositories; each guide has the
+ZIP steps. The [quick start](../README.md#1-as-a-plugin-in-your-agent-app-recommended) covers installation from npm for
+DeepSeek Harness, Pi and OMP.
 
 ### For any other agent: the skill
 
@@ -211,7 +257,7 @@ it, with `scripts/publish-skills-repo.mjs`. The skills folders `agents` offers a
 
 Up to 0.22 this project was called Open Artifact, and its plugins were named `open-artifact` (on npm
 `dsh-open-artifact`, `pi-open-artifact` and `omp-open-artifact`; the command line was `@open-artifact/cli`). From 0.23
-the plugins are named `open-artifacts`, and the catalogs in `open-artifacts-plugins.zip` list only those, so an
+the plugins are named `open-artifacts`, and the catalogs in the plugin repositories and in `open-artifacts-plugins.zip` list only those, so an
 upgrade in place does not reach them: switch once. Until you do, the old plugin keeps working. Its runtime updates
 itself as before, to the last release under the old name (0.23.0, the same code as `@openartifactsai/cli` 0.23.0) and
 from there to each new release of `@openartifactsai/cli`. Your artifacts and settings stay where they are.
@@ -257,10 +303,14 @@ and the icon, and adds no skill. Orca installs it from a repository whose root i
 build there and tags it, with `scripts/publish-orca-repo.mjs`. The worker sends the current agent status after attaching a session if the status changed while the daemon was confirming it.
 Its panel tests run under Orca's own runner (`orca plugin test plugins/orca`), and `npm test` runs the worker tests.
 
-`grok/` is copied like the other folders. Grok installs a plugin from a GitHub repository whose root is the plugin,
-`openartifactsai/open-artifacts-grok` (`grok plugin install openartifactsai/open-artifacts-grok --trust`): each release's Publish to npm run
-commits `dist/plugins/grok` there and tags it, with `scripts/publish-grok-repo.mjs`. That repository is also what is
-submitted to the Grok plugin marketplace.
+Every agent plugin but the npm ones also goes to a repository of its own, whose root is the plugin folder
+(`openartifactsai/open-artifacts-claude-code`, `-codex`, `-copilot`, `-cursor`, `-devin`, `-zcode`, `-hermes`, `-agy` for
+Antigravity and `-grok`): each release's Publish to npm run commits `dist/plugins/<name>` there and tags it, with
+`node scripts/publish-plugin-repo.mjs --all` (the table of repositories is in that script;
+`node scripts/publish-plugin-repo.mjs <name> --dry-run` shows what one would change). For Claude Code, Codex and the
+Copilot CLI, which install from a marketplace, the script also writes that app's catalog from `plugins/_marketplace/`
+at the root with the plugin's source set to `./`, so the repository is a marketplace of its one plugin. The Grok
+repository is also what is submitted to the Grok plugin marketplace.
 
 `hermes/` is a Hermes Agent plugin in Python (standard library only) that runs `open-artifacts harness --stdio`.
 Hermes loads it from `~/.hermes/plugins/open-artifacts` as it is: there is nothing to build, and it is copied into
