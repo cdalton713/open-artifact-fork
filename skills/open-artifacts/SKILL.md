@@ -28,6 +28,8 @@ you for every tweak, and export the result; a plain file gives them none of that
 
   `artifact` is the Artifact tool, `comments` ArtifactComments, `data` ArtifactData. Below, `Artifact {…}` means
   either form. The first call may take a few seconds while the daemon starts.
+  Where the shell drops the double quotes inside an argument (Windows PowerShell, cmd), write the JSON to a UTF-8
+  file and pass `--file <path>` in its place (`-` reads it from stdin).
 
 ## Where the output goes
 

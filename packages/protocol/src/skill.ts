@@ -97,11 +97,17 @@ const CALLS_CLI_EXAMPLES = `  \`\`\`bash
   {{cli}} data '{"action":"list","url":"…","collection":"…"}'
   \`\`\``;
 
+/** Windows PowerShell 5.1 and cmd pass `'{"a":"b"}'` on as `{a:b}`: the JSON goes by a file or stdin there. */
+const CALLS_CLI_QUOTES = `  Where the shell drops the double quotes inside an argument (Windows PowerShell, cmd), write the JSON to a UTF-8
+  file and pass \`--file <path>\` in its place (\`-\` reads it from stdin).`;
+
 const CALLS_CLI_MEANS = `  \`artifact\` is the Artifact tool, \`comments\` ArtifactComments, \`data\` ArtifactData. Below, \`Artifact {…}\` means
-  either form. The first call may take a few seconds while the daemon starts.`;
+  either form. The first call may take a few seconds while the daemon starts.
+${CALLS_CLI_QUOTES}`;
 
 const CALLS_CLI_ONLY_MEANS = `  \`artifact\` is the Artifact tool, \`comments\` ArtifactComments, \`data\` ArtifactData. Below, \`Artifact {…}\` means
-  that command. The first call may take a few seconds while the daemon starts.`;
+  that command. The first call may take a few seconds while the daemon starts.
+${CALLS_CLI_QUOTES}`;
 
 const CALLS_NATIVE = 'Use the `Artifact`, `ArtifactData` and `ArtifactComments` tools.';
 

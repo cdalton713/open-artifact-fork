@@ -42,6 +42,19 @@ node <skill>/scripts/open-artifacts.mjs open open-artifacts://artifact/art_... -
 node <skill>/scripts/open-artifacts.mjs wait --timeout 600000
 ```
 
+Windows PowerShell 5.1 和 cmd 会去掉参数里的双引号：`'{"action":"list","scope":"types"}'` 传到命令行时变成
+`{action:list,scope:types}`，命令行会说明这一点。在这两种 shell 里，把 JSON 写进一个 UTF-8 文件，用 `--file <路径>` 代替它，
+或者用 `-` 从 stdin 传入（在 Windows PowerShell 5.1 里要先设置 `$OutputEncoding = [Text.UTF8Encoding]::new()`，否则非 ASCII
+字符会变成 `?`）。文件开头的字节顺序标记（BOM）会被忽略。`artifact`、`data` 和 `comments` 都支持这两种方式。如果要在
+PowerShell 里读取结果（存进变量、交给 `ConvertFrom-Json`），还要设置 `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()`：
+否则 Windows PowerShell 5.1 会按控制台代码页解码程序的输出。
+
+```powershell
+Set-Content -Encoding UTF8 request.json '{"action":"list","scope":"types"}'
+node <skill>/scripts/open-artifacts.mjs artifact --file request.json
+'{"action":"list","scope":"types"}' | node <skill>/scripts/open-artifacts.mjs artifact -
+```
+
 `node <skill>/scripts/open-artifacts.mjs --version`（或 `-v`）打印运行时的版本。
 
 > **重要：** 在 Open Artifacts daemon/宿主管理下运行时，**切勿**直接调用单个类型目录里的 `artifact-types/<type>/scripts/cli.mjs open | serve | share | wait | stop`。页面服务、打开方式与唤醒路由均由 daemon 统一接管。

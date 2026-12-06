@@ -43,6 +43,20 @@ node <skill>/scripts/open-artifacts.mjs open open-artifacts://artifact/art_... -
 node <skill>/scripts/open-artifacts.mjs wait --timeout 600000
 ```
 
+Windows PowerShell 5.1 and cmd drop the double quotes inside an argument: `'{"action":"list","scope":"types"}'`
+reaches the command line as `{action:list,scope:types}`, and it says so. There, write the JSON to a UTF-8 file and pass
+`--file <path>` in its place, or pipe it in with `-` (in Windows PowerShell 5.1, first set
+`$OutputEncoding = [Text.UTF8Encoding]::new()`, or text that is not ASCII arrives as `?`). A byte order mark at the
+start of the file is left out. `artifact`, `data` and `comments` all take both. To read the answer inside PowerShell
+(into a variable, `ConvertFrom-Json`), set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` too: Windows
+PowerShell 5.1 decodes a program's output with the console's code page otherwise.
+
+```powershell
+Set-Content -Encoding UTF8 request.json '{"action":"list","scope":"types"}'
+node <skill>/scripts/open-artifacts.mjs artifact --file request.json
+'{"action":"list","scope":"types"}' | node <skill>/scripts/open-artifacts.mjs artifact -
+```
+
 `node <skill>/scripts/open-artifacts.mjs --version` (or `-v`) prints the runtime's version.
 
 > **Important:** When running under the Open Artifacts daemon/host, **never** run a type's standalone `artifact-types/<type>/scripts/cli.mjs open | serve | share | wait | stop`. The daemon owns serving, opening, and wake routing.
