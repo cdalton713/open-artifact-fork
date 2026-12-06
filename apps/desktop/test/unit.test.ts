@@ -1376,6 +1376,7 @@ describe('the menu bar', () => {
     for (const name of [
       'about',
       'settings',
+      'agents',
       'new-dialog',
       'open-folder',
       'import',

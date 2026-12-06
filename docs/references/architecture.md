@@ -75,13 +75,15 @@ packages/daemon (local open-artifacts daemon, one per machine)
 #### The `agents` command
 
 `open-artifacts agents …` (`packages/daemon/src/agent-apps/`, wired in `src/bin/open-artifacts.ts`) finds the agent apps on a
-computer, reports the Open Artifacts plugin in each, and installs, updates, removes and migrates it; Desktop's **Settings →
-Agent apps** is a UI over the same engine and shows `--json` output.
+computer, reports the Open Artifacts plugin in each, and installs, updates, removes and migrates it; Desktop's **Agent apps**
+page (its sidebar's row, the app menu's Agent Apps…) is a UI over the same engine and shows `--json` output.
 
 - **Contract** (`contract.ts`): `AgentsReport` / `AgentAppStatus` (state `absent | current | outdated | newer | legacy |
   broken | dev`, source, method `cli | copy | guide`, offered actions), `AgentsActionResult`, `AgentGuide`, and every sentence
-  a person reads as a code with arguments (`AGENT_CODES`; the command line words them in English, Desktop in its own). A
-  field is only ever added.
+  a person reads as a code with arguments (`AGENT_CODES`; the command line words them in English, Desktop in its own). The
+  skill's places: each `SkillInstall` has its `~` path (`display`) and, in a project, its `project` (folder and skills
+  folder); each `AgentSkillTarget` names its agent (`title`) and the copy in it (`skill`, an index in `skills`);
+  `skillUpdates` counts the copies older than the carried version. A field is only ever added.
 - **Engine** (`engine.ts`): `list` only reads files (the only programs it starts are the login shell that prints its PATH
   and `node --version`); an action checks what is offered, whether the plugin came from elsewhere (`needs_replace`, `--replace`)
   and whether the daemon runs from a folder it changes (`daemon_in_use`, `--restart-daemon`: stop, change, start), runs the
@@ -105,7 +107,9 @@ Agent apps** is a UI over the same engine and shows `--json` output.
   `OPEN_ARTIFACTS_AGENTS_RUNTIME`.
 - **Skills** (`skills.ts`): `agents skill install --global [--dir]` (a whole copy; `~/.agents/skills` and each harness profile's
   `skillsDir`, a user-added profile's included) and `--project` (a light `SKILL.md` that runs the global copy through a `~`
-  path; `--full` for a whole copy), and the MCP server entry `agents list` prints.
+  path; `--full` for a whole copy; the ledger keeps its project), `skill update` (a copy under the old name is written
+  under the new one and the old folder removed), and the MCP server entry `agents list` prints. Desktop installs into
+  several projects, and updates every older copy (Update All), as a queue of these commands, one at a time.
 - **Doctor** (`doctor.ts`): `doctor --harness <name>` has a `harness-plugin` check that reads the same state and names the fix.
 
 On Cloudflare, a room's event WebSockets use the Durable Object Hibernation API (`host-cloudflare/src/sockets.ts`): each
@@ -190,7 +194,9 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   new dialog, the service panel and the
   shared `ArtifactsPage` of `packages/library-page`, whose settings view is Desktop's Settings (the sidebar's Settings
   opens it in the home tab; the app's own sections, General, Artifacts, Service & updates and Advanced, go around the
-  shared ones through `settingsSections`, and its `PageEnv.settings` calls go over IPC as `library:settings`). It talks to the main process only through the preload bridge
+  shared ones through `settingsSections`, and its `PageEnv.settings` calls go over IPC as `library:settings`). The
+  Agent apps page is the app's own (`renderer/src/AgentApps.tsx`): the home tab shows it in place of that page, with
+  the page's look, while the sidebar's Agent apps row (or the app menu's Agent Apps…) has it open. It talks to the main process only through the preload bridge
   (`window.desktop`); every `ipcMain` handler checks the sender is the window's own page. The page's `PageApi` calls
   go to the main process, which calls the Library API with the daemon's token (`apps/desktop/src/library.ts`, which
   checks ids, the fields of an update, and type ids) and forwards the kit's library events. A new artifact of a

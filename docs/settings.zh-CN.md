@@ -206,9 +206,15 @@ open-artifacts config unset artifactsLocation [--local | --project]
 的后退按钮回到作品库。以前的地址 `#models` 仍然打开模型。首页的旧地址 `/_open-artifacts/home/` 会跳到 `/`。
 
 在 Open Artifacts Desktop 里，点侧边栏的**设置**会在首页标签里打开同一个设置页，前后加上 Desktop 自己的分区：通用、
-作品、模型、权限与限额、用量、类型、Agent 应用、服务与更新、高级。**Agent 应用**列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由 Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
-（与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。在 DeepSeek Harness 里，运行时随插件一起更新，所以「关于」显示
+作品、模型、权限与限额、用量、类型、服务与更新、高级。在 DeepSeek Harness 里，运行时随插件一起更新，所以「关于」显示
 的是插件的更新，不能在那里单独更新运行时。
+
+**Agent 应用**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者应用菜单里的
+**Agent 应用…** 就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
+Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
+（与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。**给其他 Agent 的 Skill** 下面列出每个全局
+Skill 文件夹（装没装都列）和每个装了 Skill 的项目，各自显示版本，可以安装、升级或卸载；**添加项目…** 一次装进多个项目，
+**全部升级** 把所有旧版本的副本升到这里的版本。
 
 [站点](hosting.zh-CN.md)的首页也是这个页面，标题是站点的名字。它的设置里是站点自己的分区，只在用得上时出现：**类型**（发布到站点、
 你能看到的类型，每一项链接到它的页面），**模型**、**权限与限额**和**用量**（站点允许看的人用自己的 key 时，你存在这个浏览器里的模型

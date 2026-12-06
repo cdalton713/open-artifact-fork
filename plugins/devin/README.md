@@ -7,7 +7,7 @@ one local page where you view, edit and comment: `/open-artifacts slides …`, `
 
 ## Install
 
-`open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Settings → Agent apps**), but not
+`open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Agent apps** in the sidebar), but not
 whether it has the plugin or which version: that cannot be read from Devin's files, so check in Devin. Open Artifacts
 does not install into Devin; it gives the steps (`open-artifacts agents guide devin`, Desktop: **Steps**).
 

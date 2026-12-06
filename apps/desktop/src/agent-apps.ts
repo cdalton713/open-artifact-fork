@@ -4,26 +4,31 @@ import type { DaemonProfile } from './profile.ts';
 import type { CliOptions, CliResult } from './service.ts';
 import type { Log } from './types.ts';
 /**
- * Settings → Agent apps, in the main process: the agent apps on this computer and the Open Artifacts plugin in each,
- * the copies of the skill for other agents, and the person's Install, Update, Migrate, Repair, Uninstall… All of it is
- * the carried command line's `open-artifacts agents … --json` (`service.ts`'s `runCli`, with this app's executable as
- * Node); nothing here knows an app's own files.
+ * Agent apps (the window's page of that name, from the sidebar's row), in the main process: the agent apps on this
+ * computer and the Open Artifacts plugin in each, the copies of the skill for other agents, and the person's Install,
+ * Update, Migrate, Repair, Uninstall… All of it is the carried command line's `open-artifacts agents … --json`
+ * (`service.ts`'s `runCli`, with this app's executable as Node); nothing here knows an app's own files.
  *
  * - The page never names a path or a command: it names an app by id, an action from that app's `actions`, a skill
  *   target by id, an installed copy of the skill by its place in the report it was shown (with the report's
  *   `generation`), and a result's step by the result's id. Every argument is checked against the last report.
- *   "Install into a project…" and "Other folder…" ask for the folder here (`pick`).
+ *   "Add Projects…" and "Add Folder…" ask for the folders here (`pickMany`, `pick`).
+ * - Several projects at once, and Update All of the skill's copies, are a queue: one command line at a time (`busy`
+ *   names the one under way, `queue` how far it is), a failure does not stop the rest, each result is kept, and the
+ *   list is read again at the end (`batch` names the results). A copy the daemon runs from comes back asking for the
+ *   restart: the person is asked once for all of them, then those run again.
  * - What needs the person's yes is decided here, from the report: uninstall, migrate, remove-legacy and removing a
  *   copy of the skill; replacing an install that came from elsewhere (the `replaces-other-source` note: `--replace`);
  *   an action on a plugin the daemon runs from (`daemon-in-use`: `--restart-daemon`). The page is answered with a
  *   question and a ticket; only the ticket's confirmation runs it, with the flags the question named. An action that
  *   comes back `needs_replace` or `daemon_in_use` (the computer changed since the list) is asked about the same way.
- * - One operation at a time (`busy`); the list is read again when the section asks (it is then "opened" for this
+ * - One operation at a time (`busy`); the list is read again when the page asks (it is then "opened" for this
  *   run), when the window comes back to the front (at most every {@link FOCUS_MS}, only once it was opened), and after
  *   every action.
  * - What the page is sent is picked field by field from the command line's JSON.
  */
 import { randomUUID } from 'node:crypto';
+import { sep } from 'node:path';
 import { AGENT_CODES, errorArgs, PROJECT_SUBDIRS, type ProjectSubdir } from './agent-contract.ts';
 import { errorLine, jsonOf, runCli } from './service.ts';
 
@@ -45,6 +50,8 @@ const METHODS: readonly AgentMethod[] = ['cli', 'copy', 'guide'];
 const SKILL_STATES = ['current', 'outdated', 'newer', 'legacy', 'dev'] as const;
 /** The actions that put the carried plugin in place (an install from elsewhere is replaced by them). */
 const INSTALLING = ['install', 'update', 'repair', 'migrate'];
+/** The most projects one "Add Projects…" installs into. */
+const MAX_PROJECTS = 50;
 /** The actions asked about before they run. */
 const ASKED = ['uninstall', 'migrate', 'remove-legacy'] as const;
 
@@ -76,13 +83,28 @@ export interface SkillView {
   version: string | null;
   state: (typeof SKILL_STATES)[number];
   managed: boolean;
+  /** `path` as `~/…` when it is under the home folder. */
+  display: string;
+  /** A project copy's project folder (and as `~/…`) and the skills folder in it. */
+  project: { dir: string; display: string; subdir: string } | null;
+}
+/** A folder a whole copy of the skill can go to. */
+export interface SkillTargetView {
+  id: string;
+  dir: string;
+  label: string;
+  display: string;
+  /** The agent the folder belongs to (`null`: `~/.agents/skills`, read by many). */
+  title: string | null;
+  /** The copy in it: its index in `skills`, or null. */
+  skill: number | null;
 }
 export interface AgentsReportView {
   version: string;
   node: { path: string | null; version: string | null; ok: boolean };
   apps: AgentAppView[];
   skills: SkillView[];
-  skillTargets: { id: string; dir: string; label: string }[];
+  skillTargets: SkillTargetView[];
   /** The `mcpServers` entry to paste, once a global copy is installed. */
   mcp: { json: string } | null;
 }
@@ -115,7 +137,10 @@ export interface AgentGuideView {
   steps: { code: string; args: Record<string, string>; command: string | null; path: string | null }[];
 }
 /** What a question asks about: an app's action, or a copy of the skill's. */
-export type AgentsSubject = { kind: 'app'; id: string; title: string; action: string } | { kind: 'skill'; path: string; action: 'install' | 'update' | 'remove' };
+export type AgentsSubject =
+  | { kind: 'app'; id: string; title: string; action: string }
+  | { kind: 'skill'; path: string; action: 'install' | 'update' | 'remove' }
+  | { kind: 'skills'; count: number; action: 'install' | 'update' };
 export type ConfirmCode = 'uninstall' | 'migrate' | 'remove-legacy' | 'remove-skill' | 'replace' | 'restart';
 /** A question for the person; `retry`: the action ran and came back asking for it. */
 export interface AgentsConfirm {
@@ -127,7 +152,14 @@ export interface AgentsConfirm {
 export type AgentsBusy =
   | { kind: 'app'; id: string; action: string }
   | { kind: 'skill'; path: string; action: 'update' | 'remove' }
-  | { kind: 'skill-install'; action: 'global' | 'project' };
+  /** `path`: the folder it goes into (a global folder, or a project). */
+  | { kind: 'skill-install'; action: 'global' | 'project'; path: string };
+/** A queue under way: several projects (`projects`) or Update All (`update-all`), and how many are done. */
+export interface AgentsQueue {
+  kind: 'projects' | 'update-all';
+  done: number;
+  total: number;
+}
 export interface AgentsView {
   report: AgentsReportView | null;
   /** Counts the reports read: a copy of the skill is named by its place in one. */
@@ -142,6 +174,11 @@ export interface AgentsView {
   last: number | null;
   /** The apps with a plugin to update or migrate (the notice, the sidebar's dot). */
   updatable: number;
+  /** The copies of the skill older than the one carried here (the sidebar's dot, Update All). */
+  skillUpdates: number;
+  queue: AgentsQueue | null;
+  /** The last queue's results, by id (in `results` while each is its folder's last). */
+  batch: { kind: AgentsQueue['kind']; results: number[] } | null;
 }
 /** What the page asks. */
 export type AgentsRequest =
@@ -151,6 +188,7 @@ export type AgentsRequest =
   | { act: 'skill-global'; target: string }
   | { act: 'skill-project'; full: boolean; subdir: ProjectSubdir }
   | { act: 'skill'; index: number; generation: number; action: 'update' | 'remove' }
+  | { act: 'skill-update-all'; generation: number }
   | { act: 'reveal'; what: 'app'; id: string }
   | { act: 'reveal'; what: 'skill'; index: number; generation: number }
   | { act: 'reveal'; what: 'guide'; id: string; index: number }
@@ -163,6 +201,7 @@ export type AgentsAnswer =
   | { kind: 'done'; result: AgentResultView }
   | { kind: 'confirm'; confirm: AgentsConfirm }
   | { kind: 'guide'; guide: AgentGuideView }
+  | { kind: 'batch'; results: AgentResultView[] }
   | { kind: 'cancelled' }
   | { kind: 'ok' };
 
@@ -174,6 +213,8 @@ export interface AgentAppsOptions {
   cli?: (options: CliOptions) => Promise<CliResult>;
   /** A folder the person picks (the system's dialog; a test's own in test mode), or null. */
   pick?: (purpose: 'project' | 'global') => Promise<string | null>;
+  /** Folders the person picks, several at once (none: cancelled); `pick`'s one when not given. */
+  pickMany?: (purpose: 'project') => Promise<string[]>;
   reveal?: (path: string) => boolean;
   copy?: (text: string) => boolean;
   openExternal?: (url: string) => boolean;
@@ -242,15 +283,23 @@ export function skillOf(value: unknown): SkillView | null {
   const skill = objectOf(value);
   const path = str(skill.path);
   if (!path) return null;
+  const scope = skill.scope === 'project' ? 'project' : 'global';
+  const project = scope === 'project' && skill.project && typeof skill.project === 'object' ? objectOf(skill.project) : null;
+  const dir = project ? str(project.dir) : null;
   return {
     path,
     form: skill.form === 'light' ? 'light' : 'full',
-    scope: skill.scope === 'project' ? 'project' : 'global',
+    scope,
     version: str(skill.version, 64),
     state: pick(skill.state, SKILL_STATES) ?? 'outdated',
     managed: skill.managed === true,
+    display: str(skill.display) || path,
+    project: project && dir ? { dir, display: str(project.display) || dir, subdir: str(project.subdir, 300) ?? '' } : null,
   };
 }
+
+/** A copy older than the one carried here, which Update brings to it (never a link). */
+export const skillUpdatable = (skill: SkillView) => skill.state === 'outdated' || skill.state === 'legacy';
 
 /** `agents list --json`, as the page is sent it (null: not a report). */
 export function reportOf(value: unknown): AgentsReportView | null {
@@ -258,15 +307,23 @@ export function reportOf(value: unknown): AgentsReportView | null {
   if (typeof report.version !== 'string' || !Array.isArray(report.apps)) return null;
   const node = objectOf(report.node);
   const mcp = report.mcp && typeof report.mcp === 'object' ? str(objectOf(report.mcp).json, 8000) : null;
+  // A copy is named by its place in the list as the command line printed it: one that is not read leaves a hole.
+  const read = (Array.isArray(report.skills) ? report.skills : []).slice(0, 200).map(skillOf);
+  const kept = read.flatMap((skill, i) => (skill ? [i] : []));
+  const skills = read.filter((skill): skill is SkillView => skill !== null);
   return {
     version: report.version.slice(0, 64),
     node: { path: str(node.path), version: str(node.version, 64), ok: node.ok === true },
     apps: report.apps.slice(0, 64).map(appOf).filter((app): app is AgentAppView => app !== null),
-    skills: (Array.isArray(report.skills) ? report.skills : []).slice(0, 200).map(skillOf).filter((skill): skill is SkillView => skill !== null),
+    skills,
     skillTargets: (Array.isArray(report.skillTargets) ? report.skillTargets : [])
       .slice(0, 64)
       .map(objectOf)
-      .map((target) => ({ id: str(target.id, 64) ?? '', dir: str(target.dir) ?? '', label: str(target.label, 300) ?? '' }))
+      .map((target) => {
+        const dir = str(target.dir) ?? '';
+        const at = Number.isInteger(target.skill) ? kept.indexOf(target.skill as number) : -1;
+        return { id: str(target.id, 64) ?? '', dir, label: str(target.label, 300) ?? '', display: str(target.display) || dir, title: str(target.title, 100), skill: at >= 0 ? at : null };
+      })
       .filter((target) => ID.test(target.id) && target.dir),
     mcp: mcp ? { json: mcp } : null,
   };
@@ -311,12 +368,21 @@ export function agentsEnv(env: NodeJS.ProcessEnv, testMode: boolean): NodeJS.Pro
   };
 }
 
-/** A job: what one action runs. */
-type Job =
+/** The copies of the skill to update (the sidebar's dot, Update All). */
+export function skillUpdates(report: AgentsReportView | null) {
+  return (report?.skills ?? []).filter(skillUpdatable).length;
+}
+
+/** A job: what one action runs (`place`: the folder an install goes into); a queue runs its jobs in turn. */
+type One =
   | { kind: 'app'; app: AgentAppView; action: string }
-  | { kind: 'skill-install'; global: true; dir: string | null }
-  | { kind: 'skill-install'; global: false; project: string; subdir: ProjectSubdir; full: boolean }
+  | { kind: 'skill-install'; global: true; dir: string | null; place: string }
+  | { kind: 'skill-install'; global: false; project: string; subdir: ProjectSubdir; full: boolean; place: string }
   | { kind: 'skill'; skill: SkillView; action: 'update' | 'remove' };
+/** `before`: the results of the queue's first run, when this one runs again what came back asking. */
+type Queue = { kind: 'queue'; queue: AgentsQueue['kind']; jobs: One[]; before: number[] };
+type Job = One | Queue;
+type Reason = AgentsConfirm['reasons'][number];
 interface Flags {
   confirmed: boolean;
   replace: boolean;
@@ -330,6 +396,7 @@ export class AgentApps {
   env: NodeJS.ProcessEnv;
   cli: NonNullable<AgentAppsOptions['cli']>;
   pickFolder: NonNullable<AgentAppsOptions['pick']>;
+  pickFolders: NonNullable<AgentAppsOptions['pickMany']>;
   reveal: NonNullable<AgentAppsOptions['reveal']>;
   copy: NonNullable<AgentAppsOptions['copy']>;
   openExternal: NonNullable<AgentAppsOptions['openExternal']>;
@@ -342,22 +409,25 @@ export class AgentApps {
   readAt = 0;
   failure: string | null = null;
   busy: AgentsBusy | null = null;
+  queue: AgentsQueue | null = null;
+  batch: AgentsView['batch'] = null;
   results = new Map<string, AgentResultView>();
   lastResult: number | null = null;
   resultCount = 0;
   guides = new Map<string, AgentGuideView>();
   /** The question asked last, waiting for the person's yes. */
   pending: { ticket: string; job: Job; flags: Flags; reasons: AgentsConfirm['reasons'] } | null = null;
-  /** The section was opened this run: the window coming to the front reads the list again. */
+  /** The page was opened this run: the window coming to the front reads the list again. */
   opened = false;
   closed = false;
   abort = new AbortController();
-  constructor({ runtimeDir, profile, env = process.env, cli = runCli, pick: pickFolder = async () => null, reveal = () => false, copy = () => false, openExternal = () => false, onChange = () => {}, log = () => {}, now = Date.now }: AgentAppsOptions) {
+  constructor({ runtimeDir, profile, env = process.env, cli = runCli, pick: pickFolder = async () => null, pickMany, reveal = () => false, copy = () => false, openExternal = () => false, onChange = () => {}, log = () => {}, now = Date.now }: AgentAppsOptions) {
     this.runtimeDir = runtimeDir;
     this.profile = profile;
     this.env = env;
     this.cli = cli;
     this.pickFolder = pickFolder;
+    this.pickFolders = pickMany ?? (async (purpose) => [await pickFolder(purpose)].filter((dir): dir is string => !!dir));
     this.reveal = reveal;
     this.copy = copy;
     this.openExternal = openExternal;
@@ -376,6 +446,9 @@ export class AgentApps {
       results: [...this.results.values()].sort((a, b) => a.id - b.id),
       last: this.lastResult,
       updatable: updatable(this.report),
+      skillUpdates: skillUpdates(this.report),
+      queue: this.queue,
+      batch: this.batch,
     };
   }
 
@@ -401,7 +474,7 @@ export class AgentApps {
         this.report = report;
         this.generation += 1;
         this.failure = null;
-        this.log(`agents: ${report.apps.filter((app) => app.app.found).length} app(s) found, ${report.skills.length} skill copy(ies), ${updatable(report)} to update`);
+        this.log(`agents: ${report.apps.filter((app) => app.app.found).length} app(s) found, ${report.skills.length} skill copy(ies), ${updatable(report)} to update, ${skillUpdates(report)} skill copy(ies) to update`);
       } catch (error) {
         this.failure = String(errorInfo(error).message ?? error);
         this.log(`agents: list failed: ${this.failure}`);
@@ -414,7 +487,7 @@ export class AgentApps {
     return this.reading;
   }
 
-  /** The section is on screen: the list is read now, and again when the window comes back to the front. */
+  /** The page is on screen: the list is read now, and again when the window comes back to the front. */
   async open() {
     this.opened = true;
     if (!this.busy) await this.refresh();
@@ -440,8 +513,8 @@ export class AgentApps {
   }
 
   /** What the person is asked before `job` runs with `flags` (none: it may run). */
-  questions(job: Job, flags: Flags): AgentsConfirm['reasons'] {
-    const reasons: AgentsConfirm['reasons'] = [];
+  questions(job: Job, flags: Flags): Reason[] {
+    const reasons: Reason[] = [];
     if (job.kind === 'app') {
       const { app, action } = job;
       const asked = pick(action, ASKED);
@@ -457,10 +530,11 @@ export class AgentApps {
   subject(job: Job): AgentsSubject {
     if (job.kind === 'app') return { kind: 'app', id: job.app.id, title: job.app.title, action: job.action };
     if (job.kind === 'skill') return { kind: 'skill', path: job.skill.path, action: job.action };
-    return { kind: 'skill', path: job.global ? (job.dir ?? '') : job.project, action: 'install' };
+    if (job.kind === 'queue') return { kind: 'skills', count: job.jobs.length, action: job.queue === 'projects' ? 'install' : 'update' };
+    return { kind: 'skill', path: job.place, action: 'install' };
   }
 
-  ask(job: Job, flags: Flags, reasons: AgentsConfirm['reasons'], retry: boolean): AgentsAnswer {
+  ask(job: Job, flags: Flags, reasons: Reason[], retry: boolean): AgentsAnswer {
     const ticket = randomUUID();
     this.pending = { ticket, job, flags, reasons };
     this.log(`agents: asking about ${JSON.stringify(this.subject(job))}: ${reasons.map((r) => r.code).join(', ')}`);
@@ -468,7 +542,7 @@ export class AgentApps {
   }
 
   /** The command line's arguments for a job. */
-  argsOf(job: Job, flags: Flags) {
+  argsOf(job: One, flags: Flags) {
     const restart = flags.restartDaemon ? ['--restart-daemon'] : [];
     if (job.kind === 'app') return ['agents', job.action, job.app.id, ...(flags.replace ? ['--replace'] : []), ...restart, '--json'];
     if (job.kind === 'skill') return ['agents', 'skill', job.action, job.skill.path, ...restart, '--json'];
@@ -486,10 +560,16 @@ export class AgentApps {
     ];
   }
 
-  busyOf(job: Job): AgentsBusy {
+  busyOf(job: One): AgentsBusy {
     if (job.kind === 'app') return { kind: 'app', id: job.app.id, action: job.action };
     if (job.kind === 'skill') return { kind: 'skill', path: job.skill.path, action: job.action };
-    return { kind: 'skill-install', action: job.global ? 'global' : 'project' };
+    return { kind: 'skill-install', action: job.global ? 'global' : 'project', path: job.place };
+  }
+
+  /** `path` as `~/…` when it is under the home folder the command line is given. */
+  shown(path: string) {
+    const home = this.env.HOME;
+    return home && (path === home || path.startsWith(`${home.replace(/[\\/]+$/, '')}${sep}`)) ? `~${path.slice(home.replace(/[\\/]+$/, '').length).split(sep).join('/')}` : path;
   }
 
   /** Runs a job (asking first when it needs the person's yes), keeps its result, and reads the list again. */
@@ -498,22 +578,13 @@ export class AgentApps {
     const reasons = this.questions(job, flags);
     if (reasons.length) return this.ask(job, flags, reasons, false);
     this.pending = null;
+    if (job.kind === 'queue') return this.runQueue(job, flags);
     this.busy = this.busyOf(job);
     this.changed();
-    const args = this.argsOf(job, flags);
     let answer: AgentsAnswer;
     try {
-      const out = await this.run(args, ACTION_TIMEOUT_MS);
-      const result = objectOf(jsonOf(out.stdout));
-      const code = typeof objectOf(result.error).code === 'string' ? String(objectOf(result.error).code) : null;
-      // Asked for now, though not when the list was read: the person is asked, then it runs again.
-      const again = this.retryReason(job, flags, code, result);
-      if (again) {
-        this.log(`agents: ${args.slice(1, 3).join(' ')}: ${code}`);
-        answer = this.ask(job, flags, [again], true);
-      } else {
-        answer = { kind: 'done', result: this.keep(job, result, out) };
-      }
+      const { result, again } = await this.runOne(job, flags);
+      answer = again ? this.ask(job, flags, [again], true) : { kind: 'done', result: result! };
     } finally {
       this.busy = null;
     }
@@ -521,8 +592,62 @@ export class AgentApps {
     return answer;
   }
 
+  /** Runs one job: its result, or the question it came back asking (then no result is kept). */
+  async runOne(job: One, flags: Flags): Promise<{ result: AgentResultView | null; again: Reason | null }> {
+    const args = this.argsOf(job, flags);
+    let out: CliResult;
+    try {
+      out = await this.run(args, ACTION_TIMEOUT_MS);
+    } catch (error) {
+      out = { code: 1, stdout: '', stderr: String(errorInfo(error).message ?? error) };
+    }
+    const result = objectOf(jsonOf(out.stdout));
+    const code = typeof objectOf(result.error).code === 'string' ? String(objectOf(result.error).code) : null;
+    // Asked for now, though not when the list was read: the person is asked, then it runs again.
+    const again = this.retryReason(job, flags, code, result);
+    if (again) {
+      this.log(`agents: ${args.slice(1, 3).join(' ')}: ${code}`);
+      return { result: null, again };
+    }
+    return { result: this.keep(job, result, out), again: null };
+  }
+
+  /**
+   * Runs a queue's jobs in turn: a failure does not stop the rest; closing the app does. The jobs that came back asking
+   * for the restart are asked about once, together, and run again on the person's yes.
+   */
+  async runQueue(job: Queue, flags: Flags): Promise<AgentsAnswer> {
+    const results: AgentResultView[] = [];
+    const again: One[] = [];
+    const reasons: Reason[] = [];
+    this.queue = { kind: job.queue, done: 0, total: job.jobs.length };
+    try {
+      for (const one of job.jobs) {
+        if (this.closed) break;
+        this.busy = this.busyOf(one);
+        this.changed();
+        const ran = await this.runOne(one, flags);
+        if (ran.result) results.push(ran.result);
+        if (ran.again) {
+          again.push(one);
+          if (!reasons.some((r) => r.code === ran.again?.code && r.args.path === ran.again?.args.path)) reasons.push(ran.again);
+        }
+        this.queue = { ...this.queue, done: this.queue.done + 1 };
+      }
+    } finally {
+      this.busy = null;
+      this.queue = null;
+    }
+    const ids = [...job.before, ...results.map((result) => result.id)];
+    this.batch = { kind: job.queue, results: ids };
+    this.log(`agents: ${job.queue}: ${results.filter((r) => r.ok).length} of ${job.jobs.length} done${again.length ? `, ${again.length} asking` : ''}`);
+    await this.refresh();
+    if (again.length && !this.closed) return this.ask({ kind: 'queue', queue: job.queue, jobs: again, before: ids }, flags, reasons, true);
+    return { kind: 'batch', results: ids.map((id) => [...this.results.values()].find((r) => r.id === id)).filter((r): r is AgentResultView => !!r) };
+  }
+
   /** The question an action that came back `needs_replace` or `daemon_in_use` asks (null: neither). */
-  retryReason(job: Job, flags: Flags, code: string | null, result: Record<string, unknown>): AgentsConfirm['reasons'][number] | null {
+  retryReason(job: One, flags: Flags, code: string | null, result: Record<string, unknown>): Reason | null {
     const message = str(objectOf(result.error).message) ?? '';
     const after = job.kind === 'app' ? appOf(result.app) : null;
     if (code === 'needs_replace' && job.kind === 'app' && !flags.replace) {
@@ -536,17 +661,24 @@ export class AgentApps {
     return null;
   }
 
-  /** Keeps an action's result, as the page shows it. */
-  keep(job: Job, value: Record<string, unknown>, out: CliResult): AgentResultView {
+  /** Keeps an action's result, as the page shows it: one per app, and one per copy of the skill (by its folder). */
+  keep(job: One, value: Record<string, unknown>, out: CliResult): AgentResultView {
     const error = objectOf(value.error);
     const known = typeof value.ok === 'boolean';
     const app = job.kind === 'app' ? appOf(value.app) : null;
     const skill = value.skill && typeof value.skill === 'object' ? skillOf(value.skill) : null;
-    const key = job.kind === 'app' ? `app:${job.app.id}` : job.kind === 'skill' ? `skill:${job.skill.path}` : `skill:${skill?.path ?? 'install'}`;
+    const key = job.kind === 'app' ? `app:${job.app.id}` : job.kind === 'skill' ? `skill:${job.skill.path}` : `skill:${skill?.path ?? job.place}`;
+    // A copy is said by its folder as `~/…`; a project's by its project.
+    const subject =
+      job.kind === 'app'
+        ? job.app.title
+        : job.kind === 'skill'
+          ? (job.skill.project?.display ?? job.skill.display)
+          : (skill?.project?.display ?? skill?.display ?? this.shown(job.place));
     const result: AgentResultView = {
       id: ++this.resultCount,
       group: job.kind === 'app' ? 'apps' : 'skills',
-      subject: job.kind === 'app' ? job.app.title : job.kind === 'skill' ? job.skill.path : (skill?.path ?? (job.global ? (job.dir ?? '') : job.project)),
+      subject,
       action: job.kind === 'app' ? job.action : job.kind === 'skill' ? `skill-${job.action}` : 'skill-install',
       ok: value.ok === true,
       steps: (Array.isArray(value.steps) ? value.steps : []).slice(0, 40).map(objectOf).map((step) => ({
@@ -615,28 +747,42 @@ export class AgentApps {
       case 'skill-global': {
         const target = request.target;
         let dir: string | null = null;
+        let place: string;
         if (target === 'other') {
+          if (this.busy) throw new AgentsRefusal('busy', 'another action is under way');
           dir = await this.pickFolder('global');
           if (!dir) return { kind: 'cancelled' };
+          place = dir;
         } else {
           const found = this.report?.skillTargets.find((t) => t.id === target);
           if (!found) throw new AgentsRefusal('unknown', 'no such skills folder');
           dir = found.id === 'default' ? null : found.dir;
+          place = found.dir;
         }
-        return this.start({ kind: 'skill-install', global: true, dir }, NO_FLAGS);
+        return this.start({ kind: 'skill-install', global: true, dir, place }, NO_FLAGS);
       }
       case 'skill-project': {
         const subdir = pick(request.subdir, PROJECT_SUBDIRS);
         if (!subdir || typeof request.full !== 'boolean') throw new AgentsRefusal('unknown', 'not a project install');
         if (this.busy) throw new AgentsRefusal('busy', 'another action is under way');
-        const project = await this.pickFolder('project');
-        if (!project) return { kind: 'cancelled' };
-        return this.start({ kind: 'skill-install', global: false, project, subdir, full: request.full }, NO_FLAGS);
+        const projects = [...new Set(await this.pickFolders('project'))].slice(0, MAX_PROJECTS);
+        if (!projects.length) return { kind: 'cancelled' };
+        const full = request.full;
+        const jobs: One[] = projects.map((project) => ({ kind: 'skill-install', global: false, project, subdir, full, place: project }));
+        return this.start({ kind: 'queue', queue: 'projects', jobs, before: [] }, NO_FLAGS);
       }
       case 'skill': {
         const action = pick(request.action, ['update', 'remove'] as const);
         if (!action) throw new AgentsRefusal('not-offered', 'not a skill action');
-        return this.start({ kind: 'skill', skill: this.skill(request.index, request.generation), action }, NO_FLAGS);
+        const skill = this.skill(request.index, request.generation);
+        if (skill.state === 'dev') throw new AgentsRefusal('not-offered', 'a link is never changed here');
+        return this.start({ kind: 'skill', skill, action }, NO_FLAGS);
+      }
+      case 'skill-update-all': {
+        if (request.generation !== this.generation) throw new AgentsRefusal('stale', 'the list changed since it was shown');
+        const jobs: One[] = (this.report?.skills ?? []).filter(skillUpdatable).map((skill) => ({ kind: 'skill', skill, action: 'update' }));
+        if (!jobs.length) throw new AgentsRefusal('not-offered', 'no copy of the skill to update');
+        return this.start({ kind: 'queue', queue: 'update-all', jobs, before: [] }, NO_FLAGS);
       }
       case 'reveal': {
         const path =

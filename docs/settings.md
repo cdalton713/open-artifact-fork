@@ -227,12 +227,18 @@ opens Types, and the browser's Back button returns to the library. `#models`, th
 The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 
 In Open Artifacts Desktop, **Settings** in the sidebar opens the same view in the home tab, with the app's own
-sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Agent apps, Service & updates, Advanced.
-**Agent apps** lists the agent apps found on this computer with the version of the Open Artifacts plugin in each, and installs,
-updates or removes it for the apps that Open Artifacts installs into, and shows the steps for the others
-([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). In
+sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Service & updates, Advanced. In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
+
+**Agent apps** is not a section of Settings but a page of its own, opened from its row in the sidebar (under Library,
+with a dot while something there can be updated) or the app menu's **Agent Apps…**. It lists the agent apps found on
+this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it for the apps
+that Open Artifacts installs into, and shows the steps for the others
+([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). Under **Skill for other agents** it
+lists every global skills folder (installed or not) and every project with a copy of the skill, each with its version
+and Install, Update or Uninstall; **Add Projects…** installs into several projects at once, and **Update All** brings
+every older copy to this version.
 
 On a [site](hosting.md) the home page is the same page, titled with the site's name. Its Settings has the site's own
 sections, each only where it applies: **Types** (the types published to the site that you may see, each a link to its

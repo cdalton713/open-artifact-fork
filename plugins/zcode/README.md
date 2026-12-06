@@ -5,7 +5,7 @@ and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `de
 
 ## Install
 
-`open-artifacts agents list` shows whether ZCode is on this computer (Desktop: **Settings → Agent apps**), but not
+`open-artifacts agents list` shows whether ZCode is on this computer (Desktop: **Agent apps** in the sidebar), but not
 whether it has the plugin or which version: that cannot be read from ZCode's files, so check in ZCode. Open Artifacts
 does not install into ZCode; it gives the steps (`open-artifacts agents guide zcode`, Desktop: **Steps**).
 

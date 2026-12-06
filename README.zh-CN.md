@@ -68,7 +68,7 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 **Assets** 下载 `open-artifacts-plugins.zip`，解压到一个长期保留的位置，按对应指南里的 ZIP 步骤安装。
 
 如果已经有 Open Artifacts，也可以让它来装：装的是它自带的插件，不用下载，离线也能装。用 Open Artifacts Desktop
-（**设置 → Agent 应用**）或命令行（`npm install -g @openartifactsai/cli`），它会找到你电脑上的 agent 应用，显示每个应用里的插件版本，并为 Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor
+（侧边栏的 **Agent 应用**）或命令行（`npm install -g @openartifactsai/cli`），它会找到你电脑上的 agent 应用，显示每个应用里的插件版本，并为 Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor
 和 Antigravity 安装、更新或移除插件：
 
 ```bash

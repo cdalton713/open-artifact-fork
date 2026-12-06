@@ -12,7 +12,7 @@ This is a Pi package (`pi-open-artifacts`) with one extension. It is a full adap
 
 ## Install
 
-`open-artifacts agents list` shows whether Pi has the plugin and which version (Desktop: **Settings → Agent apps**),
+`open-artifacts agents list` shows whether Pi has the plugin and which version (Desktop: **Agent apps** in the sidebar),
 and `open-artifacts agents guide pi` prints the steps below.
 
 Pi (tested with 1.6.1) on Node.js 22.19 or later, as Pi needs.

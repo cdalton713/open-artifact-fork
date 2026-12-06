@@ -68,9 +68,10 @@ const desktop: DesktopBridge = {
     onChange: listen<import('./runtime.ts').RuntimeView>('desktop:runtime'),
   },
   /**
-   * Settings → Agent apps: `get(refresh)`; `do(request)` (`run`, `guide`, `confirm`, `skill-global`, `skill-project`,
-   * `skill`, `reveal`, `copy`, `link`), answering `{ ok, value }` or `{ ok: false, error, code? }`. The request names an
-   * app, an action, a skills folder, a copy of the skill or a result by what the view gave: never a path.
+   * Agent apps: `get(refresh)`; `do(request)` (`run`, `guide`, `confirm`, `skill-global`, `skill-project`, `skill`,
+   * `skill-update-all`, `reveal`, `copy`, `link`), answering `{ ok, value }` or `{ ok: false, error, code? }`. The
+   * request names an app, an action, a skills folder, a copy of the skill or a result by what the view gave: never a
+   * path.
    */
   agents: {
     get: (refresh) => invoke('desktop:agents')(refresh === true),
@@ -99,8 +100,8 @@ const desktop: DesktopBridge = {
   },
   /**
    * What the menu bar asks of this page (`{ name, arg }`): `settings` (`{ section }`: the home tab's settings view),
-   * `new-dialog`, `import-link` (the home page's Import from link dialog), `service` (the service panel), `servers`,
-   * `install-app` (`{ id }`) or `toast` (`{ message, kind }`).
+   * `agents` (the home tab's Agent apps page), `new-dialog`, `import-link` (the home page's Import from link dialog),
+   * `service` (the service panel), `servers`, `install-app` (`{ id }`) or `toast` (`{ message, kind }`).
    */
   onCommand: listen<import('./contracts.ts').PageCommand>('desktop:command'),
   /**

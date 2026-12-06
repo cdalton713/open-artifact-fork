@@ -223,9 +223,14 @@ The Sheets editor's own View menu choice of a look (kept in that page's storage)
 
 ## Agent apps
 
-Settings → Agent apps is the Open Artifacts plugin in each agent app on this computer, and the skill for any other
-agent. Everything it shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`,
-run like `runtime status` with this app's executable as Node); the app knows no agent app's files itself.
+**Agent apps**, a row of the sidebar under Library, is a page of its own: the Open Artifacts plugin in each agent app
+on this computer, and the skill for any other agent. The row opens it on the home tab, in place of the library and the
+settings view, at the library's width, with its own title and the service chip (it is not a section of Settings). The
+row is the one in front while the page is on screen; Library, Settings, a pinned folder, Search, an artifact's tab and
+back or forward leave it. The app menu's **Agent Apps…** opens it too (with the sidebar collapsed, it and the notice
+below are the ways in). The row has a dot while an app's plugin or a copy of the skill can be updated. Everything the
+page shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`, run like
+`runtime status` with this app's executable as Node); the app knows no agent app's files itself.
 
 - **Detected**: each app found (or with something of its plugin's here), with its state (not installed, up to date,
   an update from x to y, under the old name, a development link, not working), the engine's notes, one main button
@@ -234,12 +239,23 @@ run like `runtime status` with this app's executable as Node); the app knows no 
   OMP…) has Steps…: a dialog with the numbered steps, their commands to copy and folders to show; for Hermes, Devin
   and ZCode it also has Prepare the Folder, which puts the plugin folder in Open Artifacts' managed folder (the result
   and its next step show in the dialog, and the steps are read again). The apps not found are folded under "Not detected",
-  each with a link to its setup page. Re-detect reads the list again; so does opening the section, the window coming
-  back to the front (at most every 30 seconds, once the section was opened) and every action.
-- **Other agents**: the skill in a skills folder (`~/.agents/skills` or one an agent app's profile names, or another
-  folder picked), in a project picked (light by default, or the whole skill with its size), the copies installed
-  with Update, Remove and Show in Finder, and the MCP server entry to paste once a global copy is there.
-- **Questions**: Uninstall, Migrate, Remove old version and removing a copy are asked first, as is replacing an
+  each with a link to its setup page. Re-detect reads the list again; so does opening the page, the window coming
+  back to the front (at most every 30 seconds, once the page was opened) and every action.
+- **Skill for other agents**: a list of places, each with its state and buttons. **Global folders**: every known
+  skills folder (`~/.agents/skills` first, then each agent app's, named with its app), with the copy in it or none
+  (the engine's `skillTargets[].skill`): Install where there is none, Update where it is older (the main button),
+  Uninstall and Show in Finder in its ⋯ menu; a newer copy, a link (never changed) or one not installed here is said
+  in words. A whole copy elsewhere the engine knows is a row too; **Add Folder…** puts one in any folder picked.
+  **Projects**: each project with a copy (form, skills folder, version, state), with the same buttons; **Add
+  Projects…** asks for the form (light by default, or the whole skill with its size) and where in the project, then
+  for several folders at once, and installs into each in turn (a project with a copy already is brought to this
+  version). **Update All** shows when more than one copy can be updated. Then the MCP server entry to paste once a
+  global copy is there.
+- **Queues**: several projects, and Update All, run in the main process one command line at a time (`busy` names the
+  folder under way, `queue` how far it is); a failure does not stop the rest, the list is read again at the end, and
+  the result shows each folder. A copy the service runs from comes back asking for the restart: asked once for all of
+  them, then those run again. Closing the app stops the queue.
+- **Questions**: Uninstall, Migrate, Remove old version and uninstalling a copy of the skill are asked first, as is replacing an
   install that came from elsewhere (`--replace`) and changing the plugin the service runs from (`--restart-daemon`);
   an action that comes back `needs_replace` or `daemon_in_use` is asked about and run again. The main process decides
   them from the list and answers the page with a question and a ticket; only that ticket's yes runs it.
@@ -252,9 +268,8 @@ run like `runtime status` with this app's executable as Node); the app knows no 
 - **Words**: every code of the engine's has this app's words in both languages; a code it has none for yet is shown in
   the engine's English.
 - **A new version of this app**: its first run reads the list and, when an app has a plugin to update or move to the
-  new name here, says so once in the notice, whose button opens the section (`agentsNoticeVersion` in
-  `settings.json` remembers the version); the sidebar's Settings has a dot while there is one. Nothing is installed
-  by itself.
+  new name here, says so once in the notice, whose button (Open Agent Apps) opens the page (`agentsNoticeVersion` in
+  `settings.json` remembers the version). Nothing is installed by itself.
 
 Test mode logs Copy, Show in Finder and links instead of doing them, and the engine looks at no Applications folder,
 command-line folder or login shell of the computer's: a test passes its own (`OPEN_ARTIFACTS_AGENTS_APP_DIRS`,
@@ -527,15 +542,18 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   a changed language with Reopen (only logged), the folder for new artifacts and the names made in it, Show in Finder
   (only logged), the versions; the defaults with no switches and no settings file; `--locale` and `--theme` making
   those controls read-only.
-- `agent-apps.test.ts`: Settings → Agent apps in the main process with the command line replaced: the list picked
-  field by field, one action at a time, every request checked against the last list, the questions (and the flags
-  their yes adds), `needs_replace` and `daemon_in_use` asked about and run again, results, the notice's count, the
-  test-mode environment; every code of the engine's has words in both languages, with its arguments.
-- `agents.test.ts`: Settings → Agent apps against the carried command line over a throwaway HOME and a fake
-  Applications folder: Install and Uninstall (asked first) on Cursor, the old name's folder moved with Migrate (the
-  Settings dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, the skill in `~/.agents/skills` and in a project picked
-  (`desktop.test.pickNext`), then removed, a failed action with its step; then a new version's notice, once, in
-  Chinese, whose button opens the section.
+- `agent-apps.test.ts`: Agent apps in the main process with the command line replaced: the list picked field by
+  field (the global folders with their copies, the copies to update), one action at a time, every request checked
+  against the last list, the questions (and the flags their yes adds), `needs_replace` and `daemon_in_use` asked about
+  and run again, results, several projects and Update All as a queue (one failing, the restart asked once, closing
+  stops it), the notice's count, the test-mode environment; every code of the engine's has words in both languages, with its arguments.
+- `agents.test.ts`: Agent apps against the carried command line over a throwaway HOME and a fake Applications
+  folder: the sidebar's row opens the section (the page in front, Settings not), Install and Uninstall (asked first)
+  on Cursor, the old name's folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare
+  the Folder, the skill's global folders listed not installed, Install in `~/.agents/skills`, an older copy in
+  `~/.claude/skills` (the dot) updated, two projects at once (`desktop.test.pickNext` twice: the folder dialog picks
+  every path given), one uninstalled (asked first), a failed action with its step; then a new version's notice, once,
+  in Chinese, whose button opens the section.
 - `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) is kept as it was across a service restart
   (whose question names it) and shows Reload; Reload asks first: Cancel keeps the tab, Reload lets the work go and
   brings it back.
@@ -630,7 +648,8 @@ whitelisted environment (`OPEN_ARTIFACTS_BROWSER=none`, `OPEN_ARTIFACTS_DESKTOP_
 unless a test brings its fake registry; never the computer's policy file), and stops the daemons it started by the
 pid in their `daemon.json`. In test mode, opening a folder, Show in Finder, the folder and file dialogs, Reopen,
 About and full screen are only logged (a test gives Open Folder…, Import… and Move Files To… their path, and
-`desktop.test.pickNext(path)` the next pick of a page's button such as Relocate…). Test mode only, in the bridge:
+`desktop.test.pickNext(path)` the next pick of a page's button such as Relocate…; a dialog of several folders, such as
+Add Projects…, picks every path given). Test mode only, in the bridge:
 `desktop.test.saved(id, saved)` sets what a tab's Shell said of its saving, `openUrl(url)` is macOS's `open-url`,
 `quit(force)` is ⌘Q (`force`: without asking, for a test's cleanup) and `closeWindow()` the window's close button. Set `OA_DESKTOP_KEEP=1`
 to keep the profiles, `OA_DESKTOP_VERBOSE=1` to see the app's log.

@@ -4,10 +4,10 @@ import type { TabSnapshot } from '../../src/tabs.ts';
 import { errorInfo } from '../../src/errors.ts';
 // The window's page: the sidebar, the tab bar, and the home page (the shared `ArtifactsPage`). The home page stays
 // mounted while an artifact's tab is in front (its view covers this part of the window), so its list keeps following
-// the library and the sidebar keeps showing it.
+// the library and the sidebar keeps showing it. The home tab shows the Agent apps page in its place while that is open.
 import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAgents } from './AgentApps.tsx';
+import { AgentAppsPage, agentsUpdates, useAgents } from './AgentApps.tsx';
 import { InstallAppDialog } from './InstallAppDialog.tsx';
 import { NewDialog } from './NewDialog.tsx';
 import { ServerButton, ServerPanel, useServers } from './ServerSwitcher.tsx';
@@ -48,9 +48,11 @@ export function App({ initial }: { initial: DesktopState }) {
   const service = useService();
   const runtime = useRuntime();
   const appUpdates = useAppUpdates();
-  // Settings → Agent apps (kept here: the sidebar's Settings has a dot while a plugin can be updated).
+  // Agent apps (kept here: the sidebar's row has a dot while a plugin or a copy of the skill can be updated), and
+  // whether its page is the home tab's (in place of the library and the settings view).
   const agents = useAgents();
   const [agentsDialog, setAgentsDialog] = useState(false);
+  const [atAgents, setAtAgents] = useState(false);
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
   const runtimeListeners = useRef(new Set<() => void>());
@@ -109,9 +111,29 @@ export function App({ initial }: { initial: DesktopState }) {
   // back on this page (an artifact's view may have had it).
   const openSettings = useCallback(
     (section = 'general') => {
+      setAtAgents(false);
       store.getState().openSettings(section);
       void window.desktop.select('home').then(() => window.desktop.focus());
     },
+    [store],
+  );
+  // Agent apps: its page on the home tab in place of the library or the settings view (which gives way, so the home tab
+  // shows the library after it), brought to the front, with the keyboard back on this page.
+  const openAgents = useCallback(() => {
+    store.getState().closeSettings();
+    setAtAgents(true);
+    void window.desktop.select('home').then(() => window.desktop.focus());
+  }, [store]);
+  // Another tab in front leaves the page: the home tab shows the library or the settings view again.
+  useEffect(() => {
+    if (state.current !== 'home') setAtAgents(false);
+  }, [state.current]);
+  // So does the library page opening its settings view or another folder by itself.
+  useEffect(
+    () =>
+      store.subscribe((now, before) => {
+        if ((now.settings !== null && now.settings !== before.settings) || now.folder !== before.folder) setAtAgents(false);
+      }),
     [store],
   );
 
@@ -119,6 +141,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // the keyboard comes back to this page, then the page's own dialog opens over it, its input taking the keyboard (a
   // hidden home page's input could not).
   const importLink = useCallback(() => {
+    setAtAgents(false);
     store.getState().closeSettings();
     void window.desktop.select('home');
     setImportWanted((n) => n + 1);
@@ -131,8 +154,10 @@ export function App({ initial }: { initial: DesktopState }) {
 
   // The library at a folder (null: its top level), from back and forward: one that is gone since shows the top level.
   // The settings view gives way only when the folder changes, so back to the library from a tab finds it as it was.
+  // The Agent apps page, which back and forward do not keep, always gives way.
   const showFolder = useCallback(
     (id: string | null) => {
+      setAtAgents(false);
       const page = store.getState();
       const known = id === null || !page.foldersRead || page.folders.some((folder) => folder.id === id);
       const to = known ? id : null;
@@ -145,6 +170,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // A pinned folder in the sidebar: the library comes to the front (out of the settings view too) at that folder.
   const openFolder = useCallback(
     (id: string) => {
+      setAtAgents(false);
       store.getState().closeSettings();
       store.getState().openFolder(id);
       void window.desktop.select('home');
@@ -162,6 +188,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // New folder (the tab bar's + menu): the library comes to the front (out of the settings view too), then the page's
   // own dialog opens over it, making the folder where the library is (a folder's page, or the top level).
   const newFolder = useCallback(() => {
+    setAtAgents(false);
     store.getState().closeSettings();
     void window.desktop.select('home');
     setFolderWanted((n) => n + 1);
@@ -176,6 +203,7 @@ export function App({ initial }: { initial: DesktopState }) {
     () =>
       window.desktop.onCommand(({ name, arg }) => {
         if (name === 'settings') openSettings(typeof arg?.section === 'string' && arg.section ? arg.section : 'general');
+        else if (name === 'agents') openAgents();
         else if (name === 'new-dialog') setNewDialog({ into: null });
         else if (name === 'import-link') importLink();
         else if (name === 'service') setServicePanel({ ask: null });
@@ -184,7 +212,7 @@ export function App({ initial }: { initial: DesktopState }) {
         else if (name === 'toast' && typeof arg?.message === 'string') store.getState().showToast(arg.message, arg.kind === 'error' ? 'error' : 'info');
         else if (name === 'open-folder' && arg && (arg.id === null || typeof arg.id === 'string')) showFolder(arg.id);
       }),
-    [store, openSettings, importLink, showFolder],
+    [store, openSettings, openAgents, importLink, showFolder],
   );
 
   // Show in Finder and Move files to… in each card's More menu (and the sidebar's right-click menu): the main
@@ -234,7 +262,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // A dialog is drawn over the artifact's view: the view is hidden while one is open (the main process's question
   // about unsaved work too).
   // A tab's menu and the list of tabs that do not fit too: they drop below the tab bar, where the view is.
-  // The settings view is the home tab's page, not a dialog: it needs no overlay.
+  // The settings view and the Agent apps page are the home tab's pages, not dialogs: they need no overlay.
   const overlay = dialogOpen || !!servicePanel || updatesOpen || serversOpen || !!state.ask || !!installFor || tabPopup || agentsDialog;
   useEffect(() => {
     void window.desktop.setOverlay(overlay);
@@ -243,6 +271,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // Search: the library comes to the front (out of the settings view too), the keyboard comes back to this page, then
   // the search field takes it.
   const onSearch = useCallback(() => {
+    setAtAgents(false);
     store.getState().closeSettings();
     void window.desktop.select('home');
     setSearchWanted((n) => n + 1);
@@ -270,8 +299,8 @@ export function App({ initial }: { initial: DesktopState }) {
   const onService = useCallback(() => setServicePanel({ ask: null }), []);
   const onSharing = useCallback(() => openSettings('sharing'), [openSettings]);
   const sections = useMemo(
-    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, agents, onAgentsDialog: setAgentsDialog, onService, onSharing }),
-    [t, state.settings, service, runtime, appUpdates, servers, agents, onService, onSharing],
+    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, onService, onSharing }),
+    [t, state.settings, service, runtime, appUpdates, servers, onService, onSharing],
   );
   const collapsed = !!state.sidebarCollapsed;
 
@@ -287,7 +316,10 @@ export function App({ initial }: { initial: DesktopState }) {
               onNew={openDialog}
               onSearch={onSearch}
               onSettings={() => openSettings('general')}
-              settingsDot={(agents?.updatable ?? 0) > 0}
+              atAgents={atAgents}
+              onAgents={openAgents}
+              onLibrary={() => setAtAgents(false)}
+              agentsDot={agentsUpdates(agents) > 0}
               appUpdates={appUpdates}
               onUpdate={() => {
                 setUpdatesOpen(true);
@@ -310,7 +342,7 @@ export function App({ initial }: { initial: DesktopState }) {
               onInstallApp={installApp}
               onPopupChange={setTabPopup}
             />
-            <main className="content" data-testid="home" hidden={state.current !== 'home'}>
+            <main className="content" data-testid="home" hidden={state.current !== 'home' || atAgents}>
               <ArtifactsPage
                 canCreate
                 theme={theme}
@@ -331,6 +363,18 @@ export function App({ initial }: { initial: DesktopState }) {
                 pinToSidebar
               />
             </main>
+            {atAgents && (
+              <main className="content" data-testid="agents" hidden={state.current !== 'home'}>
+                <AgentAppsPage
+                  t={t}
+                  agents={agents}
+                  theme={theme}
+                  platform={platform}
+                  tools={<ServiceStatus t={t} service={service} onOpen={onService} />}
+                  onDialog={setAgentsDialog}
+                />
+              </main>
+            )}
             {front?.status === 'missing' && (
               <main className="content" data-testid="missing">
                 <MissingFolder t={t} tab={front} title={titleOf(front)} type={frontArtifact?.type ?? front.type} />

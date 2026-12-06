@@ -30,7 +30,7 @@ const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 /** The sections, in the order the view lists them. */
-const SECTIONS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'agents', 'service', 'advanced'];
+const SECTIONS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'];
 
 function on(app: DesktopTestApp) {
   const run = <T = unknown>(expression: string) => app.chrome.evaluate<T>(expression);
@@ -94,6 +94,7 @@ describe('the settings view', () => {
     assert.deepEqual(await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.dataset.section)`), SECTIONS);
     assert.equal(await ui.run<string | null>(`document.querySelector('[data-testid=nav-settings]').getAttribute('aria-current')`), 'page');
     assert.equal(await ui.run<string | null>(`document.querySelector('[data-testid=nav-library]').getAttribute('aria-current')`), null);
+    assert.equal(await ui.run<string | null>(`document.querySelector('[data-testid=nav-agents]').getAttribute('aria-current')`), null);
     // The app's own names and lines, in the language the window has.
     const names = await ui.run<Record<string, string>>(
       `Object.fromEntries([...document.querySelectorAll('.oa-set-nav-item')].map((b) => [b.dataset.section, b.textContent.trim()]))`,
@@ -345,7 +346,7 @@ describe("the settings by default, and under test mode's switches", () => {
     assert.ok(await ui.text('forced-locale'));
     // English: this app's section names are its own words, the shared ones the page's.
     assert.deepEqual(
-      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names[8], names[9]]),
+      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names[7], names[8]]),
       ['General', 'Artifacts', 'Service & updates', 'Advanced'],
     );
   });

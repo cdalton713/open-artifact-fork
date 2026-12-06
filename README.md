@@ -77,7 +77,7 @@ to GitHub, download `open-artifacts-plugins.zip` from the **Assets** section of 
 follow the ZIP steps in your app's guide.
 
 If you already have Open Artifacts, let it do this instead, from the plugin it carries (nothing is downloaded, and it
-works offline). With Open Artifacts Desktop (**Settings → Agent apps**) or the command line
+works offline). With Open Artifacts Desktop (**Agent apps** in the sidebar) or the command line
 (`npm install -g @openartifactsai/cli`), it finds your agent apps, shows the plugin version in each, and installs,
 updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor and Antigravity:
 

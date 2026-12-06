@@ -1,12 +1,13 @@
-import type { AgentAppView, AgentGuideView, AgentResultView, AgentsAnswer, AgentsConfirm, AgentsRequest, AgentsView, SkillView } from '../../src/agent-apps.ts';
+import type { AgentAppView, AgentGuideView, AgentResultView, AgentsAnswer, AgentsConfirm, AgentsRequest, AgentsView, SkillTargetView, SkillView } from '../../src/agent-apps.ts';
 import type { WordsProps } from './types.ts';
 import type { Translate } from './words.ts';
-// Settings → Agent apps: the agent apps on this computer and the Open Artifacts plugin in each (one main button per
-// app, the rest in its ⋯ menu), the apps not found, and the skill for any other agent (a whole copy in a skills folder,
-// a light one in a project, the copies installed, an MCP server entry). The main process runs everything
-// (`agent-apps.ts`) and decides what is asked first; this page names apps, actions and copies only as the view gave
-// them, shows the questions and the Steps dialog, and words every code of the engine's (its English when this app has
-// no words for one yet).
+// Agent apps (the home tab's page of that name, opened from the sidebar's row, the app menu or the notice of a new
+// version): the agent apps on this computer and the Open Artifacts plugin in each (one main button per app, the rest in its ⋯ menu), the apps not found, and the skill for any other
+// agent as a list of places, each with its state and buttons: every global skills folder (installed or not) and any
+// other folder with a whole copy, the projects with a copy, Update All, and an MCP server entry. The main process runs
+// everything (`agent-apps.ts`) and decides what is asked first; this page names apps, actions, folders and copies only
+// as the view gave them, shows the questions and the Steps dialog, and words every code of the engine's (its English
+// when this app has no words for one yet).
 import { Dialog, SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, fill } from '@openartifactsai/library-page';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Menu } from '../../../../packages/library-page/src/components/Menu.tsx';
@@ -28,6 +29,9 @@ export function useAgents() {
   }, []);
   return view;
 }
+
+/** What can be updated here: the apps' plugins and the copies of the skill (the sidebar's dot). */
+export const agentsUpdates = (view: AgentsView | null) => (view?.updatable ?? 0) + (view?.skillUpdates ?? 0);
 
 /** A refusal of the main process's, with its code (`agents_busy`, …) when it has one. */
 class AgentsFailure extends Error {
@@ -100,20 +104,26 @@ export function stateText(t: Translate, app: AgentAppView, carried: string) {
   }
 }
 
-function skillText(t: Translate, skill: SkillView, carried: string) {
+/** A copy of the skill's state in a few words (none: not installed there). */
+function copyText(t: Translate, skill: SkillView | null, carried: string) {
+  if (!skill) return t('agents.state.absent');
   const v = skill.version ?? t('agents.version.unknown');
   const state =
     skill.state === 'outdated'
       ? t('agents.state.outdated', { version: v, carried })
       : skill.state === 'legacy'
-        ? t('agents.skill.legacy', { version: v })
+        ? t('agents.state.legacy', { version: v, carried })
         : skill.state === 'dev'
-          ? t('agents.state.dev')
+          ? skill.version
+            ? t('agents.state.devVersion', { version: v })
+            : t('agents.state.dev')
           : skill.state === 'newer'
             ? t('agents.state.newer', { version: v })
             : t('agents.state.current', { version: v });
-  return [t(`agents.skill.${skill.form}`), t(`agents.skill.${skill.scope}`), state, ...(skill.managed ? [] : [t('agents.skill.unmanaged')])].join(' · ');
+  return skill.managed ? state : `${state} · ${t('agents.skill.unmanaged')}`;
 }
+/** Update is the main button of a copy older than the one here (never a link's). */
+const canUpdate = (skill: SkillView | null) => !!skill && (skill.state === 'outdated' || skill.state === 'legacy');
 
 /** The app is shown with the detected ones: found, or with something of its plugin's here. */
 const detected = (app: AgentAppView) => app.app.found || app.plugin.state !== 'absent';
@@ -260,10 +270,134 @@ function AppRow({
   );
 }
 
+/**
+ * A place for the skill: a global folder (`target`, with or without a copy) or a copy elsewhere. Its folder, whose it is
+ * and the copy's state; Install where there is none, Update where it is older, the rest (Show in Finder, Uninstall) in
+ * its ⋯ menu. A link is never changed: only shown.
+ */
+function PlaceRow({
+  t,
+  kind,
+  target,
+  skill,
+  label,
+  owner,
+  carried,
+  busy,
+  locked,
+  onInstall,
+  onUpdate,
+  onMenu,
+}: WordsProps & {
+  kind: 'global' | 'other' | 'project';
+  target: SkillTargetView | null;
+  skill: SkillView | null;
+  label: string;
+  owner: string;
+  carried: string;
+  busy: boolean;
+  locked: boolean;
+  onInstall(): void;
+  onUpdate(): void;
+  onMenu(anchor: HTMLElement): void;
+}) {
+  const full = skill?.path ?? target?.dir ?? label;
+  return (
+    <SettingsRow
+      className="agents-row agents-place"
+      data-testid="agent-skill-place"
+      data-kind={kind}
+      data-target={target?.id}
+      data-state={skill?.state ?? 'absent'}
+      data-form={skill?.form}
+      data-scope={skill?.scope}
+      label={
+        <span className="agents-path" title={full}>
+          {label}
+        </span>
+      }
+      hint={
+        <span data-testid="agent-skill-state">
+          {owner} · {copyText(t, skill, carried)}
+        </span>
+      }
+    >
+      {busy && <Spinner />}
+      {!skill && (
+        <SettingsButton data-testid="agent-skill-install" disabled={locked} onClick={onInstall}>
+          {t('agents.action.install')}
+        </SettingsButton>
+      )}
+      {canUpdate(skill) && (
+        <SettingsButton variant="primary" data-testid="agent-skill-update" disabled={locked} onClick={onUpdate}>
+          {t('agents.action.update')}
+        </SettingsButton>
+      )}
+      {skill && (
+        <button
+          type="button"
+          className="oa-set-icon-btn agents-more"
+          data-testid="agent-skill-more"
+          aria-haspopup="menu"
+          aria-label={t('agents.more', { title: label })}
+          title={t('agents.more', { title: label })}
+          disabled={locked}
+          onClick={(event) => onMenu(event.currentTarget)}
+        >
+          <MoreIcon />
+        </button>
+      )}
+    </SettingsRow>
+  );
+}
+
+/** How a queue went (several projects, Update All): how many were done, then each folder with its result. */
+function BatchNote({ t, kind, results, onCopy }: WordsProps & { kind: 'projects' | 'update-all'; results: AgentResultView[]; onCopy(result: AgentResultView, index: number): void }) {
+  if (results.length === 1) return <ResultNote t={t} result={results[0]} onCopy={(index) => onCopy(results[0], index)} />;
+  const done = results.filter((result) => result.ok).length;
+  const next = new Map<string, AgentResultView['next'][number]>();
+  for (const result of results) for (const note of result.next) next.set(`${note.code} ${JSON.stringify(note.args)}`, note);
+  return (
+    <div className="agents-result" data-testid="agents-batch" data-ok={done === results.length ? 'true' : 'false'} role="status">
+      <SettingsNote tone={done === results.length ? 'success' : done ? 'warning' : 'danger'}>
+        {t(`agents.batch.${kind}`, { done: String(done), total: String(results.length) })}
+      </SettingsNote>
+      <ul className="agents-batch">
+        {results.map((result) => (
+          <li key={result.id} data-testid="agents-batch-item" data-ok={result.ok ? 'true' : 'false'}>
+            <span className="agents-path">{result.subject}</span>
+            <span className="agents-batch-said" data-tone={result.ok ? 'success' : 'danger'}>
+              {result.ok
+                ? t(kind === 'projects' ? 'agents.batch.installed' : 'agents.batch.updated', { version: result.version ?? t('agents.version.unknown') })
+                : result.error
+                  ? t('agents.batch.failed', { error: errorSay(t, result.error) })
+                  : t('agents.batch.notDone')}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {next.size > 0 && (
+        <ul className="agents-next">
+          {[...next.values()].map((note, i) => (
+            <li key={i} data-testid="agents-next">
+              {agentSay(t, note)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The question before an action: what it changes, and the person's yes. */
 function ConfirmDialog({ t, confirm, onYes, onClose }: WordsProps & { confirm: AgentsConfirm; onYes(): void; onClose(): void }) {
   const first = confirm.reasons[0]?.code ?? 'restart';
-  const subject: Record<string, string> = confirm.subject.kind === 'app' ? { title: confirm.subject.title } : { title: confirm.subject.path, path: confirm.subject.path };
+  const subject: Record<string, string> =
+    confirm.subject.kind === 'app'
+      ? { title: confirm.subject.title }
+      : confirm.subject.kind === 'skill'
+        ? { title: confirm.subject.path, path: confirm.subject.path }
+        : { title: '', path: '' };
   const danger = first === 'uninstall' || first === 'remove-legacy' || first === 'remove-skill';
   const title = t(`agents.confirm.title.${first}`, { ...subject, ...(confirm.reasons[0]?.args ?? {}) });
   return (
@@ -373,7 +507,7 @@ function StepsDialog({
   );
 }
 
-/** "Install into a project…": the form (light by default, full with its size), then the folder in the system's dialog. */
+/** "Add Projects…": the form (light by default, full with its size), then the folders in the system's dialog. */
 function ProjectDialog({ t, onChoose, onClose }: WordsProps & { onChoose(full: boolean, subdir: ProjectSubdir): void; onClose(): void }) {
   const [form, setForm] = useState<'light' | 'full'>('light');
   const [subdir, setSubdir] = useState<ProjectSubdir>(PROJECT_SUBDIRS[0]);
@@ -424,14 +558,50 @@ function ProjectDialog({ t, onChoose, onClose }: WordsProps & { onChoose(full: b
   );
 }
 
-/** The section. `agents`: the view (`useAgents`); `onDialog(open)`: a dialog of the section's is open (the overlay). */
-export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents: AgentsView | null; onDialog(open: boolean): void }) {
+/**
+ * The page: its heading (the title, then `tools`, the window's own heading tools) and the list at the library's width,
+ * with the library page's look. `onDialog(open)`: a dialog of the page's is open (the overlay).
+ */
+export function AgentAppsPage({
+  t,
+  agents,
+  theme,
+  platform,
+  tools,
+  onDialog,
+}: WordsProps & { agents: AgentsView | null; theme: 'light' | 'dark'; platform: string; tools: ReactNode; onDialog(open: boolean): void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opened: the keyboard starts at the top of the page.
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  return (
+    <section className="oa-page agents-page" aria-labelledby="agents-page-title" data-testid="agents-page" data-theme={theme} data-platform={platform}>
+      <div className="oa-scroll">
+        <div className="oa-content">
+          <div className="oa-heading agents-page-heading">
+            <div className="oa-title">
+              <h1 id="agents-page-title" ref={heading} tabIndex={-1}>
+                {t('nav.agents')}
+              </h1>
+            </div>
+            <div className="oa-tools">{tools}</div>
+          </div>
+          <p className="agents-page-sub">{t('agents.sub')}</p>
+          <div className="oa-set">
+            <AgentAppsList t={t} agents={agents} onDialog={onDialog} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The page's list. `agents`: the view (`useAgents`); `onDialog(open)`: a dialog of the list's is open (the overlay). */
+function AgentAppsList({ t, agents, onDialog }: WordsProps & { agents: AgentsView | null; onDialog(open: boolean): void }) {
   const [confirm, setConfirm] = useState<AgentsConfirm | null>(null);
   const [steps, setSteps] = useState<{ id: string; guide: AgentGuideView | null; error: string } | null>(null);
   const [project, setProject] = useState(false);
   const [error, setError] = useState('');
   const [missingOpen, setMissingOpen] = useState(false);
-  const [target, setTarget] = useState('default');
   const [menu, setMenu] = useState<{ kind: 'app'; id: string; anchor: HTMLElement } | { kind: 'skill'; index: number; anchor: HTMLElement } | null>(null);
   const stepsRef = useRef(steps);
   stepsRef.current = steps;
@@ -448,7 +618,7 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
 
   const report = agents?.report ?? null;
   const carried = report?.version ?? '';
-  const locked = !!agents?.busy;
+  const locked = !!agents?.busy || !!agents?.queue;
   const apps = useMemo(() => report?.apps ?? [], [report]);
   const found = apps.filter(detected);
   const missing = apps.filter((app) => !detected(app));
@@ -498,12 +668,30 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
   const busyApp = agents?.busy?.kind === 'app' ? agents.busy.id : null;
   const generation = agents?.generation ?? 0;
 
-  const resultFor = (group: 'apps' | 'skills') =>
-    last && last.group === group ? <ResultNote t={t} result={last} onCopy={(index) => void act({ act: 'copy', what: 'step', result: last.id, index })} /> : null;
+  // The skill's places: the global folders' copies are on their folders' rows; any other whole copy, then the projects'.
+  const skills = report?.skills ?? [];
+  const inTargets = new Set((report?.skillTargets ?? []).map((target) => target.skill));
+  const placed = skills.map((skill, index) => ({ skill, index })).filter(({ index }) => !inTargets.has(index));
+  const others = placed.filter(({ skill }) => skill.scope === 'global');
+  const projects = placed.filter(({ skill }) => skill.scope === 'project');
+  const updatableCopies = skills.filter(canUpdate).length;
+  const busyCopy = (skill: SkillView) => agents?.busy?.kind === 'skill' && agents.busy.path === skill.path;
+  const copyStep = (result: AgentResultView, index: number) => void act({ act: 'copy', what: 'step', result: result.id, index });
+
+  // How the last action went, under its group: a queue's results together, else the one.
+  const batch = agents?.batch && last && agents.batch.results.includes(last.id) ? agents.batch : null;
+  const resultFor = (group: 'apps' | 'skills') => {
+    if (!last || last.group !== group) return null;
+    if (batch) {
+      const results = batch.results.map((id) => agents?.results.find((result) => result.id === id)).filter((result): result is AgentResultView => !!result);
+      return <BatchNote t={t} kind={batch.kind} results={results} onCopy={copyStep} />;
+    }
+    return <ResultNote t={t} result={last} onCopy={(index) => copyStep(last, index)} />;
+  };
 
   if (!agents || (!report && agents.reading)) {
     return (
-      <div className="oa-set-stack" data-testid="settings-agents">
+      <div className="oa-set-stack" data-testid="agents-list">
         <p className="oa-set-loading" data-testid="agents-loading">
           <Spinner />
           {t('agents.detecting')}
@@ -513,7 +701,7 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
   }
 
   return (
-    <div className="oa-set-stack" data-testid="settings-agents" data-busy={locked ? 'true' : undefined}>
+    <div className="oa-set-stack" data-testid="agents-list" data-busy={locked ? 'true' : undefined}>
       <SettingsGroup>
         <SettingsRow
           label={<span data-testid="agents-version">{t('agents.carried', { version: carried || '…' })}</span>}
@@ -602,73 +790,92 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
 
       {report && (
         <div className="agents-block">
-          <SettingsGroup title={t('agents.other')} data-testid="agents-other">
-            <SettingsRow label={t('agents.global')} labelFor="agents-global-target" hint={t('agents.globalHint')}>
-              <SettingsSelect
-                id="agents-global-target"
-                data-testid="agents-global-target"
-                className="agents-target"
-                value={target}
-                disabled={locked}
-                options={[...report.skillTargets.map((target) => ({ value: target.id, label: target.label })), { value: 'other', label: t('agents.otherFolder') }]}
-                onChange={setTarget}
-              />
-              <SettingsButton variant="primary" data-testid="agents-global-install" disabled={locked} onClick={() => void act({ act: 'skill-global', target })}>
-                {agents.busy?.kind === 'skill-install' && agents.busy.action === 'global' && <Spinner />}
-                {t('agents.install')}
-              </SettingsButton>
-            </SettingsRow>
-            <SettingsRow label={t('agents.project')} hint={t('agents.projectHint')}>
-              <SettingsButton data-testid="agents-project" disabled={locked} onClick={() => setProject(true)}>
-                {agents.busy?.kind === 'skill-install' && agents.busy.action === 'project' && <Spinner />}
-                {t('agents.projectButton')}
-              </SettingsButton>
-            </SettingsRow>
-            {report.skills.map((skill, index) => {
-              const busy = agents.busy?.kind === 'skill' && agents.busy.path === skill.path;
-              const canUpdate = (skill.state === 'outdated' || skill.state === 'legacy') && skill.managed;
-              return (
-                <SettingsRow
-                  key={skill.path}
-                  className="agents-copy"
-                  data-testid="agent-skill"
-                  data-state={skill.state}
-                  data-form={skill.form}
-                  data-scope={skill.scope}
-                  label={
-                    <span className="agents-path" title={skill.path}>
-                      {skill.path}
+          <SettingsGroup
+            title={t('agents.other')}
+            data-testid="agents-other"
+            action={
+              (agents.queue || updatableCopies > 1) && (
+                <div className="agents-group-action">
+                  {agents.queue && (
+                    <span className="oa-set-hint" data-testid="agents-queue">
+                      <Spinner />
+                      {t('agents.queue', { done: String(Math.min(agents.queue.done + 1, agents.queue.total)), total: String(agents.queue.total) })}
                     </span>
-                  }
-                  hint={<span data-testid="agent-skill-state">{skillText(t, skill, carried)}</span>}
-                >
-                  {canUpdate && (
-                    <SettingsButton
-                      variant="primary"
-                      data-testid="agent-skill-update"
-                      disabled={locked}
-                      onClick={() => void act({ act: 'skill', index, generation, action: 'update' })}
-                    >
-                      {busy && <Spinner />}
-                      {t('agents.action.update')}
+                  )}
+                  {updatableCopies > 1 && (
+                    <SettingsButton data-testid="agents-update-all" disabled={locked} onClick={() => void act({ act: 'skill-update-all', generation })}>
+                      {t('agents.updateAll')}
                     </SettingsButton>
                   )}
-                  {!canUpdate && busy && <Spinner />}
-                  <button
-                    type="button"
-                    className="oa-set-icon-btn agents-more"
-                    data-testid="agent-skill-more"
-                    aria-haspopup="menu"
-                    aria-label={t('agents.more', { title: skill.path })}
-                    title={t('agents.more', { title: skill.path })}
-                    disabled={locked}
-                    onClick={(event) => setMenu({ kind: 'skill', index, anchor: event.currentTarget })}
-                  >
-                    <MoreIcon />
-                  </button>
-                </SettingsRow>
+                </div>
+              )
+            }
+          >
+            <SettingsRow className="agents-subhead" label={t('agents.globalFolders')} hint={t('agents.globalHint')}>
+              <SettingsButton data-testid="agents-add-folder" disabled={locked} onClick={() => void act({ act: 'skill-global', target: 'other' })}>
+                {t('agents.addFolder')}
+              </SettingsButton>
+            </SettingsRow>
+            {report.skillTargets.map((target) => {
+              const skill = target.skill === null ? null : (report.skills[target.skill] ?? null);
+              return (
+                <PlaceRow
+                  key={target.id}
+                  t={t}
+                  kind="global"
+                  target={target}
+                  skill={skill}
+                  label={target.display}
+                  owner={target.title ?? t('agents.target.default')}
+                  carried={carried}
+                  busy={skill ? busyCopy(skill) : agents.busy?.kind === 'skill-install' && agents.busy.path === target.dir}
+                  locked={locked}
+                  onInstall={() => void act({ act: 'skill-global', target: target.id })}
+                  onUpdate={() => target.skill !== null && void act({ act: 'skill', index: target.skill, generation, action: 'update' })}
+                  onMenu={(anchor) => target.skill !== null && setMenu({ kind: 'skill', index: target.skill, anchor })}
+                />
               );
             })}
+            {others.map(({ skill, index }) => (
+              <PlaceRow
+                key={skill.path}
+                t={t}
+                kind="other"
+                target={null}
+                skill={skill}
+                label={skill.display}
+                owner={t('agents.place.other')}
+                carried={carried}
+                busy={busyCopy(skill)}
+                locked={locked}
+                onInstall={() => {}}
+                onUpdate={() => void act({ act: 'skill', index, generation, action: 'update' })}
+                onMenu={(anchor) => setMenu({ kind: 'skill', index, anchor })}
+              />
+            ))}
+            <SettingsRow className="agents-subhead" label={t('agents.projects')} hint={t('agents.projectHint')}>
+              <SettingsButton data-testid="agents-add-projects" disabled={locked} onClick={() => setProject(true)}>
+                {t('agents.addProjects')}
+              </SettingsButton>
+            </SettingsRow>
+            {projects.length === 0 && <SettingsRow className="agents-place" hint={t('agents.noProjects')} data-testid="agents-no-projects" />}
+            {projects.map(({ skill, index }) => (
+              <PlaceRow
+                key={skill.path}
+                t={t}
+                kind="project"
+                target={null}
+                skill={skill}
+                label={skill.project?.display ?? skill.display}
+                owner={[t(`agents.skill.${skill.form}`), ...(skill.project?.subdir ? [skill.project.subdir] : [])].join(' · ')}
+                carried={carried}
+                busy={busyCopy(skill)}
+                locked={locked}
+                onInstall={() => {}}
+                onUpdate={() => void act({ act: 'skill', index, generation, action: 'update' })}
+                onMenu={(anchor) => setMenu({ kind: 'skill', index, anchor })}
+              />
+            ))}
             {report.mcp && (
               <SettingsRow
                 label={t('agents.mcp')}
@@ -716,7 +923,7 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
         </Menu>
       )}
       {menu && menuSkill && menu.kind === 'skill' && (
-        <Menu anchor={menu.anchor} label={t('agents.more', { title: menuSkill.path })} onClose={closeMenu}>
+        <Menu anchor={menu.anchor} label={t('agents.more', { title: menuSkill.display })} onClose={closeMenu}>
           <Item
             testId="agent-skill-reveal"
             label={t('agents.reveal')}
@@ -726,15 +933,18 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
             }}
           />
           {menuSkill.state !== 'dev' && (
-            <Item
-              testId="agent-skill-remove"
-              label={t('agents.remove')}
-              danger
-              onSelect={() => {
-                closeMenu();
-                void act({ act: 'skill', index: menu.index, generation, action: 'remove' });
-              }}
-            />
+            <>
+              <div className="oa-menu-rule" role="separator" />
+              <Item
+                testId="agent-skill-remove"
+                label={t('agents.action.uninstall')}
+                danger
+                onSelect={() => {
+                  closeMenu();
+                  void act({ act: 'skill', index: menu.index, generation, action: 'remove' });
+                }}
+              />
+            </>
           )}
         </Menu>
       )}

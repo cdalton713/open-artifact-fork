@@ -1,12 +1,13 @@
 import type { PageArtifact, PageFolder } from '@openartifactsai/library-page';
 import type { ArtifactAction, ArtifactMenu, DialogProps, InstallApp, WindowProps, WordsProps } from './types.ts';
 // The sidebar: the window's controls (room for the macOS window buttons, collapse, back, forward), New, Search, the
-// library, the pinned folders and artifacts, and the artifacts changed last. Its lists are the home page's store: they
+// library, Agent apps (the home tab's page of that name, with a dot while something there can be updated), the pinned
+// folders and artifacts, and the artifacts changed last. Its lists are the home page's store: they
 // follow every change the page sees (made, renamed, pinned, moved, deleted), at once.
 import { ArtifactsIcon, TypeIcon, folderLabel, typeStyle, usePage } from '@openartifactsai/library-page';
 import { compareFolders } from '@openartifactsai/protocol';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BackIcon, ChevronIcon, FolderIcon, ForwardIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from './icons.tsx';
+import { AgentsIcon, BackIcon, ChevronIcon, FolderIcon, ForwardIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from './icons.tsx';
 import { SidebarUpdateButton } from './AppUpdate.tsx';
 
 /** How many of the artifacts changed last the sidebar lists. */
@@ -182,13 +183,16 @@ export function Sidebar({
   onNew,
   onSearch,
   onSettings,
-  settingsDot,
+  atAgents,
+  onAgents,
+  onLibrary,
+  agentsDot,
   appUpdates,
   onUpdate,
   artifactDo,
   onInstallApp,
   onOpenFolder,
-}: WindowProps & { onNew(): void; onSearch(): void; onSettings(): void; settingsDot: boolean; appUpdates: import('../../src/app-update.ts').AppUpdateView | null;
+}: WindowProps & { onNew(): void; onSearch(): void; onSettings(): void; atAgents: boolean; onAgents(): void; onLibrary(): void; agentsDot: boolean; appUpdates: import('../../src/app-update.ts').AppUpdateView | null;
   onUpdate(): void; artifactDo: ArtifactAction; onInstallApp: InstallApp; onOpenFolder(id: string): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const folders = usePage((s) => s.folders);
@@ -208,13 +212,15 @@ export function Sidebar({
         .slice(0, RECENT_MAX),
     [artifacts],
   );
-  // The home tab shows the library or the settings view: one of the two rows is the page in front.
+  // The home tab shows the library, the settings view or the Agent apps page (`atAgents`): one of the rows is the page
+  // in front.
   const inSettings = usePage((s) => s.settings !== null);
   const closeSettings = usePage((s) => s.closeSettings);
   const openFolder = usePage((s) => s.openFolder);
   const onHome = state.current === 'home';
+  const atLibrary = onHome && !inSettings && !atAgents;
   // The library's row is the page in front unless a pinned folder's row is (the library at that folder).
-  const atPinnedFolder = onHome && !inSettings && pinnedFolders.some((f) => f.id === folderOnScreen);
+  const atPinnedFolder = atLibrary && pinnedFolders.some((f) => f.id === folderOnScreen);
   return (
     <nav className="sidebar" aria-label={t('sidebar.label')} data-testid="sidebar">
       <div className="sidebar-top drag">
@@ -232,16 +238,22 @@ export function Sidebar({
         type="button"
         className="nav-row"
         data-testid="nav-library"
-        aria-current={onHome && !inSettings && !atPinnedFolder ? 'page' : undefined}
+        aria-current={atLibrary && !atPinnedFolder ? 'page' : undefined}
         onClick={() => {
-          // Already in front at a folder: the library's top level. From another tab: the library as it was left.
-          if (onHome && !inSettings) openFolder(null);
+          // Already in front at a folder: the library's top level. From another tab or page: the library as it was left.
+          if (atLibrary) openFolder(null);
+          onLibrary();
           closeSettings();
           void window.desktop.select('home');
         }}
       >
         <ArtifactsIcon size={16} />
         {t('nav.library')}
+      </button>
+      <button type="button" className="nav-row" data-testid="nav-agents" aria-current={onHome && atAgents ? 'page' : undefined} onClick={onAgents}>
+        <AgentsIcon />
+        {t('nav.agents')}
+        {agentsDot && <span className="nav-dot" data-testid="agents-dot" role="img" aria-label={t('agents.dot')} title={t('agents.dot')} />}
       </button>
       <div className="sidebar-lists">
         {pinned.length + pinnedFolders.length > 0 && (
@@ -253,7 +265,7 @@ export function Sidebar({
             {pinnedOpen && (
               <ul>
                 {pinnedFolders.map((f) => (
-                  <FolderRow key={f.id} folder={f} current={onHome && !inSettings && folderOnScreen === f.id} t={t} onOpen={onOpenFolder} />
+                  <FolderRow key={f.id} folder={f} current={atLibrary && folderOnScreen === f.id} t={t} onOpen={onOpenFolder} />
                 ))}
                 {pinned.map((a) => (
                   <ArtifactRow key={a.id} artifact={a} current={state.current === a.id} t={t} onMenu={setMenu} />
@@ -274,11 +286,9 @@ export function Sidebar({
         )}
       </div>
       <div className="sidebar-bottom">
-        <button type="button" className="nav-row" data-testid="nav-settings" aria-current={onHome && inSettings ? 'page' : undefined} onClick={onSettings}>
+        <button type="button" className="nav-row" data-testid="nav-settings" aria-current={onHome && inSettings && !atAgents ? 'page' : undefined} onClick={onSettings}>
           <SettingsIcon />
           {t('nav.settings')}
-          {/* A plugin in an agent app can be updated (Settings → Agent apps). */}
-          {settingsDot && <span className="nav-dot" data-testid="settings-dot" role="img" aria-label={t('agents.dot')} title={t('agents.dot')} />}
         </button>
         <SidebarUpdateButton t={t} view={appUpdates} onOpen={onUpdate} />
       </div>

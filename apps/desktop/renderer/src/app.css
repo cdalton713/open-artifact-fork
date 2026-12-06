@@ -1222,7 +1222,7 @@ button.section-head {
   font-size: 12px;
 }
 
-/* The sidebar's Settings: a dot while a plugin in an agent app can be updated (Settings → Agent apps). */
+/* The sidebar's Agent apps: a dot while a plugin in an agent app or a copy of the skill can be updated. */
 .nav-dot {
   flex: none;
   width: 7px;
@@ -1232,7 +1232,20 @@ button.section-head {
   background: var(--oa-page-accent);
 }
 
-/* Settings → Agent apps (AgentApps.tsx), on the settings view's own blocks. */
+/* The Agent apps page (AgentApps.tsx): the library page's heading and width, the settings view's own blocks. */
+.agents-page-heading {
+  margin-bottom: 4px;
+}
+/* The title takes the keyboard when the page opens, as a folder's title does: no ring. */
+.agents-page-heading h1:focus {
+  outline: none;
+}
+.agents-page-sub {
+  margin: 0 0 24px;
+  color: var(--oa-page-text-tertiary);
+  font-size: 14px;
+  line-height: 20px;
+}
 .agents-block {
   display: flex;
   flex-direction: column;
@@ -1397,4 +1410,46 @@ button.section-head {
 }
 .agents-form .oa-set-select {
   width: 100%;
+}
+.agents-group-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.agents-group-action .oa-set-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The skill's places: a heading row for the global folders and one for the projects, each place under it. */
+.agents-subhead .oa-set-label {
+  font-weight: 600;
+}
+.agents-place .oa-set-row-text {
+  padding-left: 14px;
+}
+.agents-place .oa-set-row-control {
+  flex: none;
+}
+.agents-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-batch li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.agents-batch-said {
+  color: var(--oa-page-text-secondary);
+}
+.agents-batch-said[data-tone='danger'] {
+  color: var(--oa-page-danger);
 }

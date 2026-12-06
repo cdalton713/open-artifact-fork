@@ -1144,6 +1144,19 @@ async function start() {
     });
     return picked.canceled ? null : (picked.filePaths[0] ?? null);
   };
+  /**
+   * Folders the person picks, several at once, with the system's dialog; in test mode no dialog is shown: every path the
+   * test gave beforehand (`test.pickNext`) is picked.
+   */
+  const pickMany = async (title: string) => {
+    if (profile.testMode) {
+      const given = picks.splice(0);
+      log(`choose folders (test mode: ${given.length ? `the test's ${given.join(', ')}` : 'no dialog'})`);
+      return given;
+    }
+    const picked = await dialog.showOpenDialog(window, { title, properties: ['openDirectory', 'createDirectory', 'multiSelections'] });
+    return picked.canceled ? [] : picked.filePaths;
+  };
   /** Waits (up to `ms`) until the tab of `id` has nothing unsaved; false when it still has. */
   const savedNow = async (id: string, ms = 10_000) => {
     const deadline = Date.now() + ms;
@@ -1179,7 +1192,7 @@ async function start() {
     return { id: made.id };
   };
 
-  // ---- Settings → Agent apps: the carried command line's `agents`, every argument checked against its last list ----
+  // ---- Agent apps (the window's page of that name): the carried `agents`, each argument checked against its list ----
   const agents = new AgentApps({
     runtimeDir,
     profile,
@@ -1187,6 +1200,7 @@ async function start() {
     // computer's, only what the test gives it (`OPEN_ARTIFACTS_AGENTS_*`) and the throwaway HOME.
     env: agentsEnv(process.env, profile.testMode),
     pick: (purpose) => pick(undefined, { title: t(purpose === 'project' ? 'agents.pickProject' : 'agents.pickGlobal') }),
+    pickMany: () => pickMany(t('agents.pickProjects')),
     reveal: (path) => system.reveal(path),
     // The clipboard is the person's: test mode only logs what would go there.
     copy: (text) => {
@@ -1205,7 +1219,7 @@ async function start() {
   window.on('focus', () => agents.focused());
   /**
    * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
-   * new name here, says so once (the notice's button opens Settings → Agent apps). Nothing is installed by itself.
+   * new name here, says so once (the notice's button opens the Agent apps page). Nothing is installed by itself.
    */
   const agentsNotice = async () => {
     await agents.refresh();
@@ -1216,7 +1230,7 @@ async function start() {
     if (!count) return;
     await notice.say({
       message: t(count === 1 ? 'agents.notice.one' : 'agents.notice.many', { count: String(count) }),
-      action: { label: t('agents.notice.open'), run: () => toPage('settings', { section: 'agents' }) },
+      action: { label: t('agents.notice.open'), run: () => toPage('agents') },
     });
   };
 
@@ -1228,6 +1242,7 @@ async function start() {
       return true;
     },
     settings: () => (toPage('settings'), true),
+    agents: () => (toPage('agents'), true),
     // "Install as app" of an artifact (the one named, else the one in front): the window's dialog asks the rest.
     'install-app': (arg: unknown) => (toPage('install-app', { id: artifactArg(arg) }), true),
     'new-dialog': () => (toPage('new-dialog'), true),

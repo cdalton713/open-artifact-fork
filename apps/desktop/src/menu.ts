@@ -121,6 +121,7 @@ export function menuTemplate({
               command('check-updates', t('appUpdate.check')),
               sep,
               command('settings', t('menu.settings'), { accelerator: 'CmdOrCtrl+,' }),
+              command('agents', t('menu.agents')),
               sep,
               { role: 'services' as const, label: t('menu.services') },
               sep,

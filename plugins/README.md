@@ -110,7 +110,7 @@ comments into your sessions, on `@openartifactsai/harness-kit` or over `open-art
 
 Follow your app's guide above. An app gets the plugin in one of three ways:
 
-- **From Open Artifacts** (Desktop's **Settings → Agent apps**, or `open-artifacts agents install <app>`), for someone
+- **From Open Artifacts** (Desktop's **Agent apps** in the sidebar, or `open-artifacts agents install <app>`), for someone
   who already has Open Artifacts Desktop or the command line. The plugin is the one that Open Artifacts carries, so it
   works offline, its version always matches that Open Artifacts, and it is updated with `agents update` (Desktop:
   **Update**) after Open Artifacts is.
@@ -125,7 +125,7 @@ and replaces it only after you agree: Desktop asks, and the command line needs `
 ### From Open Artifacts
 
 Open Artifacts can put its plugin into the agent apps it finds on the computer, show which version each has, and
-update or remove it. In Open Artifacts Desktop that is **Settings → Agent apps**; in a terminal:
+update or remove it. In Open Artifacts Desktop that is **Agent apps** in the sidebar; in a terminal:
 
 ```bash
 open-artifacts agents list                  # each app found, its plugin's state and version, and what can be done
@@ -251,7 +251,13 @@ client, `agents list` prints a server entry once the global copy exists. `npx sk
 works as before and upgrades with `npx skills update`: each release's Publish to npm run commits `skills/open-artifacts/`
 (under `skills/`, with `skills/README.md` as the repository's README) to `openartifactsai/open-artifacts-skills` and tags
 it, with `scripts/publish-skills-repo.mjs`. The skills folders `agents` offers are `~/.agents/skills` and the
-`skillsDir` of each harness profile, a profile you added yourself included.
+`skillsDir` of each harness profile, a profile you added yourself included; `agents skill list` shows each of them
+with the copy in it or "not installed", then the projects with a copy, and how many copies can be updated. `skill
+update` of a copy under the old name (`open-artifact`) writes it under the new name beside it and removes the old one.
+
+In Open Artifacts Desktop, **Agent apps** in the sidebar shows the same under **Skill for other
+agents**: each global folder and each project with its version and Install, Update or Uninstall, **Add Folder…**,
+**Add Projects…** (several projects at once) and **Update All**.
 
 ### Switching from the `open-artifact` plugin
 

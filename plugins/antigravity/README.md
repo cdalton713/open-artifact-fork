@@ -6,7 +6,7 @@ folders of files that open in one local page where you view, edit and comment: `
 
 ## Install
 
-One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
+One command, or Open Artifacts Desktop's **Agent apps** in the sidebar (**Install**), installs the plugin that
 Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
 
 ```bash
@@ -35,7 +35,7 @@ to always allow it.
 
 ## Upgrade
 
-`open-artifacts agents update antigravity` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+`open-artifacts agents update antigravity` (or **Update** in Desktop's **Agent apps** in the sidebar; `agents update --all`
 updates every app whose plugin is older), then restart Antigravity. `agents uninstall antigravity` removes the folder.
 A folder put there by `agy plugin install` or by hand is replaced only with `--replace`.
 

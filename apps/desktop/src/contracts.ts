@@ -56,6 +56,8 @@ export interface DesktopState extends TabsSnapshot {
 }
 export type PageCommand =
   | { name: 'new-dialog' | 'import-link' | 'service' | 'servers'; arg?: never }
+  /** The home tab's Agent apps page. */
+  | { name: 'agents'; arg?: never }
   /** The home tab's settings view, at `section` (General when none). */
   | { name: 'settings'; arg?: { section: string } }
   | { name: 'install-app'; arg: { id: string } }
@@ -185,9 +187,10 @@ export interface DesktopBridge {
     onChange(listener: (view: RuntimeView) => void): Unsubscribe;
   };
   /**
-   * Settings → Agent apps: `get(refresh)` the agent apps, their plugins and the skill's copies (`refresh`: the section
-   * is on screen, read the list again); `do(request)` an action, a guide, a confirmation, a reveal, a copy or a link,
-   * naming apps, actions and copies only as the view gave them (never a path or a command).
+   * Agent apps (the window's page of that name): `get(refresh)` the agent apps, their plugins and the skill's
+   * copies (`refresh`: the page is on screen, read the list again); `do(request)` an action, a queue (several
+   * projects, Update All), a guide, a confirmation, a reveal, a copy or a link, naming apps, actions and copies only as
+   * the view gave them (never a path or a command).
    */
   agents: {
     get(refresh?: boolean): Promise<AgentsView>;

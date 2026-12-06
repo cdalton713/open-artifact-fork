@@ -71,7 +71,7 @@ Artifact をその一部にできます。エージェントは自身のツー�
 各アプリのガイドにある ZIP の手順に従ってください。
 
 すでに Open Artifacts がある場合は、Open Artifacts 自身が持っているプラグインを使って、これを代わりに任せることもできます（ダウンロードは不要で、オフラインでも動きます）。
-Open Artifacts Desktop（**Settings → Agent apps**）またはコマンドライン（`npm install -g @openartifactsai/cli`）を使うと、コンピューター上のエージェントアプリを見つけ、
+Open Artifacts Desktop（サイドバーの **Agent apps**）またはコマンドライン（`npm install -g @openartifactsai/cli`）を使うと、コンピューター上のエージェントアプリを見つけ、
 それぞれのプラグインのバージョンを表示し、Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor、Antigravity のプラグインをインストール、更新、削除できます。
 
 ```bash

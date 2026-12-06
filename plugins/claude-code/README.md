@@ -6,7 +6,7 @@ and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `de
 ## Install
 
 Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
-**Settings → Agent apps** (**Install**). It is the same version as your command line or Desktop, and nothing is
+**Agent apps** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
 downloaded:
 
 ```bash
@@ -36,7 +36,7 @@ extract it to a permanent location and add that folder instead:
 
 ## Upgrade
 
-From Open Artifacts: `open-artifacts agents update claude-code` (or **Update** in Desktop's **Settings → Agent apps**;
+From Open Artifacts: `open-artifacts agents update claude-code` (or **Update** in Desktop's **Agent apps** in the sidebar;
 `agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then
 `/reload-plugins` or a new session. `agents uninstall claude-code` removes it. If the plugin was installed from the
 repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree: Desktop asks, and the command

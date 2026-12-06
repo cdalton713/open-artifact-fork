@@ -2,13 +2,17 @@ import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
 import type { TestProfile } from './lib/env.ts';
 /**
- * Settings → Agent apps, end to end: the carried command line's `agents` run by the app over a throwaway HOME and a
- * fake Applications folder (`OPEN_ARTIFACTS_AGENTS_APP_DIRS`, with no command-line folder and no login shell), so
- * nothing of this computer's agent apps is read or changed. Cursor, Antigravity and DeepSeek Harness are "installed"
- * as empty `.app` folders. Install and Uninstall (asked first) on Cursor; the folder of the old name moved to the new
- * one with Migrate; DeepSeek Harness's Steps; the skill for other agents in a skills folder and, through the folder
- * the test picks (`test.pickNext`), in a project, then removed. A second app: a new version of this app with a plugin
- * to move says so once in the notice, whose button opens the section (in Chinese); the sidebar's Settings has a dot.
+ * Agent apps, end to end: the carried command line's `agents` run by the app over a throwaway HOME and a fake
+ * Applications folder (`OPEN_ARTIFACTS_AGENTS_APP_DIRS`, with no command-line folder and no login shell), so nothing of
+ * this computer's agent apps is read or changed. Cursor, Antigravity and DeepSeek Harness are "installed" as empty
+ * `.app` folders. The sidebar's Agent apps row opens its page on the home tab (that row in front, not Library or
+ * Settings; no such section in Settings), and the Library and Settings rows leave it; the app menu's Agent Apps… opens
+ * it too. Install and Uninstall (asked first) on Cursor; the folder of the old name moved to the new one with Migrate;
+ * DeepSeek Harness's Steps; the skill for other agents: every global folder listed (not installed), Install in
+ * `~/.agents/skills`, an older copy in `~/.claude/skills` (the dot) brought up to date, two projects at once through
+ * the folders the test picks (`test.pickNext`), one of them uninstalled (asked first). A second app: a new version of
+ * this app with a plugin to move says so once in the notice, whose button opens the page (in Chinese); the sidebar's
+ * Agent apps has a dot.
  *
  * Copy, Show in Finder and links are only logged in test mode.
  */
@@ -54,20 +58,26 @@ function on(app: DesktopTestApp) {
     state: (id: string) => run<string | null>(`document.querySelector(${js(row(id))})?.dataset.state ?? null`),
     text: (selector: string) => run<string | null>(`document.querySelector(${js(selector)})?.textContent ?? null`),
     /** Waits for nothing to be under way and the list read. */
-    idle: () => waitFor(`!!document.querySelector('[data-testid=settings-agents]') && !document.querySelector('.agents-block .oa-spinner, [data-testid=agents-loading]') && ![...document.querySelectorAll('[data-testid=agent-primary], [data-testid=agents-global-install]')].some((b) => b.disabled)`),
+    idle: () =>
+      waitFor(
+        `!!document.querySelector('[data-testid=agents-list]') && !document.querySelector('.agents-block .oa-spinner, [data-testid=agents-loading]') && ![...document.querySelectorAll('[data-testid=agent-primary], [data-testid=agents-add-projects], [data-testid=agents-redetect]')].some((b) => b.disabled)`,
+      ),
+    /** A place of the skill's: a global folder by its id, or a project's row by its folder's name. */
+    place: (which: { target: string } | { project: string }) =>
+      'target' in which
+        ? `[data-testid=agent-skill-place][data-kind=global][data-target=${which.target}]`
+        : `[data-testid=agent-skill-place][data-kind=project]:has(.agents-path[title*=${js(`/${which.project}/`)}])`,
     /** Says yes to the question showing. */
     async yes() {
       assert.ok(await waitFor(`!!document.querySelector('[data-testid=agents-confirm-yes]')`, 20_000), 'no question');
       assert.ok(await until(async () => (await app.state()).overlay, 5000), 'the window is not covered while the question shows');
       assert.equal(await click('[data-testid=agents-confirm-yes]'), true);
     },
-    /** Opens Settings at Agent apps. */
+    /** Opens Agent apps from the sidebar's row. */
     async open() {
-      assert.ok(await waitFor(`!!document.querySelector('[data-testid=nav-settings]')`), 'no sidebar');
-      assert.equal(await click('[data-testid=nav-settings]'), true);
-      assert.ok(await waitFor(`!!document.querySelector('.oa-set-nav-item[data-section=agents]')`));
-      assert.equal(await click('.oa-set-nav-item[data-section=agents]'), true);
-      assert.ok(await waitFor(`document.querySelector('[data-testid=settings-view]')?.dataset.section === 'agents'`));
+      assert.ok(await waitFor(`!!document.querySelector('[data-testid=nav-agents]')`), 'no Agent apps in the sidebar');
+      assert.equal(await click('[data-testid=nav-agents]'), true);
+      assert.ok(await waitFor(`!!document.querySelector('[data-testid=agents-page]')`), 'the page did not open');
       assert.ok(await waitFor(`!!document.querySelector('[data-testid=agents-detected]')`), 'the list was not read');
     },
   };
@@ -81,7 +91,7 @@ const finish = async (app: DesktopTestApp | null, profile: TestProfile) => {
   assert.deepEqual(left, [], 'processes of the test profile still run');
 };
 
-describe('Settings → Agent apps', () => {
+describe('Agent apps', () => {
   let profile: TestProfile;
   let app: DesktopTestApp | null = null;
   let ui: ReturnType<typeof on>;
@@ -99,6 +109,25 @@ describe('Settings → Agent apps', () => {
 
   it('lists the apps found in the fake Applications folder, none with the plugin; the rest are folded away', T, async () => {
     await ui.open();
+    // A page of its own on the home tab, in place of the library: its title, no settings list beside it, its row the
+    // one in front.
+    const current = (id: string) => `document.querySelector('[data-testid=nav-${id}]').getAttribute('aria-current')`;
+    const only = (id: string) => `${['library', 'agents', 'settings'].map((row) => `${current(row)} ${row === id ? "=== 'page'" : '=== null'}`).join(' && ')}`;
+    assert.ok(await ui.waitFor(only('agents')));
+    assert.equal(await ui.text('[data-testid=agents-page] h1'), 'Agent apps');
+    assert.equal(await ui.run<boolean>(`document.querySelector('[data-testid=home]').hidden`), true);
+    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents] .oa-set-nav')`), false);
+    assert.equal((await present(app).state()).overlay, false);
+    // Library leaves it; Settings has no such section and leaves it too.
+    assert.equal(await ui.click('[data-testid=nav-library]'), true);
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-page]') && !document.querySelector('[data-testid=home]').hidden && ${only('library')}`));
+    await ui.open();
+    assert.equal(await ui.click('[data-testid=nav-settings]'), true);
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-page]') && !!document.querySelector('[data-testid=settings-view]') && ${only('settings')}`));
+    assert.equal(await ui.run<boolean>(`[...document.querySelectorAll('.oa-set-nav-item')].some((item) => item.dataset.section === 'agents')`), false);
+    // The app menu's Agent Apps…, from the settings view.
+    assert.ok((await present(app).command('agents')).ok);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-detected]') && ${only('agents')}`), 'Agent Apps… did not open the page');
     assert.equal(await ui.state('cursor'), 'absent');
     assert.equal(await ui.state('antigravity'), 'absent');
     assert.equal(await ui.run(`document.querySelector('${ui.row('cursor')} [data-testid=agent-primary]')?.dataset.action`), 'install');
@@ -110,10 +139,10 @@ describe('Settings → Agent apps', () => {
     assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agent-missing][data-app=claude-code]')`));
     assert.equal(await ui.click('[data-testid=agent-missing][data-app=claude-code] [data-testid=agent-docs]'), true);
     assert.ok(await present(app).line(/plugins\/claude-code/, 5000));
-    // The carried version, Node not found here (no node on the test's PATH), no dot on Settings.
+    // The carried version, Node not found here (no node on the test's PATH), no dot on Agent apps.
     assert.match(present(await ui.text('[data-testid=agents-version]')), new RegExp(VERSION.replace(/\./g, '\\.')));
     assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-node]')`));
-    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=settings-dot]')`), false);
+    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-dot]')`), false);
   });
 
   it('Install puts the plugin in Cursor’s plugin folder of the throwaway HOME; Uninstall asks first', T, async () => {
@@ -146,19 +175,20 @@ describe('Settings → Agent apps', () => {
     assert.equal(existsSync(folder), false, 'the plugin folder is still there');
   });
 
-  it('the folder of the old name is found again on Re-detect and moved with Migrate; Settings has a dot meanwhile', T, async () => {
+  it('the folder of the old name is found again on Re-detect and moved with Migrate; Agent apps has a dot meanwhile', T, async () => {
     const old = legacyCursor(profile);
     await ui.idle();
     assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'legacy'`));
-    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=settings-dot]')`), 'no dot on Settings');
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-dot]')`), 'no dot on Agent apps');
+    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-dot]').getAttribute('aria-label')`), 'Updates available');
     assert.equal(await ui.run(`document.querySelector('${ui.row('cursor')} [data-testid=agent-primary]')?.dataset.action`), 'migrate');
     assert.equal(await ui.click(`${ui.row('cursor')} [data-testid=agent-primary]`), true);
     await ui.yes();
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'current'`), await ui.text('[data-testid=agents-result]') ?? '');
     assert.equal(existsSync(old), false, 'the old folder is still there');
     assert.ok(existsSync(join(profile.home, '.cursor', 'plugins', 'local', 'open-artifacts', '.cursor-plugin', 'plugin.json')));
-    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=settings-dot]')`), 'the dot stayed');
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-dot]')`), 'the dot stayed');
   });
 
   it("DeepSeek Harness installs its plugin itself: its Steps say how; nothing is changed", T, async () => {
@@ -194,38 +224,73 @@ describe('Settings → Agent apps', () => {
     assert.equal(existsSync(join(profile.home, '.hermes', 'plugins')), false);
   });
 
-  it('the skill for other agents: in ~/.agents/skills, then in a project picked, then removed from it', T, async () => {
+  it('the skill for other agents: every global folder, installed or not; Install in ~/.agents/skills', T, async () => {
     await ui.idle();
-    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-global-target]').value`), 'default');
-    assert.equal(await ui.click('[data-testid=agents-global-install]'), true);
-    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-skill][data-scope=global]')`), await ui.text('[data-testid=agents-result]') ?? '');
+    // Every known skills folder is a row, the shared one first, none with the skill yet.
+    const targets = await ui.run<string[]>(`[...document.querySelectorAll('[data-testid=agent-skill-place][data-kind=global]')].map((r) => r.dataset.target)`);
+    assert.equal(targets[0], 'default');
+    assert.ok(targets.includes('claude-code') && targets.includes('cursor'), js(targets));
+    assert.equal(await ui.run<boolean>(`[...document.querySelectorAll('[data-testid=agent-skill-place][data-kind=global]')].every((r) => r.dataset.state === 'absent')`), true);
+    assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-state]`)), /Claude Code · Not installed/);
+    assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} .agents-path`)), /^~\/\.claude\/skills$/);
+    assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-no-projects]')`));
+    assert.equal(await ui.click(`${ui.place({ target: 'default' })} [data-testid=agent-skill-install]`), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'default' }))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-result]')) ?? '');
     assert.ok(existsSync(join(profile.home, '.agents', 'skills', 'open-artifacts', 'SKILL.md')));
     // The MCP entry to paste, once a global copy is there; Copy is only logged.
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-mcp]')`));
     assert.equal(await ui.click('[data-testid=agents-mcp-copy]'), true);
     assert.ok(await present(app).line(/agents: copy \d+ characters \(test mode: not copied\)/, 5000));
+  });
 
-    const project = join(profile.root, 'ferry-project');
-    mkdirSync(project);
-    await present(app).chrome.evaluate(`desktop.test.pickNext(${js(project)})`);
+  it('an older copy in ~/.claude/skills puts the dot on Agent apps; Update brings it to this version and the dot goes', T, async () => {
+    const copy = join(profile.home, '.claude', 'skills', 'open-artifacts');
+    mkdirSync(join(copy, 'vendor'), { recursive: true });
+    writeFileSync(join(copy, 'vendor', 'runtime.json'), js({ version: '0.0.1' }));
     await ui.idle();
-    assert.equal(await ui.click('[data-testid=agents-project]'), true);
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'claude-code' }))})?.dataset.state === 'outdated'`));
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-dot]')`), 'no dot on Agent apps');
+    assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-state]`)), new RegExp(`0\\.0\\.1 → ${VERSION.replace(/\./g, '\\.')}`));
+    await ui.idle();
+    assert.equal(await ui.click(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-update]`), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'claude-code' }))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-result]')) ?? '');
+    assert.equal((JSON.parse(readFileSync(join(copy, 'vendor', 'runtime.json'), 'utf8')) as { version: string }).version, VERSION);
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-dot]')`), 'the dot stayed');
+  });
+
+  it('Add Projects installs into two projects at once; each is listed with its version; Uninstall one asks first', T, async () => {
+    const projects = ['ferry-project', 'harbor-project'].map((name) => join(profile.root, name));
+    for (const project of projects) {
+      mkdirSync(project);
+      await present(app).chrome.evaluate(`desktop.test.pickNext(${js(project)})`);
+    }
+    await ui.idle();
+    assert.equal(await ui.click('[data-testid=agents-add-projects]'), true);
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-project-dialog]')`));
     assert.equal(await ui.run(`document.querySelector('[data-testid=agents-project-form] [aria-checked=true]')?.dataset.value`), 'light');
     assert.equal(await ui.click('[data-testid=agents-project-choose]'), true);
-    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-skill][data-scope=project]')`), await ui.text('[data-testid=agents-result]') ?? '');
-    const copy = join(project, '.agents', 'skills', 'open-artifacts');
-    assert.ok(existsSync(join(copy, 'SKILL.md')));
-    assert.equal(await ui.run(`document.querySelector('[data-testid=agent-skill][data-scope=project]').dataset.form`), 'light');
+    assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agent-skill-place][data-kind=project]').length === 2`), (await ui.text('[data-testid=agents-batch]')) ?? '');
+    // How it went, for each folder.
+    assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agents-batch] [data-testid=agents-batch-item][data-ok=true]').length === 2`));
+    for (const project of projects) {
+      assert.ok(existsSync(join(project, '.agents', 'skills', 'open-artifacts', 'SKILL.md')), project);
+      const row = ui.place({ project: project.split(/[\\/]/).pop() ?? '' });
+      assert.equal(await ui.run(`document.querySelector(${js(row)})?.dataset.state`), 'current');
+      assert.equal(await ui.run(`document.querySelector(${js(row)})?.dataset.form`), 'light');
+      assert.match(present(await ui.text(`${row} [data-testid=agent-skill-state]`)), new RegExp(`\\.agents/skills · ${VERSION.replace(/\./g, '\\.')} · Up to date`));
+    }
 
     await ui.idle();
-    assert.equal(await ui.click('[data-testid=agent-skill][data-scope=project] [data-testid=agent-skill-more]'), true);
+    const ferry = ui.place({ project: 'ferry-project' });
+    assert.equal(await ui.click(`${ferry} [data-testid=agent-skill-more]`), true);
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-skill-remove]')`));
     assert.equal(await ui.click('[data-testid=agent-skill-remove]'), true);
     assert.ok(await ui.waitFor(`document.querySelector('[data-testid=agents-confirm-reason]')?.dataset.code === 'remove-skill'`));
     await ui.yes();
-    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agent-skill][data-scope=project]')`));
-    assert.equal(existsSync(copy), false, 'the copy is still there');
+    assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agent-skill-place][data-kind=project]').length === 1`));
+    assert.equal(existsSync(join(projects[0], '.agents', 'skills', 'open-artifacts')), false, 'the copy is still there');
+    assert.ok(existsSync(join(projects[1], '.agents', 'skills', 'open-artifacts', 'SKILL.md')), 'the other project lost its copy');
     assert.ok(existsSync(join(profile.home, '.agents', 'skills', 'open-artifacts', 'SKILL.md')), 'the global copy went too');
   });
 
@@ -256,26 +321,28 @@ describe('Agent apps: the notice of a new version, in Chinese', () => {
 
   after(() => finish(app, profile));
 
-  it('says once that an app has a plugin to move; its button opens Settings → Agent apps', T, async () => {
+  it('says once that an app has a plugin to move; its button opens Agent apps', T, async () => {
     app = await launchApp(profile, port, { env: fakeApps(profile), defaultLocale: false });
     await app.line(/\[desktop\] ready /);
     await app.connect();
     const ui = on(app);
     const shown = await until(() => present(app).chrome.evaluate<{ id: string | null; name: string } | null>('desktop.test.notice()'), 60_000);
     assert.equal(shown?.name, '1 个 agent 应用里的插件可以升级', 'no notice');
-    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=settings-dot]')`));
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-dot]')`));
     const settings = JSON.parse(readFileSync(join(profile.oaHome, 'desktop', 'user-data', 'settings.json'), 'utf8')) as { agentsNoticeVersion: string };
     assert.equal(settings.agentsNoticeVersion, VERSION);
     // Its button, from the notice's own page.
     const target = await present(app).cdp.waitTarget((t) => t.type === 'page' && t.url.endsWith('/renderer/notice/notice.html'));
     const page = await present(app).cdp.attach(target.targetId);
     await page.send('Runtime.enable');
-    assert.equal(await page.evaluate<string>(`document.querySelector('[data-testid=notice-reveal]').textContent`), '查看');
+    assert.equal(await page.evaluate<string>(`document.querySelector('[data-testid=notice-reveal]').textContent`), '打开 Agent 应用');
     await page.evaluate<boolean>(`document.querySelector('[data-testid=notice-reveal]').click(), true`);
-    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=settings-view]')?.dataset.section === 'agents'`), 'Settings → Agent apps did not open');
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-page]')`), 'Agent apps did not open');
+    assert.equal(await ui.run(`document.querySelector('[data-testid=nav-agents]').getAttribute('aria-current')`), 'page');
+    assert.equal((await ui.text('[data-testid=nav-agents]'))?.trim(), 'Agent 应用');
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'legacy'`));
-    // The section in Chinese.
-    assert.equal((await ui.text('.oa-set-nav-item[data-section=agents]'))?.trim(), 'Agent 应用');
+    // The page in Chinese.
+    assert.equal(await ui.text('[data-testid=agents-page] h1'), 'Agent 应用');
     assert.equal(await ui.run(`document.querySelector('${ui.row('cursor')} [data-testid=agent-primary]')?.textContent.trim()`), '迁移');
     assert.match(present(await ui.text(`${ui.row('cursor')} [data-testid=agent-state]`)), /0\.22\.0/);
     assert.equal(await ui.run<boolean>(`/[\\u4e00-\\u9fff]/.test(document.querySelector('[data-testid=agents-detected]').textContent)`), true);
@@ -292,6 +359,6 @@ describe('Agent apps: the notice of a new version, in Chinese', () => {
     assert.equal(await app.chrome.evaluate('desktop.test.notice()'), null);
     assert.equal(app.lines.some((line) => line.includes('notice says')), false);
     // The dot stays while there is something to do.
-    assert.ok(await app.chrome.waitFor(`!!document.querySelector('[data-testid=settings-dot]')`, 20_000));
+    assert.ok(await app.chrome.waitFor(`!!document.querySelector('[data-testid=agents-dot]')`, 20_000));
   });
 });

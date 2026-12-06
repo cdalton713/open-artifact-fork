@@ -1,5 +1,4 @@
 import type { SettingsSectionEntry } from '@openartifactsai/library-page';
-import type { AgentsView } from '../../src/agent-apps.ts';
 import type { AppUpdateView } from '../../src/app-update.ts';
 import type { SettingsSnapshot } from '../../src/contracts.ts';
 import { errorInfo } from '../../src/errors.ts';
@@ -10,21 +9,19 @@ import type { SettingsValues } from '../../src/settings.ts';
 import type { WordsProps } from './types.ts';
 // This app's own sections of the home page's settings view, drawn with the page's building blocks, around the shared
 // ones: General (the look, at once; the language, when the app opens again), Artifacts (where new ones go, the default
-// server, whether agents' artifacts open in this app), Agent apps (the plugin in each agent app, `AgentApps.tsx`),
-// Service & updates (the shared service and its panel, the
+// server, whether agents' artifacts open in this app), Service & updates (the shared service and its panel, the
 // runtime and Check, the "check for updates" setting, this app's own updates) and Advanced (the profile folder, the
 // versions). The sites are the shared Settings → Sharing; the service panel and the update window stay dialogs:
 // buttons here open them.
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, SettingsSwitch } from '@openartifactsai/library-page';
 import { useEffect, useState } from 'react';
-import { AgentAppsSection } from './AgentApps.tsx';
 import { AppUpdateSettings } from './AppUpdate.tsx';
-import { AdvancedIcon, AgentsIcon, FolderIcon, GeneralIcon, ServiceIcon } from './icons.tsx';
+import { AdvancedIcon, FolderIcon, GeneralIcon, ServiceIcon } from './icons.tsx';
 import { defaultOf, serversDo } from './ServerSwitcher.tsx';
 import { runtimeDo, runtimeLine, runtimeVersion } from './service.ts';
 
 /** The sections in the order the view lists them: this app's own, with the shared ones (by id) in between. */
-export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'agents', 'service', 'advanced'] as const;
+export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'] as const;
 export type DesktopSettingsSection = (typeof SETTINGS_SECTION_IDS)[number];
 
 /** What this app's sections show and open. `settings`: the app's settings (`desktop.settings.get()`, kept current). */
@@ -34,9 +31,6 @@ export interface DesktopSettingsData extends WordsProps {
   runtime: RuntimeView | null;
   appUpdates: AppUpdateView | null;
   servers: ServersView | null;
-  agents: AgentsView | null;
-  /** A dialog of the Agent apps section is open (the window's page draws over the artifacts' views). */
-  onAgentsDialog(open: boolean): void;
   /** The service panel. */
   onService(): void;
   /** Settings → Sharing (the sites: adding, removing, signing in, the default). */
@@ -326,16 +320,9 @@ function AdvancedSection({ t, settings, runtime }: DesktopSettingsData) {
 /** The view's sections, in {@link SETTINGS_SECTION_IDS}' order; `data` is read again each time the app draws. */
 export function settingsSections(data: DesktopSettingsData): SettingsSectionEntry[] {
   const { t } = data;
-  const own: Record<'general' | 'artifacts' | 'agents' | 'service' | 'advanced', SettingsSectionEntry> = {
+  const own: Record<'general' | 'artifacts' | 'service' | 'advanced', SettingsSectionEntry> = {
     general: { id: 'general', label: t('settings.general'), description: t('settings.generalSub'), icon: <GeneralIcon />, render: () => <GeneralSection {...data} /> },
     artifacts: { id: 'artifacts', label: t('settings.artifacts'), description: t('settings.artifactsSub'), icon: <FolderIcon />, render: () => <ArtifactsSection {...data} /> },
-    agents: {
-      id: 'agents',
-      label: t('settings.agents'),
-      description: t('settings.agentsSub'),
-      icon: <AgentsIcon />,
-      render: () => <AgentAppsSection t={t} agents={data.agents} onDialog={data.onAgentsDialog} />,
-    },
     service: { id: 'service', label: t('settings.serviceUpdates'), description: t('settings.serviceSub'), icon: <ServiceIcon />, render: () => <ServiceSection {...data} /> },
     advanced: { id: 'advanced', label: t('settings.advanced'), description: t('settings.advancedSub'), icon: <AdvancedIcon />, render: () => <AdvancedSection {...data} /> },
   };
