@@ -67,6 +67,16 @@ const desktop: DesktopBridge = {
     do: (act, arg) => invoke('desktop:runtime-do')(String(act) as typeof act, arg === true ? true : arg === false ? false : undefined),
     onChange: listen<import('./runtime.ts').RuntimeView>('desktop:runtime'),
   },
+  /**
+   * Settings → Agent apps: `get(refresh)`; `do(request)` (`run`, `guide`, `confirm`, `skill-global`, `skill-project`,
+   * `skill`, `reveal`, `copy`, `link`), answering `{ ok, value }` or `{ ok: false, error, code? }`. The request names an
+   * app, an action, a skills folder, a copy of the skill or a result by what the view gave: never a path.
+   */
+  agents: {
+    get: (refresh) => invoke('desktop:agents')(refresh === true),
+    do: (request) => invoke('desktop:agents-do')(request && typeof request === 'object' ? { ...request } : request),
+    onChange: listen<import('./agent-apps.ts').AgentsView>('desktop:agents'),
+  },
   /** The library page's release notes for the runtime that runs; `upcoming`: the offered runtime's too. */
   changelog: (upcoming) => invoke('desktop:changelog')(upcoming === true),
   /** The signed desktop app's own GitHub updates and preferences (independent of the runtime's updates). */

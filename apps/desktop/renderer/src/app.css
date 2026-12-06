@@ -1221,3 +1221,180 @@ button.section-head {
   overflow: auto;
   font-size: 12px;
 }
+
+/* The sidebar's Settings: a dot while a plugin in an agent app can be updated (Settings → Agent apps). */
+.nav-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--oa-page-accent);
+}
+
+/* Settings → Agent apps (AgentApps.tsx), on the settings view's own blocks. */
+.agents-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.agents-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.agents-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.agents-node .oa-set-btn {
+  height: 22px;
+  padding: 0 6px;
+}
+.agents-more {
+  width: 28px;
+  height: 28px;
+}
+.agents-menu-item[data-danger='true'] {
+  color: var(--oa-page-danger);
+}
+.agents-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+.agents-toggle:focus-visible {
+  outline: var(--oa-page-focus-ring-width) solid var(--oa-page-focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.agents-chevron {
+  transform: rotate(-90deg);
+  transition: transform 0.15s;
+}
+.agents-toggle[aria-expanded='true'] .agents-chevron {
+  transform: none;
+}
+.agents-target {
+  width: 260px;
+  max-width: 100%;
+}
+.agents-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-snippet {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 160px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--oa-page-hover-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre;
+  user-select: text;
+}
+.agents-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--oa-page-hover-bg);
+}
+.agents-result .oa-set-note {
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-next {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--oa-page-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-failed-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.agents-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+}
+.agents-command .oa-set-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-command .oa-set-btn {
+  height: 24px;
+  padding: 0 6px;
+}
+.agents-tail summary {
+  color: var(--oa-page-text-tertiary);
+  font-size: 12px;
+  cursor: default;
+}
+.agents-tail pre {
+  max-height: 200px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--oa-page-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 0;
+  padding-left: 22px;
+  overflow-y: auto;
+  color: var(--oa-page-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.agents-prepare {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.agents-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agents-form .oa-set-select {
+  width: 100%;
+}

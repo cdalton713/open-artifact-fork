@@ -1,5 +1,6 @@
 /** The three sandboxed preloads expose data-only APIs, shared with their pages and IPC handlers. */
 import type { EmbedSavedState } from '@openartifactsai/harness-kit/embed';
+import type { AgentsAnswer, AgentsRequest, AgentsView } from './agent-apps.ts';
 import type { AppUpdateAction, AppUpdateView } from './app-update.ts';
 import type { ArtifactList, DeleteAnswer, FolderCreateOptions, FolderList, FolderPatch, ImportedArtifact, PageArtifact, PageFolder, SettingsCall } from '@openartifactsai/library-page';
 import type { FolderProgressEvent } from '@openartifactsai/protocol';
@@ -183,6 +184,16 @@ export interface DesktopBridge {
     do<K extends keyof RuntimeResults>(act: K, arg?: boolean): Promise<Reply<RuntimeResults[K]>>;
     onChange(listener: (view: RuntimeView) => void): Unsubscribe;
   };
+  /**
+   * Settings → Agent apps: `get(refresh)` the agent apps, their plugins and the skill's copies (`refresh`: the section
+   * is on screen, read the list again); `do(request)` an action, a guide, a confirmation, a reveal, a copy or a link,
+   * naming apps, actions and copies only as the view gave them (never a path or a command).
+   */
+  agents: {
+    get(refresh?: boolean): Promise<AgentsView>;
+    do(request: AgentsRequest): Promise<Reply<AgentsAnswer>>;
+    onChange(listener: (view: AgentsView) => void): Unsubscribe;
+  };
   /** The library page's release notes: the runtime's version and what it brings; `upcoming`: an offered one's too. */
   changelog(upcoming?: boolean): Promise<ChangelogAnswer | null>;
   updates: {
@@ -309,6 +320,8 @@ export interface DesktopIpc {
   'desktop:service-do': DesktopBridge['service']['do'];
   'desktop:runtime': DesktopBridge['runtime']['get'];
   'desktop:runtime-do': DesktopBridge['runtime']['do'];
+  'desktop:agents': DesktopBridge['agents']['get'];
+  'desktop:agents-do': DesktopBridge['agents']['do'];
   'desktop:changelog': DesktopBridge['changelog'];
   'desktop:updates': DesktopBridge['updates']['get'];
   'desktop:updates-do': DesktopBridge['updates']['do'];

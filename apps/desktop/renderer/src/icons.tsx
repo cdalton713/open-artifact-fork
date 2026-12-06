@@ -81,6 +81,16 @@ export const ServiceIcon = () =>
     </>,
   );
 
+/** Agent apps: a plug. */
+export const AgentsIcon = () =>
+  sectionGlyph(
+    <>
+      <path d="M6 2.5v3M10 2.5v3" />
+      <path d="M4.5 5.5h7v2.25a3.5 3.5 0 0 1-7 0V5.5Z" />
+      <path d="M8 11.25v2.25" />
+    </>,
+  );
+
 export const AdvancedIcon = () => sectionGlyph(<path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5" />);
 
 /** Import from link in the tab bar's + menu: a link, drawn as the page draws its own. */

@@ -14,7 +14,8 @@ export interface NoticeOptions {
  * (a view is drawn over the window's own page, so a notice the page drew would be hidden). It says the file's name and
  * the folder it was saved in, with Show in Finder and Close; it goes by itself after a few seconds, and stays while the
  * pointer rests on it. It is not focused when it shows (the person keeps typing where they were). It also says how a
- * Move Files To…, Open Folder… or Import… went while an artifact's tab is in front (`say`): no file, no Show in Finder.
+ * Move Files To…, Open Folder… or Import… went while an artifact's tab is in front (`say`): no file, no Show in Finder;
+ * or offers one thing to do (`say` with an `action`: its button in place of Show in Finder, e.g. Settings → Agent apps).
  *
  * Its page (`renderer/notice/`) is the app's own file, sandboxed, with its own preload; it is sent display data only
  * (the id, name and folder name, the words). Show in Finder names the id; `reveal(id)` is the app's.
@@ -40,6 +41,9 @@ export class Notice {
   current: NoticeData | null = null;
   timer: ReturnType<typeof setTimeout> | undefined;
   hovered = false;
+  /** The button of the notice showing, when it offers one (`say` with an action): its id and what it does. */
+  action: { id: string; run(): void } | null = null;
+  actionCount = 0;
   /** `window`; `dir`: the build's folder (out/); `words()`: `{ saved(folder), reveal, close, lang }`; `reveal(id)`; `log`; `testMode`. */
   constructor({ window, dir, words, reveal, log, testMode = false }: NoticeOptions) {
     this.window = window;
@@ -57,6 +61,11 @@ export class Notice {
     ipcMain.on('notice:ready', () => {});
     ipcMain.on('notice:reveal', (event, id: unknown) => {
       if (!mine(event)) return this.log(`refused notice:reveal from ${event.senderFrame?.url ?? '?'}`);
+      const action = this.action;
+      if (action && action.id === String(id)) {
+        this.hide();
+        return action.run();
+      }
       this.revealId(String(id));
     });
     ipcMain.on('notice:dismiss', (event) => {
@@ -117,23 +126,28 @@ export class Notice {
    * Says how something went (`kind`: info or error), over the tab's view: Move Files To…, Open Folder… and Import… while an
    * artifact's tab is in front, where the home page's toast cannot be seen.
    */
-  async say({ message, kind = 'info' }: { message: string; kind?: 'info' | 'error' }) {
+  async say({ message, kind = 'info', action }: { message: string; kind?: 'info' | 'error'; action?: { label: string; run(): void } }) {
     const words = this.words();
-    await this.put({
-      id: null,
-      name: String(message).slice(0, 300),
-      where: '',
-      kind: kind === 'error' ? 'error' : 'info',
-      lang: words.lang,
-      words: { reveal: words.reveal, close: words.close },
-    });
-    this.log(`notice says ${JSON.stringify({ message, kind })}`);
+    const id = action ? `action-${++this.actionCount}` : null;
+    await this.put(
+      {
+        id,
+        name: String(message).slice(0, 300),
+        where: '',
+        kind: kind === 'error' ? 'error' : 'info',
+        lang: words.lang,
+        words: { reveal: action ? action.label : words.reveal, close: words.close },
+      },
+      id && action ? { id, run: action.run } : null,
+    );
+    this.log(`notice says ${JSON.stringify({ message, kind, ...(action ? { action: action.label } : {}) })}`);
   }
 
-  async put(current: NoticeData) {
+  async put(current: NoticeData, action: Notice['action'] = null) {
     await this.make();
     if (this.window.isDestroyed()) return;
     this.current = current;
+    this.action = action;
     this.place();
     this.raise();
     this.view?.setVisible(true);
@@ -151,6 +165,7 @@ export class Notice {
     clearTimeout(this.timer);
     if (!this.current) return;
     this.current = null;
+    this.action = null;
     this.hovered = false;
     if (this.view && !this.view.webContents.isDestroyed()) {
       this.view.webContents.send('notice:show', null);

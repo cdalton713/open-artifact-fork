@@ -11,6 +11,8 @@ export interface CliOptions {
   execPath?: string;
   args: string[];
   timeoutMs?: number;
+  /** Stops it (the app is quitting). */
+  signal?: AbortSignal;
 }
 export interface CliResult {
   code: number | null;
@@ -157,12 +159,14 @@ export function runCli({
   execPath = process.execPath,
   args,
   timeoutMs = CLI_TIMEOUT_MS,
+  signal,
 }: CliOptions): Promise<CliResult> {
   return new Promise((done, fail) => {
     const child = spawn(execPath, [join(runtimeDir, 'scripts', 'open-artifacts.mjs'), ...args], {
       env: { ...daemonEnv(env, profile), ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      ...(signal ? { signal } : {}),
     });
     let stdout = '';
     let stderr = '';

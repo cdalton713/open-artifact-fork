@@ -182,12 +182,13 @@ export function Sidebar({
   onNew,
   onSearch,
   onSettings,
+  settingsDot,
   appUpdates,
   onUpdate,
   artifactDo,
   onInstallApp,
   onOpenFolder,
-}: WindowProps & { onNew(): void; onSearch(): void; onSettings(): void; appUpdates: import('../../src/app-update.ts').AppUpdateView | null;
+}: WindowProps & { onNew(): void; onSearch(): void; onSettings(): void; settingsDot: boolean; appUpdates: import('../../src/app-update.ts').AppUpdateView | null;
   onUpdate(): void; artifactDo: ArtifactAction; onInstallApp: InstallApp; onOpenFolder(id: string): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const folders = usePage((s) => s.folders);
@@ -276,6 +277,8 @@ export function Sidebar({
         <button type="button" className="nav-row" data-testid="nav-settings" aria-current={onHome && inSettings ? 'page' : undefined} onClick={onSettings}>
           <SettingsIcon />
           {t('nav.settings')}
+          {/* A plugin in an agent app can be updated (Settings → Agent apps). */}
+          {settingsDot && <span className="nav-dot" data-testid="settings-dot" role="img" aria-label={t('agents.dot')} title={t('agents.dot')} />}
         </button>
         <SidebarUpdateButton t={t} view={appUpdates} onOpen={onUpdate} />
       </div>

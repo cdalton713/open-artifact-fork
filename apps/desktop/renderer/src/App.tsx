@@ -7,6 +7,7 @@ import { errorInfo } from '../../src/errors.ts';
 // the library and the sidebar keeps showing it.
 import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAgents } from './AgentApps.tsx';
 import { InstallAppDialog } from './InstallAppDialog.tsx';
 import { NewDialog } from './NewDialog.tsx';
 import { ServerButton, ServerPanel, useServers } from './ServerSwitcher.tsx';
@@ -47,6 +48,9 @@ export function App({ initial }: { initial: DesktopState }) {
   const service = useService();
   const runtime = useRuntime();
   const appUpdates = useAppUpdates();
+  // Settings → Agent apps (kept here: the sidebar's Settings has a dot while a plugin can be updated).
+  const agents = useAgents();
+  const [agentsDialog, setAgentsDialog] = useState(false);
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
   const runtimeListeners = useRef(new Set<() => void>());
@@ -231,7 +235,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // about unsaved work too).
   // A tab's menu and the list of tabs that do not fit too: they drop below the tab bar, where the view is.
   // The settings view is the home tab's page, not a dialog: it needs no overlay.
-  const overlay = dialogOpen || !!servicePanel || updatesOpen || serversOpen || !!state.ask || !!installFor || tabPopup;
+  const overlay = dialogOpen || !!servicePanel || updatesOpen || serversOpen || !!state.ask || !!installFor || tabPopup || agentsDialog;
   useEffect(() => {
     void window.desktop.setOverlay(overlay);
   }, [overlay]);
@@ -266,8 +270,8 @@ export function App({ initial }: { initial: DesktopState }) {
   const onService = useCallback(() => setServicePanel({ ask: null }), []);
   const onSharing = useCallback(() => openSettings('sharing'), [openSettings]);
   const sections = useMemo(
-    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, onService, onSharing }),
-    [t, state.settings, service, runtime, appUpdates, servers, onService, onSharing],
+    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, agents, onAgentsDialog: setAgentsDialog, onService, onSharing }),
+    [t, state.settings, service, runtime, appUpdates, servers, agents, onService, onSharing],
   );
   const collapsed = !!state.sidebarCollapsed;
 
@@ -283,6 +287,7 @@ export function App({ initial }: { initial: DesktopState }) {
               onNew={openDialog}
               onSearch={onSearch}
               onSettings={() => openSettings('general')}
+              settingsDot={(agents?.updatable ?? 0) > 0}
               appUpdates={appUpdates}
               onUpdate={() => {
                 setUpdatesOpen(true);

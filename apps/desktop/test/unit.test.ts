@@ -603,6 +603,7 @@ describe('settings', () => {
         autoPublishAsked: false,
         appAutoCheck: true,
         appAutoDownload: false,
+        agentsNoticeVersion: '',
       });
       assert.equal(new Settings(dir).get('sidebarCollapsed'), true);
       assert.throws(() => setUnknown(first, 'sidebarCollapsed', 'yes'), /not a setting/);

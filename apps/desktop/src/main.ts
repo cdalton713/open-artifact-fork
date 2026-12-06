@@ -80,6 +80,7 @@ import { blockedWhileOverlay, describeMenu, menuTemplate, templateCommands } fro
 import { moveArtifact } from './move.ts';
 import { openExternal as openExternalLink } from './external.ts';
 import { OriginAllowlist } from './navigation.ts';
+import { AgentApps, agentsEnv, noticeDue } from './agent-apps.ts';
 import { Notice } from './notice.ts';
 import { blockOffline } from './offline.ts';
 import { bundleOfExecutable, daemonEnv, daemonOnDefaultPort, resolveProfile } from './profile.ts';
@@ -1173,6 +1174,47 @@ async function start() {
     return { id: made.id };
   };
 
+  // ---- Settings → Agent apps: the carried command line's `agents`, every argument checked against its last list ----
+  const agents = new AgentApps({
+    runtimeDir,
+    profile,
+    // Test mode: the engine looks at no Applications folder, no system command-line folder and no login shell of this
+    // computer's, only what the test gives it (`OPEN_ARTIFACTS_AGENTS_*`) and the throwaway HOME.
+    env: agentsEnv(process.env, profile.testMode),
+    pick: (purpose) => pick(undefined, { title: t(purpose === 'project' ? 'agents.pickProject' : 'agents.pickGlobal') }),
+    reveal: (path) => system.reveal(path),
+    // The clipboard is the person's: test mode only logs what would go there.
+    copy: (text) => {
+      log(`agents: copy ${text.length} characters${profile.testMode ? ` (test mode: not copied): ${JSON.stringify(text.slice(0, 400))}` : ''}`);
+      if (!profile.testMode) clipboard.writeText(text);
+      return true;
+    },
+    openExternal,
+    log,
+    onChange: (view) => {
+      if (!window.isDestroyed()) window.webContents.send('desktop:agents', view);
+    },
+  });
+  handle('desktop:agents', async (refresh) => (refresh === true ? agents.open() : agents.view()));
+  answer('desktop:agents-do', (request) => agents.do(request));
+  window.on('focus', () => agents.focused());
+  /**
+   * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
+   * new name here, says so once (the notice's button opens Settings → Agent apps). Nothing is installed by itself.
+   */
+  const agentsNotice = async () => {
+    await agents.refresh();
+    if (!agents.report || agents.closed) return;
+    const version = app.getVersion();
+    const count = noticeDue(settings.get('agentsNoticeVersion'), version, agents.report);
+    settings.set('agentsNoticeVersion', version);
+    if (!count) return;
+    await notice.say({
+      message: t(count === 1 ? 'agents.notice.one' : 'agents.notice.many', { count: String(count) }),
+      action: { label: t('agents.notice.open'), run: () => toPage('settings', { section: 'agents' }) },
+    });
+  };
+
   const commands = {
     'open-url': undefined as ((url?: unknown) => boolean) | undefined,
     about: () => {
@@ -1539,6 +1581,7 @@ async function start() {
   if (harness.connected) void refreshTypes();
   if (harness.connected) servers.start();
   appUpdates.start();
+  void agentsNotice().catch((error: unknown) => log(`agents: notice: ${errorInfo(error).message ?? error}`));
 
   window.on('closed', () => app.quit());
   app.on('before-quit', (event) => {
@@ -1552,6 +1595,7 @@ async function start() {
     stopFolderProgress();
     service.close();
     runtime.close();
+    agents.close();
     appUpdates.close();
     photographer.closeAll();
     notice.close();

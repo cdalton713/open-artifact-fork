@@ -220,6 +220,43 @@ message to the Shell for it:
 
 The Sheets editor's own View menu choice of a look (kept in that page's storage) still comes before the app's.
 
+## Agent apps
+
+Settings → Agent apps is the Open Artifacts plugin in each agent app on this computer, and the skill for any other
+agent. Everything it shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`,
+run like `runtime status` with this app's executable as Node); the app knows no agent app's files itself.
+
+- **Detected**: each app found (or with something of its plugin's here), with its state (not installed, up to date,
+  an update from x to y, under the old name, a development link, not working), the engine's notes, one main button
+  (the first action offered: Install, Update, Migrate, Repair, Steps…; never one that removes) and a ⋯ menu with the
+  rest and Show in Finder. An app that installs its plugin itself (DeepSeek Harness) has Steps…: a dialog with the
+  numbered steps, their commands to copy and folders to show. The apps not found are folded under "Not detected",
+  each with a link to its setup page. Re-detect reads the list again; so does opening the section, the window coming
+  back to the front (at most every 30 seconds, once the section was opened) and every action.
+- **Other agents**: the skill in a skills folder (`~/.agents/skills` or one an agent app's profile names, or another
+  folder picked), in a project picked (light by default, or the whole skill with its size), the copies installed
+  with Update, Remove and Show in Finder, and the MCP server entry to paste once a global copy is there.
+- **Questions**: Uninstall, Migrate, Remove old version and removing a copy are asked first, as is replacing an
+  install that came from elsewhere (`--replace`) and changing the plugin the service runs from (`--restart-daemon`);
+  an action that comes back `needs_replace` or `daemon_in_use` is asked about and run again. The main process decides
+  them from the list and answers the page with a question and a ticket; only that ticket's yes runs it.
+- **What the page sends** (`window.desktop.agents`: `get(refresh)`, `do(request)`, `onChange`): an app by id, an action
+  from that app's actions, a skills folder by id, an installed copy by its place in the list shown (with the list's
+  `generation`), a result's step by the result's id. It never names a path or a command; every argument is checked
+  against the last list. One action runs at a time (5 minutes at most).
+- **Results**: the last one per app or copy: done with what the person still does (restart the app, …), or the error
+  with the failing step's command to copy and the end of its output.
+- **Words**: every code of the engine's has this app's words in both languages; a code it has none for yet is shown in
+  the engine's English.
+- **A new version of this app**: its first run reads the list and, when an app has a plugin to update or move to the
+  new name here, says so once in the notice, whose button opens the section (`agentsNoticeVersion` in
+  `settings.json` remembers the version); the sidebar's Settings has a dot while there is one. Nothing is installed
+  by itself.
+
+Test mode logs Copy, Show in Finder and links instead of doing them, and the engine looks at no Applications folder,
+command-line folder or login shell of the computer's: a test passes its own (`OPEN_ARTIFACTS_AGENTS_APP_DIRS`,
+`OPEN_ARTIFACTS_AGENTS_BIN_DIRS`, `OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL=off`) over its throwaway HOME.
+
 ## Desktop application updates
 
 Signed macOS Apple Silicon releases check `openartifactsai/open-artifacts` on GitHub 15 seconds after launch and every 6 hours.
@@ -487,6 +524,15 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   a changed language with Reopen (only logged), the folder for new artifacts and the names made in it, Show in Finder
   (only logged), the versions; the defaults with no switches and no settings file; `--locale` and `--theme` making
   those controls read-only.
+- `agent-apps.test.ts`: Settings → Agent apps in the main process with the command line replaced: the list picked
+  field by field, one action at a time, every request checked against the last list, the questions (and the flags
+  their yes adds), `needs_replace` and `daemon_in_use` asked about and run again, results, the notice's count, the
+  test-mode environment; every code of the engine's has words in both languages, with its arguments.
+- `agents.test.ts`: Settings → Agent apps against the carried command line over a throwaway HOME and a fake
+  Applications folder: Install and Uninstall (asked first) on Cursor, the old name's folder moved with Migrate (the
+  Settings dot meanwhile), DeepSeek Harness's Steps, the skill in `~/.agents/skills` and in a project picked
+  (`desktop.test.pickNext`), then removed, a failed action with its step; then a new version's notice, once, in
+  Chinese, whose button opens the section.
 - `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) is kept as it was across a service restart
   (whose question names it) and shows Reload; Reload asks first: Cancel keeps the tab, Reload lets the work go and
   brings it back.
