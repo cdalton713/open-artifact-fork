@@ -50,10 +50,11 @@ The real mouse (`page.click`, `clickTimes`, `rightClick`, `hover`, `dragMouse`, 
 
 `lib/fake-share-server.mjs` is a fake of the share service behind `open-artifacts share` and the Share panel's
 "Anyone with the link" (on `127.0.0.1`, with `approve` for a sign-in, `failNext` to make one request fail, `holdUploads` to keep an upload
-under way, `takeDown` for a share the service removes and `restore` for one it brings back). It serves the copy links too
+under way, `takeDown` for a share the service removes, keeping its live revision's files aside, and `restore` for one it
+brings back: `pending` without its files, or with `{ kept: true }` `live` again on the same revision). It serves the copy links too
 (`/a/<id>/copy`, `/a/<id>/copy.json`), each live revision's files from a content origin of its own on `127.0.0.1`, and
 lists the requests made there (`contentRequests`). The daemon's unit tests, `shell-web-share.test.mjs`,
-`share-copy.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
+`share-copy.test.mjs`, `share-restore.test.mjs` and `library-import-link.test.mjs` use it. Nothing calls the real service.
 A test can give it a discovery document to serve (`discovery`, as a site that says what it offers) and the
 `capabilities` its `/api/v1/me` sends (`setCapabilities` changes them later: a plan that changed); by default it has
 neither, as the share service today. It keeps where a snapshot's page redirects (`live_url`, set with a `PATCH` when a
@@ -702,6 +703,15 @@ engine's unit tests (`packages/daemon/test/agent-apps-*.test.ts`) run it in proc
 - `Artifact {action: "import", source}` over `/mcp` in the host's session: the result has `open: "now"`, the host is asked to show the copy at its `view_url`, and the session lists it.
 - In Chrome, the copy's page shows its slide.
 - Copies turned off (`share <id> --no-copy`): `copy_not_allowed` with a fix, no file read and nothing written. Sharing stopped (`share <id> --stop`): the command says nothing is shared at the link and exits 1.
+
+**A snapshot the share service took down and restored** (`share-restore.test.mjs`, no browser)
+
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, its `share.endpoint` the fake share service; a host connects with `createHarness` and makes a page, and the person shares it (`open-artifacts account login`, `open-artifacts share <id> --yes`). The fake takes it down (`takeDown`) and restores it, with its files kept (`restore` with `kept`: live again on the same revision) or without (`pending`).
+- Taken down: the link answers 410, `share <id> --status` says "Its link … was taken down by the share service: <reason>.", and the Share panel's view (`shares`) has no snapshot on the fake's card and the ending (`removed`, the link) under its site.
+- Restored with its files: the link answers 200. `share <id> --status --json` has the share back (the same id, link and revision, `behind` false, `ended` null, `remote.status` `live`); the text says "<id> is shared: <link>" and nothing about a takedown; the panel's view shows the snapshot at that link and no ending; the daemon log says it was shared again. `share <id> --update` sends a new revision to the same share.
+- Taken down and restored with its files again, then shared again with nothing asked first (`share <id> --yes`): the same share and link, a new revision, still one share at the fake, the panel's card at that link.
+- The sites' way: `share <id> --refresh --site <it>` shows "ended (removed)" after a takedown, and the snapshot shared at its link once restored with its files.
+- Restored without its files: `--status` says to share it again to make the same link live, the link answers 404, and `share <id> --yes` makes it live again (200) with no second share.
 
 **Importing from a link on the home page** (`library-import-link.test.mjs`, Chrome only)
 

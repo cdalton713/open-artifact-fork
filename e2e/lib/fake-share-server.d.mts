@@ -103,10 +103,16 @@ export interface FakeShareServer {
   revokeAll(): void;
   /** File uploads after the first `after` (default 0) wait until the returned function is called: an upload in progress. */
   holdUploads(options?: { after?: number }): () => void;
-  /** The service takes the share down (`removed`, with `reason`) and deletes its files; false when there is none. */
+  /**
+   * The service takes the share down (`removed`, with `reason`): nothing is served, its live revision's files are kept
+   * aside and the rest deleted; false when there is none.
+   */
   takeDown(id: string, reason?: string): boolean;
-  /** An admin restores a share taken down: `pending` again, with no files, until its owner shares it again. */
-  restore(id: string): boolean;
+  /**
+   * An admin restores a share taken down. `kept`: its files were still kept, so it is `live` again on the same revision
+   * and link. Otherwise they are gone: `pending` again, with no files, until its owner shares it again.
+   */
+  restore(id: string, options?: { kept?: boolean }): boolean;
   close(): Promise<void>;
 }
 

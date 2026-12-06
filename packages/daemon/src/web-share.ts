@@ -119,11 +119,17 @@ interface AccountsFile {
 /**
  * A share that ended without this computer stopping it, as `share-ended.json` keeps it by artifact: what
  * {@link WebShareStatusView.ended} says, and which share at which endpoint, so the next share of the artifact can make
- * a share the service restored live again under its own link.
+ * a share the service restored live again under its own link, and reading it again can take back one the service
+ * restored live.
  */
 interface EndedShare extends WebShareEnded {
   endpoint: string;
   share: string;
+  /**
+   * The share as the record kept it when it was found taken down (`removed` only): its revision, digest, title and
+   * automatic updates, for taking it back once the service restores it live. Absent in endings kept before it was.
+   */
+  was?: ArtifactWebShare;
 }
 
 /** A first share created at the service and not committed yet (`share-pending.json`). */
@@ -572,7 +578,23 @@ export class WebShareHub {
     }
     const endpoint = this.endpoint(options.endpoint);
     this.requireEnabled(endpoint);
-    await this.run(record, 'start', { ...options, endpoint });
+    if (this.ops.has(record.id)) throw new OpenArtifactsError('conflict', `${record.id} is being uploaded to the share service already.`, { status: 409 });
+    // Taken down earlier and restored by the service since: shared again, it goes live at its own link.
+    const restored = await this.restored(record.id, endpoint);
+    if (restored?.remote.status === 'live') {
+      // Its files were kept, so it is live again already, on its revision: taken back, and this is a new revision of it.
+      this.takeBack(record.id, restored.ended, restored.remote);
+      if (options.allow_copy !== undefined && options.allow_copy !== restored.remote.allow_copy) await this.settings(record.id, { allow_copy: options.allow_copy });
+      try {
+        await this.run(this.record(record.id), 'update', options.title !== undefined ? { title: options.title } : {});
+      } catch (error) {
+        await this.gone(record.id, error);
+        throw error;
+      }
+      return this.status(record.id);
+    }
+    // `pending`: its files were gone; the upload sends them again as a new revision of it.
+    await this.run(record, 'start', { ...options, endpoint }, restored?.remote.id ?? null);
     return this.status(record.id);
   }
 
@@ -734,7 +756,8 @@ export class WebShareHub {
     const record = this.record(rawId);
     const share = record.share;
     if (!share) {
-      // Taken down earlier: the service may have restored it since (`pending`: shared again, it goes live at its link).
+      // Taken down earlier: the service may have restored it since. `pending`: its files were gone, and shared again it
+      // goes live at its link. `live`: they were kept, and it is live again at its link: taken back here.
       const ended = this.endedOf(record.id);
       if (!ended || ended.status !== 'removed') throw notShared(record.id);
       let remote: WebShare | null = null;
@@ -743,7 +766,10 @@ export class WebShareHub {
       } catch (error) {
         if ((error as OpenArtifactsError).code !== 'not_found') throw error;
       }
-      if (!remote) this.setEnded(record.id, { ...ended, status: 'gone' });
+      if (!remote) {
+        const { was: _was, ...rest } = ended;
+        this.setEnded(record.id, { ...rest, status: 'gone' });
+      } else if (restoredLive(ended, remote)) this.takeBack(record.id, ended, remote);
       return { ...this.status(record.id), remote };
     }
     let remote: WebShare | null = null;
@@ -761,28 +787,15 @@ export class WebShareHub {
         at: new Date().toISOString(),
         endpoint: share.endpoint,
         share: share.id,
+        // What is needed to take it back if the service restores it live.
+        ...(remote?.status === 'removed' ? { was: share } : {}),
       });
       this.save(record.id, null);
       this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${remote?.status ?? 'gone'})`);
       this.o.shareEnded?.(record.id, share, remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone');
     } else {
-      // Another revision than the one made here (from another computer): what it holds is not known here.
-      const other = !!remote.content && remote.content.id !== share.content_id;
-      // Its title is the service's then, and so is that of a share kept without one (an older record).
-      const title = other || share.title === undefined ? remote.title : share.title;
-      // A service without shared folders says no visibility: the share has a page of its own.
-      const visibility: WebShareVisibility = remote.visibility ?? 'link';
-      // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
-      const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
-      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || visibility !== (share.visibility ?? 'link') || liveUrl !== share.live_url) {
-        const { digest: _digest, ...kept } = share;
-        const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
-        if (visibility === 'folder') next.visibility = 'folder';
-        else delete next.visibility;
-        if (liveUrl) next.live_url = liveUrl;
-        else delete next.live_url;
-        this.save(record.id, next);
-      }
+      const next = reconcile(share, remote);
+      if (next) this.save(record.id, next);
     }
     return { ...this.status(record.id), remote };
   }
@@ -814,8 +827,11 @@ export class WebShareHub {
     this.o.emit?.({ type: 'webshare/progress', id, progress: { ...progress } });
   }
 
-  /** Runs one start or update of the artifact; one at a time per artifact (`conflict` while another runs). */
-  private async run(record: ArtifactRecord, kind: 'start' | 'update', options: WebShareStartOptions): Promise<void> {
+  /**
+   * Runs one start or update of the artifact; one at a time per artifact (`conflict` while another runs). `restored`:
+   * a start that is a new revision of that share, which the service restored `pending` after taking it down.
+   */
+  private async run(record: ArtifactRecord, kind: 'start' | 'update', options: WebShareStartOptions, restored: string | null = null): Promise<void> {
     if (this.ops.get(record.id)) throw new OpenArtifactsError('conflict', `${record.id} is being uploaded to the share service already.`, { status: 409 });
     const abort = new AbortController();
     const op: Operation = { kind, abort, done: Promise.resolve() };
@@ -825,7 +841,7 @@ export class WebShareHub {
       try {
         // A file that changed while it went up starts the revision again, once.
         for (let attempt = 0; ; attempt++) {
-          const changed = await this.upload(record.id, kind, options, progress, abort.signal);
+          const changed = await this.upload(record.id, kind, options, restored, progress, abort.signal);
           if (!changed) break;
           if (attempt >= 1) throw new OpenArtifactsError('conflict', 'Files kept changing while they were uploaded. Try again once the artifact is quiet.', { status: 409 });
         }
@@ -849,7 +865,7 @@ export class WebShareHub {
    * One revision: list, create (the share, or a new content of it), upload `missing`, the preview, commit, keep.
    * `true` when a file changed between listing and upload (the caller starts again).
    */
-  private async upload(id: string, kind: 'start' | 'update', options: WebShareStartOptions, progress: WebShareProgress, signal: AbortSignal): Promise<boolean> {
+  private async upload(id: string, kind: 'start' | 'update', options: WebShareStartOptions, restoredId: string | null, progress: WebShareProgress, signal: AbortSignal): Promise<boolean> {
     const stopped = (): void => {
       if (signal.aborted) throw new OpenArtifactsError('cancelled', 'The upload was stopped.', { status: 409 });
     };
@@ -868,9 +884,8 @@ export class WebShareHub {
     const title = options.title !== undefined ? options.title.slice(0, 200) || record.id : sharedTitle(record);
     // `title` is kept with the share below: the artifact's title differing from it later is a change to send.
     stopped();
-    // A share the service took down and then restored is `pending`: shared again, it goes live at its own link.
-    const restored = share ? null : await this.restoredShare(id, endpoint, client);
-    stopped();
+    // A share the service took down and then restored `pending`: shared again, it goes live at its own link.
+    const restored = share ? null : restoredId;
     const started = share
       ? await client.newContent(share.id, { title, manifest })
       : restored
@@ -1035,16 +1050,41 @@ export class WebShareHub {
     writeJson(file, all, 0o600);
   }
 
-  /** The id of the artifact's share that was taken down at `endpoint` and that the service has restored since, or `null`. */
-  private async restoredShare(id: string, endpoint: string, client: WebShareClient): Promise<string | null> {
+  /**
+   * The artifact's share that was taken down at `endpoint`, as the service has it now that it restored it (`pending`:
+   * its files were gone; `live`: they were kept), with its kept ending; `null` when it was not taken down there, or the
+   * service has not restored it (or cannot be asked).
+   */
+  private async restored(id: string, endpoint: string): Promise<{ ended: EndedShare; remote: WebShare } | null> {
     const ended = this.endedOf(id);
     if (!ended || ended.status !== 'removed' || ended.endpoint !== endpoint) return null;
+    if (!this.stored(endpoint)) return null;
     try {
-      const { share } = await client.get(ended.share);
-      return share.status === 'pending' ? share.id : null;
+      const { share: remote } = await this.client(endpoint).get(ended.share);
+      return remote.status === 'pending' || restoredLive(ended, remote) ? { ended, remote } : null;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Takes back a share the service took down and has restored live since (its files were kept): kept on the record
+   * again as the service answers it, as {@link refresh} reads a share (its revision, title, copy button, page,
+   * redirect); its ending forgotten; its automatic updates armed again when it had them. On the revision this computer
+   * last sent, it keeps that revision's digest; on another one (sent from another computer), it is behind.
+   */
+  private takeBack(id: string, ended: EndedShare, remote: WebShare): ArtifactWebShare {
+    // An ending kept before `was` was: what the service says, on a revision not known here.
+    const was: ArtifactWebShare =
+      ended.was && ended.was.id === remote.id
+        ? ended.was
+        : { id: remote.id, url: remote.url, endpoint: ended.endpoint, content_id: '', updated_at: remote.updated_at, allow_copy: remote.allow_copy, auto: false };
+    const share: ArtifactWebShare = { ...(reconcile(was, remote) ?? was), url: remote.url, endpoint: ended.endpoint };
+    this.save(id, share);
+    this.setEnded(id, null);
+    this.o.log(`share: ${id} is shared again at ${share.url}: the share service restored it`);
+    if (share.auto) this.arm(id, false);
+    return share;
   }
 
   // ---- first shares cut short ---------------------------------------------------------------------------------------
@@ -1307,6 +1347,35 @@ function notShared(id: string): OpenArtifactsError {
 /** What {@link WebShareStatusView.ended} shows of a kept ending. */
 function endedView(ended: EndedShare | null): WebShareEnded | null {
   if (!ended) return null;
-  const { endpoint: _endpoint, share: _share, ...view } = ended;
+  const { endpoint: _endpoint, share: _share, was: _was, ...view } = ended;
   return view;
+}
+
+/** Whether the service restored a share taken down here and it is live again (its files were kept): its revision is given. */
+function restoredLive(ended: EndedShare, remote: WebShare): boolean {
+  return ended.status === 'removed' && remote.id === ended.share && remote.status === 'live' && !!remote.content;
+}
+
+/**
+ * A live share as the service answers it, from the one kept here: its revision (another than the one made here, sent
+ * from another computer, loses the digest and takes the service's title), its copy button, title, page of its own and
+ * redirect. `null` when nothing changed.
+ */
+function reconcile(share: ArtifactWebShare, remote: WebShare): ArtifactWebShare | null {
+  // Another revision than the one made here (from another computer): what it holds is not known here.
+  const other = !!remote.content && remote.content.id !== share.content_id;
+  // Its title is the service's then, and so is that of a share kept without one (an older record).
+  const title = other || share.title === undefined ? remote.title : share.title;
+  // A service without shared folders says no visibility: the share has a page of its own.
+  const visibility: WebShareVisibility = remote.visibility ?? 'link';
+  // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
+  const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
+  if (!other && remote.allow_copy === share.allow_copy && title === share.title && visibility === (share.visibility ?? 'link') && liveUrl === share.live_url) return null;
+  const { digest: _digest, ...kept } = share;
+  const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
+  if (visibility === 'folder') next.visibility = 'folder';
+  else delete next.visibility;
+  if (liveUrl) next.live_url = liveUrl;
+  else delete next.live_url;
+  return next;
 }

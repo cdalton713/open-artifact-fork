@@ -162,6 +162,36 @@ test('share --status asks the service: a share taken down says so with the reaso
   assert.equal(fake.shares.get(share.id)?.status, 'live');
 });
 
+test('share --status finds a share the service restored live with its files: shared again at its link, and an update keeps it', async () => {
+  const deck = artifact('Restored live');
+  assert.equal((await cli(['share', deck.id, '--yes'])).code, 0);
+  const share = daemon.store.require(deck.id).share!;
+  assert.ok(fake.takeDown(share.id, 'Reported for a test.'));
+  const down = await cli(['share', deck.id, '--status']);
+  assert.match(down.stdout, /was taken down by the share service: Reported for a test\./);
+  assert.ok(fake.restore(share.id, { kept: true }));
+  const back = await cli(['share', deck.id, '--status']);
+  assert.equal(back.code, 0, back.stderr);
+  assert.match(back.stdout, new RegExp(`^${deck.id} is shared: ${share.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.doesNotMatch(back.stdout, /taken down/);
+  assert.equal(daemon.store.require(deck.id).share?.content_id, share.content_id);
+  writeFileSync(join(deck.root, 'index.json'), JSON.stringify({ title: 'Restored live', more: true }));
+  const updated = await cli(['share', deck.id, '--update']);
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.equal(daemon.store.require(deck.id).share?.url, share.url);
+  assert.equal([...fake.shares.values()].filter((s) => s.title === 'Restored live').length, 1, 'no second share');
+
+  // Restored live again, and shared again without asking first: the same link, a new revision of it.
+  assert.ok(fake.takeDown(share.id, 'Reported again.'));
+  assert.match((await cli(['share', deck.id, '--status'])).stdout, /taken down/);
+  assert.ok(fake.restore(share.id, { kept: true }));
+  const again = await cli(['share', deck.id, '--yes']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(daemon.store.require(deck.id).share?.url, share.url);
+  assert.equal(fake.shares.get(share.id)?.status, 'live');
+  assert.equal([...fake.shares.values()].filter((s) => s.title === 'Restored live').length, 1, 'no second share');
+});
+
 test('inside an agent session signing in, sharing, updating, auto, copy and stop are refused; the daemon refuses them too', async () => {
   const deck = artifact('Agent tried');
   const commands = [

@@ -1126,8 +1126,12 @@ export class Shares {
   /** `POST shares.refresh`: reads a snapshot from its service again (a live share, a network share: as they are). */
   async refresh(body: { id?: unknown; url?: unknown; site?: unknown }): Promise<SharesView> {
     const record = this.o.store.require(body.id ?? body.url);
-    const entry = this.stopSite(record, body.site);
-    if (entry.id !== LOCAL_SITE && record.share && this.snapshotSite(record) === entry.id) await this.o.webShare.refresh(record.id);
+    // A snapshot the service took down: asked again, it may have been restored (live again: taken back).
+    const ended = record.share ? null : this.o.webShare.endedOn(record.id);
+    const endedAt = ended?.ended.status === 'removed' ? this.sites.siteIdOfEndpoint(ended.endpoint) : null;
+    const entry = this.stopSite(record, body.site || endedAt || undefined);
+    const snapshot = record.share ? this.snapshotSite(record) === entry.id : endedAt === entry.id;
+    if (entry.id !== LOCAL_SITE && snapshot) await this.o.webShare.refresh(record.id);
     return this.view(record.id);
   }
 

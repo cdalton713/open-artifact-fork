@@ -669,21 +669,31 @@ export async function startFakeShareServer(options = {}) {
     takeDown: (id, reason = 'Taken down for a test.') => {
       const s = shares.get(id);
       if (!s) return false;
-      // As the service does: the files go at once.
+      // As the service does: nothing is served from then on; the live revision's files are kept aside (the service's
+      // quarantine), the rest deleted.
       s.status = 'removed';
       s.removed_reason = reason;
+      s.quarantined = s.live ? { live: s.live, blobs: s.blobs } : null;
       s.live = null;
       s.pending = null;
       s.blobs = new Map();
       return true;
     },
-    restore: (id) => {
+    restore: (id, { kept = false } = {}) => {
       const s = shares.get(id);
       if (!s || s.status !== 'removed') return false;
-      // Its files are gone: back to pending, live again once its owner shares it again.
-      s.status = 'pending';
       delete s.removed_reason;
-      s.updated_at = new Date().toISOString();
+      if (kept && s.quarantined) {
+        // Its files were still kept: live again, on the same revision and link.
+        s.status = 'live';
+        s.live = s.quarantined.live;
+        s.blobs = s.quarantined.blobs;
+      } else {
+        // Its files are gone (the days they are kept passed): back to pending, live again once its owner shares it again.
+        s.status = 'pending';
+        s.updated_at = new Date().toISOString();
+      }
+      s.quarantined = null;
       return true;
     },
     close: async () => {

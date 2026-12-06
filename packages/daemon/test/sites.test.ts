@@ -429,6 +429,28 @@ test('sharing turned off as a whole: nothing new on the web; this network still 
   assert.equal(saved().sharing.enabled, true);
 });
 
+test('shares.refresh of a snapshot the service took down asks it again: restored live with its files, it is taken back at its link', async () => {
+  const id = artifact('Taken down on older');
+  assert.equal((await call<SharesView>(SHARES_ROUTES.start, { id, site: 'older' })).code, undefined);
+  const share = daemon.store.require(id).share!;
+  assert.ok(plain.takeDown(share.id, 'Reported.'));
+  let view = await call<SharesView>(SHARES_ROUTES.refresh, { id, site: 'older' });
+  assert.equal(view.ended?.older?.status, 'removed');
+  assert.equal(daemon.store.require(id).share ?? null, null);
+  // Not restored yet: asked again, still taken down.
+  view = await call<SharesView>(SHARES_ROUTES.refresh, { id, site: 'older' });
+  assert.equal(view.ended?.older?.status, 'removed');
+  assert.ok(plain.restore(share.id, { kept: true }));
+  // No site named: the one it was taken down on.
+  view = await call<SharesView>(SHARES_ROUTES.refresh, { id });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(view.ended, undefined);
+  assert.equal(view.sites.find((c) => c.site.id === 'older')?.target?.url, share.url);
+  assert.equal(daemon.store.require(id).share?.id, share.id);
+  assert.equal(plain.shares.size, [...plain.shares.values()].filter((s) => s.status !== 'pending').length, 'no new share was made');
+  await call(SHARES_ROUTES.stop, { id, site: 'older' });
+});
+
 test('removing a site: built-in ones never; one with snapshots on it only after they stop; a live one as remote remove', async () => {
   assert.equal((await call(SITES_ROUTES.remove, { site: 'official' })).code, 'invalid_argument');
   assert.equal((await call(SITES_ROUTES.remove, { site: 'local' })).code, 'invalid_argument');

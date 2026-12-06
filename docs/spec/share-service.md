@@ -35,11 +35,11 @@ Each is `/api/open-artifacts.<name>` on the daemon (`WEB_SHARE_ROUTES`). They ar
 | `webshare.signout` | `{ endpoint? }` | `{ endpoint, signedOut, revoked }`: revoked at the service when it answered, forgotten here in any case. |
 | `webshare.status` | `GET ?id=` | `WebShareStatusView`: `share` as kept here (or `null`), `progress` of the upload under way or last, `auto` (`on`, `next_at`, `last_error`, `code`). |
 | `webshare.facts` | `GET ?id=` | `WebShareFacts`: files and bytes that would go, `left_out` (history, comments, agent, hidden, unservable), `can_share` with the `refusal`, the `viewer`, `limits`, `terms_url`, `privacy_url`. What a confirmation shows. |
-| `webshare.start` | `{ id, allow_copy?, title? }` | `WebShareStatusView` once the first revision is committed. For an artifact whose share was taken down and that the service has since restored (`pending`), the revision goes to that share (`POST /shares/<id>/contents`), so its link is the same. |
+| `webshare.start` | `{ id, allow_copy?, title? }` | `WebShareStatusView` once the first revision is committed. For an artifact whose share was taken down and that the service has since restored, the revision goes to that share (`POST /shares/<id>/contents`), so its link is the same: restored `pending` (its files were gone), it goes live with this revision; restored `live` (its files were kept), the share is first taken back as `webshare.refresh` takes it back, and this is a new revision of it (`allow_copy`, when given, is sent to it). |
 | `webshare.update` | `{ id }` | `WebShareStatusView` once the new revision is committed. |
 | `webshare.stop` | `{ id }` | `WebShareStatusView` with `share: null`. |
 | `webshare.settings` | `{ id, auto?, allow_copy?, title? }` | `WebShareStatusView`. `auto` is kept here; `allow_copy` and `title` are sent to the service. |
-| `webshare.refresh` | `{ id }` | `WebShareStatusView` with `remote`: the share as the service has it. A share stopped or removed there is forgotten here, and `ended` says how it ended. For one taken down (`ended.status: "removed"`), it asks the service again: `remote.status` is `pending` once the service restored it. |
+| `webshare.refresh` | `{ id }` | `WebShareStatusView` with `remote`: the share as the service has it. A share stopped or removed there is forgotten here, and `ended` says how it ended. For one taken down (`ended.status: "removed"`), it asks the service again: `remote.status` is `pending` once the service restored it without its files. Restored `live` with its files, it is taken back: `share` is kept again from the answer (its link, revision, title, copy setting, `visibility`, `live_url`; on the revision this computer last sent it keeps that revision's digest, else `behind` is true), `ended` is `null`, and automatic updates are armed again when they were on. |
 | `webshare.list` | `GET [?all=1&endpoint=]` | `{ endpoint, shares }`: the person's shares, each with `artifact` (the artifact here, or `null`). |
 
 `id` is an artifact id or its URL. `start`, `update` and `stop` answer when the work is done; while they run, the
@@ -63,7 +63,7 @@ An artifact's view (`ArtifactView.webShare`) carries `{ url, updated_at, auto, a
 | The artifact's record (`share`) | `ArtifactWebShare`: `id`, `url`, `endpoint`, `content_id`, `updated_at`, `allow_copy`, `auto`. |
 | `share-accounts.json` (mode `0600`) | Per endpoint: the token, the user, the device, when it signed in. |
 | `share-pending.json` | First shares not committed yet: when the daemon starts, they are deleted at the service. |
-| `share-ended.json` (mode `0600`) | Per artifact, a share that ended without this computer stopping it (`WebShareStatusView.ended`, with the endpoint and share id), until the artifact is shared again or its sharing stopped. |
+| `share-ended.json` (mode `0600`) | Per artifact, a share that ended without this computer stopping it (`WebShareStatusView.ended`, with the endpoint and share id, and for a `removed` one the share as the record kept it, to take it back when the service restores it live), until the artifact is shared again, its sharing stopped, or the share taken back. |
 
 ## The service's API
 
