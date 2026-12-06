@@ -3,7 +3,7 @@
 // SmartScreen warns before the first start, as it does for any unsigned download.
 import { createWindowsInstaller } from 'electron-winstaller';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { sha256, WINDOWS_REPORT, windowsAssets } from './release.ts';
@@ -26,10 +26,19 @@ export async function distributeWindows(appDir: string, version: string, icon: s
   mkdirSync(out, { recursive: true });
   const names = windowsAssets(version);
 
-  // The ZIP's one top folder is "Open Artifacts", not the packager's "Open Artifacts-win32-x64".
-  execFileSync(windowsTar(), ['-a', '-c', '-f', join(out, names.zip), '-C', dirname(appDir), '-s', `/^${basename(appDir)}/Open Artifacts/`, basename(appDir)], {
-    stdio: 'inherit',
-  });
+  // The ZIP's one top folder is "Open Artifacts", not the packager's "Open Artifacts-win32-x64": Windows' tar cannot
+  // rename on the way in (no -s), so the folder is moved under that name while it is archived, and back.
+  const zipRoot = join(dirname(appDir), 'zip-root');
+  const named = join(zipRoot, 'Open Artifacts');
+  rmSync(zipRoot, { recursive: true, force: true });
+  mkdirSync(zipRoot);
+  renameSync(appDir, named);
+  try {
+    execFileSync(windowsTar(), ['-a', '-c', '-f', join(out, names.zip), '-C', zipRoot, basename(named)], { stdio: 'inherit' });
+  } finally {
+    renameSync(named, appDir);
+    rmSync(zipRoot, { recursive: true, force: true });
+  }
 
   const work = mkdtempSync(join(tmpdir(), 'oa-squirrel-'));
   try {
@@ -50,7 +59,8 @@ export async function distributeWindows(appDir: string, version: string, icon: s
     });
     const setup = join(work, names.setup);
     if (!existsSync(setup)) throw new Error(`Squirrel made no ${names.setup} (${readdirSync(work).join(', ')})`);
-    renameSync(setup, join(out, names.setup));
+    // Copied, not moved: the temporary folder may be on another drive than the checkout.
+    copyFileSync(setup, join(out, names.setup));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
