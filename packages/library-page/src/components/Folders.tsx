@@ -26,8 +26,11 @@ import { Dialog } from './Dialog.tsx';
 import { sourceName } from '../folder-sharing.ts';
 import { ITEMS, Menu, SubMenu } from './Menu.tsx';
 
-/** A folder's mark: a filled folder. */
-export function FolderMark({ size = 28 }: { size?: number }) {
+/**
+ * A folder's mark: a filled folder. By default it fills the 36px box an artifact's glyph takes (a card's, a row's);
+ * in a folder's cells it is as big as an artifact's glyph there (28px).
+ */
+export function FolderMark({ size = 36 }: { size?: number }) {
   return (
     <span className="oa-folder-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" style={{ display: 'block', width: size, height: size }}>
@@ -47,7 +50,7 @@ function CellPicture({ cell }: { cell: Cell }) {
   if (cell.kind === 'folder') {
     return (
       <span className="oa-folder-cell" data-kind="folder">
-        <FolderMark size={22} />
+        <FolderMark size={28} />
       </span>
     );
   }
@@ -341,7 +344,7 @@ export function FolderRow(props: FolderItemProps) {
       }}
     >
       <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
-        <FolderMark size={22} />
+        <FolderMark />
         <span className="oa-name">{folderLabel(folder, t)}</span>
         <span className="oa-meta">
           {folderMeta(props)}

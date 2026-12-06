@@ -1151,7 +1151,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       if (inFolder) {
         return (
           <div className="oa-empty" data-testid="folder-empty">
-            <FolderMark />
+            <FolderMark size={28} />
             <h2>{t('folder.empty', { name: folderName })}</h2>
             {emptyBody !== null && <p>{t(emptyBody)}</p>}
           </div>

@@ -18,10 +18,15 @@
 //  (h) A search is flat: matching folders and artifacts from every folder, each saying the folder it is in.
 //  (i) `#folder/<id>` opened directly shows that folder; Back goes to the page before.
 //  (j) Deleting a folder that holds things moves them up to the folder it was in.
+//  (k) A folder whose card shows an artifact's thumbnail: its card is as tall as an artifact's (the cards themselves,
+//      not their grid cells, which the grid stretches to the row), and in the list view its row is as tall as an
+//      artifact's. In both, the folder's mark (its drawing, not only its box) is as big as an artifact's glyph.
 //  A folder's card is as tall as an artifact's beside it, in the light theme and the dark.
 //
-// `OA_E2E_SHOTS=<folder>` saves screenshots of the home page, a folder's page, the Move to submenu, a drag and the dark
-// theme.
+// Each page gets a thumbnail (a 1200×630 JPEG, as the Shell's capture makes) before the cases run.
+//
+// `OA_E2E_SHOTS=<folder>` saves screenshots of the home page, a folder's page, the Move to submenu, a drag, the list
+// view and the dark theme.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -119,6 +124,33 @@ describe('library folders on the home page', { skip: skip() }, () => {
       ids[key] = idOf(made.url);
     }
     ctx.browser = await launch({ width: 1280, height: 860 });
+
+    // A thumbnail for each page, as the Shell's capture sends one (a 1200×630 JPEG), so a folder's card shows them.
+    const blank = await ctx.browser.load('about:blank', { settle: 0 });
+    let jpeg;
+    try {
+      jpeg = Buffer.from(await blank.evaluate(`(() => {
+        const c = document.createElement('canvas');
+        c.width = 1200;
+        c.height = 630;
+        const g = c.getContext('2d');
+        g.fillStyle = '#f4efe6';
+        g.fillRect(0, 0, 1200, 630);
+        g.fillStyle = '#3b5bdb';
+        g.fillRect(80, 80, 640, 72);
+        return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+      })()`), 'base64');
+    } finally {
+      await blank.close();
+    }
+    for (const id of Object.values(ids)) {
+      const response = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ctx.state.token}`, 'Content-Type': 'image/jpeg' },
+        body: jpeg,
+      });
+      assert.ok(response.ok, `the thumbnail of ${id}: ${response.status} ${await response.text()}`);
+    }
   });
 
   after(async () => {
@@ -165,13 +197,43 @@ describe('library folders on the home page', { skip: skip() }, () => {
     await clickOn(page, `${item} .oa-actions .oa-act[aria-haspopup=menu]`);
     assert.ok(await page.waitFor(`!!document.querySelector('.oa-menu')`, 5000), `the menu of ${item} opens`);
   };
-  /** A folder's card and an artifact's in the grid's first row are as tall as each other. */
-  const sameHeight = async page => {
-    const heights = await page.evaluate(`({
-      folder: document.querySelector('.oa-grid [data-folder-card]').getBoundingClientRect().height,
-      artifact: document.querySelector('.oa-grid [data-artifact]').getBoundingClientRect().height,
+  /** The heights (and widths) of what `selector` matches, rounded to a hundredth of a pixel. */
+  const boxes = (page, selector) =>
+    page.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(e => {
+      const r = e.getBoundingClientRect();
+      return { width: Math.round(r.width * 100) / 100, height: Math.round(r.height * 100) / 100 };
     })`);
-    assert.equal(heights.folder, heights.artifact, `the cards are as tall: ${JSON.stringify(heights)}`);
+  /** Every value within half a pixel of the first. */
+  const alike = values => values.every(v => Math.abs(v - values[0]) < 0.5);
+  /**
+   * Every card in the grid is as tall as every other, a folder's and an artifact's alike, and so are their pictures.
+   * The cards themselves: their grid cells (`.oa-item`) are stretched to the row's height whatever the card's.
+   */
+  const sameHeight = async page => {
+    const folders = (await boxes(page, '.oa-grid [data-folder-card] .oa-card')).map(b => b.height);
+    const artifacts = (await boxes(page, '.oa-grid [data-artifact] .oa-card')).map(b => b.height);
+    const covers = (await boxes(page, '.oa-grid [data-folder-card] .oa-folder-cells')).map(b => b.height);
+    const previews = (await boxes(page, '.oa-grid [data-artifact] .oa-preview')).map(b => b.height);
+    const marks = await boxes(page, '.oa-grid [data-folder-card] .oa-info > .oa-folder-mark svg');
+    const glyphs = await boxes(page, '.oa-grid [data-artifact] .oa-info > .oa-glyph');
+    const said = JSON.stringify({ folders, artifacts, covers, previews, marks, glyphs });
+    assert.ok(folders.length > 0 && artifacts.length > 0, `a folder's card and an artifact's: ${said}`);
+    assert.ok(alike([...folders, ...artifacts]), `the cards are as tall: ${said}`);
+    assert.ok(alike([...covers, ...previews]), `their pictures are as tall: ${said}`);
+    assert.ok(sameSize([...marks, ...glyphs]), `the folder's mark is as big as an artifact's glyph: ${said}`);
+  };
+  /** Boxes all the size of the first, within half a pixel. */
+  const sameSize = list => alike(list.map(b => b.width)) && alike(list.map(b => b.height));
+  /** In the list, a folder's row is as tall as an artifact's, its mark as big as the artifact's glyph. */
+  const sameRows = async page => {
+    const folders = (await boxes(page, '.oa-list [data-folder-card] .oa-row')).map(b => b.height);
+    const artifacts = (await boxes(page, '.oa-list [data-artifact] .oa-row')).map(b => b.height);
+    const marks = await boxes(page, '.oa-list [data-folder-card] .oa-row > .oa-folder-mark svg');
+    const glyphs = await boxes(page, '.oa-list [data-artifact] .oa-row > .oa-glyph');
+    const said = JSON.stringify({ folders, artifacts, marks, glyphs });
+    assert.ok(folders.length > 0 && artifacts.length > 0, `a folder's row and an artifact's: ${said}`);
+    assert.ok(alike([...folders, ...artifacts]), `the rows are as tall: ${said}`);
+    assert.ok(sameSize([...marks, ...glyphs]), `the folder's mark is as big as an artifact's glyph: ${said}`);
   };
   const selectAll = page => page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
   /** Names a folder in the open New folder or Rename dialog, with Enter. */
@@ -408,6 +470,26 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.equal(now.find(f => f.id === ids.drafts)?.parentId, ids.archive, 'its folder moved up');
       assert.equal(await filedIn(ids.alpha), ids.archive, 'its artifact moved up');
       assert.ok(await page.waitFor(`!!${q(card(ids.alpha))} && !!${q(folderCard(ids.drafts))}`, 10000), 'both on the page');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(k) a folder showing a thumbnail: its card and its row are as tall as an artifact\'s', T, async () => {
+    const page = await loadHome();
+    try {
+      // Archive 2026 now holds Alpha notes, whose thumbnail its card shows.
+      const pictures = `[...document.querySelectorAll(${JSON.stringify(`${folderCard(ids.archive)} .oa-folder-cell img`)})]`;
+      assert.ok(await page.waitFor(`${pictures}.some(i => i.complete && i.naturalWidth === 1200)`, 10000), 'the folder\'s card shows the thumbnail');
+      await sameHeight(page);
+      await clickOn(page, '.oa-tool[aria-label="List view"]');
+      assert.ok(await page.waitFor(`!!${q(`.oa-list ${folderCard(ids.archive)}`)} && !!${q('.oa-list [data-artifact]')}`, 5000), 'the list view');
+      await sameRows(page);
+      await shots(page, 'folders-list.png');
+      // Back to the grid for the next case (the layout is kept).
+      await clickOn(page, '.oa-tool[aria-label="Grid view"]');
+      assert.ok(await page.waitFor(`!!${q(`.oa-grid ${folderCard(ids.archive)}`)}`, 5000), 'the grid again');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
