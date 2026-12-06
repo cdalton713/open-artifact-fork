@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
@@ -239,7 +239,7 @@ describe('the menu bar', () => {
     mkdirSync(into);
     const moved = await run('move', { id: doc, into });
     assert.equal(present(moved).from, from);
-    assert.equal(present(moved).to, join(into, present(from.split('/').at(-1))));
+    assert.equal(present(moved).to, join(into, basename(present(from))));
     assert.equal(existsSync(from), false, 'the old folder is still there');
     assert.equal(JSON.parse(readFileSync(join(present(moved).to, '.artifact.json'), 'utf8')).id, doc);
     assert.ok(treeText(join(present(moved).to, 'doc')).includes(WORDS));
