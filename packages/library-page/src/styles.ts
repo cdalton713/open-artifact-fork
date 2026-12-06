@@ -232,6 +232,7 @@ export const PAGE_CSS = `
 .oa-drag-pill-icon{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:var(--oa-wash,transparent);color:var(--oa-ink,currentColor)}
 .oa-drag-pill[data-kind=folder] .oa-drag-pill-icon{background:none;color:color-mix(in srgb,var(--oa-page-accent) 55%,var(--oa-page-bg))}
 .oa-drag-pill-icon svg{width:18px!important;height:18px!important}
+.oa-drag-pill[data-kind=folder] .oa-drag-pill-icon svg{width:28px!important;height:28px!important}
 .oa-drag-pill-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .oa-path{min-width:0;padding-top:20px;overflow:hidden}
 :where(.oa-page)[data-platform=darwin] .oa-path{padding-top:calc(20px + var(--oa-page-top-clearance,0px))}
