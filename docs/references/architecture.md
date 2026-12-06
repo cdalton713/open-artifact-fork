@@ -797,7 +797,10 @@ at a file that exists in this repository.
   `X-Open-Artifacts-Agent`). Restrictions follow `TypeInfo.trusted`, not scope: frame-host gets
   `OPEN_ARTIFACTS_TYPE_SCOPE` and `OPEN_ARTIFACTS_TYPE_RESTRICTED` (`stampOf` includes `trusted`, so trusting a project
   restarts it); when restricted it sets `installedTypeCsp(network)` on every content-origin response and its session
-  answers `sandbox: RESTRICTED_FRAME_SANDBOX`, which the outer page sets on the inner frame. The daemon does the same
+  answers `sandbox: RESTRICTED_FRAME_SANDBOX`, which the outer page sets on the inner frame, and
+  `outsideLinks: false` (`FrameEnv.outsideLinks`: the inner shell's `openFromPage` then opens no link the page hands
+  it with `__frame_nav` and shows the "can't be opened here" notice; a site says the same for a published type, not
+  for its own page type). The daemon does the same
   for a restricted static type in `staticEntry`, puts `sandbox` in `ShellBoot` for the Shell's `Stage` frame and sends
   `frame-src http://*.frame.localhost:<port>` on that Shell page. `restrictedTypeNotice` gives the type's
   `third_party_notice`; reads of such an artifact add `PAGE_CONTENT_NOTICE` (`pageContentFields` in `tools.ts`).

@@ -329,6 +329,9 @@ describe('frame-host snapshot', () => {
   it('a restricted type keeps its sandbox and CSP under a snapshot', async () => {
     const own = await api(pages.get(RESTRICTED)!, 'session');
     assert.ok(own.json.sandbox, JSON.stringify(own.json));
+    // Somebody else's type on this computer: the shell opens no link to another site for its page.
+    assert.equal(own.json.outsideLinks, false);
+    assert.equal('outsideLinks' in (await api(pages.get(MAIN)!, 'session')).json, false, 'the person\'s own type: links open');
     const index = (): Promise<Reply> =>
       http(port, { path: `/_f/${own.json.ver}/`, host: `${RESTRICTED}.frame.localhost:${port}`, headers: { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'cross-site', Referer: `http://127.0.0.1:${port}/` } });
     const csp = (await index()).headers['content-security-policy'];

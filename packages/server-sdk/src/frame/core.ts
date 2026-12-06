@@ -830,6 +830,7 @@ export class FrameCore {
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
+      ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
       comments: { available: this.grantsFor(viewer).includes('comments'), count: viewer.canComment ? this.comments.openCount() : 0 },
       agent: {

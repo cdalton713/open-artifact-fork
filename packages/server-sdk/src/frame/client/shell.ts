@@ -588,6 +588,10 @@ type Any = any;
   /**
    * Opens a link the page handed over: a web page in a new tab, an email or phone link in its app, a fragment of the
    * page in a new tab of this shell. Only right after the person's own click, and never while commenting.
+   *
+   * Nothing but the fragment for the page of a type somebody else wrote (`outsideLinks: false`): the message is the
+   * page's word, and a click anywhere in it would otherwise let its script send what it read to any address. The
+   * person is told the link cannot be opened here.
    */
   function openFromPage(m: Any): void {
     const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
@@ -604,6 +608,7 @@ type Any = any;
       if (m.newTab === true) followLink(`${location.origin}${location.pathname}${location.search}${url.hash}`, true);
       return;
     }
+    if (session?.outsideLinks === false) return tellBlocked('link');
     const now = performance.now();
     if (now - lastOpened < 50) return;
     lastOpened = now;

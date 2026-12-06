@@ -281,6 +281,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     for (const [who, role, owner, edits, comments] of levels) {
       const session = await sessionOf(page, who, role);
       assert.equal(session.me.isOwner, owner, role);
+      assert.equal('outsideLinks' in session, false, 'the site\'s own page type: links open in a new tab');
       assert.equal(session.me.canEdit, edits, role);
       assert.equal(session.comments.available, comments, role);
       assert.deepEqual(session.outerOrigins, [config.appOrigin]);

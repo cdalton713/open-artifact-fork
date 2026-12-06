@@ -232,6 +232,13 @@ export interface FrameEnv {
   watch: ((on: FrameWatchHandlers) => { close(): void }) | null;
   /** Whether the type's page is restricted (CSP + `sandbox`). A site always says yes. */
   restricted: boolean;
+  /**
+   * Whether the shell opens what the page hands it after the person's click: a link to another site in a new tab, an
+   * email or phone link in its app. False for a type somebody else wrote (installed, a project not trusted yet, a type
+   * published to a site): its page reaches the sites its manifest lists and nothing else, so the shell does not go
+   * anywhere else for it. Absent: true.
+   */
+  outsideLinks?: boolean;
   /** Sent on every response of the page's origin; null: none. */
   contentSecurityPolicy: string | null;
   /** External origins the host granted to this type. Omitting the grant exposes an empty list to the page. */

@@ -313,6 +313,7 @@ describe('types on a Node site', () => {
     const { path, session } = await sessionOf(art, member);
     assert.match(path, /^\/page\/v1\./);
     assert.equal(session.me.isOwner, true);
+    assert.equal(session.outsideLinks, false, 'a published type\'s page: the shell opens no link to another site for it');
     const pageHost = new URL(session.contentOrigin as string).host;
     const index = await call(port, `/_f/${session.ver}/`, { host: pageHost });
     assert.equal(index.status, 200, index.body);

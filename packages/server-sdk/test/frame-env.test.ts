@@ -156,6 +156,7 @@ describe('frame core on a site-like environment', () => {
       assert.equal(sa.configs.user!.id, 'u_alice');
       assert.equal(sb.configs.user!.id, 'u_bob');
       assert.equal(sa.sandbox !== undefined, true, 'restricted: the page is framed with a sandbox');
+      assert.equal('outsideLinks' in sa, false, 'unless the environment says no, the shell opens the page\'s links');
       assert.equal(sa.shellOrigin, SHELL);
       assert.equal(sa.contentOrigin, PAGE);
 
@@ -175,6 +176,16 @@ describe('frame core on a site-like environment', () => {
       assert.deepEqual(access.result, { u_alice: 'admin', u_bob: null });
     } finally {
       core.close();
+    }
+  });
+
+  it('tells the shell to open no link for the page of a type somebody else wrote', async () => {
+    const core = mountFrameCore(newRoot(), fakeEnv({ outsideLinks: false }));
+    try {
+      const session = jsonOf(reply(await core.request(req('alice', 'GET', '/api/frame/session')))) as FrameSession;
+      assert.equal(session.outsideLinks, false);
+    } finally {
+      await core.close();
     }
   });
 

@@ -420,6 +420,29 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
     assert.deepEqual(await probe('probe-frame-i'), NOTHING);
   });
 
+  // The page hands a link to the frame around it, which opens it for a type of the person's own. For an installed type
+  // it opens nothing and says so.
+  it("an installed frame type's link to another site: the frame around the page says it cannot be opened", { timeout: 60000 }, async () => {
+    const made = await tool(ctx.c, { action: 'publish', type_url: 'open-artifacts://type/probe-frame-i', title: 'Probe notice', open: 'never' });
+    const page = await ctx.browser.load(`${ctx.c.state.url}/a/${idOf(made.url)}`, { ready: `${IN_PAGE} && document.readyState === 'complete'`, ignore: [/.*/] });
+    try {
+      const hit = '/hit/probe-frame-i-notice';
+      const ran = await page.evaluateAll(`${IN_PAGE} ? (${PROBES.linkBlank(JSON.stringify(ctx.sinkOrigin + hit))}) : undefined`, { userGesture: true });
+      assert.ok(ran.includes(true));
+      const told = `(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && /can\u2019t be opened here/.test(t.textContent); })()`;
+      const until = Date.now() + 5000;
+      let seen = false;
+      while (!seen && Date.now() < until) {
+        seen = (await page.evaluateAll(told).catch(() => [])).includes(true);
+        if (!seen) await new Promise(done => setTimeout(done, 100));
+      }
+      assert.ok(seen, 'the notice was not shown');
+      assert.equal(sinkHits.has(hit), false);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('an installed static type: no attempt reaches the other origin', { timeout: 180000 }, async () => {
     assert.deepEqual(await probe('probe-static-i'), NOTHING);
   });
@@ -495,6 +518,7 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
       assert.equal(facts.csp, 'none', `${type}: ${JSON.stringify(facts)}`);
       const reached = await probe(type);
       assert.equal(reached.fetch, true, `${type}: the control did not reach the other origin: ${JSON.stringify(reached)}`);
+      assert.equal(reached.linkBlank, true, `${type}: a link to another site did not open: ${JSON.stringify(reached)}`);
     }
   });
 });

@@ -425,6 +425,8 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       client: types.client,
       watch: null,
       restricted: true,
+      // A published type's page is its publisher's code over any member's artifact: no link to another site for it.
+      outsideLinks: !type.policy,
       contentSecurityPolicy: (type.policy ?? policy).contentSecurityPolicy,
       allowedNetworkOrigins: [...(type.policy ?? policy).allowedNetworkOrigins],
       page: type.page,

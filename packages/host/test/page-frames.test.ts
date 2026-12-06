@@ -314,6 +314,7 @@ describe('page artifacts on the site', () => {
       assert.equal(session.me.isOwner, owner, role);
       assert.equal(session.me.canEdit, edits, role);
       assert.equal(session.me.id, who.id);
+      assert.equal('outsideLinks' in session, false, 'the site\'s own page type: links open in a new tab');
       assert.equal(session.comments.available, comments, role);
       assert.deepEqual(session.outerOrigins, [config.appOrigin]);
       const host = new URL(session.contentOrigin as string).host;

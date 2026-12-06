@@ -66,6 +66,8 @@ export interface FrameSession {
   readyTimeoutS: number;
   /** The page frame's `sandbox`, for a restricted type (installed, or a project not trusted yet); absent: none. */
   sandbox?: string;
+  /** false: the shell opens no link to another site for this page ({@link FrameEnv.outsideLinks}); absent: it does. */
+  outsideLinks?: false;
   me: LocalUser;
   comments: { available: boolean; count: number };
   /** wakesIdle false: an idle agent is not woken; what is sent waits for its next turn. */

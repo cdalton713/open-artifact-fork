@@ -60,7 +60,8 @@ export interface FrameSiteContext extends SiteContext {
   allowedNetworkOrigins?: readonly string[];
   /**
    * The type's root is not trusted (installed, or a project not trusted yet): the inner shell frames the page with
-   * `RESTRICTED_FRAME_SANDBOX` (no popups, no top navigation). Absent: no sandbox, as before.
+   * `RESTRICTED_FRAME_SANDBOX` (no popups, no top navigation) and opens no link to another site for it. Absent: no
+   * sandbox, as before.
    */
   restricted?: boolean;
 }
@@ -366,6 +367,8 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
       };
     },
     restricted: options.restricted,
+    // A restricted type here is somebody else's (installed, or a project not trusted yet).
+    outsideLinks: !options.restricted,
     contentSecurityPolicy: options.contentSecurityPolicy,
     allowedNetworkOrigins: options.allowedNetworkOrigins,
     page,

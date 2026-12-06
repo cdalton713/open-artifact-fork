@@ -992,6 +992,12 @@ suite becomes a source and the first dialog has none.
 - `OA_TYPES_PUBLISH`, the host restarted each time: `admins` refuses the member, `members` lets them publish, `off` refuses the admin while what is published keeps opening.
 - The type's page (`/t/<id>`) in the library page's look: one title, the site's name, a link to `/`; the account among its tools; a link back to Settings → Types; the tab's title is the type's name. Signed out (a second browser, the type `link`), the page shows **Sign in** and no Manage or link back. `/#types` opens the home page's Settings → Types (the address then `/#settings/types`), which lists the type with a link to its page; its publisher changes who sees it there, and the member's computer installs it from the page's address. Pictures of each.
 
+**Type packages between two computers, and what an installed type's page reaches** (`type-packages.test.mjs`, Chrome only)
+
+- Two daemons from source, each with its own home. A makes a type (`types new`), checks it for sharing and packs it; B installs the package, an artifact of it renders and saves, B's home page installs it again from its address under another id after showing its `SKILL.md`, B's artifact imported into A opens with A's own type of the same `uid`, and after the uninstall the archive is refused (`type_missing`).
+- A third daemon with a frame type and a static type, each as a type of this computer and installed from its package, and a server on another origin that records what reaches it. Nine attempts, each in a page of its own with a click's activation: setting `location`, a meta refresh, `window.open`, a `_blank` link, `top.location`, a download link, a form post, `fetch`, an image. From an installed type's page none arrives, for either kind. That includes the links the page hands to the frame around it (the frame opens them for a type of the person's own): for an installed type the frame opens nothing and shows "This link can't be opened here."
+- An installed frame type still uses `artifact`, `db`, `assets` and a download in its sandbox, with the clipboard and fullscreen as for a local type. The same types of this computer have no sandbox and no policy: their `fetch` arrives and their `_blank` link opens.
+
 **A connected site's types on the local home page** (`host-site-types.test.mjs`, Chrome only)
 
 - Three daemons on a Node host that holds the synthetic `team-poll`: its publisher's, a member's, and a third whose own type has the same id.

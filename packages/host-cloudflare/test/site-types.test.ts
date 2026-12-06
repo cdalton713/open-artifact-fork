@@ -652,6 +652,7 @@ describe('an artifact of a published type in its object', { skip: POSIX_ROOM }, 
     // It opens on the frame engine (its type's page, no content yet).
     const session = await sessionOf(made, user(ada), 'owner');
     assert.equal(session.me.isOwner, true);
+    assert.equal(session.outsideLinks, false, 'a published type\'s page: the shell opens no link to another site for it');
     const { host, ver } = await pageOf(made, user(ada), 'owner');
     assert.equal((await at(made, host, `/_f/${ver}/`)).status, 200);
     // Without typeSource the marker leaves it out; a built-in or page type is refused as a published type.
