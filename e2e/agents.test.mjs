@@ -12,6 +12,10 @@
 //      marketplace (Claude Code).
 //  (f) skills: a global whole copy, a light project copy that runs it by a `~` path, list and remove.
 //  (g) inside an agent session (CLAUDECODE set) every change is refused and nothing is changed.
+//  (h) `agents prepare hermes` assembles <home>/agent-plugins/hermes (the built wrapper, its skill, byte for byte), the guide
+//      names it, a link to it makes the plugin `current` and `managed`, and `doctor --harness hermes` reads the same.
+//  (i) the guide apps found from their files: Pi (settings.json + its npm folder), OMP (inferred layout), Orca (its lock file;
+//      macOS), and Devin and ZCode, whose plugin is never reported.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,6 +37,10 @@ const skip =
 
 const version = skip ? '0.0.0' : JSON.parse(fs.readFileSync(path.join(SKILL, 'vendor', 'runtime.json'), 'utf8')).version;
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const writeJson = (file, value) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value, null, 2));
+};
 
 describe('open-artifacts agents', { skip }, () => {
   let root;
@@ -98,7 +106,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(result.code, 0, result.stderr);
     const report = result.json;
     assert.equal(report.version, version);
-    assert.deepEqual(report.apps.map(a => a.id), ['claude-code', 'codex', 'copilot', 'grok', 'cursor', 'antigravity', 'dsh']);
+    assert.deepEqual(report.apps.map(a => a.id), ['claude-code', 'codex', 'copilot', 'grok', 'cursor', 'antigravity', 'hermes', 'devin', 'pi', 'omp', 'dsh', 'orca', 'zcode']);
     for (const id of ['claude-code', 'codex', 'copilot', 'grok']) {
       const app = appOf(report, id);
       assert.equal(app.app.by, 'cli', id);
@@ -273,5 +281,99 @@ describe('open-artifacts agents', { skip }, () => {
     const guide = await agents(['guide', 'dsh', '--json'], { CLAUDECODE: '1' });
     assert.equal(guide.code, 0, guide.stderr);
     assert.deepEqual(guide.json.steps.map(s => s.code), ['guide-dsh-open-plugins', 'guide-dsh-add-plugin', 'guide-restart-app']);
+  });
+  it('(h) prepare hermes: the folder, the guide, the link, doctor', T, async () => {
+    fs.mkdirSync(path.join(home, '.hermes'), { recursive: true });
+    const before = (await agents(['guide', 'hermes', '--json'])).json;
+    assert.equal(before.steps[0].code, 'guide-prepare');
+    assert.equal(before.steps[0].command, 'open-artifacts agents prepare hermes');
+    assert.equal(before.steps[0].path, path.join(market(), 'hermes'));
+    const listed = (await agents(['list', '--json'])).json;
+    assert.deepEqual(appOf(listed, 'hermes').actions, ['guide', 'prepare']);
+    assert.equal(fs.existsSync(path.join(market(), 'hermes')), false, 'the guide prepares nothing');
+
+    const refused = await agents(['prepare', 'hermes'], { CLAUDECODE: '1' });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /person's decision/);
+    assert.match(refused.stderr, /open-artifacts agents prepare hermes/);
+    assert.equal(fs.existsSync(path.join(market(), 'hermes')), false);
+
+    const result = await agents(['prepare', 'hermes', '--json']);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
+    assert.equal(result.json.ok, true);
+    assert.deepEqual(result.json.steps.map(step => step.label), ['step-assemble']);
+    assert.deepEqual(result.json.next.map(next => next.code), ['prepared-follow-guide']);
+    const folder = path.join(market(), 'hermes');
+    const built = path.join(SKILL, 'vendor', 'agent-plugins', 'hermes');
+    assert.equal(fs.readFileSync(path.join(folder, 'plugin.yaml'), 'utf8'), fs.readFileSync(path.join(built, 'plugin.yaml'), 'utf8'));
+    assert.equal(fs.readFileSync(path.join(folder, '__init__.py'), 'utf8'), fs.readFileSync(path.join(built, '__init__.py'), 'utf8'));
+    assert.equal(readJson(path.join(folder, 'skills', 'open-artifacts', 'vendor', 'runtime.json')).version, version);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.hermes.version, version);
+    assert.deepEqual(callLines(), [], 'no command line runs');
+
+    const again = await agents(['prepare', 'hermes', '--json']);
+    assert.equal(again.code, 1);
+    assert.equal(again.json.error.code, 'not_available');
+    const after = (await agents(['guide', 'hermes', '--json'])).json;
+    assert.ok(!after.steps.some(step => step.code === 'guide-prepare'));
+    assert.ok(after.steps.some(step => step.command === 'hermes plugins enable open-artifacts'));
+
+    // Linked as the guide says: the plugin the list finds is the prepared folder, current and managed.
+    fs.mkdirSync(path.join(home, '.hermes', 'plugins'), { recursive: true });
+    fs.symlinkSync(folder, path.join(home, '.hermes', 'plugins', 'open-artifacts'), 'dir');
+    const linked = appOf((await agents(['list', '--json'])).json, 'hermes');
+    assert.equal(linked.plugin.state, 'current');
+    assert.equal(linked.plugin.source, 'managed');
+    assert.equal(linked.plugin.version, version);
+    assert.deepEqual(linked.actions, ['guide']);
+    const doctor = await run(CLI, ['doctor', '--harness', 'hermes', '--json'], { cwd: root, env, timeout: 120000 });
+    const finding = (doctor.json.findings ?? doctor.json.checks ?? []).find(f => f.id === 'harness-plugin');
+    assert.equal(finding?.status, 'ok', doctor.stdout.slice(0, 600) + doctor.stderr);
+    assert.match(finding.message, new RegExp(`Open Artifacts plugin ${version.replace(/\./g, '\\.')}`));
+  });
+
+  it('(i) finds the guide apps from their files', T, async () => {
+    // Pi: settings.json names the package, its npm folder has the version.
+    writeJson(path.join(home, '.pi', 'agent', 'settings.json'), { packages: ['npm:pi-open-artifacts'] });
+    writeJson(path.join(home, '.pi', 'agent', 'npm', 'node_modules', 'pi-open-artifacts', 'package.json'), { name: 'pi-open-artifacts', version });
+    // OMP: the layout is inferred (dependencies of ~/.omp/plugins/package.json); one that is behind.
+    writeJson(path.join(home, '.omp', 'plugins', 'package.json'), { dependencies: { 'omp-open-artifacts': '^0.1.0' } });
+    writeJson(path.join(home, '.omp', 'plugins', 'node_modules', 'omp-open-artifacts', 'package.json'), { name: 'omp-open-artifacts', version: '0.1.0' });
+    // Devin and ZCode: only the app's folder.
+    fs.mkdirSync(path.join(home, '.config', 'devin'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.zcode'), { recursive: true });
+    // Orca: its lock file (macOS).
+    const orca = path.join(home, 'Library', 'Application Support', 'orca', 'plugins');
+    writeJson(path.join(orca, 'plugins.lock.json'), { version: 1, plugins: { 'someone.open-artifact': { version: '0.20.0', source: { kind: 'git', url: 'https://github.com/someone/open-artifact-orca', ref: 'v0.20.0' } } } });
+    fs.mkdirSync(path.join(orca, 'someone.open-artifact', 'abc'), { recursive: true });
+    fs.writeFileSync(path.join(orca, 'someone.open-artifact', 'current'), 'abc');
+    writeJson(path.join(orca, 'someone.open-artifact', 'abc', 'orca-plugin.json'), { id: 'open-artifact', version: '0.20.0' });
+
+    const report = (await agents(['list', '--json'])).json;
+    const pi = appOf(report, 'pi');
+    assert.deepEqual([pi.app.by, pi.plugin.state, pi.plugin.version, pi.plugin.source], ['config', 'current', version, 'npm']);
+    const omp = appOf(report, 'omp');
+    assert.deepEqual([omp.plugin.state, omp.plugin.version], ['outdated', '0.1.0']);
+    for (const id of ['devin', 'zcode']) {
+      const app = appOf(report, id);
+      assert.equal(app.app.found, true, id);
+      assert.equal(app.plugin.state, 'absent', id);
+      assert.ok(app.notes.some(n => n.code === 'detection-unknown'), id);
+    }
+    assert.deepEqual(appOf(report, 'devin').actions, ['guide', 'prepare']);
+    const found = appOf(report, 'orca');
+    if (process.platform === 'darwin') {
+      assert.deepEqual([found.app.by, found.plugin.state, found.plugin.version, found.plugin.source], ['config', 'legacy', '0.20.0', 'git']);
+      assert.deepEqual(found.actions, ['guide']);
+      const guide = (await agents(['guide', 'orca', '--json'])).json;
+      assert.equal(guide.steps.at(-1).command, 'orca plugin uninstall someone.open-artifact');
+    } else {
+      assert.equal(found.app.found, false, 'Orca is only looked for on macOS');
+    }
+    // update --all leaves every guide app alone.
+    const batch = await agents(['update', '--all', '--json']);
+    assert.equal(batch.code, 0, batch.stdout + batch.stderr);
+    assert.deepEqual(batch.json.results, []);
+    assert.deepEqual(callLines(), []);
   });
 });

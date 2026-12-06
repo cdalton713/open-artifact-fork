@@ -130,6 +130,9 @@ open-artifacts agents install | update | uninstall | migrate | repair | remove-l
                                                      change an app's plugin with its own command line (or by copying its
                                                      folder); --replace: one from elsewhere is replaced; --restart-daemon:
                                                      the daemon runs from a folder this changes
+open-artifacts agents prepare <app> [--restart-daemon] [--json]
+                                                     make the plugin folder that hermes, devin or zcode is given to
+                                                     install by hand (see agents guide <app>)
 open-artifacts agents update --all [--restart-daemon] [--json]   update every outdated plugin
 open-artifacts agents guide <app> [--json]            the steps to do it by hand (an app that installs its plugin itself)
 open-artifacts agents skill list [--json]             the copies of the skill, the folders it can go to, an MCP server entry

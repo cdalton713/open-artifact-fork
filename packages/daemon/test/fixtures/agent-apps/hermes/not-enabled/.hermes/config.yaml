@@ -1,0 +1,3 @@
+plugins:
+  clone_timeout_seconds: 300
+  enabled: [orca-status]

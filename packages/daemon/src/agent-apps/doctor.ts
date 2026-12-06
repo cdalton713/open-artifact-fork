@@ -23,6 +23,7 @@ export const AGENT_PLUGIN_CHECKS: readonly DoctorCheck[] = [
       const fixFor = (action: string): string =>
         status.method === 'guide' ? `See the steps: open-artifacts agents guide ${driver.id}` : status.actions.includes(action as never) ? `open-artifacts agents ${action} ${driver.id}` : status.notes.map(agentText).join(' ') || `open-artifacts agents list`;
       if (!status.app.found) return { status: 'n/a', message: `${status.title} was not found on this computer` };
+      if (status.notes.some((note) => note.code === 'detection-unknown')) return { status: 'n/a', message: `Whether ${status.title} has the Open Artifacts plugin cannot be read from its files`, fix: `See the steps: open-artifacts agents guide ${driver.id}` };
       switch (state) {
         case 'current':
           return { status: 'ok', message: `${status.title}'s Open Artifacts plugin ${version}${at}` };

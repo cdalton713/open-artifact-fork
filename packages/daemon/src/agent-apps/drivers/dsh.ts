@@ -8,10 +8,10 @@
  */
 
 import { readdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { AgentsContext } from '../context.ts';
 import { nothingFound, type AgentDriver, type Detection, type FoundPlugin } from '../driver.ts';
-import { isLink, present, readJsonFile, record, text } from '../files.ts';
+import { dependencyAt } from './shared.ts';
 
 const PACKAGE = 'dsh-open-artifacts';
 const LEGACY_PACKAGE = 'dsh-open-artifact';
@@ -34,17 +34,8 @@ function profiles(ctx: AgentsContext): string[] {
 /** The package `name` in the first profile that depends on it. */
 function found(ctx: AgentsContext, name: string): FoundPlugin | null {
   for (const profile of profiles(ctx)) {
-    const spec = text(record(record(readJsonFile(join(profile, 'package.json')))?.dependencies)?.[name]);
-    if (!spec) continue;
-    const installed = join(profile, 'node_modules', name);
-    if (spec.startsWith('link:')) {
-      const target = spec.slice('link:'.length);
-      const folder = isAbsolute(target) ? target : resolve(profile, target);
-      return { version: text(record(readJsonFile(join(folder, 'package.json')))?.version), path: folder, source: 'directory', dev: true };
-    }
-    const version = text(record(readJsonFile(join(installed, 'package.json')))?.version);
-    if (!present(installed)) return { version: null, path: installed, source: 'npm', problem: { code: 'broken-folder-missing', args: { path: installed } } };
-    return { version, path: installed, source: 'npm', ...(isLink(installed) ? { dev: true } : {}), ...(version ? {} : { problem: { code: 'broken-manifest-unreadable', args: { path: join(installed, 'package.json') } } }) };
+    const plugin = dependencyAt(profile, name);
+    if (plugin) return plugin;
   }
   return null;
 }
