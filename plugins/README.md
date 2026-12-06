@@ -108,13 +108,90 @@ comments into your sessions, on `@openartifactsai/harness-kit` or over `open-art
 
 ## Install and upgrade
 
-Follow your app's guide above. GitHub Releases includes `open-artifacts-plugins.zip` with the prebuilt plugin
-folders, the ChatGPT web connector and the local marketplace catalogs. For an agent with no plugin, the prebuilt skill
-installs with `npx skills add openartifactsai/open-artifacts-skills -g` and upgrades with `npx skills update`: each release's
-Publish to npm run commits `skills/open-artifacts/` (under `skills/`, with `skills/README.md` as the repository's README)
-to `openartifactsai/open-artifacts-skills` and tags it, with `scripts/publish-skills-repo.mjs`. The
-[quick start](../README.md#1-as-a-plugin-in-your-agent-app-recommended) covers installation from npm for DeepSeek Harness,
+Open Artifacts can put its plugin into the agent apps it finds on the computer, show which version each has, and
+update or remove it. In Open Artifacts Desktop that is **Settings → Agent apps**; in a terminal:
+
+```bash
+open-artifacts agents list                  # each app found, its plugin's state and version, and what can be done
+open-artifacts agents install claude-code   # install: also codex, copilot, grok, cursor, antigravity
+open-artifacts agents update --all          # update every plugin that is older than this Open Artifacts
+open-artifacts agents guide dsh             # the steps for an app that installs its plugin itself
+```
+
+The plugin installed is the one this Open Artifacts carries (the same version as the command line or Desktop; nothing
+is downloaded), so updating Open Artifacts first is how a newer plugin gets here. Nothing updates by itself: `list`
+shows `outdated` (Desktop: an update button) when an app's plugin is older than the one carried, and you run `update`.
+
+| App | How it is installed | What you still do |
+|---|---|---|
+| Claude Code, Codex (also the `codex` inside the ChatGPT desktop app), GitHub Copilot CLI, Grok Build | Through the app's own command line (`claude plugin …`, `codex plugin …`, `copilot plugin …`, `grok plugin …`), from a marketplace folder Open Artifacts keeps in `<home>/agent-plugins/` | Claude Code: `/reload-plugins` or a new session. Codex: restart it, and approve the plugin's hooks in `/hooks` after every update. Copilot CLI: a new session or `/restart`. Grok Build: a new session |
+| Cursor, Antigravity | The plugin folder is copied into the app's own plugin folder (`~/.cursor/plugins/local/open-artifacts`, `~/.gemini/config/plugins/open-artifacts`) | Cursor: **Developer: Reload Window**. Antigravity: restart it; its first Open Artifacts tool call asks for permission once |
+| Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode | Detected, and the version shown; `agents guide <app>` prints the steps and you do them (the app's guide below has the same). For Hermes, Devin and ZCode, `agents prepare <app>` assembles the plugin folder those steps use, in `<home>/agent-plugins/<app>/` | Restart the app |
+
+ChatGPT on the web and GitHub Copilot in VS Code are not covered: use their guides.
+
+An app is found by its command line, its `.app` (macOS) or its configuration folder. Command lines are looked for in
+the PATH of the program that runs `agents`, then in the PATH of your login shell (an app started from the Finder has
+no terminal PATH), then in the usual places (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.bun/bin`,
+`~/.npm-global/bin`) and inside the app's own bundle. `OPEN_ARTIFACTS_<PROGRAM>_BIN` names one explicitly
+(`OPEN_ARTIFACTS_CLAUDE_BIN`, `OPEN_ARTIFACTS_CODEX_BIN`, …). On Windows only `.exe` programs are found: a command line
+installed through npm is a `.cmd` file and shows as "command line not found". `agents list` also prints the `node` it
+found: the plugins themselves need Node.js 22.18+.
+
+States in the list:
+
+| State | Means | Offered |
+|---|---|---|
+| `absent` | No plugin in the app | `install` |
+| `current` | The same version as the one carried here | `uninstall` |
+| `outdated` | Older than the one carried here | `update` |
+| `newer` | Newer than this Open Artifacts: update Open Artifacts, nothing to do here | |
+| `legacy` | Only the plugin under the name before 0.23 (`open-artifact`) | `migrate`, `remove-legacy` |
+| `broken` | Registered, but its folder or manifest is gone or unreadable | `repair` |
+| `dev` | A link to a folder elsewhere (a checkout's `dist/plugins`, a `link:` install): never changed here, update it where it points | |
+
+Things to know:
+
+- Changing commands (`install`, `update`, `uninstall`, `migrate`, `repair`, `remove-legacy`, `update --all`, and
+  `skill install | update | remove`) are yours to run: they are refused inside an agent's session. `list`, `guide` and
+  `skill list` only read.
+- `--replace`: the plugin there came from somewhere else (a checkout, an unpacked ZIP, a copy by hand); without it the
+  command stops with `needs_replace` and changes nothing.
+- `--restart-daemon`: the Open Artifacts daemon runs from a folder the action replaces or removes; without it the
+  command stops with `daemon_in_use`. With it the daemon is stopped, the change made and the daemon started again;
+  connected apps reconnect.
+- Each app's own files are changed only through its command line; only Cursor's and Antigravity's plugin folders (and
+  our own folder inside a skills folder) are written directly. Open Artifacts never changes another app's permission
+  settings. `<home>/agent-plugins/installs.json` records only what this command installed. A link is never changed.
+- `--json` prints the same as data, which is what Desktop shows. `open-artifacts doctor --harness <name>` has an
+  `harness-plugin` check that says the same for one app and names the command that fixes it.
+
+By hand, as before: GitHub Releases includes `open-artifacts-plugins.zip` with the prebuilt plugin folders, the ChatGPT
+web connector and the local marketplace catalogs; follow your app's guide above. The [quick
+start](../README.md#1-as-a-plugin-in-your-agent-app-recommended) covers installation from npm for DeepSeek Harness,
 Pi and OMP.
+
+### For any other agent: the skill
+
+An agent with no plugin gets the skill:
+
+```bash
+open-artifacts agents skill install --global               # a whole copy (about 73 MB) in ~/.agents/skills
+open-artifacts agents skill install --global --dir <dir>   # in another agent's skills folder; `agents list` names them
+open-artifacts agents skill install --project <folder>     # a light SKILL.md in <folder>/.agents/skills/open-artifacts/
+open-artifacts agents skill install --project <folder> --full   # a whole copy there instead
+open-artifacts agents skill list | update <path> | remove <path>
+```
+
+The project's light copy is a few KB of `SKILL.md` whose commands run the global copy through a `~` path, so it is safe
+to commit; install the global copy first. (`--subdir <dir>` puts it in another folder under the project.) For an MCP
+client, `agents list` prints a server entry once the global copy exists. `npx skills add
+openartifactsai/open-artifacts-skills -g`
+works as before and upgrades with `npx skills update`: each release's Publish to npm run commits `skills/open-artifacts/`
+(under `skills/`, with `skills/README.md` as the repository's README) to `openartifactsai/open-artifacts-skills` and tags
+it, with `scripts/publish-skills-repo.mjs`. The skills folders `agents` offers are `~/.agents/skills` and the
+`skillsDir` of
+each harness profile, a profile you added yourself included.
 
 ### Switching from the `open-artifact` plugin
 
@@ -125,7 +202,9 @@ upgrade in place does not reach them: switch once. Until you do, the old plugin 
 itself as before, to the last release under the old name (0.23.0, the same code as `@openartifactsai/cli` 0.23.0) and
 from there to each new release of `@openartifactsai/cli`. Your artifacts and settings stay where they are.
 
-To switch, uninstall the old plugin, then install `open-artifacts` the way your app's guide says: each guide's
+`open-artifacts agents list` shows an old install as `legacy`, and `open-artifacts agents migrate <app>` (Desktop:
+**Migrate**) removes the old plugin (best effort: it says what stays and the command to remove it) and installs the
+new one. By hand, uninstall the old plugin, then install `open-artifacts` the way your app's guide says: each guide's
 "Switching from …" section has the commands. Keep only one of the two, since both give the agent the same tools and
 the old `/open-artifact` skill would stay beside `/open-artifacts`. The command line moves the same way:
 `npm uninstall -g @open-artifact/cli && npm install -g @openartifactsai/cli`, and the command is `open-artifacts`.

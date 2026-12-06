@@ -5,6 +5,19 @@ and comment. Type `/open-artifacts slides …`, `design …`, `whiteboard …`, 
 
 ## Install
 
+One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
+Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
+
+```bash
+open-artifacts agents install cursor
+```
+
+It copies the plugin folder to `~/.cursor/plugins/local/open-artifacts` itself (no Cursor command is run). Then run
+**Developer: Reload Window**. `open-artifacts agents list` shows the installed version and whether it needs an update.
+Node.js 22.18+ must be installed.
+
+By hand:
+
 With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it. For a first install, copy the `cursor/` folder into Cursor's local plugins.
 
@@ -18,14 +31,21 @@ Run **Developer: Reload Window**. The extracted bundle also includes the Cursor 
 
 ## Upgrade
 
-Replace the entire `~/.cursor/plugins/local/open-artifacts` folder with the `cursor/` folder from the new ZIP, retaining
+`open-artifacts agents update cursor` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+does every app), then **Developer: Reload Window**. `agents uninstall cursor` removes the folder. A folder you copied
+by hand is replaced only with `--replace`; a link is never changed.
+
+By hand: replace the entire `~/.cursor/plugins/local/open-artifacts` folder with the `cursor/` folder from the new
+ZIP, retaining
 the installed folder name `open-artifacts`. Run **Developer: Reload Window**.
 
 ## Switching from `open-artifact`
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch, delete the old folder, then copy the new one as in [Install](#install) and run **Developer: Reload Window**:
+To switch, run `open-artifacts agents migrate cursor` (Desktop: **Migrate**), which installs the new folder and
+removes the old one. By hand, delete the old folder, then copy the new one as in [Install](#install) and run
+**Developer: Reload Window**:
 
 ```bash
 rm -rf ~/.cursor/plugins/local/open-artifact

@@ -5,6 +5,19 @@ and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `de
 
 ## Install
 
+One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
+Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
+
+```bash
+open-artifacts agents install claude-code
+```
+
+It uses `claude plugin marketplace add` and `claude plugin install` for you, from a folder it keeps in
+`<home>/agent-plugins/`. Then run `/reload-plugins` or start a new session. `open-artifacts agents list` shows the
+installed version and whether it needs an update. Node.js 22.18+ must be installed.
+
+By hand:
+
 With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it to a permanent location.
 
@@ -17,7 +30,11 @@ To try it in one session, run `claude --plugin-dir "/path/to/open-artifacts-plug
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP. If you previously registered a
+`open-artifacts agents update claude-code` (or **Update** in Desktop's **Settings → Agent apps**; `agents update
+--all` does every app), then `/reload-plugins` or a new session. `agents uninstall claude-code` removes it. If the
+plugin came from another folder, the command asks for `--replace`.
+
+By hand: replace the extracted folder at the same path with the one from the new ZIP. If you previously registered a
 checkout's `dist/plugins` directory, rerun the marketplace add command above with the extracted folder to switch
 sources. Run `/reload-plugins` or start a new session to load the updated local plugin.
 
@@ -28,7 +45,9 @@ and `claude plugin update open-artifacts@open-artifacts`, then restart Claude Co
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch, remove the old plugin and its catalog, then follow [Install](#install) with the new ZIP:
+To switch, run `open-artifacts agents migrate claude-code` (Desktop: **Migrate**), which removes the old plugin and
+installs the new one. By hand, remove the old plugin and its catalog, then follow [Install](#install) with the new
+ZIP:
 
 ```bash
 claude plugin uninstall open-artifact@open-artifact

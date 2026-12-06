@@ -24,7 +24,7 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | Package | Responsibility |
 | --- | --- |
 | `packages/protocol` | Shared TypeScript types, tool schemas (`Artifact`, `ArtifactData`, `ArtifactComments`), error codes, and Shell/page/daemon contracts; `claude-link.ts` reads the links an artifact is copied from (`parseClaudeArtifactLink`, and `importLinkKind`: a share's copy link or a claude.ai link), for the daemon and the home page alike. |
-| `packages/daemon` | Local daemon: type registry, artifact library, tool handlers (`src/tools.ts`), MCP server (`src/mcp.ts`), MCP Apps (`src/mcp-app.ts`), Harness API, wake/nudge routing, remote link client. |
+| `packages/daemon` | Local daemon: type registry, artifact library, tool handlers (`src/tools.ts`), MCP server (`src/mcp.ts`), MCP Apps (`src/mcp-app.ts`), Harness API, wake/nudge routing, remote link client, and the `open-artifacts agents` engine (`src/agent-apps/`, see below). |
 | `packages/shell` | Global frame around every artifact (title bar, Share/Export panels, comments/history triggers, "Send to agent"), the library page the daemon serves at `/` (`src/home/library/`), and the older home bundle (`src/home/`), which only sites serve now. |
 | `packages/runtime` | `window.openartifacts` capability API exposed to editor pages (files, uploads, user session, agent channel, presence, downloads, history). |
 | `packages/type-server` | Local per-type HTTP/WebSocket server and `cli.mjs` entrypoint copied into `artifact-types/<type>/scripts/`. |
@@ -71,6 +71,40 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | `packages/host-plugin` | Plugin contract for custom auth, permissions, policy rules, webhooks, and invite emails (`packages/host-plugin/README.md`). |
 | `plugins/` | Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
 | `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`) and host plugins. See `examples/README.md`. |
+
+#### The `agents` command
+
+`open-artifacts agents …` (`packages/daemon/src/agent-apps/`, wired in `src/bin/open-artifacts.ts`) finds the agent apps on a
+computer, reports the Open Artifacts plugin in each, and installs, updates, removes and migrates it; Desktop's **Settings →
+Agent apps** is a UI over the same engine and shows `--json` output.
+
+- **Contract** (`contract.ts`): `AgentsReport` / `AgentAppStatus` (state `absent | current | outdated | newer | legacy |
+  broken | dev`, source, method `cli | copy | guide`, offered actions), `AgentsActionResult`, `AgentGuide`, and every sentence
+  a person reads as a code with arguments (`AGENT_CODES`; the command line words them in English, Desktop in its own). A
+  field is only ever added.
+- **Engine** (`engine.ts`): `list` only reads files (the only programs it starts are the login shell that prints its PATH
+  and `node --version`); an action checks what is offered, whether the plugin came from elsewhere (`needs_replace`, `--replace`)
+  and whether the daemon runs from a folder it changes (`daemon_in_use`, `--restart-daemon`: stop, change, start), runs the
+  driver's steps, finds the app again (that, not exit codes, decides `ok`), and rolls a folder back when it did not work.
+  Every changing subcommand is the person's: it is refused inside an agent session (`PersonAct` `agent-plugin`,
+  `agent-skill`); `list`, `guide` and `skill list` are allowed.
+- **Drivers** (`drivers/`): `cli` apps (Claude Code, Codex, Copilot CLI, Grok Build) run the app's own plugin commands against a
+  marketplace-shaped folder, `<home>/agent-plugins/` (assembled by `files.ts`, recorded in `installs.json`, `ledger.ts`);
+  `copy` apps (Cursor, Antigravity) get the plugin folder copied into their own plugin folder with `.open-artifacts-install.json`;
+  `guide` apps (DeepSeek Harness, and Hermes, Devin, Pi, OMP, Orca, ZCode) are detected and give steps. Links are never changed,
+  and no app's permission settings are.
+- **Plugin files**: the engine installs the plugin the runtime carries, with no download. The skill (and so the npm package
+  `@openartifactsai/cli`, Desktop's runtime and every plugin's copy of the skill) carries `vendor/agent-plugins/<name>/`
+  (each plugin's own files without the skill) and `vendor/agent-plugins/marketplace/`, written by `scripts/plugin-wrappers.mjs`,
+  which `build-plugins.mjs` uses too, so an assembled plugin is `dist/plugins/<name>/` byte for byte.
+- **Programs** (`programs.ts`, `context.ts`): a command line is found through `OPEN_ARTIFACTS_<PROGRAM>_BIN`, this process's
+  PATH, the login shell's PATH, the usual places and the app's own bundle; on Windows only `.exe` files. Test-only variables:
+  `OPEN_ARTIFACTS_AGENTS_APP_DIRS`, `OPEN_ARTIFACTS_AGENTS_BIN_DIRS`, `OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL=off`,
+  `OPEN_ARTIFACTS_AGENTS_RUNTIME`.
+- **Skills** (`skills.ts`): `agents skill install --global [--dir]` (a whole copy; `~/.agents/skills` and each harness profile's
+  `skillsDir`, a user-added profile's included) and `--project` (a light `SKILL.md` that runs the global copy through a `~`
+  path; `--full` for a whole copy), and the MCP server entry `agents list` prints.
+- **Doctor** (`doctor.ts`): `doctor --harness <name>` has a `harness-plugin` check that reads the same state and names the fix.
 
 On Cloudflare, a room's event WebSockets use the Durable Object Hibernation API (`host-cloudflare/src/sockets.ts`): each
 socket's attachment holds its page, session ref, role, accept time and presence; after a wake, `ArtifactRoom.enter()`

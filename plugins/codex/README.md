@@ -5,6 +5,20 @@ and comment. Ask for `/open-artifacts slides …`, `design …`, `whiteboard …
 
 ## Install
 
+One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
+Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
+
+```bash
+open-artifacts agents install codex
+```
+
+This works for the Codex CLI and for the `codex` inside the ChatGPT desktop app. It uses `codex plugin marketplace
+add` and `codex plugin add` for you, from a folder it keeps in `<home>/agent-plugins/`. Then restart Codex and approve
+the plugin's hooks in `/hooks`. `open-artifacts agents list` shows the installed version and whether it needs an
+update. Node.js 22.18+ must be installed.
+
+By hand:
+
 With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it to a permanent location. Register the extracted folder using the [Codex CLI](https://developers.openai.com/codex/cli/):
 
@@ -18,7 +32,11 @@ approve them in `/hooks` (again after each update); the tools work before that.
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP. Restart the desktop app to refresh
+`open-artifacts agents update codex` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all` does
+every app), then restart Codex and approve the hooks in `/hooks` again: Codex asks after every update. `agents
+uninstall codex` removes it. If the plugin came from another folder, the command asks for `--replace`.
+
+By hand: replace the extracted folder at the same path with the one from the new ZIP. Restart the desktop app to refresh
 the plugin. You can also run `codex plugin add open-artifacts@open-artifacts` again. Start a new session after updating.
 
 If you originally registered a checkout's `dist/plugins` directory, run
@@ -29,7 +47,9 @@ folder and install the plugin from there.
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch, remove the old plugin and its catalog (or uninstall **Open Artifact** in `/plugins` or the Plugins tab),
+To switch, run `open-artifacts agents migrate codex` (Desktop: **Migrate**), which removes the old plugin and installs
+the new one. By hand, remove the old plugin and its catalog (or uninstall **Open Artifact** in `/plugins` or the
+Plugins tab),
 then follow [Install](#install) with the new ZIP:
 
 ```bash

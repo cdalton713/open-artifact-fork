@@ -14,6 +14,8 @@ Open Artifacts 在 Orca 里接起来：agent 做的幻灯片、设计稿、白�
 
 ## 安装
 
+`open-artifacts agents list` 会显示 Orca 里有没有这个插件、是哪个版本（Desktop：**设置 → Agent 应用**），`open-artifacts agents guide orca` 会打印下面的步骤。
+
 在 Orca 里打开 设置 → 插件，添加 `openartifactsai/open-artifacts-orca` 并批准；或者运行
 `orca plugin install openartifactsai/open-artifacts-orca`，再带上它打印的 `--approve <fingerprint>` 运行一次。它是**完全访问插件**（`trusted-worker`）：它的 worker 在独立的
 Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open Artifacts daemon。批准前 Orca 会列出它要的权限：

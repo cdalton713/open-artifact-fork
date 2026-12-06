@@ -75,6 +75,18 @@ Install **Node.js 22.18+**, then download `open-artifacts-plugins.zip` from the 
 extracted `open-artifacts-plugins/` folder in the steps below. The plugins include the skill, daemon and editors.
 DeepSeek Harness installs its prebuilt package directly from npm.
 
+Or let Open Artifacts do it. With Open Artifacts Desktop (**Settings → Agent apps**) or the command line
+(`npm install -g @openartifactsai/cli`), it finds your agent apps, shows the plugin version in each, and installs,
+updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor and Antigravity:
+
+```bash
+open-artifacts agents list
+open-artifacts agents install claude-code
+```
+
+For the other apps it shows their state and prints the steps (`open-artifacts agents guide <app>`); the table below is
+the same by hand. [Install and upgrade](plugins/README.md#install-and-upgrade) has the details.
+
 | Agent app | Install |
 |---|---|
 | [Claude Code](plugins/claude-code/README.md) (CLI, desktop, IDE) | Add the extracted root as a marketplace, then install `open-artifacts@open-artifacts`. |
@@ -93,13 +105,13 @@ DeepSeek Harness installs its prebuilt package directly from npm.
 | [OMP](plugins/omp/README.md) | Run `omp plugin install npm:omp-open-artifacts`, then start a new OMP session. |
 | [Hermes Agent](plugins/hermes/README.md) | Link the extracted `hermes/` folder as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
 
-To upgrade, download the new ZIP, replace the extracted folder at the same path, and follow your app's
-update steps in the linked guide. If your marketplace still points to a source checkout, register the extracted
+To upgrade, run `open-artifacts agents update --all`, or download the new ZIP, replace the extracted folder at the same
+path, and follow your app's update steps in the linked guide. If your marketplace still points to a source checkout, register the extracted
 folder using the migration steps in your app's guide.
 
 Coming from Open Artifact (0.22 and earlier), whose plugins were named `open-artifact`: the old plugin keeps
-working, and its runtime keeps updating, until you switch. To switch, uninstall it and install `open-artifacts` as
-above; [Switching from the `open-artifact` plugin](plugins/README.md#switching-from-the-open-artifact-plugin) has the
+working, and its runtime keeps updating, until you switch. To switch, run `open-artifacts agents migrate <app>`, or
+uninstall it and install `open-artifacts` as above; [Switching from the `open-artifact` plugin](plugins/README.md#switching-from-the-open-artifact-plugin) has the
 details, and each app's guide the commands.
 
 In DeepSeek Harness, use **Update** on the Open Artifacts page when a new version is offered. If you previously
@@ -137,7 +149,9 @@ the agent drives it from the command line:
 npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
-`npx skills update` upgrades it. Every release is committed to
+`npx skills update` upgrades it. Open Artifacts can also install the skill itself: `open-artifacts agents skill install --global`
+(a whole copy in `~/.agents/skills`) or `open-artifacts agents skill install --project <folder>` (a small `SKILL.md` for
+a project, safe to commit); see [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill). Every release is committed to
 [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills) and tagged `vX.Y.Z` there. Without the
 Skills CLI, copy `codex/skills/open-artifacts/` from the extracted plugin bundle to your agent's skill directory.
 From the extracted bundle root, you can try:

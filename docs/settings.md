@@ -118,6 +118,11 @@ Its other keys (types, trusted projects, sites, the port, the runtime) have comm
 [Sharing an artifact to the web](sharing.md#settings); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
 computer its site at install time and sets nothing on this page.
 
+The home folder also holds `agent-plugins/`, which is not a setting: the plugin folders `open-artifacts agents install`
+assembles for the agent apps (laid out as a marketplace, the apps' own commands install from it), and
+`agent-plugins/installs.json`, which records only what that command installed. Leave them to the command: see
+[Install and upgrade](../plugins/README.md#install-and-upgrade).
+
 ### The project's file
 
 `<project>/.agents/open-artifacts/settings.json`, beside the project's types (`.agents/artifact-types/`). Commit it, and
@@ -221,7 +226,9 @@ opens Types, and the browser's Back button returns to the library. `#models`, th
 The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 
 In Open Artifacts Desktop, **Settings** in the sidebar opens the same view in the home tab, with the app's own
-sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Service & updates, Advanced. In
+sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Agent apps, Service & updates, Advanced.
+**Agent apps** lists the agent apps found on this computer with the version of the Open Artifacts plugin in each, and installs,
+updates or removes it ([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
 

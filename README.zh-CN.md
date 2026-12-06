@@ -67,6 +67,18 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 **Assets** 下载 `open-artifacts-plugins.zip`。解压到一个长期保留的位置，用解压出的 `open-artifacts-plugins/`
 目录按下表安装。包内已包含 skill、后台服务和编辑器。DeepSeek Harness 直接从 npm 安装预构建包。
 
+也可以让 Open Artifacts 来装。用 Open Artifacts Desktop（**设置 → Agent 应用**）或命令行（`npm install -g @openartifactsai/cli`），
+它会找到你电脑上的 agent 应用，显示每个应用里的插件版本，并为 Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor
+和 Antigravity 安装、更新或移除插件：
+
+```bash
+open-artifacts agents list
+open-artifacts agents install claude-code
+```
+
+其他应用它会显示状态，并打印手动步骤（`open-artifacts agents guide <应用>`）；下表就是手动的做法。详见
+[安装与升级](plugins/README.md#install-and-upgrade)。
+
 | Agent 应用 | 安装方法 |
 |---|---|
 | [Claude Code](plugins/claude-code/README.md)（CLI、桌面版、IDE） | 把解压目录添加为插件市场，再安装 `open-artifacts@open-artifacts`。 |
@@ -85,11 +97,11 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 | [OMP](plugins/omp/README.zh-CN.md) | 运行 `omp plugin install npm:omp-open-artifacts`，再开一个新的 OMP 会话。 |
 | [Hermes Agent](plugins/hermes/README.zh-CN.md) | 把解压出的 `hermes/` 文件夹链接为 `~/.hermes/plugins/open-artifacts`，运行 `hermes plugins enable open-artifacts`，再用 `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` 允许它发起新一轮。 |
 
-升级时下载新版 ZIP，把解压目录替换到原来的路径，再按表中对应的指南刷新插件。如果原来的插件市场还指向源码仓库，
+升级时运行 `open-artifacts agents update --all`，或者下载新版 ZIP，把解压目录替换到原来的路径，再按表中对应的指南刷新插件。如果原来的插件市场还指向源码仓库，
 按对应指南把市场切换到解压目录。
 
 从 Open Artifact（0.22 及以前，插件名是 `open-artifact`）升级过来：换装之前，旧插件照常能用，它的运行时也照常自动更新。
-换装就是卸载旧插件，再按上表安装 `open-artifacts`；细节见 [Switching from the `open-artifact` plugin](plugins/README.md#switching-from-the-open-artifact-plugin)，
+换装就是运行 `open-artifacts agents migrate <应用>`，或者卸载旧插件，再按上表安装 `open-artifacts`；细节见 [Switching from the `open-artifact` plugin](plugins/README.md#switching-from-the-open-artifact-plugin)，
 各应用的命令在对应指南里。
 
 DeepSeek Harness 有新版时，可以在 Open Artifacts 页面点击「更新」。如果之前链接的是本地源码目录，先在插件页面
@@ -123,7 +135,9 @@ Agent。不支持 MCP Apps 的应用看不到这个工具。Codex 的卡片只�
 npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
-升级用 `npx skills update`。每个版本都会提交到 [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
+升级用 `npx skills update`。Open Artifacts 也能自己装这个 skill：`open-artifacts agents skill install --global`（在 `~/.agents/skills`
+里放一份完整副本），或 `open-artifacts agents skill install --project <文件夹>`（给项目放一个很小的 `SKILL.md`，可以提交进仓库），
+见[安装与升级](plugins/README.md#for-any-other-agent-the-skill)。每个版本都会提交到 [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
 并打上 `vX.Y.Z` tag。不用 Skills CLI 的话，把解压目录里的 `codex/skills/open-artifacts/` 复制到 Agent 的 skill 目录。
 在解压目录中可以运行：
 

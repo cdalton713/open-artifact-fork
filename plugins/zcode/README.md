@@ -5,6 +5,10 @@ and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `de
 
 ## Install
 
+`open-artifacts agents list` shows whether ZCode has the plugin and which version (Desktop: **Settings → Agent
+apps**), and `open-artifacts agents prepare zcode` assembles the plugin folder in `<home>/agent-plugins/zcode/` for
+the steps below; `open-artifacts agents guide zcode` prints them.
+
 With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it to a permanent location. In ZCode, open Plugin Marketplace and add the extracted `zcode/` folder as a plugin marketplace,
 then install **Open Artifacts** from the listing. From a source checkout, point the marketplace at the

@@ -13,6 +13,10 @@ over `open-artifacts harness --stdio --harness hermes`, the path for hosts that 
 
 ## Install
 
+`open-artifacts agents list` shows whether Hermes Agent has the plugin and which version (Desktop: **Settings → Agent
+apps**), and `open-artifacts agents prepare hermes` assembles the plugin folder in `<home>/agent-plugins/hermes/` for
+the steps below; `open-artifacts agents guide hermes` prints them.
+
 Hermes Agent with plugin support, Python 3.9 or later, and Node.js 22.18 or later. The `hermes/` folder in the
 release's `open-artifacts-plugins.zip` carries the Open Artifacts runtime (`skills/open-artifacts/`), and the plugin runs
 it with the `node` on the PATH, so nothing else needs installing. A folder without it (this one, in a source checkout)

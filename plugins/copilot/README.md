@@ -6,6 +6,20 @@ folders of files that open in one local page where you view, edit and comment: `
 
 ## Install
 
+One command, or Open Artifacts Desktop's **Settings → Agent apps** (**Install**), installs the plugin that
+Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
+
+```bash
+open-artifacts agents install copilot
+```
+
+This is for GitHub Copilot CLI; it uses `copilot plugin marketplace add` and `copilot plugin install` for you, from a
+folder it keeps in `<home>/agent-plugins/`. Then start a new session or run `/restart`. `open-artifacts agents list`
+shows the installed version and whether it needs an update. Copilot in VS Code is not covered: use **Chat: Install
+Plugin from Source**, below. Node.js 22.18+ must be installed.
+
+By hand:
+
 With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it to a permanent location.
 
@@ -22,7 +36,11 @@ In VS Code, run **Chat: Install Plugin from Source** and select the extracted `c
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP. Copilot CLI loads local marketplace
+`open-artifacts agents update copilot` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+does every app), then a new session or `/restart`. `agents uninstall copilot` removes it. If the plugin came from
+another folder, the command asks for `--replace`.
+
+By hand: replace the extracted folder at the same path with the one from the new ZIP. Copilot CLI loads local marketplace
 plugins from the folder, so start a new session or run `/restart` to load the new files.
 
 If you originally registered a checkout's `dist/plugins` directory, remove the old registration, then follow the
@@ -41,7 +59,9 @@ installing from the new path.
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch in Copilot CLI, remove the old plugin and its catalog, then follow [Install](#install) with the new ZIP:
+To switch in Copilot CLI, run `open-artifacts agents migrate copilot` (Desktop: **Migrate**), which removes the old
+plugin and installs the new one. By hand, remove the old plugin and its catalog, then follow [Install](#install) with
+the new ZIP:
 
 ```bash
 copilot plugin uninstall open-artifact@open-artifact

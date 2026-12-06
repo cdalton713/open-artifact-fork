@@ -8,6 +8,8 @@
 
 ## 安装
 
+`open-artifacts agents list` 会显示 Hermes Agent 里有没有这个插件、是哪个版本（Desktop：**设置 → Agent 应用**）；`open-artifacts agents prepare hermes` 会把下面各步用到的插件文件夹组装到 `<主目录>/agent-plugins/hermes/`，`open-artifacts agents guide hermes` 会打印这些步骤。
+
 需要支持插件的 Hermes Agent、Python 3.9 及以上、Node.js 22.18 及以上。发布包 `open-artifacts-plugins.zip` 里的 `hermes/` 文件夹自带 Open Artifacts 运行时（`skills/open-artifacts/`），插件用 PATH 上的 `node` 运行它，不用再装别的。没有自带运行时的文件夹（比如源码检出里的这一个）会运行 PATH 上的 `open-artifacts` 命令（`npm install -g @openartifactsai/cli`）。设置了 `OPEN_ARTIFACTS_CLI` 时以它为准。
 
 ```bash
