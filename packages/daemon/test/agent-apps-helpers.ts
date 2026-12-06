@@ -7,7 +7,7 @@
 import { tempDir } from './helpers.ts';
 import { cp } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentsContext, DaemonControl, ExecResult } from '../src/agent-apps/context.ts';
 
@@ -180,7 +180,10 @@ export function world(options: { version?: string; programs?: string[]; override
   return w;
 }
 
-/** Copies fixture `name` into `dest`, its `<HOME>`, `<MARKET>` and `<OTHER>` replaced (escaped for JSON and TOML). */
+/**
+ * Copies fixture `name` into `dest`, its `<HOME>`, `<MARKET>` and `<OTHER>` replaced (escaped for JSON and TOML). A
+ * folder named `_node_modules` is planted as `node_modules` (git ignores that name, so a fixture cannot hold it).
+ */
 export function plantFixture(name: string, dest: string, vars: Record<string, string>): void {
   const from = join(FIXTURES, name);
   const walk = (dir: string): void => {
@@ -190,7 +193,7 @@ export function plantFixture(name: string, dest: string, vars: Record<string, st
         walk(path);
         continue;
       }
-      const to = join(dest, relative(from, path));
+      const to = join(dest, ...relative(from, path).split(sep).map((part) => (part === '_node_modules' ? 'node_modules' : part)));
       mkdirSync(dirname(to), { recursive: true });
       let text = readFileSync(path, 'utf8');
       for (const [key, value] of Object.entries(vars)) text = text.split(`<${key}>`).join(JSON.stringify(value).slice(1, -1));
