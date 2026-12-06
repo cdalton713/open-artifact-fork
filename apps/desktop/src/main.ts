@@ -352,7 +352,12 @@ async function start() {
   window.webContents.on('will-navigate', (event, url) => {
     if (!development || !page.matches(url)) event.preventDefault();
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // A new window is never opened. The page's own links out (`target="_blank"`: a share's Open, a site's sign-in page,
+  // the release notes) take the one external-link exit, which refuses what is not http(s).
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   // The thumbnail scheme before the page: a page knows only the schemes its session handled when it loaded.
   let harness: Harness;

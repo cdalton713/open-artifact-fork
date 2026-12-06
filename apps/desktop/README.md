@@ -17,7 +17,8 @@ switcher for the Open Artifacts sites (servers) the daemon knows.
   go to the system browser (only http(s), without a user name or password; the log keeps the origin and the path);
   new windows are denied; another artifact's Shell address opens a tab of its own; the
   daemon's home page goes to the first tab; the Shell's `close` closes the tab (asked first when its work is not
-  saved, as the bar's close is).
+  saved, as the bar's close is). The window's own page (the library) takes the same exit for its links that ask for a
+  new window (a folder share's Open, a site's sign-in page, the release notes).
 - One app per profile: Electron's single-instance lock, on the userData folder (`<home>/desktop/user-data` in a
   development or test run, so two homes run side by side). A second start in the same home hands its arguments to the
   app running (`--open <id>` and `open-artifacts://` links open there; the window comes to the front, only logged in
