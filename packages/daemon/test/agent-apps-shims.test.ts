@@ -1,7 +1,8 @@
 /**
  * npm's command shims on Windows (`shims.ts`): what a shim of each shape runs, the program started in its place, and
  * (on Windows) that a real shim runs with every argument as given and no shell, from a folder whose name has a space
- * and `&`, `%`, `^`, `!` in it; and that an app installed by npm (only a `.cmd`) is found and installs.
+ * and `&`, `%`, `^`, `!` in it; that an app installed by npm (only a `.cmd`) is found and installs; and that the folder
+ * Codex registers there, written `\\?\C:\…`, is still the managed one.
  */
 
 import { world } from './agent-apps-helpers.ts';
@@ -13,6 +14,7 @@ import { test } from 'node:test';
 import { defaultExec } from '../src/agent-apps/context.ts';
 import { runAgentAction, listAgents } from '../src/agent-apps/engine.ts';
 import { nodeOnPath, shimCommand, shimTarget, type ShimIo } from '../src/agent-apps/shims.ts';
+import { samePath } from '../src/paths.ts';
 
 const WINDOWS_ONLY = process.platform === 'win32' ? false : 'runs a .cmd, which only Windows can';
 
@@ -162,6 +164,21 @@ test('defaultExec on Windows runs npm’s .cmd as the script it wraps: every arg
   assert.equal(refused.code, null);
   assert.match(refused.error ?? '', /not an npm command shim/);
   assert.equal(existsSync(marker), false);
+});
+
+test('codex on Windows: the folder it registers as \\\\?\\C:\\… is the managed folder (the plugin is current, nothing to replace)', { skip: WINDOWS_ONLY }, async () => {
+  const w = world({ programs: ['codex'] });
+  w.plant('codex/installed');
+  const config = join(w.userHome, '.codex', 'config.toml');
+  // As Codex 0.154 writes it on Windows: a literal string with the verbatim prefix.
+  writeFileSync(config, `[marketplaces.open-artifacts]\nsource_type = "local"\nsource = '\\\\?\\${w.market}'\n\n[plugins."open-artifacts@open-artifacts"]\nenabled = true\n`);
+  const status = (await listAgents(w.ctx)).apps.find((app) => app.id === 'codex')!;
+  assert.equal(status.plugin.state, 'current');
+  assert.equal(status.plugin.source, 'managed');
+  assert.deepEqual(status.actions, ['uninstall', 'repair']);
+  assert.equal(samePath(`\\\\?\\${w.market}`, w.market), true);
+  assert.equal(samePath(`\\\\?\\UNC\\server\\share\\x`, '\\\\server\\share\\x'), true);
+  assert.equal(samePath(`\\\\?\\${w.market}`, w.other), false);
 });
 
 test('an app installed by npm on Windows (only its .cmd, in %APPDATA%\\npm, nothing on the PATH) is found and installs', { skip: WINDOWS_ONLY }, async () => {

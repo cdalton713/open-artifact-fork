@@ -28,6 +28,16 @@ export const NODE_MIN = '22.18.0';
 /** The variable that names a program's path (`claude` → `OPEN_ARTIFACTS_CLAUDE_BIN`). */
 export const programVariable = (program: string): string => `OPEN_ARTIFACTS_${program.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
 
+/**
+ * A variable of the context's environment. On Windows its name in any case, as Windows reads it: a copy of the
+ * environment is a plain object, and a shell may have named it `PROGRAMFILES` or `Path`.
+ */
+function envValue(ctx: AgentsContext, name: string): string | undefined {
+  if (ctx.platform !== 'win32' || ctx.env[name] !== undefined) return ctx.env[name];
+  const key = Object.keys(ctx.env).find((each) => each.toUpperCase() === name.toUpperCase());
+  return key === undefined ? undefined : ctx.env[key];
+}
+
 /** The PATH the engine runs programs with: this process's, then the login shell's, then the usual places (no repeats). */
 export function mergedPath(ctx: AgentsContext): string {
   const { delimiter } = ctx.platform === 'win32' ? win32 : posix;
@@ -35,7 +45,7 @@ export function mergedPath(ctx: AgentsContext): string {
   const add = (list: string | null | undefined): void => {
     for (const dir of String(list ?? '').split(delimiter)) if (dir && !dirs.includes(dir)) dirs.push(dir);
   };
-  add(ctx.env.PATH ?? ctx.env.Path);
+  add(envValue(ctx, 'PATH') ?? ctx.env.Path);
   add(ctx.loginPath());
   for (const dir of usualDirs(ctx)) if (!dirs.includes(dir)) dirs.push(dir);
   return dirs.join(delimiter);
@@ -52,7 +62,7 @@ function usualDirs(ctx: AgentsContext): string[] {
 function windowsDirs(ctx: AgentsContext): string[] {
   const { join, isAbsolute } = win32;
   const named = (name: string): string | null => {
-    const value = ctx.env[name]?.trim();
+    const value = envValue(ctx, name)?.trim();
     return value && isAbsolute(value) ? value : null;
   };
   const home = ctx.userHome;
@@ -79,7 +89,7 @@ function windowsDirs(ctx: AgentsContext): string[] {
  */
 export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = [], options: { placesOnly?: boolean } = {}): string | null {
   const path = ctx.platform === 'win32' ? win32 : posix;
-  const named = ctx.env[programVariable(program)]?.trim();
+  const named = envValue(ctx, programVariable(program))?.trim();
   if (named) return path.isAbsolute(named) && ctx.exists(named) ? named : null;
   if (options.placesOnly) return places.find((candidate) => ctx.exists(candidate)) ?? null;
   const files = ctx.platform === 'win32' ? [`${program}.exe`, `${program}.cmd`] : [program];
@@ -102,7 +112,7 @@ export function findProgram(ctx: AgentsContext, program: string, places: readonl
   const unquote = (dir: string): string => (ctx.platform === 'win32' ? dir.trim().replace(/^"(.*)"$/, '$1') : dir);
   const list = (value: string | null | undefined): string[] => String(value ?? '').split(path.delimiter).map(unquote);
   return (
-    inDirs(list(ctx.env.PATH ?? ctx.env.Path)) ??
+    inDirs(list(envValue(ctx, 'PATH') ?? ctx.env.Path)) ??
     inDirs(list(ctx.loginPath())) ??
     inDirs(usualDirs(ctx)) ??
     places.find((candidate) => ctx.exists(candidate)) ??

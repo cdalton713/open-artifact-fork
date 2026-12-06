@@ -177,10 +177,14 @@ export function writeJson(file: string, value: unknown, mode?: number): void {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, mode);
 }
 
-/** Whether two folder paths point to the same location (resolving symlinks when present, and case on Windows). */
+/**
+ * Whether two folder paths point to the same location (resolving symlinks when present, and case on Windows). On
+ * Windows a path written with the `\\?\` prefix (as Codex writes the folders it registers) is the path without it:
+ * Node's `realpathSync` keeps the prefix.
+ */
 export function samePath(a: string, b: string): boolean {
   const normalize = (dir: string): string => {
-    let full = resolve(dir);
+    let full = resolve(process.platform === 'win32' ? dir.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:)/, '') : dir);
     try {
       full = realpathSync(full);
     } catch {

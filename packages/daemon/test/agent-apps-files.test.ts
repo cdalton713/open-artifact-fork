@@ -85,13 +85,18 @@ test('findProgram on Windows: the usual places, from the environment where it na
   const named: AgentsContext = {
     ...base,
     binDirs: [],
-    env: { Path: '', APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local', PNPM_HOME: 'D:\\pnpm', SCOOP: 'D:\\scoop', NVM_SYMLINK: 'C:\\nvm4w\\nodejs', ProgramFiles: 'C:\\Program Files', NOT_ABSOLUTE: 'x' },
+    env: { Path: '', APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local', PNPM_HOME: 'D:\\pnpm', SCOOP: 'D:\\scoop', NVM_SYMLINK: 'C:\\nvm4w\\nodejs', ProgramFiles: 'C:\\Program Files' },
   };
   assert.equal(
     mergedPath(named),
     ['C:\\Users\\me\\.local\\bin', 'D:\\Roaming\\npm', 'D:\\pnpm', 'C:\\Users\\me\\.bun\\bin', 'D:\\Local\\Microsoft\\WinGet\\Links', 'D:\\scoop\\shims', 'C:\\nvm4w\\nodejs', 'C:\\Program Files\\nodejs'].join(';'),
   );
   assert.equal(mergedPath({ ...named, env: { Path: '', APPDATA: 'Roaming' } }).split(';')[1], 'C:\\Users\\me\\AppData\\Roaming\\npm', 'a folder that is not absolute is not taken');
+  assert.equal(
+    mergedPath({ ...named, env: { path: 'C:\\a', appdata: 'D:\\Roaming', PROGRAMFILES: 'C:\\Program Files' } }),
+    ['C:\\a', 'C:\\Users\\me\\.local\\bin', 'D:\\Roaming\\npm', 'C:\\Users\\me\\AppData\\Local\\pnpm', 'C:\\Users\\me\\.bun\\bin', 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links', 'C:\\Users\\me\\scoop\\shims', 'C:\\Program Files\\nodejs'].join(';'),
+    'Windows reads a variable’s name in any case (a copy of the environment from Git Bash has PROGRAMFILES)',
+  );
   files.add('D:\\Roaming\\npm\\codex.cmd');
   files.add('C:\\Users\\me\\.local\\bin\\claude.exe');
   files.add('C:\\Program Files\\nodejs\\node.exe');
