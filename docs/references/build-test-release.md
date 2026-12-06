@@ -137,7 +137,9 @@ daemon and copy the runtime before restarting, so same-version source changes ta
 take-over prompt copied from this run does not reach them (the agent is told so); use `--shared-home` to try that. `--shared-home` runs on the default home and the
 daemon the person's agents use instead (`profile.sharedHome`): no runtime handed to the kit (that daemon is never
 replaced, and the checkout's runtime is never registered there), no `stopDaemon`, no `runtime.pin`, runtime
-updates left on, and runtime changes after the first build rebuild Desktop only (`sharedRuntimeChange`). A per-profile launcher lock prevents two watchers
+updates left on, and runtime changes after the first build rebuild Desktop only (`sharedRuntimeChange`), except a change under
+`packages/daemon/` (`desktopRunsChange`), which rebuilds the runtime Desktop carries, since Desktop runs its command
+line itself (Agent plugins, `runtime status`). A per-profile launcher lock prevents two watchers
 from restarting each other's daemon. Build errors retry on the next edit; restarts respect the unsaved-work guard.
 Quit or Ctrl+C cleans up Vite, build processes and the development daemon. Dependency/config/launcher changes need a
 new launch; Rust changes need the WASM build. Build subprocesses set `NODE_ENV=production` independently of Vite's

@@ -30,7 +30,8 @@ runtime 也不会替换它：开发配置目录的 `runtime.pin` 跟随当前源
   应用共用的 daemon（默认端口 4800），首页因此会列出它们做过的全部作品。应用直接使用正在运行的那个 daemon：
   不会用本次源码的 runtime 替换它，不会停止它，也不会写入 `runtime.pin`；没有 daemon 在运行时，按 agent 应用
   的方式，从它们登记过的 runtime 中启动一个。本次源码的 runtime 只在启动时为应用构建一次，不会登记到这个 home；
-  之后的 runtime 改动只重新构建并重启 Desktop，因为它们进不了共享 daemon，要试 runtime 改动请去掉 `--shared-home`。Electron 的目录放在
+  之后的 runtime 改动只重新构建并重启 Desktop，因为它们进不了共享 daemon，要试 runtime 改动请去掉 `--shared-home`。
+  但 `packages/daemon/` 下的改动仍会重新构建这份 runtime，因为 Desktop 自己会运行它的命令行（Agent 插件、运行时状态）。Electron 的目录放在
   `~/.agents/open-artifacts/desktop/`。与之同时指定其他 `--home` 或使用测试模式会被拒绝。
 - 构建失败时保留运行中的应用，下次保存后重试。重启沿用现有的未保存内容退出确认；取消后应用继续运行，
   保存并再次修改即可重试。关闭 Desktop 或按 Ctrl+C 会停止监听、Vite 和开发 daemon（共享 home 的 daemon 继续运行），保留配置与作品。
