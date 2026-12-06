@@ -175,6 +175,25 @@ describe('Settings → Agent apps', () => {
     assert.equal(existsSync(join(profile.home, '.dsh')), false);
   });
 
+  it("Hermes, a guide app with Prepare: the plugin folder is put in the managed folder and the steps are read again", T, async () => {
+    await ui.idle();
+    mkdirSync(join(profile.home, '.hermes'), { recursive: true });
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('${ui.row('hermes')}')`), 'Hermes is not listed');
+    assert.equal(await ui.click(`${ui.row('hermes')} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-prepare]')`), 'no Prepare button');
+    assert.equal(await ui.click('[data-testid=agents-prepare]'), true);
+    // The result, with the next step in words, shows inside the dialog.
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-steps] [data-testid=agents-result][data-ok=true] [data-testid=agents-next]')`), 'no result in the dialog');
+    assert.equal(await ui.run<boolean>(`!/prepared-follow-guide/.test(document.querySelector('[data-testid=agents-steps]').textContent)`), true);
+    // The steps were read again: the folder is there, so no step prepares it.
+    assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agents-step]').length > 0 && ![...document.querySelectorAll('[data-testid=agents-step]')].some((s) => s.dataset.code === 'guide-prepare')`), 'the steps still prepare the folder');
+    assert.ok(existsSync(join(profile.oaHome, 'agent-plugins', 'hermes', 'plugin.yaml')), 'the folder was not prepared');
+    assert.equal(await ui.click('[data-testid=agents-steps-close]'), true);
+    // Nothing of Hermes's own was changed.
+    assert.equal(existsSync(join(profile.home, '.hermes', 'plugins')), false);
+  });
+
   it('the skill for other agents: in ~/.agents/skills, then in a project picked, then removed from it', T, async () => {
     await ui.idle();
     assert.equal(await ui.run(`document.querySelector('[data-testid=agents-global-target]').value`), 'default');

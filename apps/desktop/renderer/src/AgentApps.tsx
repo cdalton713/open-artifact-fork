@@ -8,7 +8,7 @@ import type { Translate } from './words.ts';
 // them, shows the questions and the Steps dialog, and words every code of the engine's (its English when this app has
 // no words for one yet).
 import { Dialog, SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, fill } from '@openartifactsai/library-page';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Menu } from '../../../../packages/library-page/src/components/Menu.tsx';
 import { AGENT_CODES, PROJECT_SUBDIRS, errorArgs, type ProjectSubdir } from '../../src/agent-contract.ts';
 
@@ -46,7 +46,8 @@ async function agentsDo(request: AgentsRequest): Promise<AgentsAnswer> {
 
 /** A sentence of the engine's in this app's words, else in the engine's English. */
 export function agentSay(t: Translate, note: { code: string; args?: Record<string, string> }) {
-  const key = `agents.code.${note.code}`;
+  // A plugin folder in the app's own folder that Open Artifacts did not put there has no "installed from" to name.
+  const key = `agents.code.${note.code}${note.code === 'replaces-other-source' && note.args?.source === 'copy' ? '.copy' : ''}`;
   const own = t(key, note.args);
   if (own !== key) return own;
   const english = ENGLISH[note.code];
@@ -271,9 +272,10 @@ function ConfirmDialog({ t, confirm, onYes, onClose }: WordsProps & { confirm: A
       {confirm.reasons.map((reason, i) => {
         const args = { ...subject, ...reason.args };
         const known = (reason.code !== 'replace' && reason.code !== 'restart') || !!args.path;
+        const word = reason.code === 'replace' && args.source === 'copy' && args.path ? 'replaceCopy' : known ? reason.code : `${reason.code}Unknown`;
         return (
           <p key={i} data-testid="agents-confirm-reason" data-code={reason.code}>
-            {t(known ? `agents.confirm.${reason.code}` : `agents.confirm.${reason.code}Unknown`, { source: '', ...args })}
+            {t(`agents.confirm.${word}`, { source: '', ...args })}
           </p>
         );
       })}
@@ -297,6 +299,7 @@ function StepsDialog({
   error,
   locked,
   busy,
+  result,
   onPrepare,
   onCopy,
   onReveal,
@@ -307,6 +310,8 @@ function StepsDialog({
   error: string;
   locked: boolean;
   busy: boolean;
+  /** How Prepare went, shown here because the dialog covers the list's result. */
+  result: ReactNode;
   onPrepare(): void;
   onCopy(index: number): void;
   onReveal(index: number): void;
@@ -325,6 +330,7 @@ function StepsDialog({
           </SettingsButton>
         </div>
       )}
+      {result}
       {error && <p data-kind="error">{error}</p>}
       {!guide && !error && (
         <p className="oa-set-loading">
@@ -741,6 +747,11 @@ export function AgentAppsSection({ t, agents, onDialog }: WordsProps & { agents:
           error={steps.error}
           locked={locked}
           busy={agents.busy?.kind === 'app' && agents.busy.id === stepsApp.id}
+          result={
+            last && last.group === 'apps' && last.action === 'prepare' && last.subject === stepsApp.title ? (
+              <ResultNote t={t} result={last} onCopy={(index) => void act({ act: 'copy', what: 'step', result: last.id, index })} />
+            ) : null
+          }
           onPrepare={() => void act({ act: 'run', id: stepsApp.id, action: 'prepare' })}
           onCopy={(index) => void act({ act: 'copy', what: 'guide', id: stepsApp.id, index })}
           onReveal={(index) => void act({ act: 'reveal', what: 'guide', id: stepsApp.id, index })}

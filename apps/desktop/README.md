@@ -229,8 +229,10 @@ run like `runtime status` with this app's executable as Node); the app knows no 
 - **Detected**: each app found (or with something of its plugin's here), with its state (not installed, up to date,
   an update from x to y, under the old name, a development link, not working), the engine's notes, one main button
   (the first action offered: Install, Update, Migrate, Repair, Steps…; never one that removes) and a ⋯ menu with the
-  rest and Show in Finder. An app that installs its plugin itself (DeepSeek Harness) has Steps…: a dialog with the
-  numbered steps, their commands to copy and folders to show. The apps not found are folded under "Not detected",
+  rest and Show in Finder. An app that installs its plugin itself (DeepSeek Harness, Hermes, Devin, Orca, ZCode, Pi,
+  OMP…) has Steps…: a dialog with the numbered steps, their commands to copy and folders to show; for Hermes, Devin
+  and ZCode it also has Prepare the Folder, which puts the plugin folder in Open Artifacts' managed folder (the result
+  and its next step show in the dialog, and the steps are read again). The apps not found are folded under "Not detected",
   each with a link to its setup page. Re-detect reads the list again; so does opening the section, the window coming
   back to the front (at most every 30 seconds, once the section was opened) and every action.
 - **Other agents**: the skill in a skills folder (`~/.agents/skills` or one an agent app's profile names, or another
@@ -530,7 +532,7 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   test-mode environment; every code of the engine's has words in both languages, with its arguments.
 - `agents.test.ts`: Settings → Agent apps against the carried command line over a throwaway HOME and a fake
   Applications folder: Install and Uninstall (asked first) on Cursor, the old name's folder moved with Migrate (the
-  Settings dot meanwhile), DeepSeek Harness's Steps, the skill in `~/.agents/skills` and in a project picked
+  Settings dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, the skill in `~/.agents/skills` and in a project picked
   (`desktop.test.pickNext`), then removed, a failed action with its step; then a new version's notice, once, in
   Chinese, whose button opens the section.
 - `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) is kept as it was across a service restart

@@ -407,6 +407,8 @@ describe('Agent apps: the words', () => {
       keys.add(`agents.confirm.${code}`);
     }
     for (const code of ['replace', 'restart']) keys.add(`agents.confirm.${code}Unknown`);
+    keys.add('agents.confirm.replaceCopy');
+    keys.add('agents.code.replaces-other-source.copy');
     for (const code of ['unknown', 'not-offered', 'stale', 'busy', 'no-path', 'no-ticket']) keys.add(`agents.error.agents_${code}`);
     for (const word of ['full', 'light', 'global', 'project']) keys.add(`agents.skill.${word}`);
     assert.ok(keys.size > 60, String(keys.size));
