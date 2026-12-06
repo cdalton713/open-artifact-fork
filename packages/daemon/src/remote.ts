@@ -20,6 +20,11 @@ import {
   type PeerNames,
   TYPE_PUBLISHER_HEADER,
   type LinkArtifact,
+  LINK_FOLDER_ROUTES,
+  type FolderShareRequest,
+  type FolderShareView,
+  type LinkFolderPut,
+  type LinkFolderPutResult,
   type LinkDeviceRequest,
   type LinkDeviceStart,
   type LinkEvent,
@@ -700,6 +705,26 @@ export class LinkClient {
   /** `POST link.share`: a change of the artifact's sharing on the site; the new view. */
   changeShare(change: ShareRequest): Promise<ShareView> {
     return this.json<ShareView>(LINK_ROUTES.share, { method: 'POST', json: change });
+  }
+
+  /** `POST link.folders`: a folder of the person's tree on the site, made or brought up to date whole (the `share` scope). */
+  putFolder(put: LinkFolderPut): Promise<LinkFolderPutResult> {
+    return this.json<LinkFolderPutResult>(LINK_FOLDER_ROUTES.folders, { method: 'POST', json: put });
+  }
+
+  /** `POST link.folders.stop`: the folder put with `key` is its owner's alone again, and no longer this computer's. */
+  async stopFolder(key: string): Promise<void> {
+    await this.json<unknown>(LINK_FOLDER_ROUTES.foldersStop, { method: 'POST', json: { key } });
+  }
+
+  /** `GET link.folder.share`: a folder's sharing on the site. */
+  folderShareView(id: string, init: Pick<LinkRequest, 'signal' | 'timeoutMs'> = {}): Promise<FolderShareView> {
+    return this.json<FolderShareView>(LINK_FOLDER_ROUTES.folderShare, { query: { id }, ...init });
+  }
+
+  /** `POST link.folder.share`: a change of a folder's sharing on the site; the new view. */
+  changeFolderShare(change: FolderShareRequest): Promise<FolderShareView> {
+    return this.json<FolderShareView>(LINK_FOLDER_ROUTES.folderShare, { method: 'POST', json: change });
   }
 
   /** `link.types.import`: a type package to the site's catalog (`visibility` only for a new one, or to change it). */

@@ -3,6 +3,10 @@
  * files are. Every folder is a record in `<open-artifacts home>/folders.json` (`{ version: 1, folders }`); an artifact
  * names the folder it is filed in by its own record's `folderId`.
  *
+ * A record also keeps the folder's description, its home page, its source and where it is shared from this computer
+ * (protocol `folder-shares.ts`). This store checks and keeps them; what sharing does with them is `folder-shares.ts`
+ * here, which adds its part of each view through {@link FolderStore.extend}.
+ *
  * One file rather than a file per folder: deleting a folder moves its folders up a level, and the tree is written
  * whole, so it is never seen half changed. Each call reads the file, checks the rules and writes it before it returns
  * (nothing is awaited between), so two requests cannot interleave and leave the tree broken.
@@ -12,19 +16,32 @@ import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import {
   ARTIFACT_ID,
+  FOLDER_DESCRIPTION_MAX,
   FOLDER_ERRORS,
+  FOLDER_FOLLOWS,
   FOLDER_ID,
   FOLDER_LIMITS,
   MOVE_REFUSAL_ERRORS,
   OpenArtifactsError,
   artifactIdOf,
+  folderDescription,
+  folderHomeOf,
   folderLevel,
   folderName,
+  folderShared,
+  folderSharedBy,
+  folderSharedWithin,
+  isFolderHome,
   moveRefusal,
   type ArtifactRecord,
   type DeleteFolderResult,
+  type FolderArtifactNode,
   type FolderCan,
+  type FolderFollow,
   type FolderRecord,
+  type FolderShare,
+  type FolderShareEnded,
+  type FolderSource,
   type FolderView,
 } from '@openartifactsai/protocol';
 import { files, writeJson } from './paths.ts';
@@ -58,8 +75,89 @@ function notFound(what: string): OpenArtifactsError {
   return new OpenArtifactsError(FOLDER_ERRORS.notFound, `No ${what}.`, { status: 404 });
 }
 
-function refused(code: string, message: string): OpenArtifactsError {
-  return new OpenArtifactsError(code, message, { status: code === FOLDER_ERRORS.nameInvalid ? 400 : 409 });
+function refused(code: string, message: string, fix?: string): OpenArtifactsError {
+  const bad: string[] = [FOLDER_ERRORS.nameInvalid, FOLDER_ERRORS.homeInvalid, FOLDER_ERRORS.descriptionInvalid];
+  return new OpenArtifactsError(code, message, { status: bad.includes(code) ? 400 : 409, ...(fix ? { fix } : {}) });
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A source as the file or a request gives it, or `undefined` when it is not one. */
+export function sourceOf(raw: unknown): FolderSource | undefined {
+  if (!isObject(raw)) return undefined;
+  if (raw.kind === 'project' && typeof raw.project === 'string' && raw.project) return { kind: 'project', project: raw.project };
+  if (raw.kind === 'session' && typeof raw.harness === 'string' && raw.harness && typeof raw.session === 'string' && raw.session) {
+    return { kind: 'session', harness: raw.harness, session: raw.session };
+  }
+  return undefined;
+}
+
+/** The checked description, or the refusal. */
+function descriptionOf(raw: unknown): string {
+  const checked = folderDescription(typeof raw === 'string' ? raw : '');
+  if ('problem' in checked) {
+    throw refused(
+      FOLDER_ERRORS.descriptionInvalid,
+      checked.problem === 'too_long' ? `A folder's description is at most ${FOLDER_DESCRIPTION_MAX} characters.` : "A folder's description is plain text: no control characters but line breaks and tabs.",
+    );
+  }
+  return checked.description;
+}
+
+/** The checked `follow`, or the refusal. */
+function followOf(raw: unknown): FolderFollow {
+  if (!FOLDER_FOLLOWS.includes(raw as FolderFollow)) throw new OpenArtifactsError('invalid_argument', 'follow: off, suggest or auto.');
+  return raw as FolderFollow;
+}
+
+/** The parts of a record sharing keeps, as far as the file gives them; absent ones stay absent. */
+function sharingPartsOf(r: Record<string, unknown>): Partial<FolderRecord> {
+  const out: Partial<FolderRecord> = {};
+  if (typeof r.description === 'string' && r.description) out.description = r.description;
+  if (typeof r.home === 'string' && r.home) out.home = r.home;
+  const source = sourceOf(r.source);
+  if (source) out.source = source;
+  if (FOLDER_FOLLOWS.includes(r.follow as FolderFollow)) out.follow = r.follow as FolderFollow;
+  if (Array.isArray(r.dismissed)) {
+    const dismissed = r.dismissed.filter((id): id is string => typeof id === 'string');
+    if (dismissed.length) out.dismissed = dismissed;
+  }
+  if (isObject(r.shares)) {
+    const shares: Record<string, FolderShare> = {};
+    for (const [site, share] of Object.entries(r.shares)) {
+      if (isObject(share) && typeof share.id === 'string' && typeof share.url === 'string' && typeof share.endpoint === 'string') {
+        shares[site] = { ...(share as unknown as FolderShare), auto: share.auto === true, allow_copy: share.allow_copy !== false, members: isObject(share.members) ? (share.members as Record<string, string>) : {} };
+      }
+    }
+    if (Object.keys(shares).length) out.shares = shares;
+  }
+  if (isObject(r.ended)) {
+    const ended: Record<string, FolderShareEnded> = {};
+    for (const [site, one] of Object.entries(r.ended)) if (isObject(one) && typeof one.url === 'string') ended[site] = one as unknown as FolderShareEnded;
+    if (Object.keys(ended).length) out.ended = ended;
+  }
+  return out;
+}
+
+/** What sharing adds to a view (`folder-shares.ts`): given every folder and the artifacts in the library. */
+export type FolderViewExtension = (view: FolderView, record: FolderRecord, all: readonly FolderRecord[], artifacts: readonly FolderArtifactNode[]) => FolderView;
+
+/** What `create` takes besides the name and the parent. */
+export interface FolderCreateExtra {
+  description?: unknown;
+  source?: FolderSource;
+  follow?: FolderFollow;
+}
+
+/** What `update` changes. */
+export interface FolderChange {
+  name?: unknown;
+  pinned?: unknown;
+  /** Empty clears it. */
+  description?: unknown;
+  /** `null` clears it. */
+  home?: unknown;
+  follow?: unknown;
 }
 
 /** The record's parent, or `null` at the top level, or when its parent is gone (or is itself). */
@@ -86,6 +184,7 @@ function recordOf(raw: unknown): FolderRecord | null {
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : createdAt,
     pinnedAt: typeof r.pinnedAt === 'string' ? r.pinnedAt : null,
     etag: typeof r.etag === 'number' && Number.isFinite(r.etag) ? r.etag : 0,
+    ...sharingPartsOf(r),
   };
 }
 
@@ -98,6 +197,8 @@ function stale(record: FolderRecord, etag: unknown): boolean {
 export class FolderStore extends EventEmitter<{ changed: [] }> {
   private readonly artifacts: ArtifactStore;
   private readonly file: string;
+  /** What sharing adds to each view; set by the daemon once its sharing is made. */
+  extend: FolderViewExtension | null = null;
   /**
    * The file as last read or written, and its stamp: a list of every artifact asks for each one's folder, so the file
    * is parsed again only when its time or size changed (an edit by hand or by another process shows).
@@ -172,8 +273,38 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     return folderId && this.get(folderId) ? folderId : null;
   }
 
-  /** One folder as lists show it; `all` is every folder (read once by a caller that shows many). */
-  view(record: FolderRecord, all: readonly FolderRecord[] = this.list()): FolderView {
+  /** A folder's names from the top level down, joined with ` / ` (`Artifact list` says it), or `null` when it is gone. */
+  pathOf(folderId: string | null | undefined): { id: string; path: string } | null {
+    const all = this.list();
+    const byId = byIdOf(all);
+    const record = folderId ? byId.get(folderId) : undefined;
+    if (!record) return null;
+    const names = [record.name];
+    const seen = new Set<string>([record.id]);
+    for (let at = parentIn(byId, record); at !== null && !seen.has(at); ) {
+      seen.add(at);
+      const parent = byId.get(at)!;
+      names.unshift(parent.name);
+      at = parentIn(byId, parent);
+    }
+    return { id: record.id, path: names.join(' / ') };
+  }
+
+  /** The library's artifacts as the folder rules need them (the trash is not among them). */
+  artifactNodes(): FolderArtifactNode[] {
+    return this.artifacts.list().map((artifact) => ({ id: artifact.id, folderId: artifact.folderId ?? null }));
+  }
+
+  /** Tells the pages that something a view shows changed without a write (a new suggestion). */
+  touch(): void {
+    this.emit('changed');
+  }
+
+  /**
+   * One folder as lists show it; `all` is every folder and `artifacts` the library's artifacts (read once by a caller
+   * that shows many).
+   */
+  view(record: FolderRecord, all: readonly FolderRecord[] = this.list(), artifacts: readonly FolderArtifactNode[] = this.artifactNodes()): FolderView {
     const byId = byIdOf(all);
     const path: { id: string; name: string }[] = [];
     const seen = new Set<string>([record.id]);
@@ -183,7 +314,8 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       path.unshift({ id: parent.id, name: parent.name });
       at = parentIn(byId, parent);
     }
-    return {
+    const sharedBy = folderSharedBy(all, record.id);
+    const view: FolderView = {
       id: record.id,
       name: record.name,
       parentId: parentIn(byId, record),
@@ -192,21 +324,34 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       updatedAt: record.updatedAt,
       pinned: !!record.pinnedAt,
       etag: String(record.etag),
-      shared: false,
+      shared: folderShared(all, record.id),
       can: [...LOCAL_CAN],
+      ...(record.description ? { description: record.description } : {}),
+      home: folderHomeOf(record, artifacts),
+      ...(record.source ? { source: record.source } : {}),
+      follow: record.follow ?? 'suggest',
+      ...(sharedBy.length ? { sharedBy } : {}),
+      ...(record.ended && Object.keys(record.ended).length ? { ended: record.ended } : {}),
     };
+    return this.extend ? this.extend(view, record, all, artifacts) : view;
   }
 
   /** Every folder as lists show it. */
   views(): FolderView[] {
     const all = this.list();
-    return all.map((folder) => this.view(folder, all));
+    const artifacts = this.artifactNodes();
+    return all.map((folder) => this.view(folder, all, artifacts));
   }
 
-  /** A new folder named `name` in `parentId` (`null`: the top level). */
-  create(name: unknown, parentId: string | null = null): FolderRecord {
+  /**
+   * A new folder named `name` in `parentId` (`null`: the top level), with a description, a source and what it does
+   * with the source's new artifacts.
+   */
+  create(name: unknown, parentId: string | null = null, extra: FolderCreateExtra = {}): FolderRecord {
     const checked = folderName(typeof name === 'string' ? name : '');
     if ('problem' in checked) throw refused(FOLDER_ERRORS.nameInvalid, `A folder name cannot be ${nameProblem(checked.problem)}.`);
+    const description = extra.description === undefined || extra.description === null ? '' : descriptionOf(extra.description);
+    const follow = extra.follow === undefined ? undefined : followOf(extra.follow);
     const loaded = this.load();
     const { folders } = loaded;
     const byId = byIdOf(folders);
@@ -219,16 +364,28 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       throw refused(FOLDER_ERRORS.depthLimit, `Folders go ${FOLDER_LIMITS.depth} levels deep at most.`);
     }
     const now = new Date().toISOString();
-    const record: FolderRecord = { id: newFolderId(), name: checked.name, parentId, createdAt: now, updatedAt: now, pinnedAt: null, etag: 1 };
+    const record: FolderRecord = {
+      id: newFolderId(),
+      name: checked.name,
+      parentId,
+      createdAt: now,
+      updatedAt: now,
+      pinnedAt: null,
+      etag: 1,
+      ...(description ? { description } : {}),
+      ...(extra.source ? { source: extra.source } : {}),
+      ...(follow ? { follow } : {}),
+    };
     this.write(loaded, [...folders, record]);
     return record;
   }
 
   /**
-   * Renames, pins or unpins a folder. A rename moves `updatedAt`; pinning does not (it is not a change of the folder,
-   * and the order by time stays put). Nothing to change answers the folder as it is, unwritten.
+   * Renames, pins or unpins a folder, or changes its description, home page or `follow`. A rename and a change of the
+   * description or the home page move `updatedAt`; pinning and `follow` do not (they are not changes of what the
+   * folder shows, and the order by time stays put). Nothing to change answers the folder as it is, unwritten.
    */
-  update(id: string, change: { name?: unknown; pinned?: unknown }, etag?: unknown): FolderRecord {
+  update(id: string, change: FolderChange, etag?: unknown): FolderRecord {
     const loaded = this.load();
     const record = loaded.folders.find((folder) => folder.id === id);
     if (!record) throw notFound(`folder ${JSON.stringify(id)}`);
@@ -238,17 +395,59 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       if ('problem' in checked) throw refused(FOLDER_ERRORS.nameInvalid, `A folder name cannot be ${nameProblem(checked.problem)}.`);
       name = checked.name;
     }
+    const description = change.description === undefined ? undefined : change.description === null ? '' : descriptionOf(change.description);
+    let home: string | null | undefined;
+    if (change.home === null) home = null;
+    else if (change.home !== undefined) {
+      const artifact = artifactIdOf(change.home) ?? '';
+      if (!isFolderHome(id, artifact, this.artifactNodes())) {
+        throw refused(FOLDER_ERRORS.homeInvalid, `${JSON.stringify(change.home)} is not an artifact directly in the folder: only one of those can be its home page.`);
+      }
+      home = artifact;
+    }
+    const follow = change.follow === undefined ? undefined : followOf(change.follow);
     if (stale(record, etag)) throw staleError(record);
     const renamed = name !== undefined && name !== record.name;
     const pin = typeof change.pinned === 'boolean' && change.pinned !== !!record.pinnedAt ? change.pinned : undefined;
-    if (!renamed && pin === undefined) return record;
+    const described = description !== undefined && description !== (record.description ?? '');
+    const homed = home !== undefined && home !== (record.home ?? null);
+    const followed = follow !== undefined && follow !== (record.follow ?? 'suggest');
+    if (!renamed && pin === undefined && !described && !homed && !followed) return record;
     const now = new Date().toISOString();
     const next: FolderRecord = {
       ...record,
-      ...(renamed ? { name: name!, updatedAt: now } : {}),
+      ...(renamed ? { name: name! } : {}),
+      ...(renamed || described || homed ? { updatedAt: now } : {}),
       ...(pin !== undefined ? { pinnedAt: pin ? now : null } : {}),
+      ...(followed ? { follow } : {}),
       etag: record.etag + 1,
     };
+    if (described) {
+      if (description) next.description = description;
+      else delete next.description;
+    }
+    if (homed) {
+      if (home) next.home = home;
+      else delete next.home;
+    }
+    this.write(loaded, loaded.folders.map((folder) => (folder.id === id ? next : folder)));
+    return next;
+  }
+
+  /**
+   * Changes a folder's record as sharing keeps it (its shares, what ended, what was passed over): `change` gets a copy
+   * and returns `false` to write nothing. Read again first, so a send that ran meanwhile is not undone. `null` when the
+   * folder is gone.
+   */
+  patch(id: string, change: (record: FolderRecord) => boolean | void): FolderRecord | null {
+    const loaded = this.load();
+    const record = loaded.folders.find((folder) => folder.id === id);
+    if (!record) return null;
+    const next: FolderRecord = structuredClone(record) as FolderRecord;
+    if (change(next) === false) return record;
+    for (const key of ['shares', 'ended'] as const) if (next[key] && !Object.keys(next[key]!).length) delete next[key];
+    if (next.dismissed && !next.dismissed.length) delete next.dismissed;
+    next.etag = record.etag + 1;
     this.write(loaded, loaded.folders.map((folder) => (folder.id === id ? next : folder)));
     return next;
   }
@@ -265,6 +464,14 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     const record = byId.get(id);
     if (!record) throw notFound(`folder ${JSON.stringify(id)}`);
     if (stale(record, options.etag)) throw staleError(record);
+    if (folderSharedWithin(folders, id)) {
+      const own = Object.keys(record.shares ?? {});
+      throw refused(
+        FOLDER_ERRORS.shared,
+        own.length ? `The folder is shared on ${own.join(', ')}: stop sharing it first.` : 'A folder inside it is shared: stop sharing that one first.',
+        own.length ? `open-artifacts folder share ${id} --stop --site ${own[0]}` : undefined,
+      );
+    }
     const parent = parentIn(byId, record);
     const children = folders.filter((folder) => folder.id !== id && parentIn(byId, folder) === id);
     const filed = this.artifacts.list().filter((artifact) => artifact.folderId === id);

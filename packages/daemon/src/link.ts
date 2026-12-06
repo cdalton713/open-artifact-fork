@@ -1277,6 +1277,24 @@ export class LinkHub {
     return this.client(record.remote.name).changeShare({ ...change, id: record.id });
   }
 
+  /**
+   * Whether the remote's site takes library folders from this computer (`hello.features.folders`) and its token may
+   * change them (the `share` scope), from the last `hello` kept; `null` when none is kept.
+   */
+  folderAccess(name: string): { offered: boolean; scoped: boolean } | null {
+    const kept = this.hellos.get(name)?.hello;
+    if (!kept) return null;
+    const scopes = Array.isArray(kept.scopes) ? kept.scopes : ['link'];
+    return { offered: kept.features?.folders === 1, scoped: scopes.includes(LINK_SHARE_SCOPE) };
+  }
+
+  /** The Link client of a remote, for the folders shared there from this computer (`folder-shares.ts` in the daemon). */
+  foldersClient(name: string): Pick<LinkClient, 'putFolder' | 'stopFolder' | 'folderShareView' | 'changeFolderShare'> {
+    const client = this.client(name);
+    if (!client.signedIn()) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to ${name}.`, { status: 401, fix: `open-artifacts site login ${name}` });
+    return client;
+  }
+
   /** How one published artifact syncs, as {@link status} lists it, or `null` when it is not published. */
   artifactStatus(id: string): RemoteArtifactStatus | null {
     const record = this.o.store.get(id);

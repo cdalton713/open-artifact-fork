@@ -8,6 +8,8 @@
  * - turning a snapshot into a live artifact and back (`shares.start` with the other `sync`): the snapshot's link
  *   redirects (`live_url`), one card, an older service's refusal as a warning, each failure point of the way back,
  *   stopping a turned share, and a plan that changed (`locked`);
+ * - a library folder shared to the live site (`link.folders`): its artifacts published first, the tree, its sharing
+ *   from here, a connection without the `share` scope, stopping, and every folder write behind the origin check;
  * - the fixups: `share --status --site`, `site --agent-may-publish`,
  *   `site remove` turning automatic publishing off, `share --auto/--copy/--refresh --site`, the plain-http refusal's
  *   `insecureHttp`, and a Link site named by its `hello`.
@@ -21,9 +23,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import {
+  LIBRARY_ROUTES,
   SHARES_ROUTES,
   SITES_ROUTES,
   type DaemonState,
+  type FolderShareFacts,
+  type FolderShareStatus,
+  type FolderView,
   type ShareFacts,
   type ShareSiteView,
   type SharesView,
@@ -99,16 +105,17 @@ const approveLink = (at: FakeHost) => (): boolean => {
 /** Reads the official site again: its discovery document, `me` and `hello`. */
 const fresh = (): Promise<Answer<SitesView>> => call<SitesView>(SITES_ROUTES.list, undefined, { fresh: '1' });
 
-const LIVE_CAPS = { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'] };
+const LIVE_CAPS = { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], folders: true };
 
 before(async () => {
   host = await new FakeHost().start();
   host.share = true;
+  host.folders = true;
   service = await startFakeShareServer({
     discovery: (origin: string) => ({
       open_artifacts: 1,
       site: { name: 'Official', account_url: `${origin}/account` },
-      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true },
+      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: true },
       // The live artifacts are on another origin: the Link endpoint.
       live: { protocol: 1, api: `${host.url}/api/open-artifacts.link.`, ...LIVE_CAPS },
     }),
@@ -374,6 +381,100 @@ test('a live site that offers both: an older service turns the snapshot live wit
   assert.equal(again.warnings, undefined);
   assert.equal(again.warningDetails, undefined);
   assert.equal(card(again, 'official').target!.redirectedFrom, snapshot.url);
+});
+
+test('a library folder shared to the live site: its artifacts published first, the tree, its sharing, stopping', async () => {
+  const R = LIBRARY_ROUTES;
+  const live = artifact('Live member');
+  const published = await call<SharesView>(SHARES_ROUTES.start, { id: live, site: 'official', sync: 'live' });
+  assert.equal(published.code, undefined, JSON.stringify(published));
+  const top = (await call<{ folder: FolderView }>(R.foldersCreate, { name: 'Live set', description: 'On the site' })).folder;
+  const sub = (await call<{ folder: FolderView }>(R.foldersCreate, { name: 'Part two', parentId: top.id })).folder;
+  await call(R.foldersMove, { kind: 'artifact', id: live, to: top.id });
+  const fresh_ = artifact('Not live yet');
+  await call(R.foldersMove, { kind: 'artifact', id: fresh_, to: sub.id });
+  const facts = await call<FolderShareFacts>(R.foldersShareFacts, undefined, { id: top.id, site: 'official', sync: 'live' });
+  assert.equal(facts.sync, 'live');
+  assert.equal(facts.can_share, true, JSON.stringify(facts));
+  assert.deepEqual(facts.reused, [live]);
+  assert.deepEqual(facts.publishes, [fresh_]);
+  // Unset: the first the site offers (live).
+  assert.equal((await call<FolderShareFacts>(R.foldersShareFacts, undefined, { id: top.id, site: 'official' })).sync, 'live');
+  assert.equal((await call(R.foldersShare, { id: top.id, site: 'official' }, undefined, AGENT)).code, 'not_granted');
+  let view = await call<FolderShareStatus>(R.foldersShare, { id: top.id, site: 'official', sync: 'live', access: 'link', role: 'viewer' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.ok(host.artifacts.has(fresh_), 'published first');
+  const share = view.folder.shares!.official!;
+  assert.equal(share.sync, 'live');
+  const there = host.siteFolders.get(share.id)!;
+  assert.equal(there.key, top.id);
+  assert.equal(share.url, `${host.url}/f/${share.id}`);
+  assert.equal(there.description, 'On the site');
+  assert.deepEqual([...there.folders.keys()], [sub.id]);
+  assert.deepEqual(new Set(there.items.map((i) => `${i.artifact}:${i.folder}`)), new Set([`${live}:null`, `${fresh_}:${sub.id}`]));
+  assert.equal(host.sharing.get(share.id)?.access, 'link');
+  assert.equal(view.live?.official?.manage, 'here');
+  // Sent again: the same folder there.
+  view = await call<FolderShareStatus>(R.foldersShare, { id: top.id, site: 'official', update: true });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(view.folder.shares!.official!.id, share.id);
+  assert.equal([...host.siteFolders.values()].filter((f) => f.key === top.id).length, 1);
+  // Moved out by the person (confirmed): the next put names it in `remove`, the site takes it out, and it is no longer a member.
+  const out = await call<{ preview?: { digest: string } }>(R.foldersMove, { kind: 'artifact', id: live, to: null });
+  assert.equal(out.code, 'move_preview_required', JSON.stringify(out));
+  assert.equal((await call(R.foldersMove, { kind: 'artifact', id: live, to: null, confirm: out.preview!.digest })).code, undefined);
+  await until(() => host.removedFromFolders.includes(live), 10_000);
+  assert.ok(!there.items.some((i) => i.artifact === live));
+  await until(async () => (await call<{ folders: FolderView[] }>(R.folders)).folders.find((f) => f.id === top.id)!.shares!.official!.members[live] === undefined, 10_000);
+  const lastPut = host.folderPuts.at(-1)!;
+  assert.deepEqual(lastPut.remove, [live]);
+  // Sent again: nothing more to remove.
+  await call(R.foldersShare, { id: top.id, site: 'official', update: true });
+  assert.equal(host.folderPuts.at(-1)!.remove, undefined);
+  assert.ok(host.artifacts.has(live), 'it stays live on the site');
+  await call(R.foldersMove, { kind: 'artifact', id: live, to: top.id, confirm: (await call<{ preview?: { digest: string } }>(R.foldersMove, { kind: 'artifact', id: live, to: top.id })).preview!.digest, publish: true });
+  await until(() => there.items.some((i) => i.artifact === live), 10_000);
+  // The Share panel of an artifact in it names the folder.
+  const panel = await call<SharesView>(SHARES_ROUTES.get, undefined, { id: fresh_ });
+  assert.deepEqual(card(panel, 'official').target?.folders, [{ id: top.id, name: 'Live set' }]);
+  // Its sharing, changed from here.
+  view = await call<FolderShareStatus>(R.foldersShareSettings, { id: top.id, site: 'official', sharing: { access: 'restricted' } });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(host.sharing.get(share.id)?.access, 'restricted');
+  // Shared there already as live: snapshots are refused, not mixed.
+  assert.equal((await call(R.foldersShare, { id: top.id, site: 'official', sync: 'snapshot' })).code, 'conflict');
+  // A connection without the `share` scope: connect again.
+  const scopes = new Map(host.scopes);
+  for (const key of host.scopes.keys()) host.scopes.set(key, ['link']);
+  const refused = await call(R.foldersShareSettings, { id: top.id, site: 'official', sharing: { access: 'link' } });
+  assert.equal(refused.code, 'scope_missing', JSON.stringify(refused));
+  assert.match(refused.fix ?? '', /open-artifacts site login official/);
+  for (const [key, value] of scopes) host.scopes.set(key, value);
+  // Stopping: no longer the computer's folder there; its artifacts stay live.
+  view = await call<FolderShareStatus>(R.foldersShareStop, { id: top.id, site: 'official' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(there.key, null);
+  assert.equal(view.folder.shares?.official, undefined);
+  assert.ok(host.artifacts.has(live) && host.artifacts.has(fresh_));
+});
+
+test('sharing a folder, and moving into a shared one, come from the command line or the daemon’s own pages', async () => {
+  const R = LIBRARY_ROUTES;
+  const evil = { Origin: 'http://evil.example' };
+  const mine = (await call<{ folder: FolderView }>(R.foldersCreate, { name: 'Mine' })).folder;
+  for (const headers of [evil, { 'Sec-Fetch-Site': 'cross-site' }]) {
+    assert.equal((await call(R.foldersShare, { id: mine.id, site: 'official' }, undefined, headers)).code, 'not_granted');
+    assert.equal((await call(R.foldersShareStop, { id: mine.id, site: 'official' }, undefined, headers)).code, 'not_granted');
+  }
+  const shared = await call<FolderShareStatus>(R.foldersShare, { id: mine.id, site: 'official', sync: 'live' });
+  assert.equal(shared.code, undefined, JSON.stringify(shared));
+  const moved = artifact('Moved from a page');
+  assert.equal((await call(R.foldersMove, { kind: 'artifact', id: moved, to: mine.id }, undefined, evil)).code, 'not_granted');
+  assert.equal((await call(R.foldersMove, { kind: 'artifact', id: moved, to: mine.id })).code, 'move_preview_required');
+  // Reads stay open.
+  assert.ok(Array.isArray((await call<{ folders: FolderView[] }>(R.folders, undefined, undefined, evil)).folders));
+  assert.equal((await call(R.foldersShareStatus, undefined, { id: mine.id }, evil)).code, 'not_granted', 'a sharing read is the person’s pages’ too');
+  await call(R.foldersShareStop, { id: mine.id, site: 'official' });
 });
 
 test('automatic sharing: the card of the site it goes to says it waits, then that it failed and why; gone once shared', async () => {

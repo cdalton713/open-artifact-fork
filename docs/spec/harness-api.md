@@ -435,17 +435,72 @@ folder id is `fld_` and 10 to 40 lowercase letters and digits.
 | Route | Body | Answers |
 | --- | --- | --- |
 | `GET /api/open-artifacts.folders` | | `{ folders, limits }`: every folder as a `FolderView`, and the limits `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
-| `POST /api/open-artifacts.folders.create` | `{ name, parentId? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
-| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId?, description?, source?, follow?, artifacts? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
 | `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`: how many moved up a level |
-| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
+| `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`: the artifacts of the folder's source in no folder, newest first, each `{ id, title, type, updatedAt, source }` |
+| `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`: those passed over are not suggested again |
 
-A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can }`. `parentId` is `null` at
-the top level. `path` is the folders it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every
-write of the folder; give it back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change
-you have not seen. `shared` is always `false` on this computer's library. `can` lists what can be done with it:
-`add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename` (and `share`, which this computer's library never
-gives).
+A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home,
+source?, follow, suggested?, shares?, sharedBy?, ended? }`. `parentId` is `null` at the top level. `path` is the folders
+it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every write of the folder; give it
+back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change you have not seen. `can`
+lists what can be done with it: `add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename`, and `share`
+when sharing is on and some site takes folders. On this computer:
+
+- `description` is plain text of at most 2,000 characters (`folder_description_invalid`); an empty one clears it.
+- `home` is an artifact directly in the folder, or `null` (`folder_home_invalid` for any other).
+- `source` is `{ kind: "project", project }` (a folder on disk) or `{ kind: "session", harness, session }`. Its
+  artifacts in no folder are `suggested` (a count; `folders.suggestions` lists them). `folders.create` with a `source`
+  and no `artifacts` files the source's artifacts that are in no folder yet; `artifacts` (ids or URLs) are filed in the
+  new folder, and one that is not there makes nothing (`not_found`).
+- `follow` is `suggest` (the default), `auto` (a new artifact of the source, made through the `Artifact` tool and in no
+  folder, is filed in the oldest folder that follows its source with `auto`, an `audit:` line) or `off`. `auto` is
+  refused (`not_granted`) to a caller that sends `X-Open-Artifacts-Agent`.
+- `shared` is true when a share of the folder, or of a folder above it, takes it. `shares` (by site) are the folder's
+  own shares: `{ id, url, endpoint, sync, auto, allow_copy, updated_at, members, folders?, excluded?, behind?, behindBy?,
+  unsent? }`. `sharedBy` lists the nearest share above it on each site, `{ site, id, name }`. `ended` (by site) says a
+  share that ended without this computer stopping it (`revoked`, `removed`, `gone`).
+
+#### Sharing a folder
+
+These routes share a folder of this computer's library to a site, with everything in it (`packages/daemon/src/folder-shares.ts`).
+They are gated as `shares.*`: from the command line or the daemon's own pages only (another origin is `403 not_granted`),
+and every one but the two `GET`s is refused (`403 not_granted`) to a caller that sends `X-Open-Artifacts-Agent`. Each
+change is an `audit:` line.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `GET folders.share.facts?id=&site=[&sync=]` | | `FolderShareFacts`: the way (`sync`), what is `reused`, what is uploaded (`uploads`) or published (`publishes`), the subfolders, what is `skipped`, the share places it takes, `can_share` with the `refusal` |
+| `GET folders.share.status?id=[&fresh=1]` | | `FolderShareStatus`: `{ folder, progress, live? }`; `fresh=1` reads each share from its site again |
+| `POST folders.share` | `{ id, site?, sync?, allow_copy?, auto?, update?, access?, role? }` | `FolderShareStatus` once the send is done |
+| `POST folders.share.settings` | `{ id, site, auto?, allow_copy?, sharing? }` | `FolderShareStatus`; `sharing` is a live site's access, members and links |
+| `POST folders.share.stop` | `{ id, site }` | `FolderShareStatus` |
+| `POST folders.share.exclude` | `{ id, site, exclude?, include? }` | `FolderShareStatus`; what is left out goes with the next send |
+
+To a share service the folder goes as snapshots: each artifact not there yet is uploaded with `visibility: "folder"`
+(no page of its own), then the tree (`POST /folders` or `PUT /folders/<id>/items`; [share service](share-service.md#shared-folders)).
+To a live site it goes as `link.folders` (a `LinkFolderPut` keyed by the folder's id), its artifacts not live there
+published first; `remove` names those an earlier send filed there that are in the folder no longer, and the site moves
+them to the top level of the person's library there. A site that takes neither is refused with `folders_unsupported` (400). The progress of a send comes on
+the library event stream as `{ type: "folders/progress", id, site, progress }`.
+
+With a share's `auto` on, what the person changes (a name, description, home page, an artifact moved in or out, a new
+revision) is sent by itself about 30 seconds later; nothing new is uploaded but what a `follow: auto` source filed and
+what the person moved in with `publish: true`. What an agent changes is never sent. An artifact in the trash leaves
+every share at once, and `artifacts.restore` puts it back in each.
+
+#### Moves and deletes of shared folders
+
+A `folders.move` that makes the item join or leave a shared folder (`folderMoveShares`) is refused with 409
+`move_preview_required` and a `preview` (`FolderMovePreview`: `gains`, `loses`, `from`, `to`, `sites` with `leaves` for
+those it leaves, and `digest`) beside `code` and `message`, until the request carries the preview's `digest` as
+`confirm`; a `confirm` that is no longer the preview's is `move_preview_stale` with the preview as it is now. Such a
+move is refused from another origin. Confirmed, what leaves a share is taken off its site at once, and what joins one is
+sent now with `publish: true`, else it waits, not sent. A move from a caller that sends `X-Open-Artifacts-Agent` is not
+previewed and sends nothing. `folders.delete` of a folder that is shared, or holds one that is, is refused with 409
+`folder_shared`.
 
 - A name is trimmed; it cannot be empty, hold a control, invisible or line-separating character (a paste's usual
   leftovers), or have more than 200 code points. Two folders may have the same name.
@@ -473,8 +528,14 @@ Refusals are errors with the usual body `{ code, message }`:
 | `folder_not_empty` | 409 | `folders.delete` of a folder that holds something, without `contents: "up"` |
 | `folder_stale` | 409 | the `etag` given is not the folder's now |
 | `moved_elsewhere` | 409 | the `from` given is not where the item is now |
+| `folder_description_invalid` | 400 | the description is longer than 2,000 characters or not text |
+| `folder_home_invalid` | 400 | the home page is not an artifact directly in the folder |
+| `folder_shared` | 409 | `folders.delete` of a folder that is shared, or holds a shared folder |
+| `move_preview_required`, `move_preview_stale` | 409 | a move into or out of a shared folder, not confirmed (with `preview`) |
+| `folders_unsupported` | 400 | `folders.share` to a site that takes no folders |
 
-`folders/changed` ([events](#events)) says folders changed, so you read `folders` again.
+`folders/changed` ([events](#events)) says folders changed (their records, suggestions or shares), so you read `folders`
+again.
 
 ### On a site
 

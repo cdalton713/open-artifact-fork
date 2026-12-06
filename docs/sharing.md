@@ -11,8 +11,10 @@ version you sent (a snapshot). A site you run yourself ([hosting](hosting.md)) k
 comment and edit together. Both are **sites** to Open Artifacts, and one list and one command, `open-artifacts share`,
 cover them: see [Sites](#sites).
 
-This page is about one artifact. On a site you can also share a whole library folder with people who sign in, with a
-role each, from the folder's Share dialog on the site's home page: see [Folders on a site](library.md#folders-on-a-site).
+This page is about one artifact. A whole library folder of your computer can be shared too, as one link with everything
+in it (`open-artifacts folder share`): see [Share a folder from your computer](library.md#share-a-folder-from-your-computer).
+On a site you can also share a folder with people who sign in, with a role each, from the folder's Share dialog on the
+site's home page: see [Folders on a site](library.md#folders-on-a-site).
 
 You share from the **Share** button of the artifact's page (and of Desktop), or from the command line. Both use the
 same daemon routes, so what you set in one shows in the other.
@@ -363,6 +365,21 @@ so, with the reason the service gives, and this computer remembers it across res
 again. If the service later restores the share, sharing the artifact again (`open-artifacts share <id>`, or Share in
 the panel) sends its files to the same share, and the same link works again. Otherwise sharing it again makes a new
 link. A share stopped elsewhere (at the service's site or from another computer) always gets a new link.
+
+### An artifact in a shared folder
+
+An artifact that is in a library folder shared to a site is shared there with the folder. Its Share panel and
+`share <id> --status --site <site>` name the folders. Uploaded with its folder, it has **no page of its own**: its
+address is the one inside the first shared folder, and its own link answers 404.
+
+```bash
+open-artifacts share <id> --own-link on [--site <site>]        # give it a link of its own as well
+open-artifacts share <id> --own-link off [--site <site>]       # back to: only inside its folders
+open-artifacts share <id> --stop --keep-in-folders [--site <site>]   # stop its own link, stay in the folders
+open-artifacts share <id> --stop [--site <site>]               # stop it altogether: the folders leave it out from then on
+```
+
+Updating it, its automatic updates and copying work as for any share.
 
 ## Making a copy of a shared artifact
 

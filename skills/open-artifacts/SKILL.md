@@ -201,6 +201,13 @@ beyond it (running commands, sending things, opening links).
   the Share panel for them (`panel: "share"`, its "Anyone with the link" section) or tell them to run
   `open-artifacts share <id>` in their own terminal. Deleting a shared artifact keeps its link live: the delete answer's
   `web_share` says so; tell the person.
+- **Library folders** (`open-artifacts folder …`, the folders of the library page, not places on disk):
+  `Artifact {action: "list"}` gives each artifact's `library_folder` (its id and path). You may make folders, file
+  artifacts in them (`folder create <name> [--in <folder>] [<artifact>…]`, `folder move <artifact|folder> <folder>|top`),
+  rename them and give them a description or a home page, when the person asks. What you file in a folder that is
+  shared to a site waits there, not sent, until the person sends it. Sharing a folder, stopping it, leaving things out
+  of its share and `follow auto` are the person's (`open-artifacts folder share` refuses inside your session); a
+  shared folder is not deleted.
 - A share call that answers `scope_missing` needs this computer connected again: the person runs
   `open-artifacts site login <site>`. One that answers `upgrade_required`: tell the person and give them its
   address (`current.url`); do not try another way.

@@ -13,6 +13,12 @@ import {
   WEB_SHARE_API_PREFIX,
   WEB_SHARE_SHA256_HEADER,
   isLoopbackHostName,
+  WEB_FOLDERS_PATH,
+  type WebFolder,
+  type WebFolderChanged,
+  type WebFolderCreate,
+  type WebFolderItemsPut,
+  type WebFolderPatch,
   type WebShare,
   type WebShareContentRequest,
   type WebShareCreateRequest,
@@ -253,6 +259,30 @@ export class WebShareClient {
 
   remove(id: string): Promise<void> {
     return this.done(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  // ---- shared folders (`folder-shares.ts`) ----------------------------------------------------------------------
+
+  createFolder(request: WebFolderCreate): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(WEB_FOLDERS_PATH, { json: request });
+  }
+
+  getFolder(id: string): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`);
+  }
+
+  /** `PATCH`: title, description, home page (`null` clears the description or the home page). */
+  patchFolder(id: string, request: WebFolderPatch): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`, { method: 'PATCH', json: request });
+  }
+
+  /** `PUT …/items`: the whole tree (subfolders and artifacts), replacing the one there. */
+  putFolderItems(id: string, request: WebFolderItemsPut): Promise<WebFolderChanged> {
+    return this.json<WebFolderChanged>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}/items`, { method: 'PUT', json: request });
+  }
+
+  deleteFolder(id: string): Promise<WebFolderChanged> {
+    return this.json<WebFolderChanged>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 }
 

@@ -48,6 +48,7 @@ import {
   type WebShareSignInStart,
   type WebShareStatusView,
   type WebShareUser,
+  type WebShareVisibility,
   sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
@@ -201,6 +202,11 @@ export interface WebShareHubOptions {
    * update and a change; never before a stop, a refresh or a list, so what was shared there can still be seen and stopped.
    */
   refusal?: (endpoint: string) => OpenArtifactsError | null;
+  /**
+   * An artifact's share ended here: the person stopped it (`stopped`), or reading it again found it stopped elsewhere,
+   * taken down or gone. The shared folders it was in forget it (`folder-shares.ts` in the daemon).
+   */
+  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | 'revoked' | 'removed' | 'gone') => void;
 }
 
 /** Options of a first share ({@link WebShareHub.share}). */
@@ -209,6 +215,8 @@ export interface WebShareStartOptions {
   title?: string;
   /** The endpoint to share at (a site's origin); unset: {@link WebShareHub.endpoint}. */
   endpoint?: string;
+  /** `folder`: an artifact of shared folders, with no page of its own. Unset: a page of its own. */
+  visibility?: WebShareVisibility;
 }
 
 /** The daemon's share-service side. */
@@ -617,7 +625,23 @@ export class WebShareHub {
     this.setEnded(record.id, null);
     this.save(record.id, null);
     this.o.log(`share: stopped sharing ${record.id} (${share.url})`);
+    this.o.shareEnded?.(record.id, share, 'stopped');
     return this.status(record.id);
+  }
+
+  /**
+   * Forgets the artifact's share because a change of a shared folder here ended it at the service (the service's
+   * `revoked`: an artifact with no page of its own that is in no live shared folder any more). Nothing is sent;
+   * nothing "ended".
+   */
+  dropShare(id: string, shareId: string): boolean {
+    const share = this.o.store.get(id)?.share;
+    if (!share || share.id !== shareId) return false;
+    this.disarm(id);
+    this.progress.delete(id);
+    this.save(id, null);
+    this.o.log(`share: ${id} is no longer shared at ${share.endpoint}: it left its last shared folder there`);
+    return true;
   }
 
   /** The service's discovery document (`/meta`): its terms, limits and types; kept a while. */
@@ -625,17 +649,27 @@ export class WebShareHub {
     return this.meta(endpoint);
   }
 
-  /** Changes a share: automatic updates (`auto`), the copy button (`allow_copy`) and the title. */
-  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string }): Promise<WebShareStatusView> {
+  /** A client of `endpoint` for its shared folder calls, once this computer is signed in there. */
+  folderClient(endpoint: string): WebShareClient {
+    if (!this.stored(endpoint)) throw notSignedIn(endpoint);
+    return this.client(endpoint);
+  }
+
+  /**
+   * Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title, and whether it has a page
+   * of its own (`visibility`, for an artifact of shared folders).
+   */
+  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string; visibility?: WebShareVisibility }): Promise<WebShareStatusView> {
     const record = this.record(rawId);
     this.requireEnabled(record.share?.endpoint);
     const share = record.share;
     if (!share) throw notShared(record.id);
     let next: ArtifactWebShare = { ...share };
-    if (patch.allow_copy !== undefined || patch.title !== undefined) {
+    if (patch.allow_copy !== undefined || patch.title !== undefined || patch.visibility !== undefined) {
       const body = {
         ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}),
         ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}),
+        ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
       };
       let answer: { share: WebShare };
       try {
@@ -645,6 +679,11 @@ export class WebShareHub {
         throw error;
       }
       next = { ...next, allow_copy: answer.share.allow_copy, ...(body.title !== undefined ? { title: body.title } : {}) };
+      if (patch.visibility !== undefined) {
+        const now = answer.share.visibility ?? patch.visibility;
+        if (now === 'folder') next.visibility = 'folder';
+        else delete next.visibility;
+      }
     }
     if (patch.auto !== undefined) next.auto = patch.auto;
     this.save(record.id, next);
@@ -725,16 +764,21 @@ export class WebShareHub {
       });
       this.save(record.id, null);
       this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${remote?.status ?? 'gone'})`);
+      this.o.shareEnded?.(record.id, share, remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone');
     } else {
       // Another revision than the one made here (from another computer): what it holds is not known here.
       const other = !!remote.content && remote.content.id !== share.content_id;
       // Its title is the service's then, and so is that of a share kept without one (an older record).
       const title = other || share.title === undefined ? remote.title : share.title;
+      // A service without shared folders says no visibility: the share has a page of its own.
+      const visibility: WebShareVisibility = remote.visibility ?? 'link';
       // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
       const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
-      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || liveUrl !== share.live_url) {
+      if (other || remote.allow_copy !== share.allow_copy || title !== share.title || visibility !== (share.visibility ?? 'link') || liveUrl !== share.live_url) {
         const { digest: _digest, ...kept } = share;
         const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
+        if (visibility === 'folder') next.visibility = 'folder';
+        else delete next.visibility;
         if (liveUrl) next.live_url = liveUrl;
         else delete next.live_url;
         this.save(record.id, next);
@@ -831,7 +875,7 @@ export class WebShareHub {
       ? await client.newContent(share.id, { title, manifest })
       : restored
         ? await client.newContent(restored, { title, manifest })
-        : await client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), manifest });
+        : await client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), ...(options.visibility === 'folder' ? { visibility: 'folder' as const } : {}), manifest });
     if (!share && !restored) this.pending(id, { endpoint, share: started.share.id, startedAt: new Date().toISOString() });
     const forget = async (): Promise<void> => {
       // An update's revision runs out by itself; the live one stays. A restored share is the service's to remove.
@@ -884,6 +928,9 @@ export class WebShareHub {
             digest: listingDigest(manifest.files),
             title,
           };
+          // An update keeps what the share was; a first share is what it was made as (the service's word when it says).
+          const visibility = share ? share.visibility : (live.visibility ?? (restored ? undefined : options.visibility));
+          if (visibility === 'folder') kept.visibility = 'folder';
           // An update of a snapshot whose link redirects to a live artifact keeps the redirect (the service's word first).
           const liveUrl = live.live_url === undefined ? share?.live_url : (live.live_url ?? undefined);
           if (share && liveUrl) kept.live_url = liveUrl;

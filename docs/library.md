@@ -106,6 +106,107 @@ Past a limit the page says so and creates or moves nothing.
   `folders.json.broken-<time>` (so you can recover it by hand) and starts a new one. No artifact is lost: they show at the
   top level until you file them again.
 
+## A description, a home page and a source
+
+A folder of your computer's library can carry more than a name. Each of these is optional, and none moves a file.
+
+- **A description**: plain text, up to 2,000 characters.
+- **A home page**: one of the artifacts directly in the folder, the one a shared copy of the folder opens first.
+  Moving that artifact out, or putting it in the trash, leaves the folder without one.
+- **A source**: a project (a folder on disk where agent sessions work) or one agent session. The source's artifacts that
+  are in no folder are **suggested** for the folder; you file one by moving it in, or pass over it so it is not
+  suggested again. Made with a source and no artifacts named, the folder takes the source's artifacts that are in no
+  folder yet.
+- **Follow**: what the source's new artifacts do. `suggest` (the default) suggests them, `auto` files each new one in
+  the folder by itself (the first folder that follows its source, when it is in no folder yet), `off` does neither.
+  `auto` is yours to set: an agent cannot.
+
+```bash
+open-artifacts folder create "Q3 review" --description "Numbers and the deck" --project .   # this project's artifacts
+open-artifacts folder create "Spike" --session <id> --harness claude-code --follow auto
+open-artifacts folder describe <id> "What it is for"     # empty text clears it
+open-artifacts folder home <id> <artifact>               # or: none
+open-artifacts folder follow <id> off|suggest|auto
+open-artifacts folder suggestions <id>                    # folder dismiss <id> <artifact>… passes over them
+```
+
+## Share a folder from your computer
+
+A folder of your computer's library can be shared to a site as **one link**, with everything inside it: its artifacts
+and its subfolders, at any depth. It is shared the way a site takes folders:
+
+- **To a share service, as snapshots.** Each artifact not on the service yet is uploaded with **no page of its own**:
+  it opens only inside the folder's link (`<share page>/f/<id>`). An artifact you had shared on its own already is used
+  as it is and keeps its own link. Then the folder's tree goes: its name, description, home page and subfolders. Anyone
+  with the folder's link can open each artifact in it.
+- **To a live site.** The folder becomes one of your folders on the site (see [A folder from your
+  computer](#a-folder-from-your-computer)): its artifacts not live there yet are published first, and who may open it is
+  the site's sharing, set there or from here.
+
+A site that does not take folders says so (`folders_unsupported`) and nothing is sent. Sharing, updating and stopping a
+folder are yours: an agent's session cannot.
+
+```bash
+open-artifacts folder share <id> --site <site>             # says what goes, then asks; --yes skips the question
+open-artifacts folder share <id> --site <site> --sync live --access link --role viewer
+open-artifacts folder share <id> --update                   # send what changed since
+open-artifacts folder share <id> --auto on|off              # automatic updates
+open-artifacts folder share <id> --exclude <artifact|folder>… [--site <site>]   # keep it here, leave it out there
+open-artifacts folder share <id> --include <artifact|folder>…
+open-artifacts folder share <id> --status [--fresh]
+open-artifacts folder share <id> --stop --site <site>
+```
+
+- **What changed.** A shared folder is **behind** when its name, description, home page, tree or one of its artifacts
+  changed since it was sent; `folder show` says so, and how many artifacts are **not sent yet**. `--update` sends it
+  all. With **automatic updates** on, what you change goes by itself about 30 seconds after you stop.
+- **What an agent does waits.** An artifact an agent files in a shared folder, or makes there, is not sent: it waits
+  until you send the folder. A folder that follows its source with `auto` is the exception: what it files goes with the
+  next automatic update.
+- **A folder inside a shared folder** is shared with it. It can be shared on its own as well: then each artifact in it
+  is in both links, and stopping one share leaves the other.
+- **Leaving something out.** `--exclude` keeps an artifact or a subfolder in the folder here and out of the folder's
+  share on that site, from the next send.
+- **An artifact's own Share panel** names the shared folders it is in. One with no page of its own can be given one
+  (`open-artifacts share <id> --own-link on`), and one with its own link can stop only that link and stay in the
+  folders (`open-artifacts share <id> --stop --keep-in-folders`). Stopping its share altogether leaves it out of the
+  folders' shares on that site from then on.
+- **Stopping** a snapshot folder takes its link down; its artifacts with no page of their own end with it, those with
+  a link of their own stay. On a live site the folder becomes yours alone again and stays in your library there.
+
+## Moving into or out of a shared folder
+
+Moving an artifact or a folder into a shared folder shares it; moving it out takes it off. So a move that joins or
+leaves a shared folder asks first: it names the sites and says, for each, whether the thing joins or leaves the
+folder there. On the command line:
+
+```bash
+open-artifacts folder move <artifact|folder> <folder>|top            # asks at the terminal
+open-artifacts folder move <artifact|folder> <folder> --yes           # moved; what joins waits, not sent
+open-artifacts folder move <artifact|folder> <folder> --yes --publish # moved and sent now
+```
+
+- What leaves a shared folder is taken off its site at once (an artifact with no page of its own ends there).
+- What joins one waits, not sent, unless you say `--publish`; it goes with the next send.
+- A move that joins or leaves no shared folder just happens. A move asked from an agent's session is never asked and
+  never sent: it only moves, and what joins waits for you.
+- An artifact in the **trash** leaves every shared copy at once; restored, it goes back to each.
+- A folder that is shared, or holds a shared folder, cannot be deleted (`folder_shared`): stop its share first
+  (`open-artifacts folder share <id> --stop --site <site>`).
+
+## The command line
+
+```bash
+open-artifacts folder list                                # every folder, as a tree
+open-artifacts folder show <id>                           # its artifacts, subfolders, shares and suggestions
+open-artifacts folder create <name> [--in <folder>] [<artifact>…]
+open-artifacts folder rename <id> <name>
+open-artifacts folder move <artifact|folder> <folder>|top
+open-artifacts folder delete <id> [--up]                  # --up: what it holds moves up a level
+```
+
+Each takes `--json`.
+
 ## Folders on a site
 
 On a [site](hosting.md) you run or belong to, the home page's **Artifacts** tab is this same library page, so making,
@@ -117,11 +218,25 @@ can be **shared**, and what is in a shared folder follows it.
   the top level of the site's list.
 - **Where things start.** **New** on the site has **New folder** only: an artifact comes onto a site by **Upload** (or
   by an agent publishing it), and it starts at the top level. Put it in a folder with **Move to** or by dragging.
-- **A folder's address** is `/f/<id>` on the site (`https://artifacts.example.com/f/fld_…`). The folder's page opens
-  there, a reload stays in it, and the browser's Back button goes back to the list. **Copy link** in the folder's menu
-  copies it. Someone who is not signed in is taken to sign in first and comes back to it. Someone who has no access
-  to the folder, or when there is no such folder, gets one page saying "This folder is not shared with you" (it does not
-  say which).
+- **A folder's address** is `/f/<id>` on the site (`https://artifacts.example.com/f/fld_…`). **Copy link** in the
+  folder's menu copies it. Without a home page (below), the folder's page in the library opens there, a reload stays in
+  it, and the browser's Back button goes back to the list. Someone who is not signed in and has no guest standing is
+  taken to sign in first and comes back to it. Someone who has no access to the folder, or when there is no such
+  folder, gets one page saying "This folder is not shared with you" (it does not say which).
+- **A home page and a description.** The folder's owner can give it a description (up to 2,000 characters) and choose
+  one of the artifacts directly in it as its home page. With a home page, `/f/<id>` opens that artifact in the reading
+  view; `/f/<id>?list` still opens the list. Moving the home page's artifact out of the folder, or trashing or deleting
+  it, leaves the folder without one (restoring it from the trash does not bring it back).
+
+### The reading view
+
+`/f/<id>/<artifact id>` opens one artifact of the folder as `/a/<artifact id>` opens it (the same editor, role and
+comments), with the folder beside it: the folder's name (a link to `/f/<id>`), **All contents** (`/f/<id>?list`), and the
+folder's tree, with subfolders that open and close. Each artifact is a link, so moving between them works with scripts
+off. In a narrow window the tree is a drawer, opened from a bar that also shows the position ("3 of 12") and
+**Previous** / **Next**. The tree lists only what you can open. An artifact that is not in the folder, or that you
+cannot open, takes you back to `/f/<id>`. A link to the folder pasted in a chat shows no preview of it: the page's
+title is just "Folder".
 
 ### What a card's menu offers
 
@@ -150,16 +265,39 @@ Share panel, for a folder:
    by email address only, the field says so and refuses a whole domain before anything is sent; on one that names
    nobody, there is no field. Someone added before whose kind the site no longer allows is greyed, says they no longer
    have access, and offers only Remove.
-2. **General access.** **Restricted**: only the people added can open it. **Anyone with the link**: a person who is
-   signed in and opens one of its links gets that link's role. There is no public access for a folder.
+2. **General access.** **Restricted**: only the people added can open it. **Anyone with the link**: whoever opens one
+   of its links gets that link's role (see [Guests on a folder's link](#guests-on-a-folders-link)). There is no public
+   access for a folder.
 3. **Invite links.** With **Anyone with the link**, each role (**Can view**, **Can comment**, **Can edit**) has a link:
    **Copy link**, and in its menu **Turn off link** / **Turn on link** and **Reset link**. Reset gives a new address;
    the old one stops working and the people who joined with it lose access. A link gives at most what the site's
    operator allows (`OA_LINK_MAX_ROLE`).
 
 Only the folder's owner (and the site's admins) changes this; anyone else who can open the folder sees who has access,
-and "Your role here: …". Whoever opens a folder's link must be signed in: an anonymous visitor signs in first and comes
-back to the link, which then takes them to the folder's page (`/f/<id>`).
+and "Your role here: …". A signed-in person who opens a folder's link is taken to the folder's page (`/f/<id>`).
+
+### Guests on a folder's link
+
+On a site that lets guests in (the default; [`OA_GUESTS`](hosting.md#roles-and-sharing)), someone who is not signed in
+and opens a folder's link is asked for a name, as at an artifact's link, and becomes a **guest** of that folder: they
+get the link's role (at most what the site allows) on everything in it, at any depth, and are taken to `/f/<id>`. The
+browser keeps one guest cookie per folder. A guest has no library of their own: without a home page they get a plain
+list of the folder's contents beside its tree. They lose access when the link is turned off or reset, when the folder
+goes back to **Restricted**, or when the owner removes them.
+
+The folder's Share dialog lists, for its owner, the guests and the signed-in people who came in by a link, each with
+**Remove**. With `OA_GUESTS=false` a folder's link needs a signed-in person: an anonymous visitor signs in first and
+comes back to the link.
+
+### A folder from your computer
+
+Your computer can put one of its library's folders on a site you are linked to (the site says
+`features.folders` when it can). The site keeps it as one of your folders there, with its subfolders, name, description
+and home page, and files your artifacts in it. Sending it again brings that folder up to date instead of making a second
+one, and changes only what came from your computer: what others put in it stays. A subfolder no longer sent goes as a
+deleted folder does (what it holds moves up a level). An artifact you took out of the folder on your computer goes to
+the top level of your library on the site, unless it was moved elsewhere there since. Its sharing is the site's: set it in its Share dialog or from the
+computer. Stopping it makes the folder yours alone again; it stays in your library on the site.
 
 ### What a shared folder gives
 
@@ -206,7 +344,8 @@ else put in goes back to the top level of its owner's list when the folder was a
 
 ### Limits on a site
 
-- A folder's link needs a signed-in person: anonymous visitors cannot open a folder, and a folder cannot be public.
+- A folder cannot be public. With `OA_GUESTS=false`, a folder's link needs a signed-in person.
+- A guest of a folder sees the folder's artifacts but not the library page, search or the **Trash**.
 - Adding someone to a folder does not send them an e-mail, and a plugin that sends invitations is not told (see
   [Plugins](plugins.md#guarded-actions)); tell them the folder's address.
 - Making an artifact from the library page, an agent's `library_folder` and the site's MCP tools do not know folders
@@ -214,11 +353,14 @@ else put in goes back to the top level of its owner's list when the folder was a
 
 ## Agents
 
-Folders are yours to arrange: an agent does not file artifacts in folders unless you ask. The agent's `Artifact` tool has
-one folder parameter, `library_folder` (a folder id, `fld_…`), for making an artifact in a folder you named or whose page
-you made it from (`Artifact {action: "publish", type_url, title, library_folder}`); it is not where the files go (that is
-`folder`), it works on this computer's library only (a site's tools do not take it), and a folder that does not exist is refused before anything is made.
-Arranging (making, moving, renaming and deleting folders) has no tool; a program that talks to the daemon's Library API
-can do it (`folders`, `folders.create`, `folders.update`, `folders.delete`, `folders.move`, and `folderId` of
-`artifacts.create`). See [How agents use Open
-Artifacts](agent-guide.md) and the [Harness API](spec/harness-api.md#library-folders).
+Folders are yours to arrange: an agent does not file artifacts in folders unless you ask. `Artifact {action: "list"}`
+gives each artifact's `library_folder` (its id and its path of names). The agent's `Artifact` tool has one folder
+parameter, `library_folder` (a folder id, `fld_…`), for making an artifact in a folder you named or whose page you made
+it from (`Artifact {action: "publish", type_url, title, library_folder}`); it is not where the files go (that is
+`folder`), it works on this computer's library only (a site's tools do not take it), and a folder that does not exist
+is refused before anything is made. Arranging (making, moving, renaming, describing folders) goes through
+`open-artifacts folder …` or the daemon's Library API (`folders`, `folders.create`, `folders.update`, `folders.delete`,
+`folders.move`, `folders.suggestions`, and `folderId` of `artifacts.create`). Inside an agent's session, sharing a
+folder, stopping it, leaving things out of its share and `follow auto` are refused, a move is never asked and never
+sent, and what the agent files in a shared folder waits for you. See [How agents use Open Artifacts](agent-guide.md)
+and the [Harness API](spec/harness-api.md#library-folders).

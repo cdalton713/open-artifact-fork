@@ -803,6 +803,8 @@ export interface WebFolderItem {
   /** Its address inside the folder (`<share origin>/f/<folder id>/<share id>`). */
   url: string;
   updated_at: string;
+  /** The snapshot was turned into a live artifact on the same site: `url` redirects to this address. Absent: it was not. */
+  live_url?: string;
 }
 
 /** A shared folder at the share service. */

@@ -19,7 +19,9 @@
  *
  * What it says for the account is steered with {@link FakeHost.capabilities} (`hello.capabilities`: a plan without
  * live artifacts refuses `import` with 403 `upgrade_required`), {@link FakeHost.guests} (`false`: links only for people
- * signed in) and {@link FakeHost.siteName} (`hello.site.name`).
+ * signed in) and {@link FakeHost.siteName} (`hello.site.name`). With {@link FakeHost.folders} (and `share`) on it
+ * takes library folders shared from the computer (`link.folders`, `link.folders.stop`, `link.folder.share`) with the
+ * real host's checks: the `share` scope for each, only the person's own artifacts (404), one folder per key.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -66,6 +68,21 @@ export interface FakeArtifact {
   type: string;
   title: string;
   files: Map<string, Buffer>;
+}
+
+/** A folder of the person's tree on the fake host, put from the computer (`link.folders`). */
+export interface FakeFolder {
+  id: string;
+  /** The computer's folder id; `null` once stopped (no longer the computer's folder). */
+  key: string | null;
+  name: string;
+  description: string;
+  home: string | null;
+  /** Subfolders: key → { site id, name, parent key }. */
+  folders: Map<string, { id: string; name: string; parent: string | null }>;
+  items: Array<{ artifact: string; folder: string | null }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** An artifact's sharing on the fake host. */
@@ -176,6 +193,16 @@ export class FakeHost {
   guests = true;
   /** `hello.site.name`: the name the site gives itself. */
   siteName: string | null = null;
+  /** Takes library folders from the computer (`features.folders`, with {@link share}). */
+  folders = false;
+  /** The folders put from the computer, by their id on the site. */
+  readonly siteFolders = new Map<string, FakeFolder>();
+  /** Every `link.folders` body, in order. */
+  readonly folderPuts: Array<Record<string, unknown>> = [];
+  /** Every artifact id a `link.folders` put named in `remove`, in order. */
+  readonly removedFromFolders: string[] = [];
+  /** `<folder id> <artifact id>`: what the computer filed in a folder and has not removed. */
+  private readonly filedByComputer = new Set<string>();
   /** `link.unpublish` answers 500 this many more times. */
   failUnpublish = 0;
   private serial = 0;
@@ -297,7 +324,7 @@ export class FakeHost {
       lan: false,
       links,
       guests: sharing.guests.map(({ link, ...guest }) => ({ ...guest, active: !!sharing.links[link]?.on && linksOn })),
-      cloud: { url: `${this.url}/a/${id}`, access: sharing.access, owner: { id: this.user.id, name: this.user.name }, members: sharing.members.map((m) => ({ ...m })), canManage: true, settings: { ...sharing.settings } },
+      cloud: { url: `${this.url}/${this.siteFolders.has(id) ? 'f' : 'a'}/${id}`, access: sharing.access, owner: { id: this.user.id, name: this.user.name }, members: sharing.members.map((m) => ({ ...m })), canManage: true, settings: { ...sharing.settings } },
     };
   }
 
@@ -395,7 +422,97 @@ export class FakeHost {
   private helloCapabilities(): Record<string, unknown> | null {
     if (this.capabilities) return this.capabilities;
     if (this.guests) return null;
-    return { live: { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], guests: false } };
+    return { live: { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], ...(this.folders ? { folders: true } : {}), guests: false } };
+  }
+
+  /** `link.folders`, `link.folders.stop` and `link.folder.share`, with the real host's checks. */
+  private folderRoute(
+    route: string,
+    req: IncomingMessage,
+    url: URL,
+    bearer: string,
+    body: () => Record<string, unknown>,
+    json: (status: number, body: unknown) => void,
+    fail: (status: number, code: string, message: string) => void,
+  ): void {
+    if (!this.share || !this.folders) return fail(404, 'not_found', `${route}: no such route`);
+    if (!(this.scopes.get(bearer) ?? []).includes('share')) {
+      return json(403, { code: 'scope_missing', message: 'This computer was connected to the site before it could change sharing from here, so it may not.' });
+    }
+    const byKey = (key: unknown): FakeFolder | null => [...this.siteFolders.values()].find((f) => typeof key === 'string' && f.key === key) ?? null;
+    if (route === 'folders') {
+      const ask = body();
+      this.folderPuts.push(ask);
+      if (typeof ask.key !== 'string' || !ask.key || typeof ask.name !== 'string' || !Array.isArray(ask.folders) || !Array.isArray(ask.items)) {
+        return fail(400, 'invalid_argument', 'key, name, folders and items.');
+      }
+      const subs = ask.folders as Array<{ key: string; name: string; parent: string | null }>;
+      const keys = new Set(subs.map((f) => f.key));
+      for (const sub of subs) if (sub.parent !== null && !keys.has(sub.parent)) return fail(400, 'invalid_argument', `Unknown parent ${sub.parent}.`);
+      const items = ask.items as Array<{ artifact: string; folder: string | null }>;
+      for (const item of items) {
+        if (!this.artifacts.has(item.artifact)) return fail(404, 'not_found', `No artifact ${item.artifact} of yours on this site.`);
+        if (item.folder !== null && !keys.has(item.folder)) return fail(400, 'invalid_argument', `Unknown folder ${item.folder}.`);
+      }
+      const now = new Date().toISOString();
+      let folder = byKey(ask.key);
+      const created = !folder;
+      if (!folder) {
+        folder = { id: `fld_${randomBytes(6).toString('hex')}`, key: ask.key, name: ask.name, description: '', home: null, folders: new Map(), items: [], createdAt: now, updatedAt: now };
+        this.siteFolders.set(folder.id, folder);
+        const access = ask.access as { general?: unknown; role?: unknown } | undefined;
+        if (access?.general === 'link' || access?.general === 'restricted') {
+          const sharing = this.sharingOf(folder.id);
+          sharing.access = access.general;
+        }
+      }
+      // `remove`: filed here before, in the folder no longer; each still in it goes to the top level.
+      const removed = Array.isArray(ask.remove) ? (ask.remove as unknown[]).filter((r): r is string => typeof r === 'string') : [];
+      this.removedFromFolders.push(...removed);
+      const kept = new Map<string, { id: string; name: string; parent: string | null }>();
+      for (const sub of subs) kept.set(sub.key, { id: folder.folders.get(sub.key)?.id ?? `fld_${randomBytes(6).toString('hex')}`, name: sub.name, parent: sub.parent });
+      Object.assign(folder, {
+        name: ask.name,
+        description: typeof ask.description === 'string' ? ask.description : '',
+        home: typeof ask.home === 'string' ? ask.home : null,
+        folders: kept,
+        items: [
+          ...items.map((i) => ({ artifact: i.artifact, folder: i.folder })),
+          // What the computer did not list and did not remove stays (others' and what it never filed).
+          ...folder.items.filter((i) => !items.some((n) => n.artifact === i.artifact) && !removed.includes(i.artifact) && !this.filedByComputer.has(`${folder!.id} ${i.artifact}`)),
+        ],
+        updatedAt: now,
+      });
+      for (const i of items) this.filedByComputer.add(`${folder.id} ${i.artifact}`);
+      for (const r of removed) this.filedByComputer.delete(`${folder.id} ${r}`);
+      return json(created ? 201 : 200, { folder: { id: folder.id, url: `${this.url}/f/${folder.id}` }, folders: Object.fromEntries([...kept].map(([key, sub]) => [key, sub.id])), created });
+    }
+    if (route === 'folders.stop') {
+      const folder = byKey(body().key);
+      if (!folder) return fail(404, 'not_found', 'No such folder of yours on this site.');
+      folder.key = null;
+      this.sharing.delete(folder.id);
+      return json(200, {});
+    }
+    // folder.share
+    const id = req.method === 'GET' ? url.searchParams.get('id') : body().id;
+    const folder = typeof id === 'string' ? this.siteFolders.get(id) : undefined;
+    if (!folder) return fail(404, 'not_found', 'No such folder of yours on this site.');
+    const view = (): Record<string, unknown> => {
+      const v = this.shareView(folder.id) as unknown as { links: unknown; cloud: Record<string, unknown> };
+      return { id: folder.id, name: folder.name, links: v.links, cloud: { ...v.cloud }, inherited: [] };
+    };
+    if (req.method === 'GET') return json(200, view());
+    const ask = body();
+    if (ask.access === 'public') return fail(400, 'invalid_argument', 'A folder is restricted or link.');
+    try {
+      this.changeSharing(folder.id, ask);
+    } catch (error) {
+      if (error instanceof HostFailure) return fail(error.status, error.code, error.message);
+      throw error;
+    }
+    this.shareChanges.push(ask);
+    return json(200, view());
   }
 
   private issue(scopes: string[] = ['link']): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
@@ -479,11 +596,15 @@ export class FakeHost {
           version: '0.12.3',
           user: this.user,
           limits: { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 },
-          ...(this.pages || this.follows || this.share ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}) } } : {}),
+          ...(this.pages || this.follows || this.share ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}), ...(this.share && this.folders ? { folders: 1 } : {}) } } : {}),
           ...(this.helloCapabilities() ? { capabilities: this.helloCapabilities() } : {}),
           ...(this.siteName ? { site: { name: this.siteName } } : {}),
           scopes: this.scopes.get(bearer) ?? ['link'],
         });
+      case 'folders':
+      case 'folders.stop':
+      case 'folder.share':
+        return this.folderRoute(route, req, url, bearer, body, json, fail);
       case 'share': {
         if (!this.share) return fail(404, 'not_found', `${route}: no such route`);
         if (!(this.scopes.get(bearer) ?? []).includes('share')) {

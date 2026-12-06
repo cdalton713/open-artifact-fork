@@ -26,6 +26,7 @@
  *   open-artifacts publish <id|folder> [--remote <name>]  publish an artifact (a folder not added yet is added first); unpublish <id> takes it off
  *   open-artifacts site list | status | add <url> | remove | default | login | logout | enable | disable   the sites (cli-share.ts)
  *   open-artifacts share <id> --site <site> [...] | --update | --status | --stop [--site <site>]   shares on any site (cli-share.ts)
+ *   open-artifacts folder list | show | create | rename | describe | home | follow | move | delete | share   library folders (cli-folders.ts)
  *   open-artifacts --version | -v                         print this runtime's version (as the single-file executable does)
  */
 
@@ -55,6 +56,7 @@ import { isAddress, loadTypePackage, packType, previewText, typeSourceOf } from 
 import { skillCommand } from '../cli-skill.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
 import { accountCommand, shareCommand, siteCommand, type ShareCommandIo } from '../cli-share.ts';
+import { folderCommand } from '../cli-folders.ts';
 import { doctorText, runDoctor } from '../doctor.ts';
 import { DOCTOR_CHECKS } from '../doctor-checks.ts';
 import { runStdioBridge } from '../stdio-bridge.ts';
@@ -153,11 +155,22 @@ open-artifacts site login <site> [--sync snapshot|live] [--no-browser] | logout 
 open-artifacts share <id|url> --site <site> [--sync snapshot|live] [--access link|restricted|public]
                      [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes]   share it on a site
 open-artifacts share <id|url> --update | --status | --stop [--site <site>]   on a site; share list --site <site>
+open-artifacts share <id|url> --stop --keep-in-folders | --own-link on|off [--site <site>]   in a shared library folder:
+                                                     only its own link stops, or it gets one again
+open-artifacts folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]]
+                     [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…]   library folders
+open-artifacts folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
+open-artifacts folder move <folder|artifact> <folder>|top [--yes] [--publish] | delete <id> [--up]
+open-artifacts folder suggestions <id> | dismiss <id> <artifact>…   its source's artifacts suggested for it
+open-artifacts folder share <id> [--site <site>] [--sync snapshot|live] [--update] [--auto on|off] [--yes]
+                     | --status | --stop | --exclude|--include <item>… [--site <site>]   share a folder on a site: one link
 open-artifacts --version | -v                         print this runtime's version
 publish, unpublish and remote add / remove / default / auto are the person's decisions: run inside an agent's session,
 they are refused, and the agent asks the person instead (so are harness add / remove, runtime update / pin / policy,
 types enable / disable / trust / untrust / install / update / uninstall, account login, site add / remove / default /
-login / logout / enable / disable, and share, except --status, --refresh and share list).`;
+login / logout / enable / disable, share, except --status, --refresh and share list, folder share, except --status,
+and folder follow auto). Inside an agent's session, what is filed in a shared folder waits there, not sent, for the
+person.`;
 
 /** Takes `--name <value>` out of the arguments. */
 function flag(name: string): string | undefined;
@@ -717,7 +730,12 @@ function shareIo(): ShareCommandIo {
       const state = await ensureDaemon();
       const answer = await api<T & { code?: unknown; message?: unknown; fix?: unknown }>(state, name, body, { headers: whoHeaders(), ...(query ? { query } : {}) });
       if (answer && typeof answer === 'object' && typeof answer.code === 'string' && typeof answer.message === 'string') {
-        throw Object.assign(new Error(answer.message), { code: answer.code, ...(typeof answer.fix === 'string' ? { fix: answer.fix } : {}) });
+        throw Object.assign(new Error(answer.message), {
+          code: answer.code,
+          ...(typeof answer.fix === 'string' ? { fix: answer.fix } : {}),
+          // A move into or out of a shared folder: what it changes, for the person to confirm.
+          ...((answer as { preview?: unknown }).preview !== undefined ? { preview: (answer as { preview?: unknown }).preview } : {}),
+        });
       }
       return answer;
     },
@@ -1206,6 +1224,9 @@ async function main(): Promise<void> {
       return shareCommand(sub, shareIo()).catch(shareFailed);
     case 'site':
       return siteCommand(sub, shareIo()).catch(shareFailed);
+    case 'folder':
+    case 'folders':
+      return folderCommand(sub, { ...shareIo(), agent: AGENT ? { harness: AGENT.harness, session: AGENT.session } : null, cwd: process.cwd() }).catch(shareFailed);
     case 'publish':
       return publish(sub);
     case 'import':

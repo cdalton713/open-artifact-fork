@@ -83,7 +83,8 @@ person's page for their shares, `<endpoint>/account` (**Manage all shares**).
 | `PUT <upload_url>/<path>` | One file, with `x-oa-sha256`. At most 6 at a time, retried on a lost connection, a server failure, `rate_limited` (after `retry-after`), `checksum_mismatch` and a timeout. |
 | `PUT …/preview` | A PNG or JPEG of at most 1 MiB (sent only when the artifact has a fresh thumbnail in one of them). |
 | `POST …/commit` | Makes the revision live. `incomplete` names the `missing` files, which are sent and the commit tried again. |
-| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`, `live_url`), stop, list. |
+| `GET`, `PATCH`, `DELETE /shares/<id>`; `GET /shares[?all=1]` | Read, change (`title`, `allow_copy`, `live_url`, `visibility`), stop, list. |
+| `POST /folders`, `GET /folders[?all=1]`, `GET`, `PATCH`, `DELETE /folders/<id>`, `PUT /folders/<id>/items` | Shared folders: see [Shared folders](#shared-folders). |
 
 `live_url` is sent when the person turns a snapshot into a live artifact on the same site, and its page should then
 redirect there (the address on the site's live origin), and `null` when it is turned back. A service from before the
@@ -101,6 +102,35 @@ one id never has two files at `_blob/<id>`. A path is refused (and left out by t
 512 bytes of UTF-8, starts or ends with `/`, has an empty, `.` or `..` segment or one starting with a dot, has a
 backslash or control character, or starts with `_oa/` or `_share/` (in any case). Two paths that are equal lowercased
 and in Unicode NFC cannot both be shared.
+
+## Shared folders
+
+A library folder of this computer is shared to a service that takes folders (its discovery document says
+`snapshot.folders`; `GET /me` then has `limits.folders` and `usage.folders`) as one link with everything in it
+(`folders.share*`, [Harness API](harness-api.md#sharing-a-folder)). The client:
+
+1. Uploads each artifact of the tree that has no share there yet as a share with `visibility: "folder"` in
+   `POST /shares`: it has no page of its own (its page, copy link and player answer 404) and opens only inside the
+   folders it is in. An artifact shared there already is used as it is. Its record keeps that share as its `share`,
+   with `visibility: "folder"`, so updating it and its automatic updates work as for any share.
+2. Sends the tree: `POST /folders` (`WebFolderCreate`: `title`, `description`, `home` (a share id), `folders` (each
+   subfolder's `key`, the library folder id, its `name` and `parent` key), `items` (each artifact's `share` and the
+   `folder` key it is in)) the first time, then `PATCH /folders/<id>` (`title`, `description`, `home`) and
+   `PUT /folders/<id>/items` (the whole tree). A folder the service no longer has (`not_found`, or `conflict` when it
+   is not live) is made anew.
+3. Forgets what the service ended: `PUT …/items` and `DELETE /folders/<id>` answer `{ folder, revoked }`, the shares
+   with no page of their own that are in no live folder any more; the client clears them from their records.
+
+The folder's link is `<share origin>/f/<id>`, an artifact inside it `<share origin>/f/<id>/<share id>`. What is kept is
+the folder's record in `folders.json` (`FolderRecord.shares[<site>]`: the service's folder id and URL, `members`
+(artifact id → share id), `folders` (key → name), `excluded`, `sent` (what the last send had), `auto`, `allow_copy`).
+A share given a link of its own (`PATCH` `visibility: "link"`) keeps it when its folders stop; one stopped with
+`keepInFolders` goes back to `visibility: "folder"`. An artifact whose own share is stopped altogether is left out of
+the folders' shares at that service from then on (`excluded`).
+
+Refusals of the service pass through: `quota_exceeded` with `limit: "folders"`, `too_large` with `limit`
+`folder_items`, `folder_folders` or `folder_depth` (`WEB_FOLDER_LIMITS`: 50 folders, 500 artifacts, 200 subfolders, 8
+levels), `not_found` or `conflict` with `share`.
 
 ## The copy link
 
