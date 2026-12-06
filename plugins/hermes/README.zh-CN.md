@@ -8,11 +8,11 @@
 
 ## 安装
 
-需要支持插件的 Hermes Agent、Python 3.9 及以上、Node.js 22.18 及以上。发布包 `open-artifacts-plugins.zip` 里的 `hermes/` 文件夹自带 Open Artifacts 运行时（`skills/open-artifacts/`），插件用 PATH 上的 `node` 运行它，不用再装别的。没有自带运行时的文件夹（比如源码检出里的这一个）会运行 PATH 上的 `open-artifacts` 命令（`npm install -g @openartifactsai/cli`）。设置了 `OPEN_ARTIFACTS_CLI` 时以它为准。
+需要支持插件的 Hermes Agent、Git、Python 3.9 及以上、Node.js 22.18 及以上。[预构建的插件仓库](https://github.com/openartifactsai/open-artifacts-hermes)自带 Open Artifacts 运行时（`skills/open-artifacts/`），插件用 PATH 上的 `node` 运行它，不用再装别的。没有自带运行时的文件夹（比如源码检出里的这一个）会运行 PATH 上的 `open-artifacts` 命令（`npm install -g @openartifactsai/cli`）。设置了 `OPEN_ARTIFACTS_CLI` 时以它为准。
 
 ```bash
-# 1. 插件：把解压出的 hermes/ 文件夹链接为 ~/.hermes/plugins/open-artifacts
-ln -s /path/to/open-artifacts-plugins/hermes ~/.hermes/plugins/open-artifacts
+# 1. 插件：把预构建仓库克隆为 ~/.hermes/plugins/open-artifacts
+git clone --depth 1 https://github.com/openartifactsai/open-artifacts-hermes ~/.hermes/plugins/open-artifacts
 hermes plugins enable open-artifacts
 
 # 2. 允许它在 gateway 会话里发起新一轮（页面上的评论要用到）
@@ -22,13 +22,24 @@ hermes config set plugins.entries.open-artifacts.allow_gateway_injection true
 node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
 ```
 
-从源码检出安装时，改为链接 `plugins/hermes`，第 3 步用同样的参数运行 `open-artifacts skill install …`。
+请用克隆，不要运行 `hermes plugins install openartifactsai/open-artifacts-hermes`：这条命令的安全扫描会把运行时里压缩过的文件判为混淆代码，拦下安装（Hermes Agent 0.23.4）。
+
+没有 Git 时，从 [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) 下载 `open-artifacts-plugins.zip`，解压到一个长期保留的位置，改为链接其中的 `hermes/` 文件夹（`ln -s /path/to/open-artifacts-plugins/hermes ~/.hermes/plugins/open-artifacts`）。从源码检出安装时，链接 `plugins/hermes`，第 3 步用同样的参数运行 `open-artifacts skill install …`。
 
 正在运行的 gateway 在插件启用时就会加载它；启用前已经开着的会话，从下一个会话起才看到这些工具。不做第 2 步，工具照样能用，评论会等到会话的下一轮。
 
+## 升级
+
+```bash
+git -C ~/.hermes/plugins/open-artifacts pull
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+```
+
+第二行就是再做一遍第 3 步，让 skill 跟上新版本。然后重启 gateway，或者开一个新会话。链接的是 ZIP 里的文件夹时，把解压目录在原路径换成新版 ZIP 里的，再运行第二行。
+
 ## 从 `open-artifact` 换过来
 
-0.22 及以前插件链接在 `~/.hermes/plugins/open-artifact`，skill 是 `/open-artifact`。换之前它照常能用：它启动的运行时会自己更新到最新的 `@openartifactsai/cli`（见[Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)）。换装：关掉旧插件，删掉它的链接和 skill，再用新 ZIP 按[安装](#安装)做一遍：
+0.22 及以前插件链接在 `~/.hermes/plugins/open-artifact`，skill 是 `/open-artifact`。换之前它照常能用：它启动的运行时会自己更新到最新的 `@openartifactsai/cli`（见[Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)）。换装：关掉旧插件，删掉它的链接和 skill，再按[安装](#安装)做一遍：
 
 ```bash
 hermes plugins disable open-artifact

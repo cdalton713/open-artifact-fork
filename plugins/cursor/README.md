@@ -5,27 +5,36 @@ and comment. Type `/open-artifacts slides …`, `design …`, `whiteboard …`, 
 
 ## Install
 
-With Node.js 22.18+ installed, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
-and extract it. For a first install, copy the `cursor/` folder into Cursor's local plugins.
+With Node.js 22.18+ and Git installed, clone the [prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-cursor)
+into Cursor's local plugins. Nothing is downloaded by hand:
 
 ```bash
 mkdir -p ~/.cursor/plugins/local
-cp -R "/path/to/open-artifacts-plugins/cursor" ~/.cursor/plugins/local/open-artifacts
+git clone --depth 1 https://github.com/openartifactsai/open-artifacts-cursor ~/.cursor/plugins/local/open-artifacts
 ```
 
-Run **Developer: Reload Window**. The extracted bundle also includes the Cursor team marketplace catalog at
-`.cursor-plugin/marketplace.json`.
+Run **Developer: Reload Window**. The repository's root is the plugin (`.cursor-plugin/plugin.json`); Cursor's own
+import of a Git repository (a team marketplace, for one) was not checked with it.
+
+Without Git, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+extract it and copy its `cursor/` folder to `~/.cursor/plugins/local/open-artifacts`. The extracted bundle also
+includes the Cursor team marketplace catalog at `.cursor-plugin/marketplace.json`.
 
 ## Upgrade
 
-Replace the entire `~/.cursor/plugins/local/open-artifacts` folder with the `cursor/` folder from the new ZIP, retaining
-the installed folder name `open-artifacts`. Run **Developer: Reload Window**.
+```bash
+git -C ~/.cursor/plugins/local/open-artifacts pull
+```
+
+Run **Developer: Reload Window**. A folder copied from the ZIP is not a clone: replace the entire
+`~/.cursor/plugins/local/open-artifacts` folder with the `cursor/` folder from the new ZIP, or with a clone as in
+[Install](#install), retaining the installed folder name `open-artifacts`.
 
 ## Switching from `open-artifact`
 
 Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
 itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
-To switch, delete the old folder, then copy the new one as in [Install](#install) and run **Developer: Reload Window**:
+To switch, delete the old folder, then clone the new one as in [Install](#install) and run **Developer: Reload Window**:
 
 ```bash
 rm -rf ~/.cursor/plugins/local/open-artifact
