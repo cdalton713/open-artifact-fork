@@ -270,7 +270,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.deepEqual(light.json.skill.links, ['.claude/skills']);
     const skillFile = fs.readFileSync(path.join(project, '.agents', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
     assert.match(skillFile, /^generated-by: open-artifacts /m);
-    assert.ok(skillFile.includes('node ~/.agents/skills/open-artifacts/scripts/open-artifacts.mjs'));
+    assert.ok(skillFile.includes('node "$HOME/.agents/skills/open-artifacts/scripts/open-artifacts.mjs"'));
     assert.ok(!skillFile.includes(home));
     const listed = (await agents(['skill', 'list', '--json'])).json;
     assert.deepEqual(listed.skills.map(s => [s.scope, s.form, s.state]), [['global', 'full', 'current'], ['project', 'light', 'current']]);

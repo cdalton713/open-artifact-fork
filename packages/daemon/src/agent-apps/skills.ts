@@ -266,8 +266,18 @@ async function writeLight(work: Work, path: string, cli: string, workspace: stri
   );
 }
 
-/** The command a light copy runs for the global copy at `path`. */
-const lightCli = (ctx: AgentsContext, path: string): string => `node ${tildePath(ctx, join(path, 'scripts', 'open-artifacts.mjs'))}`;
+/**
+ * The command a light copy runs for the global copy at `path`: `node "$HOME/…"` under the home folder (so it holds no
+ * user name), else the path itself, quoted, with `/`. A light copy is committed to a project and read by whatever shell
+ * a teammate's agent uses: `"$HOME/…"` is what bash, zsh, fish and PowerShell all expand (Windows PowerShell passes
+ * `~/…` on as it is, and bash does not expand `~` inside quotes); the quotes keep a home with a space in one argument.
+ */
+export const lightCli = (ctx: AgentsContext, path: string): string => {
+  const script = join(path, 'scripts', 'open-artifacts.mjs');
+  const rel = relative(ctx.userHome, script);
+  const under = !!rel && !rel.startsWith('..') && !isAbsolute(rel);
+  return `node "${under ? '$HOME/' : ''}${(under ? rel : script).split(sep).join('/')}"`;
+};
 
 /** Ends a skill action: keep or undo, the ledger, the daemon, and the result. */
 async function finish(work: Work, path: string, done: (skill: SkillInstall | null) => boolean, ledger: (skills: LedgerSkill[], skill: SkillInstall | null) => LedgerSkill[], next: AgentMessage[], error: AgentsError | null, scope: SkillInstall['scope']): Promise<AgentsActionResult> {

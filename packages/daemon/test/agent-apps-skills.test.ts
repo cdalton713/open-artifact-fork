@@ -8,13 +8,13 @@
 import { canSymlink, filesUnder, world, writeJsonAt } from './agent-apps-helpers.ts';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, sep } from 'node:path';
 import { test } from 'node:test';
 import type { PersonAct } from '../src/agent-session.ts';
 import { agentsCommand } from '../src/agent-apps/cli.ts';
 import { linkFolder, removeFolder } from '../src/agent-apps/files.ts';
 import { readLedger } from '../src/agent-apps/ledger.ts';
-import { installSkill, projectDirOf, removeSkill, skillsReport, tildePath, updateSkill } from '../src/agent-apps/skills.ts';
+import { installSkill, lightCli, projectDirOf, removeSkill, skillsReport, tildePath, updateSkill } from '../src/agent-apps/skills.ts';
 import type { World } from './agent-apps-helpers.ts';
 
 /** A light SKILL.md the way `installSkillFile` writes one (front matter with generated-by), without rendering. */
@@ -57,12 +57,12 @@ test('skill install --project: a light SKILL.md that runs the global copy by a ~
     display: '~/work/app/.agents/skills/open-artifacts',
     project: { dir: project, display: '~/work/app', subdir: '.agents/skills' },
   });
-  assert.match(readFileSync(join(path, 'SKILL.md'), 'utf8'), /node ~\/\.agents\/skills\/open-artifacts\/scripts\/open-artifacts\.mjs artifact/);
+  assert.match(readFileSync(join(path, 'SKILL.md'), 'utf8'), /node "\$HOME\/\.agents\/skills\/open-artifacts\/scripts\/open-artifacts\.mjs" artifact/);
   assert.ok(existsSync(join(globalPath(w), 'vendor', 'runtime.json')), 'the global copy is installed first');
   assert.deepEqual(result.next, [{ code: 'install-global-first', args: { path: globalPath(w) } }]);
   const ledger = readLedger(w.ctx).skills;
   assert.deepEqual(ledger.map((s) => [s.scope, s.form]), [['global', 'full'], ['project', 'light']]);
-  assert.equal(ledger[1]?.cli, 'node ~/.agents/skills/open-artifacts/scripts/open-artifacts.mjs');
+  assert.equal(ledger[1]?.cli, 'node "$HOME/.agents/skills/open-artifacts/scripts/open-artifacts.mjs"');
   assert.equal(ledger[1]?.project, project);
   // The project copy is found only through the ledger.
   assert.deepEqual(skillsReport(w.ctx, []).skills.map((s) => s.scope), ['global', 'project']);
@@ -83,7 +83,7 @@ test('skill install --project: a whole copy by default, with its runtime, needin
   assert.deepEqual(readLedger(w.ctx).skills.map((s) => [s.scope, s.form, s.project]), [['project', 'full', project]]);
 });
 
-test('skill install --project with the real renderer keeps the ~ path literal', async () => {
+test('skill install --project with the real renderer keeps the $HOME path literal', async () => {
   const w = world();
   await installSkill(w.ctx, { global: true });
   const project = join(w.userHome, 'repo');
@@ -91,8 +91,15 @@ test('skill install --project with the real renderer keeps the ~ path literal', 
   assert.equal(result.ok, true, JSON.stringify(result.error));
   const text = readFileSync(join(project, '.claude', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
   assert.match(text, /^generated-by: open-artifacts /m);
-  assert.ok(text.includes('node ~/.agents/skills/open-artifacts/scripts/open-artifacts.mjs'));
+  assert.ok(text.includes('node "$HOME/.agents/skills/open-artifacts/scripts/open-artifacts.mjs"'));
   assert.ok(!text.includes(w.userHome), 'no home folder path is written');
+});
+
+test('a light copy runs the global copy by "$HOME/…" (what every shell expands), else by its path, quoted, with /', () => {
+  const w = world();
+  assert.equal(lightCli(w.ctx, join(w.userHome, '.agents', 'skills', 'open-artifacts')), 'node "$HOME/.agents/skills/open-artifacts/scripts/open-artifacts.mjs"');
+  const outside = join(w.home, 'skills', 'open-artifacts');
+  assert.equal(lightCli(w.ctx, outside), `node "${join(outside, 'scripts', 'open-artifacts.mjs').split(sep).join('/')}"`);
 });
 
 test('the list finds copies made elsewhere (npx skills add), the old name, and links; update and remove', async () => {
