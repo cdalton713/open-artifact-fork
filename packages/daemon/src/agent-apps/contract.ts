@@ -1,6 +1,6 @@
 /**
  * What `open-artifacts agents … --json` prints: the one contract between the `agents` engine and whatever shows it
- * (Open Artifacts Desktop's "Agent apps" settings section). Every sentence a person reads is a `code` with its `args`;
+ * (Open Artifacts Desktop's "Agent plugins" page). Every sentence a person reads is a `code` with its `args`;
  * the command line words them in English ({@link AGENT_CODES}), Desktop in its own words. Import or mirror these types;
  * a field is only ever added.
  *

@@ -4,7 +4,7 @@ import type { TabSnapshot } from '../../src/tabs.ts';
 import { errorInfo } from '../../src/errors.ts';
 // The window's page: the sidebar, the tab bar, and the home page (the shared `ArtifactsPage`). The home page stays
 // mounted while an artifact's tab is in front (its view covers this part of the window), so its list keeps following
-// the library and the sidebar keeps showing it. The home tab shows the Agent apps page in its place while that is open.
+// the library and the sidebar keeps showing it. The home tab shows the Agent plugins page in its place while that is open.
 import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentAppsPage, agentsUpdates, useAgents } from './AgentApps.tsx';
@@ -48,7 +48,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const service = useService();
   const runtime = useRuntime();
   const appUpdates = useAppUpdates();
-  // Agent apps (kept here: the sidebar's row has a dot while a plugin or a copy of the skill can be updated), and
+  // Agent plugins (kept here: the sidebar's row has a dot while a plugin or a copy of the skill can be updated), and
   // whether its page is the home tab's (in place of the library and the settings view).
   const agents = useAgents();
   const [agentsDialog, setAgentsDialog] = useState(false);
@@ -117,7 +117,7 @@ export function App({ initial }: { initial: DesktopState }) {
     },
     [store],
   );
-  // Agent apps: its page on the home tab in place of the library or the settings view (which gives way, so the home tab
+  // Agent plugins: its page on the home tab in place of the library or the settings view (which gives way, so the home tab
   // shows the library after it), brought to the front, with the keyboard back on this page.
   const openAgents = useCallback(() => {
     store.getState().closeSettings();
@@ -154,7 +154,7 @@ export function App({ initial }: { initial: DesktopState }) {
 
   // The library at a folder (null: its top level), from back and forward: one that is gone since shows the top level.
   // The settings view gives way only when the folder changes, so back to the library from a tab finds it as it was.
-  // The Agent apps page, which back and forward do not keep, always gives way.
+  // The Agent plugins page, which back and forward do not keep, always gives way.
   const showFolder = useCallback(
     (id: string | null) => {
       setAtAgents(false);
@@ -262,7 +262,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // A dialog is drawn over the artifact's view: the view is hidden while one is open (the main process's question
   // about unsaved work too).
   // A tab's menu and the list of tabs that do not fit too: they drop below the tab bar, where the view is.
-  // The settings view and the Agent apps page are the home tab's pages, not dialogs: they need no overlay.
+  // The settings view and the Agent plugins page are the home tab's pages, not dialogs: they need no overlay.
   const overlay = dialogOpen || !!servicePanel || updatesOpen || serversOpen || !!state.ask || !!installFor || tabPopup || agentsDialog;
   useEffect(() => {
     void window.desktop.setOverlay(overlay);

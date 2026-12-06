@@ -341,7 +341,7 @@ const LATER_ITEMS = [
   `Installing, updating, removing or moving off the old name the Open Artifacts plugin in an agent app
   (\`open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy | prepare\`,
   \`agents update --all\`, \`agents skill install | update | remove\`) is the person's, in their terminal or Desktop's
-  Agent apps page: these refuse inside your session, so ask them. \`open-artifacts agents list\` only reads: it shows which plugin
+  Agent plugins page: these refuse inside your session, so ask them. \`open-artifacts agents list\` only reads: it shows which plugin
   version each app has and whether it needs an update.`,
   `**A copy link** (\`https://…/a/<id>/copy\`) is an artifact someone shared to the web:
   \`Artifact {action: "import", source: "<the link>"}\` (or \`open-artifacts import <the link>\`) makes a local copy

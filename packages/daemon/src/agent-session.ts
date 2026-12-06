@@ -190,8 +190,8 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // Every harness's connection drops and every open page reconnects: the person's call, not one session's.
   'daemon-restart': { what: 'Restarting the Open Artifacts daemon (every connected app and open page reconnects)', panel: 'restart it' },
   // What another agent app loads and runs: one agent never installs into, or takes out of, another.
-  'agent-plugin': { what: 'Installing, updating or removing the Open Artifacts plugin of an agent app', panel: 'do it in Open Artifacts Desktop (Settings, Agent apps)' },
-  'agent-skill': { what: 'Installing, updating or removing a copy of the Open Artifacts skill', panel: 'do it in Open Artifacts Desktop (Settings, Agent apps)' },
+  'agent-plugin': { what: 'Installing, updating or removing the Open Artifacts plugin of an agent app', panel: 'do it in Open Artifacts Desktop (Agent plugins in the sidebar)' },
+  'agent-skill': { what: 'Installing, updating or removing a copy of the Open Artifacts skill', panel: 'do it in Open Artifacts Desktop (Agent plugins in the sidebar)' },
 };
 
 /**

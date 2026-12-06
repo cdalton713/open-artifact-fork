@@ -6,7 +6,7 @@ and comment. Ask for `/open-artifacts slides …`, `design …`, `whiteboard …
 ## Install
 
 Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
-**Agent apps** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
+**Agent plugins** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
 downloaded:
 
 ```bash
@@ -36,7 +36,7 @@ extract it to a permanent location and register that folder instead:
 
 ## Upgrade
 
-From Open Artifacts: `open-artifacts agents update codex` (or **Update** in Desktop's **Agent apps** in the sidebar;
+From Open Artifacts: `open-artifacts agents update codex` (or **Update** in Desktop's **Agent plugins** in the sidebar;
 `agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then restart
 Codex and approve the hooks in `/hooks` again: Codex asks after every update. `agents uninstall codex` removes it. If
 the plugin was installed from the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree:

@@ -1,7 +1,7 @@
 import type { AgentAppView, AgentGuideView, AgentResultView, AgentsAnswer, AgentsConfirm, AgentsRequest, AgentsView, SkillTargetView, SkillView } from '../../src/agent-apps.ts';
 import type { WordsProps } from './types.ts';
 import type { Translate } from './words.ts';
-// Agent apps (the home tab's page of that name, opened from the sidebar's row, the app menu or the notice of a new
+// Agent plugins (the home tab's page of that name, opened from the sidebar's row, the app menu or the notice of a new
 // version): the agent apps on this computer and the Open Artifacts plugin in each (one main button per app, the rest in its ⋯ menu), the apps not found, and the skill for any other
 // agent as a list of places, each with its state and buttons: every global skills folder (installed or not) and any
 // other folder with a whole copy, the projects with a copy, Update All, and an MCP server entry. The main process runs

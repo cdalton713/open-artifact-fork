@@ -1,6 +1,6 @@
 import type { CliOptions, CliResult } from '../src/service.ts';
 /**
- * Agent apps in the main process (`agent-apps.ts`), with the command line replaced: the list as the page is
+ * Agent plugins in the main process (`agent-apps.ts`), with the command line replaced: the list as the page is
  * sent it, one action at a time, every request checked against the last list, the questions asked before an action
  * (and the flags their yes adds), an action that comes back `needs_replace` or `daemon_in_use` asked about and run
  * again, results kept per app, the notice's count, the test-mode environment; the skill's places and copies, several
@@ -113,7 +113,7 @@ const resultOf = (answer: AgentsAnswer) => {
   return answer.result;
 };
 
-describe('Agent apps, as the main process keeps them', () => {
+describe('Agent plugins, as the main process keeps them', () => {
   it('the list is picked field by field; a bad app is left out; the apps to update are counted', async () => {
     const { agents, calls } = fake();
     const view = await agents.open();
@@ -555,7 +555,7 @@ describe('Agent apps, as the main process keeps them', () => {
   });
 });
 
-describe('Agent apps: the words', () => {
+describe('Agent plugins: the words', () => {
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
   it("every code of the engine's has words in both languages, with the English's arguments", () => {

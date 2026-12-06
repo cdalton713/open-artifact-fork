@@ -16,8 +16,8 @@ It needs **Orca 1.4.276 or later**, **Node.js 22.18+**, and Open Artifacts itsel
 
 ## Install
 
-`open-artifacts agents list` shows whether Orca has the plugin and which version (Desktop: **Agent apps** in the sidebar),
-and `open-artifacts agents guide orca` prints the steps below. The plugin is read from Orca's
+`open-artifacts agents list` shows whether Orca has the plugin and which version (Desktop: **Agent plugins** in the
+sidebar), and `open-artifacts agents guide orca` prints the steps below. The plugin is read from Orca's
 `~/Library/Application Support/orca/plugins/plugins.lock.json`, so on macOS only.
 
 In Orca, open Settings → Plugins, add `openartifactsai/open-artifacts-orca`, and approve it; or run

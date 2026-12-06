@@ -1,7 +1,7 @@
 import type { PageArtifact, PageFolder } from '@openartifactsai/library-page';
 import type { ArtifactAction, ArtifactMenu, DialogProps, InstallApp, WindowProps, WordsProps } from './types.ts';
 // The sidebar: the window's controls (room for the macOS window buttons, collapse, back, forward), New, Search, the
-// library, Agent apps (the home tab's page of that name, with a dot while something there can be updated), the pinned
+// library, Agent plugins (the home tab's page of that name, with a dot while something there can be updated), the pinned
 // folders and artifacts, and the artifacts changed last. Its lists are the home page's store: they
 // follow every change the page sees (made, renamed, pinned, moved, deleted), at once.
 import { ArtifactsIcon, TypeIcon, folderLabel, typeStyle, usePage } from '@openartifactsai/library-page';
@@ -212,7 +212,7 @@ export function Sidebar({
         .slice(0, RECENT_MAX),
     [artifacts],
   );
-  // The home tab shows the library, the settings view or the Agent apps page (`atAgents`): one of the rows is the page
+  // The home tab shows the library, the settings view or the Agent plugins page (`atAgents`): one of the rows is the page
   // in front.
   const inSettings = usePage((s) => s.settings !== null);
   const closeSettings = usePage((s) => s.closeSettings);

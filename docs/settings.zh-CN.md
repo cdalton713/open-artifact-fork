@@ -209,8 +209,8 @@ open-artifacts config unset artifactsLocation [--local | --project]
 作品、模型、权限与限额、用量、类型、服务与更新、高级。在 DeepSeek Harness 里，运行时随插件一起更新，所以「关于」显示
 的是插件的更新，不能在那里单独更新运行时。
 
-**Agent 应用**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者应用菜单里的
-**Agent 应用…** 就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
+**Agent 插件**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者应用菜单里的
+**Agent 插件…** 就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
 Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
 （与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。**给其他 Agent 的 Skill** 下面列出每个全局
 Skill 文件夹（装没装都列）和每个装了 Skill 的项目，各自显示版本，可以安装、升级或卸载；**添加项目…** 一次装进多个项目，

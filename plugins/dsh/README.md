@@ -47,8 +47,8 @@ reads or records it, and DSH runs none of its own tools for it (a page's tools r
 
 ## Install
 
-`open-artifacts agents list` shows whether DeepSeek Harness has the plugin and which version (Desktop: **Settings →
-Agent apps**), and `open-artifacts agents guide dsh` prints the steps below.
+`open-artifacts agents list` shows whether DeepSeek Harness has the plugin and which version (Desktop: **Agent plugins**
+in the sidebar), and `open-artifacts agents guide dsh` prints the steps below.
 
 In DSH's Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI:
 

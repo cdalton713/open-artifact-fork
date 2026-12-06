@@ -7,7 +7,7 @@ folders of files that open in one local page where you view, edit and comment: `
 ## Install
 
 Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
-**Agent apps** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
+**Agent plugins** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
 downloaded:
 
 ```bash
@@ -39,10 +39,10 @@ try the plugin in one CLI session, run `copilot --plugin-dir "/path/to/open-arti
 ## Upgrade
 
 From Open Artifacts (Copilot CLI): `open-artifacts agents update copilot` (or **Update** in Desktop's
-**Agent apps** in the sidebar; `agents update --all` updates every app whose plugin is older), after you have updated Open
-Artifacts, then a new session or `/restart`. `agents uninstall copilot` removes it. If the plugin was installed from
-the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree: Desktop asks, and the command
-needs `--replace`.
+**Agent plugins** in the sidebar; `agents update --all` updates every app whose plugin is older), after you have updated
+Open Artifacts, then a new session or `/restart`. `agents uninstall copilot` removes it. If the plugin was installed
+from the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree: Desktop asks, and the
+command needs `--replace`.
 
 From the repository, with Copilot CLI's own command:
 

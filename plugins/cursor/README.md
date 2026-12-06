@@ -6,7 +6,7 @@ and comment. Type `/open-artifacts slides …`, `design …`, `whiteboard …`, 
 ## Install
 
 Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
-**Agent apps** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
+**Agent plugins** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
 downloaded:
 
 ```bash
@@ -35,7 +35,7 @@ includes the Cursor team marketplace catalog at `.cursor-plugin/marketplace.json
 
 ## Upgrade
 
-From Open Artifacts: `open-artifacts agents update cursor` (or **Update** in Desktop's **Agent apps** in the sidebar;
+From Open Artifacts: `open-artifacts agents update cursor` (or **Update** in Desktop's **Agent plugins** in the sidebar;
 `agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then
 **Developer: Reload Window**. `agents uninstall cursor` removes the folder. A folder that came from the repository, the
 ZIP or a copy by hand is replaced only after you agree: Desktop asks, and the command needs `--replace`. A link is never

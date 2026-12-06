@@ -75,8 +75,8 @@ packages/daemon (local open-artifacts daemon, one per machine)
 #### The `agents` command
 
 `open-artifacts agents …` (`packages/daemon/src/agent-apps/`, wired in `src/bin/open-artifacts.ts`) finds the agent apps on a
-computer, reports the Open Artifacts plugin in each, and installs, updates, removes and migrates it; Desktop's **Agent apps**
-page (its sidebar's row, the app menu's Agent Apps…) is a UI over the same engine and shows `--json` output.
+computer, reports the Open Artifacts plugin in each, and installs, updates, removes and migrates it; Desktop's **Agent
+plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over the same engine and shows `--json` output.
 
 - **Contract** (`contract.ts`): `AgentsReport` / `AgentAppStatus` (state `absent | current | outdated | newer | legacy |
   broken | dev`, source, method `cli | copy | guide`, offered actions), `AgentsActionResult`, `AgentGuide`, and every sentence
@@ -195,8 +195,8 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   shared `ArtifactsPage` of `packages/library-page`, whose settings view is Desktop's Settings (the sidebar's Settings
   opens it in the home tab; the app's own sections, General, Artifacts, Service & updates and Advanced, go around the
   shared ones through `settingsSections`, and its `PageEnv.settings` calls go over IPC as `library:settings`). The
-  Agent apps page is the app's own (`renderer/src/AgentApps.tsx`): the home tab shows it in place of that page, with
-  the page's look, while the sidebar's Agent apps row (or the app menu's Agent Apps…) has it open. It talks to the main process only through the preload bridge
+  Agent plugins page is the app's own (`renderer/src/AgentApps.tsx`): the home tab shows it in place of that page, with
+  the page's look, while the sidebar's Agent plugins row (or the app menu's Agent Plugins…) has it open. It talks to the main process only through the preload bridge
   (`window.desktop`); every `ipcMain` handler checks the sender is the window's own page. The page's `PageApi` calls
   go to the main process, which calls the Library API with the daemon's token (`apps/desktop/src/library.ts`, which
   checks ids, the fields of an update, and type ids) and forwards the kit's library events. A new artifact of a

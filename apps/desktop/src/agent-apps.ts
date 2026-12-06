@@ -4,7 +4,7 @@ import type { DaemonProfile } from './profile.ts';
 import type { CliOptions, CliResult } from './service.ts';
 import type { Log } from './types.ts';
 /**
- * Agent apps (the window's page of that name, from the sidebar's row), in the main process: the agent apps on this
+ * Agent plugins (the window's page of that name, from the sidebar's row), in the main process: the agent apps on this
  * computer and the Open Artifacts plugin in each, the copies of the skill for other agents, and the person's Install,
  * Update, Migrate, Repair, Uninstall… All of it is the carried command line's `open-artifacts agents … --json`
  * (`service.ts`'s `runCli`, with this app's executable as Node); nothing here knows an app's own files.

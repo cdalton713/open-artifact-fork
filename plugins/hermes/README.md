@@ -13,9 +13,9 @@ over `open-artifacts harness --stdio --harness hermes`, the path for hosts that 
 
 ## Install
 
-`open-artifacts agents list` shows whether Hermes Agent has the plugin and which version (Desktop: **Agent apps** in the
-sidebar). Open Artifacts does not install into Hermes: `open-artifacts agents guide hermes` (Desktop: **Steps**) prints
-the steps.
+`open-artifacts agents list` shows whether Hermes Agent has the plugin and which version (Desktop: **Agent plugins** in
+the sidebar). Open Artifacts does not install into Hermes: `open-artifacts agents guide hermes` (Desktop: **Steps**)
+prints the steps.
 
 Hermes Agent with plugin support, Git, Python 3.9 or later, and Node.js 22.18 or later. The
 [prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-hermes) carries the Open Artifacts runtime

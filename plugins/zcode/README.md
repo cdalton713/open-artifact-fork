@@ -5,9 +5,9 @@ and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `de
 
 ## Install
 
-`open-artifacts agents list` shows whether ZCode is on this computer (Desktop: **Agent apps** in the sidebar), but not
-whether it has the plugin or which version: that cannot be read from ZCode's files, so check in ZCode. Open Artifacts
-does not install into ZCode; it gives the steps (`open-artifacts agents guide zcode`, Desktop: **Steps**).
+`open-artifacts agents list` shows whether ZCode is on this computer (Desktop: **Agent plugins** in the sidebar), but
+not whether it has the plugin or which version: that cannot be read from ZCode's files, so check in ZCode. Open
+Artifacts does not install into ZCode; it gives the steps (`open-artifacts agents guide zcode`, Desktop: **Steps**).
 
 With Node.js 22.18+ and Git installed, clone the [prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-zcode)
 to a permanent location. Nothing is downloaded by hand:

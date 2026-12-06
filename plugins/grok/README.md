@@ -7,7 +7,7 @@ where you view, edit and comment: `/open-artifacts slides …`, `design …`, `w
 
 ## Install
 
-One command, or Open Artifacts Desktop's **Agent apps** in the sidebar (**Install**), installs the plugin that
+One command, or Open Artifacts Desktop's **Agent plugins** in the sidebar (**Install**), installs the plugin that
 Open Artifacts carries (the same version as your command line or Desktop; nothing is downloaded):
 
 ```bash
@@ -42,7 +42,7 @@ them.
 
 ## Upgrade
 
-`open-artifacts agents update grok` (or **Update** in Desktop's **Agent apps** in the sidebar; `agents update --all`
+`open-artifacts agents update grok` (or **Update** in Desktop's **Agent plugins** in the sidebar; `agents update --all`
 updates every app whose plugin is older), then a new session. `agents uninstall grok` removes it. If the plugin came
 from another source (the repository above, a folder), the command asks for `--replace`.
 

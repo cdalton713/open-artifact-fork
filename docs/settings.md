@@ -231,9 +231,9 @@ sections around these: General, Artifacts, Models, Access & limits, Usage, Types
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
 
-**Agent apps** is not a section of Settings but a page of its own, opened from its row in the sidebar (under Library,
-with a dot while something there can be updated) or the app menu's **Agent Apps…**. It lists the agent apps found on
-this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it for the apps
+**Agent plugins** is not a section of Settings but a page of its own, opened from its row in the sidebar (under Library,
+with a dot while something there can be updated) or the app menu's **Agent Plugins…**. It lists the agent apps found
+on this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it for the apps
 that Open Artifacts installs into, and shows the steps for the others
 ([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). Under **Skill for other agents** it
 lists every global skills folder (installed or not) and every project with a copy of the skill, each with its version

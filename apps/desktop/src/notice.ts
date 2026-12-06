@@ -15,7 +15,7 @@ export interface NoticeOptions {
  * the folder it was saved in, with Show in Finder and Close; it goes by itself after a few seconds, and stays while the
  * pointer rests on it. It is not focused when it shows (the person keeps typing where they were). It also says how a
  * Move Files To…, Open Folder… or Import… went while an artifact's tab is in front (`say`): no file, no Show in Finder;
- * or offers one thing to do (`say` with an `action`: its button in place of Show in Finder, e.g. Open Agent Apps).
+ * or offers one thing to do (`say` with an `action`: its button in place of Show in Finder, e.g. Open Agent Plugins).
  *
  * Its page (`renderer/notice/`) is the app's own file, sandboxed, with its own preload; it is sent display data only
  * (the id, name and folder name, the words). Show in Finder names the id; `reveal(id)` is the app's.

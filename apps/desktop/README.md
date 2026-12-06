@@ -221,13 +221,13 @@ message to the Shell for it:
 
 The Sheets editor's own View menu choice of a look (kept in that page's storage) still comes before the app's.
 
-## Agent apps
+## Agent plugins
 
-**Agent apps**, a row of the sidebar under Library, is a page of its own: the Open Artifacts plugin in each agent app
+**Agent plugins**, a row of the sidebar under Library, is a page of its own: the Open Artifacts plugin in each agent app
 on this computer, and the skill for any other agent. The row opens it on the home tab, in place of the library and the
 settings view, at the library's width, with its own title and the service chip (it is not a section of Settings). The
 row is the one in front while the page is on screen; Library, Settings, a pinned folder, Search, an artifact's tab and
-back or forward leave it. The app menu's **Agent Apps…** opens it too (with the sidebar collapsed, it and the notice
+back or forward leave it. The app menu's **Agent Plugins…** opens it too (with the sidebar collapsed, it and the notice
 below are the ways in). The row has a dot while an app's plugin or a copy of the skill can be updated. Everything the
 page shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`, run like
 `runtime status` with this app's executable as Node); the app knows no agent app's files itself.
@@ -268,7 +268,7 @@ page shows and does is the carried command line's `open-artifacts agents … --j
 - **Words**: every code of the engine's has this app's words in both languages; a code it has none for yet is shown in
   the engine's English.
 - **A new version of this app**: its first run reads the list and, when an app has a plugin to update or move to the
-  new name here, says so once in the notice, whose button (Open Agent Apps) opens the page (`agentsNoticeVersion` in
+  new name here, says so once in the notice, whose button (Open Agent Plugins) opens the page (`agentsNoticeVersion` in
   `settings.json` remembers the version). Nothing is installed by itself.
 
 Test mode logs Copy, Show in Finder and links instead of doing them, and the engine looks at no Applications folder,
@@ -542,12 +542,12 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   a changed language with Reopen (only logged), the folder for new artifacts and the names made in it, Show in Finder
   (only logged), the versions; the defaults with no switches and no settings file; `--locale` and `--theme` making
   those controls read-only.
-- `agent-apps.test.ts`: Agent apps in the main process with the command line replaced: the list picked field by
+- `agent-apps.test.ts`: Agent plugins in the main process with the command line replaced: the list picked field by
   field (the global folders with their copies, the copies to update), one action at a time, every request checked
   against the last list, the questions (and the flags their yes adds), `needs_replace` and `daemon_in_use` asked about
   and run again, results, several projects and Update All as a queue (one failing, the restart asked once, closing
   stops it), the notice's count, the test-mode environment; every code of the engine's has words in both languages, with its arguments.
-- `agents.test.ts`: Agent apps against the carried command line over a throwaway HOME and a fake Applications
+- `agents.test.ts`: Agent plugins against the carried command line over a throwaway HOME and a fake Applications
   folder: the sidebar's row opens the section (the page in front, Settings not), Install and Uninstall (asked first)
   on Cursor, the old name's folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare
   the Folder, the skill's global folders listed not installed, Install in `~/.agents/skills`, an older copy in

@@ -1192,7 +1192,7 @@ async function start() {
     return { id: made.id };
   };
 
-  // ---- Agent apps (the window's page of that name): the carried `agents`, each argument checked against its list ----
+  // ---- Agent plugins (the window's page of that name): the carried `agents`, each argument checked against its list ----
   const agents = new AgentApps({
     runtimeDir,
     profile,
@@ -1219,7 +1219,7 @@ async function start() {
   window.on('focus', () => agents.focused());
   /**
    * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
-   * new name here, says so once (the notice's button opens the Agent apps page). Nothing is installed by itself.
+   * new name here, says so once (the notice's button opens the Agent plugins page). Nothing is installed by itself.
    */
   const agentsNotice = async () => {
     await agents.refresh();

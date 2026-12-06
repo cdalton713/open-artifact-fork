@@ -81,7 +81,7 @@ export const ServiceIcon = () =>
     </>,
   );
 
-/** Agent apps: a plug. */
+/** Agent plugins: a plug. */
 export const AgentsIcon = () =>
   sectionGlyph(
     <>
