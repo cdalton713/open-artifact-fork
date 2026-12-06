@@ -1,6 +1,6 @@
 /**
  * Suggestions: proposed edits (the agent's, or a person's in Suggesting mode) drawn in the text, their cards beside it
- * to accept or reject (and undo), and the mode menu on the page bar.
+ * to accept or reject (and undo), and the mode menu in the page's top right card.
  */
 import './suggest.css';
 import { docClient } from '../app/doc-client.ts';

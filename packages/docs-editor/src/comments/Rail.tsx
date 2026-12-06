@@ -15,6 +15,7 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
+import { marginFloor } from '../margin/floor.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
 import { CommentList } from './CommentList.tsx';
 import { cancelComposer } from './actions.ts';
@@ -219,7 +220,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     let next: Map<string, number>;
     const reactions = new Set(items.flatMap(item => (item.thread && isReactionThread(item.thread) ? [item.id] : [])));
     if (room) {
-      next = stackCards(anchored, focus);
+      next = stackCards(anchored, focus, marginFloor(page));
       setMarkers(before => (before.length ? [] : before));
     } else {
       const rows = markerRows(anchored.filter(item => item.id !== NEW_THREAD));

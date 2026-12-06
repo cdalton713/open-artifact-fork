@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
-import { ASK_STARTERS, agentChip, askOnChip, chipInsertion, chipThread, emptyDocSpot, lineWords, offersAsk } from '../src/ask/ask.ts';
+import { ASK_STARTERS, agentChip, askOnChip, buttonSpot, chipInsertion, chipThread, emptyDocSpot, lineWords, offersAsk } from '../src/ask/ask.ts';
 import { askSpotOf, askSpotPlugin } from '../src/ask/spot.ts';
 import { idsOfRange, rangeOfIds } from '../src/comments/anchor-map.ts';
 import { parseAnchor, serializeAnchor } from '../src/comments/anchor.ts';
@@ -175,5 +175,30 @@ describe('the empty doc box', () => {
       assert.match(starter.text, / $/);
     }
     assert.equal(new Set(ASK_STARTERS.map(starter => starter.label)).size, ASK_STARTERS.length);
+  });
+});
+
+describe('where the toolbar\'s Ask Agent opens its prompt', () => {
+  const at = (start: PMNode, pos: number) => EditorState.create({ doc: start, selection: TextSelection.create(start, pos) });
+
+  it('opens at the end of the selection when it is in a line of text', () => {
+    const start = doc(title('Plan'), para('First line'), para('Second'));
+    const state = EditorState.create({ doc: start, selection: TextSelection.create(start, 8, 12) });
+    assert.equal(buttonSpot(state), 12);
+  });
+
+  it('opens at the end of the last line of text when the caret is in the title', () => {
+    const start = doc(title('Plan'), para('First'), para('Last'));
+    assert.equal(buttonSpot(at(start, 2)), start.content.size - 1);
+  });
+
+  it('passes over a code block at the end', () => {
+    const code = nodes.codeBlock!.create(null, schema.text('x = 1'));
+    const start = doc(title('Plan'), para('Words'), code);
+    assert.equal(buttonSpot(at(start, start.content.size - 2)), 6 + 'Words'.length + 1);
+  });
+
+  it('has nowhere to open in a doc with only a title', () => {
+    assert.equal(buttonSpot(at(doc(title('Plan')), 1)), null);
   });
 });

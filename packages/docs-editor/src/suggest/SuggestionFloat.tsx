@@ -24,7 +24,7 @@ export function SuggestionFloat(): ReactNode {
   const index = active ? cards.findIndex(card => card.id === active) : -1;
   const card = index >= 0 ? cards[index]! : null;
   return (
-    <div className="pointer-events-none absolute bottom-4 right-4 z-30 flex w-[min(320px,calc(100%-2rem))] justify-end" data-suggest-float="">
+    <div className="pointer-events-none absolute bottom-[calc(1rem+var(--doc-foot,0px))] right-4 z-30 flex w-[min(320px,calc(100%-2rem))] justify-end" data-suggest-float="">
       {card ? (
         <SuggestionCardView card={card} tab={tab} index={index} total={cards.length} selected floating className="w-full" onClose={() => setDocs({ focusedSuggestion: null })} />
       ) : (

@@ -1,5 +1,5 @@
 /**
- * The doc's tabs: the picker in the page bar, the list beside the text, the delete dialog, deleted tabs and their
+ * The doc's tabs: the picker in the page's top left card, the list beside the text, the delete dialog, deleted tabs and their
  * restore, files dropped on the doc imported as tabs, and Alt-Enter on a mentioned tab.
  */
 import { NodeSelection } from 'prosemirror-state';

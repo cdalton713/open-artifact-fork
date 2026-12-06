@@ -1,4 +1,4 @@
-/** The page bar's font menu: a Headings list and a Text list, each with its chosen font and, when long, a search. */
+/** The font menu at the foot of the page: a Headings list and a Text list, each with its chosen font and, when long, a search. */
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
 import type { DocFont } from '@openartifactsai/docs-core';
 import { Search, Type } from 'lucide-react';
@@ -44,7 +44,8 @@ export function FontControl(): ReactNode {
   return (
     <ChromeMenu
       trigger={trigger}
-      tip={{ label: 'Font' }}
+      tip={{ label: 'Font', side: 'top' }}
+      side="top"
       align="start"
       onOpenChange={open => {
         if (open) setListed({ headingFont: display.headingFont, textFont: display.textFont });

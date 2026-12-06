@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
-/** A phone: no editing controls in the page bar, and comments rise from the foot of the screen. */
+/** A phone: a bar with only the tab instead of the page's cards and its foot toolbar, and comments rise from the foot of the screen. */
 export const PHONE_QUERY = '(max-width: 480px) and (pointer: coarse)';
+
+/** Wide enough for the tabs beside the text (Tailwind's `md`). */
+export const MD_QUERY = '(min-width: 768px)';
 
 export function useMedia(query: string, serverValue = false): boolean {
   return useSyncExternalStore(

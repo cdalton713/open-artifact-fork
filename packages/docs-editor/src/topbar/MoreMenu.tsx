@@ -25,7 +25,7 @@ const ICON = 'size-4 text-chrome-muted';
 const toggleIcon = (on: boolean, icon: ReactNode): ReactNode => (on ? <Check className="size-4 text-chrome-accent" strokeWidth={2.25} /> : icon);
 
 /** The open tab’s words and characters (or the selection’s), counted as the menu opens; nothing while it can’t be edited. */
-function WordCount(): ReactNode {
+export function WordCount(): ReactNode {
   const [lines] = useState(() => {
     const { view } = useEditor.getState();
     return view?.editable ? countLines(countEditor(view.state, chipWordsOnPage)) : null;

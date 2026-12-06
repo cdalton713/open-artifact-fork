@@ -14,7 +14,7 @@ import { canAskInText, closeAsk, sendAsk } from './actions.ts';
 import { askSpotOf } from './spot.ts';
 import { setDraft, useAsk } from './store.ts';
 
-function useAskOffered(): boolean {
+export function useAskOffered(): boolean {
   useCommentUi(state => state.agent);
   useDocs(state => state.writable);
   useSuggestMode(state => state.suggesting);
@@ -118,7 +118,7 @@ export function EmptyDocAsk(): ReactNode {
     });
   };
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-4" data-testid="ask-dock">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+var(--doc-foot,0px))] z-30 flex justify-center px-4" data-testid="ask-dock">
       <div className="pointer-events-auto flex w-full max-w-[560px] flex-col gap-2">
         <div className={CARD}>
           <AskField entry="empty" field={field} />

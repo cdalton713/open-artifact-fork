@@ -63,6 +63,32 @@ export function chipInsertion(state: EditorState, chip: PMNode, pos: number, new
   return { tr, at };
 }
 
+/** A chip can go at `pos`: in a line of text that isn't code or the doc's title. */
+function chipFits(doc: PMNode, pos: number): boolean {
+  const $pos = doc.resolve(pos);
+  return $pos.depth > 0 && $pos.parent.inlineContent && $pos.parent.type !== nodes.codeBlock && !($pos.depth === 1 && $pos.index(0) === 0);
+}
+
+/**
+ * Where the toolbar's Ask Agent opens its prompt: at the end of the selection when a chip can go there, else at the end
+ * of the doc's last line of text; null when the doc has no such line.
+ */
+export function buttonSpot(state: EditorState): number | null {
+  const { doc } = state;
+  const at = state.selection.to;
+  if (chipFits(doc, at)) return at;
+  let last: number | null = null;
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      const end = pos + 1 + node.content.size;
+      if (chipFits(doc, end)) last = end;
+      return false;
+    }
+    return true;
+  });
+  return last;
+}
+
 export function lineWords(block: PMNode): string {
   return block.textBetween(0, block.content.size, ' ', leaf => (leaf.type === nodes.mention ? `@${leaf.attrs.label ?? leaf.attrs.name ?? ''}` : ' '));
 }

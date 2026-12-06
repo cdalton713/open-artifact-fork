@@ -13,8 +13,10 @@ export type SlotName =
   | 'float'
   /** The top bar's controls, right of the name. */
   | 'topBar'
-  /** The bar under the top bar: the tab, fonts, width and insert controls. */
+  /** The cards at the top of the page: which tab is open (left), and how the page shows (right). On a phone, a bar. */
   | 'pageBar'
+  /** The toolbar at the foot of the page: fonts, inserts, More, and asking the agent. */
+  | 'foot'
   /** Dialogs and sheets, outside the layout. */
   | 'overlay';
 

@@ -129,13 +129,16 @@ function roomTracker(view: EditorView): () => void {
     const box = scroller.getBoundingClientRect();
     const column = scroller.dataset.marginColumn;
     const side: PageSide = column === 'rail' || column === 'icons' ? column : 'none';
+    // The text may be drawn zoomed: measured on screen, set in the text's own pixels.
+    const zoom = view.dom.offsetWidth > 0 ? text.width / view.dom.offsetWidth : 1;
     const room = tableRoom(
-      { left: text.left + view.dom.clientLeft, width: view.dom.clientWidth },
+      { left: text.left + view.dom.clientLeft * zoom, width: view.dom.clientWidth * zoom },
       { left: box.left + scroller.clientLeft, contentWidth: scroller.clientWidth, paddingRight: Number.parseFloat(getComputedStyle(scroller).paddingRight) || 0 },
       side,
     );
-    const lead = tableLead({ left: text.left + view.dom.clientLeft }, { left: box.left + scroller.clientLeft });
-    for (const [name, value] of [['--table-room', `${room}px`], ['--table-left', `${lead}px`]] as const)
+    const lead = tableLead({ left: text.left + view.dom.clientLeft * zoom }, { left: box.left + scroller.clientLeft });
+    const own = (px: number) => `${Math.floor(px / zoom)}px`;
+    for (const [name, value] of [['--table-room', own(room)], ['--table-left', own(lead)]] as const)
       if (holder.style.getPropertyValue(name) !== value) holder.style.setProperty(name, value);
   };
   const resize = new ResizeObserver(measure);
@@ -143,6 +146,8 @@ function roomTracker(view: EditorView): () => void {
   resize.observe(view.dom);
   const column = new MutationObserver(measure);
   column.observe(scroller, { attributes: true, attributeFilter: ['data-margin-column', 'style'] });
+  const zoomed = view.dom.closest('[data-doc-zoom]');
+  if (zoomed) column.observe(zoomed, { attributes: true, attributeFilter: ['style'] });
   measure();
   return () => {
     resize.disconnect();

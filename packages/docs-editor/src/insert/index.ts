@@ -1,6 +1,6 @@
 /**
- * Inserting: the slash menu, `@` mentions, `:emoji`, the date and dropdown chips' pickers, and the page bar's insert
- * controls.
+ * Inserting: the slash menu, `@` mentions, `:emoji`, the date and dropdown chips' pickers, and the insert tools at
+ * the foot of the page.
  */
 import { TextSelection } from 'prosemirror-state';
 import { provideAction } from '../app/actions.ts';
@@ -26,7 +26,7 @@ addEditorExtension({
 });
 
 fillSlot('layer', 'insert-menus', InsertLayer);
-fillSlot('pageBar', 'insert', InsertBar, 50);
+fillSlot('foot', 'insert', InsertBar, 50);
 
 /** Types "/" at the caret (after a space when the word before it isn't done), which opens the slash menu. */
 provideAction('slash', () => {

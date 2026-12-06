@@ -1869,6 +1869,36 @@ describe(`${TYPE} in Chrome: Ask Agent as a comment on an agent chip`, { skip: s
       await w.exited;
     }
   });
+
+  it('Ask Agent at the end of the foot toolbar shows while an agent waits and opens the same prompt at the caret', T, async () => {
+    const foot = await make('foot', '# Foot\n\nThe pier opens at dawn.\n\nBoats leave hourly.\n');
+    const { browser, page } = await opened(foot.root, 'The pier opens');
+    const ASK = `document.querySelector('[data-doc-foot] [data-testid="doc-foot-ask"]')`;
+    let w;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      assert.ok(!(await page.waitFor(ASK, 500)), 'Ask Agent showed with no agent waiting');
+      w = await startWait(ctx, foot.root, 60);
+      assert.ok(await page.waitFor(`${ASK}?.textContent === 'Ask Agent'`, 10000), 'Ask Agent did not show once an agent waited');
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('Boats leave'))`);
+      await page.press('End');
+      await clickInEditor(page, ASK);
+      assert.ok(await page.waitFor(`document.activeElement === ${PROMPT} && ${ASK}?.getAttribute('aria-pressed') === 'true'`, 5000), 'Ask Agent opened no prompt');
+      await page.cdp('Input.insertText', { text: 'Say when the last boat leaves' });
+      await page.press('Enter');
+      const got = await w.done;
+      assert.equal(got.code, 0, got.stderr);
+      assert.match(got.stdout, /"text":"@Agent Say when the last boat leaves"/);
+      assert.ok(await page.waitFor(`document.querySelector('${AGENT_CHIP}')?.closest('p')?.textContent.startsWith('Boats leave hourly.')`, 5000), 'the agent chip is not at the end of the line');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      if (w) {
+        w.child.kill();
+        await w.exited;
+      }
+    }
+  });
 });
 
 describe(`${TYPE} in Chrome: unread comments, comments involving you, links to a selection`, { skip: skip() || chromeSkip() }, () => {
@@ -2528,7 +2558,8 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       await clickInEditor(page, `${suggestion}.querySelector('p, div')`);
       await clickInEditor(page, reply);
       assert.ok(await page.waitFor(box, 5000), 'Reply opened no box');
-      await clickInEditor(page, box);
+      // The card slides to its place under the words: click it once it is there, clear of the cards over the page.
+      await clickOnTop(page, box);
       assert.ok(await page.waitFor(`document.activeElement === ${box}`, 3000), 'the box has no focus');
       await page.cdp('Input.insertText', { text: 'Eleven is too late.' });
       await page.press('Enter');
@@ -2539,7 +2570,7 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
 
       // Refused after the box was closed: kept for the card, and Reply on it puts them back.
       await page.evaluateAll(`window.__hold = true`);
-      await clickInEditor(page, box);
+      await clickOnTop(page, box);
       await page.press('Enter');
       assert.ok(await page.waitFor(`typeof window.__answer === 'function'`, 5000), 'the reply was not sent');
       // The box is busy while it sends; its Cancel still closes it.
@@ -2725,6 +2756,70 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       await clickInEditor(page, `document.querySelector('button[aria-label="More"]')`);
       assert.ok(await page.waitFor(`[...document.querySelectorAll('[role^=menuitem]')].some(item => item.textContent.includes('Unlock document'))`, 5000), 'More did not open on the locked doc');
       assert.deepEqual(await lines(), []);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+});
+
+describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot`, { skip: skip() || chromeSkip() }, () => {
+  const ctx = {};
+
+  before(() => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-layout-state'), 'state'), HOME: tmpDir('docs-layout-home'), OPEN_ARTIFACTS_USER: 'E2E' });
+  });
+
+  after(async () => {
+    await ctx.cli?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('puts the tools at the foot with More holding the rest and the page width, and zooms the text from the top right card', T, async () => {
+    const root = path.join(tmpDir('docs-layout'), 'layout');
+    const source = path.join(tmpDir('docs-layout-src'), 'layout.md');
+    fs.writeFileSync(source, ['# Layout', '', 'First words here.', '', '## Part', '', 'More words.', '', '| Owner | Status |', '| --- | --- |', '| Ana | Ready |', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Layout']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('First words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const FOOT = `document.querySelector('[role="toolbar"][aria-label="Page"][data-doc-foot]')`;
+      const items = async () => (await page.evaluateAll(`[...document.querySelectorAll('[role^=menuitem]')].map(item => item.textContent.trim())`)).find(list => list?.length) ?? [];
+      const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+
+      // No bar under the top bar: the tabs card at the top left, the mode and the zoom at the top right.
+      assert.ok(await page.waitFor(`${FOOT} && document.querySelector('[data-doc-page-card="tabs"] button[aria-label$=", tabs"]') && document.querySelector('[data-doc-page-card="view"] [data-testid="doc-zoom"]')?.textContent === '100%'`, 10000), 'the cards or the foot toolbar did not show');
+      const tools = (await page.evaluateAll(`[...(${FOOT}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`)).find(list => list?.length) ?? [];
+      assert.deepEqual(tools.filter(name => name !== 'Image'), ['Font', 'Table', 'Checklist', 'Dropdown', 'More']);
+
+      // More: the count, the blocks without a button of their own, and the page's width.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'First words here.')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'More did not open');
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-word-count]')`, 3000), 'More has no word count');
+      assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Make page wide']);
+      await clickInEditor(page, named('Make page wide'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-page')?.dataset.width === 'wide'`, 5000), 'Make page wide did not widen the page');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'More did not close');
+
+      // The zoom: its steps and Find and replace; a step draws the text bigger.
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'the zoom menu did not open');
+      const zoomItems = await items();
+      assert.deepEqual(zoomItems.slice(0, 8), ['Fit', '50%', '75%', '90%', '100%', '125%', '150%', '200%']);
+      assert.ok(zoomItems[8]?.startsWith('Find and replace'), `zoom menu: ${zoomItems}`);
+      await clickInEditor(page, named('150%'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-zoom]')?.style.zoom === '1.5' && document.querySelector('[data-testid="doc-zoom"]')?.textContent === '150%'`, 5000), 'the zoom did not change');
+      // A table's room is set in the text's own pixels: the page does not scroll sideways.
+      assert.ok(await page.waitFor(`(m => m.scrollWidth <= m.clientWidth)(document.querySelector('[data-doc-scroll]'))`, 5000), 'the zoomed page scrolls sideways');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'the zoom menu did not close');
+
+      // Escape in the text goes to the toolbar at the foot.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'More words.')`);
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`document.activeElement?.closest('[data-doc-foot]')`, 5000), 'Escape did not reach the foot toolbar');
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);

@@ -1,8 +1,12 @@
-/** The open tab's name in the page bar; it opens the tab list, with new tab, import, deleted tabs and where the tabs show. */
+/**
+ * The tabs card at the top left of the page: the open tab's name, which opens the tab list with new tab, import, deleted
+ * tabs and where the tabs show. While the tabs show beside the text, only its icon, and the menu only says where they show.
+ */
 import { ChromeButton, ChromeDivider, ChromePopover, PanelEdge, usePanelWidth } from '@openartifactsai/editor-kit/react';
 import { cn, SwitchInput } from '@openartifactsai/ui';
-import { ArchiveRestore, ChevronDown, FileUp, Plus } from 'lucide-react';
+import { ArchiveRestore, ChevronDown, FileUp, Menu, Plus } from 'lucide-react';
 import { type ReactNode, useId, useMemo } from 'react';
+import { MD_QUERY, useMedia } from '../app/media.ts';
 import { useDisplay, useDocs } from '../app/store.ts';
 import { writeDisplay } from '../page/display.ts';
 import { createTab } from './actions.ts';
@@ -24,9 +28,16 @@ export function TabPicker(): ReactNode {
   const open = useTabsUi(state => state.pickerOpen);
   const panel = usePanelWidth('docs.tabs.width', PANEL_WIDTH, PANEL_MIN, PANEL_MAX, typeof window === 'undefined' ? Infinity : window.innerWidth - 32);
   const name = useMemo(() => (activeTab ? displayNames(tabTree(files ?? [])).get(activeTab) : undefined), [files, activeTab]);
+  // Someone who can't change where the tabs show still gets the list.
+  const onPage = useTabsOnPage() && writable;
 
-  const trigger = (
-    <ChromeButton aria-label={name ? `${name}, tabs` : 'Tabs'} title="Document tabs" className="min-w-0 max-w-56 shrink gap-1 px-2 data-[popup-open]:bg-chrome-hover">
+  const trigger = onPage ? (
+    <ChromeButton square aria-label="Tabs" title="Document tabs" className="data-[popup-open]:bg-chrome-hover">
+      <Menu className="size-4" strokeWidth={1.75} />
+    </ChromeButton>
+  ) : (
+    <ChromeButton aria-label={name ? `${name}, tabs` : 'Tabs'} title="Document tabs" className="min-w-0 max-w-56 shrink gap-1.5 px-2 data-[popup-open]:bg-chrome-hover">
+      <Menu className="size-4 shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 truncate font-medium">{name ?? 'Tabs'}</span>
       <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={2} />
     </ChromeButton>
@@ -44,8 +55,26 @@ export function TabPicker(): ReactNode {
         setTabsUi(state => ({ pickerOpen: next, ...(next ? { error: null } : { renaming: null }) }));
       }}
       className="relative flex max-h-[min(32rem,calc(100vh-8rem))] max-w-[calc(100vw-2rem)] flex-col"
-      style={{ width: panel.width }}
+      style={onPage ? undefined : { width: panel.width }}
     >
+      {onPage ? <ShowOnPageRow /> : <TabsMenu writable={writable} />}
+      {onPage ? null : <PanelEdge label="Resize tabs panel" side="right" width={panel.width} min={PANEL_MIN} max={PANEL_MAX} onResize={panel.resize} onReset={panel.reset} />}
+    </ChromePopover>
+  );
+}
+
+/** The tabs show beside the text (TabsAside). */
+function useTabsOnPage(): boolean {
+  const display = useDisplay();
+  const fits = useTabsFitOnPage();
+  const wide = useMedia(MD_QUERY);
+  return display.tabsLocation === 'left' && fits && wide;
+}
+
+/** The tab list and what can be done with tabs. */
+function TabsMenu({ writable }: { writable: boolean }): ReactNode {
+  return (
+    <>
       <TabList onOpened={close} className="min-h-0 overflow-y-auto overscroll-contain" />
       <TabsError />
       {writable ? (
@@ -77,8 +106,7 @@ export function TabPicker(): ReactNode {
           <ShowOnPageRow />
         </>
       ) : null}
-      <PanelEdge label="Resize tabs panel" side="right" width={panel.width} min={PANEL_MIN} max={PANEL_MAX} onResize={panel.resize} onReset={panel.reset} />
-    </ChromePopover>
+    </>
   );
 }
 

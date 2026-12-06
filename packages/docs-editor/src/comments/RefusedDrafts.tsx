@@ -60,7 +60,7 @@ export function RefusedDrafts(): ReactNode {
   const drafts = useRefused(state => state.drafts);
   if (!drafts.length) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex flex-col items-center gap-2 px-4">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+var(--doc-foot,0px))] z-40 flex flex-col items-center gap-2 px-4">
       {drafts.map(draft => (
         <DraftNote key={draft.id} draft={draft} />
       ))}

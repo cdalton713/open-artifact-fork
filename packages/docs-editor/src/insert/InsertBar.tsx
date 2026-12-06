@@ -1,15 +1,24 @@
-/** The page bar's insert controls: a table, a picture, a checklist, and "+" for everything the slash menu offers. */
-import { ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ToolButton } from '@openartifactsai/editor-kit/react';
-import { ImagePlus, ListChecks, Plus, Table2 } from 'lucide-react';
+/**
+ * The insert tools at the foot of the page: a table, a picture, a checklist and a dropdown, then More with the doc's
+ * word count, the rest of the slash menu's blocks, and the page's width.
+ */
+import { announce } from '@openartifactsai/editor-kit';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ToolButton } from '@openartifactsai/editor-kit/react';
+import { ImagePlus, ListChecks, MoreHorizontal, SquareChevronDown, Table2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useDocs } from '../app/store.ts';
+import { useDisplay, useDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { writeDisplay } from '../page/display.ts';
+import { WordCount } from '../topbar/MoreMenu.tsx';
 import { ItemIcon } from './icons.tsx';
 import { useCanPickImage } from './image.ts';
 import { canWrite } from './plugin.ts';
 import { ORDERED_ITEMS, type SlashItem, fitsPlace, slashPlace } from './slash-items.ts';
 
 const itemById = (id: string) => ORDERED_ITEMS.find(item => item.id === id)!;
+
+/** The blocks More offers, in its order; the others have their own button. */
+const MORE_ITEMS = ['bullet-list', 'ordered-list', 'quote', 'code', 'divider', 'toc', 'date'];
 
 /** Runs an item at the caret of the editor shown now. */
 function runItem(item: SlashItem): void {
@@ -29,32 +38,55 @@ export function InsertBar(): ReactNode {
   const off = !view;
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Insert">
-      <ChromeDivider className="mx-1 h-5" />
-      <ToolButton size="md" tipSide="bottom" label="Table" icon={<Table2 />} disabled={off || inTable} onClick={() => runItem(itemById('table'))} />
-      {canImage ? <ToolButton size="md" tipSide="bottom" label="Image" icon={<ImagePlus />} disabled={off} onClick={() => runItem(itemById('image'))} /> : null}
-      <ToolButton size="md" tipSide="bottom" label="Checklist" icon={<ListChecks />} disabled={off} onClick={() => runItem(itemById('checkbox'))} />
+      <ToolButton size="md" tipSide="top" label="Table" icon={<Table2 />} disabled={off || inTable} onClick={() => runItem(itemById('table'))} />
+      {canImage ? <ToolButton size="md" tipSide="top" label="Image" icon={<ImagePlus />} disabled={off} onClick={() => runItem(itemById('image'))} /> : null}
+      <ToolButton size="md" tipSide="top" label="Checklist" icon={<ListChecks />} disabled={off} onClick={() => runItem(itemById('checkbox'))} />
+      <ToolButton size="md" tipSide="top" label="Dropdown" icon={<SquareChevronDown />} disabled={off} onClick={() => runItem(itemById('dropdown'))} />
       <ChromeMenu
-        tip={{ label: 'Insert' }}
+        side="top"
+        align="end"
+        tip={{ label: 'More', side: 'top' }}
         trigger={
-          <ChromeButton square aria-label="Insert" disabled={off} className="[&_svg]:size-[18px]">
-            <Plus />
+          <ChromeButton square aria-label="More" disabled={off} data-testid="doc-foot-more">
+            <MoreHorizontal className="size-4" strokeWidth={1.5} />
           </ChromeButton>
         }
       >
-        <InsertMenuItems />
+        <WordCount />
+        <MoreItems />
+        <ChromeMenuSeparator />
+        <PageWidthItem />
       </ChromeMenu>
     </div>
   );
 }
 
-/** The slash menu's items that fit at the caret, unfiltered. */
-function InsertMenuItems(): ReactNode {
+/** More's blocks that fit at the caret. */
+function MoreItems(): ReactNode {
   const state = useEditor(hold => hold.state);
   const place = state ? slashPlace(state) : { inTable: false, inQuoteOrItem: false, canPickImage: false };
-  const items = ORDERED_ITEMS.filter(item => fitsPlace(item, place));
-  return items.map(item => (
-    <ChromeMenuItem key={item.id} icon={<ItemIcon icon={item.icon} />} onSelect={() => setTimeout(() => runItem(item), 0)}>
-      {item.label}
+  return MORE_ITEMS.map(itemById)
+    .filter(item => fitsPlace(item, place))
+    .map(item => (
+      <ChromeMenuItem key={item.id} icon={<ItemIcon icon={item.icon} />} onSelect={() => setTimeout(() => runItem(item), 0)}>
+        {item.label}
+      </ChromeMenuItem>
+    ));
+}
+
+/** "Make page wide": the page at its default width, or wide. */
+function PageWidthItem(): ReactNode {
+  const { pageWidth } = useDisplay();
+  const wide = pageWidth === 'wide';
+  return (
+    <ChromeMenuItem
+      checked={wide}
+      onSelect={() => {
+        announce(wide ? 'Page is at default width' : 'Page is wide');
+        void writeDisplay('pageWidth', wide ? 'default' : 'wide');
+      }}
+    >
+      Make page wide
     </ChromeMenuItem>
-  ));
+  );
 }
