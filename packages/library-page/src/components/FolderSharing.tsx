@@ -253,13 +253,16 @@ function ConfirmDialog({ t, folder, site, onClose, onShare }: { t: Translate; fo
   const alive = useRef(true);
   const flow = useRef<string | null>(null);
   const confirm = useRef<HTMLButtonElement>(null);
+  // Only the last read counts: the answer for the way picked first may come after the one for the way picked since.
+  const asked = useRef(0);
   const read = useCallback(async () => {
+    const run = ++asked.current;
     setError('');
     try {
       const out = await call<FolderShareFacts>('folders.share.facts', { query: { id: folder.id, site: site.id, ...(sync ? { sync } : {}) } });
-      if (alive.current) setFacts(out);
+      if (alive.current && run === asked.current) setFacts(out);
     } catch (failure) {
-      if (alive.current) setError(errorText(failure));
+      if (alive.current && run === asked.current) setError(errorText(failure));
     }
   }, [call, folder.id, site.id, sync]);
   useEffect(() => {
