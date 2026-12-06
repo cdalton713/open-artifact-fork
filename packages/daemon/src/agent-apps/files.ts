@@ -107,7 +107,21 @@ function removeEntry(path: string): void {
   }
 }
 
-/** Deletes the folders `mkdirSync` made (`made`, the first of them) up from `dir`, as long as they are empty. */
+/**
+ * Makes `dir` and the folders above it that are missing, and returns the first of them (none made: `undefined`). Found
+ * here, not taken from `mkdirSync`, which on Windows can give it as a `\\?\` path that does not compare with `dir`.
+ */
+function makeFolders(dir: string): string | undefined {
+  let made: string | undefined;
+  for (let at = dir; !present(at); at = dirname(at)) {
+    made = at;
+    if (dirname(at) === at) break;
+  }
+  mkdirSync(dir, { recursive: true });
+  return made;
+}
+
+/** Deletes the folders `makeFolders` made (`made`, the first of them) up from `dir`, as long as they are empty. */
 function removeMade(dir: string, made: string | undefined): void {
   if (!made) return;
   for (let at = dir; at.startsWith(made); at = dirname(at)) {
@@ -198,7 +212,7 @@ export function removeFolder(ctx: AgentsContext, target: string): FolderSwap {
  */
 export function linkFolder(ctx: AgentsContext, target: string, to: string): FolderSwap {
   const parent = dirname(target);
-  const made = mkdirSync(parent, { recursive: true });
+  const made = makeFolders(parent);
   const old = present(target) ? sibling(target, 'old', ctx.now()) : null;
   if (old) renameSync(target, old);
   try {
