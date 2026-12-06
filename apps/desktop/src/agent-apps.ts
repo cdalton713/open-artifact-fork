@@ -620,10 +620,11 @@ export class AgentApps {
     return { kind: 'skill-install', action: job.global ? 'global' : 'project', path: job.place, display: this.shown(job.place) };
   }
 
-  /** `path` as `~/…` when it is under the home folder the command line is given. */
+  /** `path` as `~/…` when it is under the home folder the command line is given (on Windows after `\` or `/`). */
   shown(path: string) {
-    const home = this.env.HOME;
-    return home && (path === home || path.startsWith(`${home.replace(/[\\/]+$/, '')}${sep}`)) ? `~${path.slice(home.replace(/[\\/]+$/, '').length).split(sep).join('/')}` : path;
+    const home = this.env.HOME?.replace(/[\\/]+$/, '');
+    if (!home || (path !== this.env.HOME && path !== home && ![sep, '/'].some((s) => path.startsWith(`${home}${s}`)))) return path;
+    return `~${path.slice(home.length).split(sep).join('/')}`;
   }
 
   /** The apps and folders a job works on: no other job on one of them runs meanwhile. */

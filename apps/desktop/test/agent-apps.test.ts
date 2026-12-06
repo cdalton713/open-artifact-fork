@@ -429,14 +429,15 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'cursor' })), ['target:cursor', 'globals']);
     pickNext('/picked/skills');
     // A folder picked has no row until the list is read: its copy's.
-    assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'other' })), ['copy:/picked/skills/open-artifacts', 'globals']);
+    // The copy's path is made as the system makes one (`\picked\skills\open-artifacts` on Windows).
+    assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'other' })), [`copy:${join('/picked/skills', 'open-artifacts')}`, 'globals']);
     pickNext('/projects/ferry');
     assert.equal(batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills' })).length, 1);
     // A `full` from an older page changes nothing: a project always gets a whole copy.
     assert.equal(batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.claude/skills', links: [] })).length, 1);
     // The folders linked to the copy: each once, never the copy's own; one the person added; `\` read as `/`.
     const linked = batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills', links: ['.claude/skills', '.agents/skills', '.claude/skills/', '.windsurf\\skills'] }));
-    assert.deepEqual([linked[0].row, linked[0].section], ['copy:/projects/ferry/.agents/skills/open-artifacts', 'projects']);
+    assert.deepEqual([linked[0].row, linked[0].section], [`copy:${join('/projects/ferry', '.agents', 'skills', 'open-artifacts')}`, 'projects']);
     // Anything that is not a folder inside the project is refused before anything runs.
     for (const bad of [{ subdir: '../up' }, { subdir: '/abs' }, { subdir: '.agents/skills', links: ['~/x'] }, { subdir: '.agents/skills', links: '.claude/skills' }, { subdir: '.agents/skills', links: Array(13).fill('a') }]) {
       await assert.rejects(agents.do({ act: 'skill-project', ...bad }), { code: 'agents_unknown' }, JSON.stringify(bad));
