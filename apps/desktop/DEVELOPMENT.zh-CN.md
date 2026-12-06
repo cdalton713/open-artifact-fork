@@ -57,6 +57,12 @@ npm run check
 - `npm run package:release` 生成 Developer ID 签名、公证的 ZIP / DMG；`npm run test:release` 无需 Apple 凭据即可
   检查发布验证逻辑。见[签名与 GitHub Actions 发布](RELEASING.zh-CN.md)。
 
+在 Windows 上同样可以运行和检查（`npm run desktop`、`npm run check`）；打包和打包版测试只在 macOS 上。低于 22.18 的
+Node.js 运行不了 `.ts` 脚本。从 `apps/desktop/resources/runtime` 启动的守护进程会一直打开里面的文件，而 Windows 删不掉
+有文件被打开的文件夹：如果它是你自己 `electron .` 启动的（应用退出后它还在运行），`npm run build` 和 `npm test` 会在删掉
+那个文件夹的一部分之后报 `EPERM` 失败。先用 `open-artifacts daemon stop` 停掉它（`OPEN_ARTIFACTS_HOME` 设为它的
+home）。`npm run desktop` 在重新构建之前会自己停掉它的开发守护进程。
+
 `tsconfig.json` 包含 `vite.config.ts`，继承仓库的严格类型配置，并开启 `erasableSyntaxOnly`。Node 直接运行 `.ts` 脚本和测试，
 源码导入使用 `.ts` / `.tsx`。Esbuild 将主入口生成为 `out/main.mjs`，沙箱 preload 生成为 `out/*.cjs`，
 页面脚本生成为浏览器 `.js`；Electron 只加载这些构建产物。`out/`、`resources/` 和 `dist/` 均为生成目录，

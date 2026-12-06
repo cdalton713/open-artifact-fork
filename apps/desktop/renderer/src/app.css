@@ -109,9 +109,19 @@ body,
 body {
   background: var(--oa-page-bg);
   color: var(--oa-page-text-primary);
-  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+/*
+ * Windows draws classic scroll bars (arrow buttons, a wide grey gutter) where macOS lays thin ones over the page: thin
+ * ones in the look's colours here too. No specificity, so a list that hides its bar (`scrollbar-width: none`) still does.
+ */
+:where(:root[data-platform='win32']) {
+  scrollbar-color: color-mix(in srgb, var(--oa-page-text-secondary) 40%, transparent) transparent;
+}
+:where(:root[data-platform='win32'] *) {
+  scrollbar-width: thin;
 }
 button {
   font: inherit;

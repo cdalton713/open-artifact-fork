@@ -226,13 +226,15 @@ On the daemon's page the address follows the section, `#settings/<section>`: `ht
 opens Types, and the browser's Back button returns to the library. `#models`, the address from before, opens Models.
 The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 
-In Open Artifacts Desktop, **Settings** in the sidebar opens the same view in the home tab, with the app's own
+In Open Artifacts Desktop, **Settings** in the sidebar (or **Settings…**, `⌘,` in the app menu on macOS, `Ctrl+,` in the
+**File** menu on Windows) opens the same view in the home tab, with the app's own
 sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Service & updates, Advanced. In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
 
 **Agent plugins** is not a section of Settings but a page of its own, opened from its row in the sidebar (under Library,
-with a dot while something there can be updated) or the app menu's **Agent Plugins…**. It lists the agent apps found
+with a dot while something there can be updated) or **Agent Plugins…** (in the app menu on macOS, the **File** menu on
+Windows). It lists the agent apps found
 on this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it for the apps
 that Open Artifacts installs into, and shows the steps for the others
 ([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). Under **Skill for other agents** it

@@ -24,6 +24,9 @@ import { daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeT
 
 const T = { timeout: 120_000 };
 const WORDS = 'Ferry leaves at nine';
+/** The app runs on this computer: macOS has the app menu and Install as App…; Windows says File Explorer. */
+const MAC = process.platform === 'darwin';
+const REVEAL = process.platform === 'win32' ? 'Show in File Explorer' : 'Show in Finder';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 const inSheets = (url: string) => /\/sheets\/[0-9a-f]+\//.test(url);
 
@@ -63,26 +66,51 @@ describe('the menu bar', () => {
 
   it("is built as the app has it: its menus, roles, shortcuts, and File ▸ New in the dialog's groups", T, async () => {
     const menu = await app.menu();
-    assert.deepEqual(
-      present(menu).map((m) => m.label),
-      ['Open Artifacts', 'File', 'Edit', 'View', 'Window', 'Help'],
-    );
     const ids = (label: string) =>
       present(present(present(menu).find((m) => m.label === label)).submenu)
         .filter((i) => i.type !== 'separator')
         .map((i) => i.id ?? i.role);
-    assert.deepEqual(ids('Open Artifacts'), ['about', 'check-updates', 'settings', 'agents', 'services', 'hide', 'hideothers', 'unhide', 'quit']);
-    assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'install-app', 'close-tab']);
-    assert.deepEqual(ids('Edit'), ['edit:undo', 'edit:redo', 'edit:cut', 'edit:copy', 'edit:paste', 'edit:paste-plain', 'edit:delete', 'edit:select-all']);
-    assert.deepEqual(ids('View'), ['reload', 'toggle-sidebar', 'zoom-reset', 'zoom-in', 'zoom-out', 'fullscreen']);
-    assert.deepEqual(ids('Window'), ['minimize', 'zoom', 'previous-tab', 'next-tab', 'front']);
-    assert.deepEqual(ids('Help'), ['logs', 'doctor']);
     const all = itemsOf(menu);
     const by = (id: string) => all.find((i) => i.id === id);
-    assert.equal(present(by('close-tab')).accelerator, 'CmdOrCtrl+W');
-    assert.equal(present(by('settings')).accelerator, 'CmdOrCtrl+,');
-    assert.equal(present(by('reload')).accelerator, 'CmdOrCtrl+R');
-    assert.equal(present(all.find((i) => i.role === 'quit')).label, 'Quit Open Artifacts');
+    const edits = ['edit:undo', 'edit:redo', 'edit:cut', 'edit:copy', 'edit:paste', 'edit:paste-plain', 'edit:delete', 'edit:select-all'];
+    const views = ['reload', 'toggle-sidebar', 'zoom-reset', 'zoom-in', 'zoom-out', 'fullscreen'];
+    if (MAC) {
+      assert.deepEqual(
+        present(menu).map((m) => m.label),
+        ['Open Artifacts', 'File', 'Edit', 'View', 'Window', 'Help'],
+      );
+      assert.deepEqual(ids('Open Artifacts'), ['about', 'check-updates', 'settings', 'agents', 'services', 'hide', 'hideothers', 'unhide', 'quit']);
+      assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'install-app', 'close-tab']);
+      assert.deepEqual(ids('Edit'), edits);
+      assert.deepEqual(ids('View'), views);
+      assert.deepEqual(ids('Window'), ['minimize', 'zoom', 'previous-tab', 'next-tab', 'front']);
+      assert.deepEqual(ids('Help'), ['logs', 'doctor']);
+      assert.equal(present(by('close-tab')).accelerator, 'CmdOrCtrl+W');
+      assert.equal(present(by('settings')).accelerator, 'CmdOrCtrl+,');
+      assert.equal(present(by('reload')).accelerator, 'CmdOrCtrl+R');
+      assert.equal(present(all.find((i) => i.role === 'quit')).label, 'Quit Open Artifacts');
+    } else {
+      // Windows and Linux: no app menu, access keys, Settings and Agent plugins in File, About last in Help.
+      assert.deepEqual(
+        present(menu).map((m) => m.label),
+        ['&File', '&Edit', '&View', '&Window', '&Help'],
+      );
+      assert.deepEqual(ids('&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
+      assert.deepEqual(ids('&Edit'), edits);
+      assert.deepEqual(ids('&View'), views);
+      assert.deepEqual(ids('&Window'), ['minimize', 'previous-tab', 'next-tab']);
+      assert.deepEqual(ids('&Help'), ['logs', 'doctor', 'about']);
+      assert.equal(present(by('close-tab')).accelerator, 'Ctrl+W');
+      assert.equal(present(by('settings')).accelerator, 'Ctrl+,');
+      assert.equal(present(by('reload')).accelerator, 'Ctrl+R');
+      assert.equal(present(by('next-tab')).accelerator, 'Ctrl+Tab');
+      assert.equal(present(by('previous-tab')).accelerator, 'Ctrl+Shift+Tab');
+      if (process.platform === 'win32') {
+        assert.equal(present(by('edit:redo')).accelerator, 'Ctrl+Y');
+        assert.equal(present(all.find((i) => i.role === 'quit')).label, 'E&xit');
+        assert.equal(present(by('reveal')).label, 'Show Artifact Folder in File Explorer');
+      }
+    }
     // File ▸ New: the dialog's two groups, in its order, under its headings.
     const types = present(present(by('new')).submenu)
       .filter((i) => i.id)
@@ -96,7 +124,7 @@ describe('the menu bar', () => {
     assert.ok(types.includes('docs') && types.includes('sheets') && types.includes('slides') && types.includes('whiteboard'));
     assert.equal(present(present(by('new')).submenu)[0].enabled, false, 'the group heading is not an item');
     // Nothing in front: the artifact's items are greyed out.
-    for (const id of ['reveal', 'move', 'install-app', 'close-tab', 'reload']) assert.equal(present(by(id)).enabled, false, id);
+    for (const id of ['reveal', 'move', ...(MAC ? ['install-app'] : []), 'close-tab', 'reload']) assert.equal(present(by(id)).enabled, false, id);
     assert.equal(present(by('open-folder')).enabled, true);
     const refused = await app.command('close-tab');
     assert.ok(!refused.ok);
@@ -345,8 +373,8 @@ describe('the menu bar', () => {
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.oa-menu-item[data-action=reveal]')", 5000), 'no Show in Finder in the card menu');
     const labels = await app.chrome.evaluate<string[]>("[...document.querySelectorAll('.oa-menu-item')].map((b) => b.textContent.trim())");
     // The page's own Move to (into a library folder) comes first, then the app's two: Move files to… moves the folder on disk.
-    const finder = labels.indexOf('Show in Finder');
-    assert.deepEqual(labels.slice(finder, finder + 2), ['Show in Finder', 'Move files to…'], JSON.stringify(labels));
+    const finder = labels.indexOf(REVEAL);
+    assert.deepEqual(labels.slice(finder, finder + 2), [REVEAL, 'Move files to…'], JSON.stringify(labels));
     const moveTo = labels.findIndex((label) => label.startsWith('Move to') && !label.includes('files'));
     assert.ok(moveTo >= 0 && moveTo < finder, `no Move to before the app's items: ${JSON.stringify(labels)}`);
     const reveals = () => app.lines.filter((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)).length;
@@ -366,7 +394,7 @@ describe('the menu bar', () => {
     assert.ok(box.right <= box.sidebar, `the menu goes past the sidebar: ${JSON.stringify(box)}`);
     assert.deepEqual(
       await app.chrome.evaluate<string[]>("[...document.querySelectorAll('[data-testid=row-menu] [role=menuitem]')].map((b) => b.textContent)"),
-      ['Open', 'Show in Finder', 'Move files to…', 'Install as App…'],
+      ['Open', REVEAL, 'Move files to…', ...(MAC ? ['Install as App…'] : [])],
     );
     was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=row-reveal]').click(), true");

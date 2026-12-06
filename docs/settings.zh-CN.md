@@ -205,12 +205,13 @@ open-artifacts config unset artifactsLocation [--local | --project]
 在 daemon 的页面上，地址跟着分区走，形如 `#settings/<分区>`：`http://127.0.0.1:<port>/#settings/types` 打开类型，浏览器
 的后退按钮回到作品库。以前的地址 `#models` 仍然打开模型。首页的旧地址 `/_open-artifacts/home/` 会跳到 `/`。
 
-在 Open Artifacts Desktop 里，点侧边栏的**设置**会在首页标签里打开同一个设置页，前后加上 Desktop 自己的分区：通用、
+在 Open Artifacts Desktop 里，点侧边栏的**设置**（或者菜单里的**设置…**：macOS 在应用菜单里，`⌘,`；Windows 在
+**文件**菜单里，`Ctrl+,`）会在首页标签里打开同一个设置页，前后加上 Desktop 自己的分区：通用、
 作品、模型、权限与限额、用量、类型、服务与更新、高级。在 DeepSeek Harness 里，运行时随插件一起更新，所以「关于」显示
 的是插件的更新，不能在那里单独更新运行时。
 
-**Agent 插件**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者应用菜单里的
-**Agent 插件…** 就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
+**Agent 插件**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者菜单里的
+**Agent 插件…**（macOS 在应用菜单里，Windows 在**文件**菜单里）就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
 Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
 （与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。**给其他 Agent 的 Skill** 下面列出每个全局
 Skill 文件夹（装没装都列）和每个装了 Skill 的项目，各自显示版本，可以安装、升级或卸载；**添加项目…** 一次装进多个项目，

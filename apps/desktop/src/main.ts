@@ -291,6 +291,16 @@ async function start() {
   if (profile.testMode && process.platform === 'darwin') app.dock?.hide();
   // A development run shows the app's icon in the Dock, not Electron's (a packaged app carries its own .icns).
   else if (!profile.packaged && process.platform === 'darwin') app.dock?.setIcon(join(here, 'icon.png'));
+  // Elsewhere About is a panel of Electron's (Help ▸ About), which shows only what it is given: the macOS one reads the
+  // package's Info.plist.
+  if (process.platform !== 'darwin') {
+    app.setAboutPanelOptions({
+      applicationName: 'Open Artifacts',
+      applicationVersion: app.getVersion(),
+      credits: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
+      iconPath: join(here, 'icon.png'),
+    });
+  }
   // The look of every page (the window's, the views', their frames'): a test run's switch, else the setting.
   nativeTheme.themeSource = themeSource();
 
@@ -338,7 +348,8 @@ async function start() {
     show: !profile.testMode,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
+    // The title bar's and the taskbar's icon on Windows and Linux (Electron's own otherwise); macOS takes the package's.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { icon: join(here, 'icon.png') }),
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       sandbox: true,
@@ -374,7 +385,7 @@ async function start() {
   await window.loadURL(page.url);
 
   const allowlist = new OriginAllowlist();
-  const t = wordsFor(locale);
+  const t = wordsFor(locale, process.platform);
   // The "saved" notice over the views, and the downloads that end in it.
   let downloads: Downloads;
   const notice = new Notice({

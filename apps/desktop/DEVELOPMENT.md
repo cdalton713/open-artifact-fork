@@ -63,6 +63,13 @@ npm run check
 - `npm run package:release` creates Developer ID signed, notarized ZIP / DMG files; `npm run test:release` checks
   release validation without Apple credentials. See [signing and GitHub Actions releases](RELEASING.md).
 
+On Windows the app runs and is checked the same way (`npm run desktop`, `npm run check`); packaging and the packaged
+tests are macOS-only. Node.js older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
+`apps/desktop/resources/runtime` keeps its files open, and Windows does not delete a folder with open files: started by
+an `electron .` run of your own (it outlives the app), it makes `npm run build` and `npm test` fail with `EPERM` after
+they removed part of that folder. Stop it first with `open-artifacts daemon stop` (`OPEN_ARTIFACTS_HOME` set to its
+home). `npm run desktop` stops its own development daemon before it rebuilds.
+
 `tsconfig.json` includes `vite.config.ts`, inherits strict workspace settings and enables `erasableSyntaxOnly`. Node runs `.ts` scripts and tests
 directly. Source imports use `.ts` / `.tsx`. Esbuild emits the main entry as `out/main.mjs`, sandbox preloads as
 `out/*.cjs`, and renderer scripts as browser `.js`; Electron loads only those generated files. `out/`, `resources/`

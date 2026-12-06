@@ -98,6 +98,12 @@ export { artifactIdOf, PARTITION, SERVER_PARTITION, unsavedOf };
 export const SITE_TAB = /^site:([a-z0-9][a-z0-9_-]{0,31})$/i;
 /** The app's own first tab: the home page. */
 export const HOME_TAB = 'home';
+/** How long after the window comes back the tab in front is looked at (`wake`), ms: the usual update comes first. */
+const WAKE_DELAY_MS = 300;
+/** The isolated world `wake` asks a page's visibility in (not the page's own, which could answer anything). */
+const WAKE_WORLD = 1017;
+/** How long `wake` keeps a view hidden before showing it again, ms. */
+const WAKE_GAP_MS = 50;
 export class Tabs {
   window: BrowserWindow;
   harness: Harness;
@@ -170,6 +176,40 @@ export class Tabs {
     window.on('leave-full-screen', () => {
       if (this.fullScreen) exitHtmlFullScreen(this.fullScreen.webContents);
     });
+    // Back on screen: the tab in front may have been shown while the window was not (`wake`).
+    let waking: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(waking);
+      waking = setTimeout(() => void this.wake().catch((error: unknown) => this.log(`wake: ${errorInfo(error).message ?? error}`)), WAKE_DELAY_MS);
+    };
+    window.on('focus', soon);
+    window.on('restore', soon);
+    window.on('show', soon);
+  }
+
+  /**
+   * The tab in front shown again when its page still says it is hidden while the window is in front. On Windows a view
+   * added or shown while the window was minimized or covered (an artifact an agent opened here, a link, `--open`) was
+   * seen to stay hidden once the window came back: its page `document.hidden`, nothing drawn, a white tab until the
+   * person switched tabs. The page is asked in a world of its own (it cannot answer for itself), and only a page that
+   * is hidden is touched, so the others see no visibility change. Returns whether it was shown again.
+   */
+  async wake() {
+    const visibleNow = () => !this.window.isDestroyed() && this.window.isVisible() && !this.window.isMinimized() && this.window.isFocused();
+    const tab = this.tabs.get(this.current);
+    const view = tab?.view;
+    if (!tab || !view || this.overlay || !visibleNow() || view.webContents.isDestroyed()) return false;
+    const state = await view.webContents.executeJavaScriptInIsolatedWorld(WAKE_WORLD, [{ code: 'document.visibilityState' }]).catch(() => null);
+    const inFront = () => !this.overlay && visibleNow() && this.tabs.get(this.current)?.view === view && !view.webContents.isDestroyed();
+    if (state !== 'hidden' || !inFront()) return false;
+    // Hidden, then laid out again a moment later (its bounds set again too), as switching to another tab and back does:
+    // `setVisible(true)` alone, at once or a moment later, was seen to leave the page hidden. The layout also shows what
+    // is in front now if anything changed meanwhile.
+    view.setVisible(false);
+    await new Promise((done) => setTimeout(done, WAKE_GAP_MS));
+    this.layout();
+    this.log(`tab ${tab.id}: its page said hidden with the window in front: shown again`);
+    return true;
   }
 
   /** Permissions for every page in the partition: only clipboard writes, only from an allowed origin (`allows`). */
