@@ -117,7 +117,12 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   which `build-plugins.mjs` uses too, so an assembled plugin is `dist/plugins/<name>/` byte for byte.
 - **Programs** (`programs.ts`, `context.ts`): a command line is found through `OPEN_ARTIFACTS_<PROGRAM>_BIN`, this process's
   PATH, the login shell's PATH, the usual places and the app's own bundle (only there for DeepSeek Harness and Orca,
-  `programInPlacesOnly`); on Windows only `.exe` files. Test-only variables:
+  `programInPlacesOnly`); on Windows `<program>.exe`, else
+  `<program>.cmd`, in each folder, with Windows' own usual places (`%APPDATA%\npm`, `~\.local\bin`, pnpm, Bun, WinGet,
+  Scoop, nvm-windows, `%ProgramFiles%\nodejs`). A `.cmd` is never run through `cmd.exe`: `defaultExec` reads npm's (pnpm's,
+  Yarn's) command shim (`shims.ts`) and spawns the Node.js script it wraps (with the shim's own `node.exe`, else the
+  PATH's) or the `.exe`, so arguments reach the program as given; any other `.cmd` fails with a message naming
+  `OPEN_ARTIFACTS_<PROGRAM>_BIN`. Test-only variables:
   `OPEN_ARTIFACTS_AGENTS_APP_DIRS`, `OPEN_ARTIFACTS_AGENTS_BIN_DIRS`, `OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL=off`,
   `OPEN_ARTIFACTS_AGENTS_RUNTIME`.
 - **Skills** (`skills.ts`): `agents skill install --global [--dir]` (a whole copy; `~/.agents/skills` and each harness profile's

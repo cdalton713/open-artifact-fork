@@ -11,7 +11,11 @@
  * An app whose own command line is only the one inside its `.app` (`placesOnly`: DeepSeek Harness, Orca) skips 2 to 4
  * but its own places.
  *
- * On Windows only an `.exe` is taken: npm's `.cmd` commands cannot be run without a shell.
+ * On Windows, in each folder `<program>.exe`, else `<program>.cmd` (PATHEXT's order). A `.cmd` is npm's (or pnpm's,
+ * Yarn's) command shim: it is run as the Node.js script or `.exe` it wraps, never through `cmd.exe` (`shims.ts`). The
+ * usual places there: ~/.local/bin (Claude Code's installer, uv), %APPDATA%\npm, %PNPM_HOME% (else
+ * %LOCALAPPDATA%\pnpm), ~/.bun/bin, %LOCALAPPDATA%\Microsoft\WinGet\Links, Scoop's shims, %NVM_SYMLINK% and
+ * %ProgramFiles%\nodejs (where nvm-windows and the Node.js installer put `node.exe`, and npm's commands with nvm).
  */
 
 import { posix, win32 } from 'node:path';
@@ -39,9 +43,34 @@ export function mergedPath(ctx: AgentsContext): string {
 
 /** The usual places command lines are installed to. */
 function usualDirs(ctx: AgentsContext): string[] {
-  if (ctx.platform === 'win32') return [...ctx.binDirs];
+  if (ctx.platform === 'win32') return windowsDirs(ctx);
   const { join } = posix;
   return [...ctx.binDirs, join(ctx.userHome, '.local', 'bin'), join(ctx.userHome, '.bun', 'bin'), join(ctx.userHome, '.npm-global', 'bin')];
+}
+
+/** The usual places on Windows (see the file's comment): from the environment where it names them, else under `~`. */
+function windowsDirs(ctx: AgentsContext): string[] {
+  const { join, isAbsolute } = win32;
+  const named = (name: string): string | null => {
+    const value = ctx.env[name]?.trim();
+    return value && isAbsolute(value) ? value : null;
+  };
+  const home = ctx.userHome;
+  const appData = named('APPDATA') ?? join(home, 'AppData', 'Roaming');
+  const localAppData = named('LOCALAPPDATA') ?? join(home, 'AppData', 'Local');
+  const programFiles = named('ProgramFiles');
+  const nvm = named('NVM_SYMLINK');
+  return [
+    ...ctx.binDirs,
+    join(home, '.local', 'bin'),
+    join(appData, 'npm'),
+    named('PNPM_HOME') ?? join(localAppData, 'pnpm'),
+    join(home, '.bun', 'bin'),
+    join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+    join(named('SCOOP') ?? join(home, 'scoop'), 'shims'),
+    ...(nvm ? [nvm] : []),
+    ...(programFiles ? [join(programFiles, 'nodejs')] : []),
+  ];
 }
 
 /**
@@ -53,21 +82,29 @@ export function findProgram(ctx: AgentsContext, program: string, places: readonl
   const named = ctx.env[programVariable(program)]?.trim();
   if (named) return path.isAbsolute(named) && ctx.exists(named) ? named : null;
   if (options.placesOnly) return places.find((candidate) => ctx.exists(candidate)) ?? null;
-  const file = ctx.platform === 'win32' ? `${program}.exe` : program;
-  const inDirs = (list: string | null | undefined): string | null => {
-    for (const dir of String(list ?? '').split(path.delimiter)) {
-      if (!dir || !path.isAbsolute(dir)) continue;
+  const files = ctx.platform === 'win32' ? [`${program}.exe`, `${program}.cmd`] : [program];
+  const inDir = (dir: string): string | null => {
+    if (!dir || !path.isAbsolute(dir)) return null;
+    for (const file of files) {
       const candidate = path.join(dir, file);
       if (ctx.exists(candidate)) return candidate;
     }
     return null;
   };
+  const inDirs = (dirs: readonly string[]): string | null => {
+    for (const dir of dirs) {
+      const found = inDir(dir);
+      if (found) return found;
+    }
+    return null;
+  };
+  // A Windows PATH may quote a folder ("C:\Program Files\x").
+  const unquote = (dir: string): string => (ctx.platform === 'win32' ? dir.trim().replace(/^"(.*)"$/, '$1') : dir);
+  const list = (value: string | null | undefined): string[] => String(value ?? '').split(path.delimiter).map(unquote);
   return (
-    inDirs(ctx.env.PATH ?? ctx.env.Path) ??
-    inDirs(ctx.loginPath()) ??
-    usualDirs(ctx)
-      .map((dir) => path.join(dir, file))
-      .find((candidate) => ctx.exists(candidate)) ??
+    inDirs(list(ctx.env.PATH ?? ctx.env.Path)) ??
+    inDirs(list(ctx.loginPath())) ??
+    inDirs(usualDirs(ctx)) ??
     places.find((candidate) => ctx.exists(candidate)) ??
     null
   );

@@ -169,9 +169,13 @@ An app is found by its command line, its `.app` (macOS) or its configuration fol
 the PATH of the program that runs `agents`, then in the PATH of your login shell (an app started from the Finder has
 no terminal PATH), then in the usual places (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.bun/bin`,
 `~/.npm-global/bin`) and inside the app's own bundle. `OPEN_ARTIFACTS_<PROGRAM>_BIN` names one explicitly
-(`OPEN_ARTIFACTS_CLAUDE_BIN`, `OPEN_ARTIFACTS_CODEX_BIN`, …). On Windows only `.exe` programs are found: a command line
-installed through npm is a `.cmd` file and shows as "command line not found". `agents list` also prints the `node` it
-found: the plugins themselves need Node.js 22.18+.
+(`OPEN_ARTIFACTS_CLAUDE_BIN`, `OPEN_ARTIFACTS_CODEX_BIN`, …). On Windows each folder is looked in for `<program>.exe`,
+then `<program>.cmd`, and the usual places are `~\.local\bin` (Claude Code's installer), `%APPDATA%\npm`
+(`npm install -g`), `%PNPM_HOME%` (else `%LOCALAPPDATA%\pnpm`), `~\.bun\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`,
+Scoop's `shims`, `%NVM_SYMLINK%` and `%ProgramFiles%\nodejs`. A `.cmd` is npm's (or pnpm's, Yarn's) command shim:
+`agents` reads it and runs the Node.js script (or `.exe`) it wraps, with no shell. Any other `.cmd` is not run; name
+the program itself with `OPEN_ARTIFACTS_<PROGRAM>_BIN`. `agents list` also prints the `node` it found: the plugins
+themselves need Node.js 22.18+.
 
 States in the list:
 

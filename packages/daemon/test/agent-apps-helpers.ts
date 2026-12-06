@@ -145,7 +145,7 @@ export function world(options: { version?: string; programs?: string[]; override
       loginPath: () => null,
       exists: existsSync,
       exec: async (file, args, { env }) => {
-        const app = file.split(/[\\/]/).pop()!.replace(/\.exe$/i, '');
+        const app = file.split(/[\\/]/).pop()!.replace(/\.(?:exe|cmd)$/i, '');
         calls.push({ app, args: [...args] });
         return fakeModule.fakeAgentApp({ app, args, home: userHome, env });
       },

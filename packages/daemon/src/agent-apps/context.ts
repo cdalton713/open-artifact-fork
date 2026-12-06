@@ -25,6 +25,7 @@ import { ensureDaemon, ownRuntime } from '../client.ts';
 import { harnessProfile, listProfiles } from '../harness-profiles.ts';
 import { openArtifactsHome } from '../paths.ts';
 import { isAlive } from './daemon-use.ts';
+import { isBatchFile, shimCommand } from './shims.ts';
 
 /** What a program printed and how it ended (`code` null: it could not start, or was stopped at its timeout). */
 export interface ExecResult {
@@ -35,7 +36,7 @@ export interface ExecResult {
   error?: string;
 }
 
-/** Runs a program (absolute path, no shell, stdin closed). */
+/** Runs a program (absolute path, no shell, stdin closed; on Windows an npm `.cmd` shim as what it runs). */
 export type Exec = (file: string, args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number; cwd?: string }) => Promise<ExecResult>;
 
 /** The daemon, as far as the engine needs it. */
@@ -121,7 +122,7 @@ export function readLoginPath(env: NodeJS.ProcessEnv = process.env, platform: No
 }
 
 /** Spawns `file` with `args` (no shell, stdin closed), and kills it at its timeout. */
-export const defaultExec: Exec = (file, args, { env, timeoutMs, cwd }) =>
+const spawnExec: Exec = (file, args, { env, timeoutMs, cwd }) =>
   new Promise((done) => {
     let stdout = '';
     let stderr = '';
@@ -147,6 +148,17 @@ export const defaultExec: Exec = (file, args, { env, timeoutMs, cwd }) =>
     child.on('error', (error) => end({ code: null, stdout, stderr, error: error.message }));
     child.on('close', (code) => end({ code, stdout, stderr }));
   });
+
+/**
+ * Spawns `file` with `args` (no shell, stdin closed), and kills it at its timeout. On Windows a `.cmd` (npm's command
+ * shim) is not spawned itself: what it runs is, the Node.js script or `.exe` read from it (`shims.ts`).
+ */
+export const defaultExec: Exec = (file, args, options) => {
+  if (process.platform !== 'win32' || !isBatchFile(file)) return spawnExec(file, args, options);
+  const command = shimCommand(file, args, options.env);
+  if ('error' in command) return Promise.resolve({ code: null, stdout: '', stderr: '', error: command.error });
+  return spawnExec(command.file, command.args, options);
+};
 
 /**
  * A folder copy: on macOS `/bin/cp -cR` (an APFS clone, which takes almost no space; Node's own copy flags do not clone
