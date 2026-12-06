@@ -76,7 +76,9 @@ open-artifacts agents list
 open-artifacts agents install claude-code
 ```
 
-其他应用它会显示状态，并打印手动步骤（`open-artifacts agents guide <应用>`）；下表就是手动的做法。详见
+其他应用（Hermes、Devin、Pi、OMP、DeepSeek Harness、Orca、ZCode）它只显示能读到的状态，并打印手动步骤
+（`open-artifacts agents guide <应用>`）让你照着做；Hermes、Devin 和 ZCode 还可以用 `open-artifacts agents prepare <应用>`
+准备好它们要用的插件文件夹。下表就是手动的做法。详见
 [安装与升级](plugins/README.md#install-and-upgrade)。
 
 | Agent 应用 | 安装方法 |
@@ -97,7 +99,7 @@ open-artifacts agents install claude-code
 | [OMP](plugins/omp/README.zh-CN.md) | 运行 `omp plugin install npm:omp-open-artifacts`，再开一个新的 OMP 会话。 |
 | [Hermes Agent](plugins/hermes/README.zh-CN.md) | 把解压出的 `hermes/` 文件夹链接为 `~/.hermes/plugins/open-artifacts`，运行 `hermes plugins enable open-artifacts`，再用 `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` 允许它发起新一轮。 |
 
-升级时运行 `open-artifacts agents update --all`，或者下载新版 ZIP，把解压目录替换到原来的路径，再按表中对应的指南刷新插件。如果原来的插件市场还指向源码仓库，
+升级时运行 `open-artifacts agents update --all`（对一条命令就能装的那些应用），或者下载新版 ZIP，把解压目录替换到原来的路径，再按表中对应的指南刷新插件。如果原来的插件市场还指向源码仓库，
 按对应指南把市场切换到解压目录。
 
 从 Open Artifact（0.22 及以前，插件名是 `open-artifact`）升级过来：换装之前，旧插件照常能用，它的运行时也照常自动更新。

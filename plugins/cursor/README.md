@@ -32,8 +32,8 @@ Run **Developer: Reload Window**. The extracted bundle also includes the Cursor 
 ## Upgrade
 
 `open-artifacts agents update cursor` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
-does every app), then **Developer: Reload Window**. `agents uninstall cursor` removes the folder. A folder you copied
-by hand is replaced only with `--replace`; a link is never changed.
+updates every app whose plugin is older), then **Developer: Reload Window**. `agents uninstall cursor` removes the
+folder. A folder you copied by hand is replaced only with `--replace`; a link is never changed.
 
 By hand: replace the entire `~/.cursor/plugins/local/open-artifacts` folder with the `cursor/` folder from the new
 ZIP, retaining

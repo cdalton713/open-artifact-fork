@@ -84,8 +84,9 @@ open-artifacts agents list
 open-artifacts agents install claude-code
 ```
 
-For the other apps it shows their state and prints the steps (`open-artifacts agents guide <app>`); the table below is
-the same by hand. [Install and upgrade](plugins/README.md#install-and-upgrade) has the details.
+For the other apps (Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode) it shows what it can read of their state and
+prints the steps (`open-artifacts agents guide <app>`) for you to follow, and for Hermes, Devin and ZCode prepares the
+plugin folder they use (`open-artifacts agents prepare <app>`); the table below is the same by hand. [Install and upgrade](plugins/README.md#install-and-upgrade) has the details.
 
 | Agent app | Install |
 |---|---|
@@ -105,8 +106,8 @@ the same by hand. [Install and upgrade](plugins/README.md#install-and-upgrade) h
 | [OMP](plugins/omp/README.md) | Run `omp plugin install npm:omp-open-artifacts`, then start a new OMP session. |
 | [Hermes Agent](plugins/hermes/README.md) | Link the extracted `hermes/` folder as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
 
-To upgrade, run `open-artifacts agents update --all`, or download the new ZIP, replace the extracted folder at the same
-path, and follow your app's update steps in the linked guide. If your marketplace still points to a source checkout, register the extracted
+To upgrade, run `open-artifacts agents update --all` (for the apps it installs in one command), or download the new
+ZIP, replace the extracted folder at the same path, and follow your app's update steps in the linked guide. If your marketplace still points to a source checkout, register the extracted
 folder using the migration steps in your app's guide.
 
 Coming from Open Artifact (0.22 and earlier), whose plugins were named `open-artifact`: the old plugin keeps

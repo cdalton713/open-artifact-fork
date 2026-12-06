@@ -109,7 +109,8 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 （`preset.json`）是另一回事：它在安装时给电脑指定站点，不设置这一页里的任何东西。
 
 主目录里还有 `agent-plugins/`，它不是设置：`open-artifacts agents install` 为各个 agent 应用组装的插件文件夹（按 marketplace
-的样子摆放，应用自己的命令从这里安装），以及 `agent-plugins/installs.json`，里面只记这条命令装过什么。别手动改，交给这条命令：见
+的样子摆放，应用自己的命令从这里安装；Hermes、Devin 和 ZCode 则是 `agents prepare` 准备的文件夹），以及
+`agent-plugins/installs.json`，里面只记这条命令装过或准备过什么。别手动改，交给这条命令：见
 [安装与升级](../plugins/README.md#install-and-upgrade)。
 
 ### 项目的文件
@@ -205,7 +206,7 @@ open-artifacts config unset artifactsLocation [--local | --project]
 的后退按钮回到作品库。以前的地址 `#models` 仍然打开模型。首页的旧地址 `/_open-artifacts/home/` 会跳到 `/`。
 
 在 Open Artifacts Desktop 里，点侧边栏的**设置**会在首页标签里打开同一个设置页，前后加上 Desktop 自己的分区：通用、
-作品、模型、权限与限额、用量、类型、Agent 应用、服务与更新、高级。**Agent 应用**列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，可以安装、更新或移除
+作品、模型、权限与限额、用量、类型、Agent 应用、服务与更新、高级。**Agent 应用**列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由 Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
 （与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。在 DeepSeek Harness 里，运行时随插件一起更新，所以「关于」显示
 的是插件的更新，不能在那里单独更新运行时。
 

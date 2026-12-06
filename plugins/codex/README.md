@@ -32,9 +32,10 @@ approve them in `/hooks` (again after each update); the tools work before that.
 
 ## Upgrade
 
-`open-artifacts agents update codex` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all` does
-every app), then restart Codex and approve the hooks in `/hooks` again: Codex asks after every update. `agents
-uninstall codex` removes it. If the plugin came from another folder, the command asks for `--replace`.
+`open-artifacts agents update codex` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+updates every app whose plugin is older), then restart Codex and approve the hooks in `/hooks` again: Codex asks after
+every update. `agents uninstall codex` removes it. If the plugin came from another folder, the command asks for
+`--replace`.
 
 By hand: replace the extracted folder at the same path with the one from the new ZIP. Restart the desktop app to refresh
 the plugin. You can also run `codex plugin add open-artifacts@open-artifacts` again. Start a new session after updating.

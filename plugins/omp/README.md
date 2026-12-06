@@ -13,7 +13,8 @@ on `@openartifactsai/harness-kit`, and it carries the Open Artifacts runtime (`@
 ## Install
 
 `open-artifacts agents list` shows whether OMP has the plugin and which version (Desktop: **Settings → Agent apps**),
-and `open-artifacts agents guide omp` prints the steps below.
+and `open-artifacts agents guide omp` prints the steps below. OMP is found by its `~/.omp` folder and the plugin by
+its package file there; that has not been checked against a real OMP install.
 
 OMP (tested with 19.2.1) on Bun 1.4.4 or later, as OMP needs.
 

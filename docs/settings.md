@@ -119,8 +119,9 @@ Its other keys (types, trusted projects, sites, the port, the runtime) have comm
 computer its site at install time and sets nothing on this page.
 
 The home folder also holds `agent-plugins/`, which is not a setting: the plugin folders `open-artifacts agents install`
-assembles for the agent apps (laid out as a marketplace, the apps' own commands install from it), and
-`agent-plugins/installs.json`, which records only what that command installed. Leave them to the command: see
+assembles for the agent apps (laid out as a marketplace, the apps' own commands install from it; for Hermes, Devin and
+ZCode, the folder `agents prepare` makes), and `agent-plugins/installs.json`, which records only what that command
+installed or prepared. Leave them to the command: see
 [Install and upgrade](../plugins/README.md#install-and-upgrade).
 
 ### The project's file
@@ -228,7 +229,8 @@ The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 In Open Artifacts Desktop, **Settings** in the sidebar opens the same view in the home tab, with the app's own
 sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Agent apps, Service & updates, Advanced.
 **Agent apps** lists the agent apps found on this computer with the version of the Open Artifacts plugin in each, and installs,
-updates or removes it ([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). In
+updates or removes it for the apps that Open Artifacts installs into, and shows the steps for the others
+([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
 

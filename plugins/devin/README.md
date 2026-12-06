@@ -7,9 +7,10 @@ one local page where you view, edit and comment: `/open-artifacts slides …`, `
 
 ## Install
 
-`open-artifacts agents list` shows whether Devin has the plugin and which version (Desktop: **Settings → Agent
-apps**), and `open-artifacts agents prepare devin` assembles the plugin folder in `<home>/agent-plugins/devin/` for
-the steps below; `open-artifacts agents guide devin` prints them.
+`open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Settings → Agent apps**), but not
+whether it has the plugin or which version: that cannot be read from Devin's files, so check in Devin.
+`open-artifacts agents prepare devin` (Desktop: **Prepare the Folder**) assembles the plugin folder in
+`<home>/agent-plugins/devin/` for the steps below; `open-artifacts agents guide devin` prints them.
 
 Download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) and
 extract it to a permanent location. Then, signed in to Devin (`devin auth login`), install the `devin/` folder on this

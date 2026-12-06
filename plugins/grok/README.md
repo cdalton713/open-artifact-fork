@@ -42,9 +42,9 @@ them.
 
 ## Upgrade
 
-`open-artifacts agents update grok` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all` does
-every app), then a new session. `agents uninstall grok` removes it. If the plugin came from another source (the
-repository above, a folder), the command asks for `--replace`.
+`open-artifacts agents update grok` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+updates every app whose plugin is older), then a new session. `agents uninstall grok` removes it. If the plugin came
+from another source (the repository above, a folder), the command asks for `--replace`.
 
 By hand:
 

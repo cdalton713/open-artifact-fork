@@ -30,9 +30,9 @@ To try it in one session, run `claude --plugin-dir "/path/to/open-artifacts-plug
 
 ## Upgrade
 
-`open-artifacts agents update claude-code` (or **Update** in Desktop's **Settings → Agent apps**; `agents update
---all` does every app), then `/reload-plugins` or a new session. `agents uninstall claude-code` removes it. If the
-plugin came from another folder, the command asks for `--replace`.
+`open-artifacts agents update claude-code` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+updates every app whose plugin is older), then `/reload-plugins` or a new session. `agents uninstall claude-code`
+removes it. If the plugin came from another folder, the command asks for `--replace`.
 
 By hand: replace the extracted folder at the same path with the one from the new ZIP. If you previously registered a
 checkout's `dist/plugins` directory, rerun the marketplace add command above with the extracted folder to switch

@@ -35,9 +35,9 @@ to always allow it.
 
 ## Upgrade
 
-`open-artifacts agents update antigravity` (or **Update** in Desktop's **Settings → Agent apps**; `agents update
---all` does every app), then restart Antigravity. `agents uninstall antigravity` removes the folder. A folder put
-there by `agy plugin install` or by hand is replaced only with `--replace`.
+`open-artifacts agents update antigravity` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
+updates every app whose plugin is older), then restart Antigravity. `agents uninstall antigravity` removes the folder.
+A folder put there by `agy plugin install` or by hand is replaced only with `--replace`.
 
 By hand: re-run the same `agy plugin install https://github.com/openartifactsai/open-artifacts-agy` command. For a
 manual install, replace

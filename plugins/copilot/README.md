@@ -37,8 +37,8 @@ In VS Code, run **Chat: Install Plugin from Source** and select the extracted `c
 ## Upgrade
 
 `open-artifacts agents update copilot` (or **Update** in Desktop's **Settings → Agent apps**; `agents update --all`
-does every app), then a new session or `/restart`. `agents uninstall copilot` removes it. If the plugin came from
-another folder, the command asks for `--replace`.
+updates every app whose plugin is older), then a new session or `/restart`. `agents uninstall copilot` removes it. If
+the plugin came from another folder, the command asks for `--replace`.
 
 By hand: replace the extracted folder at the same path with the one from the new ZIP. Copilot CLI loads local marketplace
 plugins from the folder, so start a new session or run `/restart` to load the new files.

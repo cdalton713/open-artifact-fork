@@ -87,12 +87,14 @@ Agent apps** is a UI over the same engine and shows `--json` output.
   and whether the daemon runs from a folder it changes (`daemon_in_use`, `--restart-daemon`: stop, change, start), runs the
   driver's steps, finds the app again (that, not exit codes, decides `ok`), and rolls a folder back when it did not work.
   Every changing subcommand is the person's: it is refused inside an agent session (`PersonAct` `agent-plugin`,
-  `agent-skill`); `list`, `guide` and `skill list` are allowed.
+  `agent-skill`; `prepare` included); `list`, `guide` and `skill list` are allowed.
 - **Drivers** (`drivers/`): `cli` apps (Claude Code, Codex, Copilot CLI, Grok Build) run the app's own plugin commands against a
   marketplace-shaped folder, `<home>/agent-plugins/` (assembled by `files.ts`, recorded in `installs.json`, `ledger.ts`);
   `copy` apps (Cursor, Antigravity) get the plugin folder copied into their own plugin folder with `.open-artifacts-install.json`;
-  `guide` apps (DeepSeek Harness, and Hermes, Devin, Pi, OMP, Orca, ZCode) are detected and give steps. Links are never changed,
-  and no app's permission settings are.
+  `guide` apps (DeepSeek Harness, and Hermes, Devin, Pi, OMP, Orca, ZCode) are detected, show a version where their files say
+  one (not Devin's or ZCode's), and give steps; nothing in the app is changed. Hermes, Devin and ZCode are also given
+  `agents prepare <app>`, which assembles their plugin folder in `<home>/agent-plugins/<app>/` (offered while it is missing,
+  older or broken). Links are never changed, and no app's permission settings are.
 - **Plugin files**: the engine installs the plugin the runtime carries, with no download. The skill (and so the npm package
   `@openartifactsai/cli`, Desktop's runtime and every plugin's copy of the skill) carries `vendor/agent-plugins/<name>/`
   (each plugin's own files without the skill) and `vendor/agent-plugins/marketplace/`, written by `scripts/plugin-wrappers.mjs`,

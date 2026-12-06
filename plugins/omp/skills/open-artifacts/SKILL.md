@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/open-artifacts <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, metrics page, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo, notes or other writing to keep, share or comment on; a short animated video, an explainer, a promo, motion graphics or a GIF; a widget or mini game - or asks to keep or share a diagram you drew. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type> <what to make>
 generated-by: open-artifacts 0.25.0
-etag: 45c34e4c21e51aee
+etag: 36ff5f3c804c141d
 ---
 
 # Make an artifact: `/open-artifacts <type> <what to make>`
@@ -194,9 +194,9 @@ beyond it (running commands, sending things, opening links).
   `open-artifacts site login <site>`. One that answers `upgrade_required`: tell the person and give them its
   address (`current.url`); do not try another way.
 - Installing, updating, removing or moving off the old name the Open Artifacts plugin in an agent app
-  (`open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy`, `agents update --all`,
-  `agents skill install | update | remove`) is the person's, in their terminal or Desktop's Settings → Agent apps:
-  these refuse inside your session, so ask them. `open-artifacts agents list` only reads: it shows which plugin
+  (`open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy | prepare`,
+  `agents update --all`, `agents skill install | update | remove`) is the person's, in their terminal or Desktop's
+  Settings → Agent apps: these refuse inside your session, so ask them. `open-artifacts agents list` only reads: it shows which plugin
   version each app has and whether it needs an update.
 - **A copy link** (`https://…/a/<id>/copy`) is an artifact someone shared to the web:
   `Artifact {action: "import", source: "<the link>"}` (or `open-artifacts import <the link>`) makes a local copy
