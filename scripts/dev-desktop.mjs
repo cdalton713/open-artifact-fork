@@ -61,11 +61,25 @@ export function lockProfile(home) {
 }
 
 /**
- * What a change rebuilds: with `--shared-home`, a runtime change after the first build rebuilds Desktop only (the
- * daemon your agents use never runs this checkout's runtime), so other edits do not cost a full runtime build.
+ * Whether `path` is the command line's own source (`packages/daemon/`), which Desktop runs from the runtime it carries
+ * (`service.ts` `runCli`: Agent plugins' `agents …`, the runtime's `runtime status`), whatever the daemon is.
  */
-export function sharedRuntimeChange(kind, { sharedHome, runtimeBuilt }) {
+export function desktopRunsChange(path) {
+  return /^packages\/daemon\//.test(path.split(sep).join('/'));
+}
+
+/**
+ * What a change rebuilds: with `--shared-home`, a runtime change after the first build rebuilds Desktop only (the
+ * daemon your agents use never runs this checkout's runtime), so other edits do not cost a full runtime build. A change
+ * to the command line's own source (`commandLine`, {@link desktopRunsChange}) still rebuilds the runtime Desktop
+ * carries, since Desktop runs that command line itself.
+ */
+export function sharedRuntimeChange(kind, { sharedHome, runtimeBuilt, commandLine = false }) {
   if (kind !== 'runtime' || !sharedHome || !runtimeBuilt) return kind;
+  if (commandLine) {
+    log('Shared home: the command line Desktop runs (Agent plugins, runtime status) changed; rebuilding the runtime it carries, not the daemon your agents use.');
+    return 'runtime';
+  }
   log('Shared home: runtime changes do not reach the daemon your agents use; rebuilding Desktop only.');
   return 'desktop';
 }
@@ -103,6 +117,8 @@ export async function runDesktop(argv) {
   let pending = null;
   let runtimeDirty = true;
   let runtimeBuilt = false;
+  // The command line's own source changed since the runtime was last built (see `desktopRunsChange`).
+  let commandLine = false;
   let timer;
   let stopping = false;
 
@@ -201,8 +217,9 @@ export async function runDesktop(argv) {
 
   async function rebuild(kind) {
     // A shared home's daemon never runs this checkout's runtime: after the first build, its inputs only matter to
-    // Desktop's own bundle (which compiles harness-kit, protocol and library-page from their sources).
-    kind = sharedRuntimeChange(kind, { sharedHome: profile.sharedHome, runtimeBuilt });
+    // Desktop's own bundle (which compiles harness-kit, protocol and library-page from their sources), and to the
+    // command line Desktop runs itself, which is rebuilt when its own source changed.
+    kind = sharedRuntimeChange(kind, { sharedHome: profile.sharedHome, runtimeBuilt, commandLine });
     if (kind === 'runtime') runtimeDirty = true;
     kind = runtimeDirty ? 'runtime' : kind;
     log(`Building ${kind === 'runtime' ? 'the local runtime and Desktop' : 'Desktop'}…`);
@@ -227,6 +244,7 @@ export async function runDesktop(argv) {
       if (!profile.sharedHome) pinDevelopmentRuntime(profile.home, JSON.parse(readFileSync(join(ROOT, 'packages/daemon/package.json'), 'utf8')).version);
       runtimeDirty = false;
       runtimeBuilt = true;
+      commandLine = false;
     }
     await launch();
     log('Ready. React/CSS: hot update; main/preload: restart; runtime: rebuild and restart. Ctrl+C to stop.');
@@ -277,6 +295,7 @@ export async function runDesktop(argv) {
       const kind = changeKind(path);
       if (!kind) return;
       log(`Changed ${path}`);
+      if (kind === 'runtime' && desktopRunsChange(path)) commandLine = true;
       pending = pending === 'runtime' || kind === 'runtime' ? 'runtime' : 'desktop';
       clearTimeout(timer);
       if (initialized) timer = setTimeout(() => { worker = worker.then(drain); }, 250);

@@ -8,7 +8,8 @@
  *
  * Measured: `plugin remove` exits 0 even for a name never installed, so only detection says whether it worked;
  * `marketplace add` refuses a name already added from another folder (exit 1: remove it first); `plugin add` again
- * replaces the cached version.
+ * replaces the cached version. On Windows (0.154) it writes the folder it registers as `\\?\C:\…`, which `samePath`
+ * reads without the prefix.
  */
 
 import { readdirSync } from 'node:fs';

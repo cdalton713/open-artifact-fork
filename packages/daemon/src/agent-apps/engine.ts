@@ -4,8 +4,9 @@
  * The list only reads files (no app's command line runs, nothing is written, no daemon starts): the only programs it
  * starts are the login shell that prints its PATH and `node --version`. An action checks first (offered now; a plugin
  * from elsewhere needs `replace`; a daemon running from a folder it changes needs `restartDaemon`), runs the driver's
- * steps or copies the folder, and then finds the app again: that, not the commands' exit codes, says whether it worked.
- * When it did not, the managed folder and a copied folder are put back as they were.
+ * steps or copies the folder, and then finds the app again: that, not the commands' exit codes, says whether it worked
+ * (for a `recorded` app, whose files do not say, the commands and the ledger do). When it did not, the managed folder,
+ * a copied folder and a folder a step linked or removed are put back as they were.
  */
 
 import { mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,10 +18,11 @@ import { isFolder, type AgentsContext, type ExecResult } from './context.ts';
 import { folderInUse } from './daemon-use.ts';
 import { AgentsError } from './errors.ts';
 import type { AgentDriver, Detection, FoundPlugin, StepIo } from './driver.ts';
+import type { AgentPluginSource } from './contract.ts';
 import { INSTALL_MARK } from './drivers/copy.ts';
 import { managedRoot, preparedFolder, type PreparedFolder } from './drivers/shared.ts';
 import { assemblePlugin, readText, removeFolder, replaceFolder, wrappersOf, type FolderSwap } from './files.ts';
-import { updateLedger } from './ledger.ts';
+import { readLedger, updateLedger } from './ledger.ts';
 import { childEnv, findBundle, findProgram, probeNode } from './programs.ts';
 import { AGENT_DRIVERS, driverOf } from './registry.ts';
 import { skillsReport } from './skills.ts';
@@ -91,9 +93,15 @@ function actionsFor(state: AgentPluginState, legacy: FoundPlugin | null): AgentA
   return actions;
 }
 
+/** Where an install of the engine's comes from, as detection reports it. */
+const installSource = (driver: AgentDriver): AgentPluginSource => driver.installs ?? 'managed';
+
+/** Whether a plugin found is one the engine did not install (from another folder, package or repository). */
+const fromElsewhere = (driver: AgentDriver, found: FoundPlugin | null): found is FoundPlugin => !!found && !found.dev && !found.foreign && found.source !== installSource(driver);
+
 /** Where the app is: its command line, its `.app`, its configuration folder. */
 function locate(ctx: AgentsContext, driver: AgentDriver): { app: AgentAppStatus['app']; cli: string | null } {
-  const cli = driver.program ? findProgram(ctx, driver.program, driver.programPlaces?.(ctx) ?? []) : null;
+  const cli = driver.program ? findProgram(ctx, driver.program, driver.programPlaces?.(ctx) ?? [], { placesOnly: !!driver.programInPlacesOnly, placesFirst: !!driver.programPlacesFirst }) : null;
   const bundle = driver.bundles ? findBundle(ctx, driver.bundles) : null;
   const configDir = driver.configDir(ctx);
   const config = !!configDir && isFolder(configDir);
@@ -139,7 +147,7 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
   if (current && !current.foreign && current.problem) notes.push(current.problem);
   if (current?.disabled) notes.push({ code: 'disabled' });
   if (state === 'newer' && current?.version) notes.push({ code: 'newer-than-here', args: { version: current.version, here: ctx.version } });
-  if (current && !current.dev && !current.foreign && current.source !== 'managed') {
+  if (fromElsewhere(driver, current)) {
     notes.push({ code: 'replaces-other-source', args: { path: current.path ?? '', source: current.source } });
   } else if (detection.conflict && driver.method !== 'guide') {
     notes.push({ code: 'replaces-other-source', args: { path: detection.conflict.path, source: detection.conflict.source } });
@@ -182,6 +190,12 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
       actions = actions.filter((action) => !NEEDS_PAYLOAD.includes(action));
       notes.push({ code: 'runtime-incomplete', args: { path: payload } });
     }
+  }
+  if (driver.byHand) {
+    // The steps by hand come after what the engine does; their folder only while nothing is installed.
+    actions.push('guide');
+    const installed = state === 'current' || state === 'outdated' || state === 'newer' || state === 'dev';
+    if (prepared && app.found && !installed && !payload && prepared.state !== 'current' && prepared.state !== 'newer') actions.push('prepare');
   }
 
   const status: AgentAppStatus = {
@@ -239,6 +253,8 @@ export interface ActionOptions {
   replace?: boolean;
   /** Stop the daemon when it runs from a folder the action changes, and start it again after (`--restart-daemon`). */
   restartDaemon?: boolean;
+  /** The fingerprint the person approved for an app that asks for one (`--approve`, Orca). */
+  approve?: string;
 }
 
 /** Why an action that is not offered is not. */
@@ -262,7 +278,7 @@ function refusal(inspection: Inspection, action: AgentAction): AgentsError {
 /** An install from somewhere other than the managed folder, which an install would replace. */
 function otherSource(inspection: Inspection): string | null {
   const { current, conflict } = inspection.detection;
-  if (current && !current.dev && !current.foreign && current.source !== 'managed') return current.path ?? current.source;
+  if (fromElsewhere(inspection.driver, current)) return current.path ?? current.source;
   if (conflict) return conflict.path || conflict.source;
   return null;
 }
@@ -275,7 +291,7 @@ function verified(action: AgentAction, after: Inspection): boolean {
     case 'update':
     case 'repair':
     case 'migrate':
-      return state === 'current' && source === 'managed';
+      return state === 'current' && source === installSource(after.driver);
     case 'uninstall':
       return !after.detection.current;
     case 'remove-legacy':
@@ -347,6 +363,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   }
 
   const swaps: FolderSwap[] = [];
+  const said: AgentMessage[] = [];
   let stopped = false;
   let error: AgentsError | null = null;
   try {
@@ -354,13 +371,15 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
       await fileStep(steps, 'step-daemon-stop', () => ctx.daemon.stop());
       stopped = true;
     }
-    if (driver.method === 'cli') await runCli(ctx, before, action, options, steps, swaps);
-    else if (driver.method === 'guide') await prepareManaged(ctx, driver, steps, swaps);
+    if (action === 'prepare' || driver.method === 'guide') await prepareManaged(ctx, driver, steps, swaps);
+    else if (driver.method === 'cli') await runCli(ctx, before, action, options, steps, swaps, said);
     else await runCopy(ctx, before, action, steps, swaps);
   } catch (thrown) {
     error = thrown instanceof AgentsError ? thrown : new AgentsError('step_failed', { label: 'the action', command: (thrown as Error)?.message ?? String(thrown) });
   }
 
+  // An app whose files do not say: its commands did, and the ledger is what finding it again reads.
+  const unrecord = !error && driver.recorded && (INSTALLING.includes(action) || action === 'uninstall') ? recordInstall(ctx, driver, action) : null;
   let after = await inspect(ctx, driver, { profiles });
   const ok = !error && verified(action, after);
   if (!ok) {
@@ -371,6 +390,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
         // put back what can be
       }
     }
+    unrecord?.();
     if (!error) error = new AgentsError('verify_failed', {}, 'See the steps; run `open-artifacts agents list` to see the app as it is now.');
   } else {
     for (const swap of swaps) swap.commit();
@@ -381,8 +401,11 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
     }
     updateLedger(ctx, (ledger) => {
       if (action === 'uninstall') delete ledger.apps[driver.id];
-      else if (action === 'prepare') ledger.apps[driver.id] = { version: ctx.version, method: driver.method, path: after.prepared?.path ?? '', at: ctx.now().toISOString() };
-      else if (INSTALLING.includes(action)) {
+      else if (action === 'prepare') {
+        // A folder for the steps by hand: it does not take the place of an install's record.
+        const had = ledger.apps[driver.id];
+        if (!had || had.method === 'guide') ledger.apps[driver.id] = { version: ctx.version, method: 'guide', path: after.prepared?.path ?? '', at: ctx.now().toISOString() };
+      } else if (INSTALLING.includes(action)) {
         ledger.apps[driver.id] = { version: ctx.version, method: driver.method, path: after.status.plugin.path ?? '', at: ctx.now().toISOString() };
       }
     });
@@ -398,6 +421,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   } else if (ok) {
     const key: AgentAction = INSTALLING.includes(action) ? 'install' : action;
     for (const code of driver.next?.[key] ?? []) next.push({ code });
+    for (const message of said) if (!next.some((n) => JSON.stringify(n) === JSON.stringify(message))) next.push(message);
   }
   if (action === 'migrate' || action === 'remove-legacy') {
     const left = legacyLeft(after);
@@ -405,6 +429,23 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   }
   if (stopped) next.push({ code: 'daemon-restarted' });
   return { ok, app: after.status, steps, next, ...(error ? { error: { code: error.agentCode, message: error.message } } : {}) };
+}
+
+/**
+ * Writes a `recorded` app's ledger record as `action` leaves it (an install's managed folder, or none), and returns what
+ * puts the record before it back.
+ */
+function recordInstall(ctx: AgentsContext, driver: AgentDriver, action: AgentAction): () => void {
+  const had = readLedger(ctx).apps[driver.id];
+  updateLedger(ctx, (ledger) => {
+    if (action === 'uninstall') delete ledger.apps[driver.id];
+    else ledger.apps[driver.id] = { version: ctx.version, method: driver.method, path: join(managedRoot(ctx), driver.wrapper ?? driver.id), at: ctx.now().toISOString() };
+  });
+  return () =>
+    updateLedger(ctx, (ledger) => {
+      if (had) ledger.apps[driver.id] = had;
+      else delete ledger.apps[driver.id];
+    });
 }
 
 /** A failed result before anything ran. */
@@ -443,10 +484,19 @@ async function prepareManaged(ctx: AgentsContext, driver: AgentDriver, steps: Ag
 }
 
 /** A `cli` app's action. */
-async function runCli(ctx: AgentsContext, before: Inspection, action: AgentAction, options: ActionOptions, steps: AgentStep[], swaps: FolderSwap[]): Promise<void> {
+async function runCli(ctx: AgentsContext, before: Inspection, action: AgentAction, options: ActionOptions, steps: AgentStep[], swaps: FolderSwap[], said: AgentMessage[]): Promise<void> {
   const { driver } = before;
   const cli = before.cli!;
   const steps_ = driver.cli!;
+  const exec: StepIo['runProgram'] = async (label, file, args, runOptions = {}) => {
+    const command = commandLine(file, args, ctx.platform);
+    const run = await ctx.exec(file, args, { env: childEnv(ctx), timeoutMs: STEP_TIMEOUT_MS });
+    steps.push({ label, command, code: run.code, tail: tailOf(run) });
+    const own = runOptions.check?.(run, command);
+    if (own) throw own;
+    if (run.code !== 0 && !runOptions.tolerate) throw new AgentsError('step_failed', { label: agentText({ code: label }), command });
+    return run;
+  };
   const io: StepIo = {
     ctx,
     cli,
@@ -454,27 +504,34 @@ async function runCli(ctx: AgentsContext, before: Inspection, action: AgentActio
     plugin: join(managedRoot(ctx), driver.wrapper ?? driver.id),
     replace: !!options.replace,
     before: before.detection,
-    async run(label, args, runOptions = {}) {
-      const command = commandLine(cli, args, ctx.platform);
-      const run = await ctx.exec(cli, args, { env: childEnv(ctx), timeoutMs: STEP_TIMEOUT_MS });
-      steps.push({ label, command, code: run.code, tail: tailOf(run) });
-      if (run.code !== 0 && !runOptions.tolerate) throw new AgentsError('step_failed', { label: agentText({ code: label }), command });
-      return run;
+    action,
+    approve: options.approve ?? null,
+    run: (label, args, runOptions) => exec(label, cli, args, runOptions),
+    next: (message) => void said.push(message),
+    runProgram: exec,
+    async swap(label, work) {
+      swaps.push(label ? await fileStep(steps, label, work) : await work());
     },
+  };
+  // An app that fetches its plugin itself (npm, a repository) has no folder assembled here.
+  const ready = async (): Promise<void> => {
+    if (driver.wrapper) await prepareManaged(ctx, driver, steps, swaps);
   };
   switch (action) {
     case 'install':
-      await prepareManaged(ctx, driver, steps, swaps);
+      await ready();
       return steps_.install(io);
     case 'update':
-      await prepareManaged(ctx, driver, steps, swaps);
+      await ready();
       return steps_.update(io);
     case 'repair':
-      await prepareManaged(ctx, driver, steps, swaps);
+      await ready();
+      if (steps_.repair) return steps_.repair(io);
       await steps_.uninstall(io);
       return steps_.install(io);
     case 'migrate':
-      await prepareManaged(ctx, driver, steps, swaps);
+      await ready();
+      if (steps_.migrate) return steps_.migrate(io);
       // Best effort: what stays under the old name does not stop the new one.
       await steps_.removeLegacy(io).catch(() => undefined);
       return steps_.install(io);

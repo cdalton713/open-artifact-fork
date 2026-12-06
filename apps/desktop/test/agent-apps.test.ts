@@ -1,17 +1,19 @@
 import type { CliOptions, CliResult } from '../src/service.ts';
 /**
  * Agent plugins in the main process (`agent-apps.ts`), with the command line replaced: the list as the page is
- * sent it, one action at a time, every request checked against the last list, the questions asked before an action
+ * sent it, one action per app or folder at a time (others side by side), every request checked against the last list, the questions asked before an action
  * (and the flags their yes adds), an action that comes back `needs_replace` or `daemon_in_use` asked about and run
  * again, results kept per app, the notice's count, the test-mode environment; the skill's places and copies, several
- * projects and Update All as a queue (a failure does not stop it; a copy the daemon runs from is asked about once).
+ * projects and Update All as a queue (a failure does not stop it; a copy the daemon runs from is asked about once); a
+ * project's skills folder and the folders linked to it, checked; the row each result is said under; the MCP entry in
+ * each format.
  * Then the words: every code of the engine's has this app's words in both languages, with the same arguments.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { describe, it } from 'node:test';
-import { AGENT_CODES, errorArgs } from '../src/agent-contract.ts';
+import { AGENT_CODES, errorArgs, mcpText, projectDirOf } from '../src/agent-contract.ts';
 import { AgentApps, agentsEnv, noticeDue, reportOf, skillUpdates, updatable, type AgentsAnswer, type AgentsReportView } from '../src/agent-apps.ts';
 import { APP_WORDS } from '../renderer/src/words.ts';
 import { APP } from './lib/env.ts';
@@ -51,6 +53,7 @@ const LIST = {
       managed: true,
       display: '~/work/ferry/.agents/skills/open-artifacts',
       project: { dir: `${HOME}/work/ferry`, display: '~/work/ferry', subdir: '.agents/skills' },
+      links: ['.claude/skills', '../out', '.claude/skills'],
     },
     { path: `${HOME}/.codex/skills/open-artifacts`, form: 'full', scope: 'global', version: '0.26.0', state: 'dev', managed: false, display: '~/.codex/skills/open-artifacts', project: null },
   ],
@@ -60,7 +63,7 @@ const LIST = {
     { id: 'claude-code', dir: `${HOME}/.claude/skills`, label: 'Claude Code (~/.claude/skills)', display: '~/.claude/skills', title: 'Claude Code', skill: 1 },
   ],
   skillUpdates: 2,
-  mcp: { json: '{"open-artifacts":{}}' },
+  mcp: { command: 'node', args: [`${HOME}/.agents/skills/open-artifacts/scripts/open-artifacts.mjs`, 'mcp'], json: '{"open-artifacts":{}}' },
 };
 const ok = (value: unknown): CliResult => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 
@@ -141,6 +144,11 @@ describe('Agent plugins, as the main process keeps them', () => {
       ],
     );
     assert.deepEqual(report.skills[2].project, { dir: `${HOME}/work/ferry`, display: '~/work/ferry', subdir: '.agents/skills' });
+    // The folders linked to a project's copy, each once; one outside the project is not one.
+    assert.deepEqual(report.skills[2].links, ['.claude/skills']);
+    assert.deepEqual(report.skills[0].links, []);
+    assert.deepEqual(report.mcp, LIST.mcp);
+    assert.equal(reportOf({ ...LIST, mcp: { json: '{}' } })?.mcp, null);
     // A copy that cannot be read leaves the folders naming the right ones.
     const holed = reportOf({ ...LIST, skills: [{ nope: 1 }, ...LIST.skills] });
     assert.deepEqual(
@@ -190,12 +198,13 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(calls.find((c) => c.args[1] === 'install')?.timeoutMs, 5 * 60_000);
     assert.equal(result.ok, true);
     assert.equal(result.subject, 'Cursor');
+    assert.deepEqual([result.row, result.section], ['app:cursor', 'apps']);
     assert.equal(result.version, '0.24.0');
     assert.deepEqual(result.next, [{ code: 'next-restart-app', args: { title: 'Cursor' } }]);
     assert.equal(calls.at(-1)?.args[1], 'list');
     assert.equal(agents.view().generation, 2);
     assert.equal(agents.view().last, result.id);
-    assert.equal(agents.view().busy, null);
+    assert.deepEqual(agents.view().busy, []);
   });
 
   it('an error result keeps its code and English; a command line that printed no JSON keeps its last error line', async () => {
@@ -230,7 +239,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     await assert.rejects(agents.do({ act: 'skill', index: 3, generation: 1, action: 'remove' }), { code: 'agents_not-offered' });
     await assert.rejects(agents.do({ act: 'skill-update-all', generation: 0 }), { code: 'agents_stale' });
     await assert.rejects(agents.do({ act: 'skill-global', target: '/etc' }), { code: 'agents_unknown' });
-    await assert.rejects(agents.do({ act: 'skill-project', full: true, subdir: '../..' }), { code: 'agents_unknown' });
+    await assert.rejects(agents.do({ act: 'skill-project', subdir: '../..' }), { code: 'agents_unknown' });
     await assert.rejects(agents.do({ act: 'confirm', ticket: 'made-up' }), { code: 'agents_no-ticket' });
     await assert.rejects(agents.do({ act: 'reveal', what: 'app', id: 'cursor' }), { code: 'agents_no-path' });
     await assert.rejects(agents.do({ act: 'copy', what: 'step', result: 99, index: 0 }), { code: 'agents_no-path' });
@@ -240,18 +249,69 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.deepEqual(actions(), []);
   });
 
-  it('one action at a time', async () => {
-    let release = () => {};
-    const { agents, actions } = fake(() => new Promise<CliResult>((resolve) => (release = () => resolve(ok({ ok: true, steps: [] })))));
+  it('one action per app and per folder at a time; the others run side by side; a queue runs alone among the skill’s', async () => {
+    const waiting: Array<() => void> = [];
+    const { agents, actions } = fake(() => new Promise<CliResult>((resolve) => waiting.push(() => resolve(ok({ ok: true, steps: [] })))));
     await agents.open();
-    const first = agents.do({ act: 'run', id: 'cursor', action: 'install' });
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(agents.view().busy, { kind: 'app', id: 'cursor', action: 'install' });
-    await assert.rejects(agents.do({ act: 'run', id: 'antigravity', action: 'update' }), { code: 'agents_busy' });
-    await assert.rejects(agents.do({ act: 'skill-project', full: false, subdir: '.agents/skills' }), { code: 'agents_busy' });
-    release();
-    await first;
-    assert.deepEqual(actions(), ['agents install cursor --json']);
+    const tick = () => new Promise((r) => setImmediate(r));
+    const cursor = agents.do({ act: 'run', id: 'cursor', action: 'install' });
+    await tick();
+    assert.deepEqual(agents.view().busy, [{ kind: 'app', id: 'cursor', action: 'install' }]);
+    // The same app: refused; another app, and a skill folder: run meanwhile.
+    await assert.rejects(agents.do({ act: 'run', id: 'cursor', action: 'install' }), { code: 'agents_busy' });
+    const antigravity = agents.do({ act: 'run', id: 'antigravity', action: 'update' });
+    const folder = agents.do({ act: 'skill-global', target: 'cursor' });
+    await tick();
+    assert.deepEqual(agents.view().busy, [
+      { kind: 'app', id: 'cursor', action: 'install' },
+      { kind: 'app', id: 'antigravity', action: 'update' },
+      { kind: 'skill-install', action: 'global', path: `${HOME}/.cursor/skills`, display: '~/.cursor/skills' },
+    ]);
+    await assert.rejects(agents.do({ act: 'skill-global', target: 'cursor' }), { code: 'agents_busy' });
+    // A queue waits for the skill's actions; Update All too.
+    await assert.rejects(agents.do({ act: 'skill-project', subdir: '.agents/skills' }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'skill-update-all', generation: agents.view().generation }), { code: 'agents_busy' });
+    while (waiting.length) waiting.shift()!();
+    await Promise.all([cursor, antigravity, folder]);
+    assert.deepEqual(agents.view().busy, []);
+    assert.deepEqual(actions(), ['agents install cursor --json', 'agents update antigravity --json', `agents skill install --global --dir ${HOME}/.cursor/skills --json`]);
+    // While a queue runs, the skill's actions are refused, the apps' are not.
+    const queue = agents.do({ act: 'skill-update-all', generation: agents.view().generation });
+    await tick();
+    assert.equal(agents.view().queue?.kind, 'update-all');
+    await assert.rejects(agents.do({ act: 'skill-global', target: 'default' }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'skill-project', subdir: '.agents/skills' }), { code: 'agents_busy' });
+    const app = agents.do({ act: 'run', id: 'cursor', action: 'install' });
+    await tick();
+    assert.equal(agents.view().busy.length, 2);
+    while (agents.view().queue || waiting.length) {
+      while (waiting.length) waiting.shift()!();
+      await tick();
+    }
+    await Promise.all([queue, app]);
+    assert.deepEqual(agents.view().busy, []);
+  });
+
+  it('a read asked for after an action, while one is under way, is one more read once it is done', async () => {
+    let lists = 0;
+    let finish = () => {};
+    const { agents } = fake();
+    await agents.open();
+    const before = agents.view().generation;
+    agents.cli = async ({ args }) => {
+      if (args[1] !== 'list') return ok({ ok: true, steps: [] });
+      lists += 1;
+      if (lists === 1) await new Promise<void>((resolve) => (finish = resolve));
+      return ok(LIST);
+    };
+    const reading = agents.refresh();
+    const after = agents.refresh(true);
+    // Another action done meanwhile waits for that same second read.
+    assert.equal(agents.refresh(true), after);
+    finish();
+    await Promise.all([reading, after]);
+    assert.equal(lists, 2);
+    assert.equal(agents.view().generation, before + 2);
   });
 
   it('uninstall, migrate and remove-legacy are asked first; only the ticket runs them', async () => {
@@ -276,10 +336,12 @@ describe('Agent plugins, as the main process keeps them', () => {
       await assert.rejects(agents.do({ act: 'confirm', ticket: confirm.ticket }), { code: 'agents_no-ticket' });
     }
     assert.deepEqual(actions(), ['agents uninstall antigravity --json', 'agents migrate codex --json', 'agents remove-legacy codex --json']);
-    // A newer question puts away the one before.
+    // A newer question about the same app puts away the one before; one about another app keeps it.
     const a = confirmOf(await agents.do({ act: 'run', id: 'antigravity', action: 'uninstall' }));
-    confirmOf(await agents.do({ act: 'run', id: 'codex', action: 'migrate' }));
-    await assert.rejects(agents.do({ act: 'confirm', ticket: a.ticket }), { code: 'agents_no-ticket' });
+    const b = confirmOf(await agents.do({ act: 'run', id: 'codex', action: 'migrate' }));
+    confirmOf(await agents.do({ act: 'run', id: 'codex', action: 'remove-legacy' }));
+    await assert.rejects(agents.do({ act: 'confirm', ticket: b.ticket }), { code: 'agents_no-ticket' });
+    resultOf(await agents.do({ act: 'confirm', ticket: a.ticket }));
   });
 
   it('an install from elsewhere is replaced only after a yes (--replace); a plugin the daemon runs from restarts it (--restart-daemon)', async () => {
@@ -319,6 +381,27 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(agents.view().results.length, 1);
   });
 
+  it('an action that comes back needs_approval is asked about, then run again with --approve and the fingerprint', async () => {
+    const asks = (fingerprint: string) =>
+      AGENT_CODES.needs_approval.replace('{title}', 'Orca').replace('{access}', 'trusted-worker: agent:read, workspace:read').replace('{fingerprint}', fingerprint);
+    const list = { ...LIST, apps: [...LIST.apps, app('orca', 'Orca', 'absent', ['install'])] };
+    const { agents, actions } = fake((args) => {
+      if (args.includes('--approve')) return ok({ ok: true, steps: [] });
+      const fingerprint = args[2] === 'orca' ? 'ap1-3f9a' : '--replace';
+      return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'needs_approval', message: asks(fingerprint) } }), stderr: '' };
+    }, list);
+    await agents.open();
+    const asked = confirmOf(await agents.do({ act: 'run', id: 'orca', action: 'install' }));
+    assert.equal(asked.retry, true);
+    assert.deepEqual(asked.reasons, [{ code: 'approve', args: { title: 'Orca', access: 'trusted-worker: agent:read, workspace:read', fingerprint: 'ap1-3f9a' } }]);
+    assert.equal(resultOf(await agents.do({ act: 'confirm', ticket: asked.ticket })).ok, true);
+    // A fingerprint that would read as a flag is not asked about: the failure is shown as it came.
+    const odd = resultOf(await agents.do({ act: 'run', id: 'cursor', action: 'install' }));
+    assert.equal(odd.ok, false);
+    assert.equal(odd.error?.code, 'needs_approval');
+    assert.deepEqual(actions(), ['agents install orca --json', 'agents install orca --approve ap1-3f9a --json', 'agents install cursor --json']);
+  });
+
   it('a guide app opens its steps; a step is copied and shown by its place; prepare is an action', async () => {
     const { agents, shown, actions } = fake((args) =>
       args[1] === 'guide'
@@ -341,34 +424,56 @@ describe('Agent plugins, as the main process keeps them', () => {
   it('the skill: a global copy in a listed folder or one picked; a project copy in the folder picked; update and remove', async () => {
     const { agents, actions, shown, pickNext } = fake();
     await agents.open();
-    resultOf(await agents.do({ act: 'skill-global', target: 'default' }));
-    resultOf(await agents.do({ act: 'skill-global', target: 'cursor' }));
+    const rowOf = (answer: AgentsAnswer) => [resultOf(answer).row, resultOf(answer).section];
+    assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'default' })), ['target:default', 'globals']);
+    assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'cursor' })), ['target:cursor', 'globals']);
     pickNext('/picked/skills');
-    resultOf(await agents.do({ act: 'skill-global', target: 'other' }));
+    // A folder picked has no row until the list is read: its copy's.
+    assert.deepEqual(rowOf(await agents.do({ act: 'skill-global', target: 'other' })), ['copy:/picked/skills/open-artifacts', 'globals']);
     pickNext('/projects/ferry');
-    assert.equal(batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.agents/skills' })).length, 1);
-    assert.equal(batchOf(await agents.do({ act: 'skill-project', full: true, subdir: '.claude/skills' })).length, 1);
+    assert.equal(batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills' })).length, 1);
+    // A `full` from an older page changes nothing: a project always gets a whole copy.
+    assert.equal(batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.claude/skills', links: [] })).length, 1);
+    // The folders linked to the copy: each once, never the copy's own; one the person added; `\` read as `/`.
+    const linked = batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills', links: ['.claude/skills', '.agents/skills', '.claude/skills/', '.windsurf\\skills'] }));
+    assert.deepEqual([linked[0].row, linked[0].section], ['copy:/projects/ferry/.agents/skills/open-artifacts', 'projects']);
+    // Anything that is not a folder inside the project is refused before anything runs.
+    for (const bad of [{ subdir: '../up' }, { subdir: '/abs' }, { subdir: '.agents/skills', links: ['~/x'] }, { subdir: '.agents/skills', links: '.claude/skills' }, { subdir: '.agents/skills', links: Array(13).fill('a') }]) {
+      await assert.rejects(agents.do({ act: 'skill-project', ...bad }), { code: 'agents_unknown' }, JSON.stringify(bad));
+    }
     pickNext(null);
-    assert.deepEqual(await agents.do({ act: 'skill-project', full: false, subdir: '.agents/skills' }), { kind: 'cancelled' });
+    assert.deepEqual(await agents.do({ act: 'skill-project', subdir: '.agents/skills' }), { kind: 'cancelled' });
     const generation = agents.view().generation;
-    resultOf(await agents.do({ act: 'skill', index: 0, generation: agents.view().generation, action: 'update' }));
+    // A global folder's copy is said on that folder's row; a copy elsewhere on its own.
+    const updated = resultOf(await agents.do({ act: 'skill', index: 0, generation: agents.view().generation, action: 'update' }));
+    assert.deepEqual([updated.row, updated.section], ['target:default', 'globals']);
+    const project = resultOf(await agents.do({ act: 'skill', index: 2, generation: agents.view().generation, action: 'update' }));
+    assert.deepEqual([project.row, project.section], [`copy:${HOME}/work/ferry/.agents/skills/open-artifacts`, 'projects']);
     const remove = confirmOf(await agents.do({ act: 'skill', index: 0, generation: agents.view().generation, action: 'remove' }));
     assert.deepEqual(remove.reasons, [{ code: 'remove-skill', args: { path: `${HOME}/.agents/skills/open-artifacts` } }]);
     resultOf(await agents.do({ act: 'confirm', ticket: remove.ticket }));
     assert.ok(agents.view().generation > generation);
-    assert.deepEqual(shown.picks, ['global', 'project', 'project', 'project']);
+    assert.deepEqual(shown.picks, ['global', 'project', 'project', 'project', 'project']);
     assert.deepEqual(actions(), [
       'agents skill install --global --json',
       `agents skill install --global --dir ${HOME}/.cursor/skills --json`,
       'agents skill install --global --dir /picked/skills --json',
-      'agents skill install --project /projects/ferry --json',
+      'agents skill install --project /projects/ferry --full --json',
       'agents skill install --project /projects/ferry --subdir .claude/skills --full --json',
+      'agents skill install --project /projects/ferry --link .claude/skills --link .windsurf/skills --full --json',
       `agents skill update ${HOME}/.agents/skills/open-artifacts --json`,
+      `agents skill update ${HOME}/work/ferry/.agents/skills/open-artifacts --json`,
       `agents skill remove ${HOME}/.agents/skills/open-artifacts --json`,
     ]);
     await agents.do({ act: 'copy', what: 'mcp' });
     await agents.do({ act: 'reveal', what: 'skill', index: 0, generation: agents.view().generation });
     assert.deepEqual(shown.copy, ['{"open-artifacts":{}}']);
+    // The entry in another format, and naming Node by the path the list found (none here: by name).
+    const script = `${HOME}/.agents/skills/open-artifacts/scripts/open-artifacts.mjs`;
+    await agents.do({ act: 'copy', what: 'mcp', format: 'toml' });
+    await agents.do({ act: 'copy', what: 'mcp', format: 'command', node: true });
+    assert.deepEqual(shown.copy.slice(1), [`[mcp_servers.open-artifacts]\ncommand = "node"\nargs = ["${script}", "mcp"]`, `node ${script} mcp`]);
+    await assert.rejects(agents.do({ act: 'copy', what: 'mcp', format: 'yaml' }), { code: 'agents_unknown' });
     assert.deepEqual(shown.reveal, [`${HOME}/.agents/skills/open-artifacts`]);
   });
 
@@ -390,7 +495,7 @@ describe('Agent plugins, as the main process keeps them', () => {
       cli: async ({ args }) => {
         if (args[1] === 'list') return ok(LIST);
         calls.push(args.join(' '));
-        busy.push(agents.view().busy);
+        busy.push(...agents.view().busy);
         const project = args[args.indexOf('--project') + 1];
         if (project === broken) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'copy_failed', message: 'Copying the plugin folder failed.' }, steps: [] }), stderr: '' };
         if (project === '/p/crash') throw new Error('spawn failed');
@@ -400,15 +505,18 @@ describe('Agent plugins, as the main process keeps them', () => {
       pickMany: async (purpose) => (picked.push(purpose), ['/p/a', broken, '/p/a', '/p/crash', b]),
     });
     await agents.open();
-    const results = batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.claude/skills' }));
+    const results = batchOf(await agents.do({ act: 'skill-project', subdir: '.claude/skills' }));
     assert.deepEqual(picked, ['project']);
     assert.deepEqual(calls, [
-      'agents skill install --project /p/a --subdir .claude/skills --json',
-      `agents skill install --project ${broken} --subdir .claude/skills --json`,
-      'agents skill install --project /p/crash --subdir .claude/skills --json',
-      `agents skill install --project ${b} --subdir .claude/skills --json`,
+      'agents skill install --project /p/a --subdir .claude/skills --full --json',
+      `agents skill install --project ${broken} --subdir .claude/skills --full --json`,
+      'agents skill install --project /p/crash --subdir .claude/skills --full --json',
+      `agents skill install --project ${b} --subdir .claude/skills --full --json`,
     ]);
-    assert.deepEqual(busy, ['/p/a', broken, '/p/crash', b].map((path) => ({ kind: 'skill-install', action: 'project', path })));
+    assert.deepEqual(
+      busy,
+      ['/p/a', broken, '/p/crash', b].map((path) => ({ kind: 'skill-install', action: 'project', path, display: said(path) })),
+    );
     assert.deepEqual(
       results.map((r) => [r.subject, r.ok, r.error?.code ?? null]),
       [
@@ -423,7 +531,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     const view = agents.view();
     assert.deepEqual(view.batch, { kind: 'projects', results: results.map((r) => r.id) });
     assert.equal(view.last, results.at(-1)?.id);
-    assert.equal(view.busy, null);
+    assert.deepEqual(view.busy, []);
     assert.equal(view.queue, null);
     // One result per folder; the list was read again once, at the end.
     assert.equal(view.results.length, 4);
@@ -431,7 +539,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     // Nothing picked: nothing runs.
     const none = new AgentApps({ runtimeDir: '/r', profile: { home: '/h', port: 1 }, cli: async () => ok(LIST), pickMany: async () => [] });
     await none.open();
-    assert.deepEqual(await none.do({ act: 'skill-project', full: true, subdir: '.agents/skills' }), { kind: 'cancelled' });
+    assert.deepEqual(await none.do({ act: 'skill-project', subdir: '.agents/skills' }), { kind: 'cancelled' });
   });
 
   it('the queue says how far it is while it runs', async () => {
@@ -444,7 +552,7 @@ describe('Agent plugins, as the main process keeps them', () => {
       pickMany: async () => ['/p/a', '/p/b'],
     });
     await agents.open();
-    batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.agents/skills' }));
+    batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills' }));
     assert.deepEqual(seen, [
       { kind: 'projects', done: 0, total: 2 },
       { kind: 'projects', done: 1, total: 2 },
@@ -501,7 +609,7 @@ describe('Agent plugins, as the main process keeps them', () => {
       pickMany: async () => ['/p/a', '/p/b', '/p/c'],
     });
     await agents.open();
-    batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.agents/skills' }));
+    batchOf(await agents.do({ act: 'skill-project', subdir: '.agents/skills' }));
     assert.deepEqual(ran, ['/p/a']);
   });
 
@@ -553,6 +661,26 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(agentsEnv({ OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL: 'on' }, true).OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL, 'off');
   });
 
+  it("a project's skills folder is a folder inside it; the MCP entry is written for each way agents read one", () => {
+    for (const [given, dir] of [
+      ['.agents/skills', '.agents/skills'],
+      ['.claude/skills/', '.claude/skills'],
+      ['.cursor/skills/open-artifacts', '.cursor/skills'],
+      ['tools\\skills', 'tools/skills'],
+      [' .github/skills ', '.github/skills'],
+    ]) assert.equal(projectDirOf(given), dir, given);
+    for (const bad of ['', '/', '/abs/skills', '~/skills', 'C:/skills', '../skills', 'a/../b', './skills', 'a//b', 'a b', 'a/b/c/d/e/f/g', 7, null, 'x'.repeat(201)]) assert.equal(projectDirOf(bad), null, String(bad));
+    const args = ['/Users/me/.agents/skills/open-artifacts/scripts/open-artifacts.mjs', 'mcp'];
+    assert.deepEqual(JSON.parse(mcpText('json', 'node', args)), { mcpServers: { 'open-artifacts': { command: 'node', args } } });
+    assert.deepEqual(JSON.parse(mcpText('vscode', 'node', args)), { servers: { 'open-artifacts': { type: 'stdio', command: 'node', args } } });
+    assert.equal(mcpText('toml', 'node', args), `[mcp_servers.open-artifacts]\ncommand = "node"\nargs = ["${args[0]}", "mcp"]`);
+    assert.equal(mcpText('command', 'node', args), `node ${args[0]} mcp`);
+    // Quoted where a shell would split it, and a Windows path in TOML has its backslashes escaped.
+    assert.equal(mcpText('command', '/opt/my node/bin/node', ["/it's/x.mjs", 'mcp']), `'/opt/my node/bin/node' '/it'\\''s/x.mjs' mcp`);
+    assert.equal(mcpText('command', 'C:\\Program Files\\nodejs\\node.exe', ['C:\\x.mjs', 'mcp'], true), '"C:\\Program Files\\nodejs\\node.exe" C:\\x.mjs mcp');
+    assert.equal(mcpText('toml', 'node', ['C:\\x.mjs']), '[mcp_servers.open-artifacts]\ncommand = "node"\nargs = ["C:\\\\x.mjs"]');
+  });
+
   it("an error's arguments are read back from the engine's English", () => {
     assert.deepEqual(errorArgs(AGENT_CODES.needs_replace, `${AGENT_CODES.needs_replace.replace('{path}', '/a b/c.d')} Fix: something`), { path: '/a b/c.d' });
     assert.equal(errorArgs(AGENT_CODES.needs_replace, 'Something else'), null);
@@ -579,7 +707,7 @@ describe('Agent plugins: the words', () => {
     const source = ['renderer/src/AgentApps.tsx', 'renderer/src/Sidebar.tsx', 'src/main.ts', 'src/menu.ts'].map((file) => readFileSync(join(APP, file), 'utf8')).join('\n');
     const keys = new Set([...source.matchAll(/\bt\('((?:agents|menu\.agents|nav\.agents)[\w.-]*)'/g)].map((m) => m[1]));
     for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare']) keys.add(`agents.action.${action}`);
-    for (const code of ['uninstall', 'migrate', 'remove-legacy', 'remove-skill', 'replace', 'restart']) {
+    for (const code of ['uninstall', 'migrate', 'remove-legacy', 'remove-skill', 'replace', 'restart', 'approve']) {
       keys.add(`agents.confirm.title.${code}`);
       keys.add(`agents.confirm.yes.${code}`);
       keys.add(`agents.confirm.${code}`);
@@ -588,8 +716,13 @@ describe('Agent plugins: the words', () => {
     keys.add('agents.confirm.replaceCopy');
     keys.add('agents.code.replaces-other-source.copy');
     for (const code of ['unknown', 'not-offered', 'stale', 'busy', 'no-path', 'no-ticket']) keys.add(`agents.error.agents_${code}`);
-    for (const word of ['full', 'light']) keys.add(`agents.skill.${word}`);
     for (const kind of ['projects', 'update-all']) keys.add(`agents.batch.${kind}`);
+    for (const state of ['absent', 'current', 'outdated', 'legacy', 'newer', 'broken', 'dev']) keys.add(`agents.badge.${state}`);
+    for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare', 'other']) keys.add(`agents.busy.${action}`);
+    for (const format of ['json', 'vscode', 'toml', 'command']) {
+      keys.add(`agents.mcp.format.${format}`);
+      keys.add(`agents.mcp.where.${format}`);
+    }
     for (const key of ['nav.agents', 'menu.agents']) assert.ok(keys.has(key), key);
     assert.ok(keys.size > 60, String(keys.size));
     const zh = APP_WORDS.zh as Record<string, string>;

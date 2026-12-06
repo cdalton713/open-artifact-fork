@@ -94,7 +94,10 @@ export interface AgentAppStatus {
     /** The install under the name before 0.23, when there is one (beside a current one, or alone). */
     legacy: { version: string | null; path: string | null } | null;
   };
-  /** The actions offered, the first the main one; empty when nothing can be done here. */
+  /**
+   * The actions offered, the first the main one; empty when nothing can be done here. An app that can also be set up by
+   * hand offers `guide` after the actions that change something (and `prepare` after it when its steps need a folder).
+   */
   actions: AgentAction[];
   notes: AgentMessage[];
 }
@@ -114,6 +117,11 @@ export interface SkillInstall {
   display: string;
   /** A project copy's project: its folder (and as `~/…`), and the skills folder in it the copy is under (`.agents/skills`). */
   project: { dir: string; display: string; subdir: string } | null;
+  /**
+   * A project copy's other skills folders in the project (`/`-separated, `.claude/skills`) whose `open-artifacts` is a
+   * link to it now (`agents skill install --link`): the agents that read them read this copy. Absent when there are none.
+   */
+  links?: string[];
 }
 
 /** A folder the global skill can go to. */
@@ -209,6 +217,7 @@ export const AGENT_CODES = {
   'guide-only': 'This app installs its plugin itself: see the steps.',
   'runtime-incomplete': 'This Open Artifacts has no plugin files to install from ({path}).',
   'detection-unknown': 'Whether {title} has the plugin cannot be read from its files: check in the app.',
+  'detection-recorded': 'Shown as Open Artifacts installed it: whether {title} still has the plugin cannot be read from its files.',
   // ---- next steps
   'claude-reload': 'In Claude Code, run /reload-plugins or start a new session.',
   'codex-restart': 'Restart Codex.',
@@ -218,6 +227,13 @@ export const AGENT_CODES = {
   'cursor-reload': 'In Cursor, run Developer: Reload Window.',
   'antigravity-restart': 'Restart Antigravity.',
   'antigravity-allow-tools': 'The first Open Artifacts tool call asks for permission in Antigravity once.',
+  'hermes-restart': 'Restart Hermes Agent (hermes gateway restart for the gateway), or start a new session.',
+  'hermes-grant-model': 'To let pages ask for a model by name, run hermes plugins enable open-artifacts in a terminal and grant llm.model_override.',
+  'devin-new-session': 'Start a new Devin session.',
+  'pi-reload': 'In Pi, run /reload or start a new session.',
+  'omp-new-session': 'Start a new OMP session.',
+  'dsh-restart': 'If DeepSeek Harness is open, quit it and open it again.',
+  'dsh-profile-restart': 'If dsh {profile} is running, stop it and start it again.',
   'legacy-left': 'The old name was not fully removed: {what} is left at {path}.',
   'remove-by-hand': 'Remove it yourself: {command}',
   'daemon-restarted': 'The Open Artifacts daemon was restarted; connected apps reconnect.',
@@ -231,6 +247,8 @@ export const AGENT_CODES = {
   'guide-dsh-add-plugin': 'Choose Add plugin and enter {package}.',
   'guide-dsh-update-plugin': 'Update {package} in DeepSeek Harness’s Plugins.',
   'guide-dsh-remove-legacy': 'Remove {package} (the old name) in DeepSeek Harness’s Plugins.',
+  'guide-dsh-cli': 'For dsh on the command line (its web profile), run instead: {command}',
+  'guide-dsh-npx': 'Without dsh installed (pnpm is needed): {command}',
   'guide-dev-link': 'This is a development link to {path}: build and update it there.',
   'guide-restart-app': 'Restart {title}.',
   'guide-prepare': 'Prepare the plugin folder: {command}',
@@ -257,7 +275,17 @@ export const AGENT_CODES = {
   'step-legacy-marketplace-remove': 'Remove the old marketplace from the app.',
   'step-remove-folder': 'Remove the plugin folder.',
   'step-remove-legacy-folder': 'Remove the old plugin folder.',
+  'step-link-plugin': 'Link the plugin folder into the app’s plugins.',
+  'step-unlink-plugin': 'Remove the plugin’s link from the app’s plugins.',
+  'step-plugin-enable': 'Turn the plugin on in the app.',
+  'step-plugin-disable': 'Turn the plugin off in the app.',
+  'step-plugin-config': 'Set the plugin’s options in the app.',
+  'step-legacy-disable': 'Turn the old name off in the app.',
+  'step-remove-skill': 'Remove the skill the app was given.',
+  'step-remove-legacy-skill': 'Remove the skill under the old name.',
   'step-write-skill': 'Write the skill.',
+  'step-link-skill': 'Link the skill from another skills folder.',
+  'step-remove-link': 'Remove the links to the skill.',
   'step-daemon-stop': 'Stop the Open Artifacts daemon.',
   'step-daemon-ensure': 'Start the Open Artifacts daemon again.',
   'step-verify': 'Check the app again.',
@@ -275,6 +303,10 @@ export const AGENT_CODES = {
   copy_failed: 'Copying the plugin folder failed.',
   skill_not_found: 'No Open Artifacts skill is at {path}.',
   invalid_argument: 'The arguments are not right: {message}.',
+  sign_in_first: 'Sign in to {title} first ({command}), then run again.',
+  app_not_running: '{title} is not running: open it, then run again.',
+  dsh_desktop_profile: 'Only {title}’s own command line changes its desktop profile, and it was not found.',
+  needs_approval: '{title} asks you to approve what the plugin may do ({access}): run again with --approve {fingerprint}.',
 } as const;
 
 /** A code the engine says. */

@@ -48,15 +48,64 @@ test('findProgram: the env override, then PATH, then the login shell, then the u
   assert.equal(programVariable('claude'), 'OPEN_ARTIFACTS_CLAUDE_BIN');
 });
 
-test('findProgram on Windows takes only an .exe; mergedPath keeps the order without repeats', () => {
+test('findProgram on Windows: in each folder an .exe, else npm’s .cmd; mergedPath keeps the order without repeats', () => {
   const w = world();
-  const files = new Set(['C:\\tools\\grok.cmd']);
-  const ctx: AgentsContext = { ...w.ctx, platform: 'win32', env: { Path: 'C:\\tools' }, binDirs: [], exists: (path) => files.has(path) };
+  const files = new Set<string>();
+  const ctx: AgentsContext = { ...w.ctx, platform: 'win32', userHome: 'C:\\Users\\me', env: { Path: 'C:\\first;"C:\\Program Files\\second"' }, binDirs: [], exists: (path) => files.has(path) };
   assert.equal(findProgram(ctx, 'grok'), null);
-  files.add('C:\\tools\\grok.exe');
-  assert.equal(findProgram(ctx, 'grok'), 'C:\\tools\\grok.exe');
+  files.add('C:\\Program Files\\second\\grok.exe');
+  assert.equal(findProgram(ctx, 'grok'), 'C:\\Program Files\\second\\grok.exe', 'a quoted PATH folder');
+  files.add('C:\\first\\grok.cmd');
+  assert.equal(findProgram(ctx, 'grok'), 'C:\\first\\grok.cmd', 'an earlier folder’s .cmd before a later folder’s .exe');
+  files.add('C:\\first\\grok.exe');
+  assert.equal(findProgram(ctx, 'grok'), 'C:\\first\\grok.exe', 'the .exe before the .cmd in one folder');
+  assert.equal(findProgram(ctx, 'grok.ps1'), null);
   const posix: AgentsContext = { ...w.ctx, platform: 'linux', userHome: '/home/me', env: { PATH: '/a:/b' }, loginPath: () => '/b:/c', binDirs: ['/c', '/d'] };
   assert.equal(mergedPath(posix), '/a:/b:/c:/d:/home/me/.local/bin:/home/me/.bun/bin:/home/me/.npm-global/bin');
+});
+
+test('findProgram on Windows: the usual places, from the environment where it names them, else under the home folder', () => {
+  const w = world();
+  const files = new Set<string>();
+  const base: AgentsContext = { ...w.ctx, platform: 'win32', userHome: 'C:\\Users\\me', loginPath: () => null, binDirs: ['C:\\sys'], exists: (path) => files.has(path) };
+  const bare: AgentsContext = { ...base, env: { Path: 'C:\\a;C:\\sys' } };
+  assert.equal(
+    mergedPath(bare),
+    [
+      'C:\\a',
+      'C:\\sys',
+      'C:\\Users\\me\\.local\\bin',
+      'C:\\Users\\me\\AppData\\Roaming\\npm',
+      'C:\\Users\\me\\AppData\\Local\\pnpm',
+      'C:\\Users\\me\\.bun\\bin',
+      'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links',
+      'C:\\Users\\me\\scoop\\shims',
+    ].join(';'),
+  );
+  const named: AgentsContext = {
+    ...base,
+    binDirs: [],
+    env: { Path: '', APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local', PNPM_HOME: 'D:\\pnpm', SCOOP: 'D:\\scoop', NVM_SYMLINK: 'C:\\nvm4w\\nodejs', ProgramFiles: 'C:\\Program Files' },
+  };
+  assert.equal(
+    mergedPath(named),
+    ['C:\\Users\\me\\.local\\bin', 'D:\\Roaming\\npm', 'D:\\pnpm', 'C:\\Users\\me\\.bun\\bin', 'D:\\Local\\Microsoft\\WinGet\\Links', 'D:\\scoop\\shims', 'C:\\nvm4w\\nodejs', 'C:\\Program Files\\nodejs'].join(';'),
+  );
+  assert.equal(mergedPath({ ...named, env: { Path: '', APPDATA: 'Roaming' } }).split(';')[1], 'C:\\Users\\me\\AppData\\Roaming\\npm', 'a folder that is not absolute is not taken');
+  assert.equal(
+    mergedPath({ ...named, env: { path: 'C:\\a', appdata: 'D:\\Roaming', PROGRAMFILES: 'C:\\Program Files' } }),
+    ['C:\\a', 'C:\\Users\\me\\.local\\bin', 'D:\\Roaming\\npm', 'C:\\Users\\me\\AppData\\Local\\pnpm', 'C:\\Users\\me\\.bun\\bin', 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links', 'C:\\Users\\me\\scoop\\shims', 'C:\\Program Files\\nodejs'].join(';'),
+    'Windows reads a variable’s name in any case (a copy of the environment from Git Bash has PROGRAMFILES)',
+  );
+  files.add('D:\\Roaming\\npm\\codex.cmd');
+  files.add('C:\\Users\\me\\.local\\bin\\claude.exe');
+  files.add('C:\\Program Files\\nodejs\\node.exe');
+  assert.equal(findProgram(named, 'codex'), 'D:\\Roaming\\npm\\codex.cmd', 'npm install -g, with nothing on the PATH');
+  assert.equal(findProgram(named, 'claude'), 'C:\\Users\\me\\.local\\bin\\claude.exe', 'Claude Code’s own installer');
+  assert.equal(findProgram(named, 'node'), 'C:\\Program Files\\nodejs\\node.exe');
+  assert.equal(findProgram({ ...named, env: { ...named.env, [programVariable('codex')]: 'C:\\x\\codex.cmd' } }, 'codex'), null, 'an override that is not there');
+  files.add('C:\\x\\codex.cmd');
+  assert.equal(findProgram({ ...named, env: { ...named.env, [programVariable('codex')]: 'C:\\x\\codex.cmd' } }, 'codex'), 'C:\\x\\codex.cmd');
 });
 
 test('replaceFolder: the new folder takes the place; rollback puts the old back; a failed build leaves it alone', async () => {

@@ -79,16 +79,17 @@ follow the ZIP steps in your app's guide.
 If you already have Open Artifacts, let it do this instead, from the plugin it carries (nothing is downloaded, and it
 works offline). With Open Artifacts Desktop (**Agent plugins** in the sidebar) or the command line
 (`npm install -g @openartifactsai/cli`), it finds your agent apps, shows the plugin version in each, and installs,
-updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor and Antigravity:
+updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor, Antigravity, Hermes,
+Devin, Pi, OMP and DeepSeek Harness (its app on macOS, or npm's `dsh` on PATH), and on macOS Orca:
 
 ```bash
 open-artifacts agents list
 open-artifacts agents install claude-code
 ```
 
-For the other apps (Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, ZCode) it shows what it can read of their state and
-prints the steps (`open-artifacts agents guide <app>`) for you to follow, and for Hermes, Devin and ZCode prepares the
-plugin folder they use (`open-artifacts agents prepare <app>`). The table below is the other way, from each plugin's
+Orca asks once what the plugin may do: Desktop asks you, and the command line says to run it again with
+`--approve <fingerprint>`. ZCode installs its plugin only in its own plugin store: `open-artifacts agents guide zcode`
+prints the steps, and `open-artifacts agents prepare zcode` prepares the folder they use. The table below is the other way, from each plugin's
 own repository with the app's own commands. Keep to one way per computer;
 [Install and upgrade](plugins/README.md#install-and-upgrade) has the details, including what happens when you switch.
 
@@ -105,7 +106,7 @@ own repository with the app's own commands. Keep to one way per computer;
 | [Devin](plugins/devin/README.md) (CLI, Devin Desktop) | Run `devin plugins install openartifactsai/open-artifacts-devin`, then start a new session. |
 | [Orca](plugins/orca/README.md) (1.4.276+) | Alongside your agents' own plugins: run `orca plugin install https://github.com/openartifactsai/open-artifacts-orca`, then run it again with the `--approve <fingerprint>` it prints to approve the access it lists. |
 | [ChatGPT on the web](plugins/chatgpt/README.md) | Run the prebuilt connector from the extracted `chatgpt/` folder and connect it over HTTPS. |
-| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | In Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI, run `dsh plugin --profile web add dsh-open-artifacts` for the web profile. |
+| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | In Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI, run `dsh plugin --profile web add dsh-open-artifacts` for the web profile (without dsh installed, `npx -p @deepseek-ai/dsh dsh plugin --profile web add dsh-open-artifacts`; pnpm is needed). |
 | [Pi](plugins/pi/README.md) | Run `pi install npm:pi-open-artifacts`, then start a new Pi session. |
 | [OMP](plugins/omp/README.md) | Run `omp plugin install npm:omp-open-artifacts`, then start a new OMP session. |
 | [Hermes Agent](plugins/hermes/README.md) | Clone `https://github.com/openartifactsai/open-artifacts-hermes` as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
@@ -157,8 +158,9 @@ npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
 `npx skills update` upgrades it. Open Artifacts can also install the skill itself: `open-artifacts agents skill install --global`
-(a whole copy in `~/.agents/skills`) or `open-artifacts agents skill install --project <folder>` (a small `SKILL.md` for
-a project, safe to commit); see [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill). Every release is committed to
+(a whole copy in `~/.agents/skills`) or `open-artifacts agents skill install --project <folder>` (a whole copy in the
+project, about 70 MB to keep out of git, or with `--light` a small `SKILL.md` that runs the global copy, safe to commit;
+add `--link .claude/skills` and Claude Code reads the same copy); see [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill). Every release is committed to
 [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills) and tagged `vX.Y.Z` there. Without the
 Skills CLI, copy `codex/skills/open-artifacts/` from the extracted plugin bundle to your agent's skill directory.
 From the extracted bundle root, you can try:

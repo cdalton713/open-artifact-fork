@@ -109,8 +109,9 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 （`preset.json`）是另一回事：它在安装时给电脑指定站点，不设置这一页里的任何东西。
 
 主目录里还有 `agent-plugins/`，它不是设置：`open-artifacts agents install` 为各个 agent 应用组装的插件文件夹（按 marketplace
-的样子摆放，应用自己的命令从这里安装；Hermes、Devin 和 ZCode 则是 `agents prepare` 准备的文件夹），以及
-`agent-plugins/installs.json`，里面只记这条命令装过或准备过什么。别手动改，交给这条命令：见
+的样子摆放，应用自己的命令从这里安装；Hermes 和 Devin 是交给应用的文件夹，由 `agents install` 生成、`agents update`
+替换；ZCode 是 `agents prepare` 准备的文件夹），以及 `agent-plugins/installs.json`，里面只记这条命令装过或准备过什么，
+某个操作写它时会加锁（`installs.json.lock`）。别手动改，交给这条命令：见
 [安装与升级](../plugins/README.md#install-and-upgrade)。
 
 ### 项目的文件
@@ -211,11 +212,15 @@ open-artifacts config unset artifactsLocation [--local | --project]
 的是插件的更新，不能在那里单独更新运行时。
 
 **Agent 插件**不是设置里的分区，而是单独的一页：点侧边栏作品库下面的那一行（有可更新的内容时带一个圆点），或者菜单里的
-**Agent 插件…**（macOS 在应用菜单里，Windows 在**文件**菜单里）就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，对能由
-Open Artifacts 代装的应用可以安装、更新或移除，对其他应用则显示手动步骤
-（与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。**给其他 Agent 的 Skill** 下面列出每个全局
-Skill 文件夹（装没装都列）和每个装了 Skill 的项目，各自显示版本，可以安装、升级或卸载；**添加项目…** 一次装进多个项目，
-**全部升级** 把所有旧版本的副本升到这里的版本。
+**Agent 插件…**（macOS 在应用菜单里，Windows 在**文件**菜单里）就能打开。它列出这台电脑上找到的 agent 应用，以及每个应用里 Open Artifacts 插件的版本，点一下就能安装、
+更新或移除（应用有自己的命令行时用它的命令行）；ZCode 只能在它自己的插件市场里装插件，所以给的是手动步骤
+（与 [`open-artifacts agents`](../plugins/README.md#install-and-upgrade) 相同）。Orca 请你批准插件可以做的事时，页面会列出
+这些事来问你，点**批准**才继续。**给其他 Agent 的 Skill** 下面列出每个全局
+Skill 文件夹（装没装都列）和每个装了 Skill 的项目，各自显示版本，可以安装、升级或卸载；**添加项目…** 一次给多个项目各装一份完整的 Skill
+（默认装在 `.agents/skills`，再从 `.claude/skills` 以及你勾选或添加的其他文件夹放一个指向它的链接），**全部升级** 把所有
+旧版本的副本升到这里的版本。**MCP 服务器** 给出粘贴到 MCP 客户端的配置，按客户端的格式。每一行的状态是一个标签（未安装、
+已是最新、可升级……）；操作进行中这一行会显示（「正在安装…」），结果（完成，或出错和出错的那一步）就显示在这一行下面。
+每一行各自运行：一行在安装时，其他行照样可以安装或升级。
 
 [站点](hosting.zh-CN.md)的首页也是这个页面，标题是站点的名字。它的设置里是站点自己的分区，只在用得上时出现：**类型**（发布到站点、
 你能看到的类型，每一项链接到它的页面），**模型**、**权限与限额**和**用量**（站点允许看的人用自己的 key 时，你存在这个浏览器里的模型

@@ -68,17 +68,17 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 **Assets** 下载 `open-artifacts-plugins.zip`，解压到一个长期保留的位置，按对应指南里的 ZIP 步骤安装。
 
 如果已经有 Open Artifacts，也可以让它来装：装的是它自带的插件，不用下载，离线也能装。用 Open Artifacts Desktop
-（侧边栏的 **Agent 插件**）或命令行（`npm install -g @openartifactsai/cli`），它会找到你电脑上的 agent 应用，显示每个应用里的插件版本，并为 Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor
-和 Antigravity 安装、更新或移除插件：
+（侧边栏的 **Agent 插件**）或命令行（`npm install -g @openartifactsai/cli`），它会找到你电脑上的 agent 应用，显示每个应用里的插件版本，并为 Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor、
+Antigravity、Hermes、Devin、Pi、OMP 和 DeepSeek Harness（macOS 上的应用，或 PATH 上 npm 装的 `dsh`），以及 macOS 上的 Orca 安装、更新或移除插件：
 
 ```bash
 open-artifacts agents list
 open-artifacts agents install claude-code
 ```
 
-其他应用（Hermes、Devin、Pi、OMP、DeepSeek Harness、Orca、ZCode）它只显示能读到的状态，并打印手动步骤
-（`open-artifacts agents guide <应用>`）让你照着做；Hermes、Devin 和 ZCode 还可以用 `open-artifacts agents prepare <应用>`
-准备好它们要用的插件文件夹。下表是另一种装法：从各插件自己的仓库安装，用应用自带的命令。一台电脑上请只用其中一种；
+Orca 第一次装会请你批准插件可以做的事：Desktop 会问你，命令行则提示你加上 `--approve <指纹>` 再运行一次。ZCode
+只能在它自己的插件市场里装：`open-artifacts agents guide zcode` 打印步骤，`open-artifacts agents prepare zcode`
+准备好步骤里要用的文件夹。下表是另一种装法：从各插件自己的仓库安装，用应用自带的命令。一台电脑上请只用其中一种；
 换用另一种时会怎样，见[安装与升级](plugins/README.md#install-and-upgrade)。
 
 | Agent 应用 | 安装方法 |
@@ -94,7 +94,7 @@ open-artifacts agents install claude-code
 | [Devin](plugins/devin/README.md)（CLI、Devin Desktop） | 运行 `devin plugins install openartifactsai/open-artifacts-devin`，再开一个新会话。 |
 | [Orca](plugins/orca/README.zh-CN.md)（1.4.276+） | 与各 agent 自己的插件一起用：运行 `orca plugin install https://github.com/openartifactsai/open-artifacts-orca`，核对它列出的权限后，带上它打印的 `--approve <fingerprint>` 再运行一次。 |
 | [网页版 ChatGPT](plugins/chatgpt/README.md) | 从解压出的 `chatgpt/` 运行预构建连接器，再通过 HTTPS 接入。 |
-| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | 在插件页面选择「添加插件」，输入 npm 包名 `dsh-open-artifacts`。CLI 的 web profile 可用 `dsh plugin --profile web add dsh-open-artifacts`。 |
+| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | 在插件页面选择「添加插件」，输入 npm 包名 `dsh-open-artifacts`。CLI 的 web profile 可用 `dsh plugin --profile web add dsh-open-artifacts`（没装 dsh 的话用 `npx -p @deepseek-ai/dsh dsh plugin --profile web add dsh-open-artifacts`，需要 pnpm）。 |
 | [Pi](plugins/pi/README.zh-CN.md) | 运行 `pi install npm:pi-open-artifacts`，再开一个新的 Pi 会话。 |
 | [OMP](plugins/omp/README.zh-CN.md) | 运行 `omp plugin install npm:omp-open-artifacts`，再开一个新的 OMP 会话。 |
 | [Hermes Agent](plugins/hermes/README.zh-CN.md) | 把 `https://github.com/openartifactsai/open-artifacts-hermes` 克隆为 `~/.hermes/plugins/open-artifacts`，运行 `hermes plugins enable open-artifacts`，再用 `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` 允许它发起新一轮。 |
@@ -140,7 +140,7 @@ npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
 升级用 `npx skills update`。Open Artifacts 也能自己装这个 skill：`open-artifacts agents skill install --global`（在 `~/.agents/skills`
-里放一份完整副本），或 `open-artifacts agents skill install --project <文件夹>`（给项目放一个很小的 `SKILL.md`，可以提交进仓库），
+里放一份完整副本），或 `open-artifacts agents skill install --project <文件夹>`（给项目放一份完整副本，大约 70 MB，别提交进 git；加 `--light` 则只放一个运行全局副本的很小的 `SKILL.md`，可以提交进仓库；加上 `--link .claude/skills`，Claude Code 读的也是这一份），
 见[安装与升级](plugins/README.md#for-any-other-agent-the-skill)。每个版本都会提交到 [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
 并打上 `vX.Y.Z` tag。不用 Skills CLI 的话，把解压目录里的 `codex/skills/open-artifacts/` 复制到 Agent 的 skill 目录。
 在解压目录中可以运行：

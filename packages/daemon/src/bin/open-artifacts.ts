@@ -8,6 +8,7 @@
  *   open-artifacts types new <id> [--scope user|project] [--template page|data] [--name <name>] | check <id|dir> [--for-share]
  *   open-artifacts types from <page artifact | saved page folder|.html> --id <id> [--scope user|project] | enable|disable <id> | trust|untrust [<dir>]
  *   open-artifacts artifact '<json args>'                 the Artifact tool; also: open-artifacts data '<json>', open-artifacts comments '<json>'
+ *                                                       the JSON from a file (--file <path>) or stdin (-) instead, where the shell drops its quotes
  *   open-artifacts open <url|id>                          print the view url (and ask the owner's harness to show it)
  *   open-artifacts wait [--timeout <ms>]                  wait for this session's next messages (OPEN_ARTIFACTS_SESSION / --session)
  *   open-artifacts hook <event> [--harness <name>]        harness hooks: SessionStart, UserPromptSubmit, Stop
@@ -91,6 +92,8 @@ open-artifacts import <artifact.zip | link> [--folder <dir>]   an artifact's arc
                                                      (https://…/a/<id>/copy) or its page link; or a design canvas
                                                      shared on claude.ai (https://claude.ai/artifact/<id>)
 open-artifacts artifact '<json args>'                 the Artifact tool; also: open-artifacts data '<json>', open-artifacts comments '<json>'
+                                                     the JSON from a file (--file <path>) or stdin (-) instead, where the
+                                                     shell drops its quotes (Windows PowerShell, cmd)
 open-artifacts open <url|id>                          print the view url (and ask the owner's harness to show it)
 open-artifacts wait [--timeout <ms>]                  wait for this session's next messages (OPEN_ARTIFACTS_SESSION / --session)
 open-artifacts hook <event> [--harness <name>]        harness hooks: SessionStart, UserPromptSubmit, Stop
@@ -126,18 +129,21 @@ open-artifacts runtime policy [auto|prompt|bundled|default]   the update policy 
 open-artifacts agents list [--json]                  the agent apps here and their Open Artifacts plugin: found or not,
                                                      its state (absent, current, outdated, newer, legacy, broken, dev),
                                                      what can be done; the copies of the skill; node
-open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--approve <fingerprint>] [--json]
                                                      change an app's plugin with its own command line (or by copying its
                                                      folder); --replace: one from elsewhere is replaced; --restart-daemon:
-                                                     the daemon runs from a folder this changes
+                                                     the daemon runs from a folder this changes; --approve: what the app
+                                                     asked you to approve (Orca prints the fingerprint)
 open-artifacts agents prepare <app> [--restart-daemon] [--json]
                                                      make the plugin folder that hermes, devin or zcode is given to
                                                      install by hand (see agents guide <app>)
 open-artifacts agents update --all [--restart-daemon] [--json]   update every outdated plugin
-open-artifacts agents guide <app> [--json]            the steps to do it by hand (an app that installs its plugin itself)
+open-artifacts agents guide <app> [--json]            the steps to do it by hand (for zcode, the only way)
 open-artifacts agents skill list [--json]             the copies of the skill, the folders it can go to, an MCP server entry
-open-artifacts agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--json]
-                                                     a whole copy (global), or a SKILL.md in a project that runs it
+open-artifacts agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--link <dir>]... [--light]) [--json]
+                                                     a whole copy, global or in a project; --light: in a project only a
+                                                     SKILL.md that runs the global copy; --link: another skills folder
+                                                     of the project links to that copy
 open-artifacts agents skill update | remove <path> [--json]
 open-artifacts doctor [--harness <name>] [--workspace <dir>] [--json]   check this computer's setup, and where a session
                                                      of that app in this folder keeps new artifacts; exits non-zero
@@ -272,12 +278,39 @@ function ancestors(start = process.ppid, depth = 4): number[] {
   return pids;
 }
 
+/**
+ * A tool call's JSON: the argument itself (`'{…}'`), or, for a shell that drops the double quotes inside an argument
+ * (Windows PowerShell 5.1, cmd), a file's text (`--file <path>`) or stdin's (`-`). A UTF-8 byte order mark at the start
+ * (what Windows PowerShell's `Set-Content -Encoding UTF8` writes) is left out.
+ */
+function toolJson(command: string, sub: string | undefined): string | undefined {
+  const text = (what: string, read: () => string): string => {
+    try {
+      const value = read();
+      return value.charCodeAt(0) === 0xfeff ? value.slice(1) : value;
+    } catch (error) {
+      die(`${command}: cannot read ${what} (${(error as Error).message})`);
+    }
+  };
+  if (sub === '-') return text('stdin', () => readFileSync(0, 'utf8'));
+  if (sub === '--file') {
+    const file = argv.shift();
+    if (!file) die(`${command} --file <path of a JSON file>`);
+    return text(file, () => readFileSync(resolvePath(file), 'utf8'));
+  }
+  return sub;
+}
+
 async function tool(name: string, json: string | undefined): Promise<void> {
   let args: Record<string, unknown>;
   try {
     args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
   } catch {
-    die(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}'`);
+    // `{action:list,scope:types}`: what Windows PowerShell 5.1 and cmd pass on of '{"action":"list","scope":"types"}'.
+    if (json && /^\s*[{[]/.test(json) && !json.includes('"')) {
+      die(`${name}: the shell dropped the double quotes of the JSON (Windows PowerShell and cmd do): write it to a UTF-8 file and pass --file <path>, or pipe it in with -`);
+    }
+    die(`${name}: the argument is JSON, like '{"action": "list", "scope": "types"}' (or --file <path>, or - for stdin)`);
   }
   const who = caller();
   const state = await ensureDaemon();
@@ -1171,11 +1204,11 @@ async function main(): Promise<void> {
       }
       return types(sub);
     case 'artifact':
-      return tool('Artifact', sub);
+      return tool('Artifact', toolJson(command, sub));
     case 'data':
-      return tool('ArtifactData', sub);
+      return tool('ArtifactData', toolJson(command, sub));
     case 'comments':
-      return tool('ArtifactComments', sub);
+      return tool('ArtifactComments', toolJson(command, sub));
     case 'open':
       if (!sub) die('open <open-artifacts://artifact/… | art_…>');
       return tool('Artifact', JSON.stringify({ action: 'open', url: sub }));

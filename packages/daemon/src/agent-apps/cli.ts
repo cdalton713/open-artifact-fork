@@ -2,15 +2,19 @@
  * `open-artifacts agents …`: the agent apps on this computer and their Open Artifacts plugin.
  *
  *   agents list [--json]
- *   agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+ *   agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--approve <fingerprint>] [--json]
  *   agents prepare <app> [--restart-daemon] [--json]
  *   agents update --all [--restart-daemon] [--json]
  *   agents guide <app> [--json]
  *   agents skill list [--json]
- *   agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--restart-daemon] [--json]
+ *   agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--link <dir>]... [--light]) [--restart-daemon] [--json]
  *   agents skill update | remove <path> [--restart-daemon] [--json]
  *
- * `prepare` assembles the plugin folder an app that installs its plugin itself (Hermes, Devin, ZCode) is given.
+ * `prepare` assembles the plugin folder the steps by hand give an app (Hermes, Devin, ZCode). `--approve` passes on the
+ * fingerprint an app asks the person to approve (Orca prints it; `needs_approval` says it).
+ * `skill install --project` writes a whole copy under `--subdir` (`.agents/skills`), or with `--light` only a SKILL.md
+ * that runs the global copy (`--full`, the default, is still taken); each `--link` folder of the project gets a link to
+ * it, so other agents read the same copy.
  * `list`, `guide` and `skill list` only read; everything else is the person's to do and is refused inside an agent
  * session (`agent-plugin`, `agent-skill`). `--json` prints the `contract.ts` shapes; an action that did not work exits 1.
  */
@@ -33,12 +37,12 @@ export interface AgentsCommandIo {
 }
 
 export const AGENTS_USAGE = `agents list [--json]
-agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--approve <fingerprint>] [--json]
 agents prepare <app> [--restart-daemon] [--json]
 agents update --all [--restart-daemon] [--json]
 agents guide <app> [--json]
 agents skill list [--json]
-agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--restart-daemon] [--json]
+agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--link <dir>]... [--light]) [--restart-daemon] [--json]
 agents skill update | remove <path> [--restart-daemon] [--json]`;
 
 const ACTIONS: readonly AgentAction[] = ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare'];
@@ -55,6 +59,13 @@ const valueOf = (args: string[], name: string): string | undefined => {
   const [, value] = args.splice(i, 2);
   if (value === undefined || value.startsWith('--')) throw new OpenArtifactsError('invalid_argument', `--${name} needs a value.`, { fix: AGENTS_USAGE });
   return value;
+};
+
+/** Every value of a flag that may be given more than once (`--link a --link b`), in order. */
+const valuesOf = (args: string[], name: string): string[] => {
+  const values: string[] = [];
+  for (let value = valueOf(args, name); value !== undefined; value = valueOf(args, name)) values.push(value);
+  return values;
 };
 
 /** Runs `open-artifacts agents <sub>`; returns the exit code. Throws `OpenArtifactsError` on a usage error. */
@@ -88,10 +99,11 @@ export async function agentsCommand(sub: string | undefined, io: AgentsCommandIo
         out(json ? batch : batchText(batch));
         return batch.ok ? 0 : 1;
       }
+      const approve = valueOf(args, 'approve');
       const id = args[0];
       if (!id) throw new OpenArtifactsError('invalid_argument', `agents ${action} <app>`, { fix: AGENTS_USAGE });
-      io.personOnly('agent-plugin', tail([`open-artifacts agents ${action} ${id}`, flags.replace ? '--replace' : '', flags.restartDaemon ? '--restart-daemon' : '']));
-      const result = await runAgentAction(ctx(), id, action, flags);
+      io.personOnly('agent-plugin', tail([`open-artifacts agents ${action} ${id}`, flags.replace ? '--replace' : '', flags.restartDaemon ? '--restart-daemon' : '', approve ? `--approve ${approve}` : '']));
+      const result = await runAgentAction(ctx(), id, action, { ...flags, ...(approve ? { approve } : {}) });
       out(json ? result : resultText(result));
       return result.ok ? 0 : 1;
     }
@@ -114,12 +126,18 @@ async function skillCommand(sub: string | undefined, io: AgentsCommandIo, json: 
       const dir = valueOf(args, 'dir');
       const project = valueOf(args, 'project');
       const subdir = valueOf(args, 'subdir');
+      const links = valuesOf(args, 'link');
+      // A whole copy is the default; `--full` (which asked for it before) is still taken.
       const full = has(args, 'full');
-      if (global === !!project) throw new OpenArtifactsError('invalid_argument', 'agents skill install --global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]', { fix: AGENTS_USAGE });
-      const place: SkillPlace = global ? { global: true, ...(dir ? { dir } : {}) } : { global: false, project: project!, ...(subdir ? { subdir } : {}), ...(full ? { full } : {}) };
+      const light = has(args, 'light');
+      if (global === !!project) throw new OpenArtifactsError('invalid_argument', 'agents skill install --global [--dir <dir>] | --project <dir> [--subdir <dir>] [--link <dir>]... [--light]', { fix: AGENTS_USAGE });
+      if (global && links.length) throw new OpenArtifactsError('invalid_argument', '--link links a project’s other skills folders to its copy: it goes with --project.', { fix: AGENTS_USAGE });
+      if (global && light) throw new OpenArtifactsError('invalid_argument', '--light makes a project’s copy run the global one: it goes with --project.', { fix: AGENTS_USAGE });
+      if (full && light) throw new OpenArtifactsError('invalid_argument', '--full and --light ask for different copies: give one.', { fix: AGENTS_USAGE });
+      const place: SkillPlace = global ? { global: true, ...(dir ? { dir } : {}) } : { global: false, project: project!, ...(subdir ? { subdir } : {}), ...(links.length ? { links } : {}), ...(light ? { light } : {}) };
       const command = global
         ? `open-artifacts agents skill install --global${dir ? ` --dir ${dir}` : ''}${restart}`
-        : `open-artifacts agents skill install --project ${project}${subdir ? ` --subdir ${subdir}` : ''}${full ? ' --full' : ''}${restart}`;
+        : `open-artifacts agents skill install --project ${project}${subdir ? ` --subdir ${subdir}` : ''}${links.map((link) => ` --link ${link}`).join('')}${light ? ' --light' : ''}${restart}`;
       io.personOnly('agent-skill', command);
       const result = await installSkill(ctx(), place, { restartDaemon });
       out(json ? result : resultText(result));
@@ -187,7 +205,10 @@ function skillsText(report: Pick<AgentSkillsReport, 'skills' | 'skillTargets' | 
   }
   lines.push('Projects:');
   if (!projects.length) lines.push('  none');
-  for (const skill of projects) lines.push(`  ${skill.project?.display ?? skill.display}${skill.project ? ` (${skill.project.subdir})` : ''}  ${copy(skill)}`);
+  for (const skill of projects) {
+    const linked = skill.links?.length ? `, linked from ${skill.links.join(', ')}` : '';
+    lines.push(`  ${skill.project?.display ?? skill.display}${skill.project ? ` (${skill.project.subdir}${linked})` : ''}  ${copy(skill)}`);
+  }
   if (report.skillUpdates) lines.push(`${report.skillUpdates} cop${report.skillUpdates === 1 ? 'y' : 'ies'} can be updated: open-artifacts agents skill update <path>`);
   if (report.mcp) lines.push(`MCP server: ${[report.mcp.command, ...report.mcp.args].join(' ')}`);
   return lines.join('\n');

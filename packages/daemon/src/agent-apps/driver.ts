@@ -4,13 +4,17 @@
  * the driver's steps; the driver never decides whether an action worked: the engine detects again.
  *
  * Detection only reads files: never the app's command line (the list must be quick and change nothing). The steps run
- * the app's own command line (method `cli`); the engine itself copies a folder into the app's plugin folder (method
- * `copy`); a `guide` app only gets its steps.
+ * the app's own command line (method `cli`), and may link or remove a folder through the engine (so a failure puts it
+ * back); the engine itself copies a folder into the app's plugin folder (method `copy`); a `guide` app only gets its
+ * steps. An app that installs its plugin from npm or a repository says so (`installs`), so that such an install is the
+ * engine's own; one whose files never say whether the plugin is there is `recorded`: the ledger says what the engine
+ * installed.
  */
 
 import type { AgentAction, AgentAppStatus, AgentCode, AgentGuide, AgentMessage, AgentMethod, AgentPluginSource } from './contract.ts';
 import type { AgentsContext, ExecResult } from './context.ts';
-import type { PluginFolder } from './files.ts';
+import type { AgentsError } from './errors.ts';
+import type { FolderSwap, PluginFolder } from './files.ts';
 
 /** One install of the plugin, as the app's files show it. */
 export interface FoundPlugin {
@@ -48,6 +52,13 @@ export interface Detection {
 /** An empty detection. */
 export const nothingFound = (): Detection => ({ current: null, legacy: null, conflict: null, folders: [], notes: [] });
 
+/** How a step's command is judged. */
+export interface RunOptions {
+  tolerate?: boolean;
+  /** An error of the driver's own for what the command (`command`, as one line) printed (signed out, not running, …), or `null`. */
+  check?(run: ExecResult, command: string): AgentsError | null;
+}
+
 /** What a step of a `cli` driver is given. */
 export interface StepIo {
   ctx: AgentsContext;
@@ -61,11 +72,25 @@ export interface StepIo {
   replace: boolean;
   /** What was found before the action. */
   before: Detection;
+  /** The action that runs (`install` also for the install of a repair or a migration). */
+  action: AgentAction;
+  /** The fingerprint the person approved (`--approve`), for an app that asks for one (Orca); else `null`. */
+  approve: string | null;
   /**
-   * Runs the app's command line with `args`, recorded as a step labelled `label`. Unless `tolerate`, an exit code
-   * other than 0 stops the action (`step_failed`); a tolerated one goes on, and detection decides.
+   * Runs the app's command line with `args`, recorded as a step labelled `label`. `check` may say what went wrong from
+   * what the app printed (its error stops the action). Then, unless `tolerate`, an exit code other than 0 stops the
+   * action (`step_failed`); a tolerated one goes on, and detection decides.
    */
-  run(label: AgentCode, args: string[], options?: { tolerate?: boolean }): Promise<ExecResult>;
+  run(label: AgentCode, args: string[], options?: RunOptions): Promise<ExecResult>;
+  /** Adds a next step of the driver's own (one with arguments), said after `next`'s when the action works. */
+  next(message: AgentMessage): void;
+  /** Runs another program (absolute path) the same way (`node`, to render a skill). */
+  runProgram(label: AgentCode, file: string, args: string[], options?: RunOptions): Promise<ExecResult>;
+  /**
+   * Does one of the engine's own file operations (`linkFolder`, `removeFolder`, …) as a step labelled `label` (`null`:
+   * not shown): what it changed is put back when the action does not work, and kept when it does.
+   */
+  swap(label: AgentCode | null, work: () => FolderSwap | Promise<FolderSwap>): Promise<void>;
 }
 
 /** The steps of a `cli` driver. */
@@ -78,6 +103,10 @@ export interface CliSteps {
   uninstall(io: StepIo): Promise<void>;
   /** Uninstalls the plugin under its old name and its old marketplace (tolerated: best effort). */
   removeLegacy(io: StepIo): Promise<void>;
+  /** Puts the plugin back as carried here (default: `uninstall`, then `install`). */
+  repair?(io: StepIo): Promise<void>;
+  /** Moves from the old name (default: `removeLegacy`, best effort, then `install`). */
+  migrate?(io: StepIo): Promise<void>;
 }
 
 /** Where a `copy` driver's plugin goes. */
@@ -109,17 +138,40 @@ export interface AgentDriver {
   program?: string;
   /** Where its command line may be besides PATH (inside its `.app`). */
   programPlaces?(ctx: AgentsContext): string[];
+  /**
+   * Only the command line in its own places is its own (one of the same name on PATH is another program, or one that
+   * cannot do this): PATH is not looked at. `OPEN_ARTIFACTS_<PROGRAM>_BIN` still names one.
+   */
+  programInPlacesOnly?: boolean;
+  /** Its own places are looked at before PATH: the command line inside the app is preferred to another of the name. */
+  programPlacesFirst?: boolean;
   /** Its `.app` names (macOS). */
   bundles?: string[];
   /** Its own configuration folder: there, the app is (or was) used here (`null`: not known on this platform). */
   configDir(ctx: AgentsContext): string | null;
   /** Its plugin's wrapper in `vendor/agent-plugins/` (methods `cli` and `copy`, and a `guide` app that needs a folder). */
   wrapper?: string;
-  /** A `guide` app that is given its plugin folder in the managed folder (`agents prepare`); needs a `wrapper`. */
+  /**
+   * A `guide` app (or a `byHand` one) whose steps by hand need its plugin folder in the managed folder (`agents
+   * prepare`); needs a `wrapper`.
+   */
   prepare?: PrepareTarget;
   /** The marketplace files (in `vendor/agent-plugins/marketplace/`) its marketplace folder needs. */
   marketplaceFiles?: string[];
   detect(ctx: AgentsContext): Detection;
+  /**
+   * Where the plugin an install of the engine's comes from, as `detect` reports it: `managed` (the default, the managed
+   * folder), or `npm` / `git` for an app that fetches it itself (a pinned version of the published package or
+   * repository). An install from another source needs `replace`.
+   */
+  installs?: AgentPluginSource;
+  /**
+   * The app's files never say whether the plugin is installed: `detect` reports what the ledger records of the engine's
+   * own install, and an action is checked by its commands (the ledger is written before the app is found again).
+   */
+  recorded?: boolean;
+  /** It can also be set up by hand: `guide` is offered after the actions (and `prepare`, with a `prepare` target, while nothing is installed). */
+  byHand?: boolean;
   cli?: CliSteps;
   copy?: CopyTarget;
   /** What the person does after an action that worked (`install` also stands for update, repair and migrate). */

@@ -43,6 +43,20 @@ node <skill>/scripts/open-artifacts.mjs open open-artifacts://artifact/art_... -
 node <skill>/scripts/open-artifacts.mjs wait --timeout 600000
 ```
 
+Windows PowerShell 5.1 and cmd drop the double quotes inside an argument: `'{"action":"list","scope":"types"}'`
+reaches the command line as `{action:list,scope:types}`, and it says so. There, write the JSON to a UTF-8 file and pass
+`--file <path>` in its place, or pipe it in with `-` (in Windows PowerShell 5.1, first set
+`$OutputEncoding = [Text.UTF8Encoding]::new()`, or text that is not ASCII arrives as `?`). A byte order mark at the
+start of the file is left out. `artifact`, `data` and `comments` all take both. To read the answer inside PowerShell
+(into a variable, `ConvertFrom-Json`), set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` too: Windows
+PowerShell 5.1 decodes a program's output with the console's code page otherwise.
+
+```powershell
+Set-Content -Encoding UTF8 request.json '{"action":"list","scope":"types"}'
+node <skill>/scripts/open-artifacts.mjs artifact --file request.json
+'{"action":"list","scope":"types"}' | node <skill>/scripts/open-artifacts.mjs artifact -
+```
+
 `node <skill>/scripts/open-artifacts.mjs --version` (or `-v`) prints the runtime's version.
 
 > **Important:** When running under the Open Artifacts daemon/host, **never** run a type's standalone `artifact-types/<type>/scripts/cli.mjs open | serve | share | wait | stop`. The daemon owns serving, opening, and wake routing.
@@ -205,5 +219,5 @@ artifact's stored data do not come along ([Design](types/design.md#bring-a-desig
   - Settings are the person's too: `open-artifacts config set | unset` (where artifacts go, the Open Artifacts folder, the port) is refused inside an agent's session, and so is editing either settings file on their behalf. `open-artifacts config` and `config get <key>` only read, and work anywhere. See [Settings](settings.md).
   - Names from before 0.23, when Open Artifacts was "Open Artifact", still work and stay where they are: `~/.agents/open-artifact` (the daemon moves its own home), `~/OpenArtifact`, a project's `.agents/open-artifact/settings.json`, `OPEN_ARTIFACT_*` variables. Do not rename, move or copy them to the new names yourself. See [Names from before 0.23](settings.md#names-from-before-023).
   - Turning a type on or off (`open-artifacts types enable | disable`), trusting a project's types (`types trust | untrust`) and installing, updating or uninstalling a type (`types install | update | uninstall`) are the person's: the commands refuse to run inside an agent's session. Ask them to do it in their terminal or the home page's **Settings → Types**. So is restarting the daemon (`open-artifacts daemon restart`), which every connected app and open page has to reconnect after.
-  - The Open Artifacts plugin in each agent app, and the skill's copies, are the person's to install, update, move off the old name or remove: `open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy | prepare <app>`, `agents update --all` and `agents skill install | update | remove` refuse inside an agent's session, and an app's own plugin command is not yours to run for it either. `open-artifacts agents list`, `agents guide <app>` and `agents skill list` only read and work anywhere: use `agents list` to see which plugin version is installed in each app (not shown for Devin and ZCode, whose installed plugin cannot be read), and tell the person to run the command it names (or use Desktop's **Agent plugins** in the sidebar). See [Installing and updating the plugins](../plugins/README.md#install-and-upgrade).
+  - The Open Artifacts plugin in each agent app, and the skill's copies, are the person's to install, update, move off the old name or remove: `open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy | prepare <app>`, `agents update --all` and `agents skill install | update | remove` refuse inside an agent's session, and an app's own plugin command is not yours to run for it either. `open-artifacts agents list`, `agents guide <app>` and `agents skill list` only read and work anywhere: use `agents list` to see which plugin version is installed in each app (ZCode's cannot be read, and Devin's only when `agents install` put it there), and tell the person to run the command it names (or use Desktop's **Agent plugins** in the sidebar). See [Installing and updating the plugins](../plugins/README.md#install-and-upgrade).
 - **Never impersonate or deceive**: Refuse artifacts that impersonate real organizations/people, forge genuine-looking receipts/reviews/records, or harvest passwords/payment details.

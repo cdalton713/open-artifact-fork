@@ -1,6 +1,12 @@
 /**
- * Pi: its plugin is the npm package `pi-open-artifacts` (before 0.23, `pi-open-artifact`), installed with `pi install
- * npm:pi-open-artifacts`, so this only detects it and gives the steps.
+ * Pi: its plugin is the npm package `pi-open-artifacts` (before 0.23, `pi-open-artifact`). An install or an update runs
+ * `pi install npm:pi-open-artifacts@<version carried here>` (pinned: Pi's own `pi update` then leaves it, and Open
+ * Artifacts moves it with the runtime); an uninstall `pi remove npm:pi-open-artifacts`; the old name `pi remove
+ * npm:pi-open-artifact`. Pi fetches the package from npm.
+ *
+ * Measured with Pi in a throwaway `$PI_CODING_AGENT_DIR`: `pi install` of another version replaces the settings entry
+ * (`npm:pi-open-artifacts@0.24.0` becomes `…@0.25.0`) and the package; `pi remove npm:pi-open-artifacts` removes a
+ * pinned entry; removing what is not listed exits 1 ("No matching package found"), so it is tolerated.
  *
  * Pi's own files (read from its documentation and bundle): `~/.pi/agent/settings.json` (`$PI_CODING_AGENT_DIR` moves the
  * folder) lists `packages` as strings or `{ "source": … }`: `npm:<name>[@<version>]`, `git:…`, or a local path (relative
@@ -14,7 +20,7 @@ import type { AgentsContext } from '../context.ts';
 import { expandTilde } from '../context.ts';
 import { nothingFound, type AgentDriver, type Detection, type FoundPlugin } from '../driver.ts';
 import { readJsonFile, record, text } from '../files.ts';
-import { npmPackageAt, runStep } from './shared.ts';
+import { engineStep, npmPackageAt, runStep } from './shared.ts';
 
 const PACKAGE = 'pi-open-artifacts';
 const LEGACY_PACKAGE = 'pi-open-artifact';
@@ -64,20 +70,37 @@ function detect(ctx: AgentsContext): Detection {
   return detection;
 }
 
+/** The package pinned to the version carried here. */
+const pinned = (ctx: AgentsContext): string => `npm:${PACKAGE}@${ctx.version}`;
+
 export const pi: AgentDriver = {
   id: 'pi',
   title: 'Pi',
-  method: 'guide',
+  method: 'cli',
   program: 'pi',
   configDir,
+  installs: 'npm',
+  byHand: true,
   detect,
+  cli: {
+    install: async (io) => void (await io.run('step-plugin-install', ['install', pinned(io.ctx)])),
+    update: async (io) => void (await io.run('step-plugin-update', ['install', pinned(io.ctx)])),
+    uninstall: async (io) => void (await io.run('step-plugin-uninstall', ['remove', `npm:${PACKAGE}`], { tolerate: true })),
+    removeLegacy: async (io) => void (await io.run('step-legacy-uninstall', ['remove', `npm:${LEGACY_PACKAGE}`], { tolerate: true })),
+    // Installing again puts the package back; the new name before the old one goes.
+    repair: async (io) => void (await io.run('step-plugin-install', ['install', pinned(io.ctx)])),
+    async migrate(io) {
+      await io.run('step-plugin-install', ['install', pinned(io.ctx)]);
+      await io.run('step-legacy-uninstall', ['remove', `npm:${LEGACY_PACKAGE}`], { tolerate: true });
+    },
+  },
+  next: { install: ['pi-reload'], uninstall: ['pi-reload'], 'remove-legacy': ['pi-reload'] },
   guide: (ctx, status) => {
     const { state, path } = status.plugin;
     if (state === 'dev') return [{ code: 'guide-dev-link', args: { path: path ?? '' }, ...(path ? { path } : {}) }];
-    const steps: ReturnType<AgentDriver['guide']> = [];
+    const steps: ReturnType<AgentDriver['guide']> = [...engineStep(pi.id, status)];
+    if (state !== 'current' && state !== 'newer') steps.push(runStep(['pi', 'install', pinned(ctx)], ctx.platform));
     if (status.plugin.legacy || state === 'legacy') steps.push(runStep(['pi', 'remove', `npm:${LEGACY_PACKAGE}`], ctx.platform));
-    if (state === 'outdated') steps.push(runStep(['pi', 'update', '--extensions'], ctx.platform));
-    else if (state !== 'current' && state !== 'newer') steps.push(runStep(['pi', 'install', `npm:${PACKAGE}`], ctx.platform));
     steps.push({ code: 'guide-restart-app', args: { title: status.title } });
     return steps;
   },

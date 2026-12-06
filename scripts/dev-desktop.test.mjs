@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import test from 'node:test';
-import { changeKind, developmentProfile, lockProfile, pinDevelopmentRuntime, sharedRuntimeChange } from './dev-desktop.mjs';
+import { changeKind, desktopRunsChange, developmentProfile, lockProfile, pinDevelopmentRuntime, sharedRuntimeChange } from './dev-desktop.mjs';
 
 test('Desktop launcher supplies isolated defaults and accepts explicit profile overrides', () => {
   const defaults = developmentProfile();
@@ -36,8 +36,14 @@ test('Desktop launcher --shared-home names the default home and no port of its o
   assert.equal(developmentProfile().sharedHome, false);
 });
 
-test('with --shared-home, runtime changes after the first build rebuild Desktop only', () => {
+test('with --shared-home, runtime changes after the first build rebuild Desktop only, but the command line’s own rebuild the runtime', () => {
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: true }), 'desktop');
+  // Desktop runs the command line it carries (Agent plugins, runtime status): a change to its source rebuilds it.
+  assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: true, commandLine: true }), 'runtime');
+  for (const path of ['packages/daemon/src/agent-apps/engine.ts', 'packages/daemon/src/bin/open-artifacts.ts', join('packages', 'daemon', 'src', 'server.ts')])
+    assert.equal(desktopRunsChange(path), true, path);
+  for (const path of ['packages/harness-kit/src/daemon.ts', 'packages/docs-editor/src/App.tsx', 'artifact-types/slides/artifact-type.json', 'apps/desktop/src/agent-apps.ts'])
+    assert.equal(desktopRunsChange(path), false, path);
   // The first build still makes the runtime Desktop carries; a normal profile always rebuilds it.
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: false }), 'runtime');
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: false, runtimeBuilt: true }), 'runtime');

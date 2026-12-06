@@ -1,11 +1,11 @@
 /**
  * The engine's own file work: reading the apps' registries (never writing them), reading a plugin folder's manifest
- * and version, assembling a plugin from the runtime folder, and replacing or removing a folder by renames, so that a
- * failure leaves the old one where it was.
+ * and version, assembling a plugin from the runtime folder, and replacing, linking or removing a folder by renames, so
+ * that a failure leaves the old one where it was.
  */
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import type { AgentsContext } from './context.ts';
 import { yamlScalar } from './yaml.ts';
 
@@ -96,6 +96,44 @@ function sibling(target: string, what: 'next' | 'old', now: Date): string {
   return join(dirname(target), `.${basename(target)}.${what}-${now.getTime().toString(36)}`);
 }
 
+/** Deletes `path`: a link itself (never what it points to), or a folder with everything in it. */
+function removeEntry(path: string): void {
+  if (!isLink(path)) return rmSync(path, { recursive: true, force: true });
+  try {
+    unlinkSync(path);
+  } catch {
+    // A junction some systems will not unlink.
+    rmdirSync(path);
+  }
+}
+
+/**
+ * Makes `dir` and the folders above it that are missing, and returns the first of them (none made: `undefined`). Found
+ * here, not taken from `mkdirSync`, which on Windows can give it as a `\\?\` path that does not compare with `dir`.
+ */
+function makeFolders(dir: string): string | undefined {
+  let made: string | undefined;
+  for (let at = dir; !present(at); at = dirname(at)) {
+    made = at;
+    if (dirname(at) === at) break;
+  }
+  mkdirSync(dir, { recursive: true });
+  return made;
+}
+
+/** Deletes the folders `makeFolders` made (`made`, the first of them) up from `dir`, as long as they are empty. */
+function removeMade(dir: string, made: string | undefined): void {
+  if (!made) return;
+  for (let at = dir; at.startsWith(made); at = dirname(at)) {
+    try {
+      rmdirSync(at);
+    } catch {
+      return;
+    }
+    if (at === made) return;
+  }
+}
+
 /** A folder put in place: keep it (`commit`, which deletes the one it replaced) or undo it (`rollback`). */
 export interface FolderSwap {
   target: string;
@@ -144,7 +182,10 @@ export async function replaceFolder(ctx: AgentsContext, target: string, build: (
   };
 }
 
-/** Moves a folder aside (to be deleted on `commit`, or put back on `rollback`). Nothing there: a swap that does nothing. */
+/**
+ * Moves a folder aside (to be deleted on `commit`, or put back on `rollback`). Nothing there: a swap that does nothing.
+ * A link is moved and deleted itself, never what it points to.
+ */
 export function removeFolder(ctx: AgentsContext, target: string): FolderSwap {
   const old = present(target) ? sibling(target, 'old', ctx.now()) : null;
   if (old) renameSync(target, old);
@@ -154,12 +195,49 @@ export function removeFolder(ctx: AgentsContext, target: string): FolderSwap {
     commit() {
       if (settled) return;
       settled = true;
-      if (old) rmSync(old, { recursive: true, force: true });
+      if (old) removeEntry(old);
     },
     rollback() {
       if (settled) return;
       settled = true;
       if (old && !present(target)) renameSync(old, target);
+    },
+  };
+}
+
+/**
+ * Puts a link to the folder `to` at `target`: a relative symbolic link, which still holds when the folders around it
+ * move together (a repository moved or cloned), or on Windows a junction, which needs no privilege. What was at `target`
+ * moves aside, to be deleted on `commit` or put back on `rollback`; `rollback` also deletes the folders made for it.
+ */
+export function linkFolder(ctx: AgentsContext, target: string, to: string): FolderSwap {
+  const parent = dirname(target);
+  const made = makeFolders(parent);
+  const old = present(target) ? sibling(target, 'old', ctx.now()) : null;
+  if (old) renameSync(target, old);
+  try {
+    // Relative between the real folders, so it leads to `to` even when `target`'s folder is itself a link.
+    if (process.platform === 'win32') symlinkSync(to, target, 'junction');
+    else symlinkSync(relative(realpathSync(parent), realpathSync(to)), target, 'dir');
+  } catch (error) {
+    if (old) renameSync(old, target);
+    else removeMade(parent, made);
+    throw error;
+  }
+  let settled = false;
+  return {
+    target,
+    commit() {
+      if (settled) return;
+      settled = true;
+      if (old) removeEntry(old);
+    },
+    rollback() {
+      if (settled) return;
+      settled = true;
+      if (isLink(target)) removeEntry(target);
+      if (old) renameSync(old, target);
+      else removeMade(parent, made);
     },
   };
 }

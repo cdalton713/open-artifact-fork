@@ -7,9 +7,17 @@ one local page where you view, edit and comment: `/open-artifacts slides …`, `
 
 ## Install
 
-`open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Agent plugins** in the sidebar), but
-not whether it has the plugin or which version: that cannot be read from Devin's files, so check in Devin. Open
-Artifacts does not install into Devin; it gives the steps (`open-artifacts agents guide devin`, Desktop: **Steps**).
+`open-artifacts agents install devin` (Desktop: **Install**) installs the plugin this Open Artifacts carries, signed in
+to Devin (`devin auth login` first; signed out it stops and says so): it assembles the plugin in
+`<home>/agent-plugins/devin/` (nothing is downloaded) and runs `devin plugins install --local -y <that folder>` (`-y`
+answers Devin's trust question: the install is your click). After Open Artifacts is updated, `agents update devin`
+(Desktop: **Update**) replaces that folder, which Devin reads. `agents uninstall devin` runs `devin plugins remove
+open-artifacts --local -y` and removes the folder. Then start a new session.
+
+`open-artifacts agents list` shows whether Devin is on this computer (Desktop: **Agent plugins** in the sidebar). Whether
+it has the plugin cannot be read from Devin's files: the list shows it as `agents install` left it (its record in
+`<home>/agent-plugins/installs.json`, with a note that says so), and otherwise not at all, so check in Devin. To do it
+yourself, the steps are below (`open-artifacts agents guide devin`, Desktop: **Steps**).
 
 Signed in to Devin (`devin auth login`), install the plugin from its
 [prebuilt repository](https://github.com/openartifactsai/open-artifacts-devin). Nothing is downloaded by hand:
@@ -39,8 +47,9 @@ with `--local`, and is linked to that folder.
 devin plugins update open-artifacts
 ```
 
-Then start a new session. An install from a local folder reads the folder it was linked to: after updating Open
-Artifacts, run `open-artifacts agents prepare devin` again (Desktop: **Prepare the Folder**) to bring the prepared
+Then start a new session. An install from a local folder reads the folder it was linked to: for the one `agents install`
+made, run `open-artifacts agents update devin` after updating Open Artifacts; for the steps by hand, run
+`open-artifacts agents prepare devin` again (Desktop: **Prepare the Folder**) to bring the prepared
 folder up to date, or replace the extracted folder at the same path with the one from the new ZIP. To move from the ZIP to the repository, run
 `devin plugins remove open-artifacts --local`, then follow [Install](#install).
 

@@ -67,6 +67,10 @@ test('skill: tools decide how calls are described', () => {
   const cli = renderSkillBody({ tools: 'cli', cli: 'open-artifacts' });
   assert.ok(cli.includes("open-artifacts artifact '{\"action\":\"list\",\"scope\":\"types\"}'"));
   assert.ok(cli.includes('open-artifacts open <url> --browser'));
+  // Windows PowerShell and cmd drop the quotes inside an argument: the JSON goes by a file or stdin there.
+  assert.ok(cli.includes('pass `--file <path>` in its place (`-` reads it from stdin)'));
+  assert.ok(renderSkillBody({}).includes('`--file <path>`'), 'the command line otherwise says it too');
+  assert.ok(!renderSkillBody({ tools: 'native' }).includes('--file <path>'), 'tools only: no command line, no quotes to drop');
   assert.ok(!cli.includes('If you have the `Artifact`'), 'cli only: no tools bullet');
   const renamed = renderSkillBody({ tools: 'native', toolNames: { Artifact: 'oa_artifact', ArtifactData: 'oa_data', ArtifactComments: 'oa_comments' } });
   assert.ok(renamed.includes('The tools named `oa_artifact`, `oa_data` and `oa_comments`'));

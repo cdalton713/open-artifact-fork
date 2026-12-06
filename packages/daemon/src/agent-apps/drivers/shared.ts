@@ -7,7 +7,7 @@
 import { isAbsolute, join, resolve } from 'node:path';
 import { compareVersions } from '@openartifactsai/harness-kit';
 import { agentPluginsOf, samePath, shellWord } from '../../paths.ts';
-import type { AgentGuide, AgentPluginSource } from '../contract.ts';
+import type { AgentAppStatus, AgentGuide, AgentPluginSource } from '../contract.ts';
 import type { AgentsContext } from '../context.ts';
 import type { AgentDriver, FoundPlugin, StepIo } from '../driver.ts';
 import { PLUGIN_NAME, isLink, present, readJsonFile, readPluginFolder, record, text, type PluginFolder } from '../files.ts';
@@ -56,6 +56,17 @@ export async function ensureMarketplace(
 /** The guide steps of an app the engine installs itself: the command, then what it does, by hand. */
 export function manualSteps(id: string, commands: string[]): AgentGuide['steps'] {
   return [{ code: 'guide-use-install', args: { command: `open-artifacts agents install ${id}` }, command: `open-artifacts agents install ${id}` }, ...commands.map((command) => ({ code: 'guide-run' as const, args: { command }, command }))];
+}
+
+/**
+ * The first guide step of an app the engine can also set up: the command that does it, when the first action offered
+ * now is one that puts the plugin in place (install, update, migrate, repair); else none.
+ */
+export function engineStep(id: string, status: AgentAppStatus): AgentGuide['steps'] {
+  const action = status.actions[0];
+  if (action !== 'install' && action !== 'update' && action !== 'migrate' && action !== 'repair') return [];
+  const command = `open-artifacts agents ${action} ${id}`;
+  return [{ code: 'guide-use-install', args: { command }, command }];
 }
 
 /** An installed npm package's folder (`…/node_modules/<name>`): its version, or what is wrong; a link there is `dev`. */
