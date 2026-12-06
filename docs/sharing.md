@@ -376,6 +376,12 @@ again. The service keeps the shared files for a while (90 days on the official s
 If the service has not restored it, sharing it again makes a new link. A share stopped elsewhere (at the service's site
 or from another computer) always gets a new link.
 
+An artifact in a snapshot folder shared to that service is left out of the folder's share there once it is found taken
+down (the folder's card lists it as **Not shared with the folder**). Taken back after a restore with its files, it is
+in those folders again, and they are sent with it at once, at the same share. A send of such a folder first asks the
+service about what it left out this way, so a share restored meanwhile goes with the folder: one with no page of its
+own would end at the service if the folder were sent without it.
+
 ### An artifact in a shared folder
 
 An artifact that is in a library folder shared to a site is shared there with the folder. Its Share panel and

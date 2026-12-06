@@ -63,7 +63,7 @@ An artifact's view (`ArtifactView.webShare`) carries `{ url, updated_at, auto, a
 | The artifact's record (`share`) | `ArtifactWebShare`: `id`, `url`, `endpoint`, `content_id`, `updated_at`, `allow_copy`, `auto`. |
 | `share-accounts.json` (mode `0600`) | Per endpoint: the token, the user, the device, when it signed in. |
 | `share-pending.json` | First shares not committed yet: when the daemon starts, they are deleted at the service. |
-| `share-ended.json` (mode `0600`) | Per artifact, a share that ended without this computer stopping it (`WebShareStatusView.ended`, with the endpoint and share id, and for a `removed` one the share as the record kept it, to take it back when the service restores it live), until the artifact is shared again, its sharing stopped, or the share taken back. |
+| `share-ended.json` (mode `0600`) | Per artifact, a share that ended without this computer stopping it (`WebShareStatusView.ended`, with the endpoint and share id, and for a `removed` one the share as the record kept it, to take it back when the service restores it live, and the snapshot folders that left it out then, which take it again once it is taken back), until the artifact is shared again, its sharing stopped, or the share taken back. |
 
 ## The service's API
 

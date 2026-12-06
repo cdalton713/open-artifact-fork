@@ -51,7 +51,7 @@
 | 作品的记录（`share`） | `ArtifactWebShare`：`id`、`url`、`endpoint`、`content_id`、`updated_at`、`allow_copy`、`auto`。 |
 | `share-accounts.json`（权限 `0600`） | 按 endpoint：令牌、用户、设备、登录时间。 |
 | `share-pending.json` | 还没提交的首次分享：daemon 启动时会在服务那边删除它们。 |
-| `share-ended.json`（权限 `0600`） | 按作品记录不是由这台电脑停止的分享（`WebShareStatusView.ended`，加上端点和分享 id；被下架（`removed`）的还记着当时记录里的分享，服务把它恢复上线时用来收回），直到作品再次分享、停止分享，或分享被收回。 |
+| `share-ended.json`（权限 `0600`） | 按作品记录不是由这台电脑停止的分享（`WebShareStatusView.ended`，加上端点和分享 id；被下架（`removed`）的还记着当时记录里的分享，服务把它恢复上线时用来收回，以及当时因此不再放它的快照文件夹，分享收回后它们重新放进它），直到作品再次分享、停止分享，或分享被收回。 |
 
 ## 服务的 API
 

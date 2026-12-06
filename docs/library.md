@@ -189,6 +189,9 @@ open-artifacts folder share <id> --stop --site <site>
   stopping, or `open-artifacts share <id> --stop --keep-in-folders`). Stopping its share altogether (**Stop
   everywhere**) leaves it out of the folders' shares on that site from then on. See [An artifact in a shared
   folder](sharing.md#an-artifact-in-a-shared-folder).
+- **Taken down by the share service**, an artifact is left out of the folder's snapshot share there; restored with its
+  files, it is in the folder again and goes with it. See [When the share service takes a share
+  down](sharing.md#when-the-share-service-takes-a-share-down).
 - **Stopping** a snapshot folder takes its link down; its artifacts with no page of their own end with it, those with
   a link of their own stay. On a live site the folder becomes yours alone again and stays in your library there.
 

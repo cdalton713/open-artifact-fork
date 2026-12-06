@@ -130,6 +130,14 @@ interface EndedShare extends WebShareEnded {
    * automatic updates, for taking it back once the service restores it live. Absent in endings kept before it was.
    */
   was?: ArtifactWebShare;
+  /** The shared folders that left the artifact out when it was found taken down: they take it again when it is taken back. */
+  folders?: SharedFolderAt[];
+}
+
+/** A library folder's share on a site, as {@link WebShareHubOptions.shareEnded} names it. */
+export interface SharedFolderAt {
+  folder: string;
+  site: string;
 }
 
 /** A first share created at the service and not committed yet (`share-pending.json`). */
@@ -210,9 +218,15 @@ export interface WebShareHubOptions {
   refusal?: (endpoint: string) => OpenArtifactsError | null;
   /**
    * An artifact's share ended here: the person stopped it (`stopped`), or reading it again found it stopped elsewhere,
-   * taken down or gone. The shared folders it was in forget it (`folder-shares.ts` in the daemon).
+   * taken down or gone. The shared folders it was in forget it (`folder-shares.ts` in the daemon), and say which left
+   * it out: for one taken down, they take it again if the service restores it live ({@link shareBack}).
    */
-  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | 'revoked' | 'removed' | 'gone') => void;
+  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | 'revoked' | 'removed' | 'gone') => SharedFolderAt[] | void;
+  /**
+   * An artifact's share taken down was taken back (the service restored it live): the shared folders that left it out
+   * then ({@link shareEnded}) take it again.
+   */
+  shareBack?: (id: string, share: ArtifactWebShare, folders: SharedFolderAt[]) => void;
 }
 
 /** Options of a first share ({@link WebShareHub.share}). */
@@ -767,7 +781,7 @@ export class WebShareHub {
         if ((error as OpenArtifactsError).code !== 'not_found') throw error;
       }
       if (!remote) {
-        const { was: _was, ...rest } = ended;
+        const { was: _was, folders: _folders, ...rest } = ended;
         this.setEnded(record.id, { ...rest, status: 'gone' });
       } else if (restoredLive(ended, remote)) this.takeBack(record.id, ended, remote);
       return { ...this.status(record.id), remote };
@@ -780,7 +794,7 @@ export class WebShareHub {
     }
     if (!remote || remote.status === 'revoked' || remote.status === 'removed') {
       this.disarm(record.id);
-      this.setEnded(record.id, {
+      const ended: EndedShare = {
         status: remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone',
         url: share.url,
         ...(remote?.removed_reason ? { reason: remote.removed_reason } : {}),
@@ -789,10 +803,12 @@ export class WebShareHub {
         share: share.id,
         // What is needed to take it back if the service restores it live.
         ...(remote?.status === 'removed' ? { was: share } : {}),
-      });
+      };
+      this.setEnded(record.id, ended);
       this.save(record.id, null);
       this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${remote?.status ?? 'gone'})`);
-      this.o.shareEnded?.(record.id, share, remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone');
+      const left = this.o.shareEnded?.(record.id, share, ended.status);
+      if (ended.status === 'removed' && left?.length) this.setEnded(record.id, { ...ended, folders: left });
     } else {
       const next = reconcile(share, remote);
       if (next) this.save(record.id, next);
@@ -1084,7 +1100,28 @@ export class WebShareHub {
     this.setEnded(id, null);
     this.o.log(`share: ${id} is shared again at ${share.url}: the share service restored it`);
     if (share.auto) this.arm(id, false);
+    if (ended.folders?.length) this.o.shareBack?.(id, share, ended.folders);
     return share;
+  }
+
+  /**
+   * Asks the service again about the artifacts whose shares it took down and that the shared folder `folder` left out
+   * on `site` then: each one restored live since is taken back (and so goes back into its folders). Answers those
+   * taken back. Quiet: one that cannot be asked stays as it was.
+   */
+  async recheckLeftOut(folder: string, site: string): Promise<string[]> {
+    const back: string[] = [];
+    for (const [id, ended] of Object.entries(readJson<Record<string, EndedShare>>(files.shareEnded(), {}))) {
+      if (ended?.status !== 'removed' || !Array.isArray(ended.folders) || !ended.folders.some((at) => at.folder === folder && at.site === site)) continue;
+      if (!this.o.store.get(id) || this.o.store.get(id)?.share) continue;
+      try {
+        await this.refresh(id);
+        if (this.o.store.get(id)?.share) back.push(id);
+      } catch (error) {
+        this.o.log(`share: could not ask about ${id}, taken down at ${ended.endpoint}: ${message(error)}`);
+      }
+    }
+    return back;
   }
 
   // ---- first shares cut short ---------------------------------------------------------------------------------------
@@ -1347,7 +1384,7 @@ function notShared(id: string): OpenArtifactsError {
 /** What {@link WebShareStatusView.ended} shows of a kept ending. */
 function endedView(ended: EndedShare | null): WebShareEnded | null {
   if (!ended) return null;
-  const { endpoint: _endpoint, share: _share, was: _was, ...view } = ended;
+  const { endpoint: _endpoint, share: _share, was: _was, folders: _folders, ...view } = ended;
   return view;
 }
 

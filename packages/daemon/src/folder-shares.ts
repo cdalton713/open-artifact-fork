@@ -78,7 +78,7 @@ import type { LinkHub } from './link.ts';
 import { projectMatcher } from './project.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
-import type { WebShareHub } from './web-share.ts';
+import type { SharedFolderAt, WebShareHub } from './web-share.ts';
 import type { WebShareClient } from './web-share-client.ts';
 
 /** Options of {@link FolderShares}. */
@@ -208,6 +208,8 @@ export class FolderShares {
   private readonly running = new Map<string, Promise<unknown>>();
   /** Automatic sends waiting, by `<folder> <site>`, and the artifacts each may put up. */
   private readonly timers = new Map<string, { timer: ReturnType<typeof setTimeout>; extra: Set<string> }>();
+  /** Sends asking the service about the artifacts they left out when it took them down, by `<folder> <site>`: how many. */
+  private readonly rechecking = new Map<string, number>();
   private closed = false;
 
   constructor(options: FolderSharesOptions) {
@@ -970,6 +972,11 @@ export class FolderShares {
     };
     // A send nobody asked for goes only where the folder is still shared.
     if (options.extra && !kept) return this.liveView(record.id);
+    if (kept && sync === 'snapshot') {
+      // What it left out when the service took it down may be live again: a tree without it would end it there.
+      const back = await this.recheck(record.id, entry.id);
+      if (options.extra && back.length) options.extra = new Set([...options.extra, ...back]);
+    }
     const key = `${record.id} ${entry.id}`;
     const previous = this.running.get(key);
     if (previous) {
@@ -1389,8 +1396,12 @@ export class FolderShares {
 
   // ---- what happens to artifacts --------------------------------------------------------------------------------------
 
-  /** Takes an artifact off what the shares on `site` (or at `endpoint`) had, and leaves it out of them from then on. */
-  private leaveOut(artifact: string, matches: (share: FolderShare, site: string) => boolean, key?: string): void {
+  /**
+   * Takes an artifact off what the shares on `site` (or at `endpoint`) had, and leaves it out of them from then on.
+   * Answers the shares it left it out of (those that took it until now).
+   */
+  private leaveOut(artifact: string, matches: (share: FolderShare, site: string) => boolean, key?: string): SharedFolderAt[] {
+    const left: SharedFolderAt[] = [];
     for (const folder of this.o.folders.list()) {
       for (const [site, share] of Object.entries(folder.shares ?? {})) {
         if (!matches(share, site)) continue;
@@ -1407,18 +1418,66 @@ export class FolderShares {
             kept.sent.items = kept.sent.items.filter(([one]) => one !== gone);
             if (kept.sent.home === gone) kept.sent.home = null;
           }
-          if (inside && !(kept.excluded ?? []).includes(artifact)) kept.excluded = [...(kept.excluded ?? []), artifact];
+          if (inside && !(kept.excluded ?? []).includes(artifact)) {
+            kept.excluded = [...(kept.excluded ?? []), artifact];
+            left.push({ folder: folder.id, site });
+          }
         });
       }
     }
+    return left;
   }
 
   /**
    * An artifact's snapshot ended here (`WebShareHub` `shareEnded`): it is no longer part of the folders shared at that
-   * service, and they leave it out from then on, so a later send does not upload it again.
+   * service, and they leave it out from then on, so a later send does not upload it again. Answers the folders that
+   * left it out.
    */
-  shareEnded(artifact: string, share: ArtifactWebShare): void {
-    this.leaveOut(artifact, (kept) => kept.endpoint === share.endpoint && kept.sync !== 'live', share.id);
+  shareEnded(artifact: string, share: ArtifactWebShare): SharedFolderAt[] {
+    return this.leaveOut(artifact, (kept) => kept.endpoint === share.endpoint && kept.sync !== 'live', share.id);
+  }
+
+  /**
+   * An artifact's snapshot taken down was taken back (`WebShareHub` `shareBack`: the service restored it live): the
+   * folders that left it out then take it again, and each sends its tree with it (in the background), as for an
+   * artifact back from the trash. A share stopped since, or made again, is not touched.
+   */
+  shareBack(artifact: string, share: ArtifactWebShare, folders: readonly SharedFolderAt[]): void {
+    for (const { folder, site } of folders) {
+      const kept = this.o.folders.get(folder)?.shares?.[site];
+      if (!kept || kept.endpoint !== share.endpoint || kept.sync === 'live') continue;
+      this.o.folders.patch(folder, (r) => {
+        const one = r.shares?.[site];
+        if (!one?.excluded?.includes(artifact)) return false;
+        const next = one.excluded.filter((item) => item !== artifact);
+        if (next.length) one.excluded = next;
+        else delete one.excluded;
+      });
+      this.o.log(`folders: ${folder} on ${site} takes ${artifact} again: the share service restored it`);
+      const record = this.o.folders.get(folder);
+      const inside = !!record && this.contentOf(record, site).artifacts.some((a) => a.id === artifact);
+      // A send asking about it now takes it as it is: nothing more to send.
+      if (inside && !this.rechecking.has(`${folder} ${site}`)) this.push(folder, site, new Set([artifact]), `with ${artifact} (restored by the share service)`);
+    }
+  }
+
+  /**
+   * Before a send of a folder's snapshots: the artifacts it left out when the service took them down are asked about
+   * again, and those restored live since are taken back (and so are in the tree again). Answers those.
+   */
+  private async recheck(folder: string, site: string): Promise<string[]> {
+    const key = `${folder} ${site}`;
+    this.rechecking.set(key, (this.rechecking.get(key) ?? 0) + 1);
+    try {
+      return await this.o.webShare.recheckLeftOut(folder, site);
+    } catch (error) {
+      this.o.log(`folders: could not ask about what ${folder} left out on ${site}: ${message(error)}`);
+      return [];
+    } finally {
+      const left = (this.rechecking.get(key) ?? 1) - 1;
+      if (left > 0) this.rechecking.set(key, left);
+      else this.rechecking.delete(key);
+    }
   }
 
   /** An artifact taken off a live site altogether (`shares.stop`): the folders shared there leave it out from then on. */

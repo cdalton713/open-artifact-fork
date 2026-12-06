@@ -822,6 +822,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
       refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
       shareEnded: (id, share) => this.folderShares?.shareEnded(id, share),
+      shareBack: (id, share, folders) => this.folderShares?.shareBack(id, share, folders),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) > 0 ? { autoDelayMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MS) } : {}),
       ...(Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) >= 0 && process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS ? { autoMinIntervalMs: Number(process.env.OPEN_ARTIFACTS_SHARE_AUTO_MIN_MS) } : {}),
     });

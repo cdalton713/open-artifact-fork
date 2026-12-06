@@ -15,7 +15,7 @@
 import { tempDir, TEST_HOME, until } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
@@ -413,6 +413,68 @@ test('an artifact of a shared folder: a link of its own given and taken, stopped
   assert.ok((await get(f.id)).shares!.team!.excluded?.includes(other));
   await share({ id: f.id, site: 'team', update: true });
   assert.equal(daemon.store.require(other).share ?? null, null, 'not uploaded again');
+  await call(R.foldersShareStop, { id: f.id, site: 'team' });
+});
+
+test('an artifact of a shared folder taken down: the folder leaves it out, and takes it again at the same share once the service restores it live', async () => {
+  const f = (await create({ name: 'Reported' })).folder;
+  const m = artifact('Taken down, then back', { folderId: f.id });
+  const n = artifact('Stays', { folderId: f.id });
+  assert.equal((await share({ id: f.id, site: 'team' })).code, undefined);
+  const kept = (await get(f.id)).shares!.team!;
+  const remote = team.folders.get(kept.id)!;
+  const sm = daemon.store.require(m).share!;
+  const sn = daemon.store.require(n).share!;
+  assert.equal(sm.visibility, 'folder');
+  const items = (): string[] => remote.items.map((i) => i.share).sort();
+  const takeDown = async (): Promise<void> => {
+    assert.ok(team.fake.takeDown(sm.id, 'Reported.'));
+    const view = await call<SharesView>(SHARES_ROUTES.refresh, { id: m, site: 'team' });
+    assert.equal(view.ended?.team?.status, 'removed', JSON.stringify(view));
+    const now = (await get(f.id)).shares!.team!;
+    assert.deepEqual(now.excluded, [m], 'left out while it is taken down');
+    assert.deepEqual(Object.keys(now.members), [n]);
+    const endings = JSON.parse(readFileSync(files.shareEnded(), 'utf8')) as Record<string, { folders?: unknown }>;
+    assert.deepEqual(endings[m]?.folders, [{ folder: f.id, site: 'team' }], 'the ending names the folder that left it out');
+  };
+
+  // Restored live, and read again (`share --status`, the sites' refresh): taken back, and the folder takes it again.
+  await takeDown();
+  assert.ok(team.fake.restore(sm.id, { kept: true }));
+  const back = await call<SharesView>(SHARES_ROUTES.refresh, { id: m });
+  assert.equal(back.code, undefined, JSON.stringify(back));
+  assert.equal(daemon.store.require(m).share?.id, sm.id);
+  await until(async () => (await get(f.id)).shares!.team!.members[m] === sm.id, 10_000);
+  await until(async () => (await status(f.id)).progress.team?.phase === 'done', 10_000);
+  const again = (await get(f.id)).shares!.team!;
+  assert.equal(again.excluded, undefined);
+  assert.deepEqual(items(), [sm.id, sn.id].sort(), 'in the tree at the service');
+  assert.equal(team.fake.shares.get(sm.id)!.status, 'live');
+  assert.equal(await team.page(sm.id), 404, 'still no page of its own');
+  assert.match(log(), new RegExp(`folders: ${f.id} on team takes ${m} again: the share service restored it`));
+
+  // Taken down again, then a send of the folder after the service restored it, before anything here asked: the send
+  // asks first, so the share goes in the tree (a tree without it would end it at the service).
+  await takeDown();
+  // The service's tree loses it, as after any send while it was taken down.
+  assert.equal((await share({ id: f.id, site: 'team', update: true })).code, undefined);
+  assert.deepEqual(items(), [sn.id]);
+  assert.ok(team.fake.restore(sm.id, { kept: true }));
+  await update({ id: f.id, description: 'Sent by the person after the restore' });
+  const sent = await share({ id: f.id, site: 'team', update: true });
+  assert.equal(sent.code, undefined, JSON.stringify(sent));
+  assert.equal(team.fake.shares.get(sm.id)!.status, 'live', 'not ended by the send');
+  assert.deepEqual(items(), [sm.id, sn.id].sort());
+  assert.equal(remote.description, 'Sent by the person after the restore');
+  assert.equal(daemon.store.require(m).share?.id, sm.id);
+  assert.equal((await get(f.id)).shares!.team!.excluded, undefined);
+  assert.equal((await get(f.id)).shares!.team!.members[m], sm.id);
+
+  // A share the person stops altogether stays left out: nothing to take back.
+  await call(SHARES_ROUTES.stop, { id: m, site: 'team' });
+  assert.ok((await get(f.id)).shares!.team!.excluded?.includes(m));
+  const endings = existsSync(files.shareEnded()) ? (JSON.parse(readFileSync(files.shareEnded(), 'utf8')) as Record<string, unknown>) : {};
+  assert.equal(endings[m], undefined);
   await call(R.foldersShareStop, { id: f.id, site: 'team' });
 });
 

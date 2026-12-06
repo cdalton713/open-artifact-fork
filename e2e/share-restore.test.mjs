@@ -17,6 +17,17 @@
 //  (d) The sites' way, `share <id> --refresh --site <site>`, finds a restore with its files too.
 //  (e) Restored without its files: `--status` says to share it again, and sharing again makes the same link live.
 //
+// Then an artifact of a shared library folder (a second daemon, the fake with shared folders), shared with no page of
+// its own (`open-artifacts folder share <id> --yes`):
+//
+//  (f) Taken down: the folder leaves it out (`folder share <id> --status` says so), and the folder at the service shows
+//      only the other artifact.
+//  (g) Restored with its files and read again (`share <id> --status`): the folder takes it again and sends its tree with
+//      it, at the same share, with no page of its own.
+//  (h) Taken down, a send of the folder (the service's tree loses it), restored with its files, then the person sends
+//      the folder again before anything here asked: the send asks first, so the share is in the tree and still live
+//      (a tree without it would have ended it at the service).
+//
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,72 +57,65 @@ function freePort() {
   });
 }
 
-describe('a snapshot the share service took down and restored', () => {
-  const ctx = {};
+/**
+ * A daemon from source in temporary folders, a fake share service started with `fake` as its share service (its
+ * `share.endpoint`, or with `official` the official site's address), and a host (`createHarness`) whose session makes
+ * pages (`ctx.makePage(title, html)`). `ctx.cli` runs the command line as the person does; `ctx.ok` one that must
+ * succeed.
+ */
+async function startRig(ctx, name, { fake = {}, official = false } = {}) {
+  ctx.fake = await startFakeShareServer({ autoApprove: true, ...fake });
+  const root = tmpDir(name);
+  ctx.root = root;
+  ctx.home = path.join(root, 'oa-home');
+  ctx.workspace = path.join(root, 'work');
+  const userHome = path.join(root, 'user-home');
+  for (const dir of [ctx.workspace, userHome, ctx.home]) fs.mkdirSync(dir, { recursive: true });
+  // The share service is the fake: never the official one.
+  fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify(official ? {} : { share: { endpoint: ctx.fake.origin } }, null, 2));
+  ctx.env = {
+    ...process.env,
+    HOME: userHome,
+    USERPROFILE: userHome,
+    OPEN_ARTIFACTS_HOME: ctx.home,
+    OPEN_ARTIFACTS_USER_TYPES: path.join(root, 'types'),
+    OPEN_ARTIFACTS_INSTALLED_TYPES: path.join(root, 'installed-types'),
+    OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'servers'),
+    OPEN_ARTIFACTS_BROWSER: 'none',
+    OPEN_ARTIFACTS_IDLE_MS: '0',
+  };
+  for (const key of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN', 'OPEN_ARTIFACTS_OFFICIAL_SITE', 'OPEN_ARTIFACTS_OFFICIAL_SITE_URL', 'OPEN_ARTIFACTS_DEFAULT_SITE']) delete ctx.env[key];
+  if (official) ctx.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = ctx.fake.origin;
+  const port = await freePort();
+  assert.notEqual(port, 4800);
+  ctx.daemonOut = '';
+  ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(port)], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
+  ctx.daemon.stdout.on('data', chunk => (ctx.daemonOut += chunk));
+  ctx.daemon.stderr.on('data', chunk => (ctx.daemonOut += chunk));
+  ctx.exited = new Promise(resolve => ctx.daemon.once('exit', resolve));
+  ctx.kill = () => ctx.daemon.exitCode === null && ctx.daemon.kill('SIGKILL');
+  process.on('exit', ctx.kill);
+  assert.ok(await until(() => fs.existsSync(path.join(ctx.home, 'daemon.json')), 30000), `the daemon did not start:\n${ctx.daemonOut}`);
+  ctx.state = JSON.parse(fs.readFileSync(path.join(ctx.home, 'daemon.json'), 'utf8'));
 
-  before(async () => {
-    ctx.fake = await startFakeShareServer({ autoApprove: true });
-    const root = tmpDir('share-restore');
-    ctx.root = root;
-    ctx.home = path.join(root, 'oa-home');
-    ctx.workspace = path.join(root, 'work');
-    const userHome = path.join(root, 'user-home');
-    for (const dir of [ctx.workspace, userHome, ctx.home]) fs.mkdirSync(dir, { recursive: true });
-    // The share service is the fake: never the official one.
-    fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify({ share: { endpoint: ctx.fake.origin } }, null, 2));
-    ctx.env = {
-      ...process.env,
-      HOME: userHome,
-      USERPROFILE: userHome,
-      OPEN_ARTIFACTS_HOME: ctx.home,
-      OPEN_ARTIFACTS_USER_TYPES: path.join(root, 'types'),
-      OPEN_ARTIFACTS_INSTALLED_TYPES: path.join(root, 'installed-types'),
-      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'servers'),
-      OPEN_ARTIFACTS_BROWSER: 'none',
-      OPEN_ARTIFACTS_IDLE_MS: '0',
-    };
-    for (const key of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete ctx.env[key];
-    const port = await freePort();
-    assert.notEqual(port, 4800);
-    ctx.daemonOut = '';
-    ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(port)], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
-    ctx.daemon.stdout.on('data', chunk => (ctx.daemonOut += chunk));
-    ctx.daemon.stderr.on('data', chunk => (ctx.daemonOut += chunk));
-    ctx.exited = new Promise(resolve => ctx.daemon.once('exit', resolve));
-    ctx.kill = () => ctx.daemon.exitCode === null && ctx.daemon.kill('SIGKILL');
-    process.on('exit', ctx.kill);
-    assert.ok(await until(() => fs.existsSync(path.join(ctx.home, 'daemon.json')), 30000), `the daemon did not start:\n${ctx.daemonOut}`);
-    ctx.state = JSON.parse(fs.readFileSync(path.join(ctx.home, 'daemon.json'), 'utf8'));
-
-    // The page to share, made as an agent app makes one.
-    ctx.host = await createHarness({ harness: 'share-restore-e2e', agentName: 'Maker', home: ctx.home, autoStart: false, caps: { tools: 'native', library: 'own' }, wake: () => 'queued' });
-    await ctx.host.ready();
-    const caller = { session: 'maker-1', workspace: ctx.workspace };
-    await ctx.host.attach({ ...caller, title: 'Maker chat', status: 'idle' });
-    const call = async args => {
-      const result = await ctx.host.call('Artifact', args, caller);
-      assert.equal(result.error, undefined, `${args.action}: ${JSON.stringify(result.error)}`);
-      return result;
-    };
-    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Field notes', open: 'never' });
-    await call({ action: 'publish', url: made.url, files: { 'index.html': PAGE_HTML } });
-    ctx.page = { ...made, id: idOf(made.url) };
-  });
-
-  after(async () => {
-    ctx.host?.close();
-    if (ctx.daemon && ctx.daemon.exitCode === null) {
-      ctx.daemon.kill('SIGTERM');
-      await Promise.race([ctx.exited, sleep(10000)]);
-    }
-    ctx.kill?.();
-    if (ctx.kill) process.off('exit', ctx.kill);
-    await ctx.fake?.close();
-    removeTmp(ctx.root);
-  });
+  // Pages, made as an agent app makes one.
+  ctx.host = await createHarness({ harness: `${name}-e2e`, agentName: 'Maker', home: ctx.home, autoStart: false, caps: { tools: 'native', library: 'own' }, wake: () => 'queued' });
+  await ctx.host.ready();
+  const caller = { session: 'maker-1', workspace: ctx.workspace };
+  await ctx.host.attach({ ...caller, title: 'Maker chat', status: 'idle' });
+  const call = async args => {
+    const result = await ctx.host.call('Artifact', args, caller);
+    assert.equal(result.error, undefined, `${args.action}: ${JSON.stringify(result.error)}`);
+    return result;
+  };
+  ctx.makePage = async (title, html) => {
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/page', title, open: 'never' });
+    await call({ action: 'publish', url: made.url, files: { 'index.html': html } });
+    return { ...made, id: idOf(made.url) };
+  };
 
   /** The command line, as the person runs it in a terminal of their own. */
-  const cli = args =>
+  ctx.cli = args =>
     new Promise((resolve, reject) => {
       const child = spawn(process.execPath, [CLI, ...args], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
@@ -125,13 +129,37 @@ describe('a snapshot the share service took down and restored', () => {
         resolve({ code, stdout, stderr });
       });
     });
-
   /** A command that must succeed. */
-  const ok = async args => {
-    const run = await cli(args);
+  ctx.ok = async args => {
+    const run = await ctx.cli(args);
     assert.equal(run.code, 0, `${args.join(' ')}: ${run.stderr}${run.stdout}`);
     return run;
   };
+}
+
+async function stopRig(ctx) {
+  ctx.host?.close();
+  if (ctx.daemon && ctx.daemon.exitCode === null) {
+    ctx.daemon.kill('SIGTERM');
+    await Promise.race([ctx.exited, sleep(10000)]);
+  }
+  ctx.kill?.();
+  if (ctx.kill) process.off('exit', ctx.kill);
+  await ctx.fake?.close();
+  removeTmp(ctx.root);
+}
+
+describe('a snapshot the share service took down and restored', () => {
+  const ctx = {};
+
+  before(async () => {
+    await startRig(ctx, 'share-restore');
+    ctx.page = await ctx.makePage('Field notes', PAGE_HTML);
+  });
+
+  after(() => stopRig(ctx));
+
+  const ok = args => ctx.ok(args);
 
   /** What the Share panel reads for the page (`shares`): its cards, and how a share ended. */
   const panel = async () => {
@@ -239,5 +267,96 @@ describe('a snapshot the share service took down and restored', () => {
     assert.equal(more.length, 0, 'no second share');
     assert.equal(share.status, 'live');
     assert.equal((await fetch(ctx.share.url)).status, 200);
+  });
+});
+
+describe('an artifact of a shared folder the share service took down and restored', () => {
+  const ctx = {};
+  const ok = args => ctx.ok(args);
+
+  before(async () => {
+    await startRig(ctx, 'share-restore-folders', {
+      official: true,
+      fake: {
+        folders: true,
+        discovery: origin => ({
+          open_artifacts: 1,
+          site: { name: 'Open Artifacts', account_url: `${origin}/account` },
+          snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: { max: 50 } },
+        }),
+      },
+    });
+    ctx.tide = await ctx.makePage('Tide chart', '<!doctype html><title>Tide chart</title><h1>Tide chart</h1><p>High water at noon.</p>\n');
+    ctx.light = await ctx.makePage('Lighthouse', '<!doctype html><title>Lighthouse</title><h1>Lighthouse</h1><p>Open on Sundays.</p>\n');
+  });
+
+  after(() => stopRig(ctx));
+
+  /** The folder at the service, and the shares its tree holds (as the service has it; it answers only the live ones). */
+  const atService = () => {
+    const folder = [...ctx.fake.folders.values()].find(f => f.status === 'live' && f.title === 'Harbour guide');
+    return { folder, tree: (folder?.items ?? []).map(i => i.share), live: (folder?.items ?? []).filter(i => ctx.fake.shares.get(i.share)?.status === 'live').map(i => i.share) };
+  };
+  const shareOf = title => [...ctx.fake.shares.values()].find(s => s.title === title);
+  const sends = () => ctx.fake.folderCalls.filter(c => c.method === 'PUT' && c.path.endsWith('/items')).length;
+
+  it('shares the folder, its artifacts reached only through it', T, async () => {
+    await ok(['account', 'login']);
+    const made = JSON.parse((await ok(['folder', 'create', 'Harbour guide', ctx.tide.id, ctx.light.id, '--json'])).stdout);
+    ctx.folder = made.folder.id;
+    const shared = await ok(['folder', 'share', ctx.folder, '--yes']);
+    assert.match(shared.stdout, /^Shared on official: /m);
+    ctx.tideShare = shareOf('Tide chart')?.id;
+    ctx.lightShare = shareOf('Lighthouse')?.id;
+    assert.ok(ctx.tideShare && ctx.lightShare, 'both went up');
+    assert.equal(ctx.fake.visibility.get(ctx.tideShare), 'folder', 'no page of its own');
+    assert.deepEqual(atService().live.sort(), [ctx.tideShare, ctx.lightShare].sort());
+  });
+
+  it('(f) taken down: the folder leaves it out, and the service shows only the other artifact', T, async () => {
+    assert.ok(ctx.folder, 'the folder is shared');
+    assert.ok(ctx.fake.takeDown(ctx.tideShare, 'Reported in a test.'));
+    assert.match((await ok(['share', ctx.tide.id, '--status'])).stdout, /was taken down by the share service: Reported in a test\./);
+    const status = await ok(['folder', 'share', ctx.folder, '--status']);
+    assert.match(status.stdout, new RegExp(`; left out: ${escape(ctx.tide.id)}$`, 'm'));
+    assert.deepEqual(atService().live, [ctx.lightShare]);
+  });
+
+  it('(g) restored with its files: the folder takes it again and sends its tree with it, at the same share', T, async () => {
+    assert.ok(ctx.folder, 'the folder is shared');
+    const before = sends();
+    assert.ok(ctx.fake.restore(ctx.tideShare, { kept: true }));
+    const back = JSON.parse((await ok(['share', ctx.tide.id, '--status', '--json'])).stdout);
+    assert.equal(back.share?.id, ctx.tideShare);
+    assert.equal(back.ended, null);
+    assert.ok(await until(() => sends() > before && atService().live.includes(ctx.tideShare), 20000), `the folder was not sent again: ${JSON.stringify(ctx.fake.folderCalls.slice(-2))}`);
+    assert.deepEqual(atService().live.sort(), [ctx.tideShare, ctx.lightShare].sort());
+    assert.equal(ctx.fake.visibility.get(ctx.tideShare), 'folder', 'still no page of its own');
+    assert.equal(ctx.fake.shares.get(ctx.tideShare).status, 'live');
+    assert.equal(shareOf('Tide chart').id, ctx.tideShare, 'no second share');
+    const status = await ok(['folder', 'share', ctx.folder, '--status']);
+    assert.doesNotMatch(status.stdout, /left out/);
+    const log = fs.readFileSync(path.join(ctx.home, 'logs', 'daemon.log'), 'utf8');
+    assert.ok(log.includes(`folders: ${ctx.folder} on official takes ${ctx.tide.id} again: the share service restored it`), 'the daemon log says so');
+  });
+
+  it('(h) taken down, the folder sent without it, restored, then sent again: the send asks first and keeps it live', T, async () => {
+    assert.ok(ctx.folder, 'the folder is shared');
+    assert.ok(ctx.fake.takeDown(ctx.tideShare, 'Reported again.'));
+    await ok(['share', ctx.tide.id, '--status']);
+    // A change to the other artifact, sent: the tree at the service no longer holds the tide chart.
+    fs.writeFileSync(path.join(ctx.light.root, 'index.html'), '<!doctype html><title>Lighthouse</title><h1>Lighthouse</h1><p>Open every day.</p>\n');
+    await ok(['folder', 'share', ctx.folder, '--update', '--yes']);
+    assert.deepEqual(atService().tree, [ctx.lightShare]);
+    // Restored with its files; nothing here has asked since. The person sends the folder again.
+    assert.ok(ctx.fake.restore(ctx.tideShare, { kept: true }));
+    await ok(['folder', 'share', ctx.folder, '--update', '--yes']);
+    assert.equal(ctx.fake.shares.get(ctx.tideShare).status, 'live', 'a tree without it would have ended it');
+    assert.ok(await until(() => atService().live.includes(ctx.tideShare), 20000), JSON.stringify(atService()));
+    assert.deepEqual(atService().live.sort(), [ctx.tideShare, ctx.lightShare].sort());
+    const json = JSON.parse((await ok(['share', ctx.tide.id, '--status', '--json'])).stdout);
+    assert.equal(json.share?.id, ctx.tideShare);
+    assert.equal(json.ended, null);
+    assert.doesNotMatch((await ok(['folder', 'share', ctx.folder, '--status'])).stdout, /left out/);
   });
 });

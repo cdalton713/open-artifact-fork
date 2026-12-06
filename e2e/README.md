@@ -712,6 +712,9 @@ engine's unit tests (`packages/daemon/test/agent-apps-*.test.ts`) run it in proc
 - Taken down and restored with its files again, then shared again with nothing asked first (`share <id> --yes`): the same share and link, a new revision, still one share at the fake, the panel's card at that link.
 - The sites' way: `share <id> --refresh --site <it>` shows "ended (removed)" after a takedown, and the snapshot shared at its link once restored with its files.
 - Restored without its files: `--status` says to share it again to make the same link live, the link answers 404, and `share <id> --yes` makes it live again (200) with no second share.
+- Then an artifact of a shared library folder, on a second daemon whose official site is the fake with folders (`folders`, a discovery document): two pages in a folder shared as a snapshot (`folder create <name> <ids…>`, `folder share <id> --yes`), each with no page of its own (`visibility` `folder` at the fake). Taken down and read again (`share <id> --status`): `folder share <id> --status` says "left out: <id>", and the folder at the fake answers only the other page.
+- Restored with its files and read again (`share <id> --status --json`: the same share, `ended` null): the folder is sent again by itself, its tree at the fake holds the page again (still `visibility` `folder`, live, no second share), `folder share <id> --status` leaves nothing out, and the daemon log says the folder takes it again.
+- Taken down, read again, and the folder sent (`folder share <id> --update --yes`, after a change to the other page): the fake's tree no longer holds it. Restored with its files, then the folder sent again before anything here asked: the share is still `live` (the fake revokes a `folder` share that a tree drops), the tree holds it, and `share <id> --status --json` has it back.
 
 **Importing from a link on the home page** (`library-import-link.test.mjs`, Chrome only)
 
