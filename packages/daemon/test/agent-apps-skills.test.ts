@@ -17,6 +17,9 @@ import { readLedger } from '../src/agent-apps/ledger.ts';
 import { installSkill, lightCli, projectDirOf, removeSkill, skillsReport, tildePath, updateSkill } from '../src/agent-apps/skills.ts';
 import type { World } from './agent-apps-helpers.ts';
 
+/** The runtime's own version: the real renderer writes it in the SKILL.md it makes, and an install checks it there. */
+const RUNTIME_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
 /** A light SKILL.md the way `installSkillFile` writes one (front matter with generated-by), without rendering. */
 const renderLight = (version: string) => ({ dir, cli }: { dir: string; cli: string; workspace: string }): void => {
   mkdirSync(join(dir, 'open-artifacts'), { recursive: true });
@@ -84,7 +87,7 @@ test('skill install --project: a whole copy by default, with its runtime, needin
 });
 
 test('skill install --project with the real renderer keeps the $HOME path literal', async () => {
-  const w = world();
+  const w = world({ version: RUNTIME_VERSION });
   await installSkill(w.ctx, { global: true });
   const project = join(w.userHome, 'repo');
   const result = await installSkill(w.ctx, { global: false, light: true, project, subdir: join('.claude', 'skills') });
@@ -409,7 +412,7 @@ test('removing or undoing a link never deletes what it leads to', () => {
 });
 
 test('agents skill install --project: a whole copy unless --light; --full is still taken', async () => {
-  const w = world();
+  const w = world({ version: RUNTIME_VERSION });
   const asked: string[] = [];
   let printed: unknown = null;
   const run = (...args: string[]): Promise<number> =>
