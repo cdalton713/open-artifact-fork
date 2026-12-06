@@ -1,19 +1,18 @@
 /**
- * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`), a library folder's page (`/f/<id>`, the home
- * page opened in that folder) and the page that says an artifact is not
+ * The app origin's pages: the home page (`/`), the Shell (`/a/<id>`) and the page that says an artifact or a folder is
+ * not
  * there for you. An unknown artifact, a trashed one and one you have no role on answer the same, except to the
  * artifact's owner when it is in their trash (unpublished from their computer, or deleted): they are told so and sent to
  * the Trash. Nobody else learns that it exists.
  */
 
-import { ARTIFACT_ID, FOLDER_ID, shellPath, type HomeBoot } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, shellPath } from '@openartifactsai/protocol';
 import { escapeHtml, htmlPage, pageLanguage } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import type { Router } from '../http.ts';
 import type { Principal } from '../types.ts';
 import { builtPage, inlineBoot } from './security.ts';
-import { folderAsker, folderRoleOf } from './folders.ts';
 import type { AppCtx } from './services.ts';
 import { CHECK_FAILED_SENTENCE, homeBoot, live, personOf, shellBoot, visit } from './views.ts';
 
@@ -87,7 +86,7 @@ export async function inTrashPage(request: Request, title: string): Promise<Resp
   });
 }
 
-/** Registers `GET /`, `GET /a/:id` and `GET /f/:id`. */
+/** Registers `GET /` and `GET /a/:id` (a library folder's pages are `folder-page.ts`'s). */
 export function pageRoutes(router: Router<AppCtx>): void {
   router.get('/', async (request, ctx) => {
     const seen = await visit(request, ctx, '');
@@ -113,20 +112,5 @@ export function pageRoutes(router: Router<AppCtx>): void {
     const boot = await shellBoot(ctx, access.artifact, access.principal, access.role);
     const html = inlineBoot(await ctx.shellHtml(), SHELL_BOOT_PLACEHOLDER, boot);
     return builtPage(html, ctx.config, id, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
-  });
-
-  // A library folder's page: the home page opened in that folder. Who may see it as `/a/:id`: an anonymous visitor
-  // signs in first; a folder that is not there and one the person has no role on answer the same page.
-  router.get('/f/:id', async (request, ctx) => {
-    const id = ctx.params.id!;
-    const path = FOLDER_ID.test(id) ? `/f/${id}` : '/';
-    const seen = await visit(request, ctx, '');
-    if (!personOf(seen.principal)) return signInRedirect(path);
-    const asker = await folderAsker(request, ctx);
-    const { role } = await folderRoleOf(ctx, asker.principal, id);
-    if (!role) return noAccessPage(request, seen.principal, path, { folder: true });
-    const boot: HomeBoot = { ...homeBoot(ctx, seen.principal, path), folderPage: { id } };
-    const html = inlineBoot(await ctx.homeHtml(), HOME_BOOT_PLACEHOLDER, boot);
-    return builtPage(html, ctx.config, undefined, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
   });
 }

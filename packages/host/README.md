@@ -443,19 +443,21 @@ A person sorts their library into folders on the home page's Artifacts tab, and 
 ([guide](../../docs/library.md#folders-on-a-site)). Catalog migration 14 makes the tables: `folders` (one tree an owner;
 `artifacts.folder_id` is an artifact's place in it), `folder_grants`, `folder_links` and `folder_guests` (shaped as an
 artifact's `grants`, `links` and link members, so no query over those changes), and `folder_pins` (per person).
+Migration 15 adds `folders.home_artifact` (the folder's home page) and `folders.link_key` (the id a linked computer
+knows the folder by, unique per owner).
 
 The Library API's routes are the daemon's own names, answered per signed-in person (a session cookie, not the daemon's
 token; every write from the app origin only):
 
 | Route | Does | Who |
 | --- | --- | --- |
-| `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared` and `can`. | signed in |
+| `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared`, `can`, `home` (the home page's artifact id, or `null`) and `description` (when set). | signed in |
 | `POST folders.create` `{ name, parentId? }` | 201 `{ folder }`. In someone else's folder, the folder is made in the owner's tree. | the owner; an editor of the parent |
-| `POST folders.update` `{ id, name?, pinned?, etag? }` | Rename; pin is each person's own. | rename: the owner; pin: anyone with a role |
+| `POST folders.update` `{ id, name?, pinned?, description?, home?, etag? }` | Rename; pin is each person's own; `description` (plain text, at most 2,000 code points, empty clears it; 400 `folder_description_invalid`); `home` (an artifact directly in the folder, outside the trash, that the asker can open, or `null`; 400 `folder_home_invalid`). The home is cleared when its artifact is moved out, trashed or deleted. | rename, description, home: the owner; pin: anyone with a role |
 | `POST folders.delete` `{ id, etag?, contents? }` | `contents: 'up'` moves what it holds up a level (an artifact someone else put in goes back to its owner's top level when the folder was at the top); the folder's shares and links go with it. | the owner |
 | `POST folders.move` `{ kind, id, to, from?, confirm? }` | An artifact (its owner moves it, into a folder that takes artifacts from them) or a folder (its owner, inside their own tree). A move that changes who can open something is answered 409 `move_preview_required` with the `preview` until `confirm` is that preview's `digest`, and 409 `move_preview_stale` with the new preview when it no longer is. | see left |
-| `GET folder.share?id=` | `FolderShareView`: links by role (all of them for the owner; others see only a link that works and gives no more than their own role), the share (`cloud`), and the shared folders above (`inherited`, the nearest first, only those the asker has a role on), and `people`, the kinds `OA_SHARE_PEOPLE` allows when it leaves one out (as `ShellCloud.people`). The owner's first look makes the three role links. | any role |
-| `POST folder.share` `{ id, access?, members?, links?, reset? }` | Changes it, checked whole before any of it is applied (`access` is `restricted` or `link`; no `guests`, `settings` or `lan`). Answers the new `FolderShareView`. | the owner, or a site admin, signed in as a person (an agent's session is refused) |
+| `GET folder.share?id=` | `FolderShareView`: links by role (all of them for the owner; others see only a link that works and gives no more than their own role), the share (`cloud`), and the shared folders above (`inherited`, the nearest first, only those the asker has a role on), `people`, the kinds `OA_SHARE_PEOPLE` allows when it leaves one out (as `ShellCloud.people`), and `guests`: for the owner, the guests of its links and the signed-in people who came in by one (as an artifact's Share view lists them, `online` always `false`; a signed-in person's id is `<link id>.<user id>`), for anyone else `[]`. The owner's first look makes the three role links. | any role |
+| `POST folder.share` `{ id, access?, members?, links?, reset?, guests? }` | Changes it, checked whole before any of it is applied (`access` is `restricted` or `link`; `guests` is `{<id>: null}` and only removes, a role is 400 and an unknown id 404; no `settings` or `lan`). Answers the new `FolderShareView`. | the owner, or a site admin, signed in as a person (an agent's session is refused) |
 
 A person with no role on a folder gets 404 `not_found` on every folder route, as for a folder that is not there. Every
 write sends `folders/changed` on the signed-in people's event streams, and `access-changed` for each artifact whose
@@ -465,16 +467,37 @@ has a role on that folder, else `null`.
 
 - **Who has what.** The tree's owner and site admins are `owner` of every folder in it. Anyone else gets the highest role
   that the folder and each folder above it give them: a share that names them (an email, a domain or a group, as an
-  artifact's, and only while `OA_SHARE_PEOPLE` allows its kind), or a link of the folder they opened while signed in, while that link is on and the folder's general
+  artifact's, and only while `OA_SHARE_PEOPLE` allows its kind), or a link of the folder they opened, while that link is on and the folder's general
   access is `link` (capped at `OA_LINK_MAX_ROLE`). What is in a folder inherits it, taken with the artifact's own roles
   (the higher wins); the tree's owner is an `editor` of the artifacts others put in their folders.
-- **Folder pages.** `/f/<id>` is the home page opened in that folder (`HomeBoot.folderPage`) for whoever has a role on it;
-  signed out goes to the sign-in page and back, and no role (or no such folder) is one 403 page. A folder's link is
-  `/s/<token>`: signed in, it joins (the audit log's `folder.join`) and goes to `/f/<id>`; signed out, it signs in first
-  (whatever `OA_GUESTS` says: a folder has no guests).
-- **Plugins.** The guards `folder.share` and `folder.move` ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's
-  sharing sends no `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`,
-  `folder.delete`, `folder.share`, `folder.join` and `folder.move`.
+- **Folder pages** (`core/app/folder-page.ts`). `/f/<id>` is the reading view of the folder's home page when it has
+  one the person can open; without one, or with `?list`, the home page opened in that folder (`HomeBoot.folderPage`),
+  or for a guest of the folder (who has no library) a list the server writes. `/f/<id>/<artifact id>` is the reading
+  view: the artifact's Shell booted as `/a/<id>` boots it (same role, page token and CSP), with a rail the server writes
+  into the page (the folder's name, All contents, the tree of what the person can open as `<details>`, a `popover`
+  drawer below 720 px, no script). An artifact not in the folder's subtree, or not openable, is a 302 to `/f/<id>`
+  (`no-store`). Signed out with no guest standing goes to the sign-in page and back; no role (or no such folder) is one
+  403 page. The title is the generic "Folder" and there are no Open Graph tags.
+- **Folder links and guests.** A folder's link is `/s/<token>`: signed in, it joins (the audit log's `folder.join`) and
+  goes to `/f/<id>`. Signed out, with `OA_GUESTS` on, it asks a name and makes a guest of the folder: a `guests` row
+  whose `artifact_id` is the folder id, a cookie per folder (`oa_fguest_<folder id>`, `__Host-` on https; at most 16 are
+  read), and the link's role, capped, on the folder's subtree while the link is on and the access is `link`. The guest
+  is a `GuestPrincipal` with `folder`; sessions, page tokens and streams treat them as an artifact's guest. Removing
+  them, resetting the link or deleting the folder ends it. With `OA_GUESTS=false` a signed-out visitor signs in first.
+- **Discovery.** `live.folders` is `{ max: 1000 }` (the folder limit), with `sign_in: true` when `OA_GUESTS=false`.
+- **From a linked computer** (`core/link/folders.ts`, the `share` scope; `link.hello` says `features.folders`):
+  `link.folders` makes or updates, whole, the folder the computer knows by `key` (its subfolders by their keys, name,
+  description, home page, and where the person's own artifacts in it are; 201 when it made it), changing only what it
+  put there; `access` applies only when it makes the folder; a subfolder no longer sent is deleted with
+  `contents: 'up'`; a move needs no preview and is audited; `remove` names artifacts the computer took out, and each
+  that is still the caller's own and in the folder's subtree (trashed or not) goes to the top level (any other id is
+  skipped without an error). `link.folders.stop` makes the folder restricted (no shares,
+  links off) and forgets the keys of it and its subfolders. `link.folder.share` reads and changes the sharing of the
+  caller's own folders as `folder.share` does.
+- **Plugins.** The guards `folder.share` and `folder.move` (with `via`: `site` or `link`) and `folder.publish` (a linked
+  computer's `link.folders`) ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's sharing sends no
+  `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`, `folder.update`,
+  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `link.folders` and `link.folders.stop`.
 - Cloudflare registers the same routes (`packages/host-cloudflare`).
 
 ## Getting artifacts onto the host

@@ -1049,8 +1049,9 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | `ui` | (an object) `{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
 An identity is `{subject, email?, emailVerified?, name?, avatar?, groups?}`. A principal is `{kind: 'user', id,
-name, email?, groups?, siteRole}`, `{kind: 'guest', …}`, `{kind: 'agent', label, user}` or `{kind: 'anonymous'}`;
-answer nothing for a kind you do not know. An artifact is `{id, type, title, owner, generalAccess, createdAt,
+name, email?, groups?, siteRole}`, `{kind: 'guest', id, name, artifact, folder?}`, `{kind: 'agent', label, user}` or
+`{kind: 'anonymous'}`; answer nothing for a kind you do not know. A guest who joined a library folder's link has
+`folder`, that folder's id (`artifact` is the same id): they have the link's role on everything in the folder. An artifact is `{id, type, title, owner, generalAccess, createdAt,
 updatedAt, trashedAt}`. Roles are `owner`, `editor`, `commenter`, `viewer`.
 
 **A sign-in button of your own** (`auth.signIn`). The site shows `label` on its sign-in page; the button runs `start`,
@@ -1142,9 +1143,11 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 
 Library folders send no `share.changed` or `share.invited` event, and no invitation e-mail: those carry an artifact,
 and a folder's sharing is about a folder. A plugin that wants to know sees it in the `audit` event: `folder.create`,
-`folder.rename`, `folder.delete` and `folder.join` (someone opened a folder's link), `folder.share` (`detail` has the
-folder, its owner and what was asked: `access`, `members`, `links`, `reset`) and `folder.move` (written only for a move
-that changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`).
+`folder.rename`, `folder.update` (a description or home page), `folder.delete` and `folder.join` (someone opened a
+folder's link; the actor is a guest when they joined by name), `folder.share` (`detail` has the folder, its owner, what
+was asked: `access`, `members`, `links`, `reset`, `guests`, and `via`) and `folder.move` (written only for a move that
+changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`). A linked computer's
+folder writes `link.folders` and `link.folders.stop`, and `folder.delete` and `folder.move` with `via: 'link'`.
 
 ### Guarded actions
 
@@ -1155,8 +1158,9 @@ that changed who may open something, after it was done: `kind`, `id`, `from`, `t
 | `artifact.delete` | `{permanent}` | to the trash, deleting from the trash, unpublishing, an agent's delete |
 | `artifact.export` | `{format}` | downloading the artifact's `.zip` (from the site, or by a computer) |
 | `share.change` | `{changes, via}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. |
-| `folder.share` | `{folder {id, name, owner}, changes}` (`changes` as in `share.changed`, without `guests` and `settings`; `access` is `restricted` or `link`; `owner` is the user id of the folder's tree) | any change to who may open a [library folder](library.md#folders-on-a-site), and so everything in it; asked once the change is checked and before any of it is applied. There is no `artifact`. |
-| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}` (`from` and `to` are folder ids, `null` for the top level; `gains` and `loses` count the people (a person, an address, a domain or a group each) and say whether open links are gained or lost through the folders) | moving an artifact or a folder into or out of shared folders, only when that changes who may open it, and after the person confirmed it. A moved artifact is also the guard's `artifact`. |
+| `folder.share` | `{folder {id, name, owner}, changes, via}` (`changes` as in `share.changed`, without `settings`, and `guests` only to remove them; `access` is `restricted` or `link`; `owner` is the user id of the folder's tree; `via`: `site`, `link`) | any change to who may open a [library folder](library.md#folders-on-a-site), and so everything in it, on the site's Share dialog (`site`) or from the owner's linked computer (`link`: `link.folder.share`, the access a `link.folders` that makes the folder asks for, and `link.folders.stop`); asked once the change is checked and before any of it is applied. There is no `artifact`. |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}` (`from` and `to` are folder ids, `null` for the top level; `gains` and `loses` count the people (a person, an address, a domain or a group each) and say whether open links are gained or lost through the folders) | moving an artifact or a folder into or out of shared folders, only when that changes who may open it, and after the person confirmed it (`via: 'site'`), or when a linked computer's `link.folders` files its artifacts (`via: 'link'`, nothing to confirm). A moved artifact is also the guard's `artifact`. |
+| `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}` (`key` the computer's id for its folder, `artifacts` the ids it files there, `remove` the ids it took out since, which go to the top level when they are still the person's own and in the folder, `replaces` true, and `folder {id, name, owner}`, when the folder is already on the site) | a linked computer putting one of its library's folders on the site (`link.folders`), before anything of it is made or changed. The principal is that computer. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
 | `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |

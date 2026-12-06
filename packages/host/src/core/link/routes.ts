@@ -20,6 +20,8 @@
  * panel does (`app/share.ts`: the same view, checks, limits, `share.change` guard, audit entry and events), for a
  * token that also has the `share` scope (else 403 `scope_missing`) and only on the token user's own artifacts. Only a
  * Link token reaches it: MCP tokens never carry the `link` scope, and the app's own routes refuse every Bearer token.
+ * The folder routes (`link.folders`, `link.folders.stop`, `link.folder.share`, `folders.ts`) come with it, under the
+ * same scope, and `hello` says `features.folders`.
  */
 
 import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
@@ -31,6 +33,7 @@ import { changeShare, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../ap
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
+import { linkFolderRoutes } from './folders.ts';
 import { linkTypeRoutes } from './types-routes.ts';
 import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, LINK_SHARE_SCOPE, type LinkServices } from './services.ts';
 
@@ -121,7 +124,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         requests: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
-        ...(services.share ? { share: 1 as const } : {}),
+        ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
       };
       const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
@@ -366,6 +369,9 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         return json(await shareViewOf(context, after, owner));
       }),
     );
+
+    // Library folders put on the site from the computer (`link.folders`, `link.folders.stop`, `link.folder.share`).
+    linkFolderRoutes<C>(router, withAgent<C>, shareCtx, needShareScope);
   }
 
   router.post(

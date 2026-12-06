@@ -46,8 +46,9 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
-  'folder.share': { folder: 'object', changes: 'object' },
-  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object' },
+  'folder.share': { folder: 'object', changes: 'object', via: ['site', 'link'] },
+  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object', via: ['site', 'link'] },
+  'folder.publish': { key: 'string', name: 'string', artifacts: 'array', remove: 'array', replaces: 'boolean', folder: 'object?' },
 };
 
 /** `PluginEventMap`, field by field (nested objects by their own shape). */
@@ -197,6 +198,14 @@ test('every guarded action is asked, and every event sent, on each promised path
     await ok(fetch(link('share'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId, access: 'link' }) }));
     await ok(fetch(link('unpublish'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId }) }));
     await ok(fetch(link('import', `?id=${linkId}&type=whiteboard`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
+    // A library folder put from the computer (folder.publish; its access, folder.share via link; the artifact filed in
+    // it, folder.move via link), put again (replaces), its sharing changed and stopped (folder.share via link).
+    const post = (name: string, body: unknown) => fetch(link(name), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const put = { key: 'fld_computer0001', name: 'Shared', folders: [], items: [{ artifact: linkId, folder: null }], access: { general: 'link', role: 'viewer' } };
+    const putFolder = (await (await ok(post('folders', put), 201)).json()) as { folder: { id: string } };
+    await ok(post('folders', { ...put, name: 'Shared again' }));
+    await ok(post('folder.share', { id: putFolder.folder.id, members: { 'email:bob@example.com': 'viewer' } }));
+    await ok(post('folders.stop', { key: put.key }));
     // A type published to the site (type.publish), then a new version of it (replaces).
     await ok(fetch(link('types.import', '?visibility=site'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: packageOf() as Uint8Array<ArrayBuffer> }), 201);
     await ok(fetch(link('types.import'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: packageOf({ version: '1.1.0' }) as Uint8Array<ArrayBuffer> }));
@@ -237,6 +246,9 @@ test('every guarded action is asked, and every event sent, on each promised path
     assert.deepEqual(vias('artifact.create'), new Set(['import', 'link', 'mcp']), 'artifact.create on the upload, the link publish and MCP');
     assert.deepEqual(vias('artifact.import'), new Set(['library']));
     assert.deepEqual(vias('share.change'), new Set(['site', 'link']), 'share.change on the Share panel and from the linked computer');
+    assert.deepEqual(vias('folder.share'), new Set(['site', 'link']), 'folder.share on the Share panel and from the linked computer');
+    assert.deepEqual(vias('folder.move'), new Set(['site', 'link']), 'folder.move in the Library and when the computer files an artifact');
+    assert.deepEqual(asked.filter((a) => a.action === 'folder.publish').map((a) => a.detail.replaces), [false, true], 'folder.publish made, then again');
     assert.deepEqual(
       asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),
       ['user', 'agent'],

@@ -87,14 +87,16 @@ export interface UserPrincipal {
   siteRole: 'admin' | 'member';
 }
 
-/** Someone who joined one artifact through its share link, without signing in. */
+/** Someone who joined through a share link without signing in: an artifact's link, or a library folder's. */
 export interface GuestPrincipal {
   kind: 'guest';
   id: string;
   /** The name they typed. */
   name: string;
-  /** The artifact whose link they joined. */
+  /** The artifact whose link they joined; for a folder's link, the folder's id (as {@link folder}). */
   artifact: string;
+  /** Set when they joined a library folder's link: that folder, whose link's role they have on all in it. */
+  folder?: string;
 }
 
 /** An agent (a coding assistant, a script) acting for a user with a token the user issued. */
@@ -307,14 +309,17 @@ export interface GuardDetails {
   'agent.ask': { text: string; label?: string };
   /**
    * A change of who may open a library folder on the site, and so everything in it (`changes` as an artifact's
-   * `share.change`; `access` is `restricted` or `link`). `folder.owner` is the user id of the tree's owner.
+   * `share.change`; `access` is `restricted` or `link`; `guests` only removes, `role: null`). `folder.owner` is the
+   * user id of the tree's owner. `via` as `share.change`'s: the site's Share panel (`site`) or the owner's linked
+   * computer (`link`: its share calls, the access a folder it puts there is made with, and stopping it).
    */
-  'folder.share': { folder: FolderRef; changes: ShareChanges };
+  'folder.share': { folder: FolderRef; changes: ShareChanges; via?: 'site' | 'link' };
   /**
    * Moving an artifact or a folder into or out of shared folders, asked only when that changes who may open it, once
    * the person confirmed it: the folder ids it leaves and joins (`null`: the top level), and how many people (a person,
    * an address, a domain or a group each) and whether open links it gains and loses through them. An artifact moved
-   * comes as the guard's `artifact` too.
+   * comes as the guard's `artifact` too. `via`: the site's Library (`site`), or the owner's linked computer filing its
+   * artifacts in a folder it puts there (`link`; no confirmation is asked there, the computer's person asked for it).
    */
   'folder.move': {
     kind: 'artifact' | 'folder';
@@ -323,7 +328,16 @@ export interface GuardDetails {
     to: string | null;
     gains: { people: number; link: boolean };
     loses: { people: number; link: boolean };
+    via?: 'site' | 'link';
   };
+  /**
+   * The owner's linked computer puts one of its library folders on the site, or brings it up to date
+   * (`link.folders`): the computer's key for it, its name, the artifacts it files there (ids on the site), the
+   * artifacts it took out since an earlier call (`remove`, ids on the site; each still the person's own and in the
+   * folder goes to the top level of their library), and whether the folder is there already (`folder`, then). Asked
+   * before anything is written; the moves and the access it brings ask `folder.move` and `folder.share` too.
+   */
+  'folder.publish': { key: string; name: string; artifacts: string[]; remove: string[]; replaces: boolean; folder?: FolderRef };
 }
 
 /** A library folder as guards see it: its id, its name, and the user id of its tree's owner. */

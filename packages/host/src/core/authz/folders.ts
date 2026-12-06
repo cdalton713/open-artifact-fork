@@ -5,8 +5,10 @@
  *   the highest that the folder and every folder it is in give them: an unexpired share that names them (as an
  *   artifact's grant does, and only while the site lets things be shared with its kind of people: `OA_SHARE_PEOPLE`,
  *   `config.sharePeople`), or a link of that folder they opened while signed in, while the link is on and the
- *   folder's general access is `link` (capped at the site's `linkMaxRole`). Link guests of an artifact and anonymous
- *   visitors have no role on any folder.
+ *   folder's general access is `link` (capped at the site's `linkMaxRole`). A guest of a folder's link (someone not
+ *   signed in who opened it under a name) has that link's role, capped the same way, on that folder and on every
+ *   folder in it, while guests are on (`OA_GUESTS`), the link is on and the folder's general access is `link`. Guests
+ *   of an artifact's link and anonymous visitors have no role on any folder.
  * - What is in a folder inherits the role on it (`explainedRole`'s `folder` option in `roles.ts`); the tree's owner
  *   is an editor of the artifacts others put in their folders.
  * - {@link folderViews}: the folders a person sees, as `GET folders` lists them on a site.
@@ -64,7 +66,29 @@ function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 }
 
 /** The site configuration a folder role depends on: the cap on links, and the kinds of people a share may name. */
-export type FolderRoleConfig = Pick<HostConfig, 'linkMaxRole' | 'sharePeople'>;
+export type FolderRoleConfig = Pick<HostConfig, 'linkMaxRole' | 'sharePeople'> & Partial<Pick<HostConfig, 'guests'>>;
+
+/**
+ * A folder link guest's role on a folder: the link's (capped) when the folder is the guest's or in it, guests are
+ * on, the link is on and is the guest's folder's, and that folder's general access is `link`.
+ */
+function guestFolderRole(principal: GuestPrincipalOfFolder, byId: ReadonlyMap<string, FolderRow>, links: ReadonlyMap<string, { folderId: string; role: ShareRole; enabled: boolean }>, config: FolderRoleConfig, folderId: string | null | undefined): ExplainedFolderRole {
+  const none: ExplainedFolderRole = { role: null, reason: 'the folder is not the one whose link they opened, nor in it', from: null };
+  if (config.guests === false) return { role: null, reason: 'guests are off on this site (OA_GUESTS=false)', from: null };
+  const seen = new Set<string>();
+  for (let node = folderId ? byId.get(folderId) : undefined; node && !seen.has(node.id); node = node.parentId ? byId.get(node.parentId) : undefined) {
+    seen.add(node.id);
+    if (node.id !== principal.folder) continue;
+    const link = links.get(principal.link);
+    if (!link || !link.enabled || link.folderId !== node.id) return { role: null, reason: 'the folder link they opened is off or gone', from: null };
+    if (node.generalAccess !== 'link') return { role: null, reason: `folder "${node.name}" is restricted`, from: null };
+    const role = capRole(link.role, config.linkMaxRole);
+    return { role, reason: `a guest of a link of folder "${node.name}" (${role})`, from: node.id };
+  }
+  return none;
+}
+
+type GuestPrincipalOfFolder = Extract<Principal, { kind: 'guest' }> & { folder: string };
 
 /**
  * The person's role on any folder of `facts`, worked out once a folder (a list asks for many): `resolve(id)`. A folder
@@ -81,6 +105,10 @@ export function folderRoles(principal: Principal, facts: FolderFacts, config: Fo
     facts.guests.filter((guest) => person && guest.userId === person.id),
     (guest) => guest.folderId,
   );
+  if (principal.kind === 'guest' && principal.folder) {
+    const guest = principal as GuestPrincipalOfFolder;
+    return (folderId) => guestFolderRole(guest, byId, links, config, folderId);
+  }
   const memo = new Map<string, ExplainedFolderRole>();
   const none: ExplainedFolderRole = { role: null, reason: 'no share or link of the folder, or of a folder it is in, gives a role', from: null };
 
@@ -201,6 +229,8 @@ export function folderViews(
       shared,
       can: folderCan(role),
       role,
+      ...(folder.description ? { description: folder.description } : {}),
+      home: folder.homeArtifact,
       ...(folder.ownerUser !== person.id ? { owner: { id: folder.ownerUser, name: owners.get(folder.ownerUser)?.name ?? '' } } : {}),
     });
   }

@@ -1,5 +1,5 @@
 /**
- * Library folders on the site (migration 14): the records, their rows as stored, and the SQL the catalog's folder
+ * Library folders on the site (migrations 14 and 15): the records, their rows as stored, and the SQL the catalog's folder
  * queries share.
  *
  * Every person has their own tree; a tree has one owner (`owner_user` of every folder in it), and a folder an editor
@@ -32,6 +32,10 @@ export interface FolderRow {
   generalAccess: FolderAccess;
   /** Plain text shown on the folder's page; `null` for none. */
   description: string | null;
+  /** The artifact its page opens on (one directly in it); `null`: the listing. */
+  homeArtifact: string | null;
+  /** The key a computer put it under through the Link (`link.folders`); `null` for a folder made on the site. */
+  linkKey: string | null;
   /**
    * One more on every write of this row (name, description, place, general access; not its shares and links, which
    * are rows of their own): what `etag` in a request is checked against.
@@ -100,6 +104,8 @@ export interface FolderDbRow {
   parent_id: string | null;
   general_access: string;
   description: string | null;
+  home_artifact?: string | null;
+  link_key?: string | null;
   etag: number;
   created_at: string;
   updated_at: string;
@@ -140,6 +146,8 @@ export const toFolder = (r: FolderDbRow): FolderRow => ({
   parentId: r.parent_id,
   generalAccess: r.general_access === 'link' ? 'link' : 'restricted',
   description: r.description,
+  homeArtifact: r.home_artifact ?? null,
+  linkKey: r.link_key ?? null,
   etag: Number(r.etag),
   createdAt: r.created_at,
   updatedAt: r.updated_at,

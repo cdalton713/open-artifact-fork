@@ -355,9 +355,14 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   `domain:<name>` or `open`.
 - **Folders** can be shared too: a person's library folders (the home page's folders, at `/f/<id>`) are shared in
   a **Share** dialog like an artifact's, with the same roles (**viewer**, **commenter**, **editor**), emails, domains
-  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) needs a signed-in
-  person and takes them to the folder's page, so `OA_GUESTS` does not change it. Anonymous visitors cannot open a
-  folder, and a folder cannot be public. `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
+  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) takes a signed-in
+  person to the folder's page; with `OA_GUESTS` on, someone without a session joins by giving a name and becomes a
+  guest of that folder (one cookie per folder), with the link's role on everything in it and no library of their own;
+  with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
+  page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
+  folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
   refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
   listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
 - **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
@@ -393,6 +398,7 @@ builds the answer from its settings, so there is nothing to write by hand:
 | A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
 | The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
 | Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
+| Library folders can be shared, up to how many a person has (`folders`, with `sign_in: true` when a folder's link needs a signed-in person) | Always on; `sign_in` from `OA_GUESTS=false` |
 
 It says nothing about snapshots: a site you host offers live artifacts only. Your own sign-in
 (`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.

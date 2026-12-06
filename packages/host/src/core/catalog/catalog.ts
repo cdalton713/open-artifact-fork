@@ -887,7 +887,8 @@ export class Catalog {
   async trashArtifact(id: string): Promise<boolean> {
     const artifact = await this.getArtifact(id);
     if (!artifact || artifact.trashedAt !== null) return false;
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = ? WHERE id = ?', params: [this.#iso(), id] }, bump(id)]);
+    // A folder whose home page it was goes back to its listing (restoring it does not make it the home again).
+    await this.driver.batch([{ sql: 'UPDATE artifacts SET trashed_at = ? WHERE id = ?', params: [this.#iso(), id] }, bump(id), { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [id] }]);
     return true;
   }
 
@@ -915,6 +916,7 @@ export class Catalog {
       { sql: 'DELETE FROM request_states WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
+      { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [id] },
       { sql: 'DELETE FROM artifacts WHERE id = ?', params: [id] },
     ]);
   }
@@ -1279,7 +1281,7 @@ export class Catalog {
    * (`folder_limit`), the parent holds `limits.children` (`folder_full`), the parent is `limits.depth` deep
    * (`folder_depth_limit`). Whether the person may make a folder there is the caller's to check (`add_child`).
    */
-  async createFolder(input: { name: unknown; parentId?: string | null; createdBy: string; description?: string | null }, options: { limits?: FolderLimits } = {}): Promise<FolderRow> {
+  async createFolder(input: { name: unknown; parentId?: string | null; createdBy: string; description?: string | null; linkKey?: string | null }, options: { limits?: FolderLimits } = {}): Promise<FolderRow> {
     const limits = options.limits ?? FOLDER_LIMITS;
     const checked = folderName(typeof input.name === 'string' ? input.name : '');
     if ('problem' in checked) throw folderNameRefused(checked.problem);
@@ -1296,7 +1298,7 @@ export class Catalog {
     if (parentId !== null && folderLevel(tree, parentId) >= limits.depth) throw folderRefused(FOLDER_ERRORS.depthLimit, `Folders go ${limits.depth} levels deep at most.`);
     const id = newFolderId(this.#now());
     const now = this.#iso();
-    await this.driver.run('INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, etag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', [
+    await this.driver.run('INSERT INTO folders (id, owner_user, created_by, name, parent_id, general_access, description, link_key, etag, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', [
       id,
       owner,
       input.createdBy,
@@ -1304,6 +1306,7 @@ export class Catalog {
       parentId,
       'restricted',
       input.description ?? null,
+      input.linkKey ?? null,
       now,
       now,
     ]);
@@ -1311,10 +1314,12 @@ export class Catalog {
   }
 
   /**
-   * Renames a folder or changes its description: `etag` one more, `updated_at` now. With `etag`, refused
-   * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten.
+   * Renames a folder or changes its description or home page: `etag` one more, `updated_at` now. With `etag`, refused
+   * (`folder_stale`) when the folder changed since; nothing to change answers the folder as it is, unwritten. Whether
+   * `home` may be its home (an artifact directly in it, outside the trash, that the person may open) is the caller's
+   * to check.
    */
-  async updateFolder(id: string, change: { name?: unknown; description?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
+  async updateFolder(id: string, change: { name?: unknown; description?: string | null; home?: string | null }, options: { etag?: unknown } = {}): Promise<FolderRow> {
     const folder = await this.getFolder(id);
     if (!folder) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     let name = folder.name;
@@ -1325,13 +1330,38 @@ export class Catalog {
     }
     if (staleEtag(folder, options.etag)) throw folderStale(folder);
     const description = change.description === undefined ? folder.description : change.description;
-    if (name === folder.name && description === folder.description) return folder;
+    const home = change.home === undefined ? folder.homeArtifact : change.home;
+    if (name === folder.name && description === folder.description && home === folder.homeArtifact) return folder;
     // `AND etag = ?`: a write that came in since the read above makes this one stale rather than lost.
-    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [name, description, this.#iso(), id, folder.etag]);
+    const { changes } = await this.driver.run('UPDATE folders SET name = ?, description = ?, home_artifact = ?, etag = etag + 1, updated_at = ? WHERE id = ? AND etag = ?', [
+      name,
+      description,
+      home,
+      this.#iso(),
+      id,
+      folder.etag,
+    ]);
     const now = await this.getFolder(id);
     if (!now) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`);
     if (changes === 0) throw folderStale(now);
     return now;
+  }
+
+  /** The folder of a person's tree a computer put there under `key` (`link.folders`). */
+  async findFolderByLinkKey(ownerUser: string, key: string): Promise<FolderRow | undefined> {
+    const row = await this.driver.get<FolderDbRow>('SELECT * FROM folders WHERE owner_user = ? AND link_key = ?', [ownerUser, key]);
+    return row && toFolder(row);
+  }
+
+  /** Sets or forgets the key a computer put a folder under (not a change people see: its `etag` stays). */
+  async setFolderLinkKey(id: string, key: string | null): Promise<void> {
+    await this.driver.run('UPDATE folders SET link_key = ? WHERE id = ?', [key, id]);
+  }
+
+  /** The artifacts in a folder or any folder inside it, outside the trash, each with the folder it is directly in. */
+  async folderSubtreeContents(id: string): Promise<Array<ArtifactRow & { folderId: string }>> {
+    const rows = await this.driver.all<ArtifactDbRow & { folder_id: string }>(`SELECT * FROM artifacts WHERE folder_id IN (${SUBTREE_IDS}) AND trashed_at IS NULL ORDER BY title, id`, [id]);
+    return rows.map((row) => ({ ...toArtifact(row), folderId: row.folder_id }));
   }
 
   /** Pins or unpins a folder for one person (not a change of the folder: its `etag` stays). */
@@ -1379,6 +1409,7 @@ export class Catalog {
       { sql: 'UPDATE artifacts SET folder_id = ? WHERE folder_id = ?', params: [parent, id] },
       { sql: 'UPDATE folders SET parent_id = ?, updated_at = ?, etag = etag + 1 WHERE parent_id = ? AND id <> ?', params: [parent, now, id, id] },
       { sql: 'DELETE FROM folder_guests WHERE folder_id = ?', params: [id] },
+      { sql: 'DELETE FROM guests WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_links WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_grants WHERE folder_id = ?', params: [id] },
       { sql: 'DELETE FROM folder_pins WHERE folder_id = ?', params: [id] },
@@ -1421,7 +1452,12 @@ export class Catalog {
     if (to !== null && !(await this.getFolder(to))) throw folderRefused(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(to)} to move it to.`);
     if (options.from !== undefined && options.from !== current) throw movedElsewhere(current);
     if (to === current) return { folderId: current, moved: false, affected: [] };
-    await this.driver.batch([{ sql: 'UPDATE artifacts SET folder_id = ? WHERE id = ?', params: [to, artifactId] }, bump(artifactId)]);
+    await this.driver.batch([
+      { sql: 'UPDATE artifacts SET folder_id = ? WHERE id = ?', params: [to, artifactId] },
+      bump(artifactId),
+      // The folder it leaves no longer opens on it.
+      { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [artifactId] },
+    ]);
     return { folderId: to, moved: true, affected: [artifactId] };
   }
 
@@ -1515,6 +1551,7 @@ export class Catalog {
     await this.driver.batch([
       { sql: 'UPDATE folder_links SET token_hash = ?, token_enc = ? WHERE id = ?', params: [await sha256Hex(token), await encryptString(token, this.#keys, LINK_TOKEN_PURPOSE), id] },
       { sql: 'DELETE FROM folder_guests WHERE link_id = ?', params: [id] },
+      { sql: 'DELETE FROM guests WHERE link_id = ?', params: [id] },
       bumpSubtree(link.folderId),
     ]);
     return { link: (await this.getFolderLink(id))!, token, affected };
@@ -1543,6 +1580,33 @@ export class Catalog {
       bumpSubtree(link.folderId),
     ]);
     return { guest: { linkId, folderId: link.folderId, userId, joinedAt }, affected };
+  }
+
+  /**
+   * Someone not signed in opens a folder's link under a name (as {@link joinGuest} for an artifact's): a row of
+   * `guests` whose `artifact_id` is the folder's id, so the link's role counts for them on the folder and all in it
+   * while the link works. `secret` (their credential) is returned only here.
+   */
+  async joinFolderLinkGuest(linkId: string, name: string): Promise<{ guest: GuestRecord; secret: string } & FolderAccessChange> {
+    const link = await this.getFolderLink(linkId);
+    if (!link) throw httpError('not_found', 'No such link.');
+    const id = randomId('gst');
+    const secret = randomToken(32);
+    const affected = await this.folderSubtreeArtifacts(link.folderId);
+    await this.driver.batch([
+      { sql: 'INSERT INTO guests (id, link_id, artifact_id, name, secret_hash, joined_at) VALUES (?, ?, ?, ?, ?, ?)', params: [id, linkId, link.folderId, name, await sha256Hex(secret), this.#iso()] },
+      bumpSubtree(link.folderId),
+    ]);
+    return { guest: (await this.getGuest(id))!, secret, affected };
+  }
+
+  /** Takes a folder link's guest (one not signed in) away; undefined when there is no such guest of a folder. */
+  async removeFolderLinkGuest(id: string): Promise<FolderAccessChange | undefined> {
+    const guest = await this.getGuest(id);
+    if (!guest || !guest.artifactId.startsWith('fld_')) return undefined;
+    const affected = await this.folderSubtreeArtifacts(guest.artifactId);
+    await this.driver.batch([{ sql: 'DELETE FROM guests WHERE id = ?', params: [id] }, bumpSubtree(guest.artifactId)]);
+    return { affected };
   }
 
   /** The people who opened a folder's links. */

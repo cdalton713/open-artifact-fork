@@ -34,6 +34,7 @@ import { asPageWhenNavigating } from './error-page.ts';
 import { folderShareRoutes } from './folder-share.ts';
 import { folderRoutes } from './folders.ts';
 import { libraryRoutes } from './library.ts';
+import { folderPageRoutes } from './folder-page.ts';
 import { pageRoutes } from './pages.ts';
 import { signedIn } from './views.ts';
 import { guardAppOrigin, withAppHeaders } from './security.ts';
@@ -119,6 +120,7 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   const router = new Router<AppCtx>();
   authRoutes(router, options.providers);
   pageRoutes(router);
+  folderPageRoutes(router);
   libraryRoutes(router);
   folderRoutes(router);
   shareRoutes(router);

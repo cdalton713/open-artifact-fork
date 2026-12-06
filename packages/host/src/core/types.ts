@@ -58,8 +58,10 @@ export interface GuestPrincipal {
   name: string;
   /** The link they joined through. */
   link: string;
-  /** The artifact that link belongs to. */
+  /** The artifact that link belongs to; for a guest of a folder's link, the folder's id (as {@link folder}). */
   artifact: string;
+  /** Set for a guest of a folder's link: the folder, whose link's role they have on it and on all in it. */
+  folder?: string;
 }
 
 /** An agent acting for a user with an agent token. */

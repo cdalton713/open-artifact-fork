@@ -17,7 +17,7 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
-import type { ArtifactRole, CloudMember, ShareCloudView, ShareRole, ShareView } from './type-server.ts';
+import type { ArtifactRole, CloudMember, ShareCloudView, ShareGuest, ShareRole, ShareView } from './type-server.ts';
 import type { SitePeopleKind } from './sites.ts';
 import type {
   FolderFollow,
@@ -99,9 +99,12 @@ export interface FolderView {
   role?: ArtifactRole;
   /** A site's library only: whose tree it is in, when that is someone else's. */
   owner?: { id: string; name: string };
-  /** This computer's library: {@link FolderRecord.description}, as given there. */
+  /** Plain text shown on the folder's home page, here or on a site ({@link folderDescription}); absent: none. */
   description?: string;
-  /** This computer's library: {@link folderHomeOf}: the home page artifact, or `null` for the generated listing. */
+  /**
+   * The home page artifact ({@link folderHomeOf} here; on a site the one `folders.update` set, cleared when it leaves
+   * the folder), or `null` for the generated listing.
+   */
   home?: string | null;
   /** This computer's library: {@link FolderRecord.source}. */
   source?: FolderSource;
@@ -528,6 +531,8 @@ export interface FolderShareRequest {
   links?: Partial<Record<ShareRole, boolean>>;
   /** Roles whose link gets a new address: the old one stops working and the people who opened it lose what it gave. */
   reset?: ShareRole[];
+  /** {@link ShareGuest.id} → `null`: removes someone who came in through one of the folder's links. */
+  guests?: Record<string, null>;
 }
 
 /** {@link FolderShareView.cloud}: as an artifact's {@link ShareCloudView}, without its settings. */
@@ -560,6 +565,11 @@ export interface FolderShareView {
   links: ShareView['links'];
   cloud: FolderShareCloudView;
   inherited: FolderShareInherited[];
+  /**
+   * The people who came in through the folder's links, as an artifact's Share view lists them: given to the folder's
+   * owner (anyone else gets none), and never online, since a folder has no page of its own to be connected to.
+   */
+  guests?: ShareGuest[];
   /**
    * The kinds of people the site lets a folder be shared with by name (`OA_SHARE_PEOPLE`), as `ShellCloud.people`:
    * the Share dialog's "Add people" field takes only these, and a member of another kind (here or in `inherited`) is

@@ -294,8 +294,11 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
   `OA_OWNERS` 为空时，第一个创建的账号也是管理员。
 - **谁可以注册**（`OA_SIGNUP`）：`invite`（默认：有作品分享给他的人）、`owners-only`、`domain:<域名>` 或 `open`。
 - **文件夹**也能分享：每个人的作品库文件夹（首页上的文件夹，地址是 `/f/<id>`）在**分享**对话框里分享，和作品的一样：同样的角色（**查看者**、**评论者**、**编辑者**）、
-  邮箱、域名和按角色的链接，共享文件夹里的东西都跟着它。文件夹的链接（`/s/<令牌>`）需要登录，登录后带人到文件夹页面，所以
-  `OA_GUESTS` 不影响它。匿名访客不能打开文件夹，文件夹也不能公开。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
+  邮箱、域名和按角色的链接，共享文件夹里的东西都跟着它。文件夹的链接（`/s/<令牌>`）把已登录的人带到文件夹页面；`OA_GUESTS`
+  开着时，没有会话的人填一个名字加入，成为这个文件夹的访客（每个文件夹一个 cookie），对里面所有东西有这条链接的角色，但没有自己的
+  作品库；设了 `OA_GUESTS=false` 时，他要先登录。文件夹不能公开。文件夹可以有简介和主页：有主页时 `/f/<id>` 在阅读视图里打开它
+  （`/f/<id>/<作品 id>`：和 `/a/` 一样的作品，旁边是服务器写出的文件夹目录树，不需要脚本），`/f/<id>?list` 打开列表。已连接的电脑
+  可以通过 Link API（`link.folders`，需要 `share` 权限范围）把它作品库里的一个文件夹放到站点上。`OA_SHARE_PEOPLE` 对文件夹和对作品一样：关掉的那类人会被拒绝
   （"This site does not let folders be shared with …"），之前已经做出的这类文件夹分享仍列出，但不给任何权限，对文件夹本身和
   其中的任何东西都是。见[在站点上的文件夹](library.zh-CN.md#在站点上的文件夹)。
 - **怎么登录**（`OA_AUTH`）：默认是 owner key，还可以用 OIDC、GitHub、Cloudflare Access 和[插件](plugins.zh-CN.md)。
@@ -324,6 +327,7 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 | 链接只对登录了的人有效（`guests: false`） | `OA_GUESTS=false` |
 | 链接能给的角色，到最高的那个为止 | `OA_LINK_MAX_ROLE` |
 | 按邮箱、邮箱域名或登录群组分享（`people`） | `OA_SHARE_PEOPLE`（默认三者都有；一个都没有时不写 `people`，客户端理解为不能点名分享） |
+| 作品库文件夹可以分享，以及每人最多有多少个（`folders`；文件夹链接需要登录时带 `sign_in: true`） | 始终开启；`sign_in` 来自 `OA_GUESTS=false` |
 
 它不提快照：你托管的站点只提供实时作品。你自己的登录方式（`OA_AUTH`、插件）和谁可以注册（`OA_SIGNUP`）决定谁能用这个站点，它们不在这份文档里。
 

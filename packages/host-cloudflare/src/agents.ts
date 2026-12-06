@@ -29,7 +29,7 @@
  *   guards on the Node host.
  */
 
-import { LINK_API_PREFIX, LINK_ROUTES, type LinkHello } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, type LinkHello } from '@openartifactsai/protocol';
 import { actionsOfType, isTypeName, TYPES } from '@openartifactsai/type-server';
 import {
   httpError,
@@ -76,8 +76,14 @@ export const CLOUDFLARE_MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
  */
 export const CLOUDFLARE_MCP_WAIT_CAP_MS = 25_000;
 
-/** The Link route names served per request (all but the device sign-in's, and the events stream the hub serves). */
-const AGENT_ROUTES = Object.values(LINK_ROUTES).filter((name) => name !== LINK_ROUTES.device && name !== LINK_ROUTES.token && name !== LINK_ROUTES.events);
+/**
+ * The Link route names served per request (all but the device sign-in's, and the events stream the hub serves), with
+ * those of library folders put on the site from a computer.
+ */
+const AGENT_ROUTES: readonly string[] = [
+  ...Object.values(LINK_ROUTES).filter((name) => name !== LINK_ROUTES.device && name !== LINK_ROUTES.token && name !== LINK_ROUTES.events),
+  ...Object.values(LINK_FOLDER_ROUTES),
+];
 /** The routes whose body may be large (capped at {@link CLOUDFLARE_LINK_LIMITS}). */
 const LARGE_BODIES: ReadonlySet<string> = new Set([LINK_ROUTES.import, LINK_ROUTES.files, LINK_ROUTES.call].map((name) => `${LINK_API_PREFIX}${name}`));
 

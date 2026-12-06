@@ -598,6 +598,7 @@ test('GUARD_PATHS: every guarded action has its helper, and the code calls each 
     'agent.ask': 'ask',
     'folder.share': 'folderShare',
     'folder.move': 'folderMove',
+    'folder.publish': 'folderPublish',
   };
   const root = fileURLToPath(new URL('../src/core', import.meta.url));
   const files = (await readdir(root, { recursive: true })).filter((name) => name.endsWith('.ts') && !name.startsWith('plugins'));

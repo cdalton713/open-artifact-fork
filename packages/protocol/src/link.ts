@@ -230,6 +230,12 @@ export interface LinkFolderPut {
   folders: LinkFolderPutSub[];
   /** The person's artifacts on the site in it: each one's id there, and the key of its subfolder (`null`: the folder). */
   items: Array<{ artifact: string; folder: string | null }>;
+  /**
+   * Artifact ids on the site that the computer filed here in an earlier call and that are in the folder no longer:
+   * each one that is still the person's own and still in this folder's tree goes to the top level of their library
+   * (so it loses what the folder gave). One that is somewhere else by now, or is not theirs, is left alone.
+   */
+  remove?: string[];
   /** Used only when the folder is made: its general access, and for `link` the role its link gives. Absent: `restricted`. */
   access?: { general: FolderGeneralAccess; role: ShareRole };
 }

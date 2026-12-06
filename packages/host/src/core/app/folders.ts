@@ -1,7 +1,7 @@
 /**
  * Library folders on the site, as the Library API answers them (`/api/open-artifacts.folders*`, the same names as on
- * this computer's daemon): the folders a person sees, making, renaming, pinning, deleting and moving them, and moving
- * an artifact into one.
+ * this computer's daemon): the folders a person sees, making, renaming, describing, pinning, deleting and moving them,
+ * choosing a folder's home page, and moving an artifact into one.
  *
  * Who may do what is `authz/folders.ts`'s (`check*`, asked before the catalog writes); the tree's own rules are the
  * catalog's. A folder nobody gave the asker a role on is answered as one that does not exist (404). A move that
@@ -17,6 +17,7 @@ import {
   FOLDER_ERRORS,
   FOLDER_ID,
   FOLDER_LIMITS,
+  folderDescription,
   LIBRARY_ROUTES,
   MOVE_REFUSAL_ERRORS,
   moveRefusal,
@@ -32,12 +33,18 @@ import { checkArtifactMove, checkFolderCreate, checkFolderMove, checkFolderOwner
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import type { FolderFacts, FolderRow } from '../catalog/folders.ts';
 import type { Authentication } from '../auth/session.ts';
-import { httpError, json, readJson, type Router } from '../http.ts';
+import { httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
 import { guards } from '../plugins/hooks.ts';
 import type { ArtifactRole, ArtifactRow, Principal, UserPrincipal } from '../types.ts';
-import type { AppCtx } from './services.ts';
-import { refreshArtifacts } from './share.ts';
+import type { AppCtx, AppServices } from './services.ts';
+import { refreshArtifacts, type ShareCtx } from './share.ts';
 import { live, personOf, signedIn } from './views.ts';
+
+/**
+ * What a folder write needs besides the base: what sharing needs (`ShareCtx`), and the app's access cache where there
+ * is one (the Link's context has none: every cache drops an answer once the artifact's `grants_version` moves).
+ */
+export type FolderCtx = ShareCtx & Partial<Pick<AppServices, 'access'>>;
 
 /** Cap on a folder write's JSON body. */
 export const FOLDER_BODY_BYTES = 64 * 1024;
@@ -74,7 +81,7 @@ export async function folderAsker(request: Request, ctx: AppCtx): Promise<Folder
 }
 
 /** A folder, the facts of its chain (everyone's shares and links on it), and the principal's role on it. */
-export async function folderRoleOf(ctx: AppCtx, principal: Principal, id: string): Promise<{ folder: FolderRow | undefined; role: ArtifactRole | null; facts: FolderFacts }> {
+export async function folderRoleOf(ctx: BaseCtx, principal: Principal, id: string): Promise<{ folder: FolderRow | undefined; role: ArtifactRole | null; facts: FolderFacts }> {
   if (!FOLDER_ID.test(id)) return { folder: undefined, role: null, facts: NO_FACTS };
   const facts = await ctx.catalog.folderChainsAccess([id]);
   const folder = facts.folders.find((row) => row.id === id);
@@ -105,9 +112,9 @@ export async function folderViewFor(ctx: AppCtx, asker: Pick<FolderAsker, 'princ
  * their open pages work their roles out again ({@link refreshArtifacts}: one platform call for all of them where the
  * platform has one, `refreshAccessMany`), and the event streams hear `access-changed` for each.
  */
-export async function accessChanged(ctx: AppCtx, ids: readonly string[]): Promise<void> {
+export async function accessChanged(ctx: FolderCtx, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
-  for (const id of ids) ctx.access.invalidate(id);
+  for (const id of ids) ctx.access?.invalidate(id);
   await refreshArtifacts(ctx, ids);
 }
 
@@ -136,6 +143,36 @@ function placeIn(body: Record<string, unknown>, key: string): string | null {
 /** The 409 of a move that needs (another) confirmation, with what it changes. */
 function previewRefusal(code: string, message: string, preview: FolderMovePreview): Response {
   return json({ code, message, preview }, { status: 409 });
+}
+
+/**
+ * The description and home page a folder write asks for, checked (undefined when it asks for neither): the
+ * description as {@link folderDescription} keeps it (`folder_description_invalid` otherwise; empty clears it), the
+ * home an artifact directly in the folder, outside the trash, that the asker may open (`folder_home_invalid`
+ * otherwise), or `null` to clear it.
+ */
+export async function folderPageChange(ctx: AppCtx, principal: Principal, folder: FolderRow, body: { description?: unknown; home?: unknown }): Promise<{ description?: string | null; home?: string | null } | undefined> {
+  if (body.description === undefined && body.home === undefined) return undefined;
+  const change: { description?: string | null; home?: string | null } = {};
+  if (body.description !== undefined) {
+    if (typeof body.description !== 'string') throw httpError(FOLDER_ERRORS.descriptionInvalid, 'description is plain text.', { status: 400 });
+    const checked = folderDescription(body.description);
+    if ('problem' in checked) {
+      throw httpError(FOLDER_ERRORS.descriptionInvalid, checked.problem === 'too_long' ? 'The description is too long.' : 'The description holds a character plain text cannot.', { status: 400 });
+    }
+    change.description = checked.description || null;
+  }
+  if (body.home !== undefined) {
+    if (body.home !== null && typeof body.home !== 'string') throw httpError(FOLDER_ERRORS.homeInvalid, "home is an artifact's id or null.", { status: 400 });
+    if (body.home !== null) {
+      const access = live(await ctx.access.role(body.home, principalRef(principal)));
+      if (!access || (await ctx.catalog.artifactFolderId(body.home)) !== folder.id) {
+        throw httpError(FOLDER_ERRORS.homeInvalid, 'The home page is an artifact directly in the folder, outside the trash, that you can open.', { status: 400 });
+      }
+    }
+    change.home = body.home;
+  }
+  return change;
 }
 
 /** Registers the folder routes of the Library API. */
@@ -172,13 +209,17 @@ export function folderRoutes(router: Router<AppCtx>): void {
     const { folder, role } = await folderRoleOf(ctx, asker.principal, id);
     if (!folder || !role) throw noFolder();
     let changed = false;
-    if (body.name !== undefined) {
-      // Renaming is the owner's; pinning is each person's own (any role).
+    const page = await folderPageChange(ctx, asker.principal, folder, body);
+    if (body.name !== undefined || page) {
+      // Renaming, the description and the home page are the owner's; pinning is each person's own (any role).
       checkFolderOwner(role);
-      const renamed = await ctx.catalog.updateFolder(id, { name: body.name }, { etag: body.etag });
-      if (renamed.etag !== folder.etag) {
+      const updated = await ctx.catalog.updateFolder(id, { ...(body.name !== undefined ? { name: body.name } : {}), ...page }, { etag: body.etag });
+      if (updated.etag !== folder.etag) {
         changed = true;
-        await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: renamed.name } });
+        if (updated.name !== folder.name) await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: updated.name } });
+        if (updated.description !== folder.description || updated.homeArtifact !== folder.homeArtifact) {
+          await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, home: updated.homeArtifact } });
+        }
       }
     } else if (body.etag !== undefined) {
       // A pin with an `etag` is refused, as a rename would be, when the folder changed since.
@@ -233,7 +274,7 @@ export function folderRoutes(router: Router<AppCtx>): void {
       if (!changes) return { refusal: null, preview: null };
       if (confirm === undefined) return { refusal: previewRefusal(FOLDER_ERRORS.movePreviewRequired, 'Moving it changes who can open it: confirm the preview.', preview), preview };
       if (confirm !== preview.digest) return { refusal: previewRefusal(FOLDER_ERRORS.movePreviewStale, 'Who can open it changed since the preview: confirm this one.', preview), preview };
-      await guards.folderMove(ctx, asker.principal, artifact, { kind, id, from: input.current, to, gains: preview.gains, loses: preview.loses });
+      await guards.folderMove(ctx, asker.principal, artifact, { kind, id, from: input.current, to, gains: preview.gains, loses: preview.loses, via: 'site' });
       return { refusal: null, preview };
     };
     /** The audit entry of a move that changed who may open it. */
