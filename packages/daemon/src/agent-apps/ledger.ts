@@ -103,9 +103,19 @@ function staleLock(lock: string): boolean {
     process.kill(pid, 0);
     return false;
   } catch (error) {
-    // No such process (ESRCH) is stale; one of another user (EPERM) is alive; a lock gone meanwhile is free.
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === 'ESRCH' || code === 'ENOENT';
+    // No such process (ESRCH) is stale; one of another user (EPERM) is alive. A lock gone meanwhile is not stale: it
+    // was let go, and taking the next try is enough; removing it then could remove the lock another change has just
+    // taken (two changes would write at once, one losing the other's record: seen on Windows).
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+/** What identifies one taking of the lock: its holder's pid and the time it was made; null when there is none. */
+function lockStamp(lock: string): string | null {
+  try {
+    return `${readFileSync(lock, 'utf8')}@${statSync(lock).mtimeMs}`;
+  } catch {
+    return null;
   }
 }
 
@@ -121,9 +131,14 @@ export function withLedgerLock<T>(file: string, run: () => T): T {
       closeSync(fd);
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      // A lock nobody holds any more, or one held past all reason, is taken over.
-      if (staleLock(lock) || Date.now() > deadline) rmSync(lock, { force: true });
+      // EPERM on Windows: the lock is being removed while another process still reads it (a file pending deletion).
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST' && !(code === 'EPERM' && process.platform === 'win32')) throw error;
+      // A lock nobody holds any more, or one held past all reason, is taken over: only when it is still the very lock
+      // found so (same pid, same time). Its holder may have let it go and ended meanwhile, and another change taken
+      // the lock again: removing that one would let two changes write at once (seen on Windows, actions side by side).
+      const seen = lockStamp(lock);
+      if (seen !== null && (staleLock(lock) || Date.now() > deadline) && lockStamp(lock) === seen) rmSync(lock, { force: true });
       else pause(20);
     }
   }
