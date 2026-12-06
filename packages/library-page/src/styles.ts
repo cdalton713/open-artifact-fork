@@ -208,10 +208,10 @@ export const PAGE_CSS = `
 .oa-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .oa-link{padding:0;border:0;background:none;color:var(--oa-page-accent);font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .oa-folder-mark{flex:none;display:flex;align-items:center;justify-content:center;color:color-mix(in srgb,var(--oa-page-accent) 55%,var(--oa-page-bg))}
-.oa-info>.oa-folder-mark{width:36px;height:36px}
+.oa-info>.oa-folder-mark,.oa-row>.oa-folder-mark{width:36px;height:36px}
 .oa-empty .oa-folder-mark{margin-bottom:4px}
 .oa-folder-card{position:relative}
-.oa-folder-cells{box-sizing:border-box;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:6px;width:100%;aspect-ratio:2/1;padding:12px;background:color-mix(in srgb,var(--oa-page-text-primary) 4%,var(--oa-page-bg))}
+.oa-folder-cells{box-sizing:border-box;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:6px;width:100%;aspect-ratio:2/1;padding:12px;overflow:hidden;background:color-mix(in srgb,var(--oa-page-text-primary) 4%,var(--oa-page-bg))}
 .oa-folder-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;border-radius:8px;overflow:hidden;background:var(--oa-page-bg);box-shadow:0 0 0 .5px var(--oa-page-border)}
 .oa-folder-cell img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top;user-select:none}
 .oa-folder-cell[data-free]{background:none;box-shadow:none;border:1px dashed var(--oa-page-border-strong)}
