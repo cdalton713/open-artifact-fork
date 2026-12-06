@@ -9,6 +9,7 @@ import { Check, History, Keyboard, Lock, LockOpen, MessageSquareOff, MessagesSqu
 import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
 import { maybeSession } from '../app/session.ts';
 import { setDocs, useDocs } from '../app/store.ts';
+import { toggleCommentList } from '../comments/list-view.ts';
 import { useEditor } from '../editor/format.ts';
 import { chipWordsOnPage } from '../find/controller.ts';
 import { mayLock, setLocked } from '../saving/lock.ts';
@@ -59,7 +60,7 @@ export function DocMenu({ trigger }: { trigger: ReactElement<Record<string, unkn
       {hasComments ? (
         <ChromeMenuItem
           icon={toggleIcon(comments === 'all', <MessagesSquare className={ICON} strokeWidth={1.5} />)}
-          onSelect={() => setDocs({ comments: comments === 'all' ? 'margin' : 'all' })}
+          onSelect={toggleCommentList}
         >
           Show all comments
         </ChromeMenuItem>

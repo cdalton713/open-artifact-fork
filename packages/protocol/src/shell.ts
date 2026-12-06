@@ -212,8 +212,11 @@ export interface ChromeReport {
   /**
    * `unread`: the viewer has comment news they have not looked at yet (a new thread or reply by someone else); the
    * Shell marks its comments button. Left out where the page does not keep track.
+   *
+   * `listOnly`: the comments button only shows and hides the comments list (pressed while it is open), with no menu
+   * beside it: the page has no comment mode for the bar to turn on.
    */
-  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean };
+  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean };
   agent?: { available: boolean; listening: boolean; busy: boolean };
   /** The page has a version history panel. */
   history?: boolean;

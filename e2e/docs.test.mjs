@@ -15,6 +15,8 @@ import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.m
 
 const T = { timeout: 90000 };
 const TYPE = 'docs';
+/** The bar's Comments button: it only shows and hides the comments list. */
+const COMMENTS_BUTTON = `document.querySelector('[data-comments-button] button[aria-label="Comments"]')`;
 const SOURCE = ['# Plan', '', 'Intro words with a [link](https://example.com).', '', '## Goals', '', '- One', '- Two', '', '| Owner | Task |', '| --- | --- |', '| Ana | Design |', ''].join('\n');
 
 async function clickInEditor(page, element) {
@@ -140,8 +142,7 @@ describe(TYPE, { skip: skip() }, () => {
     const browser = await launch();
     try {
       const page = await browser.load(url, { ready: textIn('Intro words'), ignore: [/\/favicon\.ico$/] });
-      await clickOn(page, buttonNamed('Comment options'));
-      await clickOn(page, buttonNamed('Show all comments'));
+      await clickOn(page, COMMENTS_BUTTON);
       await clickInEditor(page, "document.querySelector('.doc-text h1')");
       await page.press('Home');
       await page.press('End', { shift: true });
@@ -1964,9 +1965,7 @@ describe(`${TYPE} in Chrome: unread comments, comments involving you, links to a
       assert.ok(await page.waitFor(`${card(ferry.id)}?.matches('[data-unread]')`, 1000), 'the thread only seen lost its dot');
 
       // The list: "Involving you" holds the thread naming the viewer; each filter says when it is empty.
-      await clickOn(page, buttonNamed('Comment options'));
-      // The item carries the count of open threads after its name.
-      await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim().startsWith('Show all comments'))`);
+      await clickOn(page, COMMENTS_BUTTON);
       const list = `document.querySelector('aside[aria-label="Comments"]')`;
       const filterItem = text => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(text)})`;
       assert.ok(await page.waitFor(`${list} && ${buttonNamed('Filter comments')}`, 5000), 'no Filter menu');
@@ -2057,6 +2056,10 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')`, 5000), 'no version preview');
   }
 
+  /** The More actions button of the version being shown. */
+  const pickedMenu = `document.querySelector('[data-testid="history-version"]:has(> div > button[aria-pressed="true"]) [data-testid="history-row-menu"]')`;
+  const menuItem = words => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
     ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-v-state'), 'state'), HOME: tmpDir('docs-v-home'), OPEN_ARTIFACTS_USER: 'E2E' });
@@ -2116,7 +2119,8 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     const { browser, page } = await opened(url, 'Second words');
     try {
       await pickOldest(page);
-      await clickInEditor(page, `document.querySelector('[data-testid="history-copy"]')`);
+      await clickInEditor(page, pickedMenu);
+      await clickInEditor(page, menuItem('Make a copy'));
       assert.ok(await page.waitFor(pageSays('Copy opened in a new tab'), 10000), 'no word that the copy opened');
       assert.ok(await page.waitFor(`!document.querySelector('[data-testid="version-preview"]')`, 5000), 'the preview stayed');
       const files = (await ctx.cli.json(['read', root])).files;
@@ -2136,11 +2140,12 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     try {
       await pickOldest(page);
       // Copy the oldest version, then pick the newest before the copy is done.
-      await page.evaluate(`(() => {
-        const editor = document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument;
-        editor.querySelector('[data-testid="history-copy"]').click();
-        editor.querySelector('[data-testid="history-version"] button[aria-pressed]').click();
-      })()`);
+      await clickInEditor(page, pickedMenu);
+      assert.ok(await page.waitFor(menuItem('Make a copy'), 3000), 'no More actions menu');
+      await page.evaluate(`(document => {
+        (${menuItem('Make a copy')}).click();
+        document.querySelector('[data-testid="history-version"] button[aria-pressed]').click();
+      })(document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument)`);
       assert.ok(await page.waitFor(pageSays('Copy created'), 10000), 'no word that the copy was made');
       assert.equal(await page.waitFor(pageSays('Copy opened in a new tab'), 500), false, 'the copy opened over the version picked since');
       assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')`, 3000), 'the preview of the version picked since closed');
@@ -2150,6 +2155,46 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
       const files = (await ctx.cli.json(['read', root])).files;
       assert.equal(files.length, 2);
       assert.ok(files.some(file => file.id !== tab && /\(version of /.test(file.name)));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('the version list titles rows by their time, folds one author\'s run under a caret, and its Files list the doc\'s pictures', T, async () => {
+    const { root, url, tab } = await blankThenWritten('folded');
+    await ctx.cli.json(['update', root, JSON.stringify(insert(tab, 'Third words from the agent.'))]);
+    const { browser, page } = await opened(url, 'Third words');
+    try {
+      await clickOn(page, buttonNamed('Version history'));
+      const rows = `[...document.querySelectorAll('[data-testid="history-version"]')]`;
+      assert.ok(await page.waitFor(`${rows}.length === 2`, 10000), 'not the current version and one folded row');
+      assert.ok(await page.waitFor(`/^Today at .+Current/.test(${rows}[0].querySelector('button[aria-pressed]').textContent)`, 3000), 'the current row is not titled by its time');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="history-group-count"]')?.textContent.includes('2 versions')`, 3000), 'the folded row does not count its versions');
+      assert.equal(await page.waitFor(`document.querySelector('[data-testid="history-restore"], [data-testid="history-copy"]')`, 300), false, 'buttons under a row');
+      const toggle = `document.querySelector('[data-testid="history-group-toggle"]')`;
+      assert.ok(await page.waitFor(`${toggle}?.getAttribute('aria-label') === 'Show 2 versions'`, 3000), 'the caret does not say what it shows');
+      await clickInEditor(page, toggle);
+      assert.ok(await page.waitFor(`${rows}.length === 4 && ${toggle}.getAttribute('aria-label') === 'Hide 2 versions'`, 3000), 'the folded row did not open');
+      // Restore from the folded row's More actions: it is picked, and the restore asks first.
+      await clickInEditor(page, `${rows}[1].querySelector('[data-testid="history-row-menu"]')`);
+      await clickInEditor(page, menuItem('Restore this version'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]') && [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(dialog => dialog.textContent.includes('Restore this version'))`, 5000), 'the restore did not ask first');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`![...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(dialog => dialog.textContent.includes('Restore this version'))`, 3000), 'Escape did not cancel the restore');
+      // Files: none yet, then the picture the agent adds. (The dialog's backdrop fades out over the panel first.)
+      const filesTab = `document.querySelector('[data-testid="rail-tab-files"]')`;
+      assert.ok(await page.waitFor(`(t => { const r = t?.getBoundingClientRect(); return !!r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t; })(${filesTab})`, 3000), 'the Files tab is covered');
+      await clickInEditor(page, filesTab);
+      const files = `document.querySelector('[data-testid="files-list"]')?.textContent`;
+      assert.ok(await page.waitFor(`${files}?.includes('Images, video, and other files added to this document will appear here.')`, 5000), `no empty Files: ${(await page.evaluateAll(`${files} ?? null`)).filter(Boolean)}`);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid="version-preview"]')`, 3000), 'the preview stayed over Files');
+      const picture = path.join(tmpDir('docs-v-files'), 'red.png');
+      fs.writeFileSync(picture, png([200, 30, 30], { width: 40, height: 30 }));
+      const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+      assert.ok(blob, 'the picture is uploaded');
+      await ctx.cli.json(['update', root, JSON.stringify(insert(tab, `![Red square](blob/${blob})`))]);
+      assert.ok(await page.waitFor(`(rows => rows.length === 1 && rows[0].textContent.startsWith('Red square'))(document.querySelectorAll('[data-testid="files-row"]'))`, 10000), 'Files does not list the picture');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -2516,10 +2561,57 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       assert.equal((await ctx.cli.run(['comment-reply', ctx.root, ferry.id, 'The timetable says ten now.'])).code, 0);
       assert.ok(await page.waitFor(`${unreadButton} && document.querySelector('[data-comments-button] [data-comments-unread]')`, 10000), 'the button does not mark the new reply');
 
-      await clickOn(page, buttonNamed('Comment options'));
-      await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim().startsWith('Show all comments'))`);
+      await clickOn(page, COMMENTS_BUTTON);
       assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the list did not open');
       assert.ok(await page.waitFor(`!${unreadButton} && !document.querySelector('[data-comments-unread]')`, 5000), 'the button stays marked after the list was opened');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('the bar\'s Comments button shows and hides the list, and the comments then show as they did before it opened', T, async () => {
+    const ferry = await threadOn('ferry');
+    const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('The ferry leaves'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const list = `document.querySelector('aside[aria-label="Comments"]')`;
+      const margin = `document.querySelector('[data-margin] [data-comment-card="${ferry.id}"]')`;
+      // The button is in the Shell's bar, the list and the cards in the page's frame.
+      const nowhere = async expression => !(await page.evaluateAll(`Boolean(${expression})`)).includes(true);
+      const pressed = value => page.waitFor(`${COMMENTS_BUTTON}?.getAttribute('aria-pressed') === '${value}'`, 5000);
+      assert.ok(await page.waitFor(margin, 10000), 'no card in the margin');
+      assert.ok(await pressed(false), 'the button is pressed with the list shut');
+      assert.equal(await page.evaluate(`!!${buttonNamed('Comment options')}`), false, 'the comments button has a menu beside it');
+
+      // A card beside the text, a flat row in the list.
+      assert.ok(await page.waitFor(`getComputedStyle(${margin}).boxShadow !== 'none'`, 3000), 'the margin card is not a card');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await page.waitFor(list, 5000)) && (await pressed(true)), 'the button did not open the list');
+      const row = `${list}.querySelector('[data-comment-card="${ferry.id}"]')`;
+      assert.ok(await page.waitFor(`getComputedStyle(${row}).boxShadow === 'none' && getComputedStyle(${row}).borderTopLeftRadius === '0px'`, 3000), 'a thread in the list is drawn as a card');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await pressed(false)) && (await until(() => nowhere(list), 5000)), 'the button did not close the list');
+      assert.ok(await page.waitFor(margin, 5000), 'the list did not close back to the margin');
+
+      // Escape in the list, with no thread open in it, closes it.
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok(await page.waitFor(list, 5000), 'the list did not open again');
+      await page.evaluate(`document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('aside[aria-label="Comments"] button[aria-label="Close comments"]').focus()`);
+      await page.press('Escape');
+      assert.ok((await until(() => nowhere(list), 5000)) && (await pressed(false)), 'Escape did not close the list');
+
+      // Opened over hidden comments, the list closes back to hidden.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The bus'))`);
+      await page.press('c', { alt: true, shift: true });
+      assert.ok(await until(() => nowhere(margin), 5000), 'Alt-Shift-C did not hide the comments');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok(await page.waitFor(`${list}?.querySelector('[data-comment-card="${ferry.id}"]')`, 5000), 'the list did not open over hidden comments');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await pressed(false)) && (await until(() => nowhere(list), 5000)), 'the list did not close');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.ok(await nowhere(margin), 'the comments came back to the margin');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -2827,8 +2919,7 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       // The version list and the comments list take each other's place, and the margin keeps left of the list.
       await clickOn(page, buttonNamed('Version history'));
       assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]')`, 5000), 'Version history did not open');
-      await clickOn(page, buttonNamed('Comment options'));
-      await clickOn(page, buttonNamed('Show all comments'));
+      await clickOn(page, COMMENTS_BUTTON);
       assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]') && !document.querySelector('[data-testid=history-panel]')`, 5000), 'the comments list did not take the version list’s place');
       await clickOn(page, buttonNamed('Version history'));
       assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]') && !document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the version list did not take the comments list’s place');

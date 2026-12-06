@@ -5,7 +5,8 @@ import { assignableIn, cancelComposer, createThread, mentionsAgent } from './act
 import { Composer, type SendBoxSpec, useAssignBox } from './Composer.tsx';
 import { canAskAgent, rememberSend, rememberedSend, setCommentUi, useCommentUi } from './store.ts';
 
-export function NewThreadCard({ cardRef }: { cardRef?: Ref<HTMLDivElement> }): ReactNode {
+/** `flat`: a row of the comments list rather than a card beside the text. */
+export function NewThreadCard({ cardRef, flat = false }: { cardRef?: Ref<HTMLDivElement>; flat?: boolean }): ReactNode {
   const composer = useCommentUi(state => state.composer);
   useCommentUi(state => state.agent);
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,11 @@ export function NewThreadCard({ cardRef }: { cardRef?: Ref<HTMLDivElement> }): R
       }
     : undefined;
   return (
-    <div ref={cardRef} className="pointer-events-auto rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome-popup ring-1 ring-chrome-accent/50" data-comment-card="new">
+    <div
+      ref={cardRef}
+      className={flat ? 'bg-chrome-hover p-3 text-chrome-fg' : 'pointer-events-auto rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome-popup ring-1 ring-chrome-accent/50'}
+      data-comment-card="new"
+    >
       {composer.clamped ? <div className="mb-2 text-[12px] text-chrome-muted">Long selection — your comment will attach to the beginning of it.</div> : null}
       {composer.anchor.kind === 'cells' ? <div className="mb-2 truncate border-l-2 border-[rgb(255_196_0/0.8)] pl-2 text-[12px] text-chrome-muted">{composer.label}</div> : null}
       <Composer

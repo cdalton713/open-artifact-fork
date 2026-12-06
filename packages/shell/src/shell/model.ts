@@ -11,6 +11,7 @@ import {
   SHELL_PARAMS,
   type ArtifactView,
   type ChromeAction,
+  type ChromeCommand,
   type ChromeFormat,
   type ChromePeer,
   type ChromeRenameState,
@@ -360,6 +361,17 @@ export function canOpenSession(host: HostInfo | null, owner: Owner | null | unde
 /** The comments button shows when the page has comments and no button of its own. */
 export function showsComments(report: ChromeReport): boolean {
   return !!(report.comments?.available && !report.comments.pageButton);
+}
+
+/**
+ * What the comments button does. It shows and hides the comments list for a viewer, and on a page whose button does
+ * only that (`listOnly`); otherwise it turns comment mode on and off. `menu`: the caret beside it, with the list and
+ * Comment on selection.
+ */
+export function commentsButtonOf(comments: NonNullable<ChromeReport['comments']>, viewer: boolean): { pressed: boolean; press: ChromeCommand; menu: boolean } {
+  if (comments.listOnly) return { pressed: comments.open, press: { cmd: 'comments_list', open: !comments.open }, menu: false };
+  if (viewer) return { pressed: comments.open, press: { cmd: 'comments_list', open: !comments.open }, menu: true };
+  return { pressed: comments.on, press: { cmd: 'comments_mode', on: !comments.on }, menu: true };
 }
 
 /** The count badge: empty for none, `99+` past 99. */

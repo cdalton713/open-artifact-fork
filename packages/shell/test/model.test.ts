@@ -16,6 +16,7 @@ import {
   recentSessions,
   offersAppDefault,
   canOpenSession,
+  commentsButtonOf,
   countText,
   deliveryOf,
   devBoot,
@@ -166,6 +167,14 @@ describe('shell model', () => {
     assert.equal(canOpenSession(host, owner({ session: null })), false);
     assert.equal(canOpenSession({ ...host, caps: {} }, owner()), false);
     assert.equal(canOpenSession(null, owner()), false);
+  });
+
+  it('turns comment mode on and off, or only shows and hides the list for a viewer and a list-only page', () => {
+    const comments = { available: true, on: true, open: false, count: 2, pageButton: false };
+    assert.deepEqual(commentsButtonOf(comments, false), { pressed: true, press: { cmd: 'comments_mode', on: false }, menu: true });
+    assert.deepEqual(commentsButtonOf(comments, true), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: true });
+    assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true }, false), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: false });
+    assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true, open: true }, false), { pressed: true, press: { cmd: 'comments_list', open: false }, menu: false });
   });
 
   it('shows comments only without a page button, and caps the count', () => {

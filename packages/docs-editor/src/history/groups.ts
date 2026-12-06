@@ -1,7 +1,7 @@
 /**
  * The history list's rows: a tab's versions (newest first) folded into what the panel shows. The newest version is the
- * "Current version" row; a restore stands alone; otherwise consecutive versions by the same author on the same day
- * fold into one "{n} edits by <who>" row. Rows are then sectioned by day.
+ * current row; a restore stands alone; otherwise consecutive versions by the same author on the same day fold into one
+ * row that opens to show them.
  */
 import { FIRST_REV, MAX_VERSIONS } from '@openartifactsai/docs-core';
 import type { DocVersion } from '@openartifactsai/runtime/doc-api';
@@ -16,11 +16,6 @@ export interface VersionRow {
   /** Newest first. */
   versions: DocVersion[];
   day: string;
-}
-
-export interface DaySection {
-  day: string;
-  rows: VersionRow[];
 }
 
 /** Who made a version, as a key two versions share when the same author made both. */
@@ -51,17 +46,6 @@ export function foldVersions(versions: readonly DocVersion[], dayOf: (at: string
     rows.push({ kind: 'single', key: `r${version.rev}`, versions: [version], day });
   });
   return rows;
-}
-
-/** Rows under the day they fall on, in order. */
-export function sectionByDay(rows: readonly VersionRow[]): DaySection[] {
-  const sections: DaySection[] = [];
-  for (const row of rows) {
-    const last = sections[sections.length - 1];
-    if (last?.day === row.day) last.rows.push(row);
-    else sections.push({ day: row.day, rows: [row] });
-  }
-  return sections;
 }
 
 /** The version just before `rev` in the list (newest first), the one a version is compared with. */
@@ -99,19 +83,17 @@ export function whoOf(version: DocVersion, me: Person | null): string {
   return version.name || nameOfPerson(version.user) || (version.user.includes('@') ? version.user : 'Someone');
 }
 
-export const editsLabel = (count: number, who: string) => `${count} ${count === 1 ? 'edit' : 'edits'} by ${who}`;
+export const versionsLabel = (count: number) => `${count} ${count === 1 ? 'version' : 'versions'}`;
 
 /** The local calendar day of a time, as a key. */
 export function dayKey(at: string): string {
   const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-CA');
 }
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
-/** A day's heading: Today, Yesterday, a weekday within the week, else its date (with the year when not this one). */
+/** A day by name: Today, Yesterday, a weekday within the week, else its date (with the year when not this one). */
 export function dayLabel(at: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return '';

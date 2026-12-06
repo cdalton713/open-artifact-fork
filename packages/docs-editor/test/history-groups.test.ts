@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { MAX_VERSIONS } from '@openartifactsai/docs-core';
 import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { learnNames } from '../src/app/people.ts';
-import { compareBase, dayKey, dayLabel, editsLabel, foldVersions, restoredLabel, sectionByDay, versionBefore, whoOf } from '../src/history/groups.ts';
+import { compareBase, dayKey, dayLabel, foldVersions, restoredLabel, versionBefore, versionsLabel, whenLabel, whoOf } from '../src/history/groups.ts';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
 
@@ -44,12 +44,7 @@ describe('history rows', () => {
 
   it('breaks a run at the day', () => {
     const versions = [agent(4, at(18, 9)), person(3, 'ana', at(18, 8)), person(2, 'ana', at(17, 20)), person(1, 'ana', at(17, 19))];
-    const rows = foldVersions(versions, dayKey);
     assert.deepEqual(shape(versions), ['current:4', 'single:3', 'group:2,1']);
-    assert.deepEqual(
-      sectionByDay(rows).map(section => section.rows.map(row => row.versions[0]!.rev)),
-      [[4, 3], [2]],
-    );
   });
 
   it('tells people apart, and the agent from auto-save', () => {
@@ -93,7 +88,8 @@ describe('history words', () => {
     assert.equal(whoOf(person(1, 'g_9c1d', at(18, 1)), me), 'Cleo');
     assert.equal(whoOf(agent(1, at(18, 1)), me), 'Agent');
     assert.equal(whoOf({ rev: 1, by: 'system', at: at(18, 1) }, me), 'auto-save');
-    assert.equal(editsLabel(3, 'Agent'), '3 edits by Agent');
+    assert.equal(versionsLabel(2), '2 versions');
+    assert.equal(versionsLabel(1), '1 version');
   });
 
   it('labels days relative to today', () => {
@@ -103,6 +99,14 @@ describe('history words', () => {
     assert.equal(dayLabel(at(14, 9), now), new Date(2026, 10, 14).toLocaleDateString(undefined, { weekday: 'long' }));
     assert.equal(dayLabel(new Date(2026, 1, 3).toISOString(), now), new Date(2026, 1, 3).toLocaleDateString(undefined, { month: 'long', day: 'numeric' }));
     assert.match(dayLabel(new Date(2024, 1, 3).toISOString(), now), /2024/);
+  });
+
+  it('titles a row by its day and time', () => {
+    const now = new Date(2026, 10, 18, 15);
+    const time = (when: string) => new Date(when).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    assert.equal(whenLabel(at(18, 9, 4), now), `Today at ${time(at(18, 9, 4))}`);
+    assert.equal(whenLabel(at(17, 23), now), `Yesterday at ${time(at(17, 23))}`);
+    assert.equal(whenLabel(at(7, 11, 33), now), `${new Date(2026, 10, 7).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })} at ${time(at(7, 11, 33))}`);
   });
 
   it('says what a restore brought back', () => {

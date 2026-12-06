@@ -4,6 +4,7 @@ import type { ChromeFormat } from '@openartifactsai/protocol';
 import type { DocExportFormat } from '@openartifactsai/runtime/doc-api';
 import { docComments } from '../comments/store.ts';
 import { selectionCommentable } from '../comments/actions.ts';
+import { closeCommentList } from '../comments/list-view.ts';
 import { tabNews, useReads } from '../comments/reads.ts';
 import { useEditor } from '../editor/format.ts';
 import { shellPeers } from '../presence/people.ts';
@@ -54,7 +55,7 @@ export function startDocShell(): void {
     const presence = usePresence.getState();
     bridge.setShellReport({
       title: project?.name,
-      comments: { available, on: comments !== 'hidden', open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab) },
+      comments: { available, on: comments !== 'hidden', open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab), listOnly: true },
       share: true, history: true, exports: !!maybeSession() && mayExportDoc(), formats: formats(), hasContent: !!project?.files.length,
       saved: dirty ? 'unsaved' : states.includes('reconnecting') ? 'reconnecting' : states.includes('saving') || states.includes('syncing') ? 'saving' : !writable ? 'readonly' : 'saved',
       leaveLosesWork: dirty || states.includes('saving'),
@@ -73,7 +74,10 @@ export function startDocShell(): void {
     switch (command.cmd) {
       case 'history': setDocs({ history: !getDocs().history }); break;
       case 'comments_mode': setDocs({ comments: command.on ? 'margin' : 'hidden' }); break;
-      case 'comments_list': setDocs({ comments: command.open === false ? 'hidden' : 'all' }); break;
+      case 'comments_list':
+        if (command.open === false) closeCommentList();
+        else setDocs({ comments: 'all' });
+        break;
       case 'goto_doc': followDocLink(command.hash); break;
       case 'rename': {
         const { request } = command;

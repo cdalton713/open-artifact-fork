@@ -44,7 +44,7 @@ function Quote({ thread, hold }: { thread: CommentThread; hold: Hold | undefined
         <span className="font-medium">was on:</span> <span className="line-through">{thread.label}</span>
       </div>
     );
-  return <div className="mb-2 truncate border-l-2 border-[rgb(255_196_0/0.8)] pl-2 text-[12px] text-chrome-muted">{thread.label}</div>;
+  return <div className="mb-2 line-clamp-2 border-l-2 border-chrome-muted/50 pl-2 text-[12px] text-chrome-muted">{thread.label}</div>;
 }
 
 /** Where the agent is with the thread, under its messages. */
@@ -239,11 +239,19 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
           setActive(null);
         }
       }}
-      className={cn(
-        'pointer-events-auto relative rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome outline-none transition-[transform,box-shadow] duration-150',
-        open ? 'ring-1 ring-chrome-accent/50 shadow-chrome-popup' : 'cursor-pointer hover:shadow-chrome-popup',
-        resolved && !open && 'opacity-70',
-      )}
+      className={
+        inList
+          ? cn(
+              'relative px-4 py-3 text-chrome-fg outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chrome-focus',
+              open ? 'bg-chrome-pressed' : 'cursor-pointer hover:bg-chrome-hover',
+              resolved && 'opacity-70',
+            )
+          : cn(
+              'pointer-events-auto relative rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome outline-none transition-[transform,box-shadow] duration-150',
+              open ? 'ring-1 ring-chrome-accent/50 shadow-chrome-popup' : 'cursor-pointer hover:shadow-chrome-popup',
+              resolved && !open && 'opacity-70',
+            )
+      }
     >
       {news ? <span aria-hidden="true" data-unread-dot="" className="absolute top-2 left-2 size-1.5 rounded-full bg-chrome-accent" /> : null}
       {inList && tabName ? <div className="mb-1 truncate text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{tabName}</div> : null}

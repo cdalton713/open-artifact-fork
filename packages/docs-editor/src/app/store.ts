@@ -44,6 +44,8 @@ export interface DocsState {
   /** Each open tab's open suggestions. */
   suggestions: Record<string, DocSuggestion[]>;
   comments: CommentsView;
+  /** The comments list opened while comments were hidden: closing it hides them again. */
+  listOverHidden: boolean;
   history: boolean;
   find: FindMode;
   shortcuts: boolean;
@@ -62,6 +64,7 @@ export const useDocs = create<DocsState>(() => ({
   outdated: null,
   suggestions: {},
   comments: 'margin',
+  listOverHidden: false,
   history: false,
   find: 'closed',
   shortcuts: false,

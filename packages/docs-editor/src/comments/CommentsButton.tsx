@@ -3,7 +3,8 @@ import { openCount } from '@openartifactsai/editor-kit';
 import { ChromeButton, Tip } from '@openartifactsai/editor-kit/react';
 import { MessageSquare } from 'lucide-react';
 import { type ReactNode } from 'react';
-import { setDocs, useDocs } from '../app/store.ts';
+import { useDocs } from '../app/store.ts';
+import { toggleCommentList } from './list-view.ts';
 import { useTabNews } from './reads.ts';
 import { docComments, useThreads } from './store.ts';
 
@@ -25,7 +26,7 @@ export function CommentsButton(): ReactNode {
         aria-pressed={listing}
         aria-description={news ? 'Has unread comments' : undefined}
         data-testid="comments-toggle"
-        onClick={() => setDocs({ comments: listing ? 'margin' : 'all' })}
+        onClick={toggleCommentList}
         className="gap-1.5 [&_svg]:size-[18px] [&_svg]:shrink-0"
       >
         <span className="relative inline-flex">

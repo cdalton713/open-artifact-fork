@@ -8,6 +8,7 @@ import { session } from '../app/session.ts';
 import { docLinkBase } from '../selbar/navigate.ts';
 import { showTab } from '../app/start.ts';
 import { getDocs } from '../app/store.ts';
+import { closeCommentList } from '../comments/list-view.ts';
 import { deleteMembers, duplicateMembers, mintedTab, moveMember, newTabMembers, renameMember } from './members.ts';
 import { expandRow, getTabsUi, setTabsUi } from './state.ts';
 import { type DropZone, type MoveStep, type TabMove, deletePlan, dropMove, leavesNoTab, movePatch, positionOf, stepMove, tabTree } from './tree.ts';
@@ -150,8 +151,9 @@ export async function copyTabLink(id: string): Promise<void> {
   }
 }
 
-/** Shows a tab from the list; the open tab clicked again keeps its place. */
+/** Shows a tab from the list; the open tab clicked again keeps its place. Another tab closes the comments list. */
 export function openTab(id: string): void {
   setTabsUi({ error: null });
+  if (id !== getDocs().activeTab) closeCommentList();
   showTab(id);
 }
