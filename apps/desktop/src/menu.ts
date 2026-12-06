@@ -74,20 +74,41 @@ const commandMaker =
   });
 const sep: DesktopMenuItem = { type: 'separator' };
 
-/** The Edit menu, the same in both windows: every item a command on the page in front. */
-const editMenu = (t: Translate, command: Command) => ({
-  label: t('menu.edit'),
+/**
+ * A menu bar title with its access key, as Windows and Linux menus have them (Alt+F opens File): `&File`, or
+ * `文件(&F)` for a word without the letter. macOS has none.
+ */
+export function accessKey(label: string, letter: string) {
+  const at = /[a-z]/i.test(letter) ? label.toLowerCase().indexOf(letter.toLowerCase()) : -1;
+  return at >= 0 ? `${label.slice(0, at)}&${label.slice(at)}` : `${label}(&${letter.toUpperCase()})`;
+}
+
+/** The menu bar titles of a platform: with access keys except on macOS. */
+const titles = (platform: NodeJS.Platform) => (label: string, letter: string) => (platform === 'darwin' ? label : accessKey(label, letter));
+
+/**
+ * The Edit menu, the same in both windows: every item a command on the page in front. Redo is ⇧⌘Z on macOS, Ctrl+Y on
+ * Windows (Ctrl+Shift+Z on Linux); Paste as plain text ⌥⇧⌘V on macOS, Ctrl+Shift+V elsewhere.
+ */
+const editMenu = (t: Translate, command: Command, platform: NodeJS.Platform) => ({
+  label: titles(platform)(t('menu.edit'), 'E'),
   submenu: [
     command('edit:undo', t('menu.undo'), { accelerator: 'CmdOrCtrl+Z' }),
-    command('edit:redo', t('menu.redo'), { accelerator: 'Shift+CmdOrCtrl+Z' }),
+    command('edit:redo', t('menu.redo'), { accelerator: platform === 'win32' ? 'Ctrl+Y' : 'Shift+CmdOrCtrl+Z' }),
     sep,
     command('edit:cut', t('menu.cut'), { accelerator: 'CmdOrCtrl+X' }),
     command('edit:copy', t('menu.copy'), { accelerator: 'CmdOrCtrl+C' }),
     command('edit:paste', t('menu.paste'), { accelerator: 'CmdOrCtrl+V' }),
-    command('edit:paste-plain', t('menu.pastePlain'), { accelerator: 'Shift+Alt+CmdOrCtrl+V' }),
+    command('edit:paste-plain', t('menu.pastePlain'), { accelerator: platform === 'darwin' ? 'Shift+Alt+CmdOrCtrl+V' : 'Ctrl+Shift+V' }),
     command('edit:delete', t('menu.delete')),
     command('edit:select-all', t('menu.selectAll'), { accelerator: 'CmdOrCtrl+A' }),
   ],
+});
+
+/** Quit as Windows names it in File (`E&xit`, `退出(&X)`), elsewhere the app's word. */
+const quitItem = (t: Translate, appName: string, platform: NodeJS.Platform): DesktopMenuItem => ({
+  role: 'quit' as const,
+  label: platform === 'win32' ? accessKey(t('menu.quit', { app: appName }), 'x') : t('menu.quit', { app: appName }),
 });
 
 /**
@@ -111,29 +132,81 @@ export function menuTemplate({
     ...(groups.agent.length ? [{ label: t('group.agent'), enabled: false }, ...groups.agent.map(typeItem)] : []),
   ];
   const mac = platform === 'darwin';
+  const title = titles(platform);
+  if (!mac) {
+    // Windows and Linux: no app menu. Settings and Agent plugins are in File, above Close Tab and Exit; About is the last
+    // item of Help. App updates are macOS-only (`app-update.ts`), so is "Install as App…" (`installed-apps.ts`), so is
+    // the Zoom of the Window menu. Tabs go by Ctrl+Tab and Ctrl+Shift+Tab, as in a browser.
+    return [
+      {
+        label: title(t('menu.file'), 'F'),
+        submenu: [
+          { id: 'new', label: t('menu.new'), submenu: newMenu.length ? newMenu : [{ label: t('new.none'), enabled: false }] },
+          command('new-dialog', t('menu.newDialog'), { accelerator: 'Ctrl+N' }),
+          sep,
+          command('open-folder', t('menu.openFolder'), { accelerator: 'Ctrl+O' }),
+          command('import', t('menu.import'), { accelerator: 'Ctrl+Shift+O' }),
+          command('import-link', t('menu.importLink')),
+          sep,
+          command('reveal', t('menu.reveal'), { accelerator: 'Ctrl+Alt+R' }),
+          command('move', t('menu.move')),
+          sep,
+          command('settings', t('menu.settings'), { accelerator: 'Ctrl+,' }),
+          command('agents', t('menu.agents')),
+          sep,
+          command('close-tab', t('menu.closeTab'), { accelerator: 'Ctrl+W' }),
+          sep,
+          quitItem(t, appName, platform),
+        ],
+      },
+      editMenu(t, command, platform),
+      {
+        label: title(t('menu.view'), 'V'),
+        submenu: [
+          command('reload', t('menu.reload'), { accelerator: 'Ctrl+R' }),
+          command('toggle-sidebar', t('menu.toggleSidebar'), { accelerator: 'Ctrl+Shift+S' }),
+          sep,
+          command('zoom-reset', t('menu.actualSize'), { accelerator: 'Ctrl+0' }),
+          command('zoom-in', t('menu.zoomIn'), { accelerator: 'Ctrl+=' }),
+          command('zoom-out', t('menu.zoomOut'), { accelerator: 'Ctrl+-' }),
+          sep,
+          command('fullscreen', t('menu.fullscreen'), { accelerator: 'F11' }),
+        ],
+      },
+      {
+        label: title(t('menu.window'), 'W'),
+        submenu: [
+          { role: 'minimize' as const, label: t('menu.minimize') },
+          sep,
+          command('previous-tab', t('menu.previousTab'), { accelerator: 'Ctrl+Shift+Tab' }),
+          command('next-tab', t('menu.nextTab'), { accelerator: 'Ctrl+Tab' }),
+        ],
+      },
+      {
+        label: title(t('menu.help'), 'H'),
+        submenu: [command('logs', t('menu.logs')), command('doctor', t('menu.doctor')), sep, command('about', t('menu.about', { app: appName }))],
+      },
+    ];
+  }
   return [
-    ...(mac
-      ? [
-          {
-            label: appName,
-            submenu: [
-              command('about', t('menu.about', { app: appName })),
-              command('check-updates', t('appUpdate.check')),
-              sep,
-              command('settings', t('menu.settings'), { accelerator: 'CmdOrCtrl+,' }),
-              command('agents', t('menu.agents')),
-              sep,
-              { role: 'services' as const, label: t('menu.services') },
-              sep,
-              { role: 'hide' as const, label: t('menu.hide', { app: appName }) },
-              { role: 'hideOthers' as const, label: t('menu.hideOthers') },
-              { role: 'unhide' as const, label: t('menu.showAll') },
-              sep,
-              { role: 'quit' as const, label: t('menu.quit', { app: appName }) },
-            ],
-          },
-        ]
-      : []),
+    {
+      label: appName,
+      submenu: [
+        command('about', t('menu.about', { app: appName })),
+        command('check-updates', t('appUpdate.check')),
+        sep,
+        command('settings', t('menu.settings'), { accelerator: 'CmdOrCtrl+,' }),
+        command('agents', t('menu.agents')),
+        sep,
+        { role: 'services' as const, label: t('menu.services') },
+        sep,
+        { role: 'hide' as const, label: t('menu.hide', { app: appName }) },
+        { role: 'hideOthers' as const, label: t('menu.hideOthers') },
+        { role: 'unhide' as const, label: t('menu.showAll') },
+        sep,
+        quitItem(t, appName, platform),
+      ],
+    },
     {
       label: t('menu.file'),
       submenu: [
@@ -149,21 +222,20 @@ export function menuTemplate({
         command('install-app', t('menu.installApp')),
         sep,
         command('close-tab', t('menu.closeTab'), { accelerator: 'CmdOrCtrl+W' }),
-        ...(mac ? [] : [sep, { role: 'quit' as const, label: t('menu.quit', { app: appName }) }]),
       ],
     },
-    editMenu(t, command),
+    editMenu(t, command, platform),
     {
       label: t('menu.view'),
       submenu: [
         command('reload', t('menu.reload'), { accelerator: 'CmdOrCtrl+R' }),
-        command('toggle-sidebar', t('menu.toggleSidebar'), { accelerator: mac ? 'Ctrl+Cmd+S' : 'Ctrl+Shift+S' }),
+        command('toggle-sidebar', t('menu.toggleSidebar'), { accelerator: 'Ctrl+Cmd+S' }),
         sep,
         command('zoom-reset', t('menu.actualSize'), { accelerator: 'CmdOrCtrl+0' }),
         command('zoom-in', t('menu.zoomIn'), { accelerator: 'CmdOrCtrl+=' }),
         command('zoom-out', t('menu.zoomOut'), { accelerator: 'CmdOrCtrl+-' }),
         sep,
-        command('fullscreen', t('menu.fullscreen'), { accelerator: mac ? 'Ctrl+Cmd+F' : 'F11' }),
+        command('fullscreen', t('menu.fullscreen'), { accelerator: 'Ctrl+Cmd+F' }),
       ],
     },
     {
@@ -175,13 +247,14 @@ export function menuTemplate({
         sep,
         command('previous-tab', t('menu.previousTab'), { accelerator: 'CmdOrCtrl+Shift+[' }),
         command('next-tab', t('menu.nextTab'), { accelerator: 'CmdOrCtrl+Shift+]' }),
-        ...(mac ? [sep, { role: 'front' as const, label: t('menu.front') }] : []),
+        sep,
+        { role: 'front' as const, label: t('menu.front') },
       ],
     },
     {
       label: t('menu.help'),
       role: 'help' as const,
-      submenu: [...(mac ? [] : [command('check-updates', t('appUpdate.check'))]), command('logs', t('menu.logs')), command('doctor', t('menu.doctor'))],
+      submenu: [command('logs', t('menu.logs')), command('doctor', t('menu.doctor'))],
     },
   ];
 }
@@ -201,6 +274,7 @@ export function artifactMenuTemplate({
 }: Omit<MenuOptions, 'types'> & { appName: string }): DesktopMenuItem[] {
   const command = commandMaker(run, enabled);
   const mac = platform === 'darwin';
+  const title = titles(platform);
   return [
     ...(mac
       ? [
@@ -217,23 +291,23 @@ export function artifactMenuTemplate({
               { role: 'hideOthers' as const, label: t('menu.hideOthers') },
               { role: 'unhide' as const, label: t('menu.showAll') },
               sep,
-              { role: 'quit' as const, label: t('menu.quit', { app: appName }) },
+              quitItem(t, appName, platform),
             ],
           },
         ]
       : []),
     {
-      label: t('menu.file'),
+      label: title(t('menu.file'), 'F'),
       submenu: [
         command('reveal', t('menu.reveal'), { accelerator: 'CmdOrCtrl+Alt+R' }),
         sep,
         command('close-window', t('menu.closeWindow'), { accelerator: 'CmdOrCtrl+W' }),
-        ...(mac ? [] : [sep, { role: 'quit' as const, label: t('menu.quit', { app: appName }) }]),
+        ...(mac ? [] : [sep, quitItem(t, appName, platform)]),
       ],
     },
-    editMenu(t, command),
+    editMenu(t, command, platform),
     {
-      label: t('menu.view'),
+      label: title(t('menu.view'), 'V'),
       submenu: [
         command('reload', t('menu.reload'), { accelerator: 'CmdOrCtrl+R' }),
         sep,
@@ -244,15 +318,18 @@ export function artifactMenuTemplate({
         command('fullscreen', t('menu.fullscreen'), { accelerator: mac ? 'Ctrl+Cmd+F' : 'F11' }),
       ],
     },
-    {
-      label: t('menu.window'),
-      role: 'windowMenu' as const,
-      submenu: [
-        { role: 'minimize' as const, label: t('menu.minimize') },
-        { role: 'zoom' as const, label: t('menu.zoom') },
-        ...(mac ? [sep, { role: 'front' as const, label: t('menu.front') }] : []),
-      ],
-    },
+    mac
+      ? {
+          label: t('menu.window'),
+          role: 'windowMenu' as const,
+          submenu: [
+            { role: 'minimize' as const, label: t('menu.minimize') },
+            { role: 'zoom' as const, label: t('menu.zoom') },
+            sep,
+            { role: 'front' as const, label: t('menu.front') },
+          ],
+        }
+      : { label: title(t('menu.window'), 'W'), submenu: [{ role: 'minimize' as const, label: t('menu.minimize') }] },
   ];
 }
 

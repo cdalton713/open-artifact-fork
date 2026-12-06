@@ -177,7 +177,7 @@ export function TabBar({
         onReorder={(id, index) => void window.desktop.move(id, index - 1)}
         newMenu={newMenu}
         newTestId="tab-new"
-        menuItems={(tab) => [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }]}
+        menuItems={(tab) => (onInstallApp ? [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }] : [])}
         onPopupChange={onPopupChange}
       />
       <span id="connection" role="status" aria-live="polite" data-connected={String(!!state.connected)}>

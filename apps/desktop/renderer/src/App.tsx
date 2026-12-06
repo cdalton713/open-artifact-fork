@@ -63,7 +63,8 @@ export function App({ initial }: { initial: DesktopState }) {
   stateRef.current = state;
   const { locale, theme, platform } = state.look;
 
-  const t = useMemo(() => wordsFor(locale), [locale]);
+  // The words of this system too: File Explorer on Windows where macOS says the Finder.
+  const t = useMemo(() => wordsFor(locale, platform), [locale, platform]);
   // Before the store's first list: the type names the shared page has no word for are the app's.
   setTypeWords((id, title) => typeName(t, id, title));
   const store = useMemo(
@@ -228,14 +229,19 @@ export function App({ initial }: { initial: DesktopState }) {
     () => [
       { id: 'reveal', label: t('card.reveal'), icon: FOLDER_ICON, run: (artifact: PageArtifact) => artifactDo('reveal', artifact.id) },
       { id: 'move', label: t('card.move'), icon: MOVE_ICON, run: (artifact: PageArtifact) => artifactDo('move', artifact.id) },
-      {
-        id: 'install-app',
-        label: t('menu.installApp'),
-        icon: APP_ICON,
-        run: (artifact: PageArtifact) => setInstallFor({ id: artifact.id, title: artifact.title || artifact.id }),
-      },
+      // An artifact becomes an app of its own only on macOS.
+      ...(platform === 'darwin'
+        ? [
+            {
+              id: 'install-app',
+              label: t('menu.installApp'),
+              icon: APP_ICON,
+              run: (artifact: PageArtifact) => setInstallFor({ id: artifact.id, title: artifact.title || artifact.id }),
+            },
+          ]
+        : []),
     ],
-    [t, artifactDo],
+    [t, artifactDo, platform],
   );
 
   // The look and the language on the root, for the CSS.
@@ -290,7 +296,8 @@ export function App({ initial }: { initial: DesktopState }) {
     [store, t],
   );
   const titleOf = (tab: TabSnapshot) => store.getState().artifacts.find((a) => a.id === tab.id)?.title || tab.title || tab.id;
-  const installApp = useCallback((id: string, title: string) => setInstallFor({ id, title }), []);
+  const installOnMac = useCallback((id: string, title: string) => setInstallFor({ id, title }), []);
+  const installApp = platform === 'darwin' ? installOnMac : null;
   // The tabs with work not saved, named in the service panel's restart and stop questions.
   const unsavedNames = state.tabs.filter((tab) => tab.unsaved).map(titleOf);
   const front = state.tabs.find((tab) => tab.id === state.current);

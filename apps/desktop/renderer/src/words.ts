@@ -1343,13 +1343,64 @@ const en = {
 
 export const APP_WORDS = { zh, en };
 
-/** One language's words: the app's and the page's; English for a key the language lacks. */
-export function wordsFor(locale: string): Translate {
+/** The file manager's name, as Windows says it. */
+const EXPLORER = { zh: '在文件资源管理器中显示', en: 'Show in File Explorer' };
+
+/**
+ * Words that differ on Windows, over the language's own: the system's names (File Explorer, not the Finder; this PC;
+ * Exit, not Quit) and the words Windows' own menus use. Every key is one of `APP_WORDS`; a key one language does not
+ * need to change (the Chinese 「本机」 says no system) is left out of it.
+ */
+const WIN32_WORDS = {
+  zh: {
+    'settings.reveal': EXPLORER.zh,
+    'card.reveal': EXPLORER.zh,
+    'notice.reveal': EXPLORER.zh,
+    'installApp.reveal': EXPLORER.zh,
+    'agents.reveal': EXPLORER.zh,
+    'menu.reveal': '在文件资源管理器中显示作品文件夹',
+    'missing.body': '它可能在文件资源管理器里被移走、改名或删掉了。作品库里的记录还指着原来的位置：',
+    'menu.quit': '退出',
+    'menu.view': '查看',
+    'menu.copy': '复制',
+    'menu.pastePlain': '粘贴为纯文本',
+    'menu.reload': '重新加载标签',
+    'menu.actualSize': '重置缩放',
+    'menu.fullscreen': '全屏',
+  },
+  en: {
+    'settings.reveal': EXPLORER.en,
+    'card.reveal': EXPLORER.en,
+    'notice.reveal': EXPLORER.en,
+    'installApp.reveal': EXPLORER.en,
+    'agents.reveal': EXPLORER.en,
+    'menu.reveal': 'Show Artifact Folder in File Explorer',
+    'missing.body': 'It may have been moved, renamed or deleted in File Explorer. The library still points at where it was:',
+    'menu.quit': 'Exit',
+    'menu.pastePlain': 'Paste as Plain Text',
+    'menu.actualSize': 'Reset Zoom',
+    'menu.fullscreen': 'Full Screen',
+    'servers.local': 'This PC',
+    'settings.serverNone': 'No server yet; new artifacts stay on this PC',
+    'settings.serverManual': '{name} ({host}) · new artifacts stay on this PC until you publish them',
+  },
+};
+
+/** The words of a platform that has its own (`process.platform`): only Windows does; the app's are the Mac's. */
+export const PLATFORM_WORDS: Readonly<Record<string, { zh: Record<string, string>; en: Record<string, string> } | undefined>> = { win32: WIN32_WORDS };
+
+/**
+ * One language's words: the app's and the page's; English for a key the language lacks. `platform`
+ * (`process.platform`, the window's `look.platform`): the words of that system come first (`PLATFORM_WORDS`).
+ */
+export function wordsFor(locale: string, platform = ''): Translate {
   const app = locale === 'zh' ? zh : en;
   const page = locale === 'zh' ? pageZh : pageEn;
+  const system = (Object.hasOwn(PLATFORM_WORDS, platform) ? PLATFORM_WORDS[platform]?.[locale === 'zh' ? 'zh' : 'en'] : undefined) ?? {};
   return (key, params) =>
     fill(
-      (app as Record<string, string>)[key] ??
+      system[key] ??
+        (app as Record<string, string>)[key] ??
         (page as Record<string, string>)[key] ??
         (en as Record<string, string>)[key] ??
         (pageEn as Record<string, string>)[key] ??

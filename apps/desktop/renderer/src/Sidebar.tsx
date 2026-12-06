@@ -116,8 +116,12 @@ function RowMenu({ t, menu, onClose, artifactDo, onInstallApp }: DialogProps & {
       <div className="row-menu-rule" role="separator" />
       {item('row-reveal', t('card.reveal'), () => artifactDo('reveal', menu.id))}
       {item('row-move', t('card.move'), () => artifactDo('move', menu.id))}
-      <div className="row-menu-rule" role="separator" />
-      {item('row-install-app', t('menu.installApp'), () => onInstallApp(menu.id, menu.title))}
+      {onInstallApp && (
+        <>
+          <div className="row-menu-rule" role="separator" />
+          {item('row-install-app', t('menu.installApp'), () => onInstallApp(menu.id, menu.title))}
+        </>
+      )}
     </div>
   );
 }

@@ -55,8 +55,12 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   change their order (`desktop.move`; the main process keeps it, so ⌘⇧[ / ⌘⇧] follow it); ⌘⇧← / ⌘⇧→ (Ctrl+Shift
   elsewhere) moves the focused tab. A middle click, Delete or Backspace closes a tab. Tabs that do not fit go into the
   list behind ▾ (each with its type, a click brings it into the row next to the last tab shown, × or Delete closes it).
-  A tab's right-click menu has Install as App…, Close Tab, Close Other Tabs, Close Tabs to the Right and Close All Tabs
+  A tab's right-click menu has Install as App… (macOS only), Close Tab, Close Other Tabs, Close Tabs to the Right and Close All Tabs
   (each close asks about unsaved work as ⌘W does). The view of the tab in front is hidden while a menu is open.
+  When the window comes back (focus, restore, show), the tab in front is asked whether its page is hidden (in an
+  isolated world) and, only then, laid out again (`Tabs.wake`): on Windows a view made or shown while the window was
+  minimized or covered (an artifact an agent opened here, `--open`, a link) stayed hidden, a white tab, until the person
+  switched tabs.
 - **Unsaved work** (built on what each tab's Shell says of its saving: `saved` and `unsaved`): closing a tab (its ×,
   ⌘W, File ▸ Close Tab, the Shell's own `close`) with work not saved waits up to 3 s for the save, the tab saying
   "saving…"; saved, it closes; not saved, the window's page asks "<title> has changes that are not saved" with Close
@@ -174,6 +178,17 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   Help (the logs folder, Run doctor in the service panel). Its labels follow the app's language. The items for an
   artifact are greyed out while the Library tab is in front, the ones that need the service while it is not
   connected. Every item is a named command of the main process.
+- **On Windows** (and Linux) the window keeps the system's title bar and menu bar, with the app's icon. The menu
+  bar has no app menu: its titles have access keys (`&File`, `文件(&F)`: Alt+F opens File); File holds Settings…
+  `Ctrl+,` and Agent Plugins… above Close Tab `Ctrl+W` and Exit (`E&xit`, `退出(&X)`); Help ends with About Open
+  Artifacts (Electron's about panel, given the name, version and icon); Window has Minimize and Previous and Next Tab
+  `Ctrl+Shift+Tab` `Ctrl+Tab`. Redo is `Ctrl+Y` (`Ctrl+Shift+Z` on Linux), paste as plain text `Ctrl+Shift+V`, full
+  screen `F11`, the sidebar `Ctrl+Shift+S`. Not there: Install as App… (anywhere: menu bar, card, row and tab menus)
+  and Check for App Updates (app updates are macOS-only; Settings → Service & updates says so and leaves out the
+  automatic check and download switches). The words follow the system (`PLATFORM_WORDS` in `renderer/src/words.ts`):
+  Show in File Explorer / 在文件资源管理器中显示 where macOS says the Finder, This PC where it says This Mac, and the
+  Windows menus' own Chinese words (复制, 查看, 粘贴为纯文本). Scroll bars are thin and in the look's colours, and the
+  Chinese UI font is Microsoft YaHei UI.
 - **Show in Finder and Move Files To…**: also in a card's More menu (`cardActions` of the library page) and in a
   sidebar row's right-click menu, where it reads Move files to… (named apart from the library page's own Move to, which
   files the artifact in a library folder and moves no file). Move Files To… asks for a folder on disk, closes the artifact's tab once its work is saved, moves the
@@ -391,7 +406,8 @@ the app makes past this computer (the window's, the views', the thumbnails'), lo
 
 An artifact can be installed as a macOS app of its own (`src/installed-apps.ts`, `src/installed-apps-macos.ts`).
 **Install as App…** is in a card's More menu (through the library page's `cardActions`), a sidebar row's right-click
-menu, a tab's right-click menu and the File menu (for the tab in front). Each opens one dialog
+menu, a tab's right-click menu and the File menu (for the tab in front), on macOS only (elsewhere none of these is
+there). Each opens one dialog
 (`renderer/src/InstallAppDialog.tsx`), which asks `desktop.apps.state(id)` when it opens and shows:
 
 - **unavailable**: why (a development run, an artifact of a site, the artifact or its folder missing). A development

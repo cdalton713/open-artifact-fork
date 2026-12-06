@@ -123,14 +123,17 @@ export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateVie
           <SettingsButton variant="primary" data-testid="app-update-install" onClick={() => void act('install')}>{t('appUpdate.install')}</SettingsButton>
         )}
       </SettingsRow>
-      <SettingsRow label={t('appUpdate.autoCheck')} labelId="app-update-auto-check-label" hint={t('appUpdate.autoCheckHint')}>
-        <SettingsSwitch checked={view.autoCheck} aria-labelledby="app-update-auto-check-label" data-testid="app-update-auto-check"
-          onChange={(on) => void act('checking', on)} />
-      </SettingsRow>
-      <SettingsRow label={t('appUpdate.autoDownload')} labelId="app-update-auto-download-label" hint={t('appUpdate.autoDownloadHint')}>
-        <SettingsSwitch checked={view.autoDownload} aria-labelledby="app-update-auto-download-label" data-testid="app-update-auto-download"
-          onChange={(on) => void act('auto-download', on)} />
-      </SettingsRow>
+      {/* No updates for this system at all (Windows, Linux, an Intel Mac): nothing to check or download by itself. */}
+      {unavailable !== 'platform' && (<>
+        <SettingsRow label={t('appUpdate.autoCheck')} labelId="app-update-auto-check-label" hint={t('appUpdate.autoCheckHint')}>
+          <SettingsSwitch checked={view.autoCheck} aria-labelledby="app-update-auto-check-label" data-testid="app-update-auto-check"
+            onChange={(on) => void act('checking', on)} />
+        </SettingsRow>
+        <SettingsRow label={t('appUpdate.autoDownload')} labelId="app-update-auto-download-label" hint={t('appUpdate.autoDownloadHint')}>
+          <SettingsSwitch checked={view.autoDownload} aria-labelledby="app-update-auto-download-label" data-testid="app-update-auto-download"
+            onChange={(on) => void act('auto-download', on)} />
+        </SettingsRow>
+      </>)}
       {release && (
         <SettingsRow
           label={t('appUpdate.available', { version: release.version })}

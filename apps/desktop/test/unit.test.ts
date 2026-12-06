@@ -1138,9 +1138,9 @@ describe('the service panel and the runtime, as the page is sent them', async ()
 // ---- stage 1.5: downloads, offline, the menu, Move Files To… ----
 const { downloadAllowed, freeTarget, safeName, downloadsFolder } = await import('../src/downloads.ts');
 const { onThisComputer } = await import('../src/offline.ts');
-const { menuTemplate, newGroups, templateCommands } = await import('../src/menu.ts');
+const { accessKey, menuTemplate, newGroups, templateCommands } = await import('../src/menu.ts');
 const { moveArtifact, moveTarget } = await import('../src/move.ts');
-const { wordsFor } = await import('../renderer/src/words.ts');
+const { APP_WORDS, PLATFORM_WORDS, wordsFor } = await import('../renderer/src/words.ts');
 
 describe("the app's words beside the page's", async () => {
   const { APP_WORDS } = await import('../renderer/src/words.ts');
@@ -1443,6 +1443,82 @@ describe('the menu bar', () => {
     assert.equal(present(file.find((i) => i.id === 'new-dialog')).accelerator, 'CmdOrCtrl+N');
     assert.equal(present(sub(template, 'View').find((i) => i.id === 'zoom-in')).accelerator, 'CmdOrCtrl+=');
     assert.equal(present(sub(template, 'Open Artifacts').find((i) => i.id === 'settings')).accelerator, 'CmdOrCtrl+,');
+  });
+
+  it('on Windows: no app menu, access keys, Settings and Agent plugins in File, About in Help, Exit, Windows shortcuts', () => {
+    const win = (locale: string) => build(locale, { t: wordsFor(locale, 'win32'), platform: 'win32' });
+    const ids = (template: DesktopMenuItem[], label: string) =>
+      sub(template, label)
+        .filter((i) => i.type !== 'separator')
+        .map((i) => i.id ?? i.role);
+    const en = win('en');
+    assert.deepEqual(
+      en.map((m) => m.label),
+      ['&File', '&Edit', '&View', '&Window', '&Help'],
+    );
+    assert.deepEqual(
+      win('zh').map((m) => m.label),
+      ['文件(&F)', '编辑(&E)', '查看(&V)', '窗口(&W)', '帮助(&H)'],
+    );
+    // Settings and Agent plugins have no app menu to live in; Install as App… and app updates are macOS-only.
+    assert.deepEqual(ids(en, '&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
+    assert.deepEqual(ids(en, '&Window'), ['minimize', 'previous-tab', 'next-tab']);
+    assert.deepEqual(ids(en, '&Help'), ['logs', 'doctor', 'about']);
+    const file = sub(en, '&File');
+    assert.equal(present(file.find((i) => i.role === 'quit')).label, 'E&xit');
+    assert.equal(present(sub(win('zh'), '文件(&F)').find((i) => i.role === 'quit')).label, '退出(&X)');
+    assert.equal(present(file.find((i) => i.id === 'reveal')).label, 'Show Artifact Folder in File Explorer');
+    assert.equal(present(file.find((i) => i.id === 'settings')).accelerator, 'Ctrl+,');
+    const edit = sub(en, '&Edit');
+    assert.equal(present(edit.find((i) => i.id === 'edit:redo')).accelerator, 'Ctrl+Y');
+    assert.equal(present(edit.find((i) => i.id === 'edit:paste-plain')).accelerator, 'Ctrl+Shift+V');
+    assert.equal(present(edit.find((i) => i.id === 'edit:paste-plain')).label, 'Paste as Plain Text');
+    assert.equal(present(sub(win('zh'), '编辑(&E)').find((i) => i.id === 'edit:copy')).label, '复制');
+    assert.equal(present(sub(en, '&View').find((i) => i.id === 'fullscreen')).accelerator, 'F11');
+    assert.equal(present(sub(en, '&Window').find((i) => i.id === 'next-tab')).accelerator, 'Ctrl+Tab');
+    assert.equal(present(sub(en, '&Window').find((i) => i.id === 'previous-tab')).accelerator, 'Ctrl+Shift+Tab');
+    // Only roles Windows has: no Services, Hide, Zoom or Bring All to Front.
+    const roles: string[] = [];
+    const walk = (items: DesktopMenuItem[]) => items.forEach((i) => (i.role && roles.push(i.role), Array.isArray(i.submenu) && walk(i.submenu)));
+    walk(en);
+    assert.deepEqual(roles.sort(), ['minimize', 'quit']);
+    for (const name of templateCommands(en)) assert.ok(!['install-app', 'check-updates'].includes(name), name);
+    // Linux: the same menus with its own shortcut for Redo.
+    const linux = build('en', { platform: 'linux' });
+    assert.equal(present(sub(linux, '&Edit').find((i) => i.id === 'edit:redo')).accelerator, 'Shift+CmdOrCtrl+Z');
+    assert.equal(present(sub(linux, '&File').find((i) => i.role === 'quit')).label, 'Quit Open Artifacts');
+  });
+
+  it('access keys: the letter in the word, else after it', () => {
+    assert.equal(accessKey('File', 'F'), '&File');
+    assert.equal(accessKey('Exit', 'x'), 'E&xit');
+    assert.equal(accessKey('文件', 'F'), '文件(&F)');
+  });
+});
+
+describe("Windows' words", () => {
+  it("say File Explorer, this PC and Exit where macOS says the Finder, this Mac and Quit; the Mac's are unchanged", () => {
+    const winEn = wordsFor('en', 'win32');
+    const winZh = wordsFor('zh', 'win32');
+    for (const key of ['settings.reveal', 'card.reveal', 'notice.reveal', 'installApp.reveal', 'agents.reveal']) {
+      assert.equal(winEn(key), 'Show in File Explorer', key);
+      assert.equal(winZh(key), '在文件资源管理器中显示', key);
+      assert.equal(wordsFor('en')(key), 'Show in Finder', key);
+      assert.equal(wordsFor('en', 'darwin')(key), 'Show in Finder', key);
+    }
+    assert.equal(winEn('servers.local'), 'This PC');
+    assert.equal(winZh('servers.local'), '本机');
+    assert.equal(winEn('menu.quit', { app: 'Open Artifacts' }), 'Exit');
+    assert.equal(wordsFor('en', 'linux')('menu.quit', { app: 'Open Artifacts' }), 'Quit Open Artifacts');
+    assert.match(winEn('missing.body'), /File Explorer/);
+  });
+
+  it('every word of Windows is one of the app’s keys, in its language', () => {
+    for (const [platform, words] of Object.entries(PLATFORM_WORDS)) {
+      for (const lang of ['zh', 'en'] as const) {
+        for (const key of Object.keys(words?.[lang] ?? {})) assert.ok(Object.hasOwn(APP_WORDS[lang], key), `${platform} ${lang} ${key}`);
+      }
+    }
   });
 });
 

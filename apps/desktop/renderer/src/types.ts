@@ -17,4 +17,5 @@ export interface ArtifactMenu {
   y: number;
 }
 export type ArtifactAction = (act: 'reveal' | 'move' | 'relocate', id: string) => void;
-export type InstallApp = (id: string, title: string) => void;
+/** "Install as App…" of an artifact; null where it is not offered (it is macOS-only: `installed-apps.ts`). */
+export type InstallApp = ((id: string, title: string) => void) | null;

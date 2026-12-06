@@ -208,7 +208,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   if (profile.testMode && process.platform === 'darwin') app.dock?.hide();
   nativeTheme.themeSource = profile.theme ?? settings.get('theme');
   const locale = /^zh\b/i.test(app.getLocale() ?? '') ? 'zh' : 'en';
-  const t = wordsFor(locale);
+  const t = wordsFor(locale, process.platform);
   /** A reason of "needs repair", in words (its code when there are none). */
   const reasonWords = (code: string) => {
     const key = `installApp.repair.${code}`;
