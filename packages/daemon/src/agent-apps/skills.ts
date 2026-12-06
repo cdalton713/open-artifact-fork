@@ -9,7 +9,7 @@
  */
 
 import { renameSync, rmSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compareVersions } from '@openartifactsai/harness-kit';
 import { SKILL_GENERATED_BY, skillFileKey } from '@openartifactsai/protocol';
 import { installSkillFile } from '../cli-skill.ts';
@@ -31,20 +31,33 @@ export function tildePath(ctx: AgentsContext, path: string): string {
   return `~/${rel.split(sep).join('/')}`;
 }
 
-/** The folders a global copy can go to: `~/.agents/skills` first, then each profile's `skillsDir` (no repeats). */
+/**
+ * The folders a global copy can go to: `~/.agents/skills` first, then each profile's `skillsDir` (no repeats). Each
+ * one's `skill` is filled in by {@link skillsReport}.
+ */
 export function skillTargets(ctx: AgentsContext, profiles: AgentProfile[] | null): AgentSkillTarget[] {
-  const targets: AgentSkillTarget[] = [{ id: 'default', dir: join(ctx.userHome, '.agents', 'skills'), label: '~/.agents/skills' }];
+  const dir = join(ctx.userHome, '.agents', 'skills');
+  const targets: AgentSkillTarget[] = [{ id: 'default', dir, label: '~/.agents/skills', display: tildePath(ctx, dir), title: null, skill: null }];
   for (const profile of profiles ?? []) {
     if (!profile.skillsDir) continue;
     const dir = resolve(expandTilde(ctx, profile.skillsDir));
     if (targets.some((target) => samePath(target.dir, dir))) continue;
-    targets.push({ id: profile.name, dir, label: `${profile.title} (${tildePath(ctx, dir)})` });
+    targets.push({ id: profile.name, dir, label: `${profile.title} (${tildePath(ctx, dir)})`, display: tildePath(ctx, dir), title: profile.title, skill: null });
   }
   return targets;
 }
 
+/** A copy older than the version carried here, which `agents skill update` brings to it. */
+export const skillUpdatable = (skill: SkillInstall): boolean => skill.state === 'outdated' || skill.state === 'legacy';
+
+/** A project copy's project: `project` when the ledger names it, else the folder three up (`<project>/<a>/<b>/open-artifacts`). */
+function projectPlace(ctx: AgentsContext, path: string, project: string | null): NonNullable<SkillInstall['project']> {
+  const dir = project ?? projectOf(path);
+  return { dir, display: tildePath(ctx, dir), subdir: relative(dir, dirname(path)).split(sep).join('/') };
+}
+
 /** What a folder holds, when it is a copy of the skill. */
-function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'], managed: boolean): SkillInstall | null {
+function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'], managed: boolean, project: string | null = null): SkillInstall | null {
   if (!present(path)) return null;
   const runtime = text(record(readJsonFile(join(path, 'vendor', 'runtime.json')))?.version);
   const said = skillFileKey(readText(join(path, 'SKILL.md')) ?? '', SKILL_GENERATED_BY);
@@ -61,7 +74,7 @@ function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'],
             const order = compareVersions(version, ctx.version);
             return order === 0 ? 'current' : order < 0 ? 'outdated' : 'newer';
           })();
-  return { path, form: runtime ? 'full' : 'light', scope, version, state, managed };
+  return { path, form: runtime ? 'full' : 'light', scope, version, state, managed, display: tildePath(ctx, path), project: scope === 'project' ? projectPlace(ctx, path, project) : null };
 }
 
 /** Every copy of the skill found: the ledger's, then the known skills folders'. */
@@ -71,7 +84,7 @@ export function findSkills(ctx: AgentsContext, profiles: AgentProfile[] | null):
   const add = (skill: SkillInstall | null): void => {
     if (skill && !found.some((other) => samePath(other.path, skill.path))) found.push(skill);
   };
-  for (const entry of ledger) add(skillAt(ctx, entry.path, entry.scope, true));
+  for (const entry of ledger) add(skillAt(ctx, entry.path, entry.scope, true, entry.project ?? null));
   for (const target of skillTargets(ctx, profiles)) {
     for (const name of [PLUGIN_NAME, LEGACY_NAME]) {
       const path = join(target.dir, name);
@@ -95,10 +108,14 @@ export function mcpSnippet(skill: SkillInstall | null): AgentMcpSnippet | null {
   return { command: 'node', args, json: JSON.stringify({ mcpServers: { 'open-artifacts': { command: 'node', args } } }, null, 2) };
 }
 
-/** `agents skill list`. */
+/** `agents skill list`: every copy, every global folder with the copy in it, and how many can be updated. */
 export function skillsReport(ctx: AgentsContext, profiles: AgentProfile[] | null): AgentSkillsReport {
   const skills = findSkills(ctx, profiles);
-  return { skills, skillTargets: skillTargets(ctx, profiles), mcp: mcpSnippet(globalSkill(skills, ctx)) };
+  const targets = skillTargets(ctx, profiles).map((target) => {
+    const index = [PLUGIN_NAME, LEGACY_NAME].map((name) => skills.findIndex((skill) => samePath(skill.path, join(target.dir, name)))).find((i) => i >= 0);
+    return { ...target, skill: index ?? null };
+  });
+  return { skills, skillTargets: targets, skillUpdates: skills.filter(skillUpdatable).length, mcp: mcpSnippet(globalSkill(skills, ctx)) };
 }
 
 /** Where a skill install goes. */
@@ -121,6 +138,8 @@ interface Work {
   swaps: FolderSwap[];
   stopped: boolean;
   options: SkillActionOptions;
+  /** A project copy's project, as the ledger names it. */
+  project?: string;
 }
 
 async function step<T>(work: Work, label: AgentStep['label'], run: () => Promise<T> | T): Promise<T> {
@@ -190,7 +209,8 @@ const lightCli = (ctx: AgentsContext, path: string): string => `node ${tildePath
 /** Ends a skill action: keep or undo, the ledger, the daemon, and the result. */
 async function finish(work: Work, path: string, done: (skill: SkillInstall | null) => boolean, ledger: (skills: LedgerSkill[], skill: SkillInstall | null) => LedgerSkill[], next: AgentMessage[], error: AgentsError | null, scope: SkillInstall['scope']): Promise<AgentsActionResult> {
   const { ctx } = work;
-  let skill = skillAt(ctx, path, scope, true);
+  const project = work.project ?? null;
+  let skill = skillAt(ctx, path, scope, true, project);
   const ok = !error && done(skill);
   if (ok) {
     for (const swap of work.swaps) swap.commit();
@@ -203,7 +223,7 @@ async function finish(work: Work, path: string, done: (skill: SkillInstall | nul
         // put back what can be
       }
     }
-    skill = skillAt(ctx, path, scope, readLedger(ctx).skills.some((entry) => samePath(entry.path, path)));
+    skill = skillAt(ctx, path, scope, readLedger(ctx).skills.some((entry) => samePath(entry.path, path)), project);
   }
   if (work.stopped) {
     await step(work, 'step-daemon-ensure', () => ctx.daemon.ensure()).catch(() => undefined);
@@ -234,6 +254,7 @@ export async function installSkill(ctx: AgentsContext, place: SkillPlace, option
   }
   const project = resolve(expandTilde(ctx, place.project));
   const path = join(project, place.subdir ?? PROJECT_SKILLS, PLUGIN_NAME);
+  work.project = project;
   let error: AgentsError | null = null;
   let cli: string | undefined;
   try {
@@ -257,31 +278,42 @@ export async function installSkill(ctx: AgentsContext, place: SkillPlace, option
   } catch (thrown) {
     error = asAgentsError(thrown);
   }
-  return finish(work, path, isCurrent, (skills, skill) => [...skills, ...record_(ctx, skill, cli ? { cli } : {})], next, error, 'project');
+  return finish(work, path, isCurrent, (skills, skill) => [...skills, ...record_(ctx, skill, { ...(cli ? { cli } : {}), project })], next, error, 'project');
 }
 
-/** `agents skill update <path>`: a copy found here brought to this version, in its own form. */
+/**
+ * `agents skill update <path>`: a copy found here brought to this version, in its own form. A copy under the old name
+ * (`open-artifact`) is written under the new one beside it, and the old folder removed.
+ */
 export async function updateSkill(ctx: AgentsContext, target: string, options: SkillActionOptions = {}): Promise<AgentsActionResult> {
   const work: Work = { ctx, steps: [], swaps: [], stopped: false, options };
   const { path, skill, entry } = locateSkill(ctx, target);
   const scope = skill?.scope ?? 'global';
+  const project = entry?.project ?? skill?.project?.dir;
+  if (project) work.project = project;
+  const dest = skill?.state === 'legacy' ? join(dirname(path), PLUGIN_NAME) : path;
   let error: AgentsError | null = null;
   const next: AgentMessage[] = [];
   try {
     if (!skill) throw new AgentsError('skill_not_found', { path });
     if (skill.state === 'dev') throw new AgentsError('dev_install', { path }, 'Update it with the tool that linked it.');
-    if (skill.form === 'full') await writeFull(work, path);
+    if (skill.form === 'full') await writeFull(work, dest);
     else {
       const global = globalSkill(findSkills(ctx, safeProfiles(ctx)), ctx);
       const cli = entry?.cli ?? (global ? lightCli(ctx, global.path) : null);
       if (!cli) throw new AgentsError('skill_not_found', { path: join(ctx.userHome, '.agents', 'skills', PLUGIN_NAME) }, 'Install the global copy first: open-artifacts agents skill install --global');
-      await writeLight(work, path, cli, projectOf(path));
+      await writeLight(work, dest, cli, project ?? projectOf(path));
       if (global) next.push({ code: 'install-global-first', args: { path: global.path } });
+    }
+    if (dest !== path) {
+      if (skill.form === 'full') await freeFolder(work, path);
+      work.swaps.push(await step(work, 'step-remove-legacy-folder', () => removeFolder(ctx, path)));
     }
   } catch (thrown) {
     error = asAgentsError(thrown);
   }
-  return finish(work, path, isCurrent, (skills, after) => [...skills, ...record_(ctx, after, entry?.cli ? { cli: entry.cli } : {})], next, error, scope);
+  const extra: Partial<LedgerSkill> = { ...(entry?.cli ? { cli: entry.cli } : {}), ...(project ? { project } : {}) };
+  return finish(work, dest, isCurrent, (skills, after) => [...skills.filter((other) => !samePath(other.path, path)), ...record_(ctx, after, extra)], next, error, scope);
 }
 
 /** `agents skill remove <path>`. */

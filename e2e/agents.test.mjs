@@ -10,7 +10,8 @@
 //  (d) uninstall everything: the apps' registries are empty again and the managed folder holds nothing of theirs.
 //  (e) migrate from the name before 0.23 (Codex from a checkout, Cursor copied by hand) and remove a leftover old
 //      marketplace (Claude Code).
-//  (f) skills: a global whole copy, a light project copy that runs it by a `~` path, list and remove.
+//  (f) skills: a global whole copy, a light project copy that runs it by a `~` path, list (every global folder, installed
+//      or not) and remove.
 //  (g) inside an agent session (CLAUDECODE set) every change is refused and nothing is changed.
 //  (h) `agents prepare hermes` assembles <home>/agent-plugins/hermes (the built wrapper, its skill, byte for byte), the guide
 //      names it, a link to it makes the plugin `current` and `managed`, and `doctor --harness hermes` reads the same.
@@ -261,6 +262,16 @@ describe('open-artifacts agents', { skip }, () => {
     const listed = (await agents(['skill', 'list', '--json'])).json;
     assert.deepEqual(listed.skills.map(s => [s.scope, s.form, s.state]), [['global', 'full', 'current'], ['project', 'light', 'current']]);
     assert.deepEqual(listed.mcp.args, [path.join(global, 'scripts', 'open-artifacts.mjs'), 'mcp']);
+    // Every global folder with the copy in it, by its place in skills; the project copy with its project.
+    assert.equal(listed.skillTargets[0].id, 'default');
+    assert.equal(listed.skillTargets[0].skill, 0);
+    assert.ok(listed.skillTargets.slice(1).every(t => t.skill === null && t.title), JSON.stringify(listed.skillTargets));
+    assert.deepEqual(listed.skills[1].project, { dir: project, display: listed.skills[1].project.display, subdir: '.agents/skills' });
+    assert.equal(listed.skillUpdates, 0);
+    const text = await agents(['skill', 'list']);
+    assert.match(text.stdout, /^ {2}~\/\.agents\/skills \(shared\) {2}current /m);
+    assert.match(text.stdout, /^ {2}\S+ \(Claude Code\) {2}not installed$/m);
+    assert.match(text.stdout, /^Projects:\n {2}\S+ \(\.agents\/skills\) {2}current \S+, light$/m);
     const removed = await agents(['skill', 'remove', path.join(project, '.agents', 'skills', 'open-artifacts'), '--json']);
     assert.equal(removed.code, 0, removed.stdout + removed.stderr);
     assert.equal(fs.existsSync(path.join(project, '.agents', 'skills', 'open-artifacts')), false);

@@ -4,7 +4,7 @@
  *
  *   { "version": 1,
  *     "apps":   { "<app>": { "version", "method", "path", "at" } },
- *     "skills": [ { "path", "form", "scope", "version", "at", "cli"? } ] }
+ *     "skills": [ { "path", "form", "scope", "version", "at", "cli"?, "project"? } ] }
  *
  * Read by the list (a missing or broken file is an empty one); written only by an action.
  */
@@ -22,7 +22,7 @@ export interface LedgerApp {
   at: string;
 }
 
-/** One skill copy's record (`cli`: the command a light copy's SKILL.md runs). */
+/** One skill copy's record (`cli`: the command a light copy's SKILL.md runs; `project`: a project copy's project). */
 export interface LedgerSkill {
   path: string;
   form: SkillInstall['form'];
@@ -30,6 +30,7 @@ export interface LedgerSkill {
   version: string;
   at: string;
   cli?: string;
+  project?: string;
 }
 
 /** The file. */
@@ -61,6 +62,7 @@ export function readLedger(ctx: AgentsContext): Ledger {
       version: text(skill.version) ?? '',
       at: text(skill.at) ?? '',
       ...(text(skill.cli) ? { cli: text(skill.cli)! } : {}),
+      ...(text(skill.project) ? { project: text(skill.project)! } : {}),
     });
   }
   return { version: 1, apps, skills };

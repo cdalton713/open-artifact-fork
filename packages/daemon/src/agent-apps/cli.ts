@@ -169,11 +169,26 @@ function listText(report: AgentsReport): string {
   return lines.join('\n').replace(/\n+$/, '');
 }
 
-function skillsText(report: Pick<AgentSkillsReport, 'skills' | 'skillTargets' | 'mcp'>): string {
-  const lines = ['Skill copies:'];
-  if (!report.skills.length) lines.push('  none');
-  for (const skill of report.skills) lines.push(`  ${skill.path}  ${skill.form}, ${skill.scope}, ${skill.state}${skill.version ? ` ${skill.version}` : ''}${skill.managed ? '' : ' (not installed here)'}`);
-  lines.push(`Global skill folders: ${report.skillTargets.map((target) => target.dir).join(', ')}`);
+function skillsText(report: Pick<AgentSkillsReport, 'skills' | 'skillTargets' | 'skillUpdates' | 'mcp'>): string {
+  const copy = (skill: AgentSkillsReport['skills'][number]): string =>
+    `${skill.state}${skill.version ? ` ${skill.version}` : ''}, ${skill.form}${skill.managed ? '' : ' (not installed here)'}`;
+  const lines = ['Skill in the global folders:'];
+  for (const target of report.skillTargets) {
+    const skill = target.skill === null ? null : report.skills[target.skill];
+    lines.push(`  ${target.display} (${target.title ?? 'shared'})  ${skill ? copy(skill) : 'not installed'}`);
+  }
+  const shown = new Set(report.skillTargets.map((target) => target.skill));
+  const others = report.skills.filter((_, i) => !shown.has(i));
+  const projects = others.filter((skill) => skill.scope === 'project');
+  const elsewhere = others.filter((skill) => skill.scope !== 'project');
+  if (elsewhere.length) {
+    lines.push('Other global copies:');
+    for (const skill of elsewhere) lines.push(`  ${skill.display}  ${copy(skill)}`);
+  }
+  lines.push('Projects:');
+  if (!projects.length) lines.push('  none');
+  for (const skill of projects) lines.push(`  ${skill.project?.display ?? skill.display}${skill.project ? ` (${skill.project.subdir})` : ''}  ${copy(skill)}`);
+  if (report.skillUpdates) lines.push(`${report.skillUpdates} cop${report.skillUpdates === 1 ? 'y' : 'ies'} can be updated: open-artifacts agents skill update <path>`);
   if (report.mcp) lines.push(`MCP server: ${[report.mcp.command, ...report.mcp.args].join(' ')}`);
   return lines.join('\n');
 }

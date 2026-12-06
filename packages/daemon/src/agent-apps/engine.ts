@@ -214,7 +214,7 @@ export async function listAgents(ctx: AgentsContext): Promise<AgentsReport> {
   for (const driver of AGENT_DRIVERS) apps.push((await inspect(ctx, driver, { profiles })).status);
   const node = await probeNode(ctx);
   const skills = skillsReport(ctx, profiles);
-  return { version: ctx.version, node, apps, skills: skills.skills, skillTargets: skills.skillTargets, mcp: skills.mcp };
+  return { version: ctx.version, node, apps, skills: skills.skills, skillTargets: skills.skillTargets, skillUpdates: skills.skillUpdates, mcp: skills.mcp };
 }
 
 /** `agents guide <app>`: the steps to do it by hand. */

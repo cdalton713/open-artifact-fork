@@ -64,6 +64,8 @@ export interface AgentsReport {
   skills: SkillInstall[];
   /** Folders a whole copy of the skill can go to (`agents skill install --global --dir <dir>`); the first is the default. */
   skillTargets: AgentSkillTarget[];
+  /** How many of `skills` are older than the version carried here (`outdated` or `legacy`): `agents skill update`. */
+  skillUpdates: number;
   /** A server entry an MCP client can be given (the global skill's command line), or `null` before it is installed. */
   mcp: AgentMcpSnippet | null;
 }
@@ -108,6 +110,10 @@ export interface SkillInstall {
   state: 'current' | 'outdated' | 'newer' | 'legacy' | 'dev';
   /** Installed by this engine (`installs.json` lists it). */
   managed: boolean;
+  /** `path` as `~/…` when it is under the home folder. */
+  display: string;
+  /** A project copy's project: its folder (and as `~/…`), and the skills folder in it the copy is under (`.agents/skills`). */
+  project: { dir: string; display: string; subdir: string } | null;
 }
 
 /** A folder the global skill can go to. */
@@ -116,6 +122,12 @@ export interface AgentSkillTarget {
   id: string;
   dir: string;
   label: string;
+  /** `dir` as `~/…` when it is under the home folder. */
+  display: string;
+  /** The agent the folder belongs to (`null`: `~/.agents/skills`, read by many). */
+  title: string | null;
+  /** The copy of the skill in it, as its index in `skills` (the current name's, else the old name's), or `null`. */
+  skill: number | null;
 }
 
 /** What an MCP client is given to run Open Artifacts. */
@@ -167,6 +179,7 @@ export interface AgentGuide {
 export interface AgentSkillsReport {
   skills: SkillInstall[];
   skillTargets: AgentSkillTarget[];
+  skillUpdates: number;
   mcp: AgentMcpSnippet | null;
 }
 
