@@ -14,7 +14,9 @@
 
 https://github.com/user-attachments/assets/0d141d5a-5176-4ddd-af0d-51c0df259363
 
-すべてはあなたのコンピューター上で動きます。アカウントもアップロードも不要で、特定のモデルやベンダーにも依存しません。
+すべてはあなたのコンピューター上で動きます。アカウントもアップロードも不要で、特定のモデルやベンダーにも依存しません。モデルに文章を書かせるページやエディター
+（答えを採点するクイズ、数式を提案する Sheets など）は、あなたが選んで許可した提供元を使います。自分の API キーか、すでにコンピューターにある
+エージェントアプリです。ページは MCP コネクターのツールも呼び出せますが、ツールごとに許可が必要です（[設定](docs/settings.md#models-permissions-and-connectors)）。
 
 ```
   you ──"/open-artifacts slides a 6-slide pitch"──▶ agent (Claude Code, Codex, Cursor, Copilot, …)
@@ -34,6 +36,8 @@ https://github.com/user-attachments/assets/0d141d5a-5176-4ddd-af0d-51c0df259363
 - [Open Artifacts とは](docs/overview.md) — 基本的な考え方、主な利点、クイックスタート。
 - [Artifact タイプの概要](docs/artifact-types.md) — 9 つのタイプの比較、選び方、保存モデル。
 - [エージェントによる Open Artifacts の使い方](docs/agent-guide.md) — MCP ツール、CLI でのフォールバック、ワークフローのライフサイクル、コメント、安全上のルール。
+- [設定と Artifact の保存場所](docs/settings.md) — プロジェクト内か `~/OpenArtifacts` か、その選び方、そして `open-artifacts config`。
+- [ライブラリページとフォルダー](docs/library.md) — ライブラリページで Artifact をフォルダーに分け、フォルダーをサイトで共有します（このフォルダーはディスク上のフォルダーではありません）。
 
 ### エージェント製品を作っていますか？
 
@@ -48,15 +52,15 @@ Artifact をその一部にできます。エージェントは自身のツー�
 
 | タイプ | 得られるもの | フォルダーの目印 | エクスポート | ガイド |
 |---|---|---|---|---|
-| **Slides** | 1920×1080（または 4:3）のデッキ：スライドレール、一覧表示、スピーカーノート、ビルド、トランジション、プレゼンターモード | `project/deck.json` | PDF, PPTX, HTML, PNG | [ガイド](docs/types/slides.md) · [SKILL](artifact-types/slides/SKILL.md) |
+| **Slides** | 1920×1080（または 4:3）のデッキ：スライドレール、一覧表示、スピーカーノート、ビルド、トランジション、プレゼンターモード、多角形の画像フレーム | `project/deck.json` | PDF, PPTX, HTML, PNG | [ガイド](docs/types/slides.md) · [SKILL](artifact-types/slides/SKILL.md) |
 | **Design** | ライブな `.dc.html` アートボードを並べた無限キャンバス：画面、コンポーネント、クリックで遷移するプロトタイプ、メモ、ページ | `project/canvas.json` | PNG, JPEG, PDF, HTML | [ガイド](docs/types/design.md) · [SKILL](artifact-types/design/SKILL.md) |
 | **Design System** | ブランドブック：トークン、コントラストチェック付きの色、書体見本、ライブなコンポーネントプレビュー、アセット。デザイン、デッキ、ダッシュボード、映像にインストールできます | `project/design-system.json` | — | [ガイド](docs/types/design-system.md) · [SKILL](artifact-types/design-system/SKILL.md) |
-| **Whiteboard** | 共有の無限ボード：付箋、図形、矢印、手書き、画像、表、埋め込み、ライブカーソル、タイマー | `db/board/meta.json` | PNG | [ガイド](docs/types/whiteboard.md) · [SKILL](artifact-types/whiteboard/SKILL.md) |
-| **Sheets** | 共有のスプレッドシート：複数のシート、本格的な数式エンジン、数値の書式、罫線、セルの結合、フィルター付きのテーブル、ドロップダウン、チェックボックス、条件付き書式、行の固定とグループ化、セルからのグラフ、CSV のインポート、セルの履歴 | `sheet/sheet.json` | XLSX, CSV | [ガイド](docs/types/sheets.md) · [SKILL](artifact-types/sheets/SKILL.md) |
+| **Whiteboard** | 共有の無限ボード：付箋、図形、矢印、手書き、画像、表、埋め込み、ライブカーソル、タイマー | `db/board/meta.json` | PNG, GIF, MP4 | [ガイド](docs/types/whiteboard.md) · [SKILL](artifact-types/whiteboard/SKILL.md) |
+| **Sheets** | 共有のスプレッドシート：複数のシート、本格的な数式エンジン、数値の書式、罫線、セルの結合、フィルター付きのテーブル、ドロップダウン、チェックボックス、条件付き書式、行の固定とグループ化、セルからのグラフ、CSV のインポート、セルの履歴、自分のモデルを使って言葉から作る数式・ルール・グラフ | `sheet/sheet.json` | XLSX, CSV | [ガイド](docs/types/sheets.md) · [SKILL](artifact-types/sheets/SKILL.md) |
 | **Data** | ライブなダッシュボードやレポート：CSV/JSON/テキストのアップロード、ライブな MCP コネクターのクエリ、計算から作るデータセットを、プレーンな HTML/CSS/d3 のページで描画します。Sources で各数値の出どころを確認でき、フィルター、手動での編集、リミックスの下書きにも対応しています | `db/dash/meta.json` | PDF, HTML, JSON | [ガイド](docs/types/data.md) · [SKILL](artifact-types/data/SKILL.md) |
 | **Docs** | タブで構成されるリビングドキュメント：見出し、リスト、表、画像、日付、メンション、ドロップダウン。承認または却下できる編集の提案、コメント、タブごとのバージョン履歴。Markdown、Word、PDF をインポートできます | `doc/doc.json` | Markdown, Word, PDF, HTML | [ガイド](docs/types/docs.md) · [SKILL](artifact-types/docs/SKILL.md) |
 | **Motion** | 短いアニメーション映像：時間から描画される HTML/CSS/JS のシーン、生成された音楽、粗編集から完成版まで、字幕とナレーション。文字、色、フォント、カット、スタイルを手で変更でき、コメントは特定の瞬間やフレーム内の位置に固定できます | `db/film/meta.json` | MP4, GIF, HTML, ZIP | [ガイド](docs/types/motion.md) · [SKILL](artifact-types/motion/SKILL.md) |
-| **Page** | エージェントがまるごと書く自由な HTML ページ：ウィジェット、ツール、ミニゲーム、解説ページ。宣言したランタイム機能（共有データベース、アップロード、コメント、ライブメッセージ）を使えます。セルフホストの Node サイトや Cloudflare サイトにも公開できます | `index.html` | — | [ガイド](docs/types/page.md) · [SKILL](artifact-types/page/SKILL.md) |
+| **Page** | エージェントがまるごと書く自由な HTML ページ：ウィジェット、ツール、ミニゲーム、解説ページ。宣言したランタイム機能（共有データベース、アップロード、コメント、ライブメッセージ、選んだモデル、コネクターのツール）を使えます。セルフホストの Node サイトや Cloudflare サイトにも公開できます | `index.html` | — | [ガイド](docs/types/page.md) · [SKILL](artifact-types/page/SKILL.md) |
 
 各タイプのフォルダーは自己完結した skill です。`SKILL.md` はエージェントにその書き方を伝え、`reference/` は
 ファイル形式を説明し、`artifact-type.json` はホストに向けてタイプを記述し、`scripts/`（ビルド後）には CLI とエディターが入っています。
@@ -72,16 +76,18 @@ Artifact をその一部にできます。エージェントは自身のツー�
 
 すでに Open Artifacts がある場合は、Open Artifacts 自身が持っているプラグインを使って、これを代わりに任せることもできます（ダウンロードは不要で、オフラインでも動きます）。
 Open Artifacts Desktop（サイドバーの **Agent plugins**）またはコマンドライン（`npm install -g @openartifactsai/cli`）を使うと、コンピューター上のエージェントアプリを見つけ、
-それぞれのプラグインのバージョンを表示し、Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor、Antigravity のプラグインをインストール、更新、削除できます。
+それぞれのプラグインのバージョンを表示し、Claude Code、Codex、GitHub Copilot CLI、Grok Build、Cursor、Antigravity、Hermes、Devin、Pi、OMP、
+DeepSeek Harness（macOS ではそのアプリ、または PATH 上の npm の `dsh`）、そして macOS では Orca のプラグインをインストール、更新、削除できます。
 
 ```bash
 open-artifacts agents list
 open-artifacts agents install claude-code
 ```
 
-そのほかのアプリ（Hermes、Devin、Pi、OMP、DeepSeek Harness、Orca、ZCode）では、読み取れる状態を表示し、手順（`open-artifacts agents guide <app>`）を示すので、それに従って操作します。
-Hermes、Devin、ZCode では、使うプラグインフォルダーも用意できます（`open-artifacts agents prepare <app>`）。下の表は、もう一つの方法で、各プラグイン専用のリポジトリーからアプリ自身のコマンドでインストールします。
-1 台のコンピューターでは、どちらか一方に統一してください。切り替えたときの動作は [Install and upgrade](plugins/README.md#install-and-upgrade) にあります。
+Orca は、プラグインに何を許可するかを一度だけ確認します。Desktop ではその場で尋ね、コマンドラインでは `--approve <fingerprint>` を付けて
+もう一度実行するよう案内します。ZCode は自分のプラグインストアからしかプラグインをインストールしないため、`open-artifacts agents guide zcode`
+が手順を表示し、`open-artifacts agents prepare zcode` がその手順で使うフォルダーを用意します。下の表は、もう一つの方法で、各プラグイン専用のリポジトリーからアプリ自身のコマンドでインストールします。
+1 台のコンピューターでは、どちらか一方に統一してください。切り替えたときの動作も含め、詳しくは [Install and upgrade](plugins/README.md#install-and-upgrade) にあります。
 
 | エージェントアプリ | インストール |
 |---|---|
@@ -96,7 +102,7 @@ Hermes、Devin、ZCode では、使うプラグインフォルダーも用意で
 | [Devin](plugins/devin/README.md)（CLI、Devin Desktop） | `devin plugins install openartifactsai/open-artifacts-devin` を実行し、新しいセッションを始めます。 |
 | [Orca](plugins/orca/README.md)（1.4.276 以降） | 各エージェント自身のプラグインと併用します。`orca plugin install https://github.com/openartifactsai/open-artifacts-orca` を実行し、表示されるアクセス権を確認してから、出力された `--approve <fingerprint>` を付けてもう一度実行します。 |
 | [Web 版の ChatGPT](plugins/chatgpt/README.md) | 展開した `chatgpt/` フォルダーにあるビルド済みのコネクターを実行し、HTTPS で接続します。 |
-| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | Plugins で **Add plugin** を選び、npm パッケージとして `dsh-open-artifacts` を入力します。CLI では、Web プロファイル向けに `dsh plugin --profile web add dsh-open-artifacts` を実行します。 |
+| [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | Plugins で **Add plugin** を選び、npm パッケージとして `dsh-open-artifacts` を入力します。CLI では、Web プロファイル向けに `dsh plugin --profile web add dsh-open-artifacts` を実行します（dsh をインストールしていない場合は `npx -p @deepseek-ai/dsh dsh plugin --profile web add dsh-open-artifacts`。pnpm が必要です）。 |
 | [Pi](plugins/pi/README.md) | `pi install npm:pi-open-artifacts` を実行してから、Pi の新しいセッションを始めます。 |
 | [OMP](plugins/omp/README.md) | `omp plugin install npm:omp-open-artifacts` を実行してから、OMP の新しいセッションを始めます。 |
 | [Hermes Agent](plugins/hermes/README.md) | `https://github.com/openartifactsai/open-artifacts-hermes` を `~/.hermes/plugins/open-artifacts` としてクローンし、`hermes plugins enable open-artifacts` を実行してから、`hermes config set plugins.entries.open-artifacts.allow_gateway_injection true` でターンの開始を許可します。 |
@@ -145,7 +151,7 @@ npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
 `npx skills update` でアップグレードします。Open Artifacts 自身でも skill をインストールできます。`open-artifacts agents skill install --global`（`~/.agents/skills` に完全なコピー）、
-または `open-artifacts agents skill install --project <folder>`（プロジェクトに完全なコピー、約 70 MB で git には入れない。`--light` ならグローバルのコピーを実行する小さな `SKILL.md` だけで、コミットしても安全）です。
+または `open-artifacts agents skill install --project <folder>`（プロジェクトに完全なコピー、約 70 MB で git には入れない。`--light` ならグローバルのコピーを実行する小さな `SKILL.md` だけで、コミットしても安全。`--link .claude/skills` を付けると Claude Code も同じコピーを読みます）です。
 詳しくは [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill) を参照してください。各リリースは [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
 にコミットされ、`vX.Y.Z` タグが付きます。Skills CLI を使わない場合は、展開したプラグインバンドルから
 `codex/skills/open-artifacts/` をエージェントの skill ディレクトリにコピーします。展開したバンドルのルートで、次を試せます。
@@ -175,7 +181,8 @@ CLI を実行すると、一覧がすべて表示されます。
 - [自宅やオフィスのネットワークで](docs/hosting-lan.md): ドメインなし、プレーンな http。
 - [ドメイン付きの自分のサーバーで](docs/hosting-server.md): Caddy を使った Docker Compose、サインインのプロバイダー、AWS。
 - [Cloudflare で](docs/hosting-cloudflare.md): D1 と Durable Objects を使う Worker。
-- [コンピューターとエージェントをつなぐ](docs/connecting-agents.md): `open-artifacts remote add`、公開、
+  - [GitHub Actions からデプロイする](docs/hosting-cloudflare.md#deploy-from-github-actions): 同じサイトをテンプレートリポジトリーから。
+- [コンピューターとエージェントをつなぐ](docs/connecting-agents.md): `open-artifacts site add`（または `remote add`）、公開、
   新しい Artifact の自動公開、インストール時のプリセット、リモート MCP、ダッシュボードのデータ。
 - [プラグイン](docs/plugins.md): 会社のサインイン、独自のサービスからの権限、ルール、イベント、
   招待メール。プラグインの使い方と書き方。
@@ -195,6 +202,12 @@ node scripts/build-plugins.mjs
 ```
 
 ローカルでプラグインを開発するときは、インストールガイドで展開したフォルダーを使う箇所で `dist/plugins/` を使ってください。
+
+最新のローカルソースから Desktop をホットアップデート付きで動かすには、リポジトリーのルートで `npm run desktop` を実行します。
+足りない依存関係をインストールし、ランタイムとアプリをビルドして、変更を監視します。React/CSS はその場で更新され、メインプロセス、
+preload、ランタイムの変更は再ビルドと再起動を行います。開発用のプロファイルは `.desktop-dev/`、デーモンのポートは 4890 で、
+`npm run desktop -- --home /tmp/oa-desktop --port 4891` で変更できます。エージェントは別のデーモンを使うため、Desktop から
+エージェントと一緒に Artifact を作るには `npm run desktop -- --shared-home` を実行します。[Desktop 開発ガイド](apps/desktop/DEVELOPMENT.md)を参照してください。
 
 ```bash
 npm run typecheck
@@ -235,6 +248,12 @@ Open Artifacts として最初のリリースである 0.23.0 は、古い名前
 コンピューターから公開します。`node scripts/build-npm.mjs --legacy` が `@open-artifact/cli`、`dsh-open-artifact`、`pi-open-artifact`、
 `omp-open-artifact` を用意し、`node scripts/publish-npm.mjs --legacy` が公開し、そのあと `node scripts/publish-npm.mjs --deprecate-legacy`
 が古い名前を deprecated にします（[Build, test and release](docs/references/build-test-release.md#releasing) を参照）。
+
+Open Artifacts Desktop も同じバージョンを使い、タグは別の `desktop-v<version>` です。[Desktop macOS ワークフロー](.github/workflows/desktop-macos.yml)が
+Developer ID で署名、公証し、ZIP / DMG のアセットと更新用のメタデータを GitHub に公開します。署名済みの macOS Apple Silicon 版アプリは、
+既定で GitHub にデスクトップの更新を確認しに行きます。サイドバーの設定の横のボタンから、進捗付きでダウンロードし、再起動してインストールできます。
+自動ダウンロードは任意です。Open Artifact Desktop 0.19.x はその場でこれに更新され、設定、サインイン、インストール済みの Artifact アプリ、
+`open-artifact://` のリンクはそのまま残ります。[デスクトップのリリース設定](apps/desktop/RELEASING.md)を参照してください。
 
 ## リポジトリの構成
 
