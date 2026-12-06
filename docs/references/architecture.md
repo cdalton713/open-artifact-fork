@@ -324,10 +324,13 @@ Desktop packaging (`apps/desktop/scripts/package.ts`) keeps local ad hoc builds 
 signing and Apple notarization. `macos-distribution.ts` signs nested code inside out with hardened runtime and JIT
 entitlements, staples the accepted app before ZIP creation, checks the extracted package, and separately signs,
 notarizes and staples the DMG. `macos-ci-keychain.ts` isolates signing/notary secrets in a temporary keychain with a
-real private-key signing probe and explicit cleanup. Desktop and runtime versions agree. `desktop-macos.yml` builds
-on native macOS arm64 and tests the signed package; its publisher (`scripts/release.ts`) validates tag/source/signer
-and hashes and uploads only public ZIP/DMG/checksums/report/update feed (plus the 0.19.x apps' ZIP and feed) to an
-independent `desktop-v*` GitHub Release,
+real private-key signing probe and explicit cleanup. On Windows, `package.ts` packages x64 and `--release` makes a
+portable ZIP and a Squirrel.Windows installer (`windows-distribution.ts`, unsigned); the app answers the installer's
+`--squirrel-*` starts (shortcuts made or removed, then quit) before anything else (`src/squirrel.ts`). Desktop and
+runtime versions agree. `desktop-release.yml` builds on native macOS arm64 and on Windows x64 and tests each package;
+its publisher (`scripts/release.ts`) validates tag/source/signer and hashes and uploads only public
+ZIP/DMG/checksums/report/update feed (plus the 0.19.x apps' ZIP and feed) and the Windows installer/ZIP/checksums/report
+to an independent `desktop-v*` GitHub Release,
 preserving existing assets and npm's Latest release. `src/app-update.ts` owns desktop update state and scheduling;
 `app-update-feed.ts` validates stable desktop releases and the static Squirrel JSON feed shared with the publisher.
 `app-update-electron.ts` uses Chromium networking for GitHub discovery; `app-update-download.ts` streams the ZIP with

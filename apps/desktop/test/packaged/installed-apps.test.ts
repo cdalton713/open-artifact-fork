@@ -77,7 +77,7 @@ function appsUnder(dir: string) {
   return out;
 }
 
-describe('install as app (the packaged app)', () => {
+describe('install as app (the packaged app)', { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;

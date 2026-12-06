@@ -249,8 +249,9 @@ Open Artifacts として最初のリリースである 0.23.0 は、古い名前
 `omp-open-artifact` を用意し、`node scripts/publish-npm.mjs --legacy` が公開し、そのあと `node scripts/publish-npm.mjs --deprecate-legacy`
 が古い名前を deprecated にします（[Build, test and release](docs/references/build-test-release.md#releasing) を参照）。
 
-Open Artifacts Desktop も同じバージョンを使い、タグは別の `desktop-v<version>` です。[Desktop macOS ワークフロー](.github/workflows/desktop-macos.yml)が
-Developer ID で署名、公証し、ZIP / DMG のアセットと更新用のメタデータを GitHub に公開します。署名済みの macOS Apple Silicon 版アプリは、
+Open Artifacts Desktop も同じバージョンを使い、タグは別の `desktop-v<version>` です。[Desktop release ワークフロー](.github/workflows/desktop-release.yml)が
+macOS 版を Developer ID で署名、公証し、ZIP / DMG のアセットと更新用のメタデータを GitHub に公開します。同じリリースに
+Windows x64 のインストーラーとポータブル ZIP（まだコード署名なし）も入ります。署名済みの macOS Apple Silicon 版アプリは、
 既定で GitHub にデスクトップの更新を確認しに行きます。サイドバーの設定の横のボタンから、進捗付きでダウンロードし、再起動してインストールできます。
 自動ダウンロードは任意です。Open Artifact Desktop 0.19.x はその場でこれに更新され、設定、サインイン、インストール済みの Artifact アプリ、
 `open-artifact://` のリンクはそのまま残ります。[デスクトップのリリース設定](apps/desktop/RELEASING.md)を参照してください。

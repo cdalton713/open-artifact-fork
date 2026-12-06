@@ -50,7 +50,7 @@ const signed = (bundle: string) => {
 const TITLE = 'Harbour plan';
 const SESSION = { session: 'installed-apps-manage', workspace: null as string | null };
 
-describe('install as app: the dialog, moves in the Finder, refresh, repair, uninstall (the packaged app)', () => {
+describe('install as app: the dialog, moves in the Finder, refresh, repair, uninstall (the packaged app)', { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;

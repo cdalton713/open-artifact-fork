@@ -29,7 +29,7 @@ const js = (value: unknown) => JSON.stringify(value);
 const BUNDLE = join(APP, 'dist', 'Open Artifacts-darwin-arm64', 'Open Artifacts.app');
 const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifacts');
 
-describe("install as app: the daemon running from an app's package (the packaged app)", () => {
+describe("install as app: the daemon running from an app's package (the packaged app)", { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;

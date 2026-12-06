@@ -214,14 +214,19 @@ CommonJS sandbox preloads and browser JavaScript into `out/`. See the bilingual
 `apps/desktop/DEVELOPMENT.md` / `DEVELOPMENT.zh-CN.md` for the shared bridge and IPC contracts.
 
 Desktop `package.json` and its lockfile now share the runtime version. The separate `desktop-v<version>` tag triggers
-`.github/workflows/desktop-macos.yml` on native arm64 `macos-15`, with a `macos-release` Environment restricted to
-`main` and desktop tags. Manual modes are `validate` (default, private-key signing probe and Apple access), `package`
-(signed/notarized candidate only), and `publish` (existing tag required, checked against package/lock/runtime and
+`.github/workflows/desktop-release.yml`: a macOS job on native arm64 `macos-15`, with a `macos-release` Environment
+restricted to `main` and desktop tags, and a Windows job on `windows-latest` that needs no secrets. Manual modes are
+`validate` (default, private-key signing probe and Apple access), `package` (signed/notarized macOS candidate and the
+Windows candidate only), and `publish` (existing tag required, checked against package/lock/runtime and
 `origin/main`). Only the credential step receives Apple secrets; it uses an ephemeral keychain cleaned with `always()`.
-The build runs desktop `check` and signed `test:packaged`; the publisher receives only the six public files
-(ZIP, DMG, two checksums, release report, update feed), validates the feed against the signed ZIP,
-verifies hashes before and after upload and anonymous public download, refuses changed existing assets, and leaves
-GitHub Latest and npm releases alone. Retry only the failed publisher to reuse its original candidate. Details and
+Each build runs desktop `check` and `test:packaged` on its own system. The Windows job runs `package:release` there
+(`scripts/windows-distribution.ts`): the packaged x64 folder as a portable ZIP (Windows' own `tar.exe`) and a
+Squirrel.Windows installer (`electron-winstaller`), unsigned, with checksums and `release-win32-x64.json`. The
+publisher receives only the public files (macOS: ZIP, DMG, two checksums, release report, update feed; Windows:
+installer, ZIP, two checksums, report), validates the feed against the signed ZIP and the Windows report against the
+tag's commit, verifies hashes before and after upload and anonymous public download, refuses changed existing assets,
+and leaves GitHub Latest and npm releases alone. Both candidates are in the draft before it is made public, since a
+published release takes no new asset. Retry only the failed publisher to reuse its original candidates. Details and
 secret names: `apps/desktop/RELEASING.md` / `RELEASING.zh-CN.md`.
 
 `test/app-update.test.ts` covers release filtering/pagination, metadata validation, automatic-check timing and

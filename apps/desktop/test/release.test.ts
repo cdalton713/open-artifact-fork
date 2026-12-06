@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { notarize, signingConfig, signingPreflight, verifySignedApp } from '../scripts/macos-distribution.ts';
-import { sha256, validateCandidate, validateVersion, writeUpdateFeed } from '../scripts/release.ts';
+import { ICO_SIZES, icoBytes } from '../scripts/placeholder-icon.ts';
+import { sha256, validateCandidate, validateVersion, validateWindowsCandidate, WINDOWS_REPORT, windowsAssets, writeUpdateFeed } from '../scripts/release.ts';
 import { UPDATE_FEED } from '../src/app-update-feed.ts';
 import { LEGACY_UPDATE_FEED, legacyUpdateFeed, legacyUpdateZipOf } from '../src/legacy.ts';
+import { squirrelCommand, squirrelEvent } from '../src/squirrel.ts';
 
 const identity = 'C'.repeat(40);
 const team = '22FY8U8BF9';
@@ -164,4 +166,89 @@ test('publication requires the update of 0.19.x apps to be the signed ZIP itself
       assert.equal((await validateCandidate(directory, { ...expected, bridge: false })).names.length, 6);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
+});
+
+/** A Windows candidate as `scripts/windows-distribution.ts` writes it: the installer, the ZIP, checksums and record. */
+async function windowsFixture(version = '0.16.0') {
+  const directory = mkdtempSync(join(tmpdir(), 'oa-release-windows-'));
+  const { zip, setup } = windowsAssets(version);
+  const files = [];
+  for (const name of [zip, setup]) {
+    writeFileSync(join(directory, name), `${name} bytes`);
+    const digest = await sha256(join(directory, name));
+    writeFileSync(join(directory, `${name}.sha256`), `${digest}  ${name}\n`);
+    files.push({ name, sha256: digest });
+  }
+  const report = { schema: 1, version, platform: 'win32', arch: 'x64', sourceCommit: source, signed: false, files };
+  writeFileSync(join(directory, WINDOWS_REPORT), JSON.stringify(report));
+  return { directory, report };
+}
+
+test('the Windows candidate is the installer and the ZIP of this tag and commit, as its record says', async () => {
+  const { directory, report } = await windowsFixture();
+  try {
+    assert.deepEqual((await validateWindowsCandidate(directory, { tag: 'desktop-v0.16.0', source })).names, [
+      'Open-Artifacts-0.16.0-win32-x64.zip',
+      'Open-Artifacts-0.16.0-win32-x64-setup.exe',
+      'Open-Artifacts-0.16.0-win32-x64.zip.sha256',
+      'Open-Artifacts-0.16.0-win32-x64-setup.exe.sha256',
+      WINDOWS_REPORT,
+    ]);
+    await assert.rejects(validateWindowsCandidate(directory, { tag: 'desktop-v0.17.0', source }), /versions must match/);
+    await assert.rejects(validateWindowsCandidate(directory, { tag: 'desktop-v0.16.0', source: 'd'.repeat(40) }), /source differs/);
+    const file = join(directory, report.files[1].name);
+    writeFileSync(file, 'tampered');
+    await assert.rejects(validateWindowsCandidate(directory, { tag: 'desktop-v0.16.0', source }), /Asset checksum differs/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+  for (const mutate of [
+    (r: Awaited<ReturnType<typeof windowsFixture>>['report']) => { r.signed = true; },
+    (r: Awaited<ReturnType<typeof windowsFixture>>['report']) => { r.arch = 'arm64'; },
+    (r: Awaited<ReturnType<typeof windowsFixture>>['report']) => { r.files[0].name = '../outside.zip'; },
+    (r: Awaited<ReturnType<typeof windowsFixture>>['report']) => { r.files.pop(); },
+  ]) {
+    const { directory, report } = await windowsFixture();
+    try {
+      mutate(report);
+      writeFileSync(join(directory, WINDOWS_REPORT), JSON.stringify(report));
+      await assert.rejects(validateWindowsCandidate(directory, { tag: 'desktop-v0.16.0', source }));
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  }
+});
+
+test('the Windows installer starts the app to make or remove its shortcuts, and only on Windows', () => {
+  const exe = 'C:\\Users\\a\\AppData\\Local\\OpenArtifacts\\app-0.16.0\\Open Artifacts.exe';
+  const update = 'C:\\Users\\a\\AppData\\Local\\OpenArtifacts\\Update.exe';
+  assert.equal(squirrelEvent(['--squirrel-install', '0.16.0'], 'win32'), 'install');
+  assert.equal(squirrelEvent(['--squirrel-updated', '0.16.0'], 'win32'), 'updated');
+  assert.equal(squirrelEvent(['--squirrel-uninstall', '0.16.0'], 'win32'), 'uninstall');
+  assert.equal(squirrelEvent(['--squirrel-obsolete', '0.16.0'], 'win32'), 'obsolete');
+  // The first start after installing is an ordinary one, as are the others; macOS never answers the installer.
+  for (const argv of [['--squirrel-firstrun'], [], ['--open', 'abc'], ['x', '--squirrel-install']])
+    assert.equal(squirrelEvent(argv, 'win32'), null);
+  assert.equal(squirrelEvent(['--squirrel-install', '0.16.0'], 'darwin'), null);
+  assert.deepEqual(squirrelCommand('install', exe), { program: update, args: ['--createShortcut=Open Artifacts.exe'] });
+  assert.deepEqual(squirrelCommand('updated', exe), { program: update, args: ['--createShortcut=Open Artifacts.exe'] });
+  assert.deepEqual(squirrelCommand('uninstall', exe), { program: update, args: ['--removeShortcut=Open Artifacts.exe'] });
+  assert.equal(squirrelCommand('obsolete', exe), null);
+});
+
+test('the Windows icon is an .ico of every size the shell asks for, the largest a PNG', () => {
+  const ico = icoBytes();
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), ICO_SIZES.length);
+  ICO_SIZES.forEach((size, n) => {
+    const at = 6 + 16 * n;
+    assert.equal(ico.readUInt8(at) || 256, size);
+    const length = ico.readUInt32LE(at + 8);
+    const offset = ico.readUInt32LE(at + 12);
+    assert.ok(offset + length <= ico.length);
+    const image = ico.subarray(offset, offset + length);
+    if (size >= 256) assert.equal(image.subarray(1, 4).toString('ascii'), 'PNG');
+    else {
+      assert.equal(image.readUInt32LE(0), 40);
+      assert.equal(image.readInt32LE(8), size * 2);
+      assert.equal(length, 40 + size * size * 4 + Math.ceil(size / 32) * 4 * size);
+    }
+  });
 });

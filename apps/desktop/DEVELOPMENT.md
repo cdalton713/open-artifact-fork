@@ -61,8 +61,10 @@ npm run check
   standalone notice/status pages, build and packaging scripts, test helpers, development tests and packaged tests.
 - `npm test` rebuilds the app and runs development tests sequentially. Each test uses an isolated profile and port.
 - `npm run check` runs the strict typecheck followed by `npm test`.
-- `npm run package` builds and signs the local macOS app; run `npm run test:packaged` after packaging finishes.
-- `npm run package:release` creates Developer ID signed, notarized ZIP / DMG files; `npm run test:release` checks
+- `npm run package` builds and signs the local macOS app (on Windows: the unsigned x64 folder); run
+  `npm run test:packaged` after packaging finishes.
+- `npm run package:release` creates Developer ID signed, notarized ZIP / DMG files (on Windows: the installer and a
+  portable ZIP, unsigned); `npm run test:release` checks
   release validation without Apple credentials. See [signing and GitHub Actions releases](RELEASING.md).
 
 On Windows the app builds and runs (`npm run desktop`, or `electron .` after `npm run build`), and `npm run typecheck`
@@ -79,7 +81,8 @@ What Windows cannot do is left out, each with its reason: installing an artifact
 folder made unwritable with `chmod`, a page's own way out of full screen in a window that is never shown, and the
 launcher's test (`dev-runner`): the daemon the first app starts inherits that app's DevTools socket there, so the app
 restarted after a main-process change cannot listen on the same `--devtools-port`. Packaging
-and the packaged tests are macOS-only. Node.js older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
+(`npm run package`, `package:release`) and `npm run test:packaged` run on Windows too, x64; the packaged suites of
+installing an artifact as an app are left out there. Node.js older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
 `apps/desktop/resources/runtime` keeps its files open, and Windows does not delete a folder with open files: started by
 an `electron .` run of your own (it outlives the app), it makes `npm run build` and `npm test` fail with `EPERM` after
 they removed part of that folder. Stop it first with `open-artifacts daemon stop` (`OPEN_ARTIFACTS_HOME` set to its

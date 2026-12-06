@@ -27,7 +27,7 @@ const BUNDLE = join(APP, 'dist', 'Open Artifacts-darwin-arm64', 'Open Artifacts.
 const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifacts');
 const TITLE = '计划 #2 50%?';
 
-describe('install as app: a name with Chinese, #, ? and % (the packaged app)', () => {
+describe('install as app: a name with Chinese, #, ? and % (the packaged app)', { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;

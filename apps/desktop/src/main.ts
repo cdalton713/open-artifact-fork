@@ -42,6 +42,7 @@ import { createHarness, readDaemon, runtimeInfo } from '@openartifactsai/harness
 import { thumbnailStamp } from '@openartifactsai/library-page/library';
 import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
@@ -87,6 +88,7 @@ import { bundleOfExecutable, daemonEnv, daemonOnDefaultPort, resolveProfile } fr
 import { RuntimeUpdates } from './runtime.ts';
 import { Servers } from './servers.ts';
 import { Service } from './service.ts';
+import { squirrelCommand, squirrelEvent } from './squirrel.ts';
 import { CHOICES, chromiumLang, Settings, validSetting } from './settings.ts';
 import { HOME_TAB, PARTITION, SERVER_PARTITION, SITE_TAB, Tabs, unsavedOf } from './tabs.ts';
 import { CAPTURE_PARTITION, Photographer, registerThumbnailScheme, serveThumbnails } from './thumbnails.ts';
@@ -105,7 +107,23 @@ const JPEG_MAX = 4 << 20;
 
 const log = (line: string) => console.log(`[desktop] ${line}`);
 
-// ---- the profile, before anything else ----
+// ---- the Windows installer's events, before anything else: answered, then the app quits (squirrel.ts) ----
+
+const installerEvent = squirrelEvent(process.argv.slice(1));
+if (installerEvent) {
+  const command = squirrelCommand(installerEvent, process.execPath);
+  if (command) {
+    await new Promise<void>((done) => {
+      const child = spawn(command.program, command.args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => done());
+      child.on('close', () => done());
+    });
+  }
+  app.exit(0);
+  process.exit(0);
+}
+
+// ---- the profile ----
 
 const profile = resolveProfile({ argv: process.argv.slice(1), env: process.env, packaged: app.isPackaged });
 if (profile.problems.length) {

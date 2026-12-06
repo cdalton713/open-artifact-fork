@@ -215,8 +215,19 @@ export function drawMark(size: number, { ink = BRAND, paper, scale = 0.864 }: { 
  * ({@link APP_LOOK}); `look`: `{ tint, glyph }` (see {@link TYPE_ICONS}).
  */
 export function drawIcon(size: number, look?: IconLook) {
+  return png(size, size, iconPixels(size, look));
+}
+
+/**
+ * The icon's RGBA pixels. `margin`: the empty border around the rounded square, in units of the side (macOS icons sit
+ * in a 10% margin; Windows' fill nearly all of their square, {@link writeIco}). The square, its corners and the mark
+ * keep their proportions to each other at any margin.
+ */
+export function iconPixels(size: number, look?: IconLook, margin = 0.1) {
   const out = Buffer.alloc(size * size * 4);
   const S = 4;
+  // 1 at macOS's 10% margin; larger when the square takes more of the side.
+  const k = 0.8 / (1 - 2 * margin);
   const tint = rgb(look?.tint ?? BRAND);
   const top = look ? mix(tint, WHITE, 0.12) : rgb(APP_LOOK.top);
   const bottom = look ? mix(tint, [0, 0, 0], 0.18) : rgb(APP_LOOK.bottom);
@@ -233,18 +244,19 @@ export function drawIcon(size: number, look?: IconLook) {
         for (let sx = 0; sx < S; sx++) {
           const x = (px + (sx + 0.5) / S) / size;
           const y = (py + (sy + 0.5) / S) / size;
-          // macOS icons sit in a 10% margin.
-          if (!inRounded(x, y, 0.1, 0.1, 0.9, 0.9, 0.18)) continue;
-          // The mark's 24 units are 0.6 of the side, so its lines sit in the middle 50%.
+          if (!inRounded(x, y, margin, margin, 1 - margin, 1 - margin, 0.18 / k)) continue;
+          // At a 10% margin the mark's 24 units are 0.6 of the side, so its lines sit in the middle 50%.
+          const u = 0.5 + (x - 0.5) * k;
+          const v = 0.5 + (y - 0.5) * k;
           let c: number[] | null;
-          if (look) c = glyphAt(glyph, x, y, ink);
+          if (look) c = glyphAt(glyph, u, v, ink);
           else {
-            const part = markPart(12 + (x - 0.5) * 40, 12 + (y - 0.5) * 40);
+            const part = markPart(12 + (u - 0.5) * 40, 12 + (v - 0.5) * 40);
             c = part ? parts[part] : null;
           }
           if (!c) {
             // The square: a little lighter at the top.
-            const t = (y - 0.1) / 0.8;
+            const t = (y - margin) / (1 - 2 * margin);
             c = mix(top, bottom, t);
           }
           r += c[0];
@@ -262,7 +274,69 @@ export function drawIcon(size: number, look?: IconLook) {
       out[i + 3] = Math.round((255 * a) / (S * S));
     }
   }
-  return png(size, size, out);
+  return out;
+}
+
+/** The sizes a Windows `.ico` holds: the shell's small and large icons at every display scale. */
+export const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+
+/**
+ * The app's icon as a Windows `.ico` (the executable's, the installer's, the window's): one image per
+ * {@link ICO_SIZES}, at a 3% margin. Below 256 pixels each is a 32-bit DIB (BGRA rows bottom up, then the 1-bit AND
+ * mask, all zero: the alpha says what shows), which every reader takes; the 256-pixel one is a PNG, as Windows writes
+ * its own. Pure Node, no tool: it is made on any system.
+ */
+export function icoBytes(look?: IconLook) {
+  const images = ICO_SIZES.map((size) => {
+    const rgba = iconPixels(size, look, 0.03);
+    if (size >= 256) return png(size, size, rgba);
+    const header = Buffer.alloc(40);
+    header.writeUInt32LE(40, 0);
+    header.writeInt32LE(size, 4);
+    // The height counts the colour rows and the mask's.
+    header.writeInt32LE(size * 2, 8);
+    header.writeUInt16LE(1, 12);
+    header.writeUInt16LE(32, 14);
+    const pixels = Buffer.alloc(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const from = (y * size + x) * 4;
+        const to = ((size - 1 - y) * size + x) * 4;
+        pixels[to] = rgba[from + 2];
+        pixels[to + 1] = rgba[from + 1];
+        pixels[to + 2] = rgba[from];
+        pixels[to + 3] = rgba[from + 3];
+      }
+    }
+    // Each mask row is padded to 32 bits.
+    const mask = Buffer.alloc((Math.ceil(size / 32) * 4) * size);
+    header.writeUInt32LE(pixels.length + mask.length, 20);
+    return Buffer.concat([header, pixels, mask]);
+  });
+  const head = Buffer.alloc(6 + 16 * images.length);
+  head.writeUInt16LE(0, 0);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(images.length, 4);
+  let offset = head.length;
+  images.forEach((image, n) => {
+    const size = ICO_SIZES[n];
+    const at = 6 + 16 * n;
+    // 0 stands for 256.
+    head.writeUInt8(size >= 256 ? 0 : size, at);
+    head.writeUInt8(size >= 256 ? 0 : size, at + 1);
+    head.writeUInt16LE(1, at + 4);
+    head.writeUInt16LE(32, at + 6);
+    head.writeUInt32LE(image.length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += image.length;
+  });
+  return Buffer.concat([head, ...images]);
+}
+
+/** Writes the app's `.ico` to `file` ({@link icoBytes}). */
+export function writeIco(file: string, look?: IconLook) {
+  writeFileSync(file, icoBytes(look));
+  return file;
 }
 
 /** Writes the `.icns` to `file` (the app's, or with `look` a type's placeholder). */

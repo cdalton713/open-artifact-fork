@@ -493,9 +493,16 @@ The bridge: `desktop.apps.state(id)`, `install(id, { confirmedName, allowCopy })
 
 ```bash
 npm run package        # npm run build, then scripts/package.ts
-npm run package:release # Developer ID signed, notarized ZIP / DMG; requires signing credentials
+npm run package:release # Developer ID signed, notarized ZIP / DMG; requires signing credentials (Windows: installer + ZIP)
 npm run test:packaged  # the packaged app's checks (test/packaged/); package first
 ```
+
+On Windows, `scripts/package.ts` makes `dist/Open Artifacts-win32-x64/` (x64, `Open Artifacts.exe` with the app's
+`.ico`, `out/` in `resources/app.asar`, the runtime in `resources/runtime`), unsigned. `npm run package:release` there
+also writes the Squirrel.Windows installer (`Open-Artifacts-<version>-win32-x64-setup.exe`), a portable ZIP,
+their SHA-256 files and `release-win32-x64.json` to `dist/release/` (`scripts/windows-distribution.ts`); the app
+answers the installer's `--squirrel-*` starts in `src/squirrel.ts`. `npm run test:packaged` runs the packaged app's
+checks there too; the install-as-app suites are macOS only. See [RELEASING.md](RELEASING.md#windows).
 
 `scripts/package.ts` makes `dist/Open Artifacts-darwin-arm64/Open Artifacts.app` (`dist/` is ignored by git): macOS
 arm64, a folder signed ad hoc on this computer
