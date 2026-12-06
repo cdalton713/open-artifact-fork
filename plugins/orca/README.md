@@ -17,8 +17,16 @@ It needs **Orca 1.4.276 or later**, **Node.js 22.18+**, and Open Artifacts itsel
 ## Install
 
 `open-artifacts agents list` shows whether Orca has the plugin and which version (Desktop: **Agent plugins** in the
-sidebar), and `open-artifacts agents guide orca` prints the steps below. The plugin is read from Orca's
-`~/Library/Application Support/orca/plugins/plugins.lock.json`, so on macOS only.
+sidebar). The plugin is read from Orca's `~/Library/Application Support/orca/plugins/plugins.lock.json`, so on macOS
+only. `open-artifacts agents install orca` (Desktop: **Install**) runs the command line inside the app,
+`Orca.app/Contents/Resources/bin/orca plugin install openartifactsai/open-artifacts-orca@v<version>`, pinned to the
+release of that Open Artifacts's version, while Orca is running (otherwise it stops and says to open Orca). The first
+install stops before anything is written, with what the plugin asks for (below) and a fingerprint: approve it with
+`open-artifacts agents install orca --approve <fingerprint>` (Desktop asks you). After Open Artifacts is updated,
+`agents update orca` (Desktop: **Update**) installs the newer release the same way, and keeps your approval when it
+asks for nothing new; `agents uninstall orca` runs `orca plugin uninstall`. A plugin of the same name from another
+repository is replaced only with `--replace`, once the new one is in. `open-artifacts agents guide orca` prints the
+steps below.
 
 In Orca, open Settings → Plugins, add `openartifactsai/open-artifacts-orca`, and approve it; or run
 `orca plugin install openartifactsai/open-artifacts-orca` and run it again with the `--approve <fingerprint>` it prints. It is a **full-access plugin**
@@ -38,8 +46,9 @@ From a source checkout: `node scripts/build-plugins.mjs --only orca --no-skill`,
 
 ## Switching from `open-artifact`
 
-Up to 0.22 the plugin was **Open Artifact** (`open-artifact`). It keeps working until you switch. To switch, remove it in
-Settings → Plugins, then install `openartifactsai/open-artifacts-orca` as above. If you added the MCP server for
+Up to 0.22 the plugin was **Open Artifact** (`open-artifact`). It keeps working until you switch. `open-artifacts agents
+migrate orca` (Desktop: **Migrate**) installs the new one (with `--approve <fingerprint>` the first time), then removes
+the old one. By hand, remove it in Settings → Plugins, then install `openartifactsai/open-artifacts-orca` as above. If you added the MCP server for
 [other agents](#other-agents) with the command `open-artifact`, install `@openartifactsai/cli` and change the server's
 name and command to `open-artifacts` (the old command works for as long as `@open-artifact/cli` stays installed).
 

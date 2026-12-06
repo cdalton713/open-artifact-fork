@@ -1,11 +1,16 @@
 /**
  * The skill for agents not in the list: a whole copy in a skills folder (`full`: the skill with its runtime, which runs
- * on its own), or, in a project, only a SKILL.md whose commands run the global copy (`light`: a few KB, fit to commit).
+ * on its own; a project's too, by default), or, in a project that asks for it (`light`), only a SKILL.md whose commands
+ * run the global copy (a few KB, fit to commit).
  *
  * Found where `installs.json` says, and in the skills folders known here (`~/.agents/skills`, and every harness
  * profile's `skillsDir`): a folder `open-artifacts` (or `open-artifact`, the name before 0.23) is a full copy when it
  * has `vendor/runtime.json`, a light one when its SKILL.md says `generated-by: open-artifacts <version>`; a link is
  * shown and never changed (`dev`). Anything else of that name is not ours and is left alone.
+ *
+ * A project copy can be linked from the project's other skills folders (`--link`): `<project>/<folder>/open-artifacts`
+ * is a link to it, so the agents that read those folders read the one copy. `installs.json` records the links with the
+ * copy; they are not copies of their own, and go with it.
  */
 
 import { renameSync, rmSync } from 'node:fs';
@@ -18,11 +23,43 @@ import type { AgentMcpSnippet, AgentMessage, AgentSkillTarget, AgentSkillsReport
 import { expandTilde, type AgentProfile, type AgentsContext } from './context.ts';
 import { folderInUse } from './daemon-use.ts';
 import { AgentsError } from './errors.ts';
-import { copySkill, isLink, LEGACY_NAME, PLUGIN_NAME, present, readJsonFile, readText, record, removeFolder, replaceFolder, text, type FolderSwap } from './files.ts';
+import { copySkill, isLink, LEGACY_NAME, linkFolder, PLUGIN_NAME, present, readJsonFile, readText, record, removeFolder, replaceFolder, text, type FolderSwap } from './files.ts';
 import { readLedger, updateLedger, type LedgerSkill } from './ledger.ts';
 
 /** The skills folder of a project, under it, by default. */
 export const PROJECT_SKILLS = join('.agents', 'skills');
+
+/**
+ * A skills folder of a project as `--subdir` and `--link` take it, or `null` when it is not one: a relative path inside
+ * the project (`/`-separated, at most six names of letters, digits, `.`, `_` and `-`, none of them `.` or `..`). A
+ * trailing `/` or `/open-artifacts` is dropped, and `\` is read as `/`.
+ */
+export function projectDirOf(value: string): string | null {
+  const dir = value
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .replace(/\/open-artifacts$/, '');
+  if (!dir || dir.length > 200 || dir.startsWith('/') || dir.startsWith('~') || /^[a-z]:/i.test(dir)) return null;
+  const names = dir.split('/');
+  if (names.length > 6 || names.some((name) => name === '.' || name === '..' || !/^[A-Za-z0-9._-]+$/.test(name))) return null;
+  return dir;
+}
+
+/** A name as the file system compares it (Windows and macOS ignore case). */
+const fold = (name: string): string => (process.platform === 'win32' || process.platform === 'darwin' ? name.toLowerCase() : name);
+
+/** Whether two paths are one entry of one folder (a link and the folder it points to are two). */
+const sameEntry = (a: string, b: string): boolean => fold(basename(a)) === fold(basename(b)) && samePath(dirname(a), dirname(b));
+
+/** Whether `link` is a link that leads to the folder `path`. */
+const linksTo = (link: string, path: string): boolean => isLink(link) && samePath(link, path);
+
+/** Of a project copy's recorded links (folders of `project`), the ones that are links to it now. */
+function liveLinks(project: string | null | undefined, links: readonly string[] | undefined, path: string): string[] {
+  if (!project) return [];
+  return (links ?? []).filter((link) => projectDirOf(link) === link && linksTo(join(project, link, PLUGIN_NAME), path));
+}
 
 /** `path` as `~/…` when it is under the home folder (as written into a SKILL.md, so it holds no user name). */
 export function tildePath(ctx: AgentsContext, path: string): string {
@@ -56,8 +93,8 @@ function projectPlace(ctx: AgentsContext, path: string, project: string | null):
   return { dir, display: tildePath(ctx, dir), subdir: relative(dir, dirname(path)).split(sep).join('/') };
 }
 
-/** What a folder holds, when it is a copy of the skill. */
-function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'], managed: boolean, project: string | null = null): SkillInstall | null {
+/** What a folder holds, when it is a copy of the skill (`links`: the ones recorded for a project copy). */
+function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'], managed: boolean, project: string | null = null, links?: readonly string[]): SkillInstall | null {
   if (!present(path)) return null;
   const runtime = text(record(readJsonFile(join(path, 'vendor', 'runtime.json')))?.version);
   const said = skillFileKey(readText(join(path, 'SKILL.md')) ?? '', SKILL_GENERATED_BY);
@@ -74,7 +111,9 @@ function skillAt(ctx: AgentsContext, path: string, scope: SkillInstall['scope'],
             const order = compareVersions(version, ctx.version);
             return order === 0 ? 'current' : order < 0 ? 'outdated' : 'newer';
           })();
-  return { path, form: runtime ? 'full' : 'light', scope, version, state, managed, display: tildePath(ctx, path), project: scope === 'project' ? projectPlace(ctx, path, project) : null };
+  const place = scope === 'project' ? projectPlace(ctx, path, project) : null;
+  const linked = liveLinks(place?.dir, links, path);
+  return { path, form: runtime ? 'full' : 'light', scope, version, state, managed, display: tildePath(ctx, path), project: place, ...(linked.length ? { links: linked } : {}) };
 }
 
 /** Every copy of the skill found: the ledger's, then the known skills folders'. */
@@ -84,7 +123,7 @@ export function findSkills(ctx: AgentsContext, profiles: AgentProfile[] | null):
   const add = (skill: SkillInstall | null): void => {
     if (skill && !found.some((other) => samePath(other.path, skill.path))) found.push(skill);
   };
-  for (const entry of ledger) add(skillAt(ctx, entry.path, entry.scope, true, entry.project ?? null));
+  for (const entry of ledger) add(skillAt(ctx, entry.path, entry.scope, true, entry.project ?? null, entry.links));
   for (const target of skillTargets(ctx, profiles)) {
     for (const name of [PLUGIN_NAME, LEGACY_NAME]) {
       const path = join(target.dir, name);
@@ -118,8 +157,9 @@ export function skillsReport(ctx: AgentsContext, profiles: AgentProfile[] | null
   return { skills, skillTargets: targets, skillUpdates: skills.filter(skillUpdatable).length, mcp: mcpSnippet(globalSkill(skills, ctx)) };
 }
 
-/** Where a skill install goes. */
-export type SkillPlace = { global: true; dir?: string } | { global: false; project: string; subdir?: string; full?: boolean };
+/** Where a skill install goes (`links`: the project's other skills folders that get a link to its copy). */
+/** A project's copy is a whole one unless `light`: a SKILL.md that runs the global copy. */
+export type SkillPlace = { global: true; dir?: string } | { global: false; project: string; subdir?: string; light?: boolean; links?: string[] };
 
 /** What the skill actions are given besides the place. */
 export interface SkillActionOptions {
@@ -140,6 +180,8 @@ interface Work {
   options: SkillActionOptions;
   /** A project copy's project, as the ledger names it. */
   project?: string;
+  /** A project copy's links, as the ledger will name them (the ones that are links to it then). */
+  links?: string[];
 }
 
 async function step<T>(work: Work, label: AgentStep['label'], run: () => Promise<T> | T): Promise<T> {
@@ -182,6 +224,27 @@ async function writeFull(work: Work, path: string): Promise<void> {
   work.swaps.push(await step(work, 'step-write-skill', () => replaceFolder(ctx, path, (dest) => copySkill(ctx, dest))));
 }
 
+/**
+ * Puts a link to the copy at `path` at `link` (`<project>/<folder>/open-artifacts`): one already there is kept, a copy
+ * of the skill there is replaced (deleted once the action is done), anything else is refused.
+ */
+async function linkSkill(work: Work, link: string, path: string): Promise<void> {
+  const { ctx } = work;
+  const swap = await step(work, 'step-link-skill', async () => {
+    if (isLink(link)) {
+      if (linksTo(link, path)) return null;
+      throw new AgentsError('dev_install', { path: link }, 'Leave this folder out, or remove the link.');
+    }
+    if (present(link)) {
+      const copy = skillAt(ctx, link, 'project', false);
+      if (!copy) throw new AgentsError('foreign_folder', { path: link }, 'Move that folder away, or leave this folder out.');
+      if (copy.form === 'full') await freeFolder(work, link);
+    }
+    return linkFolder(ctx, link, path);
+  });
+  if (swap) work.swaps.push(swap);
+}
+
 /** Writes a light copy at `path` that runs `cli`. */
 async function writeLight(work: Work, path: string, cli: string, workspace: string): Promise<void> {
   const { ctx } = work;
@@ -210,7 +273,7 @@ const lightCli = (ctx: AgentsContext, path: string): string => `node ${tildePath
 async function finish(work: Work, path: string, done: (skill: SkillInstall | null) => boolean, ledger: (skills: LedgerSkill[], skill: SkillInstall | null) => LedgerSkill[], next: AgentMessage[], error: AgentsError | null, scope: SkillInstall['scope']): Promise<AgentsActionResult> {
   const { ctx } = work;
   const project = work.project ?? null;
-  let skill = skillAt(ctx, path, scope, true, project);
+  let skill = skillAt(ctx, path, scope, true, project, work.links);
   const ok = !error && done(skill);
   if (ok) {
     for (const swap of work.swaps) swap.commit();
@@ -223,14 +286,39 @@ async function finish(work: Work, path: string, done: (skill: SkillInstall | nul
         // put back what can be
       }
     }
-    skill = skillAt(ctx, path, scope, readLedger(ctx).skills.some((entry) => samePath(entry.path, path)), project);
+    const entry = readLedger(ctx).skills.find((other) => samePath(other.path, path));
+    skill = skillAt(ctx, path, scope, !!entry, project, entry?.links);
   }
   if (work.stopped) {
     await step(work, 'step-daemon-ensure', () => ctx.daemon.ensure()).catch(() => undefined);
     next.push({ code: 'daemon-restarted' });
   }
   const failure = error ?? (ok ? null : new AgentsError('verify_failed'));
-  return { ok, app: null, steps: work.steps, next: ok ? next : next.filter((n) => n.code === 'daemon-restarted'), skill, ...(failure ? { error: { code: failure.agentCode, message: failure.fix ? `${failure.message} ${failure.fix}` : failure.message } } : {}) };
+  return { ok, app: null, steps: work.steps, next: ok ? next : next.filter((n) => n.code === 'daemon-restarted'), skill, ...(failure ? { error: errorOf(failure) } : {}) };
+}
+
+/** An action's error, as the result says it. */
+const errorOf = (failure: AgentsError): NonNullable<AgentsActionResult['error']> => ({ code: failure.agentCode, message: failure.fix ? `${failure.message} ${failure.fix}` : failure.message });
+
+/** A project install's skills folder and the folders to link to it, checked before anything is written. */
+function projectDirs(place: Extract<SkillPlace, { global: false }>): { subdir: string; links: string[] } {
+  const check = (value: string): string => {
+    const dir = projectDirOf(value);
+    if (!dir) throw new AgentsError('invalid_argument', { message: `${value} is not a skills folder inside the project` }, 'Name one such as .claude/skills.');
+    return dir;
+  };
+  const subdir = check(place.subdir ?? PROJECT_SKILLS);
+  const links: string[] = [];
+  for (const value of place.links ?? []) {
+    const link = check(value);
+    if (fold(link) !== fold(subdir) && !links.some((other) => fold(other) === fold(link))) links.push(link);
+  }
+  // A folder under the skill (or under a link to it) would make a loop.
+  for (const dir of [subdir, ...links]) {
+    const inside = [subdir, ...links].find((other) => fold(`${dir}/`).startsWith(fold(`${other}/${PLUGIN_NAME}/`)));
+    if (inside) throw new AgentsError('invalid_argument', { message: `${dir} is inside the skill's folder ${inside}/${PLUGIN_NAME}` });
+  }
+  return { subdir, links };
 }
 
 const isCurrent = (skill: SkillInstall | null): boolean => skill?.state === 'current';
@@ -252,13 +340,23 @@ export async function installSkill(ctx: AgentsContext, place: SkillPlace, option
     }
     return finish(work, path, isCurrent, (skills, skill) => [...skills, ...record_(ctx, skill)], next, error, 'global');
   }
+  let dirs: ReturnType<typeof projectDirs>;
+  try {
+    dirs = projectDirs(place);
+  } catch (thrown) {
+    return { ok: false, app: null, steps: [], next: [], skill: null, error: errorOf(asAgentsError(thrown)) };
+  }
   const project = resolve(expandTilde(ctx, place.project));
-  const path = join(project, place.subdir ?? PROJECT_SKILLS, PLUGIN_NAME);
+  const path = join(project, dirs.subdir, PLUGIN_NAME);
+  const links = dirs.links.map((link) => join(project, link, PLUGIN_NAME));
   work.project = project;
+  // The copy keeps the links it had (when they still lead to it), and gets the new ones.
+  const had = readLedger(ctx).skills.find((entry) => sameEntry(entry.path, path) && !!entry.project && samePath(entry.project, project));
+  work.links = [...new Set([...(had?.links ?? []), ...dirs.links])];
   let error: AgentsError | null = null;
   let cli: string | undefined;
   try {
-    if (place.full) {
+    if (!place.light) {
       await writeFull(work, path);
     } else {
       // A light copy runs the global one: it is put in place first when there is none.
@@ -275,15 +373,19 @@ export async function installSkill(ctx: AgentsContext, place: SkillPlace, option
       await writeLight(work, path, cli, project);
       next.push({ code: 'install-global-first', args: { path: global.path } });
     }
+    for (const link of links) await linkSkill(work, link, path);
   } catch (thrown) {
     error = asAgentsError(thrown);
   }
-  return finish(work, path, isCurrent, (skills, skill) => [...skills, ...record_(ctx, skill, { ...(cli ? { cli } : {}), project })], next, error, 'project');
+  // A copy a link replaced is gone, and so is its record.
+  const kept = (skills: LedgerSkill[]): LedgerSkill[] => skills.filter((entry) => !links.some((link) => sameEntry(entry.path, link)));
+  return finish(work, path, isCurrent, (skills, skill) => [...kept(skills), ...record_(ctx, skill, { ...(cli ? { cli } : {}), project, ...(skill?.links ? { links: skill.links } : {}) })], next, error, 'project');
 }
 
 /**
  * `agents skill update <path>`: a copy found here brought to this version, in its own form. A copy under the old name
- * (`open-artifact`) is written under the new one beside it, and the old folder removed.
+ * (`open-artifact`) is written under the new one beside it, and the old folder removed. A project copy's links lead to
+ * the same folder, so they stay as they are.
  */
 export async function updateSkill(ctx: AgentsContext, target: string, options: SkillActionOptions = {}): Promise<AgentsActionResult> {
   const work: Work = { ctx, steps: [], swaps: [], stopped: false, options };
@@ -291,6 +393,7 @@ export async function updateSkill(ctx: AgentsContext, target: string, options: S
   const scope = skill?.scope ?? 'global';
   const project = entry?.project ?? skill?.project?.dir;
   if (project) work.project = project;
+  if (entry?.links) work.links = entry.links;
   const dest = skill?.state === 'legacy' ? join(dirname(path), PLUGIN_NAME) : path;
   let error: AgentsError | null = null;
   const next: AgentMessage[] = [];
@@ -313,10 +416,10 @@ export async function updateSkill(ctx: AgentsContext, target: string, options: S
     error = asAgentsError(thrown);
   }
   const extra: Partial<LedgerSkill> = { ...(entry?.cli ? { cli: entry.cli } : {}), ...(project ? { project } : {}) };
-  return finish(work, dest, isCurrent, (skills, after) => [...skills.filter((other) => !samePath(other.path, path)), ...record_(ctx, after, extra)], next, error, scope);
+  return finish(work, dest, isCurrent, (skills, after) => [...skills.filter((other) => !samePath(other.path, path)), ...record_(ctx, after, { ...extra, ...(after?.links ? { links: after.links } : {}) })], next, error, scope);
 }
 
-/** `agents skill remove <path>`. */
+/** `agents skill remove <path>`: the copy, and the links to it from the project's other skills folders. */
 export async function removeSkill(ctx: AgentsContext, target: string, options: SkillActionOptions = {}): Promise<AgentsActionResult> {
   const work: Work = { ctx, steps: [], swaps: [], stopped: false, options };
   const { path, skill } = locateSkill(ctx, target);
@@ -325,6 +428,13 @@ export async function removeSkill(ctx: AgentsContext, target: string, options: S
     if (!skill) throw new AgentsError('skill_not_found', { path });
     if (skill.state === 'dev') throw new AgentsError('dev_install', { path }, 'Remove the link with the tool that made it.');
     if (skill.form === 'full') await freeFolder(work, path);
+    const project = skill.project?.dir;
+    const links = project ? (skill.links ?? []).map((link) => join(project, link, PLUGIN_NAME)) : [];
+    if (links.length) {
+      await step(work, 'step-remove-link', () => {
+        for (const link of links) work.swaps.push(removeFolder(ctx, link));
+      });
+    }
     work.swaps.push(await step(work, 'step-remove-folder', () => removeFolder(ctx, path)));
   } catch (thrown) {
     error = asAgentsError(thrown);
@@ -332,13 +442,19 @@ export async function removeSkill(ctx: AgentsContext, target: string, options: S
   return finish(work, path, (after) => !after, (skills) => skills, [], error, skill?.scope ?? 'global');
 }
 
-/** The skill copy a path names: the folder itself, or a skills folder holding `open-artifacts/`. */
+/**
+ * The skill copy a path names: the folder itself, or a skills folder holding `open-artifacts/`. A link this engine made
+ * (`--link`) names the copy it leads to; any other link is itself (`dev`).
+ */
 function locateSkill(ctx: AgentsContext, target: string): { path: string; skill: SkillInstall | null; entry: LedgerSkill | null } {
   let path = resolve(expandTilde(ctx, target));
   if (!skillAt(ctx, path, 'global', false) && skillAt(ctx, join(path, PLUGIN_NAME), 'global', false)) path = join(path, PLUGIN_NAME);
-  const entry = readLedger(ctx).skills.find((e) => samePath(e.path, path)) ?? null;
-  const found = findSkills(ctx, safeProfiles(ctx)).find((skill) => samePath(skill.path, path));
-  return { path, skill: found ?? skillAt(ctx, path, entry?.scope ?? 'project', !!entry), entry };
+  const ledger = readLedger(ctx).skills;
+  const owner = isLink(path) ? ledger.find((e) => liveLinks(e.project, e.links, e.path).some((link) => sameEntry(join(e.project!, link, PLUGIN_NAME), path))) : undefined;
+  if (owner) path = owner.path;
+  const entry = ledger.find((e) => sameEntry(e.path, path)) ?? null;
+  const found = findSkills(ctx, safeProfiles(ctx)).find((skill) => sameEntry(skill.path, path));
+  return { path, skill: found ?? skillAt(ctx, path, entry?.scope ?? 'project', !!entry, entry?.project ?? null, entry?.links), entry };
 }
 
 /** The project a project copy is in (`<project>/<a>/<b>/open-artifacts`), for rendering it. */

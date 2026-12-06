@@ -145,7 +145,7 @@ npx skills add openartifactsai/open-artifacts-skills -g
 ```
 
 `npx skills update` でアップグレードします。Open Artifacts 自身でも skill をインストールできます。`open-artifacts agents skill install --global`（`~/.agents/skills` に完全なコピー）、
-または `open-artifacts agents skill install --project <folder>`（プロジェクト用の小さな `SKILL.md`で、コミットしても安全）です。
+または `open-artifacts agents skill install --project <folder>`（プロジェクトに完全なコピー、約 70 MB で git には入れない。`--light` ならグローバルのコピーを実行する小さな `SKILL.md` だけで、コミットしても安全）です。
 詳しくは [Install and upgrade](plugins/README.md#for-any-other-agent-the-skill) を参照してください。各リリースは [openartifactsai/open-artifacts-skills](https://github.com/openartifactsai/open-artifacts-skills)
 にコミットされ、`vX.Y.Z` タグが付きます。Skills CLI を使わない場合は、展開したプラグインバンドルから
 `codex/skills/open-artifacts/` をエージェントの skill ディレクトリにコピーします。展開したバンドルのルートで、次を試せます。

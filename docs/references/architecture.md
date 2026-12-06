@@ -87,29 +87,48 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
 - **Engine** (`engine.ts`): `list` only reads files (the only programs it starts are the login shell that prints its PATH
   and `node --version`); an action checks what is offered, whether the plugin came from elsewhere (`needs_replace`, `--replace`)
   and whether the daemon runs from a folder it changes (`daemon_in_use`, `--restart-daemon`: stop, change, start), runs the
-  driver's steps, finds the app again (that, not exit codes, decides `ok`), and rolls a folder back when it did not work.
-  Every changing subcommand is the person's: it is refused inside an agent session (`PersonAct` `agent-plugin`,
-  `agent-skill`; `prepare` included); `list`, `guide` and `skill list` are allowed.
-- **Drivers** (`drivers/`): `cli` apps (Claude Code, Codex, Copilot CLI, Grok Build) run the app's own plugin commands against a
-  marketplace-shaped folder, `<home>/agent-plugins/` (assembled by `files.ts`, recorded in `installs.json`, `ledger.ts`);
-  `copy` apps (Cursor, Antigravity) get the plugin folder copied into their own plugin folder with `.open-artifacts-install.json`;
-  `guide` apps (DeepSeek Harness, and Hermes, Devin, Pi, OMP, Orca, ZCode) are detected, show a version where their files say
-  one (not Devin's or ZCode's), and give steps; nothing in the app is changed. Hermes, Devin and ZCode are also given
-  `agents prepare <app>`, which assembles their plugin folder in `<home>/agent-plugins/<app>/` (offered while it is missing,
-  older or broken). Links are never changed, and no app's permission settings are.
+  driver's steps (`StepIo`: the app's command line, another program, and the engine's own folder swaps, each a labelled
+  step), finds the app again (that, not exit codes, decides `ok`; a `recorded` app, whose files do not say, is found
+  through the ledger record the action writes), and rolls the folders (and that record) back when it did not work. A
+  step's own check turns what the app said into the engine's error (`sign_in_first`, `app_not_running`, `app_running`,
+  `needs_approval` with the fingerprint, which `--approve` passes back: `ActionOptions.approve`). Every changing
+  subcommand is the person's: it is refused inside an agent session (`PersonAct` `agent-plugin`, `agent-skill`;
+  `prepare` and `--approve` included); `list`, `guide` and `skill list` are allowed.
+- **Drivers** (`drivers/`): `cli` apps run the app's own command line. Claude Code, Codex, Copilot CLI and Grok Build run
+  their plugin commands against a marketplace-shaped folder, `<home>/agent-plugins/` (assembled by `files.ts`, recorded
+  in `installs.json`, `ledger.ts`, which changes it only under `installs.json.lock`, an exclusive file that holds the
+  writer's pid, waited for up to 10 s and taken over once its process is gone or it is 30 s old, so actions that run
+  side by side keep each other's records); Hermes gets a link `~/.hermes/plugins/open-artifacts` to `<home>/agent-plugins/hermes`
+  (`linkFolder`), its skill rendered by the runtime in that folder (`node … skill install --harness hermes`), then `hermes
+  plugins enable` and `config set`; Devin runs `devin plugins install --local -y <home>/agent-plugins/devin` and is
+  `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), DeepSeek Harness (the `dsh` inside
+  its `.app`, `plugin --profile <p> add …@<version>`, refused while the app runs) and Orca (the `orca` inside its `.app`,
+  `plugin install openartifactsai/open-artifacts-orca@v<version>`, only while it runs, approval by fingerprint) install from
+  npm or the repository, pinned to the carried version (`AgentDriver.installs` is the source that counts as theirs). These
+  also offer `guide` after their actions (`byHand`). `copy` apps (Cursor, Antigravity) get the plugin folder copied into
+  their own plugin folder with `.open-artifacts-install.json`. ZCode is the one `guide` app: detected, never reported, and
+  given steps only (it has no command line for plugins). Hermes, Devin and ZCode are also given `agents prepare <app>`,
+  which assembles the folder the steps by hand use in `<home>/agent-plugins/<app>/` (offered while the plugin is not
+  installed and the folder is missing, older or broken). A link to a folder elsewhere (`dev`) is never changed, and no
+  app's permission settings are.
 - **Plugin files**: the engine installs the plugin the runtime carries, with no download. The skill (and so the npm package
   `@openartifactsai/cli`, Desktop's runtime and every plugin's copy of the skill) carries `vendor/agent-plugins/<name>/`
   (each plugin's own files without the skill) and `vendor/agent-plugins/marketplace/`, written by `scripts/plugin-wrappers.mjs`,
   which `build-plugins.mjs` uses too, so an assembled plugin is `dist/plugins/<name>/` byte for byte.
 - **Programs** (`programs.ts`, `context.ts`): a command line is found through `OPEN_ARTIFACTS_<PROGRAM>_BIN`, this process's
-  PATH, the login shell's PATH, the usual places and the app's own bundle; on Windows only `.exe` files. Test-only variables:
+  PATH, the login shell's PATH, the usual places and the app's own bundle (only there for DeepSeek Harness and Orca,
+  `programInPlacesOnly`); on Windows only `.exe` files. Test-only variables:
   `OPEN_ARTIFACTS_AGENTS_APP_DIRS`, `OPEN_ARTIFACTS_AGENTS_BIN_DIRS`, `OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL=off`,
   `OPEN_ARTIFACTS_AGENTS_RUNTIME`.
 - **Skills** (`skills.ts`): `agents skill install --global [--dir]` (a whole copy; `~/.agents/skills` and each harness profile's
-  `skillsDir`, a user-added profile's included) and `--project` (a light `SKILL.md` that runs the global copy through a `~`
-  path; `--full` for a whole copy; the ledger keeps its project), `skill update` (a copy under the old name is written
-  under the new one and the old folder removed), and the MCP server entry `agents list` prints. Desktop installs into
-  several projects, and updates every older copy (Update All), as a queue of these commands, one at a time.
+  `skillsDir`, a user-added profile's included) and `--project` (a whole copy too, by default; `--light` for a `SKILL.md` that runs
+  the global copy through a `~` path, `SkillPlace.light`; `--full` is still taken; the ledger keeps its project; each `--link <dir>` makes `<project>/<dir>/open-artifacts`
+  a link to the copy, relative, or a junction on Windows (`files.ts` `linkFolder`), replacing a copy of the skill there
+  and refusing anything else, the ledger keeping the links with the copy and the report giving the ones that lead to it
+  as `SkillInstall.links`), `skill update` (a copy under the old name is written under the new one and the old folder
+  removed; links stay), `skill remove` (the copy and its links; a link's path names its copy), and the MCP server entry
+  `agents list` prints. Desktop installs a whole copy (`--full`, the default) into several projects, and updates every older copy
+  (Update All), as a queue of these commands, one at a time.
 - **Doctor** (`doctor.ts`): `doctor --harness <name>` has a `harness-plugin` check that reads the same state and names the fix.
 
 On Cloudflare, a room's event WebSockets use the Durable Object Hibernation API (`host-cloudflare/src/sockets.ts`): each
@@ -196,7 +215,9 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   opens it in the home tab; the app's own sections, General, Artifacts, Service & updates and Advanced, go around the
   shared ones through `settingsSections`, and its `PageEnv.settings` calls go over IPC as `library:settings`). The
   Agent plugins page is the app's own (`renderer/src/AgentApps.tsx`): the home tab shows it in place of that page, with
-  the page's look, while the sidebar's Agent plugins row (or the app menu's Agent Plugins…) has it open. It talks to the main process only through the preload bridge
+  the page's look, while the sidebar's Agent plugins row (or the app menu's Agent Plugins…) has it open; a result names
+  the row it was asked from (`AgentResultView.row`, `section`), so the page shows it under that row, and `busy` names
+  the row under way. It talks to the main process only through the preload bridge
   (`window.desktop`); every `ipcMain` handler checks the sender is the window's own page. The page's `PageApi` calls
   go to the main process, which calls the Library API with the daemon's token (`apps/desktop/src/library.ts`, which
   checks ids, the fields of an update, and type ids) and forwards the kit's library events. A new artifact of a

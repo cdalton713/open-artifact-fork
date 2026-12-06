@@ -7,18 +7,26 @@ import type { TestProfile } from './lib/env.ts';
  * this computer's agent apps is read or changed. Cursor, Antigravity and DeepSeek Harness are "installed" as empty
  * `.app` folders. The sidebar's Agent plugins row opens its page on the home tab (that row in front, not Library or
  * Settings; no such section in Settings), and the Library and Settings rows leave it; the app menu's Agent Plugins… opens
- * it too. Install and Uninstall (asked first) on Cursor; the folder of the old name moved to the new one with Migrate;
+ * it too. Each row's state is a badge (Not installed, Up to date, Update available…), "Installing…" while it works, and
+ * how an action went shows under its row. Install and Uninstall (asked first) on Cursor; the folder of the old name
+ * moved to the new one with Migrate;
  * DeepSeek Harness's Steps; the skill for other agents: every global folder listed (not installed), Install in
  * `~/.agents/skills`, an older copy in `~/.claude/skills` (the dot) brought up to date, two projects at once through
- * the folders the test picks (`test.pickNext`), one of them uninstalled (asked first). A second app: a new version of
+ * the folders the test picks (`test.pickNext`), linked from `.claude/skills` by default, one of them uninstalled (asked
+ * first) with its link; a third installed in `.claude/skills`, linked from a folder added in the dialog, which remembers
+ * the choice. The MCP entry in each format, and its Install button while no global copy is there. A second app: a new version of
  * this app with a plugin to move says so once in the notice, whose button opens the page (in Chinese); the sidebar's
  * Agent plugins has a dot.
+ *
+ * While one row installs, the others can be clicked, and each result shows under its own row. With fake command lines
+ * (`e2e/lib/fake-agent-bin.mjs`), Pi installs with one click, and on macOS Orca's request for approval is a question
+ * whose Approve runs it again with the fingerprint.
  *
  * Copy, Show in Finder and links are only logged in test mode.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp } from './lib/app.ts';
 import { APP, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
@@ -26,6 +34,23 @@ import { APP, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/
 const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
 const VERSION = (JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as { version: string }).version;
+/** Whether `link` is a link (a junction on Windows) that leads to the folder `to`. */
+const linksTo = (link: string, to: string) => {
+  try {
+    return lstatSync(link).isSymbolicLink() && realpathSync(link) === realpathSync(to);
+  } catch {
+    return false;
+  }
+};
+/** Whether anything is at `path`, a link that leads nowhere included. */
+const there = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** The fake Applications folder and the environment that points the engine at it. */
 function fakeApps(profile: TestProfile) {
@@ -34,6 +59,12 @@ function fakeApps(profile: TestProfile) {
   for (const name of ['Cursor.app', 'Antigravity.app', 'DeepSeek Harness.app']) mkdirSync(join(apps, name, 'Contents'), { recursive: true });
   mkdirSync(bin, { recursive: true });
   return { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps, OPEN_ARTIFACTS_AGENTS_BIN_DIRS: bin, OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL: 'off' };
+}
+/** A fake command line at `file` that answers as `app` does (`e2e/lib/fake-agent-apps.mjs`), under the HOME it is run with. */
+function fakeProgram(file: string, app: string) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `#!/bin/sh\nexec ${js(process.execPath)} ${js(join(APP, '..', '..', 'e2e', 'lib', 'fake-agent-bin.mjs'))} ${app} "$@"\n`);
+  chmodSync(file, 0o755);
 }
 /** Cursor's plugin folder under the old name, as Open Artifact 0.22 put it. */
 function legacyCursor(profile: TestProfile) {
@@ -57,10 +88,22 @@ function on(app: DesktopTestApp) {
     /** An app's row's state, or null when it is not among the detected. */
     state: (id: string) => run<string | null>(`document.querySelector(${js(row(id))})?.dataset.state ?? null`),
     text: (selector: string) => run<string | null>(`document.querySelector(${js(selector)})?.textContent ?? null`),
+    /** A row's badge: its state (`busy` while it works) and its words. */
+    badge: (selector: string) => run<{ state: string; text: string } | null>(`(() => { const b = document.querySelector(${js(`${selector} [data-testid=agents-badge]`)}); return b ? { state: b.dataset.state, text: b.textContent } : null; })()`),
+    /** A row with what shows under it (how its last action went): the item around it. */
+    under: (selector: string) => `.agents-item:has(> ${selector})`,
+    /**
+     * Records the badges that say an action is under way, as they show (they may be gone before a poll would see them);
+     * `seen()` gives their words.
+     */
+    async watchBusy() {
+      await run(`(() => { window.__busy = []; window.__busyWatch?.disconnect(); window.__busyWatch = new MutationObserver(() => { for (const b of document.querySelectorAll('.agents-item[data-busy=true] [data-testid=agents-badge][data-state=busy]')) if (!window.__busy.includes(b.textContent)) window.__busy.push(b.textContent); }); window.__busyWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); return true; })()`);
+      return { seen: () => run<string[]>(`(window.__busyWatch.disconnect(), window.__busy)`) };
+    },
     /** Waits for nothing to be under way and the list read. */
     idle: () =>
       waitFor(
-        `!!document.querySelector('[data-testid=agents-list]') && !document.querySelector('.agents-block .oa-spinner, [data-testid=agents-loading]') && ![...document.querySelectorAll('[data-testid=agent-primary], [data-testid=agents-add-projects], [data-testid=agents-redetect]')].some((b) => b.disabled)`,
+        `!!document.querySelector('[data-testid=agents-list]') && !document.querySelector('.agents-block .oa-spinner, .agents-item[data-busy=true], [data-testid=agents-loading]') && ![...document.querySelectorAll('[data-testid=agent-primary], [data-testid=agents-add-projects], [data-testid=agents-redetect]')].some((b) => b.disabled)`,
       ),
     /** A place of the skill's: a global folder by its id, or a project's row by its folder's name. */
     place: (which: { target: string } | { project: string }) =>
@@ -130,6 +173,7 @@ describe('Agent plugins', () => {
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-detected]') && ${only('agents')}`), 'Agent Plugins… did not open the page');
     assert.equal(await ui.state('cursor'), 'absent');
     assert.equal(await ui.state('antigravity'), 'absent');
+    assert.deepEqual(await ui.badge(ui.row('cursor')), { state: 'absent', text: 'Not installed' });
     assert.equal(await ui.run(`document.querySelector('${ui.row('cursor')} [data-testid=agent-primary]')?.dataset.action`), 'install');
     assert.equal(await ui.run(`document.querySelector('${ui.row('dsh')} [data-testid=agent-primary]')?.dataset.action`), 'guide');
     // Not found: folded, with a link to each one's setup page.
@@ -147,11 +191,18 @@ describe('Agent plugins', () => {
 
   it('Install puts the plugin in Cursor’s plugin folder of the throwaway HOME; Uninstall asks first', T, async () => {
     const folder = join(profile.home, '.cursor', 'plugins', 'local', 'open-artifacts');
+    const busy = await ui.watchBusy();
     assert.equal(await ui.click(`${ui.row('cursor')} [data-testid=agent-primary]`), true);
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'current'`), await ui.text('[data-testid=agents-result]') ?? '');
+    assert.ok((await busy.seen()).includes('Installing…'), 'the row never said Installing…');
     assert.ok(existsSync(join(folder, '.cursor-plugin', 'plugin.json')), 'no plugin folder');
-    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-result]')?.dataset.ok`), 'true');
-    assert.ok(await ui.run<number>(`document.querySelectorAll('[data-testid=agents-next]').length`), 'no next steps');
+    assert.deepEqual(await ui.badge(ui.row('cursor')), { state: 'current', text: 'Up to date' });
+    // How it went, under Cursor's row: done, with the next steps; the × puts it away.
+    const note = ui.under(ui.row('cursor'));
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${note} [data-testid=agents-result]`)})?.dataset.ok === 'true'`), 'no result under the row');
+    assert.ok(await ui.run<number>(`document.querySelectorAll(${js(`${note} [data-testid=agents-next]`)}).length`), 'no next steps');
+    assert.equal(await ui.click(`${note} [data-testid=agents-result-dismiss]`), true);
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-result]')`), 'the result stayed');
     // Up to date: no main button; Uninstall in the menu.
     await ui.idle();
     assert.equal(await ui.run<boolean>(`!!document.querySelector('${ui.row('cursor')} [data-testid=agent-primary]')`), false);
@@ -224,6 +275,43 @@ describe('Agent plugins', () => {
     assert.equal(existsSync(join(profile.home, '.hermes', 'plugins')), false);
   });
 
+  it('Pi installs with one click; Orca asks to approve what the plugin may do, and Approve runs it again with the fingerprint', { ...T, skip: process.platform === 'win32' && 'the fake command lines are shell scripts' }, async () => {
+    await ui.idle();
+    fakeProgram(join(profile.root, 'bin', 'pi'), 'pi');
+    const orca = process.platform === 'darwin';
+    if (orca) {
+      fakeProgram(join(profile.root, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca'), 'orca');
+      // Orca runs.
+      mkdirSync(join(profile.home, 'Library', 'Application Support', 'orca'), { recursive: true });
+      writeFileSync(join(profile.home, 'Library', 'Application Support', 'orca', 'orca-runtime.json'), js({ pid: 1 }));
+    }
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${ui.row('pi')} [data-testid=agent-primary]`)})?.dataset.action === 'install'`), 'Pi offers no Install');
+
+    // Pi: Install is the main button, its result shows under its row, and the steps by hand stay in its ⋯ menu.
+    assert.equal(await ui.click(`${ui.row('pi')} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('pi'))})?.dataset.state === 'current'`), (await ui.text(`${ui.under(ui.row('pi'))} [data-testid=agents-result]`)) ?? 'Pi was not installed');
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${ui.under(ui.row('pi'))} [data-testid=agents-result]`)})?.dataset.ok === 'true'`), 'no result under Pi');
+    assert.deepEqual(await ui.badge(ui.row('pi')), { state: 'current', text: 'Up to date' });
+    const settings = JSON.parse(readFileSync(join(profile.home, '.pi', 'agent', 'settings.json'), 'utf8')) as { packages: string[] };
+    assert.deepEqual(settings.packages, [`npm:pi-open-artifacts@${VERSION}`]);
+    if (!orca) return;
+
+    // Orca: the first install asks; the question names what the plugin may do, and Approve installs it.
+    await ui.idle();
+    assert.equal(await ui.run<string | null>(`document.querySelector(${js(`${ui.row('orca')} [data-testid=agent-primary]`)})?.dataset.action ?? null`), 'install');
+    assert.equal(await ui.click(`${ui.row('orca')} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-confirm-reason][data-code=approve]')`), 'no question about the approval');
+    const reason = (await ui.text('[data-testid=agents-confirm-reason][data-code=approve]')) ?? '';
+    assert.match(reason, /trusted-worker: agent:read, workspace:read/);
+    assert.match(reason, /ap1-[0-9a-f]+/);
+    assert.equal(await ui.text('[data-testid=agents-confirm-yes]'), 'Approve');
+    await ui.yes();
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('orca'))})?.dataset.state === 'current'`), (await ui.text(`${ui.under(ui.row('orca'))} [data-testid=agents-result]`)) ?? 'Orca was not installed');
+    const lock = JSON.parse(readFileSync(join(profile.home, 'Library', 'Application Support', 'orca', 'plugins', 'plugins.lock.json'), 'utf8')) as { plugins: Record<string, { approved?: boolean }> };
+    assert.equal(lock.plugins['openartifactsai.open-artifacts']?.approved, true);
+  });
+
   it('the skill for other agents: every global folder, installed or not; Install in ~/.agents/skills', T, async () => {
     await ui.idle();
     // Every known skills folder is a row, the shared one first, none with the skill yet.
@@ -231,16 +319,31 @@ describe('Agent plugins', () => {
     assert.equal(targets[0], 'default');
     assert.ok(targets.includes('claude-code') && targets.includes('cursor'), js(targets));
     assert.equal(await ui.run<boolean>(`[...document.querySelectorAll('[data-testid=agent-skill-place][data-kind=global]')].every((r) => r.dataset.state === 'absent')`), true);
-    assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-state]`)), /Claude Code · Not installed/);
+    assert.equal(await ui.text(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-state]`), 'Claude Code');
+    assert.deepEqual(await ui.badge(ui.place({ target: 'claude-code' })), { state: 'absent', text: 'Not installed' });
+    // No global copy yet: the MCP entry has none to run, and says so with a button that installs one.
+    assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-mcp-missing] [data-testid=agents-mcp-install]') && !document.querySelector('[data-testid=agents-mcp-text]')`));
     assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} .agents-path`)), /^~\/\.claude\/skills$/);
     assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-no-projects]')`));
     assert.equal(await ui.click(`${ui.place({ target: 'default' })} [data-testid=agent-skill-install]`), true);
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'default' }))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-result]')) ?? '');
     assert.ok(existsSync(join(profile.home, '.agents', 'skills', 'open-artifacts', 'SKILL.md')));
-    // The MCP entry to paste, once a global copy is there; Copy is only logged.
-    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-mcp]')`));
+    assert.ok(await ui.waitFor(`!!document.querySelector(${js(`${ui.under(ui.place({ target: 'default' }))} [data-testid=agents-result][data-ok=true]`)})`), 'no result under the folder');
+    // The MCP entry to paste, once a global copy is there, in the form each client takes; Copy is only logged.
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-mcp-text]') && !document.querySelector('[data-testid=agents-mcp-missing]')`));
+    const entry = () => ui.text('[data-testid=agents-mcp-text]');
+    assert.match(present(await entry()), /"mcpServers"[\s\S]*"open-artifacts"[\s\S]*"mcp"/);
+    for (const [format, shape] of [
+      ['vscode', /"servers"[\s\S]*"type": "stdio"/],
+      ['toml', /^\[mcp_servers\.open-artifacts\]\ncommand = "/],
+      ['command', /open-artifacts\.mjs'? mcp$/],
+    ] as const) {
+      assert.equal(await ui.click(`[data-testid=agents-mcp-format] [data-value=${format}]`), true);
+      assert.ok(await ui.waitFor(`${js(shape.source)} && new RegExp(${js(shape.source)}, ${js(shape.flags)}).test(document.querySelector('[data-testid=agents-mcp-text]').textContent)`), `${format}: ${await entry()}`);
+    }
     assert.equal(await ui.click('[data-testid=agents-mcp-copy]'), true);
     assert.ok(await present(app).line(/agents: copy \d+ characters \(test mode: not copied\)/, 5000));
+    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=agents-mcp-copy]')?.dataset.copied === 'true'`), 'Copy did not say Copied');
   });
 
   it('an older copy in ~/.claude/skills puts the dot on Agent plugins; Update brings it to this version and the dot goes', T, async () => {
@@ -252,6 +355,7 @@ describe('Agent plugins', () => {
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'claude-code' }))})?.dataset.state === 'outdated'`));
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-dot]')`), 'no dot on Agent plugins');
     assert.match(present(await ui.text(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-state]`)), new RegExp(`0\\.0\\.1 → ${VERSION.replace(/\./g, '\\.')}`));
+    assert.deepEqual(await ui.badge(ui.place({ target: 'claude-code' })), { state: 'outdated', text: 'Update available' });
     await ui.idle();
     assert.equal(await ui.click(`${ui.place({ target: 'claude-code' })} [data-testid=agent-skill-update]`), true);
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.place({ target: 'claude-code' }))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-result]')) ?? '');
@@ -259,7 +363,7 @@ describe('Agent plugins', () => {
     assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-dot]')`), 'the dot stayed');
   });
 
-  it('Add Projects installs into two projects at once; each is listed with its version; Uninstall one asks first', T, async () => {
+  it('Add Projects installs a whole copy into two projects at once, linked from .claude/skills; each is listed with its version; Uninstall one asks first and takes its link', T, async () => {
     const projects = ['ferry-project', 'harbor-project'].map((name) => join(profile.root, name));
     for (const project of projects) {
       mkdirSync(project);
@@ -268,17 +372,29 @@ describe('Agent plugins', () => {
     await ui.idle();
     assert.equal(await ui.click('[data-testid=agents-add-projects]'), true);
     assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-project-dialog]')`));
-    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-project-form] [aria-checked=true]')?.dataset.value`), 'light');
+    // A whole copy in each project: no form to choose.
+    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-project-form]')`), false);
+    assert.match(present(await ui.text('[data-testid=agents-project-size]')), /about 70 MB/);
+    // The copy goes in .agents/skills; .claude/skills gets a link to it, .github/skills does not.
+    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-project-subdir]').value`), '.agents/skills');
+    const checked = () => ui.run<string[]>(`[...document.querySelectorAll('[data-testid=agents-project-link]')].filter((l) => l.querySelector('input').checked).map((l) => l.dataset.dir)`);
+    assert.deepEqual(await checked(), ['.claude/skills']);
+    assert.ok(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-project-link][data-dir=".github/skills"]')`));
     assert.equal(await ui.click('[data-testid=agents-project-choose]'), true);
     assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agent-skill-place][data-kind=project]').length === 2`), (await ui.text('[data-testid=agents-batch]')) ?? '');
     // How it went, for each folder.
     assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agents-batch] [data-testid=agents-batch-item][data-ok=true]').length === 2`));
     for (const project of projects) {
-      assert.ok(existsSync(join(project, '.agents', 'skills', 'open-artifacts', 'SKILL.md')), project);
+      const copy = join(project, '.agents', 'skills', 'open-artifacts');
+      assert.ok(existsSync(join(copy, 'SKILL.md')), project);
+      assert.ok(linksTo(join(project, '.claude', 'skills', 'open-artifacts'), copy), `${project}: .claude/skills has no link to the copy`);
+      assert.equal(there(join(project, '.github', 'skills')), false);
       const row = ui.place({ project: project.split(/[\\/]/).pop() ?? '' });
       assert.equal(await ui.run(`document.querySelector(${js(row)})?.dataset.state`), 'current');
-      assert.equal(await ui.run(`document.querySelector(${js(row)})?.dataset.form`), 'light');
-      assert.match(present(await ui.text(`${row} [data-testid=agent-skill-state]`)), new RegExp(`\\.agents/skills · ${VERSION.replace(/\./g, '\\.')} · Up to date`));
+      assert.equal(await ui.run(`document.querySelector(${js(row)})?.dataset.form`), 'full');
+      assert.ok(existsSync(join(copy, 'vendor', 'runtime.json')), `${project}: not a whole copy`);
+      assert.deepEqual(await ui.badge(row), { state: 'current', text: 'Up to date' });
+      assert.match(present(await ui.text(`${row} [data-testid=agent-skill-state]`)), new RegExp(`^\\.agents/skills · linked from \\.claude/skills · Version ${VERSION.replace(/\./g, '\\.')}$`));
     }
 
     await ui.idle();
@@ -290,8 +406,54 @@ describe('Agent plugins', () => {
     await ui.yes();
     assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agent-skill-place][data-kind=project]').length === 1`));
     assert.equal(existsSync(join(projects[0], '.agents', 'skills', 'open-artifacts')), false, 'the copy is still there');
+    assert.equal(there(join(projects[0], '.claude', 'skills', 'open-artifacts')), false, 'the link is still there');
+    assert.ok(linksTo(join(projects[1], '.claude', 'skills', 'open-artifacts'), join(projects[1], '.agents', 'skills', 'open-artifacts')), 'the other project lost its link');
     assert.ok(existsSync(join(projects[1], '.agents', 'skills', 'open-artifacts', 'SKILL.md')), 'the other project lost its copy');
     assert.ok(existsSync(join(profile.home, '.agents', 'skills', 'open-artifacts', 'SKILL.md')), 'the global copy went too');
+  });
+
+  it('Add Projects: the copy in .claude/skills, linked from a folder added in the dialog; the result shows under its row; the choice is kept', T, async () => {
+    const project = join(profile.root, 'quay-project');
+    mkdirSync(project);
+    await present(app).chrome.evaluate(`desktop.test.pickNext(${js(project)})`);
+    await ui.idle();
+    assert.equal(await ui.click('[data-testid=agents-add-projects]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-project-dialog]')`));
+    const set = (selector: string, kind: 'HTMLInputElement' | 'HTMLSelectElement', value: string, event: 'input' | 'change') =>
+      ui.run<boolean>(`(() => { const e = document.querySelector(${js(selector)}); Object.getOwnPropertyDescriptor(${kind}.prototype, 'value').set.call(e, ${js(value)}); e.dispatchEvent(new Event(${js(event)}, { bubbles: true })); return true; })()`);
+    const links = () => ui.run<{ dir: string; checked: boolean }[]>(`[...document.querySelectorAll('[data-testid=agents-project-link]')].map((l) => ({ dir: l.dataset.dir, checked: l.querySelector('input').checked }))`);
+    // The copy in .claude/skills: it is no longer a folder to link from, and .agents/skills is (not checked).
+    await set('[data-testid=agents-project-subdir]', 'HTMLSelectElement', '.claude/skills', 'change');
+    assert.ok(await ui.waitFor(`![...document.querySelectorAll('[data-testid=agents-project-link]')].some((l) => l.dataset.dir === '.claude/skills')`));
+    assert.deepEqual(await links(), [{ dir: '.agents/skills', checked: false }, { dir: '.github/skills', checked: false }]);
+    // A folder that is not one inside the project is refused; one that is gets added, checked.
+    await set('[data-testid=agents-project-dir-input]', 'HTMLInputElement', '../elsewhere', 'input');
+    assert.equal(await ui.click('[data-testid=agents-project-dir-add]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=agents-project-dir-input]').getAttribute('aria-invalid') === 'true'`), 'the folder was not refused');
+    await set('[data-testid=agents-project-dir-input]', 'HTMLInputElement', '.windsurf/skills/', 'input');
+    assert.equal(await ui.click('[data-testid=agents-project-dir-add]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-project-link][data-dir=".windsurf/skills"] [data-testid=agents-project-link-remove]')`), 'the folder was not added');
+    assert.deepEqual((await links()).filter((link) => link.checked).map((link) => link.dir), ['.windsurf/skills']);
+    assert.equal(await ui.click('[data-testid=agents-project-choose]'), true);
+    const row = ui.place({ project: 'quay-project' });
+    assert.ok(await ui.waitFor(`document.querySelector(${js(row)})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-result]')) ?? '');
+    const copy = join(project, '.claude', 'skills', 'open-artifacts');
+    assert.ok(existsSync(join(copy, 'SKILL.md')), 'no copy in .claude/skills');
+    assert.ok(linksTo(join(project, '.windsurf', 'skills', 'open-artifacts'), copy), '.windsurf/skills has no link to the copy');
+    assert.equal(there(join(project, '.agents')), false, 'something went in .agents/skills');
+    assert.equal(await ui.run(`document.querySelector(${js(row)}).closest('.agents-item')?.dataset.links`), '.windsurf/skills');
+    // One project picked: how it went shows under its row, not as a list under the heading.
+    // (A project's row is found by :has(), which cannot go inside another :has().)
+    assert.ok(await ui.waitFor(`!!document.querySelector(${js(row)})?.closest('.agents-item')?.querySelector('[data-testid=agents-result][data-ok=true]')`), 'no result under the row');
+    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-batch]')`), false);
+    // The dialog opens with the same choice.
+    await ui.idle();
+    assert.equal(await ui.click('[data-testid=agents-add-projects]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-project-dialog]')`));
+    assert.equal(await ui.run(`document.querySelector('[data-testid=agents-project-subdir]').value`), '.claude/skills');
+    assert.deepEqual((await links()).filter((link) => link.checked).map((link) => link.dir), ['.windsurf/skills']);
+    assert.equal(await ui.click('[data-testid=agents-project-cancel]'), true);
+    assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-project-dialog]')`));
   });
 
   it('an action that fails says why, with the failing step', T, async () => {
@@ -300,9 +462,38 @@ describe('Agent plugins', () => {
     writeFileSync(join(profile.home, '.gemini', 'config', 'plugins'), 'not a folder');
     await ui.idle();
     assert.equal(await ui.click(`${ui.row('antigravity')} [data-testid=agent-primary]`), true);
-    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=agents-result]')?.dataset.ok === 'false'`, 60_000));
-    assert.match(present(await ui.text('[data-testid=agents-error]')), /Antigravity/);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${ui.under(ui.row('antigravity'))} [data-testid=agents-result]`)})?.dataset.ok === 'false'`, 60_000), 'no failure under the row');
+    assert.match(present(await ui.text(`${ui.under(ui.row('antigravity'))} [data-testid=agents-error]`)), /Antigravity/);
+    assert.match(present(await ui.text(`${ui.under(ui.row('antigravity'))} [data-testid=agents-result]`)), /The step that failed: /);
     assert.equal(await ui.state('antigravity'), 'absent');
+  });
+
+  it('while one row installs, the others can be clicked: each runs, and says how it went under its own row', T, async () => {
+    rmSync(join(profile.home, '.gemini', 'config', 'plugins'));
+    await ui.idle();
+    const folder = ui.place({ target: 'cursor' });
+    assert.equal(await ui.run(`document.querySelector(${js(folder)})?.dataset.state`), 'absent');
+    // As soon as Antigravity's row says it is under way, the folder's Install is clicked (no wait: it may be quick).
+    await ui.run(`(() => {
+      window.__second = null;
+      const watch = new MutationObserver(() => {
+        if (window.__second || !document.querySelector(${js(`${ui.under(ui.row('antigravity'))}[data-busy=true]`)})) return;
+        const button = document.querySelector(${js(`${folder} [data-testid=agent-skill-install]`)});
+        window.__second = { enabled: !!button && !button.disabled, others: [...document.querySelectorAll('[data-testid=agent-primary], [data-testid=agents-add-projects]')].every((b) => !b.disabled || b.closest('.agents-item[data-busy=true]')) };
+        button?.click();
+        watch.disconnect();
+      });
+      watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+      return true;
+    })()`);
+    assert.equal(await ui.click(`${ui.row('antigravity')} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`!!window.__second`, 20_000), 'Antigravity never showed it was under way');
+    assert.deepEqual(await ui.run(`window.__second`), { enabled: true, others: true }, 'the other rows were locked while one ran');
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('antigravity'))})?.dataset.state === 'current' && document.querySelector(${js(folder)})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-list]')) ?? '');
+    assert.ok(existsSync(join(profile.home, '.cursor', 'skills', 'open-artifacts', 'SKILL.md')));
+    // Both results stay, each under its own row; no request was refused.
+    assert.ok(await ui.waitFor(`!!document.querySelector(${js(`${ui.under(ui.row('antigravity'))} [data-testid=agents-result][data-ok=true]`)}) && !!document.querySelector(${js(`${ui.under(folder)} [data-testid=agents-result][data-ok=true]`)})`), 'a result is missing');
+    assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-request-error]')`), false);
   });
 });
 

@@ -1,7 +1,8 @@
 /**
- * The apps that install their plugin themselves, beyond DeepSeek Harness: Hermes, Devin, Pi, OMP, Orca and ZCode.
- * What each driver finds in the apps' own files (the fixtures, and links made by the test), the steps of its guide,
- * and `prepare`, the one action they have: assembling the plugin folder Hermes, Devin and ZCode are given.
+ * The apps that can also be set up by hand: Hermes, Devin, Pi, OMP, Orca and ZCode (DeepSeek Harness in
+ * `agent-apps-detect`). What each driver finds in the apps' own files (the fixtures, and links made by the test), the
+ * steps of its guide, and `prepare`: assembling the plugin folder Hermes, Devin and ZCode are given for the steps by
+ * hand. What the engine itself runs for them is in `agent-apps-installs`.
  */
 
 import { canSymlink, filesUnder, world, writeJsonAt } from './agent-apps-helpers.ts';
@@ -81,7 +82,7 @@ test('hermes: not found without its command line or folder; found by either', as
   const found = await statusOf(cli, 'hermes');
   assert.equal(found.app.by, 'cli');
   assert.equal(found.plugin.state, 'absent');
-  assert.deepEqual(found.actions, ['guide', 'prepare']);
+  assert.deepEqual(found.actions, ['install', 'guide', 'prepare'], 'the engine installs it; the steps by hand come after');
 
   const folder = world();
   mkdirSync(join(folder.userHome, '.hermes'));
@@ -92,15 +93,15 @@ test('hermes: not found without its command line or folder; found by either', as
   assert.equal((await statusOf(moved, 'hermes', ctx)).app.by, 'config', '$HERMES_HOME is where its files are');
 });
 
-test('hermes: a link into the prepared folder is managed (current, outdated); prepare is its update', { skip: SKIP_LINKS }, async () => {
-  const w = world({ programs: ['hermes'] });
+test('hermes: a link into the managed folder is managed (current, outdated); update replaces the folder it leads to', { skip: SKIP_LINKS }, async () => {
+  const w = world({ programs: ['hermes', 'node'] });
   w.plant('hermes/enabled');
   assert.equal((await runAgentAction(w.ctx, 'hermes', 'prepare')).ok, true);
   link(join(w.market, 'hermes'), join(w.userHome, '.hermes', 'plugins', 'open-artifacts'));
 
   const current = await statusOf(w, 'hermes');
   assert.deepEqual(current.plugin, { state: 'current', version: '0.25.0', path: join(w.market, 'hermes'), source: 'managed', legacy: null });
-  assert.deepEqual(current.actions, ['guide']);
+  assert.deepEqual(current.actions, ['uninstall', 'repair', 'guide']);
   assert.ok(!codes(current).includes('disabled'));
   assert.ok(!codes(current).includes('dev-link'));
 
@@ -108,10 +109,11 @@ test('hermes: a link into the prepared folder is managed (current, outdated); pr
   const outdated = await statusOf(w, 'hermes', later);
   assert.equal(outdated.plugin.state, 'outdated');
   assert.equal(outdated.plugin.source, 'managed');
-  assert.deepEqual(outdated.actions, ['guide', 'prepare']);
-  const done = await runAgentAction(later, 'hermes', 'prepare');
+  assert.deepEqual(outdated.actions, ['update', 'uninstall', 'repair', 'guide'], 'no folder is prepared beside an install');
+  const done = await runAgentAction(later, 'hermes', 'update');
   assert.equal(done.ok, true, JSON.stringify(done.error));
-  assert.equal(done.app?.plugin.state, 'current', 'the link is read through, so the update is the prepare');
+  assert.deepEqual(done.steps.map((step) => step.label), ['step-assemble', 'step-write-skill'], 'the link already leads there');
+  assert.equal(done.app?.plugin.state, 'current', 'the link is read through');
   assert.equal(done.app?.plugin.version, '0.25.1');
 });
 
@@ -157,7 +159,8 @@ test('hermes: the old name, a link to nowhere, a manifest that is not ours or no
   const only = await statusOf(copy, 'hermes');
   assert.equal(only.plugin.state, 'legacy');
   assert.equal(only.plugin.version, '0.21.0');
-  assert.deepEqual(stepCodes(await guideFor(copy.ctx, 'hermes')).slice(0, 2), ['guide-prepare', 'guide-run']);
+  assert.deepEqual(only.actions, ['migrate', 'remove-legacy', 'guide', 'prepare']);
+  assert.deepEqual(stepCodes(await guideFor(copy.ctx, 'hermes')).slice(0, 3), ['guide-use-install', 'guide-prepare', 'guide-run']);
 
   const dangling = world({ programs: ['hermes'] });
   link(join(dangling.market, 'hermes'), join(dangling.userHome, '.hermes', 'plugins', 'open-artifacts'));
@@ -202,19 +205,22 @@ test('hermes: plugins.enabled says whether it is turned on; a config it cannot r
   assert.ok(!codes(await statusOf(none, 'hermes')).includes('disabled'), 'no config.yaml at all');
 });
 
-test('hermes: the guide prepares first, then links, enables, renders the skill and restarts', { skip: SKIP_LINKS }, async () => {
+test('hermes: the guide offers the install, then prepares, links, enables, renders the skill and restarts', { skip: SKIP_LINKS }, async () => {
   const w = world({ programs: ['hermes'] });
   const before = await guideFor(w.ctx, 'hermes');
-  assert.deepEqual(stepCodes(before), ['guide-prepare', 'guide-run', 'guide-run', 'guide-run', 'guide-run', 'guide-restart-app']);
-  assert.deepEqual(before.steps[0], { code: 'guide-prepare', args: { command: 'open-artifacts agents prepare hermes' }, command: 'open-artifacts agents prepare hermes', path: join(w.market, 'hermes') });
-  assert.match(agentText(before.steps[0]!), /^Prepare the plugin folder: open-artifacts agents prepare hermes$/);
+  assert.deepEqual(stepCodes(before), ['guide-use-install', 'guide-prepare', 'guide-run', 'guide-run', 'guide-run', 'guide-run', 'guide-restart-app']);
+  assert.deepEqual(before.steps[0], { code: 'guide-use-install', args: { command: 'open-artifacts agents install hermes' }, command: 'open-artifacts agents install hermes' });
+  assert.equal(agentText(before.steps[0]!), 'Or let Open Artifacts do it: open-artifacts agents install hermes');
+  assert.deepEqual(before.steps[1], { code: 'guide-prepare', args: { command: 'open-artifacts agents prepare hermes' }, command: 'open-artifacts agents prepare hermes', path: join(w.market, 'hermes') });
+  assert.match(agentText(before.steps[1]!), /^Prepare the plugin folder: open-artifacts agents prepare hermes$/);
   assert.equal(before.steps.at(-1)!.args?.title, 'Hermes Agent');
   assert.ok(existsSync(join(w.market, 'hermes')) === false, 'the guide prepares nothing');
 
   await runAgentAction(w.ctx, 'hermes', 'prepare');
   const after = await guideFor(w.ctx, 'hermes');
   assert.ok(!stepCodes(after).includes('guide-prepare'));
-  const lines = commands(after);
+  const [engine, ...lines] = commands(after);
+  assert.equal(engine, 'open-artifacts agents install hermes');
   assert.equal(lines.length, 4);
   assert.match(lines[0]!, /^(ln -sfn|mklink \/J)/);
   assert.ok(lines[0]!.includes(join(w.market, 'hermes')));
@@ -225,7 +231,7 @@ test('hermes: the guide prepares first, then links, enables, renders the skill a
   const launcher = shellWord(join(hermesHome, 'plugins', 'open-artifacts', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs'));
   const skillsDir = shellWord(join(hermesHome, 'skills'));
   assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes`);
-  assert.equal(after.steps[0]!.path, join(w.market, 'hermes'));
+  assert.equal(after.steps[1]!.path, join(w.market, 'hermes'));
   assert.ok(!existsSync(join(w.userHome, '.hermes', 'plugins', 'open-artifacts')), 'the guide links nothing');
 
   // Linked and enabled: only the skill and the restart are left; turned off: enable again.
@@ -263,7 +269,7 @@ test('prepare: assembles <home>/agent-plugins/<app> from this runtime, records i
   assert.equal(readLedger(w.ctx).apps.hermes?.method, 'guide');
   assert.deepEqual(result.next, [{ code: 'prepared-follow-guide', args: { path: folder, command: 'open-artifacts agents guide hermes' } }]);
   assert.match(agentText(result.next[0]!), /ready at .*follow the steps \(open-artifacts agents guide hermes\)/);
-  assert.deepEqual(result.app?.actions, ['guide'], 'nothing left to prepare');
+  assert.deepEqual(result.app?.actions, ['install', 'guide'], 'nothing left to prepare');
   assert.deepEqual(w.calls, [], 'no command line runs');
   assert.deepEqual(readdirNames(w.market).sort(), ['hermes', 'installs.json']);
 
@@ -280,13 +286,15 @@ function readdirNames(dir: string): string[] {
 test('prepare: devin and zcode get their own folders; the others are not given one', async () => {
   const w = world({ programs: ['devin'] });
   mkdirSync(join(w.userHome, '.zcode'));
-  assert.deepEqual((await statusOf(w, 'devin')).actions, ['guide', 'prepare']);
+  assert.deepEqual((await statusOf(w, 'devin')).actions, ['install', 'guide', 'prepare']);
   assert.deepEqual((await statusOf(w, 'zcode')).actions, ['guide', 'prepare']);
   assert.equal((await runAgentAction(w.ctx, 'devin', 'prepare')).ok, true);
   assert.equal((await runAgentAction(w.ctx, 'zcode', 'prepare')).ok, true);
   assert.ok(existsSync(join(w.market, 'devin', 'plugin.json')));
   assert.ok(existsSync(join(w.market, 'zcode', '.zcode-plugin', 'plugin.json')));
   assert.deepEqual(Object.keys(readLedger(w.ctx).apps).sort(), ['devin', 'zcode']);
+  assert.equal(readLedger(w.ctx).apps.devin?.method, 'guide', 'a folder for the steps by hand is not an install');
+  assert.equal((await statusOf(w, 'devin')).plugin.state, 'absent');
   for (const id of ['pi', 'omp', 'orca', 'dsh']) {
     const result = await runAgentAction(w.ctx, id, 'prepare');
     assert.equal(result.error?.code, 'not_available', id);
@@ -296,11 +304,11 @@ test('prepare: devin and zcode get their own folders; the others are not given o
 test('prepare: older folders are offered, a newer one is left alone', async () => {
   const w = world({ programs: ['hermes'] });
   await runAgentAction(w.ctx, 'hermes', 'prepare');
-  assert.deepEqual((await statusOf(w, 'hermes', w.withVersion('0.25.1'))).actions, ['guide', 'prepare']);
-  assert.deepEqual((await statusOf(w, 'hermes', w.withVersion('0.24.0'))).actions, ['guide']);
+  assert.deepEqual((await statusOf(w, 'hermes', w.withVersion('0.25.1'))).actions, ['install', 'guide', 'prepare']);
+  assert.deepEqual((await statusOf(w, 'hermes', w.withVersion('0.24.0'))).actions, ['install', 'guide']);
   // A folder whose manifest and runtime disagree is broken: offered.
   writeFileSync(join(w.market, 'hermes', 'skills', 'open-artifacts', 'vendor', 'runtime.json'), '{"version":"0.20.0"}');
-  assert.deepEqual((await statusOf(w, 'hermes')).actions, ['guide', 'prepare']);
+  assert.deepEqual((await statusOf(w, 'hermes')).actions, ['install', 'guide', 'prepare']);
   const fixed = await runAgentAction(w.ctx, 'hermes', 'prepare');
   assert.equal(fixed.ok, true, JSON.stringify(fixed.error));
 });
@@ -350,7 +358,7 @@ test('prepare: a copy that fails leaves the folder as it was; the daemon in it n
   assert.equal(readFileSync(join(w.market, 'hermes', 'plugin.yaml'), 'utf8').includes('0.25.1'), true);
 });
 
-test('prepare: the person’s alone, guide and list are anyone’s; update --all leaves guide apps out', async () => {
+test('prepare: the person’s alone, guide and list are anyone’s; update --all leaves a prepared folder alone', async () => {
   const w = world({ programs: ['hermes'] });
   const asked: Array<[PersonAct, string]> = [];
   const run = (sub: string, ...args: string[]): Promise<number> =>
@@ -403,17 +411,18 @@ test('devin: found by its command line, its .app or its folder; the plugin is ne
   assert.equal((await statusOf(folder, 'devin')).app.by, 'config');
 });
 
-test('devin: the guide signs in, prepares the folder, links it with --local and asks for trust', async () => {
+test('devin: the guide offers the install, signs in, prepares the folder, installs it with --local and asks for trust', async () => {
   const w = world({ programs: ['devin'] });
   const folder = join(w.market, 'devin');
   const before = await guideFor(w.ctx, 'devin');
-  assert.deepEqual(stepCodes(before), ['guide-devin-login', 'guide-prepare', 'guide-run', 'guide-devin-trust']);
-  assert.equal(before.steps[0]!.command, 'devin auth login');
-  assert.equal(before.steps[1]!.path, folder);
-  assert.equal(before.steps[2]!.command, `devin plugins install --local ${shellWord(folder)}`);
+  assert.deepEqual(stepCodes(before), ['guide-use-install', 'guide-devin-login', 'guide-prepare', 'guide-run', 'guide-devin-trust']);
+  assert.equal(before.steps[0]!.command, 'open-artifacts agents install devin');
+  assert.equal(before.steps[1]!.command, 'devin auth login');
   assert.equal(before.steps[2]!.path, folder);
+  assert.equal(before.steps[3]!.command, `devin plugins install --local ${shellWord(folder)}`);
+  assert.equal(before.steps[3]!.path, folder);
   await runAgentAction(w.ctx, 'devin', 'prepare');
-  assert.deepEqual(stepCodes(await guideFor(w.ctx, 'devin')), ['guide-devin-login', 'guide-run', 'guide-devin-trust']);
+  assert.deepEqual(stepCodes(await guideFor(w.ctx, 'devin')), ['guide-use-install', 'guide-devin-login', 'guide-run', 'guide-devin-trust']);
   assert.equal(existsSync(join(w.userHome, '.config', 'devin')), false, 'nothing of Devin’s is touched');
 });
 
@@ -426,7 +435,7 @@ test('pi: found by its command line or folder; installed current, outdated, old 
   empty.plant('pi/no-packages');
   const none = await statusOf(empty, 'pi');
   assert.equal(none.plugin.state, 'absent');
-  assert.deepEqual(none.actions, ['guide']);
+  assert.deepEqual(none.actions, ['install', 'guide']);
 
   const w = world({ programs: ['pi'] });
   w.plant('pi/installed');
@@ -487,20 +496,20 @@ test('pi: a listed package whose folder is gone is broken; settings it cannot re
   assert.equal((await statusOf(moved, 'pi', ctx)).plugin.state, 'current');
 });
 
-test('pi: the guide installs, updates, or switches from the old name', async () => {
+test('pi: the guide installs this version (also over an older one), then removes the old name', async () => {
   const absent = world({ programs: ['pi'] });
   absent.plant('pi/no-packages');
-  assert.deepEqual(commands(await guideFor(absent.ctx, 'pi')), ['pi install npm:pi-open-artifacts']);
-  assert.deepEqual(stepCodes(await guideFor(absent.ctx, 'pi')), ['guide-run', 'guide-restart-app']);
+  assert.deepEqual(commands(await guideFor(absent.ctx, 'pi')), ['open-artifacts agents install pi', 'pi install npm:pi-open-artifacts@0.25.0']);
+  assert.deepEqual(stepCodes(await guideFor(absent.ctx, 'pi')), ['guide-use-install', 'guide-run', 'guide-restart-app']);
 
   const w = world({ programs: ['pi'] });
   w.plant('pi/installed');
   assert.deepEqual(commands(await guideFor(w.ctx, 'pi')), [], 'current: only the restart');
-  assert.deepEqual(commands(await guideFor(w.withVersion('0.25.1'), 'pi')), ['pi update --extensions']);
+  assert.deepEqual(commands(await guideFor(w.withVersion('0.25.1'), 'pi')), ['open-artifacts agents update pi', 'pi install npm:pi-open-artifacts@0.25.1']);
 
   const legacy = world({ programs: ['pi'] });
   legacy.plant('pi/legacy');
-  assert.deepEqual(commands(await guideFor(legacy.ctx, 'pi')), ['pi remove npm:pi-open-artifact', 'pi install npm:pi-open-artifacts']);
+  assert.deepEqual(commands(await guideFor(legacy.ctx, 'pi')), ['open-artifacts agents migrate pi', 'pi install npm:pi-open-artifacts@0.25.0', 'pi remove npm:pi-open-artifact']);
 });
 
 // ---- OMP
@@ -515,7 +524,8 @@ test('omp: not found; installed (inferred layout) outdated, linked, old name', a
   assert.equal(outdated.plugin.state, 'outdated');
   assert.equal(outdated.plugin.version, '0.24.2');
   assert.equal(outdated.plugin.source, 'npm');
-  assert.deepEqual(commands(await guideFor(w.ctx, 'omp')), ['omp plugin upgrade']);
+  assert.deepEqual(outdated.actions, ['update', 'uninstall', 'repair', 'guide']);
+  assert.deepEqual(commands(await guideFor(w.ctx, 'omp')), ['open-artifacts agents update omp', 'omp plugin install omp-open-artifacts@0.25.0']);
 
   const linked = world({ programs: ['omp'] });
   const checkout = join(linked.other, 'omp');
@@ -530,12 +540,12 @@ test('omp: not found; installed (inferred layout) outdated, linked, old name', a
   writeJsonAt(join(old.userHome, '.omp', 'plugins', 'package.json'), { dependencies: { 'omp-open-artifact': '^0.21.0' } });
   writeJsonAt(join(old.userHome, '.omp', 'plugins', 'node_modules', 'omp-open-artifact', 'package.json'), { name: 'omp-open-artifact', version: '0.21.0' });
   assert.equal((await statusOf(old, 'omp')).plugin.state, 'legacy');
-  assert.deepEqual(commands(await guideFor(old.ctx, 'omp')), ['omp plugin uninstall omp-open-artifact', 'omp plugin install npm:omp-open-artifacts']);
+  assert.deepEqual(commands(await guideFor(old.ctx, 'omp')), ['open-artifacts agents migrate omp', 'omp plugin install omp-open-artifacts@0.25.0', 'omp plugin uninstall omp-open-artifact']);
 
   const empty = world({ programs: ['omp'] });
   mkdirSync(join(empty.userHome, '.omp', 'plugins'), { recursive: true });
   assert.equal((await statusOf(empty, 'omp')).plugin.state, 'absent');
-  assert.deepEqual(commands(await guideFor(empty.ctx, 'omp')), ['omp plugin install npm:omp-open-artifacts']);
+  assert.deepEqual(commands(await guideFor(empty.ctx, 'omp')), ['open-artifacts agents install omp', 'omp plugin install omp-open-artifacts@0.25.0']);
   writeFileSync(join(empty.userHome, '.omp', 'plugins', 'package.json'), '[1,');
   assert.equal((await statusOf(empty, 'omp')).plugin.state, 'absent');
 });
@@ -554,7 +564,8 @@ test('orca: macOS only, found by its .app; the lock file says what is installed'
   assert.equal(old.plugin.state, 'legacy');
   assert.equal(old.plugin.version, '0.20.0');
   assert.equal(old.plugin.source, 'git');
-  assert.deepEqual(old.actions, ['guide']);
+  assert.deepEqual(old.actions, ['guide'], 'its command line is not in this .app');
+  assert.ok(codes(old).includes('cli-not-found'));
 
   const installed = world();
   installed.plant('orca/installed');
@@ -591,14 +602,14 @@ test('orca: a plugin whose folder or manifest is gone, a version that disagrees,
   assert.equal((await statusOf(w, 'orca', ctx)).plugin.state, 'absent');
 });
 
-test('orca: the guide adds it in Settings or with the command line and approves; an old name is removed', async () => {
+test('orca: the guide adds it in Settings or with the pinned command line and approves; an old name is removed', async () => {
   const absent = world();
   mkdirSync(join(absent.userHome, 'Library', 'Application Support', 'orca'), { recursive: true });
   const ctx = withApps(absent, 'Orca.app');
   const added = await guideFor(ctx, 'orca');
   assert.deepEqual(stepCodes(added), ['guide-orca-add-plugin', 'guide-orca-running', 'guide-run', 'guide-orca-approve']);
   assert.equal(added.steps[0]!.args?.source, 'openartifactsai/open-artifacts-orca');
-  assert.deepEqual(commands(added), ['orca plugin install openartifactsai/open-artifacts-orca']);
+  assert.deepEqual(commands(added), ['orca plugin install openartifactsai/open-artifacts-orca@v0.25.0']);
 
   const legacy = world();
   legacy.plant('orca/legacy');
@@ -611,7 +622,7 @@ test('orca: the guide adds it in Settings or with the command line and approves;
   installed.plant('orca/installed');
   const update = await guideFor({ ...withApps(installed, 'Orca.app'), version: '0.26.0' }, 'orca');
   assert.deepEqual(stepCodes(update), ['guide-orca-update-plugin', 'guide-orca-running', 'guide-run', 'guide-orca-approve']);
-  assert.deepEqual(commands(update), ['orca plugin update someone.open-artifacts']);
+  assert.deepEqual(commands(update), ['orca plugin install openartifactsai/open-artifacts-orca@v0.26.0'], 'the pinned release installs over an older one');
 });
 
 // ---- ZCode
@@ -640,7 +651,7 @@ test('zcode: found by its folder or .app; the plugin is never reported; the guid
 
 // ---- the list
 
-test('the list carries all thirteen apps in order and reads only; the guide apps keep to their method', async () => {
+test('the list carries all thirteen apps in order and reads only; the steps by hand come after the actions', async () => {
   const w = world({ programs: ['hermes', 'devin', 'pi'] });
   const report = await listAgents(w.ctx);
   assert.deepEqual(report.apps.map((app) => [app.id, app.method]), [
@@ -650,17 +661,21 @@ test('the list carries all thirteen apps in order and reads only; the guide apps
     ['grok', 'cli'],
     ['cursor', 'copy'],
     ['antigravity', 'copy'],
-    ['hermes', 'guide'],
-    ['devin', 'guide'],
-    ['pi', 'guide'],
-    ['omp', 'guide'],
-    ['dsh', 'guide'],
-    ['orca', 'guide'],
+    ['hermes', 'cli'],
+    ['devin', 'cli'],
+    ['pi', 'cli'],
+    ['omp', 'cli'],
+    ['dsh', 'cli'],
+    ['orca', 'cli'],
     ['zcode', 'guide'],
   ]);
-  assert.deepEqual(report.apps.filter((app) => app.method === 'guide').map((app) => app.actions[0]), Array(7).fill('guide'), 'guide stays the first action');
+  const actions = Object.fromEntries(report.apps.map((app) => [app.id, app.actions]));
+  assert.deepEqual(actions.hermes, ['install', 'guide', 'prepare'], 'the main action is the install');
+  assert.deepEqual(actions.devin, ['install', 'guide', 'prepare']);
+  assert.deepEqual(actions.pi, ['install', 'guide']);
+  for (const id of ['omp', 'dsh', 'orca', 'zcode']) assert.deepEqual(actions[id], ['guide'], `${id} is not here: only its steps`);
   assert.deepEqual(report.apps.filter((app) => app.actions.includes('prepare')).map((app) => app.id), ['hermes', 'devin']);
   assert.equal(existsSync(w.home), false, 'the Open Artifacts home is not made');
   assert.deepEqual(w.calls, []);
-  for (const app of report.apps.filter((entry) => entry.method === 'guide')) assert.ok(codes(app).includes('guide-only'), app.id);
+  assert.deepEqual(report.apps.filter((app) => codes(app).includes('guide-only')).map((app) => app.id), ['zcode'], 'only ZCode is set up by hand alone');
 });

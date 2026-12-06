@@ -126,18 +126,21 @@ open-artifacts runtime policy [auto|prompt|bundled|default]   the update policy 
 open-artifacts agents list [--json]                  the agent apps here and their Open Artifacts plugin: found or not,
                                                      its state (absent, current, outdated, newer, legacy, broken, dev),
                                                      what can be done; the copies of the skill; node
-open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+open-artifacts agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--approve <fingerprint>] [--json]
                                                      change an app's plugin with its own command line (or by copying its
                                                      folder); --replace: one from elsewhere is replaced; --restart-daemon:
-                                                     the daemon runs from a folder this changes
+                                                     the daemon runs from a folder this changes; --approve: what the app
+                                                     asked you to approve (Orca prints the fingerprint)
 open-artifacts agents prepare <app> [--restart-daemon] [--json]
                                                      make the plugin folder that hermes, devin or zcode is given to
                                                      install by hand (see agents guide <app>)
 open-artifacts agents update --all [--restart-daemon] [--json]   update every outdated plugin
-open-artifacts agents guide <app> [--json]            the steps to do it by hand (an app that installs its plugin itself)
+open-artifacts agents guide <app> [--json]            the steps to do it by hand (for zcode, the only way)
 open-artifacts agents skill list [--json]             the copies of the skill, the folders it can go to, an MCP server entry
-open-artifacts agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--json]
-                                                     a whole copy (global), or a SKILL.md in a project that runs it
+open-artifacts agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--link <dir>]... [--light]) [--json]
+                                                     a whole copy, global or in a project; --light: in a project only a
+                                                     SKILL.md that runs the global copy; --link: another skills folder
+                                                     of the project links to that copy
 open-artifacts agents skill update | remove <path> [--json]
 open-artifacts doctor [--harness <name>] [--workspace <dir>] [--json]   check this computer's setup, and where a session
                                                      of that app in this folder keeps new artifacts; exits non-zero

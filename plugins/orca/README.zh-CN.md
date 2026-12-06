@@ -14,7 +14,7 @@ Open Artifacts 在 Orca 里接起来：agent 做的幻灯片、设计稿、白�
 
 ## 安装
 
-`open-artifacts agents list` 会显示 Orca 里有没有这个插件、是哪个版本（Desktop：侧边栏的 **Agent 插件**），`open-artifacts agents guide orca` 会打印下面的步骤。插件是从 Orca 的 `~/Library/Application Support/orca/plugins/plugins.lock.json` 读的，所以只在 macOS 上有效。
+`open-artifacts agents list` 会显示 Orca 里有没有这个插件、是哪个版本（Desktop：侧边栏的 **Agent 插件**）。插件是从 Orca 的 `~/Library/Application Support/orca/plugins/plugins.lock.json` 读的，所以只在 macOS 上有效。`open-artifacts agents install orca`（Desktop：**安装**）在 Orca 运行时调用应用里自带的命令行 `Orca.app/Contents/Resources/bin/orca plugin install openartifactsai/open-artifacts-orca@v<版本>`，固定装这个 Open Artifacts 版本对应的发布（Orca 没开时会停下，提示你打开 Orca）。第一次安装会在写入任何东西之前停下，列出插件要的权限（见下表）和一个 fingerprint：用 `open-artifacts agents install orca --approve <fingerprint>` 批准（Desktop 会问你）。Open Artifacts 更新后，`agents update orca`（Desktop：**升级**）用同样的方式装上新的发布，没有新增权限时沿用你的批准；`agents uninstall orca` 运行 `orca plugin uninstall`。别的仓库装的同名插件，只有加 `--replace` 才会被替换，而且要等新的装好之后才删。`open-artifacts agents guide orca` 会打印下面的步骤。
 
 在 Orca 里打开 设置 → 插件，添加 `openartifactsai/open-artifacts-orca` 并批准；或者运行
 `orca plugin install openartifactsai/open-artifacts-orca`，再带上它打印的 `--approve <fingerprint>` 运行一次。它是**完全访问插件**（`trusted-worker`）：它的 worker 在独立的
@@ -33,7 +33,7 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
 
 ## 从 `open-artifact` 换过来
 
-0.22 及以前这个插件叫 **Open Artifact**（`open-artifact`）。换之前它照常能用。换装：在 设置 → 插件 里移除它，再按上面的步骤安装 `openartifactsai/open-artifacts-orca`。如果你给[其他 agent](#其他-agent) 加过命令为 `open-artifact` 的 MCP server，装上 `@openartifactsai/cli` 后把这个 server 的名字和命令改成 `open-artifacts`（只要 `@open-artifact/cli` 还装着，旧命令就还能用）。
+0.22 及以前这个插件叫 **Open Artifact**（`open-artifact`）。换之前它照常能用。`open-artifacts agents migrate orca`（Desktop：**迁移**）会先装上新的（第一次要带 `--approve <fingerprint>`），再删掉旧的。手动换装：在 设置 → 插件 里移除它，再按上面的步骤安装 `openartifactsai/open-artifacts-orca`。如果你给[其他 agent](#其他-agent) 加过命令为 `open-artifact` 的 MCP server，装上 `@openartifactsai/cli` 后把这个 server 的名字和命令改成 `open-artifacts`（只要 `@open-artifact/cli` 还装着，旧命令就还能用）。
 
 ## 它做什么
 

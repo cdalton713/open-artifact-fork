@@ -8,6 +8,9 @@
  *   4. the usual places: /opt/homebrew/bin, /usr/local/bin, ~/.local/bin, ~/.bun/bin, ~/.npm-global/bin, and the app's
  *      own places (inside its `.app`).
  *
+ * An app whose own command line is only the one inside its `.app` (`placesOnly`: DeepSeek Harness, Orca) skips 2 to 4
+ * but its own places.
+ *
  * On Windows only an `.exe` is taken: npm's `.cmd` commands cannot be run without a shell.
  */
 
@@ -42,13 +45,14 @@ function usualDirs(ctx: AgentsContext): string[] {
 }
 
 /**
- * Where `program` is (absolute), or `null`. `places` are the app's own places, looked at last. The login shell is
- * asked only when nothing earlier has it.
+ * Where `program` is (absolute), or `null`. `places` are the app's own places, looked at last (`placesOnly`: the only
+ * ones). The login shell is asked only when nothing earlier has it.
  */
-export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = []): string | null {
+export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = [], options: { placesOnly?: boolean } = {}): string | null {
   const path = ctx.platform === 'win32' ? win32 : posix;
   const named = ctx.env[programVariable(program)]?.trim();
   if (named) return path.isAbsolute(named) && ctx.exists(named) ? named : null;
+  if (options.placesOnly) return places.find((candidate) => ctx.exists(candidate)) ?? null;
   const file = ctx.platform === 'win32' ? `${program}.exe` : program;
   const inDirs = (list: string | null | undefined): string | null => {
     for (const dir of String(list ?? '').split(path.delimiter)) {

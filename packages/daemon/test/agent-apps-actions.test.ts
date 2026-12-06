@@ -261,10 +261,12 @@ test('copy refusal of a link', { skip: !canSymlink && 'symbolic links need privi
   assert.deepEqual(filesUnder(checkout), ['.cursor-plugin/plugin.json']);
 });
 
-test('unknown apps, guide apps and apps without their command line are refused', async () => {
+test('unknown apps, guide apps, apps not here and apps without their command line are refused', async () => {
   const w = world();
   assert.equal((await runAgentAction(w.ctx, 'nope', 'install')).error?.code, 'unknown_app');
   assert.equal((await runAgentAction(w.ctx, 'dsh', 'install')).error?.code, 'not_available');
+  mkdirSync(join(w.userHome, '.zcode'));
+  assert.equal((await runAgentAction(w.ctx, 'zcode', 'install')).error?.code, 'not_available');
   mkdirSync(join(w.userHome, '.claude'));
   assert.equal((await runAgentAction(w.ctx, 'claude-code', 'install')).error?.code, 'cli_not_found');
   w.install('claude');

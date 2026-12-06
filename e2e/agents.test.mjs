@@ -10,13 +10,20 @@
 //  (d) uninstall everything: the apps' registries are empty again and the managed folder holds nothing of theirs.
 //  (e) migrate from the name before 0.23 (Codex from a checkout, Cursor copied by hand) and remove a leftover old
 //      marketplace (Claude Code).
-//  (f) skills: a global whole copy, a light project copy that runs it by a `~` path, list (every global folder, installed
-//      or not) and remove.
+//  (f) skills: a global whole copy, a light project copy (`--light`) that runs it by a `~` path, linked from the
+//      project's `.claude/skills` (`--link`), list (every global folder, installed or not; the project's links) and
+//      remove (the copy and its link); then a project with no `--light`, which gets a whole copy with its runtime.
 //  (g) inside an agent session (CLAUDECODE set) every change is refused and nothing is changed.
 //  (h) `agents prepare hermes` assembles <home>/agent-plugins/hermes (the built wrapper, its skill, byte for byte), the guide
 //      names it, a link to it makes the plugin `current` and `managed`, and `doctor --harness hermes` reads the same.
-//  (i) the guide apps found from their files: Pi (settings.json + its npm folder), OMP (inferred layout), Orca (its lock file;
-//      macOS), and Devin and ZCode, whose plugin is never reported.
+//  (i) the apps that can also be set up by hand, found from their files: Pi (settings.json + its npm folder), OMP
+//      (inferred layout), Orca (its lock file; macOS), and Devin and ZCode, whose plugin is never reported; without their
+//      command lines only the guide is offered. Then with fake `hermes`, `pi`, `omp` and `devin` on PATH (and, on
+//      macOS, fake `Orca.app` and `DeepSeek Harness.app` with their command lines inside): `update --all` updates OMP;
+//      Hermes is uninstalled and installed again (linked, turned on, its skill rendered by the real node from the
+//      linked plugin); Pi reinstalled pinned; Devin refused signed out (`sign_in_first`), then installed and shown from
+//      the ledger; Orca refused while not running (`app_not_running`), then migrated once `--approve` gives the
+//      fingerprint it asked for; DeepSeek Harness installed into its desktop profile.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -245,7 +252,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.ok(fs.existsSync(path.join(home, '.cursor', 'plugins', 'local', 'open-artifacts', '.open-artifacts-install.json')));
   });
 
-  it('(f) installs the skill globally and into a project, lists and removes it', T, async () => {
+  it('(f) installs the skill globally and into projects (light, and a whole copy by default), lists and removes it', T, async () => {
     const global = path.join(home, '.agents', 'skills', 'open-artifacts');
     const installed = await agents(['skill', 'install', '--global', '--json']);
     assert.equal(installed.code, 0, installed.stdout + installed.stderr);
@@ -253,8 +260,14 @@ describe('open-artifacts agents', { skip }, () => {
     assert.ok(fs.existsSync(path.join(global, 'scripts', 'open-artifacts.mjs')));
     const project = path.join(root, 'project');
     fs.mkdirSync(project);
-    const light = await agents(['skill', 'install', '--project', project, '--json']);
+    const light = await agents(['skill', 'install', '--project', project, '--link', '.claude/skills', '--light', '--json']);
     assert.equal(light.code, 0, light.stdout + light.stderr);
+    // .claude/skills/open-artifacts is a relative link to the copy (a junction on Windows).
+    const link = path.join(project, '.claude', 'skills', 'open-artifacts');
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'no link in .claude/skills');
+    assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(project, '.agents', 'skills', 'open-artifacts')));
+    if (process.platform !== 'win32') assert.equal(fs.readlinkSync(link), path.join('..', '..', '.agents', 'skills', 'open-artifacts'));
+    assert.deepEqual(light.json.skill.links, ['.claude/skills']);
     const skillFile = fs.readFileSync(path.join(project, '.agents', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
     assert.match(skillFile, /^generated-by: open-artifacts /m);
     assert.ok(skillFile.includes('node ~/.agents/skills/open-artifacts/scripts/open-artifacts.mjs'));
@@ -267,14 +280,27 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(listed.skillTargets[0].skill, 0);
     assert.ok(listed.skillTargets.slice(1).every(t => t.skill === null && t.title), JSON.stringify(listed.skillTargets));
     assert.deepEqual(listed.skills[1].project, { dir: project, display: listed.skills[1].project.display, subdir: '.agents/skills' });
+    assert.deepEqual(listed.skills[1].links, ['.claude/skills']);
     assert.equal(listed.skillUpdates, 0);
     const text = await agents(['skill', 'list']);
     assert.match(text.stdout, /^ {2}~\/\.agents\/skills \(shared\) {2}current /m);
     assert.match(text.stdout, /^ {2}\S+ \(Claude Code\) {2}not installed$/m);
-    assert.match(text.stdout, /^Projects:\n {2}\S+ \(\.agents\/skills\) {2}current \S+, light$/m);
+    assert.match(text.stdout, /^Projects:\n {2}\S+ \(\.agents\/skills, linked from \.claude\/skills\) {2}current \S+, light$/m);
     const removed = await agents(['skill', 'remove', path.join(project, '.agents', 'skills', 'open-artifacts'), '--json']);
     assert.equal(removed.code, 0, removed.stdout + removed.stderr);
     assert.equal(fs.existsSync(path.join(project, '.agents', 'skills', 'open-artifacts')), false);
+    assert.throws(() => fs.lstatSync(link), /ENOENT/, 'the link is still there');
+    // With no --light, a project gets a whole copy, its runtime with it.
+    const whole = path.join(root, 'project-whole');
+    fs.mkdirSync(whole);
+    const full = await agents(['skill', 'install', '--project', whole, '--json']);
+    assert.equal(full.code, 0, full.stdout + full.stderr);
+    assert.equal(full.json.skill.form, 'full');
+    assert.equal(readJson(path.join(whole, '.agents', 'skills', 'open-artifacts', 'vendor', 'runtime.json')).version, version);
+    assert.match((await agents(['skill', 'list'])).stdout, /^Projects:\n {2}\S+ \(\.agents\/skills\) {2}current \S+, full$/m);
+    const gone = await agents(['skill', 'remove', path.join(whole, '.agents', 'skills', 'open-artifacts'), '--json']);
+    assert.equal(gone.code, 0, gone.stdout + gone.stderr);
+    assert.equal(fs.existsSync(path.join(whole, '.agents', 'skills', 'open-artifacts')), false);
   });
 
   it('(g) refuses every change inside an agent session; the list and the guide still answer', T, async () => {
@@ -343,7 +369,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.match(finding.message, new RegExp(`Open Artifacts plugin ${version.replace(/\./g, '\\.')}`));
   });
 
-  it('(i) finds the guide apps from their files', T, async () => {
+  it('(i) finds the apps set up by hand from their files, then installs them with their command lines', T, async () => {
     // Pi: settings.json names the package, its npm folder has the version.
     writeJson(path.join(home, '.pi', 'agent', 'settings.json'), { packages: ['npm:pi-open-artifacts'] });
     writeJson(path.join(home, '.pi', 'agent', 'npm', 'node_modules', 'pi-open-artifacts', 'package.json'), { name: 'pi-open-artifacts', version });
@@ -371,7 +397,8 @@ describe('open-artifacts agents', { skip }, () => {
       assert.equal(app.plugin.state, 'absent', id);
       assert.ok(app.notes.some(n => n.code === 'detection-unknown'), id);
     }
-    assert.deepEqual(appOf(report, 'devin').actions, ['guide', 'prepare']);
+    assert.deepEqual(appOf(report, 'devin').actions, ['guide', 'prepare'], 'no devin command line: only the steps by hand');
+    assert.ok(appOf(report, 'devin').notes.some(n => n.code === 'cli-not-found'));
     const found = appOf(report, 'orca');
     if (process.platform === 'darwin') {
       assert.deepEqual([found.app.by, found.plugin.state, found.plugin.version, found.plugin.source], ['config', 'legacy', '0.20.0', 'git']);
@@ -381,10 +408,103 @@ describe('open-artifacts agents', { skip }, () => {
     } else {
       assert.equal(found.app.found, false, 'Orca is only looked for on macOS');
     }
-    // update --all leaves every guide app alone.
+    // update --all leaves an app without its command line alone (OMP is behind).
     const batch = await agents(['update', '--all', '--json']);
     assert.equal(batch.code, 0, batch.stdout + batch.stderr);
     assert.deepEqual(batch.json.results, []);
     assert.deepEqual(callLines(), []);
+
+    // Their command lines: fakes on PATH, and on macOS fake .app folders with theirs inside.
+    const bin = path.join(root, 'bin-by-hand');
+    const script = (file, app) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} ${app} "$@"\n`);
+      fs.chmodSync(file, 0o755);
+    };
+    for (const app of ['hermes', 'pi', 'omp', 'devin']) script(path.join(bin, app), app);
+    const apps = path.join(root, 'Applications');
+    script(path.join(apps, 'Orca.app', 'Contents', 'Resources', 'bin', 'orca'), 'orca');
+    script(path.join(apps, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'), 'dsh');
+    const withApps = { PATH: [bin, env.PATH].join(path.delimiter), OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps };
+    const act = async (...args) => {
+      const result = await agents([...args, '--json'], withApps);
+      assert.ok(result.json, result.stdout + result.stderr);
+      return result;
+    };
+
+    const listed = (await act('list')).json;
+    assert.deepEqual(appOf(listed, 'omp').actions, ['update', 'uninstall', 'repair', 'guide'], 'the main action is the engine’s');
+    assert.deepEqual(appOf(listed, 'devin').actions, ['install', 'guide', 'prepare']);
+    assert.equal(appOf(listed, 'zcode').method, 'guide', 'ZCode stays by hand');
+    const updated = await act('update', '--all');
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.deepEqual(updated.json.results.map(r => [r.app.id, r.ok, r.app.plugin.version]), [['omp', true, version]]);
+    assert.deepEqual(callLines(), [`omp plugin install omp-open-artifacts@${version}`]);
+
+    // Hermes (linked by hand in (h)): uninstall, then install.
+    clearCalls();
+    const link = path.join(home, '.hermes', 'plugins', 'open-artifacts');
+    const removed = await act('uninstall', 'hermes');
+    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+    assert.deepEqual(callLines(), ['hermes plugins disable open-artifacts']);
+    assert.throws(() => fs.lstatSync(link), /ENOENT/);
+    assert.equal(fs.existsSync(path.join(market(), 'hermes')), false);
+    clearCalls();
+    const hermes = await act('install', 'hermes');
+    assert.equal(hermes.code, 0, hermes.stdout + hermes.stderr);
+    assert.deepEqual(hermes.json.steps.map(step => step.label), ['step-assemble', 'step-link-plugin', 'step-write-skill', 'step-plugin-enable', 'step-plugin-config']);
+    assert.deepEqual(callLines(), ['hermes plugins enable open-artifacts', 'hermes config set plugins.entries.open-artifacts.allow_gateway_injection true'], 'node is the real one');
+    assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(market(), 'hermes')));
+    const skill = fs.readFileSync(path.join(home, '.hermes', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
+    assert.match(skill, new RegExp(`^generated-by: open-artifacts ${version.replace(/\./g, '\\.')}$`, 'm'));
+    assert.deepEqual([hermes.json.app.plugin.state, hermes.json.app.plugin.source], ['current', 'managed']);
+    assert.deepEqual(hermes.json.next.map(next => next.code), ['hermes-restart', 'hermes-grant-model']);
+    assert.match(fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8'), /- open-artifacts/);
+
+    // Pi: pinned to the built version.
+    clearCalls();
+    assert.equal((await act('uninstall', 'pi')).code, 0);
+    const pi2 = await act('install', 'pi');
+    assert.equal(pi2.code, 0, pi2.stdout + pi2.stderr);
+    assert.deepEqual(callLines(), ['pi remove npm:pi-open-artifacts', `pi install npm:pi-open-artifacts@${version}`]);
+    assert.equal(pi2.json.app.plugin.state, 'current');
+
+    // Devin: signed out, refused and nothing kept; signed in, installed and shown from the ledger.
+    clearCalls();
+    const out = await act('install', 'devin');
+    assert.equal(out.code, 1);
+    assert.equal(out.json.error.code, 'sign_in_first');
+    assert.equal(fs.existsSync(path.join(market(), 'devin')), false);
+    fs.writeFileSync(path.join(home, '.config', 'devin', 'fake-signed-in'), '');
+    const devin = await act('install', 'devin');
+    assert.equal(devin.code, 0, devin.stdout + devin.stderr);
+    assert.deepEqual(callLines().at(-1), `devin plugins install --local -y ${path.join(market(), 'devin')}`);
+    assert.equal(appOf((await act('list')).json, 'devin').plugin.state, 'current');
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.devin.method, 'cli');
+
+    if (process.platform === 'darwin') {
+      // Orca: only while it runs, and the fingerprint it asks for is the person's to give.
+      clearCalls();
+      const closed = await act('migrate', 'orca');
+      assert.equal(closed.json.error.code, 'app_not_running');
+      writeJson(path.join(home, 'Library', 'Application Support', 'orca', 'orca-runtime.json'), { pid: 1 });
+      const asked = await act('migrate', 'orca');
+      assert.equal(asked.code, 1);
+      assert.equal(asked.json.error.code, 'needs_approval');
+      const fingerprint = /--approve (\S+?)\.$/.exec(asked.json.error.message)[1];
+      assert.equal(appOf((await act('list')).json, 'orca').plugin.state, 'legacy', 'nothing changed before the approval');
+      const migrated = await act('migrate', 'orca', '--approve', fingerprint);
+      assert.equal(migrated.code, 0, migrated.stdout + migrated.stderr);
+      assert.deepEqual(callLines().slice(-2), [`orca plugin install openartifactsai/open-artifacts-orca@v${version} --json --approve ${fingerprint}`, 'orca plugin uninstall someone.open-artifact --json']);
+      assert.deepEqual([migrated.json.app.plugin.state, migrated.json.app.plugin.legacy], ['current', null]);
+
+      // DeepSeek Harness: its own command line, in the desktop profile it made.
+      clearCalls();
+      writeJson(path.join(home, '.dsh', 'profiles', 'desktop', 'package.json'), { name: 'dsh-profile-desktop', private: true });
+      const dsh = await act('install', 'dsh');
+      assert.equal(dsh.code, 0, dsh.stdout + dsh.stderr);
+      assert.deepEqual(callLines(), [`dsh plugin --profile desktop add dsh-open-artifacts@${version}`]);
+      assert.equal(dsh.json.app.plugin.state, 'current');
+    }
   });
 });

@@ -119,9 +119,10 @@ Its other keys (types, trusted projects, sites, the port, the runtime) have comm
 computer its site at install time and sets nothing on this page.
 
 The home folder also holds `agent-plugins/`, which is not a setting: the plugin folders `open-artifacts agents install`
-assembles for the agent apps (laid out as a marketplace, the apps' own commands install from it; for Hermes, Devin and
-ZCode, the folder `agents prepare` makes), and `agent-plugins/installs.json`, which records only what that command
-installed or prepared. Leave them to the command: see
+assembles for the agent apps (laid out as a marketplace, the apps' own commands install from it; for Hermes and Devin,
+the folder the app is given, which `agents install` makes and `agents update` replaces; for ZCode, the folder
+`agents prepare` makes), and `agent-plugins/installs.json`, which records only what that command installed or prepared,
+under a lock (`installs.json.lock`) while one action writes it. Leave them to the command: see
 [Install and upgrade](../plugins/README.md#install-and-upgrade).
 
 ### The project's file
@@ -233,12 +234,17 @@ from there on its own.
 
 **Agent plugins** is not a section of Settings but a page of its own, opened from its row in the sidebar (under Library,
 with a dot while something there can be updated) or the app menu's **Agent Plugins…**. It lists the agent apps found
-on this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it for the apps
-that Open Artifacts installs into, and shows the steps for the others
-([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). Under **Skill for other agents** it
+on this computer with the version of the Open Artifacts plugin in each, and installs, updates or removes it with one
+click, through each app's own command line where it has one; ZCode, which installs plugins only in its own store, gets
+the steps instead ([the same as `open-artifacts agents`](../plugins/README.md#install-and-upgrade)). When Orca asks you
+to approve what the plugin may do, the page asks with what it may do and **Approve** goes on. Under **Skill for other agents** it
 lists every global skills folder (installed or not) and every project with a copy of the skill, each with its version
-and Install, Update or Uninstall; **Add Projects…** installs into several projects at once, and **Update All** brings
-every older copy to this version.
+and Install, Update or Uninstall; **Add Projects…** puts a whole copy into several projects at once (in `.agents/skills`
+by default, with a link to it from `.claude/skills` and any other folder you check or add), and **Update All** brings
+every older copy to this version. **MCP server** gives the entry to paste into an MCP client, in its format. Each row's
+state is a badge (Not installed, Up to date, Update available…); while an action runs the row says so ("Installing…"),
+and how it went, done or the error with the step that failed, shows under that row. Each row runs on its own: while one
+installs, you can install or update the others.
 
 On a [site](hosting.md) the home page is the same page, titled with the site's name. Its Settings has the site's own
 sections, each only where it applies: **Types** (the types published to the site that you may see, each a link to its

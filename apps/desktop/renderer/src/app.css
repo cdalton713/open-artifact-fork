@@ -1323,17 +1323,168 @@ button.section-head {
   white-space: pre;
   user-select: text;
 }
+/* Where an app or a copy is: a pill beside its name, coloured by what it asks for (or what is under way on it). */
+.agents-badge {
+  --agents-tone: var(--oa-page-text-tertiary);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agents-tone) 12%, transparent);
+  color: var(--agents-tone);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  user-select: none;
+}
+.agents-badge[data-tone='success'] {
+  --agents-tone: var(--oa-set-success);
+}
+.agents-badge[data-tone='warning'] {
+  --agents-tone: var(--oa-set-warning);
+}
+.agents-badge[data-tone='danger'] {
+  --agents-tone: var(--oa-page-danger);
+}
+.agents-badge[data-tone='info'],
+.agents-badge[data-tone='busy'] {
+  --agents-tone: var(--oa-page-accent);
+}
+.agents-badge[data-tone='neutral'] {
+  background: var(--oa-page-hover-bg);
+}
+.agents-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agents-badge[data-tone='neutral'] .agents-badge-dot {
+  width: 5px;
+  height: 5px;
+  background: none;
+  box-shadow: inset 0 0 0 1.2px currentColor;
+}
+.agents-badge .oa-spinner {
+  width: 9px;
+  height: 9px;
+  border-width: 1.3px;
+}
+/* A row and what is said under it; a thin bar runs along its foot while something is under way on it. */
+.agents-item {
+  position: relative;
+  min-width: 0;
+}
+.agents-item > .agents-result {
+  margin: -2px 16px 12px;
+}
+.agents-item:has(> .agents-place) > .agents-result {
+  margin-left: 30px;
+}
+.agents-progress {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--oa-page-accent) 14%, transparent);
+}
+.agents-progress span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 32%;
+  border-radius: 2px;
+  background: var(--oa-page-accent);
+  animation: agents-progress 1.3s ease-in-out infinite;
+}
+@keyframes agents-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-progress span {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+.agents-heading-note {
+  padding: 12px 16px;
+}
+/* How an action went: green when done, red when not, with a mark, the words, and Close. */
 .agents-result {
+  --agents-tone: var(--oa-set-success);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--oa-page-hover-bg);
+  min-width: 0;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--agents-tone) 9%, transparent);
+}
+.agents-result[data-ok='false'] {
+  --agents-tone: var(--oa-page-danger);
+}
+.agents-result[data-ok='false']:has(> .agents-result-head .oa-set-note[data-tone='warning']) {
+  --agents-tone: var(--oa-set-warning);
+}
+.agents-result-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.agents-result-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--agents-tone);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
 }
 .agents-result .oa-set-note {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
-  line-height: 19px;
+  line-height: 20px;
+}
+.agents-dismiss {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  color: var(--oa-page-text-tertiary);
+}
+.agents-result .agents-next,
+.agents-result .agents-failed-step,
+.agents-result .agents-batch {
+  margin-left: 24px;
+}
+.agents-copy svg {
+  margin-right: 4px;
+}
+.agents-copy[data-copied='true'] {
+  color: var(--oa-set-success);
 }
 .agents-next {
   margin: 0;
@@ -1410,6 +1561,105 @@ button.section-head {
 }
 .agents-form .oa-set-select {
   width: 100%;
+}
+/* The folders linked to a project's copy: a check for each, then a field to add another. */
+.agents-links {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agents-links legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.agents-checks {
+  display: flex;
+  flex-direction: column;
+  border: 0.5px solid var(--oa-page-border);
+  border-radius: 8px;
+}
+.agents-checks:empty {
+  display: none;
+}
+.agents-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
+  color: var(--oa-page-text-primary);
+  font-size: 13px;
+}
+.agents-check + .agents-check {
+  border-top: 0.5px solid var(--oa-page-border);
+}
+.agents-check input[type='checkbox'] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--oa-page-accent);
+}
+.agents-check .agents-path {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.agents-check-owner {
+  color: var(--oa-page-text-tertiary);
+  font-size: 12px;
+}
+.agents-check .agents-dismiss {
+  margin-left: auto;
+}
+.agents-add-dir {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.agents-add-dir .oa-set-input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+/* The MCP server entry: what it is for, its format, where it goes, and the entry with Copy at its corner. */
+.agents-mcp-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+.agents-mcp-body > .oa-set-segmented {
+  align-self: flex-start;
+}
+.agents-mcp-body .oa-set-hint {
+  margin: 0;
+}
+.agents-mcp-hint {
+  color: var(--oa-page-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-mcp-snippet {
+  position: relative;
+  min-width: 0;
+}
+.agents-mcp-snippet .agents-snippet {
+  max-height: 240px;
+  margin: 0;
+  padding: 10px 92px 10px 12px;
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.agents-mcp-snippet .agents-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--oa-page-bg);
 }
 .agents-group-action {
   display: flex;

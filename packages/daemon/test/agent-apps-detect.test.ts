@@ -204,15 +204,16 @@ test('cursor: a link in its plugin folder is dev and never changed', { skip: !ca
   assert.ok(codes(status).includes('dev-link'));
 });
 
-test('dsh: a link: dependency is dev; an npm one is read from node_modules; always guide', async () => {
+test('dsh: a link: dependency is dev; an npm one is read from node_modules; without the app’s command line only the guide', async () => {
   const w = world();
   w.plant('dsh/link');
   writeJsonAt(join(w.other, 'dsh', 'package.json'), { name: 'dsh-open-artifacts', version: '0.25.0' });
   const dev = await statusOf(w, 'dsh');
-  assert.equal(dev.method, 'guide');
+  assert.equal(dev.method, 'cli');
   assert.equal(dev.plugin.state, 'dev');
   assert.equal(dev.plugin.version, '0.25.0');
   assert.deepEqual(dev.actions, ['guide']);
+  assert.ok(codes(dev).includes('cli-not-found'), 'a dsh on PATH is not the app’s');
 
   const npm = world();
   const profile = join(npm.userHome, '.dsh', 'profiles', 'desktop');

@@ -232,13 +232,17 @@ below are the ways in). The row has a dot while an app's plugin or a copy of the
 page shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`, run like
 `runtime status` with this app's executable as Node); the app knows no agent app's files itself.
 
-- **Detected**: each app found (or with something of its plugin's here), with its state (not installed, up to date,
-  an update from x to y, under the old name, a development link, not working), the engine's notes, one main button
+- **Detected**: each app found (or with something of its plugin's here), with its state as a badge (Not installed, Up
+  to date, Update available, Old name, Newer, Broken, Development link) and its version in words (x → y for an
+  update), the engine's notes, one main button
   (the first action offered: Install, Update, Migrate, Repair, Steps…; never one that removes) and a ⋯ menu with the
-  rest and Show in Finder. An app that installs its plugin itself (DeepSeek Harness, Hermes, Devin, Orca, ZCode, Pi,
-  OMP…) has Steps…: a dialog with the numbered steps, their commands to copy and folders to show; for Hermes, Devin
-  and ZCode it also has Prepare the Folder, which puts the plugin folder in Open Artifacts' managed folder (the result
-  and its next step show in the dialog, and the steps are read again). The apps not found are folded under "Not detected",
+  rest and Show in Finder. Hermes, Devin, Pi, OMP, DeepSeek Harness and Orca install with one click like the others;
+  their ⋯ menu also has Steps… (the main button only when their command line is not found), and ZCode, which installs
+  its plugin only in its own store, has Steps… alone: a dialog with the numbered steps, their commands to copy and
+  folders to show; for Hermes, Devin and ZCode it also has Prepare the Folder, which puts the plugin folder in Open
+  Artifacts' managed folder (the result and its next step show in the dialog, and the steps are read again). When Orca
+  asks to approve what the plugin may do, the page asks you with what it may do and the fingerprint, and Approve runs
+  it again with `--approve`; an app that must be signed in, running or quit first says so under its row. The apps not found are folded under "Not detected",
   each with a link to its setup page. Re-detect reads the list again; so does opening the page, the window coming
   back to the front (at most every 30 seconds, once the page was opened) and every action.
 - **Skill for other agents**: a list of places, each with its state and buttons. **Global folders**: every known
@@ -246,13 +250,23 @@ page shows and does is the carried command line's `open-artifacts agents … --j
   (the engine's `skillTargets[].skill`): Install where there is none, Update where it is older (the main button),
   Uninstall and Show in Finder in its ⋯ menu; a newer copy, a link (never changed) or one not installed here is said
   in words. A whole copy elsewhere the engine knows is a row too; **Add Folder…** puts one in any folder picked.
-  **Projects**: each project with a copy (form, skills folder, version, state), with the same buttons; **Add
-  Projects…** asks for the form (light by default, or the whole skill with its size) and where in the project, then
-  for several folders at once, and installs into each in turn (a project with a copy already is brought to this
-  version). **Update All** shows when more than one copy can be updated. Then the MCP server entry to paste once a
-  global copy is there.
-- **Queues**: several projects, and Update All, run in the main process one command line at a time (`busy` names the
-  folder under way, `queue` how far it is); a failure does not stop the rest, the list is read again at the end, and
+  **Projects**: each project with a copy (skills folder, the folders linked to it, version, state; a light copy, made
+  by the command line's `--light`, says so), with the same buttons; **Add Projects…** puts a whole copy in each project
+  (as `--full`, the command line's default too; about 70 MB, which it says): it asks for the folder the copy goes in (`.agents/skills` by default, or another listed or added one) and the project's other skills folders
+  that get a link to it (checkboxes: `.claude/skills` checked, `.github/skills`, and any folder added by its path inside
+  the project, checked once added; `--link`), kept in the page's `localStorage` for next time, then for several folders
+  at once, and installs into each in turn (a project with a copy already is brought to this version). **Update All**
+  shows when more than one copy can be updated.
+- **MCP server**: the entry for the global copy in the form each client takes (JSON `mcpServers`, VS Code `servers`,
+  Codex's TOML, a command line; the main process writes it from the engine's command and arguments, `mcpText` in
+  `src/agent-contract.ts`), with where it goes and Copy (which says Copied). A switch, when Node was found, writes its
+  full path in place of `node`. With no global copy it says so, with Install (into `~/.agents/skills`).
+- **Side by side**: each app and each folder of the skill runs its own action, so while one row installs the others can
+  be clicked (`busy` lists what is under way; another action on the same app or folder is refused meanwhile). The
+  engine writes its ledger (`installs.json`) under a lock, so actions running at once lose nothing of each other's;
+  after each, the list is read again (once more when a read was already under way).
+- **Queues**: several projects, and Update All, run in the main process one command line at a time (their entry in
+  `busy` names the folder under way, `queue` how far it is), alone among the skill's actions (the apps' still run); a failure does not stop the rest, the list is read again at the end, and
   the result shows each folder. A copy the service runs from comes back asking for the restart: asked once for all of
   them, then those run again. Closing the app stops the queue.
 - **Questions**: Uninstall, Migrate, Remove old version and uninstalling a copy of the skill are asked first, as is replacing an
@@ -262,9 +276,15 @@ page shows and does is the carried command line's `open-artifacts agents … --j
 - **What the page sends** (`window.desktop.agents`: `get(refresh)`, `do(request)`, `onChange`): an app by id, an action
   from that app's actions, a skills folder by id, an installed copy by its place in the list shown (with the list's
   `generation`), a result's step by the result's id. It never names a path or a command; every argument is checked
-  against the last list. One action runs at a time (5 minutes at most).
-- **Results**: the last one per app or copy: done with what the person still does (restart the app, …), or the error
-  with the failing step's command to copy and the end of its output.
+  against the last list. An action runs for 5 minutes at most.
+- **Progress and results**: while a command runs, its row's badge says what it does (Installing…, Updating…, …) over
+  a moving bar, and its button too; a project or folder being installed that has no row yet shows as one. The result
+  names its row (`row`: `app:<id>`, `target:<id>` or `copy:<path>`) and its part of the page (`section`): it shows under
+  that row (brought into view; × puts it away), or under the part's heading when the row is gone (an uninstalled copy).
+  Each row keeps its own: the results since the page was opened (and the newest one from before) stay until put away.
+  Done says what the person still does (restart the app, …); an error says the failing step, with its command to copy
+  and the end of its output. A queue's results show together under its heading (one project: under its row). A request
+  the main process refuses shows under the row it was asked from.
 - **Words**: every code of the engine's has this app's words in both languages; a code it has none for yet is shown in
   the engine's English.
 - **A new version of this app**: its first run reads the list and, when an app has a plugin to update or move to the
@@ -543,17 +563,26 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   (only logged), the versions; the defaults with no switches and no settings file; `--locale` and `--theme` making
   those controls read-only.
 - `agent-apps.test.ts`: Agent plugins in the main process with the command line replaced: the list picked field by
-  field (the global folders with their copies, the copies to update), one action at a time, every request checked
+  field (the global folders with their copies, the copies to update), one action per app or folder at a time (others
+  side by side, a queue alone among the skill's, a read after an action), every request checked
   against the last list, the questions (and the flags their yes adds), `needs_replace` and `daemon_in_use` asked about
-  and run again, results, several projects and Update All as a queue (one failing, the restart asked once, closing
-  stops it), the notice's count, the test-mode environment; every code of the engine's has words in both languages, with its arguments.
+  and run again, results and the row each names, several projects and Update All as a queue (one failing, the restart
+  asked once, closing stops it), a project's skills folder and links checked (`projectDirOf`), the MCP entry in each
+  format (`mcpText`), the notice's count, the test-mode environment; every code of the engine's has words in both
+  languages, with its arguments.
 - `agents.test.ts`: Agent plugins against the carried command line over a throwaway HOME and a fake Applications
-  folder: the sidebar's row opens the section (the page in front, Settings not), Install and Uninstall (asked first)
-  on Cursor, the old name's folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare
-  the Folder, the skill's global folders listed not installed, Install in `~/.agents/skills`, an older copy in
-  `~/.claude/skills` (the dot) updated, two projects at once (`desktop.test.pickNext` twice: the folder dialog picks
-  every path given), one uninstalled (asked first), a failed action with its step; then a new version's notice, once,
-  in Chinese, whose button opens the section.
+  folder: the sidebar's row opens the section (the page in front, Settings not), the badges, Install (Installing… seen
+  while it runs, the result under Cursor's row, put away with ×) and Uninstall (asked first) on Cursor, the old name's
+  folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, Pi installed
+  with one click and Orca's approval asked and given (fake command lines from `e2e/lib/fake-agent-bin.mjs`; Orca on
+  macOS only), the skill's
+  global folders listed not installed (the MCP entry says to install one), Install in `~/.agents/skills`, the MCP entry
+  in each format and Copy, an older copy in `~/.claude/skills` (the dot) updated, a whole copy into two projects at once
+  (`desktop.test.pickNext` twice: the folder dialog picks every path given) each linked from `.claude/skills`, one
+  uninstalled (asked first) with its link, a third with its copy in `.claude/skills` and a link from a folder added in
+  the dialog (a bad one refused; the choice kept), a failed action with its step under its row, a folder's Install
+  clicked while Antigravity installs (both done, each result under its row); then a new version's notice, once, in
+  Chinese, whose button opens the section.
 - `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) is kept as it was across a service restart
   (whose question names it) and shows Reload; Reload asks first: Cancel keeps the tab, Reload lets the work go and
   brings it back.
