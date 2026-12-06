@@ -24,7 +24,7 @@
 //      linked plugin); Pi reinstalled pinned; Devin refused signed out (`sign_in_first`), then installed and shown from
 //      the ledger; Orca refused while not running (`app_not_running`), then migrated once `--approve` gives the
 //      fingerprint it asked for; DeepSeek Harness installed into its desktop profile, with no check that the app is
-//      quit, and told to reopen it.
+//      quit, and told to reopen it; npm's dsh on PATH, without the app, installs into the web profile.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -318,7 +318,8 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal((await agents(['list', '--json'], { CLAUDECODE: '1' })).code, 0);
     const guide = await agents(['guide', 'dsh', '--json'], { CLAUDECODE: '1' });
     assert.equal(guide.code, 0, guide.stderr);
-    assert.deepEqual(guide.json.steps.map(s => s.code), ['guide-dsh-open-plugins', 'guide-dsh-add-plugin', 'guide-restart-app']);
+    assert.deepEqual(guide.json.steps.map(s => s.code), ['guide-dsh-open-plugins', 'guide-dsh-add-plugin', 'guide-restart-app', 'guide-dsh-cli', 'guide-dsh-npx']);
+    assert.deepEqual(guide.json.steps.slice(-2).map(s => s.command), ['dsh plugin --profile web add dsh-open-artifacts', 'npx -p @deepseek-ai/dsh dsh plugin --profile web add dsh-open-artifacts']);
   });
   it('(h) prepare hermes: the folder, the guide, the link, doctor', T, async () => {
     fs.mkdirSync(path.join(home, '.hermes'), { recursive: true });
@@ -508,5 +509,17 @@ describe('open-artifacts agents', { skip }, () => {
       assert.equal(dsh.json.app.plugin.state, 'current');
       assert.deepEqual(dsh.json.next.map(n => n.code), ['dsh-restart']);
     }
+
+    // npm's dsh on PATH, without the app: the web profile, made on its first add (a pnpm on PATH, which it needs).
+    clearCalls();
+    const cliBin = path.join(root, 'bin-dsh-cli');
+    script(path.join(cliBin, 'dsh'), 'dsh-cli');
+    script(path.join(cliBin, 'pnpm'), 'pnpm');
+    const dshHome = path.join(root, 'dsh-cli-home');
+    const cliOnly = await agents(['install', 'dsh', '--json'], { PATH: [cliBin, env.PATH].join(path.delimiter), OPEN_ARTIFACTS_AGENTS_APP_DIRS: path.join(root, 'no-apps'), DSH_HOME: dshHome });
+    assert.equal(cliOnly.code, 0, cliOnly.stdout + cliOnly.stderr);
+    assert.deepEqual(callLines(), [`dsh-cli plugin --profile web add dsh-open-artifacts@${version}`]);
+    assert.equal(cliOnly.json.app.plugin.path, path.join(dshHome, 'profiles', 'web', 'node_modules', 'dsh-open-artifacts'));
+    assert.deepEqual(cliOnly.json.next, [{ code: 'dsh-profile-restart', args: { profile: 'web' } }]);
   });
 });

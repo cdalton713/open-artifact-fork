@@ -6,7 +6,7 @@
 
 import { canSymlink, world, writeJsonAt } from './agent-apps-helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { agentsCommand } from '../src/agent-apps/cli.ts';
@@ -349,9 +349,64 @@ test('dsh: the old name goes after the new one, in its own profile; a link: depe
   assert.equal((await runAgentAction(devCtx, 'dsh', 'update')).error?.code, 'dev_install');
   assert.deepEqual(dev.calls, []);
 
+  // npm's dsh on PATH is used without the app; with it, the app's own comes first.
   const path = world({ programs: ['dsh'] });
-  const status = await statusOf({ ...path.ctx, platform: 'darwin' }, 'dsh');
-  assert.equal(status.app.cli, null, 'a dsh on PATH is not the app’s');
+  assert.equal((await statusOf(path.ctx, 'dsh')).app.cli, path.install('dsh'), 'npm’s dsh, without the app');
+  const both = onMac(path, 'DeepSeek Harness.app', DSH_CLI);
+  assert.equal((await statusOf(both, 'dsh')).app.cli, posix.join(both.appDirs[0]!, 'DeepSeek Harness.app', ...DSH_CLI), 'the app’s own first');
+});
+
+const webProfile = (w: World): string => join(w.userHome, '.dsh', 'profiles', 'web');
+
+test('dsh: npm’s dsh on PATH adds to the web profile (made on its first add), needs pnpm, and never changes the desktop profile', async () => {
+  const w = world({ programs: ['dsh'] });
+  assert.deepEqual((await statusOf(w.ctx, 'dsh')).actions, ['install', 'guide']);
+
+  // Without pnpm on PATH, npm's dsh says so: the pnpm the app carries is not its.
+  const noPnpm = await runAgentAction(w.ctx, 'dsh', 'install');
+  assert.equal(noPnpm.error?.code, 'cli_not_found');
+  assert.equal(noPnpm.error?.message, 'The command line pnpm was not found.');
+  assert.equal(existsSync(webProfile(w)), false);
+
+  w.install('pnpm');
+  w.calls.length = 0;
+  const installed = await runAgentAction(w.ctx, 'dsh', 'install');
+  assert.equal(installed.ok, true, JSON.stringify(installed.error));
+  assert.deepEqual(argv(w.calls), ['dsh-cli plugin --profile web add dsh-open-artifacts@0.25.0']);
+  assert.deepEqual(installed.app?.plugin, { state: 'current', version: '0.25.0', path: join(webProfile(w), 'node_modules', 'dsh-open-artifacts'), source: 'npm', legacy: null });
+  assert.deepEqual(installed.next, [{ code: 'dsh-profile-restart', args: { profile: 'web' } }]);
+  assert.equal(agentText(installed.next[0]!), 'If dsh web is running, stop it and start it again.');
+
+  w.calls.length = 0;
+  assert.equal((await runAgentAction(w.withVersion('0.25.1'), 'dsh', 'update')).app?.plugin.version, '0.25.1');
+  assert.deepEqual(argv(w.calls), ['dsh-cli plugin --profile web add dsh-open-artifacts@0.25.1']);
+  w.calls.length = 0;
+  assert.equal((await runAgentAction(w.ctx, 'dsh', 'uninstall')).app?.plugin.state, 'absent');
+  assert.deepEqual(argv(w.calls), ['dsh-cli plugin --profile web remove dsh-open-artifacts']);
+
+  // The package in the desktop profile: only the app's own command line changes it, and it is not here.
+  const desktop = world({ programs: ['dsh', 'pnpm'] });
+  writeJsonAt(join(dshProfile(desktop), 'package.json'), { dependencies: { 'dsh-open-artifacts': '^0.24.0' } });
+  writeJsonAt(join(dshProfile(desktop), 'node_modules', 'dsh-open-artifacts', 'package.json'), { name: 'dsh-open-artifacts', version: '0.24.0' });
+  const refused = await runAgentAction(desktop.ctx, 'dsh', 'update');
+  assert.equal(refused.error?.code, 'dsh_desktop_profile');
+  assert.equal(refused.error?.message, 'Only DeepSeek Harness’s own command line changes its desktop profile, and it was not found.');
+  assert.deepEqual(desktop.calls, []);
+});
+
+test('dsh: a dsh on PATH that links to the app’s own (as /usr/local/bin/dsh does) changes the desktop profile', { skip: !canSymlink && 'no symlinks here' }, async () => {
+  const w = world();
+  writeJsonAt(join(dshProfile(w), 'package.json'), { name: 'dsh-profile-desktop', private: true });
+  const own = join(w.userHome, '..', 'Applications', 'DeepSeek Harness.app', ...DSH_CLI);
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileSync(own, '');
+  const onPath = w.install('dsh');
+  rmSync(onPath);
+  symlinkSync(own, onPath);
+  const result = await runAgentAction(w.ctx, 'dsh', 'install');
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(argv(w.calls), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.0']);
+  assert.deepEqual(result.next, [{ code: 'dsh-restart' }]);
 });
 
 const orcaDir = (w: World): string => join(w.userHome, 'Library', 'Application Support', 'orca');

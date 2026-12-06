@@ -8,8 +8,9 @@
  *   4. the usual places: /opt/homebrew/bin, /usr/local/bin, ~/.local/bin, ~/.bun/bin, ~/.npm-global/bin, and the app's
  *      own places (inside its `.app`).
  *
- * An app whose own command line is only the one inside its `.app` (`placesOnly`: DeepSeek Harness, Orca) skips 2 to 4
- * but its own places.
+ * An app whose own command line is only the one inside its `.app` (`placesOnly`: Orca) skips 2 to 4 but its own places;
+ * one whose own command line is the best of several (`placesFirst`: DeepSeek Harness, whose `.app` carries one and npm
+ * another) looks at its own places before 2 to 4.
  *
  * On Windows, in each folder `<program>.exe`, else `<program>.cmd` (PATHEXT's order). A `.cmd` is npm's (or pnpm's,
  * Yarn's) command shim: it is run as the Node.js script or `.exe` it wraps, never through `cmd.exe` (`shims.ts`). The
@@ -84,14 +85,15 @@ function windowsDirs(ctx: AgentsContext): string[] {
 }
 
 /**
- * Where `program` is (absolute), or `null`. `places` are the app's own places, looked at last (`placesOnly`: the only
- * ones). The login shell is asked only when nothing earlier has it.
+ * Where `program` is (absolute), or `null`. `places` are the app's own places, looked at last (`placesFirst`: first;
+ * `placesOnly`: the only ones). The login shell is asked only when nothing earlier has it.
  */
-export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = [], options: { placesOnly?: boolean } = {}): string | null {
+export function findProgram(ctx: AgentsContext, program: string, places: readonly string[] = [], options: { placesOnly?: boolean; placesFirst?: boolean } = {}): string | null {
   const path = ctx.platform === 'win32' ? win32 : posix;
   const named = envValue(ctx, programVariable(program))?.trim();
   if (named) return path.isAbsolute(named) && ctx.exists(named) ? named : null;
-  if (options.placesOnly) return places.find((candidate) => ctx.exists(candidate)) ?? null;
+  const own = places.find((candidate) => ctx.exists(candidate)) ?? null;
+  if (options.placesOnly || (options.placesFirst && own)) return own;
   const files = ctx.platform === 'win32' ? [`${program}.exe`, `${program}.cmd`] : [program];
   const inDir = (dir: string): string | null => {
     if (!dir || !path.isAbsolute(dir)) return null;
@@ -115,8 +117,7 @@ export function findProgram(ctx: AgentsContext, program: string, places: readonl
     inDirs(list(envValue(ctx, 'PATH') ?? ctx.env.Path)) ??
     inDirs(list(ctx.loginPath())) ??
     inDirs(usualDirs(ctx)) ??
-    places.find((candidate) => ctx.exists(candidate)) ??
-    null
+    own
   );
 }
 

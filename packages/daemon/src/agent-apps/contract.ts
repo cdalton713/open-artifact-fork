@@ -233,6 +233,7 @@ export const AGENT_CODES = {
   'pi-reload': 'In Pi, run /reload or start a new session.',
   'omp-new-session': 'Start a new OMP session.',
   'dsh-restart': 'If DeepSeek Harness is open, quit it and open it again.',
+  'dsh-profile-restart': 'If dsh {profile} is running, stop it and start it again.',
   'legacy-left': 'The old name was not fully removed: {what} is left at {path}.',
   'remove-by-hand': 'Remove it yourself: {command}',
   'daemon-restarted': 'The Open Artifacts daemon was restarted; connected apps reconnect.',
@@ -246,6 +247,8 @@ export const AGENT_CODES = {
   'guide-dsh-add-plugin': 'Choose Add plugin and enter {package}.',
   'guide-dsh-update-plugin': 'Update {package} in DeepSeek Harness’s Plugins.',
   'guide-dsh-remove-legacy': 'Remove {package} (the old name) in DeepSeek Harness’s Plugins.',
+  'guide-dsh-cli': 'For dsh on the command line (its web profile), run instead: {command}',
+  'guide-dsh-npx': 'Without dsh installed (pnpm is needed): {command}',
   'guide-dev-link': 'This is a development link to {path}: build and update it there.',
   'guide-restart-app': 'Restart {title}.',
   'guide-prepare': 'Prepare the plugin folder: {command}',
@@ -302,6 +305,7 @@ export const AGENT_CODES = {
   invalid_argument: 'The arguments are not right: {message}.',
   sign_in_first: 'Sign in to {title} first ({command}), then run again.',
   app_not_running: '{title} is not running: open it, then run again.',
+  dsh_desktop_profile: 'Only {title}’s own command line changes its desktop profile, and it was not found.',
   needs_approval: '{title} asks you to approve what the plugin may do ({access}): run again with --approve {fingerprint}.',
 } as const;
 

@@ -101,8 +101,9 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   side by side keep each other's records); Hermes gets a link `~/.hermes/plugins/open-artifacts` to `<home>/agent-plugins/hermes`
   (`linkFolder`), its skill rendered by the runtime in that folder (`node … skill install --harness hermes`), then `hermes
   plugins enable` and `config set`; Devin runs `devin plugins install --local -y <home>/agent-plugins/devin` and is
-  `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), DeepSeek Harness (the `dsh` inside
-  its `.app`, `plugin --profile <p> add …@<version>`, refused while the app runs) and Orca (the `orca` inside its `.app`,
+  `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), DeepSeek Harness (`dsh plugin
+  --profile <p> add …@<version>`: the `dsh` inside its `.app`, which alone may change the `desktop` profile, the app open
+  or not, else npm's `dsh` on PATH and its `web` profile; a driver's next step with arguments comes from `StepIo.next`) and Orca (the `orca` inside its `.app`,
   `plugin install openartifactsai/open-artifacts-orca@v<version>`, only while it runs, approval by fingerprint) install from
   npm or the repository, pinned to the carried version (`AgentDriver.installs` is the source that counts as theirs). These
   also offer `guide` after their actions (`byHand`). `copy` apps (Cursor, Antigravity) get the plugin folder copied into
@@ -116,8 +117,8 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   (each plugin's own files without the skill) and `vendor/agent-plugins/marketplace/`, written by `scripts/plugin-wrappers.mjs`,
   which `build-plugins.mjs` uses too, so an assembled plugin is `dist/plugins/<name>/` byte for byte.
 - **Programs** (`programs.ts`, `context.ts`): a command line is found through `OPEN_ARTIFACTS_<PROGRAM>_BIN`, this process's
-  PATH, the login shell's PATH, the usual places and the app's own bundle (only there for DeepSeek Harness and Orca,
-  `programInPlacesOnly`); on Windows `<program>.exe`, else
+  PATH, the login shell's PATH, the usual places and the app's own bundle (only there for Orca,
+  `programInPlacesOnly`; there first for DeepSeek Harness, `programPlacesFirst`); on Windows `<program>.exe`, else
   `<program>.cmd`, in each folder, with Windows' own usual places (`%APPDATA%\npm`, `~\.local\bin`, pnpm, Bun, WinGet,
   Scoop, nvm-windows, `%ProgramFiles%\nodejs`). A `.cmd` is never run through `cmd.exe`: `defaultExec` reads npm's (pnpm's,
   Yarn's) command shim (`shims.ts`) and spawns the Node.js script it wraps (with the shim's own `node.exe`, else the

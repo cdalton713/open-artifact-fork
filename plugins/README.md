@@ -152,7 +152,7 @@ and you run `update`.
 | Devin | `devin plugins install --local -y <home>/agent-plugins/devin` (Devin reads the folder, so an update replaces it). Signed out, it stops with `sign_in_first`: run `devin auth login` first | A new session |
 | Pi | `pi install npm:pi-open-artifacts@<this version>` (Pi fetches it from npm; pinned, so Pi's own `pi update` leaves it) | `/reload` or a new session |
 | OMP | `omp plugin install omp-open-artifacts@<this version>` (from npm) | A new session |
-| DeepSeek Harness (macOS) | The app's own command line, `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh plugin --profile desktop add dsh-open-artifacts@<this version>` (from npm); a `dsh` on PATH is not used. The app may be open | If the app is open, quit it and open it again |
+| DeepSeek Harness | `dsh plugin --profile <profile> add dsh-open-artifacts@<this version>` (from npm). The app's own command line first (`DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`, macOS, or a `dsh` on PATH linked to it): the `desktop` profile, the app open or not. Else npm's `dsh` on PATH, any system: the `web` profile, `pnpm` needed on PATH, never the `desktop` profile (`dsh_desktop_profile`) | If the app (or `dsh web`) is running, start it again |
 | Orca (macOS) | The app's own command line, `Orca.app/Contents/Resources/bin/orca plugin install openartifactsai/open-artifacts-orca@v<this version>`. Only while Orca runs: else `app_not_running`. The first install stops with `needs_approval`, which names what the plugin may do and a fingerprint: run it again with `--approve <fingerprint>` (Desktop asks you). An update that asks for nothing new keeps the approval | Nothing |
 | ZCode | Only the steps by hand: `agents guide zcode`, and `agents prepare zcode` assembles the folder they add as a marketplace in `<home>/agent-plugins/zcode/`. ZCode has no command line for plugins, and where it keeps them is not known | Install it in ZCode's plugin store |
 
@@ -163,7 +163,8 @@ record in `installs.json`, with a note that says so); otherwise, and for ZCode a
 and no installed state, only whether the app is found, with a note to check in the app. Orca's plugins are read from
 `~/Library/Application Support/orca/plugins/plugins.lock.json` (macOS only). OMP is found by its configuration folder
 (`~/.omp`) and its plugin package file; that detection, and OMP's install commands, have not been confirmed against a
-real OMP install. DeepSeek Harness and Orca are set up only on macOS, through the command line inside their `.app`.
+real OMP install. Orca is set up only on macOS, through the command line inside its `.app`; DeepSeek Harness through the
+one inside its `.app` (macOS), else npm's `dsh` on PATH (its `web` profile, on any system).
 
 An app is found by its command line, its `.app` (macOS) or its configuration folder. Command lines are looked for in
 the PATH of the program that runs `agents`, then in the PATH of your login shell (an app started from the Finder has

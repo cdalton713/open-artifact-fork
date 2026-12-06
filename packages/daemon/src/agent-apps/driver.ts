@@ -82,6 +82,8 @@ export interface StepIo {
    * action (`step_failed`); a tolerated one goes on, and detection decides.
    */
   run(label: AgentCode, args: string[], options?: RunOptions): Promise<ExecResult>;
+  /** Adds a next step of the driver's own (one with arguments), said after `next`'s when the action works. */
+  next(message: AgentMessage): void;
   /** Runs another program (absolute path) the same way (`node`, to render a skill). */
   runProgram(label: AgentCode, file: string, args: string[], options?: RunOptions): Promise<ExecResult>;
   /**
@@ -141,6 +143,8 @@ export interface AgentDriver {
    * cannot do this): PATH is not looked at. `OPEN_ARTIFACTS_<PROGRAM>_BIN` still names one.
    */
   programInPlacesOnly?: boolean;
+  /** Its own places are looked at before PATH: the command line inside the app is preferred to another of the name. */
+  programPlacesFirst?: boolean;
   /** Its `.app` names (macOS). */
   bundles?: string[];
   /** Its own configuration folder: there, the app is (or was) used here (`null`: not known on this platform). */

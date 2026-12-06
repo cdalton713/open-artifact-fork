@@ -30,11 +30,13 @@
  *            approval_required and the fingerprint until run again with --approve <it> (then kept for updates)
  *   dsh      plugin --profile <p> add|remove <package>: the profile's package.json and node_modules; the desktop
  *            profile must exist; remove of a missing package exits 1
+ *   dsh-cli  npm's dsh (`@deepseek-ai/dsh`) on PATH: as dsh, but it refuses the desktop profile, and without a pnpm on
+ *            PATH it exits 127 and says so
  *   ps       the lines of ~/.fake-ps
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 
 const readJson = (file, fallback) => {
   try {
@@ -488,12 +490,22 @@ function dsh(args, home, env) {
   return fail('unknown plugin command');
 }
 
+/** npm's dsh: the app's own reserves the desktop profile, and it runs the pnpm on PATH, not the app's. */
+function dshCli(args, home, env) {
+  if (args[0] === 'plugin' && args[1] === '--profile' && String(args[2]).toLowerCase() === 'desktop') return fail('error: profile "desktop" is managed exclusively by the Electron application');
+  const dirs = String(env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
+  if (!dirs.some((dir) => ['pnpm', 'pnpm.cmd', 'pnpm.exe'].some((file) => existsSync(join(dir, file))))) {
+    return fail('dsh: pnpm was not found; install pnpm and make it available on PATH.\ndsh: plugin command failed; diagnostics: dsh-plugin.log', 127);
+  }
+  return dsh(args, home, env);
+}
+
 /** `ps -axo args=`: the lines of `~/.fake-ps` (the processes a test says run). */
 function ps(_args, home) {
   return ok(existsSync(join(home, '.fake-ps')) ? readFileSync(join(home, '.fake-ps'), 'utf8').trim() : '');
 }
 
-const APPS = { claude, codex, copilot, grok, hermes, node, pi, omp, devin, orca, dsh, ps };
+const APPS = { claude, codex, copilot, grok, hermes, node, pi, omp, devin, orca, dsh, 'dsh-cli': dshCli, ps };
 
 /** Runs app `app`'s fake command line with `args` against the home folder `home`. */
 export function fakeAgentApp({ app, args, home, env = {} }) {

@@ -101,7 +101,7 @@ const fromElsewhere = (driver: AgentDriver, found: FoundPlugin | null): found is
 
 /** Where the app is: its command line, its `.app`, its configuration folder. */
 function locate(ctx: AgentsContext, driver: AgentDriver): { app: AgentAppStatus['app']; cli: string | null } {
-  const cli = driver.program ? findProgram(ctx, driver.program, driver.programPlaces?.(ctx) ?? [], { placesOnly: !!driver.programInPlacesOnly }) : null;
+  const cli = driver.program ? findProgram(ctx, driver.program, driver.programPlaces?.(ctx) ?? [], { placesOnly: !!driver.programInPlacesOnly, placesFirst: !!driver.programPlacesFirst }) : null;
   const bundle = driver.bundles ? findBundle(ctx, driver.bundles) : null;
   const configDir = driver.configDir(ctx);
   const config = !!configDir && isFolder(configDir);
@@ -363,6 +363,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   }
 
   const swaps: FolderSwap[] = [];
+  const said: AgentMessage[] = [];
   let stopped = false;
   let error: AgentsError | null = null;
   try {
@@ -371,7 +372,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
       stopped = true;
     }
     if (action === 'prepare' || driver.method === 'guide') await prepareManaged(ctx, driver, steps, swaps);
-    else if (driver.method === 'cli') await runCli(ctx, before, action, options, steps, swaps);
+    else if (driver.method === 'cli') await runCli(ctx, before, action, options, steps, swaps, said);
     else await runCopy(ctx, before, action, steps, swaps);
   } catch (thrown) {
     error = thrown instanceof AgentsError ? thrown : new AgentsError('step_failed', { label: 'the action', command: (thrown as Error)?.message ?? String(thrown) });
@@ -420,6 +421,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   } else if (ok) {
     const key: AgentAction = INSTALLING.includes(action) ? 'install' : action;
     for (const code of driver.next?.[key] ?? []) next.push({ code });
+    for (const message of said) if (!next.some((n) => JSON.stringify(n) === JSON.stringify(message))) next.push(message);
   }
   if (action === 'migrate' || action === 'remove-legacy') {
     const left = legacyLeft(after);
@@ -482,7 +484,7 @@ async function prepareManaged(ctx: AgentsContext, driver: AgentDriver, steps: Ag
 }
 
 /** A `cli` app's action. */
-async function runCli(ctx: AgentsContext, before: Inspection, action: AgentAction, options: ActionOptions, steps: AgentStep[], swaps: FolderSwap[]): Promise<void> {
+async function runCli(ctx: AgentsContext, before: Inspection, action: AgentAction, options: ActionOptions, steps: AgentStep[], swaps: FolderSwap[], said: AgentMessage[]): Promise<void> {
   const { driver } = before;
   const cli = before.cli!;
   const steps_ = driver.cli!;
@@ -505,6 +507,7 @@ async function runCli(ctx: AgentsContext, before: Inspection, action: AgentActio
     action,
     approve: options.approve ?? null,
     run: (label, args, runOptions) => exec(label, cli, args, runOptions),
+    next: (message) => void said.push(message),
     runProgram: exec,
     async swap(label, work) {
       swaps.push(label ? await fileStep(steps, label, work) : await work());

@@ -6,7 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import { cp } from 'node:fs/promises';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentsContext, DaemonControl, ExecResult } from '../src/agent-apps/context.ts';
@@ -118,6 +118,15 @@ export interface World {
 
 const exe = (name: string): string => (process.platform === 'win32' ? `${name}.exe` : name);
 
+/** Where `file` really is (a link followed), else `file`. */
+function realOf(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
 /** A fresh world: the apps' command lines are absent until `install`ed; nothing of the real computer is read. */
 export function world(options: { version?: string; programs?: string[]; overrides?: Partial<AgentsContext> } = {}): World {
   const root = tempDir('open-artifacts-agents-');
@@ -145,7 +154,9 @@ export function world(options: { version?: string; programs?: string[]; override
       loginPath: () => null,
       exists: existsSync,
       exec: async (file, args, { env }) => {
-        const app = file.split(/[\\/]/).pop()!.replace(/\.(?:exe|cmd)$/i, '');
+        let app = file.split(/[\\/]/).pop()!.replace(/\.(?:exe|cmd)$/i, '');
+        // DeepSeek Harness's command line is the app's own inside it (or linked to it there); elsewhere it is npm's.
+        if (app === 'dsh' && !/[\\/]resources[\\/]runtime[\\/]cli[\\/]bin[\\/]dsh(?:\.cmd)?$/i.test(realOf(file))) app = 'dsh-cli';
         calls.push({ app, args: [...args] });
         return fakeModule.fakeAgentApp({ app, args, home: userHome, env });
       },
