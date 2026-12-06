@@ -3,12 +3,14 @@
  *
  *   agents list [--json]
  *   agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+ *   agents prepare <app> [--restart-daemon] [--json]
  *   agents update --all [--restart-daemon] [--json]
  *   agents guide <app> [--json]
  *   agents skill list [--json]
  *   agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--restart-daemon] [--json]
  *   agents skill update | remove <path> [--restart-daemon] [--json]
  *
+ * `prepare` assembles the plugin folder an app that installs its plugin itself (Hermes, Devin, ZCode) is given.
  * `list`, `guide` and `skill list` only read; everything else is the person's to do and is refused inside an agent
  * session (`agent-plugin`, `agent-skill`). `--json` prints the `contract.ts` shapes; an action that did not work exits 1.
  */
@@ -32,13 +34,14 @@ export interface AgentsCommandIo {
 
 export const AGENTS_USAGE = `agents list [--json]
 agents install | update | uninstall | migrate | repair | remove-legacy <app> [--replace] [--restart-daemon] [--json]
+agents prepare <app> [--restart-daemon] [--json]
 agents update --all [--restart-daemon] [--json]
 agents guide <app> [--json]
 agents skill list [--json]
 agents skill install (--global [--dir <dir>] | --project <dir> [--subdir <dir>] [--full]) [--restart-daemon] [--json]
 agents skill update | remove <path> [--restart-daemon] [--json]`;
 
-const ACTIONS: readonly AgentAction[] = ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy'];
+const ACTIONS: readonly AgentAction[] = ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare'];
 
 const has = (args: string[], name: string): boolean => {
   const i = args.indexOf(`--${name}`);

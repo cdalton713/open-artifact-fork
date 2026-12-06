@@ -6,6 +6,7 @@
  *
  *   agents list --json                      AgentsReport
  *   agents install|update|… <app> --json    AgentsActionResult
+ *   agents prepare <app> --json             AgentsActionResult (the plugin folder a guide app is given, in the managed folder)
  *   agents update --all --json              AgentsBatchResult
  *   agents guide <app> --json               AgentGuide
  *   agents skill list --json                AgentSkillsReport
@@ -45,7 +46,7 @@ export type AgentPluginSource =
   | 'unknown';
 
 /** What can be done to an app's plugin. */
-export type AgentAction = 'install' | 'update' | 'uninstall' | 'migrate' | 'repair' | 'guide' | 'remove-legacy';
+export type AgentAction = 'install' | 'update' | 'uninstall' | 'migrate' | 'repair' | 'guide' | 'remove-legacy' | 'prepare';
 
 /** A sentence for a person: a code from {@link AGENT_CODES} and its arguments. */
 export interface AgentMessage {
@@ -194,6 +195,7 @@ export const AGENT_CODES = {
   'newer-than-here': 'Version {version} is newer than the one here ({here}): update Open Artifacts.',
   'guide-only': 'This app installs its plugin itself: see the steps.',
   'runtime-incomplete': 'This Open Artifacts has no plugin files to install from ({path}).',
+  'detection-unknown': 'Whether {title} has the plugin cannot be read from its files: check in the app.',
   // ---- next steps
   'claude-reload': 'In Claude Code, run /reload-plugins or start a new session.',
   'codex-restart': 'Restart Codex.',
@@ -207,6 +209,7 @@ export const AGENT_CODES = {
   'remove-by-hand': 'Remove it yourself: {command}',
   'daemon-restarted': 'The Open Artifacts daemon was restarted; connected apps reconnect.',
   'install-global-first': 'The project copy runs the global copy at {path}.',
+  'prepared-follow-guide': 'The plugin folder is ready at {path}: follow the steps ({command}).',
   // ---- guide steps
   'guide-use-install': 'Or let Open Artifacts do it: {command}',
   'guide-run': 'Run: {command}',
@@ -217,6 +220,17 @@ export const AGENT_CODES = {
   'guide-dsh-remove-legacy': 'Remove {package} (the old name) in DeepSeek Harness’s Plugins.',
   'guide-dev-link': 'This is a development link to {path}: build and update it there.',
   'guide-restart-app': 'Restart {title}.',
+  'guide-prepare': 'Prepare the plugin folder: {command}',
+  'guide-devin-login': 'If Devin asks you to sign in, run: {command}',
+  'guide-devin-trust': 'Devin lists what the plugin adds and asks you to trust it: confirm.',
+  'guide-orca-add-plugin': 'In Orca, open Settings, then Plugins, add {source} and approve it.',
+  'guide-orca-update-plugin': 'In Orca, open Settings, then Plugins, and update {plugin}.',
+  'guide-orca-running': 'Or, with Orca running, use its command line:',
+  'guide-orca-approve': 'Orca prints a fingerprint: run the same command again with --approve <fingerprint>.',
+  'guide-orca-remove-legacy': 'Remove {plugin} (the old name) in Orca’s Settings, Plugins, or run: {command}',
+  'guide-zcode-add-marketplace': 'In ZCode, open Plugin Marketplace and add the folder {path} as a marketplace.',
+  'guide-zcode-install': 'Install Open Artifacts from the marketplace listing.',
+  'guide-zcode-grant': 'When ZCode asks to authorize sessions.write, allow it (declining keeps everything else working).',
   // ---- step labels
   'step-assemble': 'Assemble the plugin folder.',
   'step-swap': 'Put the new plugin folder in place.',

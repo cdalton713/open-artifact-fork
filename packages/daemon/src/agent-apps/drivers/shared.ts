@@ -1,14 +1,16 @@
 /**
  * What the drivers share: telling the managed folder from another, reading a plugin folder into a {@link FoundPlugin},
- * and registering a marketplace only when it is not already this one.
+ * registering a marketplace only when it is not already this one, reading an npm package a `package.json` depends on,
+ * and the plugin folder a `guide` app is given (`agents prepare`).
  */
 
-import { join } from 'node:path';
-import { agentPluginsOf, samePath } from '../../paths.ts';
+import { isAbsolute, join, resolve } from 'node:path';
+import { compareVersions } from '@openartifactsai/harness-kit';
+import { agentPluginsOf, samePath, shellWord } from '../../paths.ts';
 import type { AgentGuide, AgentPluginSource } from '../contract.ts';
 import type { AgentsContext } from '../context.ts';
-import type { FoundPlugin, StepIo } from '../driver.ts';
-import { isLink, present, readPluginFolder } from '../files.ts';
+import type { AgentDriver, FoundPlugin, StepIo } from '../driver.ts';
+import { PLUGIN_NAME, isLink, present, readJsonFile, readPluginFolder, record, text, type PluginFolder } from '../files.ts';
 
 /** `<home>/agent-plugins`. */
 export const managedRoot = (ctx: AgentsContext): string => agentPluginsOf(ctx.home);
@@ -25,9 +27,9 @@ export const folderSource = (ctx: AgentsContext, path: string, sub?: string): Ag
  * The plugin in `dir` (its manifest at `manifest`), with what it says, or what is wrong: the folder gone, the manifest
  * unreadable, or its manifest and its runtime disagreeing. `version` is the registry's when the app keeps one.
  */
-export function pluginAt(dir: string, manifest: string, source: AgentPluginSource, version: string | null = null): FoundPlugin {
+export function pluginAt(dir: string, manifest: string, source: AgentPluginSource, version: string | null = null, read: (dir: string) => PluginFolder = (folder) => readPluginFolder(folder, manifest)): FoundPlugin {
   if (!present(dir)) return { version, path: dir, source, problem: { code: 'broken-folder-missing', args: { path: dir } } };
-  const found = readPluginFolder(dir, manifest);
+  const found = read(dir);
   const dev = isLink(dir);
   if (!found.readable) return { version, path: dir, source, ...(dev ? { dev } : {}), problem: { code: 'broken-manifest-unreadable', args: { path: join(dir, manifest) } } };
   const plugin: FoundPlugin = { version: found.version ?? version, path: dir, source, ...(dev ? { dev } : {}) };
@@ -54,4 +56,57 @@ export async function ensureMarketplace(
 /** The guide steps of an app the engine installs itself: the command, then what it does, by hand. */
 export function manualSteps(id: string, commands: string[]): AgentGuide['steps'] {
   return [{ code: 'guide-use-install', args: { command: `open-artifacts agents install ${id}` }, command: `open-artifacts agents install ${id}` }, ...commands.map((command) => ({ code: 'guide-run' as const, args: { command }, command }))];
+}
+
+/** An installed npm package's folder (`…/node_modules/<name>`): its version, or what is wrong; a link there is `dev`. */
+export function npmPackageAt(folder: string): FoundPlugin {
+  if (!present(folder)) return { version: null, path: folder, source: 'npm', problem: { code: 'broken-folder-missing', args: { path: folder } } };
+  const version = text(record(readJsonFile(join(folder, 'package.json')))?.version);
+  return { version, path: folder, source: 'npm', ...(isLink(folder) ? { dev: true } : {}), ...(version ? {} : { problem: { code: 'broken-manifest-unreadable', args: { path: join(folder, 'package.json') } } }) };
+}
+
+/** The package `name` that the `package.json` in `folder` depends on (`link:` and `file:` are links to a folder elsewhere: `dev`). */
+export function dependencyAt(folder: string, name: string): FoundPlugin | null {
+  const spec = text(record(record(readJsonFile(join(folder, 'package.json')))?.dependencies)?.[name]);
+  if (!spec) return null;
+  const link = /^(?:link|file):(.*)$/.exec(spec);
+  if (link) {
+    const target = link[1]!;
+    const linked = isAbsolute(target) ? target : resolve(folder, target);
+    return { version: text(record(readJsonFile(join(linked, 'package.json')))?.version), path: linked, source: 'directory', dev: true };
+  }
+  return npmPackageAt(join(folder, 'node_modules', name));
+}
+
+/** What `agents prepare` made for an app: the folder, and whether it is there at the version carried here. */
+export interface PreparedFolder {
+  /** `<home>/agent-plugins/<wrapper>`. */
+  path: string;
+  state: 'missing' | 'current' | 'outdated' | 'newer' | 'broken';
+  version: string | null;
+}
+
+/** The plugin folder of a `guide` app that is given one (`null`: it is not given one). */
+export function preparedFolder(ctx: AgentsContext, driver: Pick<AgentDriver, 'wrapper' | 'prepare'>): PreparedFolder | null {
+  if (!driver.prepare || !driver.wrapper) return null;
+  const path = join(managedRoot(ctx), driver.wrapper);
+  if (!present(path)) return { path, state: 'missing', version: null };
+  const { manifest, read } = driver.prepare;
+  const found = (read ?? ((dir: string) => readPluginFolder(dir, manifest)))(path);
+  if (!found.readable || !found.version || found.name !== PLUGIN_NAME || (found.runtime && found.runtime !== found.version)) return { path, state: 'broken', version: found.version };
+  const order = compareVersions(found.version, ctx.version);
+  return { path, state: order === 0 ? 'current' : order < 0 ? 'outdated' : 'newer', version: found.version };
+}
+
+/** The first guide step of an app given a folder: prepare it, when it is not there at the version carried here. */
+export function prepareSteps(id: string, prepared: PreparedFolder | null): AgentGuide['steps'] {
+  if (!prepared || prepared.state === 'current' || prepared.state === 'newer') return [];
+  const command = `open-artifacts agents prepare ${id}`;
+  return [{ code: 'guide-prepare', args: { command }, command, path: prepared.path }];
+}
+
+/** A guide step that runs `command` (words quoted for `platform`), with `path` when it works on a folder. */
+export function runStep(words: readonly string[], platform: NodeJS.Platform, path?: string): AgentGuide['steps'][number] {
+  const command = words.map((word) => shellWord(word, platform)).join(' ');
+  return { code: 'guide-run', args: { command }, command, ...(path ? { path } : {}) };
 }

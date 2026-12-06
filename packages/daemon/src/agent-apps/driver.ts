@@ -10,6 +10,7 @@
 
 import type { AgentAction, AgentAppStatus, AgentCode, AgentGuide, AgentMessage, AgentMethod, AgentPluginSource } from './contract.ts';
 import type { AgentsContext, ExecResult } from './context.ts';
+import type { PluginFolder } from './files.ts';
 
 /** One install of the plugin, as the app's files show it. */
 export interface FoundPlugin {
@@ -89,6 +90,14 @@ export interface CopyTarget {
   manifest: string;
 }
 
+/** A `guide` app whose manual install needs a local plugin folder: `prepare` assembles it in the managed folder. */
+export interface PrepareTarget {
+  /** The manifest inside the folder (`plugin.json`, `plugin.yaml`). */
+  manifest: string;
+  /** Reads the folder's manifest and runtime version when the manifest is not JSON. */
+  read?(dir: string): PluginFolder;
+}
+
 /** One agent app. */
 export interface AgentDriver {
   /** Its harness profile's name. */
@@ -102,10 +111,12 @@ export interface AgentDriver {
   programPlaces?(ctx: AgentsContext): string[];
   /** Its `.app` names (macOS). */
   bundles?: string[];
-  /** Its own configuration folder: there, the app is (or was) used here. */
-  configDir(ctx: AgentsContext): string;
+  /** Its own configuration folder: there, the app is (or was) used here (`null`: not known on this platform). */
+  configDir(ctx: AgentsContext): string | null;
   /** Its plugin's wrapper in `vendor/agent-plugins/` (methods `cli` and `copy`, and a `guide` app that needs a folder). */
   wrapper?: string;
+  /** A `guide` app that is given its plugin folder in the managed folder (`agents prepare`); needs a `wrapper`. */
+  prepare?: PrepareTarget;
   /** The marketplace files (in `vendor/agent-plugins/marketplace/`) its marketplace folder needs. */
   marketplaceFiles?: string[];
   detect(ctx: AgentsContext): Detection;

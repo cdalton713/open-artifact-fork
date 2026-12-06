@@ -18,7 +18,7 @@ import { folderInUse } from './daemon-use.ts';
 import { AgentsError } from './errors.ts';
 import type { AgentDriver, Detection, FoundPlugin, StepIo } from './driver.ts';
 import { INSTALL_MARK } from './drivers/copy.ts';
-import { managedRoot } from './drivers/shared.ts';
+import { managedRoot, preparedFolder, type PreparedFolder } from './drivers/shared.ts';
 import { assemblePlugin, readText, removeFolder, replaceFolder, wrappersOf, type FolderSwap } from './files.ts';
 import { updateLedger } from './ledger.ts';
 import { childEnv, findBundle, findProgram, probeNode } from './programs.ts';
@@ -34,6 +34,8 @@ const TAIL_CHARS = 2000;
 
 /** The actions that put the plugin carried here in place. */
 const INSTALLING: readonly AgentAction[] = ['install', 'update', 'repair', 'migrate'];
+/** The actions that need the plugin files this runtime carries (`vendor/agent-plugins/`). */
+const NEEDS_PAYLOAD: readonly AgentAction[] = [...INSTALLING, 'prepare'];
 
 /** An app as found now: what is reported, and what the engine needs to act on it. */
 export interface Inspection {
@@ -44,6 +46,8 @@ export interface Inspection {
   cli: string | null;
   /** The folders an action on it may change (the daemon must not run from one). */
   folders: string[];
+  /** The plugin folder `prepare` makes for it (a `guide` app that is given one), as found now; else `null`. */
+  prepared: PreparedFolder | null;
 }
 
 /** The tail of a program's output (or why it did not run). */
@@ -91,14 +95,15 @@ function actionsFor(state: AgentPluginState, legacy: FoundPlugin | null): AgentA
 function locate(ctx: AgentsContext, driver: AgentDriver): { app: AgentAppStatus['app']; cli: string | null } {
   const cli = driver.program ? findProgram(ctx, driver.program, driver.programPlaces?.(ctx) ?? []) : null;
   const bundle = driver.bundles ? findBundle(ctx, driver.bundles) : null;
-  const config = isFolder(driver.configDir(ctx));
+  const configDir = driver.configDir(ctx);
+  const config = !!configDir && isFolder(configDir);
   const by = cli ? 'cli' : bundle ? 'bundle' : config ? 'config' : null;
   return { app: { found: !!by, by, cli, bundle }, cli };
 }
 
 /** The folders an action on the app changes. */
 function foldersOf(ctx: AgentsContext, driver: AgentDriver, detection: Detection): string[] {
-  if (driver.method === 'guide') return [];
+  if (driver.method === 'guide') return driver.prepare && driver.wrapper ? [join(managedRoot(ctx), driver.wrapper)] : [];
   const folders = [...detection.folders];
   for (const found of [detection.current, detection.legacy]) if (found?.path && !found.dev) folders.push(found.path);
   if (driver.wrapper) folders.push(join(managedRoot(ctx), driver.wrapper));
@@ -113,7 +118,7 @@ function titleOf(ctx: AgentsContext, driver: AgentDriver, profiles: ReturnType<A
 
 /** The runtime folder's plugin files, when the app needs them and they are missing (`null`: there, or not needed). */
 function missingPayload(ctx: AgentsContext, driver: AgentDriver): string | null {
-  if (driver.method === 'guide' || !driver.wrapper) return null;
+  if (!driver.wrapper || (driver.method === 'guide' && !driver.prepare)) return null;
   const wrappers = wrappersOf(ctx);
   if (wrappers && isFolder(join(wrappers, driver.wrapper))) return null;
   return wrappers ? join(wrappers, driver.wrapper) : ctx.runtimeDir ? join(ctx.runtimeDir, 'vendor', 'agent-plugins') : 'no runtime folder';
@@ -144,7 +149,8 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
     else if (legacy.dangling) notes.push({ code: 'legacy-dangling' });
     else if (current && !current.foreign) notes.push({ code: 'legacy-also-installed', args: { version: legacy.version ?? '?' } });
   }
-  notes.push(...detection.notes);
+  // What cannot be read from an app's files is only worth saying for an app that is here.
+  notes.push(...detection.notes.filter((note) => note.code !== 'detection-unknown' || app.found));
 
   const folders = foldersOf(ctx, driver, detection);
   const inUse = folders.length ? await folderInUse(ctx, folders, options.thorough ?? false) : null;
@@ -152,9 +158,16 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
 
   let actions: AgentAction[];
   const payload = missingPayload(ctx, driver);
+  const prepared = preparedFolder(ctx, driver);
   if (driver.method === 'guide') {
     actions = ['guide'];
     notes.push({ code: 'guide-only' });
+    // The folder it is given: offered while it is not there at the version carried here (a link to a folder elsewhere
+    // does not use it).
+    if (prepared && app.found && state !== 'dev' && prepared.state !== 'current' && prepared.state !== 'newer') {
+      if (payload) notes.push({ code: 'runtime-incomplete', args: { path: payload } });
+      else actions.push('prepare');
+    }
   } else if (!app.found) {
     actions = [];
     notes.push({ code: 'app-not-found', args: { title } });
@@ -166,7 +179,7 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
   } else {
     actions = actionsFor(state, legacy);
     if (payload) {
-      actions = actions.filter((action) => !INSTALLING.includes(action));
+      actions = actions.filter((action) => !NEEDS_PAYLOAD.includes(action));
       notes.push({ code: 'runtime-incomplete', args: { path: payload } });
     }
   }
@@ -186,7 +199,7 @@ export async function inspect(ctx: AgentsContext, driver: AgentDriver, options: 
     actions,
     notes,
   };
-  return { driver, status, detection, cli, folders };
+  return { driver, status, detection, cli, folders, prepared };
 }
 
 /** `agents list`: every app, `node`, and the skill copies. */
@@ -232,13 +245,16 @@ export interface ActionOptions {
 function refusal(inspection: Inspection, action: AgentAction): AgentsError {
   const { status, detection, driver } = inspection;
   const current = detection.current;
+  const incomplete = status.notes.find((note) => note.code === 'runtime-incomplete');
+  if (action === 'prepare' && !incomplete && inspection.prepared && status.app.found) {
+    return new AgentsError('not_available', { action, title: status.title, state: `the folder is ${inspection.prepared.state}` }, 'It is there at the version this Open Artifacts carries.');
+  }
   if (current?.foreign) return new AgentsError('foreign_folder', { path: current.foreign.path }, 'Move that folder away first, then run it again.');
   if (status.plugin.state === 'dev' && status.plugin.path) return new AgentsError('dev_install', { path: status.plugin.path }, 'Update it where it points (rebuild the checkout), or remove the link yourself.');
   if (driver.method === 'cli' && !inspection.cli && status.app.found) {
     return new AgentsError('cli_not_found', { program: driver.program ?? driver.id }, `Install ${status.title}'s command line, or name it with OPEN_ARTIFACTS_${(driver.program ?? driver.id).toUpperCase()}_BIN.`);
   }
-  const incomplete = status.notes.find((note) => note.code === 'runtime-incomplete');
-  if (incomplete && INSTALLING.includes(action)) return new AgentsError('runtime_incomplete', { path: incomplete.args?.path ?? '' }, 'Rebuild the skill (node scripts/build-skill.mjs) or reinstall Open Artifacts.');
+  if (incomplete && NEEDS_PAYLOAD.includes(action)) return new AgentsError('runtime_incomplete', { path: incomplete.args?.path ?? '' }, 'Rebuild the skill (node scripts/build-skill.mjs) or reinstall Open Artifacts.');
   const fix = status.actions.length ? `Offered now: ${status.actions.join(', ')}.` : 'Nothing can be done to it here now.';
   return new AgentsError('not_available', { action, title: status.title, state: status.plugin.state }, fix);
 }
@@ -264,6 +280,8 @@ function verified(action: AgentAction, after: Inspection): boolean {
       return !after.detection.current;
     case 'remove-legacy':
       return !hasLegacy(after.detection.legacy);
+    case 'prepare':
+      return after.prepared?.state === 'current';
     default:
       return false;
   }
@@ -337,6 +355,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
       stopped = true;
     }
     if (driver.method === 'cli') await runCli(ctx, before, action, options, steps, swaps);
+    else if (driver.method === 'guide') await prepareManaged(ctx, driver, steps, swaps);
     else await runCopy(ctx, before, action, steps, swaps);
   } catch (thrown) {
     error = thrown instanceof AgentsError ? thrown : new AgentsError('step_failed', { label: 'the action', command: (thrown as Error)?.message ?? String(thrown) });
@@ -362,6 +381,7 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
     }
     updateLedger(ctx, (ledger) => {
       if (action === 'uninstall') delete ledger.apps[driver.id];
+      else if (action === 'prepare') ledger.apps[driver.id] = { version: ctx.version, method: driver.method, path: after.prepared?.path ?? '', at: ctx.now().toISOString() };
       else if (INSTALLING.includes(action)) {
         ledger.apps[driver.id] = { version: ctx.version, method: driver.method, path: after.status.plugin.path ?? '', at: ctx.now().toISOString() };
       }
@@ -373,7 +393,9 @@ export async function runAgentAction(ctx: AgentsContext, id: string, action: Age
   }
 
   const next: AgentMessage[] = [];
-  if (ok) {
+  if (ok && action === 'prepare' && after.prepared) {
+    next.push({ code: 'prepared-follow-guide', args: { path: after.prepared.path, command: `open-artifacts agents guide ${id}` } });
+  } else if (ok) {
     const key: AgentAction = INSTALLING.includes(action) ? 'install' : action;
     for (const code of driver.next?.[key] ?? []) next.push({ code });
   }

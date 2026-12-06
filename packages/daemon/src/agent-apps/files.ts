@@ -7,6 +7,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { AgentsContext } from './context.ts';
+import { yamlScalar } from './yaml.ts';
 
 /** The skill folder's entries a plugin and a whole skill copy carry (`skills/open-artifacts/` in a plugin). */
 export const SKILL_ENTRIES = ['SKILL.md', 'reference', 'scripts', 'vendor'] as const;
@@ -70,16 +71,24 @@ export interface PluginFolder {
   readable: boolean;
 }
 
+/** The version a plugin folder's skill says (`vendor/runtime.json` of `skills/open-artifacts`, or of the old `skills/open-artifact`). */
+export function runtimeVersionOf(dir: string): string | null {
+  const runtimeOf = (skill: string): string | null => text(record(readJsonFile(join(dir, 'skills', skill, 'vendor', 'runtime.json')))?.version);
+  return runtimeOf(PLUGIN_NAME) ?? runtimeOf(LEGACY_NAME);
+}
+
 /** Reads a plugin folder: its manifest (`manifest`, relative) and its skill's runtime version. */
 export function readPluginFolder(dir: string, manifest: string): PluginFolder {
   const value = record(readJsonFile(join(dir, manifest)));
-  const runtimeOf = (skill: string): string | null => text(record(readJsonFile(join(dir, 'skills', skill, 'vendor', 'runtime.json')))?.version);
-  return {
-    name: text(value?.name),
-    version: text(value?.version),
-    runtime: runtimeOf(PLUGIN_NAME) ?? runtimeOf(LEGACY_NAME),
-    readable: !!value,
-  };
+  return { name: text(value?.name), version: text(value?.version), runtime: runtimeVersionOf(dir), readable: !!value };
+}
+
+/** Reads a plugin folder whose manifest is a YAML file (Hermes's `plugin.yaml`): its `name:` and `version:`. */
+export function readPluginYaml(dir: string, manifest: string): PluginFolder {
+  const content = readText(join(dir, manifest));
+  const name = content === null ? null : yamlScalar(content, 'name');
+  const version = content === null ? null : yamlScalar(content, 'version');
+  return { name, version, runtime: runtimeVersionOf(dir), readable: !!name || !!version };
 }
 
 /** A sibling path for a folder being replaced (`.<name>.<what>-<time>`), which no app takes for a plugin. */

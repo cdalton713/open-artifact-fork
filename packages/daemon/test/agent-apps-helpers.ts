@@ -26,6 +26,9 @@ export const WRAPPER_MANIFESTS: Record<string, string> = {
   grok: join('.grok-plugin', 'plugin.json'),
   cursor: join('.cursor-plugin', 'plugin.json'),
   antigravity: 'plugin.json',
+  hermes: 'plugin.yaml',
+  devin: 'plugin.json',
+  zcode: join('.zcode-plugin', 'plugin.json'),
 };
 
 const MARKETPLACES: Record<string, (wrapper: string) => unknown> = {
@@ -54,7 +57,10 @@ export function fakeRuntime(dir: string, version: string): string {
   writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), '// the launcher\n');
   const plugins = join(dir, 'vendor', 'agent-plugins');
   for (const [wrapper, manifest] of Object.entries(WRAPPER_MANIFESTS)) {
-    manifestAt(join(plugins, wrapper), manifest, 'open-artifacts', version);
+    if (manifest.endsWith('.yaml')) {
+      mkdirSync(join(plugins, wrapper), { recursive: true });
+      writeFileSync(join(plugins, wrapper, manifest), `name: open-artifacts\nversion: ${version}\nkind: standalone\n`);
+    } else manifestAt(join(plugins, wrapper), manifest, 'open-artifacts', version);
     writeFileSync(join(plugins, wrapper, 'README.md'), `${wrapper}\n`);
   }
   for (const [file, make] of Object.entries(MARKETPLACES)) writeJsonAt(join(plugins, 'marketplace', file), make(file));

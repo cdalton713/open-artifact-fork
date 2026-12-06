@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "plugins": {
+    "someone.open-artifact": {
+      "pluginKey": "someone.open-artifact",
+      "version": "0.20.0",
+      "source": { "kind": "git", "url": "https://github.com/someone/open-artifact-orca", "ref": "v0.20.0" },
+      "installedAt": 1796269321276
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "plugins": {
+    "stablyai.orca-github-vscode-theme": { "pluginKey": "stablyai.orca-github-vscode-theme", "version": "1.0.0", "source": { "kind": "catalog" } },
+    "someone.open-artifacts": {
+      "pluginKey": "someone.open-artifacts",
+      "version": "0.25.0",
+      "source": { "kind": "git", "url": "https://github.com/openartifactsai/open-artifacts-orca", "ref": "v0.25.0" },
+      "installedAt": 1796269321276
+    }
+  }
+}
