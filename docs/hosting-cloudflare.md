@@ -647,10 +647,10 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
 - **16 MiB per package** (the `.oatype` file). A larger one is refused with `too_large` (413), naming the limit and
   that a Node site takes more, before the body is read whole. Inside it the limits are the Node site's: at most 2000
   files, 16 MiB per file, 64 MiB unpacked.
-- **Type pages, the Types tab and the site's MCP**, while the site runs pages (never with `OA_CONTENT_SAME_SITE=true`,
+- **Type pages, Settings → Types and the site's MCP**, while the site runs pages (never with `OA_CONTENT_SAME_SITE=true`,
   where it keeps no published types): as on a Node site ([A type's page on a site](custom-types.md#a-types-page-on-a-site)),
   each type has its page at `/t/<id>` (its publisher, its SKILL.md drawn as text, the install command, and who sees it
-  for its publisher or a site admin to change), the home page has a Types tab, and the app's API has the site type
+  for its publisher or a site admin to change), the home page's Settings has a Types section, and the app's API has the site type
   routes (`/api/open-artifacts.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`). Who sees a type
   is the Node site's rule: `private` answers someone else as an unknown id does, `site` lists it to every member, `link`
   shows it to anyone with the address (signed out too, where the site allows public access, without naming a publisher
@@ -707,7 +707,7 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
 `e2e/fixtures/site-type/team-poll`): a type published from a computer, an artifact of it published and opened by the
 owner and by a person who joined by the viewer link, version 1.1.0 reaching both open pages and the old version's rows
 leaving D1, and unpublishing it while the artifact uses it; then a second type's page for its publisher, for a second
-account per visibility and signed out, the Types tab, its 4 MiB package streamed with its length (`HEAD` and `GET`),
+account per visibility and signed out, Settings → Types (opened at `/#types`), its 4 MiB package streamed with its length (`HEAD` and `GET`),
 the site's MCP listing it with the notice, making an artifact of it that opens and refusing the delisted one, and
 `types install <site>/t/<id>` from a second home with no remote. Not deployed.
 

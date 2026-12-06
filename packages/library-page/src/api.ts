@@ -112,6 +112,12 @@ export interface SettingsCall {
  */
 export interface SettingsApi {
   call<T>(route: SettingsRoute, init?: SettingsCall): Promise<T>;
+  /**
+   * The model sources' keys are kept in this browser, not on a computer (a site's page, whose `models.*` routes the
+   * browser answers itself): Settings → Models then says so, offers to keep a new key in this tab only (`tabOnly` in
+   * `models.set`), marks such a source, and says Forget instead of Remove. `endpoints`: the only ones the site allows.
+   */
+  browserKeys?: { endpoints?: readonly string[] };
 }
 
 /** A store the host hands out (`useSyncExternalStore` shape). */

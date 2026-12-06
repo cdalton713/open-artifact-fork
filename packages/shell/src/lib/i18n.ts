@@ -420,7 +420,6 @@ const EN = {
   yourRole: 'Your role: {role}',
   onlyOwnerShares: 'Only the owner can change who has access.',
   emptyBodyCloud: 'Nothing of {type} has been written yet. An agent writes it: say what it should be, then send it this.',
-  homeSubCloud: 'Your artifacts and the ones shared with you.',
   noArtifactsCloud: 'No artifacts yet. Publish one from an agent with the Artifact tool, or ask someone to share one with you.',
 
   // ---- a site's library: the trash, and sharing a library folder
@@ -784,6 +783,7 @@ const EN = {
   uploadFailed: 'Could not upload it: {error}',
   dismiss: 'Dismiss',
   trash: 'Trash',
+  trashSub: 'Artifacts you moved to the trash: restore them, or delete them forever.',
   trashEmpty: 'The trash is empty.',
   trashNote: 'Nobody it was shared with can open an artifact while it is in the trash.',
   trashedWhen: 'Moved to the trash {when}',
@@ -802,6 +802,7 @@ const EN = {
   moveToTrash: 'Move to trash',
   movedToTrash: 'Moved "{title}" to the trash.',
   // the site's published types (cloud home Types tab, a type's page /t/<id>)
+  siteTypesSub: 'The types published to this site that you can see, and each one’s page.',
   siteTypesNote: 'Types people on this site published from their computers. An agent connected to this site can make artifacts of them; you can also install one on your computer.',
   siteTypesYouMayPublish: 'You may publish one here: open-artifacts types publish <id> --remote <this site>.',
   siteTypesNoPublish: 'Publishing here: {why}',
@@ -868,11 +869,6 @@ const EN = {
   siteReachPrivate: '{label} could not be reached: your browser does not let a site on the internet call {host}, an address on your computer or network, unless that endpoint allows it (CORS with private network access). Use an endpoint on the internet, or Open Artifacts on your own computer.',
   siteTabOnly: 'This tab only, don’t save',
   siteTabOnlyHint: 'The key stays in this tab’s memory and is gone when you close or reload it.',
-  siteTabOnlyBadge: 'This tab only',
-  siteForget: 'Forget',
-  siteForgetConfirm: 'Forget {source} in this browser?',
-  siteForgetBody: 'Its key is removed from this browser. Pages allowed with it ask again before they use a model.',
-  siteModelsSub: 'Your own model keys, kept in this browser and sent only to the endpoint you enter; the limits, what you allowed, and how much each artifact used.',
 
   // ---- model use: the AI mark, its notice, the AI models panel
   usageMark: 'AI',
@@ -921,7 +917,6 @@ const EN = {
   usageModelSettings: 'Model settings',
 
   // ---- the home page's Settings: models
-  modelsSub: 'The model sources pages may use, the limits, what you allowed, and how much each artifact used.',
   // A page's connectors (`use("mcp")`, shell/mcp-connectors.ts).
   mcpConnectTitle: '{title} wants to use the connector {server}',
   mcpConnectBody: 'It declares these tools of {server}. Tools that only read run once you allow it; any other call asks you first.',
@@ -1356,7 +1351,6 @@ const ZH: Partial<Record<MessageKey, string>> = {
   yourRole: '你的角色：{role}',
   onlyOwnerShares: '只有所有者能更改谁可以访问。',
   emptyBodyCloud: '还没有写入任何 {type} 内容。由 Agent 来写：先说说要做什么，再把下面这段发给它。',
-  homeSubCloud: '你的作品，以及别人分享给你的。',
   noArtifactsCloud: '还没有作品。让 Agent 用 Artifact 工具发布一个，或者请别人分享给你。',
 
   siteTrashTitle: '把「{title}」移到回收站？',
@@ -1713,6 +1707,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   uploadFailed: '没能上传：{error}',
   dismiss: '关闭',
   trash: '回收站',
+  trashSub: '你移到回收站的作品：可以恢复，也可以永久删除。',
   trashEmpty: '回收站是空的。',
   trashNote: '作品在回收站里时，分享过的人都打不开它。',
   trashedWhen: '{when}移到回收站',
@@ -1730,6 +1725,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   couldNotPurge: '没能删除：{error}',
   moveToTrash: '移到回收站',
   movedToTrash: '已把「{title}」移到回收站。',
+  siteTypesSub: '这个站点上你能看到的已发布类型，以及每个类型的页面。',
   siteTypesNote: '这个站点上的人从自己电脑发布的类型。连到这个站点的 agent 可以用它们做作品；你也可以把某个类型安装到自己电脑上。',
   siteTypesYouMayPublish: '你可以在这里发布类型：open-artifacts types publish <id> --remote <这个站点>。',
   siteTypesNoPublish: '在这里发布：{why}',
@@ -1792,11 +1788,6 @@ const ZH: Partial<Record<MessageKey, string>> = {
   siteReachPrivate: '连不上 {label}：{host} 是你电脑或内网里的地址，浏览器不让互联网上的网站调用它，除非那个 endpoint 明确允许（带私有网络访问的 CORS）。请换成互联网上的 endpoint，或在你自己电脑上用 Open Artifacts。',
   siteTabOnly: '只在这个标签页用，不保存',
   siteTabOnlyHint: 'key 只留在这个标签页的内存里，关掉或刷新就没了。',
-  siteTabOnlyBadge: '仅此标签页',
-  siteForget: '忘掉',
-  siteForgetConfirm: '在这个浏览器里忘掉「{source}」？',
-  siteForgetBody: '它的 key 会从这个浏览器里删掉。用它允许过的页面，下次用模型前会再问你。',
-  siteModelsSub: '你自己的模型 key，存在这个浏览器里，只发给你填的 endpoint；还有限额、你允许过什么，以及每个作品用了多少。',
 
   usageMark: 'AI',
   usageToday: '今天 {count} 次',
@@ -1843,7 +1834,6 @@ const ZH: Partial<Record<MessageKey, string>> = {
   usageAllowAsking: '让这个页面可以再问',
   usageModelSettings: '模型设置',
 
-  modelsSub: '页面可以用的模型来源、限额、你允许过什么，以及每个作品用了多少。',
   mcpConnectTitle: '「{title}」想使用连接器 {server}',
   mcpConnectBody: '它声明了 {server} 的这些工具。只读的工具在你允许后直接运行；其他调用每次先问你。',
   mcpConnectHost: '这个连接器由一个 Agent 应用借给 Open Artifacts。',

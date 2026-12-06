@@ -23,7 +23,7 @@ import { ROLES } from '../../shell/model.ts';
 import type { FolderShareView } from '@openartifactsai/protocol';
 import { homeBoot } from '../host.ts';
 import { useHome, type SharingFolder } from '../store.ts';
-import { siteStore } from './SiteLibrary.tsx';
+import { siteStore } from './SiteHome.tsx';
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 

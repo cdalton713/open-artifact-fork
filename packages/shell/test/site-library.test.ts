@@ -1,7 +1,8 @@
 /**
- * A site's home page lists the library with the shared library page (src/home/site-library.ts): its routes over the
- * site's Library API (what each sends, a move's confirmation and the preview a refusal carries), what it asks of the
- * home page, its words for the trash, the folder in the address (`/f/<id>`, src/home/folder-address.ts), and the
+ * A site's home page is the shared library page (src/home/site-library.ts): its routes over the site's Library API
+ * (what each sends, a move's confirmation and the preview a refusal carries), what it asks of the site, its words (its
+ * name as the title, the trash), its Settings (the sections a person has, this browser's models as the settings
+ * routes), the folder in the address (`/f/<id>`, src/home/folder-address.ts), and the
  * folder Share dialog's pure parts (src/lib/folder-share.ts).
  */
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderOfPath, pathFolderAddress, pathOfFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteHost, siteWords, type SiteHostEnv } from '../src/home/site-library.ts';
+import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
@@ -212,6 +213,67 @@ describe('site library: the home page', () => {
     assert.equal(en('folder.sharedWithYou'), 'Shared with you');
     assert.equal(siteWords(true, home)('folder.sharedWithYou'), '共享给你的');
     assert.equal(en('no.such.key'), 'no.such.key');
+  });
+
+  it("titles the page with the site's name, the page's own without one", () => {
+    const home = (key: string) => key;
+    assert.equal(siteWords(false, home, 'Acme Artifacts')('title'), 'Acme Artifacts');
+    assert.equal(siteWords(true, home, 'Acme Artifacts')('title'), 'Acme Artifacts');
+    assert.equal(siteWords(false, home)('title'), 'Open Artifacts');
+    assert.equal(siteWords(false, home, '')('title'), 'Open Artifacts');
+  });
+});
+
+describe('site library: Settings', () => {
+  it('has sections only for a person who is signed in: Types where the site keeps them, the models where `sample` is the viewer’s, Trash always', () => {
+    assert.deepEqual(siteSections({ signedIn: false, types: true, models: true }), []);
+    assert.deepEqual(siteSections({ signedIn: true, types: false, models: false }), ['trash']);
+    assert.deepEqual(siteSections({ signedIn: true, types: true, models: false }), ['types', 'trash']);
+    assert.deepEqual(siteSections({ signedIn: true, types: true, models: true }), ['types', 'models', 'access', 'usage', 'trash']);
+  });
+
+  it("answers the settings view's model routes from this browser's, and refuses the rest", async () => {
+    const calls: unknown[][] = [];
+    const record = (name: string) => async (...args: unknown[]) => {
+      calls.push([name, ...args]);
+      return { from: name };
+    };
+    const routes = {
+      modelsList: record('modelsList'),
+      modelsSet: record('modelsSet'),
+      modelsRemove: record('modelsRemove'),
+      modelsTest: record('modelsTest'),
+      grantsList: record('grantsList'),
+      grantsRevoke: record('grantsRevoke'),
+      usageSummary: record('usageSummary'),
+    } as unknown as SiteModelRoutes;
+    const api = siteSettings(routes, ['https://api.example.com']);
+    assert.deepEqual(api.browserKeys, { endpoints: ['https://api.example.com'] });
+    assert.deepEqual(siteSettings(routes).browserKeys, {});
+    assert.deepEqual(await api.call('models.list'), { from: 'modelsList' });
+    await api.call('models.set', { body: { name: 'k', tabOnly: true } });
+    await api.call('models.remove', { body: { name: 'k' } });
+    await api.call('models.test', { body: { name: 'k' } });
+    await api.call('grants.list', { query: { id: 'art_1' } });
+    await api.call('grants.revoke', { body: { scope: 'all' } });
+    await api.call('usage.summary');
+    assert.deepEqual(calls, [
+      ['modelsList'],
+      ['modelsSet', { name: 'k', tabOnly: true }],
+      ['modelsRemove', 'k'],
+      ['modelsTest', { name: 'k' }],
+      ['grantsList', 'art_1'],
+      ['grantsRevoke', { scope: 'all' }],
+      ['usageSummary', undefined],
+    ]);
+    // A site lists no types of a computer: an allowance is named by its type's id.
+    assert.deepEqual(await api.call('types'), { types: [] });
+    await assert.rejects(api.call('sites'), /not offered on a site/);
+    await assert.rejects(api.call('runtime.status'), /not offered on a site/);
+    // `sample` off: nothing is answered, and the keys are not said to be here.
+    const none = siteSettings(null);
+    assert.equal(none.browserKeys, undefined);
+    await assert.rejects(none.call('models.list'), /not offered on a site/);
   });
 });
 

@@ -387,6 +387,18 @@ export const SETTINGS_ZH = {
   settingsSectionFailed: '这一部分没能显示：{error}',
   typesHere: '这台电脑上的类型',
   aboutShowChangelog: '查看',
+  // Model sources kept in this browser (a site's page: `SettingsApi.browserKeys`).
+  browserModelsSub: '你自己的模型 key，存在这个浏览器里，只发给你填的 endpoint。',
+  browserKeyHint: '只存在这个浏览器里、只给这个账号用，也只发给 {host}，不会发到这个网站的服务器。之后只显示末四位。key 由这个网站自己的代码经手，请只在你信任的网站填。',
+  browserKeyKeepHint: '已存在这个浏览器里：{key}。留空就继续用它。它只发给 {host}。',
+  browserEndpointHint: '填 https 地址。浏览器会直接调用它，所以它得允许这个网站调用（CORS）。',
+  browserEndpointHintAllowed: '这个网站只允许这些 endpoint：{allowed}。',
+  browserTabOnly: '只在这个标签页用，不保存',
+  browserTabOnlyHint: 'key 只留在这个标签页的内存里，关掉或刷新就没了。',
+  browserTabOnlyBadge: '仅此标签页',
+  browserForget: '忘掉',
+  browserForgetConfirm: '在这个浏览器里忘掉「{source}」？',
+  browserForgetBody: '它的 key 会从这个浏览器里删掉。用它允许过的页面，下次用模型前会再问你。',
 };
 
 /** A settings word's key. */
@@ -776,4 +788,15 @@ export const SETTINGS_EN: Record<SettingsKey, string> = {
   settingsSectionFailed: 'This section could not be shown: {error}',
   typesHere: 'Types on this computer',
   aboutShowChangelog: 'View',
+  browserModelsSub: 'Your own model keys, kept in this browser and sent only to the endpoint you enter.',
+  browserKeyHint: 'Kept in this browser, for this account only, and sent only to {host}: never to this site’s server. Only its last four characters are shown again. This site’s own code handles the key, so enter one only on a site you trust.',
+  browserKeyKeepHint: 'Kept in this browser: {key}. Leave it empty to keep it. It is sent only to {host}.',
+  browserEndpointHint: 'An https address. Your browser calls it directly, so it must allow calls from this site (CORS).',
+  browserEndpointHintAllowed: 'This site allows these endpoints: {allowed}.',
+  browserTabOnly: 'This tab only, don’t save',
+  browserTabOnlyHint: 'The key stays in this tab’s memory and is gone when you close or reload it.',
+  browserTabOnlyBadge: 'This tab only',
+  browserForget: 'Forget',
+  browserForgetConfirm: 'Forget {source} in this browser?',
+  browserForgetBody: 'Its key is removed from this browser. Pages allowed with it ask again before they use a model.',
 };

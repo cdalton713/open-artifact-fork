@@ -1,17 +1,19 @@
 /**
- * A site's home page lists the library with the library page (`@openartifactsai/library-page`, as the daemon's own
- * home page, DSH and Desktop do), in its Artifacts tab: {@link siteApi} is the page's routes over the site's Library
- * API (artifacts with the person's role and the folder each is in; the folders, shared ones among them, for a person
- * who is signed in), {@link siteHost} what the page asks of the home page (opening an artifact, a folder's link, its
- * Share dialog), and {@link siteWords} the page's words where a site says something else (the trash).
+ * A site's home page is the library page (`@openartifactsai/library-page`, as on the daemon's own home page, DSH and
+ * Desktop): {@link siteApi} is the page's routes over the site's Library API (artifacts with the person's role and the
+ * folder each is in; the folders, shared ones among them, for a person who is signed in), {@link siteHost} what the
+ * page asks of the site (opening an artifact, a folder's link, its Share dialog), {@link siteWords} the page's words
+ * where a site says something else (its name, the trash), and {@link siteSettings} with {@link siteSections} the
+ * Settings tab of a person who is signed in (the site's types, the models of this browser, the trash).
  *
  * Nothing here touches the DOM when imported, so the tests run it in Node.
  */
-import type { PageApi, PageHost } from '@openartifactsai/library-page';
-import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type PageFolder } from '@openartifactsai/library-page/library';
+import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
+import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
 import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
+import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
 import { pathOfFolder } from './folder-address.ts';
 import { libraryCall, routeUrl } from './library/page.ts';
@@ -167,14 +169,91 @@ export const SITE_WORDS: Readonly<Partial<Record<Key, MessageKey>>> = Object.fre
 
 /**
  * The library page's translator on a site: its own words in the page's language (`chinese`), the ones in
- * {@link SITE_WORDS} in the home page's (`home`).
+ * {@link SITE_WORDS} in the home page's (`home`), and the site's name (`brand`, its plugins') as the page's title.
  */
-export function siteWords(chinese: boolean, home: (key: MessageKey, vars?: Record<string, string>) => string): (key: string, params?: Record<string, string>) => string {
+export function siteWords(
+  chinese: boolean,
+  home: (key: MessageKey, vars?: Record<string, string>) => string,
+  brand?: string,
+): (key: string, params?: Record<string, string>) => string {
   const words = (chinese ? zh : en) as Record<string, string | undefined>;
   return (key, params) => {
+    if (key === 'title' && brand) return brand;
     const site = (SITE_WORDS as Record<string, MessageKey | undefined>)[key];
     if (site) return home(site, params);
     const text = words[key];
     return text === undefined ? key : fill(text, params);
   };
+}
+
+/** The model routes the settings view reaches on a site: this browser's (`models-backend.ts`'s `models`). */
+export type SiteModelRoutes = Pick<ModelsApi, 'modelsList' | 'modelsSet' | 'modelsRemove' | 'modelsTest' | 'grantsList' | 'grantsRevoke' | 'usageSummary'>;
+
+/**
+ * The settings view's routes on a site. With `models` (a site whose `sample` the viewer's own key answers) the
+ * Models, Access & limits and Usage sections read and write this browser's keys, permissions and usage through them,
+ * and say the keys are kept here (`browserKeys`). A site lists no types of this computer: `types` answers none, so a
+ * type's allowance is named by its id. Every other route is refused: no section that calls one is shown on a site.
+ */
+export function siteSettings(models: SiteModelRoutes | null, endpoints?: readonly string[]): SettingsApi {
+  const refuse = (route: string) => Promise.reject(new Error(`${route} is not offered on a site.`));
+  return {
+    ...(models ? { browserKeys: endpoints?.length ? { endpoints } : {} } : {}),
+    call<T>(route: SettingsRoute, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
+      if (!models) return refuse(route);
+      const body = (init?.body ?? {}) as Record<string, unknown>;
+      const id = init?.query?.id;
+      const answer = ((): Promise<unknown> | null => {
+        switch (route) {
+          case 'models.list':
+            return models.modelsList();
+          case 'models.set':
+            return models.modelsSet(body as Parameters<SiteModelRoutes['modelsSet']>[0]);
+          case 'models.remove':
+            return models.modelsRemove(typeof body.name === 'string' ? body.name : '');
+          case 'models.test':
+            return models.modelsTest(body as unknown as Parameters<SiteModelRoutes['modelsTest']>[0]);
+          case 'grants.list':
+            return models.grantsList(id);
+          case 'grants.revoke':
+            return models.grantsRevoke(body as unknown as Parameters<SiteModelRoutes['grantsRevoke']>[0]);
+          case 'usage.summary':
+            return models.usageSummary(id);
+          case 'types':
+            return Promise.resolve({ types: [] });
+          default:
+            return null;
+        }
+      })();
+      return (answer ?? refuse(route)) as Promise<T>;
+    },
+  };
+}
+
+/** What decides a site's Settings sections for the person: signed in, the site keeps types, `sample` is the viewer's. */
+export interface SiteFacts {
+  signedIn: boolean;
+  types: boolean;
+  models: boolean;
+}
+
+/** A section of a site's Settings: the shared ones on this browser's models, and the site's own (types, trash). */
+export type SiteSection = 'types' | 'models' | 'access' | 'usage' | 'trash';
+
+/**
+ * A site's Settings sections, in order: Types (a site that keeps them), Models, Access & limits and Usage (a site whose
+ * pages ask the viewer's own key), and Trash. None for a visitor who is not signed in: the page then has no Settings.
+ */
+export function siteSections(facts: SiteFacts): SiteSection[] {
+  if (!facts.signedIn) return [];
+  return [...(facts.types ? (['types'] as const) : []), ...(facts.models ? (['models', 'access', 'usage'] as const) : []), 'trash'];
+}
+
+/**
+ * The settings address an older home page address names: `#types` and `#trash` were its tabs (a type's page and a
+ * trashed artifact's page still link there), now `#settings/types` and `#settings/trash`; null for any other hash
+ * (`#models` the settings read themselves).
+ */
+export function siteSettingsHash(hash: string): string | null {
+  return hash === '#types' ? '#settings/types' : hash === '#trash' ? '#settings/trash' : null;
 }

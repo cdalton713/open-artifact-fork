@@ -4,7 +4,7 @@
 
 The library page is where your artifacts are listed: Open Artifacts' home page (`open-artifacts open`, or the daemon's
 address `http://127.0.0.1:<port>/`), the home tab of Open Artifacts Desktop, the library in DeepSeek Harness, and the
-**Artifacts** tab of the home page of a [site you run](hosting.md) are the same page. This guide covers **folders**, the
+home page of a [site you run](hosting.md) are the same page. This guide covers **folders**, the
 way to sort a long list of artifacts into places, on your computer and [on a site](#folders-on-a-site), where a folder
 can also be shared with other people. For the page's **Settings** tab see [Settings](settings.md#settings-on-the-home-page).
 
@@ -100,7 +100,7 @@ Past a limit the page says so and creates or moves nothing.
   artifact itself; in DeepSeek Harness the agent makes it, and the prompt it gets names the folder.
 - In Desktop, **Move to…** on an artifact's card or a sidebar row's menu moves the artifact's files on disk, so it is now
   **Move files to…**; the library's **Move to** is the one that files it in a folder.
-- **A site's home page** (Artifacts tab) shows the same page on the site's own folders, with [sharing](#folders-on-a-site).
+- **A site's home page** is the same page on the site's own folders, with [sharing](#folders-on-a-site).
 - When the folders cannot be loaded, the page lists every artifact without folders and says so.
 - If `folders.json` is damaged and cannot be read, the library shows no folders. The next change sets it aside as
   `folders.json.broken-<time>` (so you can recover it by hand) and starts a new one. No artifact is lost: they show at the
@@ -251,7 +251,7 @@ Each takes `--json`.
 
 ## Folders on a site
 
-On a [site](hosting.md) you run or belong to, the home page's **Artifacts** tab is this same library page, so making,
+On a [site](hosting.md) you run or belong to, the home page is this same library page, so making,
 opening, moving and searching work as above. Three things are different: every person has their own folders, a folder
 can be **shared**, and what is in a shared folder follows it.
 
@@ -289,7 +289,7 @@ What the menu offers follows the person's role on the artifact:
 | **Pin** / **Unpin**, **Copy link**, **Share…** | Everyone with a role on the artifact (pinning is each person's own). |
 | **Rename** | Editors and the owner. |
 | **Move to**, and dragging onto a folder | The owner. |
-| **Move to trash** | The owner. It asks first, then says it moved the artifact with an **Undo**; the **Trash** tab restores it. |
+| **Move to trash** | The owner. It asks first, then says it moved the artifact with an **Undo**; **Settings → Trash** restores it. |
 
 A folder's menu follows the role the same way: **Rename**, **Move to…** and **Delete** are the owner's, **Pin** and
 **Copy link** are everyone's, and **Share…** is there for the owner and for anyone a folder is shared with (who sees it

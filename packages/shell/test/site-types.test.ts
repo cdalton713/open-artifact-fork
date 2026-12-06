@@ -1,5 +1,5 @@
 /**
- * The cloud home page and the types published to its site: the type page's boot read defensively, the Types tab's
+ * The cloud home page and the types published to its site: the type page's boot read defensively, Settings → Types'
  * switch (`cloud.siteTypes`) and `/#types`, and the host's type routes as the page calls them.
  */
 
@@ -33,8 +33,8 @@ const detail = {
   notice: 'third party',
 };
 
-describe('the type page and the Types tab', () => {
-  it('reads the type page from the boot, and the switch for the Types tab', () => {
+describe('the type page and Settings → Types', () => {
+  it('reads the type page from the boot, and the switch for Settings → Types', () => {
     const boot = homeBootOf({ cloud: { ...cloud, siteTypes: true }, typePage: detail });
     assert.equal(boot.cloud?.siteTypes, true);
     assert.equal(boot.typePage?.id, 'poll-kit');
@@ -46,9 +46,9 @@ describe('the type page and the Types tab', () => {
     assert.equal(siteTypeDetailOf({ ...detail, visibility: 'everyone' })?.visibility, 'private', 'an unknown visibility reads as the narrowest');
   });
 
-  it('opens on the Types tab for /#types', async () => {
-    const { initialCloudTab } = await import('../src/home/store.ts');
-    assert.equal(initialCloudTab('#types'), 'types');
+  it('opens Settings → Types for /#types (the address a type page and older links name)', async () => {
+    const { siteSettingsHash } = await import('../src/home/site-library.ts');
+    assert.equal(siteSettingsHash('#types'), '#settings/types');
     assert.equal(typePageHref('poll-kit'), '/t/poll-kit');
   });
 

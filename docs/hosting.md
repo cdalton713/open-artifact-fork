@@ -56,15 +56,17 @@ The product and the code use different words for the same things. The guides use
   to your agent. If your computer is off, they wait on the site.
 - **Unpublish** moves the site's copy to the site's trash. The folder stays on your computer with the latest changes.
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
-  the home page's trash says how long. The home page's **Upload** takes a `.zip` up to the site's limit (100 MiB on
-  Node, 32 MiB on Cloudflare) and refuses a larger one before sending it.
-- The home page's **Artifacts** tab is the [library page](library.md): it lists your artifacts and those shared with
-  you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
+  the home page's **Settings → Trash** says how long. **Upload**, at the top of the home page (or a `.zip` dropped on
+  it), takes a `.zip` up to the site's limit (100 MiB on Node, 32 MiB on Cloudflare) and refuses a larger one before
+  sending it.
+- The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open
+  Artifacts"), with your account (or **Sign in**) beside Upload and the site's links at the foot of the window. Its
+  **Artifacts** tab lists your artifacts and those shared with you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
   filter** sorts them (last opened, which on a site is when it last changed; last edited; date created; name) and
   narrows them by type, date, sharing and **Pinned**; **Clear filters** brings them all back. Search and filters stay
   on the page; nothing is saved. A card's menu (**More actions**) has **Pin**, **Rename** (editors and owners),
   **Copy link**, **Share…**, **Move to** and **Move to trash** (owners): moving to the trash asks first and can be
-  undone from the notice or from the **Trash** tab. **New** has **New folder**: the page sorts artifacts into folders
+  undone from the notice or from **Settings → Trash**. **New** has **New folder**: the page sorts artifacts into folders
   ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder.
 - An agent that cannot run Open Artifacts locally can use the site directly over **remote MCP** (`/mcp` on the site).
 
@@ -256,8 +258,8 @@ A page that declares `sample`, and an editor's model feature (Sheets' Suggest to
 Cloudflare) with **the viewer's own key**. The site has no key of its own, no sign-in with a provider, and lists no
 agent apps.
 
-- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or on the home
-  page's **Models** tab: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
+- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or in the home
+  page's **Settings → Models**: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
   the signed-in account (`anon` for someone not signed in). **This tab only** keeps it in the tab's memory instead,
   gone on reload. **Forget** removes it. Signing out removes the account's keys from that browser first, before the
   site is told; what the viewer allowed and the usage stay. A saved key is kept when its source is changed only while
@@ -277,7 +279,8 @@ agent apps.
   a browser may also refuse a public site's call to an address on the viewer's own network unless the endpoint allows
   it.
 - Permissions, limits, the AI mark and its usage panel work as on a computer, and are kept per browser and account.
-- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` there is no Models tab and no dialog; a page's call
+- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` the home page's Settings has no Models section and
+  there is no dialog; a page's call
   rejects `tools_unavailable`, and editors do not offer their model features. The start-up line `models:` says which.
 - **`OA_SAMPLE_ENDPOINTS`**: the only endpoints a viewer may use, as comma-separated origins
   (`https://api.openai.com,https://gateway.example.com`). Unset, any https endpoint. The app origin's `connect-src`
@@ -309,7 +312,7 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   the first `uid` that took it; a built-in id is never taken. Every publish and unpublish is in the audit log
   (`type.publish`, `type.unpublish`), and so is a change of who sees one (`type.visibility`); a plugin can refuse a
   publish with the `type.publish` guard ([Plugins](plugins.md)).
-- **Type pages**: each type has a page at `/t/<id>`, and the home page a **Types** tab
+- **Type pages**: each type has a page at `/t/<id>`, and the home page's Settings a **Types** section
   ([A type's page on a site](custom-types.md#a-types-page-on-a-site)). The page and the routes behind it
   (`/api/open-artifacts.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`) show a type to whoever
   may download it and answer anyone else as for an unknown id. Someone not signed in gets a `link` type only with
@@ -320,7 +323,7 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
   as their publisher's (`third_party_notice`), and makes artifacts of them; a delisted one takes no new artifacts, and
   no MCP tool publishes, changes or unpublishes a type.
 - The Cloudflare host keeps published types too, in D1, with a 16 MiB limit per package
-  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, the Types tab and published
+  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, Settings → Types and published
   types in the site's MCP too, while it runs pages (not with `OA_CONTENT_SAME_SITE`); a download there streams the
   package from D1.
 

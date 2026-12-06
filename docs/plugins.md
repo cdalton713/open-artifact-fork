@@ -1269,9 +1269,11 @@ routes: [
 
 ### Links and brand
 
-`ui.links` adds links to the account menu (signed-in people only) or the home page. `href` is a path on the site or
+`ui.links` adds links to the account menu (signed-in people only) or the home page (and a type's page), where they
+sit at the foot of the window. `href` is a path on the site or
 an `https:`/`http:` address (pages leave out `http:` addresses on other hosts); anything else stops the site.
-`ui.brand {name, logoUrl}` replaces Open Artifacts' name and logo; the first plugin that sets one wins.
+`ui.brand {name, logoUrl}` replaces Open Artifacts' name and logo; the first plugin that sets one wins. The name is the
+home page's title (and the browser tab's); the logo is shown beside the name in the Shell's top bar.
 
 ### Helpers
 

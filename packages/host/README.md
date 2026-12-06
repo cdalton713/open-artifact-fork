@@ -315,7 +315,7 @@ made with it is still needed.
 | `OA_PAGE_NETWORK` | `self` | What a `page` artifact may fetch: `self` (its own origin only) or `https` (any https origin too). |
 | `OA_PAGE_CDN_ORIGINS` | none | https origins, comma-separated, a `page` artifact may load scripts, stylesheets and fonts from (a CDN), without being able to fetch from them. |
 | `OA_TYPES_PUBLISH` | `admins` | Who may publish a type to the site: `admins`, `members` or `off`. Always `off` with `OA_CONTENT_SAME_SITE=true`. Published types live in `<OA_DATA_DIR>/types/<uid>/<version>/`; their pages fetch only what their manifest's `openArtifacts.network` lists. |
-| `OA_SAMPLE` | `viewer-key` | Whether a page's `sample` and an editor's model features work on the site: `viewer-key` (each viewer adds their own key, kept in their browser; the browser calls the endpoint, never this server) or `off` (no Models tab, no dialog; a page's call rejects `tools_unavailable`). The start-up line `models:` says which. |
+| `OA_SAMPLE` | `viewer-key` | Whether a page's `sample` and an editor's model features work on the site: `viewer-key` (each viewer adds their own key, kept in their browser; the browser calls the endpoint, never this server) or `off` (no Models section in the home page's Settings, no dialog; a page's call rejects `tools_unavailable`). The start-up line `models:` says which. |
 | `OA_SAMPLE_ENDPOINTS` | any https | Comma-separated origins a viewer may use as a model endpoint (`https://api.openai.com,https://gateway.example.com`); the app origin's `connect-src` allows exactly these. Unset: any https endpoint (`connect-src https:`). |
 
 ### Remote MCP
@@ -439,7 +439,7 @@ on.
 
 ## Library folders
 
-A person sorts their library into folders on the home page's Artifacts tab, and shares a folder like an artifact
+A person sorts their library into folders on the home page (the library page), and shares a folder like an artifact
 ([guide](../../docs/library.md#folders-on-a-site)). Catalog migration 14 makes the tables: `folders` (one tree an owner;
 `artifacts.folder_id` is an artifact's place in it), `folder_grants`, `folder_links` and `folder_guests` (shaped as an
 artifact's `grants`, `links` and link members, so no query over those changes), and `folder_pins` (per person).

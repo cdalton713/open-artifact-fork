@@ -181,8 +181,8 @@ describe('host plugins on the Node host, behind a proxy', () => {
       assert.equal(shared.status, 200, await shared.clone().text());
     });
 
-    it("shows the site's brand, its home link and its account-menu link", T, async () => {
-      const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "!!document.querySelector('[data-site-brand]')", ignore: IGNORE });
+    it("shows the site's brand as the page's title, its home link and its account-menu link", T, async () => {
+      const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "document.querySelector('.oa-page h1')?.innerText.trim() === 'Acme Artifacts'", ignore: IGNORE });
       assert.equal(await page.evaluate("document.querySelector('h1').innerText.trim()"), 'Acme Artifacts');
       assert.equal(await page.evaluate('document.title'), 'Acme Artifacts');
       assert.equal(await page.evaluate("document.querySelector('nav[aria-label=\"Site links\"] a')?.href"), 'https://policy.example.com/');
@@ -214,7 +214,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
 
     it('"Whole folder (.zip)" in the Shell says the guard\'s sentence instead of downloading', T, async () => {
       // Through the proxy's sign-in cookie: the owner's own browser session.
-      const signedIn = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "!!document.querySelector('[data-site-brand]')", ignore: IGNORE });
+      const signedIn = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "document.querySelector('.oa-page h1')?.innerText.trim() === 'Acme Artifacts'", ignore: IGNORE });
       await signedIn.close();
       const page = await ctx.browser.load(`${ctx.app}/a/${ctx.artifact.id}`, { ready: DRAWN, timeout: 60000, ignore: IGNORE });
       assert.ok(await page.waitFor("!!document.querySelector('header [data-site-brand]')", 10000), 'the top bar shows no brand');

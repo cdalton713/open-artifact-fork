@@ -36,17 +36,7 @@ import {
   switchPool,
   type Owner,
 } from '../src/shell/model.ts';
-import {
-  filterCount,
-  isNarrowed,
-  latestLoads,
-  matchArtifacts,
-  NO_LIST_FILTERS,
-  ownerBadge,
-  sortArtifacts,
-  thumbnailSrc,
-  typeChoices,
-} from '../src/home/model.ts';
+import { latestLoads } from '../src/home/model.ts';
 import { useShell } from '../src/shell/store.ts';
 
 const owner = (patch: Partial<Owner> = {}): Owner => ({ harness: 'dsh', session: 's1', workspace: null, live: true, status: 'idle', ...patch });
@@ -251,94 +241,12 @@ describe('shell model', () => {
 });
 
 describe('home model', () => {
-  describe("a site library's search and filters", () => {
-    const NOW = Date.parse('2026-12-04T15:00:00');
-    const list = [
-      artifact('plan', { title: 'OPS-41 rollout plan', type: 'docs', typeTitle: 'Docs', contentAt: '2026-12-04T09:00:00', shared: true }),
-      artifact('audit', { title: 'Q4 access audit', type: 'sheets', typeTitle: 'Sheets', updatedAt: '2026-12-03T10:00:00', contentAt: null, pinned: true }),
-      artifact('deck', { title: 'ops-41 review deck', type: 'slides', typeTitle: 'Slides', contentAt: '2026-11-01T10:00:00' }),
-      artifact('notes', { title: 'Standup notes', type: 'docs', typeTitle: 'Docs', contentAt: '2026-12-04T08:00:00' }),
-    ];
-    const ids = (patch: Partial<typeof NO_LIST_FILTERS>): string[] => matchArtifacts(list, { ...NO_LIST_FILTERS, ...patch }, NOW).map((a) => a.id);
-
-    it('keeps everything with nothing searched or picked', () => {
-      assert.deepEqual(ids({}), ['plan', 'audit', 'deck', 'notes']);
-      assert.equal(isNarrowed(NO_LIST_FILTERS), false);
-      assert.equal(filterCount(NO_LIST_FILTERS), 0);
-    });
-
-    it('searches titles, ignoring case and the spaces around the words', () => {
-      assert.deepEqual(ids({ query: '  OPS-41 ' }), ['plan', 'deck']);
-      assert.deepEqual(ids({ query: 'nothing like it' }), []);
-      assert.equal(isNarrowed({ ...NO_LIST_FILTERS, query: '   ' }), false);
-      assert.equal(isNarrowed({ ...NO_LIST_FILTERS, query: 'ops' }), true);
-    });
-
-    it('filters by type, last edit, sharing and pins, all at once', () => {
-      assert.deepEqual(ids({ types: ['docs', 'slides'] }), ['plan', 'deck', 'notes']);
-      // The content's last change, or the record's when the content has none.
-      assert.deepEqual(ids({ date: 'today' }), ['plan', 'notes']);
-      assert.deepEqual(ids({ date: 'yesterday' }), ['audit']);
-      assert.deepEqual(ids({ date: 'week' }), ['plan', 'audit', 'notes']);
-      assert.deepEqual(ids({ sharing: 'shared' }), ['plan']);
-      assert.deepEqual(ids({ sharing: 'private' }), ['audit', 'deck', 'notes']);
-      assert.deepEqual(ids({ pinned: true }), ['audit']);
-      const all = { ...NO_LIST_FILTERS, query: 'o', types: ['docs'], date: 'today' as const, sharing: 'private' as const, pinned: false };
-      assert.deepEqual(matchArtifacts(list, all, NOW).map((a) => a.id), ['notes']);
-      assert.equal(filterCount(all), 3);
-      assert.equal(filterCount({ ...all, pinned: true }), 4);
-    });
-
-    it('offers the types the list has, by title, with their counts', () => {
-      assert.deepEqual(typeChoices(list, 'en'), [
-        { id: 'docs', title: 'Docs', count: 2 },
-        { id: 'sheets', title: 'Sheets', count: 1 },
-        { id: 'slides', title: 'Slides', count: 1 },
-      ]);
-      assert.deepEqual(typeChoices([artifact('x', { type: 'mine', typeTitle: '' })], 'en'), [{ id: 'mine', title: 'mine', count: 1 }]);
-    });
-  });
-
-  it('puts pinned first, then the most recent', () => {
-    const sorted = sortArtifacts([
-      artifact('old', { contentAt: '2026-01-01T00:00:00Z' }),
-      artifact('new', { contentAt: '2026-03-01T00:00:00Z' }),
-      artifact('pinned', { pinned: true, contentAt: '2025-01-01T00:00:00Z' }),
-    ]);
-    assert.deepEqual(sorted.map((a) => a.id), ['pinned', 'new', 'old']);
-  });
-
-  it('turns a thumbnail URL or raw version stamp into an image address', () => {
-    assert.equal(thumbnailSrc(artifact('a1', { thumbnail: null })), null);
-    assert.equal(thumbnailSrc(artifact('a1', { thumbnail: '   ' })), null);
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: '/api/open-artifacts.artifacts.thumbnail?id=a1&v=1' })),
-      '/api/open-artifacts.artifacts.thumbnail?id=a1&v=1',
-    );
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: 'https://cdn.example/a1.jpg' })),
-      'https://cdn.example/a1.jpg',
-    );
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: '2026-11-29T12:00:00Z' })),
-      '/api/open-artifacts.artifacts.thumbnail?id=a1&v=2026-11-29T12%3A00%3A00Z',
-    );
-  });
-
   it('starts the built-ins whose editors open blank blank, and makes the others empty for an agent', () => {
     assert.deepEqual([...BUILTIN_START.blank], ['docs', 'sheets', 'whiteboard', 'slides', 'design-system']);
     assert.deepEqual([...BUILTIN_START.agent], ['design', 'data', 'motion', 'page']);
     for (const id of BUILTIN_START.blank) assert.equal(builtinStartOf(id), 'blank', id);
     for (const id of BUILTIN_START.agent) assert.equal(builtinStartOf(id), 'agent', id);
     assert.equal(builtinStartOf('notes'), null);
-  });
-
-  it('draws owner badges', () => {
-    assert.equal(ownerBadge(null), 'none');
-    assert.equal(ownerBadge(owner({ live: false })), 'offline');
-    assert.equal(ownerBadge(owner({ status: 'running' })), 'working');
-    assert.equal(ownerBadge(owner({ status: 'running', working: false })), 'idle');
-    assert.equal(ownerBadge(owner()), 'idle');
   });
 });
 

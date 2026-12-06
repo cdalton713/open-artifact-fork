@@ -42,6 +42,7 @@ function SourceRow({ source, isDefault, onChanged, onEdit, onRemove }: { source:
     }
   };
   const unsetEnv = source.keyEnv && !source.keyEnv.set ? source.keyEnv.name : '';
+  const browser = !!api.browserKeys;
   return (
     <SettingsRow
       data-model-source={source.name}
@@ -50,6 +51,11 @@ function SourceRow({ source, isDefault, onChanged, onEdit, onRemove }: { source:
           {source.label || source.name}
           {source.host && <span className="oa-set-muted"> {source.host}</span>}
           {isDefault && <Tag tone="accent">{t('modelsDefault')}</Tag>}
+          {(source as { tabOnly?: boolean }).tabOnly && (
+            <span data-tab-only="" className="oa-set-tag">
+              {t('browserTabOnlyBadge')}
+            </span>
+          )}
         </>
       }
       hint={
@@ -87,7 +93,7 @@ function SourceRow({ source, isDefault, onChanged, onEdit, onRemove }: { source:
         {testing ? t('sourceTesting') : t('modelsTest')}
       </SettingsButton>
       <SettingsButton variant="danger" data-model-source-remove="" onClick={onRemove}>
-        {t('modelsRemove')}
+        {browser ? t('browserForget') : t('modelsRemove')}
       </SettingsButton>
     </SettingsRow>
   );
@@ -101,6 +107,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
   const [removing, setRemoving] = useState<ModelProviderView | null>(null);
   const [error, setError] = useState('');
   const taken = models.providers.map((p) => p.name);
+  const browser = !!api.browserKeys;
   const change = (body: unknown) =>
     api.call('models.set', { body }).then(reload, (failure: unknown) => setError(t('usageCouldNotChange', { error: errorText(failure) })));
   const remove = async (source: ModelProviderView) => {
@@ -203,9 +210,9 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
       )}
       {error && <SettingsRow detail={<SettingsNote tone="danger">{error}</SettingsNote>} />}
       {removing && (
-        <Dialog label={t('modelsRemoveConfirm', { source: removing.label || removing.name })} onClose={() => setRemoving(null)}>
-          <h2>{t('modelsRemoveConfirm', { source: removing.label || removing.name })}</h2>
-          <p>{t('modelsRemoveBody')}</p>
+        <Dialog label={t(browser ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })} onClose={() => setRemoving(null)}>
+          <h2>{t(browser ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })}</h2>
+          <p>{t(browser ? 'browserForgetBody' : 'modelsRemoveBody')}</p>
           <div className="oa-dialog-actions">
             <button type="button" className="oa-btn" onClick={() => setRemoving(null)}>
               {t('dialog.cancel')}
@@ -219,7 +226,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
                 setRemoving(null);
               }}
             >
-              {t('modelsRemove')}
+              {browser ? t('browserForget') : t('modelsRemove')}
             </button>
           </div>
         </Dialog>

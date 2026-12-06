@@ -56,7 +56,7 @@ interface Resolved {
   render(): ReactNode;
 }
 
-function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean): Resolved | null {
+function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean, browserKeys: boolean): Resolved | null {
   if (typeof entry !== 'string') return { id: entry.id, label: entry.label, icon: entry.icon ?? <Icon d={ICON.gear} size={16} />, description: entry.description ?? '', render: entry.render };
   const shared = SHARED[entry];
   if (!shared) return null;
@@ -76,7 +76,9 @@ function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean):
         return <AboutSection />;
     }
   };
-  return { id: entry, label: t(shared.label), icon: <Icon d={shared.icon} size={16} />, description: t(shared.description), render };
+  // Keys kept in this browser (a site's page): Models says where they are.
+  const description = entry === 'models' && browserKeys ? t('browserModelsSub') : t(shared.description);
+  return { id: entry, label: t(shared.label), icon: <Icon d={shared.icon} size={16} />, description, render };
 }
 
 /** A section that throws (an answer it did not expect) says so in its place; the rest of the view keeps working. */
@@ -104,10 +106,10 @@ export interface SettingsViewProps {
 
 /** The view. It shows the store's section (`settings`), the first one when that names none of them. */
 export function SettingsView({ sections = DEFAULT_SETTINGS_SECTIONS, canCreate }: SettingsViewProps) {
-  const { t } = usePageEnv();
+  const { t, settings } = usePageEnv();
   const at = usePage((s) => s.settings);
   const openSettings = usePage((s) => s.openSettings);
-  const entries = sections.map((entry) => resolve(entry, t, canCreate)).filter((entry): entry is Resolved => entry !== null);
+  const entries = sections.map((entry) => resolve(entry, t, canCreate, !!settings?.browserKeys)).filter((entry): entry is Resolved => entry !== null);
   const current = entries.find((entry) => entry.id === at) ?? entries[0];
   const root = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);

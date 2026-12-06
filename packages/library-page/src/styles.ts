@@ -405,6 +405,9 @@ export const PAGE_CSS = `
 .oa-set-field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .oa-set-field>.oa-set-segmented{align-self:flex-start}
 .oa-set-field-label{color:var(--oa-page-text-secondary);font-size:13px;font-weight:500;line-height:18px}
+.oa-set-check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.oa-set-check input{flex:none;margin:2px 0 0;accent-color:var(--oa-page-accent)}
+.oa-set-check>span{display:flex;flex-direction:column;min-width:0}
 .oa-set-inline-field{display:flex;align-items:center;gap:8px}
 .oa-set-inline-field .oa-set-input{flex:1}
 .oa-set-picker{position:relative;min-width:0}

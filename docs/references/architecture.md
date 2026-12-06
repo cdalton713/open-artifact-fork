@@ -395,7 +395,8 @@ at a file that exists in this repository.
 - **The home page and its settings** (`homePage` and `UI_PATHS` in `packages/daemon/src/daemon.ts`,
   `packages/shell/src/home/library/`): the daemon's `/` (and `/index.html`) serves the library page, the same build as
   `/_open-artifacts/home/library/` (`LIBRARY_PATH`), and `/_open-artifacts/home/` redirects to `/`; the older home
-  bundle (`dist/daemon/home/index.html`, `packages/shell/src/home/`) is now only a site's home page. The
+  bundle (`dist/daemon/home/index.html`, `packages/shell/src/home/main.tsx`) is now only a site's home page: the same
+  library page on the site's API (below), or a site type's page. The
   page's settings view (`packages/library-page/src/settings/`) calls only the Library API routes in `SETTINGS_ROUTES`
   (`packages/library-page/src/library/settings-routes.ts`: `models.*`, `grants.*`, `usage.summary`, `runtime.status`,
   `runtime.check`, `runtime.update`, `types` and `types.*`, each with its method), through the host's
@@ -405,7 +406,9 @@ at a file that exists in this repository.
   the runtime is updated with the plugin); Desktop over IPC (`library:settings`, `apps/desktop/src/library.ts`, which
   refuses `runtime.update` from the page too: the app updates the runtime it carries). A host forwards a name only
   when `settingsRouteOf` knows it, with the table's method. On the daemon's page the address follows the view
-  (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library.
+  (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library. A site's page
+  does the same; `siteSettingsHash` (`packages/shell/src/home/site-library.ts`) turns its older `#types` and `#trash`
+  into `#settings/types` and `#settings/trash`.
 - **Library folders** (`packages/protocol/src/folders.ts`, `packages/daemon/src/folders.ts`): how the person organizes
   the library, apart from where an artifact's files are (`ArtifactRecord.root`, which filing never touches; "folder"
   alone is the artifact's folder on disk, hence `folderId` and `folders.*`). `FolderStore` keeps every folder as a
@@ -502,10 +505,15 @@ at a file that exists in this repository.
   (trashed or not; any other id skipped silently); 201 when made);
   `link.folders.stop` makes it restricted, removes its shares, turns its links off and forgets the keys of its subtree;
   `link.folder.share` is the Share route for the caller's own folders. Both routers register all of it
-  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page draws its Artifacts tab with
-  the library page: `SiteLibrary` (`packages/shell/src/home/components/SiteLibrary.tsx`) wires `ArtifactsPage` to
+  (`app/routes.ts`, `packages/host-cloudflare/src/site.ts`, `AGENT_ROUTES` in `host-cloudflare/src/agents.ts`). The site's home page is
+  the library page: `SiteHome` (`packages/shell/src/home/components/SiteHome.tsx`) mounts the whole `ArtifactsPage` on
   `siteApi` (the page's routes over the Library API, `site-library.ts`) and `siteHost` (opening, `folderLink`, `shareFolder`),
-  keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
+  with the site's name as the title (`siteWords`), Upload (button and drop) and the account (or Sign in) in
+  `headingTools`, and the site's links (`siteLinks(…, 'home')`) at the foot of the window. Its Settings
+  (`siteSections`, `siteSettings`) are the site's own sections in `settingsSections` (Types and Trash,
+  `components/SiteSettings.tsx`) and, when the site lets viewers use their own key, the shared Models, Access & limits
+  and Usage sections on the browser-kept model routes (`SettingsApi.browserKeys`); someone not signed in gets no
+  Settings and no folders. It keeps `/f/<id>` and the page in step (`folder-address.ts`), and `FolderShareDialog` draws the Share dialog with the
   Share panel's own parts (`packages/shell/src/components/CloudShare.tsx`, which `SharePanel` uses too).
   Not built: public folders and folders in the site's MCP tools. The user guide is `docs/library.md`; `e2e/site-folders.test.mjs` drives
   it.
@@ -526,8 +534,7 @@ at a file that exists in this repository.
   (`packages/protocol/src/library.ts`) is the one list of which built-ins a home page's New starts blank
   (`docs`, `sheets`, `whiteboard`, `slides`, `design-system`) and which it makes as before for an agent (`design`, `data`,
   `motion`, `page`; a Page is never empty); the library page's type tiles (`libraryHost` in
-  `packages/shell/src/home/library/page.ts`, Desktop's `tileGroups`), a site's home page (`createGroupOf` in
-  `packages/shell/src/home/model.ts`) and the Shell's `EmptyArtifact` read it, and types people make are made empty,
+  `packages/shell/src/home/library/page.ts`, Desktop's `tileGroups`), and the Shell's `EmptyArtifact` read it, and types people make are made empty,
   for an agent. `artifacts.add { folder }` adds an artifact
   folder on this computer through `adoptFolder` (its `.artifact.json`, else a type's marker files; owned by nobody),
   answers a folder the library has already as it is (its owner kept), and refuses with `conflict` a moved folder whose
@@ -902,7 +909,8 @@ at a file that exists in this repository.
   `published_by`, `third_party_notice`), creates them (`scaffold` writes `.artifact.json` with `typeUid` and
   `typeSource`; instructions = notice + SKILL.md) and refuses a delisted one (`not_granted` to managers,
   `type_missing` otherwise); its initialize prompt names built-in types only. The Shell home (`lib/site-types.ts`,
-  `home/components/SiteTypes.tsx`) draws the Types tab (`cloud.siteTypes`) and the type page as text. The daemon
+  `home/components/SiteSettings.tsx`, `home/components/TypePage.tsx`) draws Settings → Types (`cloud.siteTypes`) and
+  the type page, in the library page's look, as text. The daemon
   installs from `https://<site>/t/<id>` (`siteTypePageOf`): `LinkHub.siteTypePackage` uses the remote of that exact
   origin (`LinkClient.typesArchive`), else the public `types.package` address without credentials
   (`fetchTypePackageAnswer`); 401/403/404 become `unauthorized` / `not_granted` / `not_found` with the fix, the

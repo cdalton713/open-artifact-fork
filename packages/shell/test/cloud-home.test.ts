@@ -1,5 +1,5 @@
 /**
- * The cloud home page's pure parts: an upload's states and the host's refusals in plain words, the Trash view's rows
+ * The cloud home page's pure parts: an upload's states and the host's refusals in plain words, Settings → Trash's rows
  * and "Delete forever" after a host that cannot (501), the trash's keep time, sign-out behind Cloudflare Access, and
  * the extra home boot field.
  */
@@ -265,12 +265,13 @@ describe('the words', () => {
   });
 });
 
-describe('the cloud home page opens on the Trash for /#trash', () => {
-  it('reads the fragment', async () => {
-    const { initialCloudTab } = await import('../src/home/store.ts');
-    assert.equal(initialCloudTab('#trash'), 'trash');
-    assert.equal(initialCloudTab(''), 'artifacts');
-    assert.equal(initialCloudTab('#other'), 'artifacts');
-    assert.equal(initialCloudTab('#models'), 'models');
+describe("a site's home page opens Settings → Trash for /#trash", () => {
+  it('reads the fragment: #trash and #types are their sections now, anything else is left to the page', async () => {
+    const { siteSettingsHash } = await import('../src/home/site-library.ts');
+    assert.equal(siteSettingsHash('#trash'), '#settings/trash');
+    assert.equal(siteSettingsHash('#types'), '#settings/types');
+    assert.equal(siteSettingsHash(''), null);
+    assert.equal(siteSettingsHash('#other'), null);
+    assert.equal(siteSettingsHash('#settings/trash'), null);
   });
 });

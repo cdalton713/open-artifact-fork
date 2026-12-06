@@ -1,20 +1,27 @@
-// End-to-end test of the cloud home page (`packages/shell/src/home`) on the real single-process host, in Chrome: what a
-// person does there without an agent.
+// End-to-end test of a site's home page (`packages/shell/src/home`) on the real single-process host, in Chrome: what a
+// person does there without an agent. The home page is the library page, as on the daemon: the site's name as its
+// title, the Artifacts and Settings tabs under it, Upload and the account in its heading's tools, the trash in
+// Settings → Trash.
 //
 // The owner signs in with the address the host printed and lands on an empty home page. They press Upload and pick a
 // zip of `test-artifacts/whiteboard/elements` (made by the type server's own archive code, the "Whole folder (.zip)"
 // of the local Export tab): the file goes in through the page's file input (the chooser is intercepted, the file set
 // with DevTools' `DOM.setFileInputFiles`, as a person picking it would), the page uploads it and opens the new
-// artifact, whose framed page draws. A zip that is not an artifact gets the plain-words refusal.
+// artifact, whose framed page draws. A zip that is not an artifact gets the plain-words refusal. A zip dropped on the
+// library uploads the same way (an outline says where it goes while it is dragged over).
+//
+// The page itself: its title and two tabs, no second header; `/#trash` (where a trashed artifact's page sends its
+// owner) opens Settings → Trash and the address says `#settings/trash`; the Artifacts tab goes back; in Chinese, the
+// tabs, Upload and the section say its words. (This host sends someone not signed in to sign in: a visitor's view is
+// host-types.test.mjs's type page.)
 //
 // Then the trash: the card's menu (the library page's, as on the daemon's home page) moves the artifact to the trash,
-// after asking; the Trash tab lists it with its type (the Artifacts
-// panel it leaves takes no room while it goes); Restore brings it back to the list; it goes to the trash again and
+// after asking; Settings → Trash lists it with its type; Restore brings it back to the list; it goes to the trash again and
 // "Delete forever" asks first. The Node host answers that with 501
 // until `removeArtifact` is wired there: the page then stops offering it and the artifact stays in the trash. A host
 // that deletes it takes it out of the trash for good. The test accepts both and logs which it saw.
 //
-// Then the Trash tab opened while a move to the trash is still on its way: the page's requests are held so that the
+// Then Settings → Trash opened while a move to the trash is still on its way: the page's requests are held so that the
 // trash list read before the move answers after the one read once it is done. The artifact stays in the trash view.
 //
 // Last, the search box and the filter menu: two more uploads, renamed and one pinned through the page's own API. Typing
@@ -27,7 +34,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { zipFolder } from './lib/cloudflare.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
@@ -36,6 +43,9 @@ const T = { timeout: 180000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 const TITLE = 'Whiteboard element test';
+// `OA_E2E_SHOTS=<folder>`: the home page (light, dark, narrow, in Chinese), a .zip dragged over it, and Settings → Trash
+// (in English and Chinese) go there.
+const shots = screenshots();
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
@@ -86,8 +96,23 @@ async function moveToTrash(page, id) {
   await clickOn(page, "document.querySelector('.oa-dialog button[data-danger=true]')", 'the confirmation');
 }
 
+/** The Settings tab, then the section `id` in its list. */
+async function openSection(page, id) {
+  if (!(await page.evaluate("!!document.querySelector('[data-testid=settings-view]')"))) await clickOn(page, "document.querySelector('[data-testid=tab-settings]')", 'the Settings tab');
+  await clickOn(page, `document.querySelector('.oa-set-nav-item[data-section=${id}]')`, `Settings → ${id}`);
+  assert.ok(await page.waitFor(`!!document.querySelector('[data-settings-section=${id}]')`, 10000), `Settings → ${id} is not on screen`);
+}
+
+/** The Artifacts tab: the library again. */
+async function openArtifacts(page) {
+  await clickOn(page, "document.querySelector('[data-testid=tab-artifacts]')", 'the Artifacts tab');
+  assert.ok(await page.waitFor("!document.querySelector('[data-testid=settings-view]')", 10000), 'the settings view is still on screen');
+}
+
 /** Press Upload and pick `file`: the chooser is intercepted, and the file goes in through the page's own input. */
 async function upload(page, file) {
+  // Upload is the library's: from the settings, back to it first.
+  if (await page.evaluate("!!document.querySelector('[data-testid=settings-view]')")) await openArtifacts(page);
   await page.cdp('Page.setInterceptFileChooserDialog', { enabled: true });
   await clickOn(page, byText('Upload'), 'Upload');
   const { result } = await page.cdp('Runtime.evaluate', { expression: "document.querySelector('input[type=file][data-home-upload]')" });
@@ -178,6 +203,68 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await page.close();
   });
 
+  it('is the library page: the title, the Artifacts and Settings tabs, Upload and the account in its tools; /#trash opens Settings → Trash', T, async () => {
+    const { browser, app } = ctx;
+    assert.ok(ctx.home && ctx.id, 'the upload case did not run');
+    const page = await browser.load(`${app}/`, { ready: listed(ctx.id), ignore: IGNORE });
+    assert.equal(await page.evaluate("document.querySelector('[data-testid=open-artifacts-page] .oa-heading h1')?.textContent"), 'Open Artifacts');
+    assert.equal(await page.evaluate("document.querySelectorAll('h1').length"), 1, 'one title, no second header');
+    assert.equal(await page.evaluate("[...document.querySelectorAll('.oa-tabs .oa-tab')].map(e => e.textContent.trim()).join(' | ')"), 'Artifacts | Settings');
+    assert.equal(await page.evaluate("document.body.innerText.includes('Your artifacts and the ones shared with you')"), false, 'the old header');
+    assert.equal(await page.evaluate("!!document.querySelector('[role=tablist]')"), false, 'the old tab row');
+    // Upload and the account are the heading's tools, before the library's own.
+    assert.equal(await page.evaluate("document.querySelector('.oa-tabbar .oa-tools').firstElementChild.textContent.trim()"), 'Upload');
+    assert.ok(await page.evaluate("!!document.querySelector('.oa-tabbar .oa-tools button[aria-label^=\"Account\"]')"), 'no account in the tools');
+    // The page has the window: full width, its own scroll.
+    assert.ok(await page.evaluate("document.querySelector('[data-testid=open-artifacts-page]').getBoundingClientRect().width === innerWidth"), 'the page is squeezed');
+    await shots(page, 'site-home.png');
+    await page.colorScheme('dark');
+    assert.ok(await page.waitFor("document.documentElement.dataset.theme === 'dark' && getComputedStyle(document.querySelector('.oa-page')).backgroundColor !== 'rgb(255, 255, 255)'", 5000), 'no dark look');
+    await shots(page, 'site-home-dark.png');
+    await page.colorScheme('');
+    // Light again, and the cards' colour transitions over before the next picture.
+    assert.ok(await page.waitFor("document.documentElement.dataset.theme === 'light'", 5000), 'not light again');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    // Narrow: the tools and tabs still fit.
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await page.waitFor('document.documentElement.scrollWidth <= 420', 5000), 'the page overflows a narrow window');
+    await shots(page, 'site-home-narrow.png');
+    await page.cdp('Emulation.clearDeviceMetricsOverride');
+    await page.close();
+
+    // `/#trash`, the address a trashed artifact's page links to: Settings → Trash, said the settings' way.
+    const trash = await browser.load(`${app}/#trash`, { ready: "!!document.querySelector('[data-settings-section=trash] [data-home-trash]')", ignore: IGNORE });
+    assert.equal(await trash.evaluate('location.hash'), '#settings/trash');
+    assert.equal(await trash.evaluate("document.querySelector('[data-testid=tab-settings]').getAttribute('aria-current')"), 'page');
+    await openArtifacts(trash);
+    assert.ok(await trash.waitFor(listed(ctx.id), 10000), 'the Artifacts tab does not list the artifact');
+    assert.deepEqual(trash.problems, []);
+    await trash.close();
+  });
+
+  it('uploads a zip dropped on the library, with an outline while it is dragged over', T, async () => {
+    const { browser, app } = ctx;
+    assert.ok(ctx.home, 'the upload case did not run');
+    const page = await browser.load(`${app}/`, { ready: listed(ctx.id), ignore: IGNORE });
+    const zip = fs.readFileSync(ctx.zip).toString('base64');
+    await page.evaluate(`(() => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(zip)}), c => c.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], ${JSON.stringify(path.basename(ctx.zip))}, { type: 'application/zip' }));
+      window.__drop = data;
+      const target = document.querySelector('.oa-grid, .oa-list, [data-artifact]');
+      target.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: data }));
+      target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+      return true;
+    })()`);
+    assert.ok(await page.waitFor("document.querySelector('[data-home-drop]')?.dataset.homeDrop === 'over' && document.querySelector('.oa-site-drop')?.innerText.includes('Drop the .zip')", 5000), 'no outline while a file is over the library');
+    await shots(page, 'site-home-drop.png');
+    await page.evaluate("document.querySelector('[data-artifact]').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__drop })), true");
+    assert.ok(await page.waitFor("/^\\/a\\/art_[0-9a-z]+$/.test(location.pathname)", 30000), `the drop did not upload and open it: ${await page.evaluate('location.href')}`);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+  });
+
   it('moves it to the trash, lists it there, restores it, and asks before deleting it forever', T, async () => {
     const { home, id } = ctx;
     assert.ok(home && id, 'the upload case did not run');
@@ -187,20 +274,12 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     assert.ok(await home.waitFor(`!${listed(id)}`, 10000), 'the card is still listed');
     assert.ok(await home.waitFor(`[...document.querySelectorAll('.oa-toast')].some(e => e.innerText.includes('to the trash') && !!e.querySelector('.oa-toast-undo'))`, 5000), 'no "moved to the trash" notice with Undo');
 
-    // 2. Trash: listed with its type. The Artifacts panel it leaves never stays in the page above it while it goes
-    // (it did for a frame or two, longer under load: the Trash panel showed lower, then moved up under the mouse).
-    await home.evaluate(`(() => {
-      window.__leaving = [];
-      const seen = () => document.querySelectorAll('[role=tabpanel][data-ending-style]').forEach(p => window.__leaving.push(p.getBoundingClientRect().height));
-      window.__leavingWatch = new MutationObserver(seen);
-      window.__leavingWatch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ending-style'] });
-      return true;
-    })()`);
-    await clickOn(home, byText('Trash'), 'the Trash tab');
-    assert.ok(await home.waitFor(`!!document.querySelector('[data-home-trashed="${id}"]')`, 10000), 'the Trash tab does not list it');
-    const leaving = await home.evaluate('window.__leavingWatch.disconnect(), window.__leaving');
-    assert.ok(leaving.length > 0, 'the Artifacts panel was not seen leaving');
-    assert.deepEqual(leaving.filter(h => h > 0), [], 'the Artifacts panel took room above the Trash panel while it went');
+    // 2. Settings → Trash: listed with its type; the address names the section; Upload is the library's, not here.
+    await openSection(home, 'trash');
+    assert.ok(await home.waitFor(`!!document.querySelector('[data-home-trashed="${id}"]')`, 10000), 'Settings → Trash does not list it');
+    assert.equal(await home.evaluate('location.pathname + location.hash'), '/#settings/trash');
+    assert.equal(await home.evaluate(`!!${byText('Upload')}`), false, 'Upload shows over the settings');
+    await shots(home, 'site-settings-trash.png');
     const row = await home.evaluate(`document.querySelector('[data-home-trashed="${id}"]').innerText`);
     assert.match(row, new RegExp(TITLE));
     assert.match(row, /Whiteboard/);
@@ -208,15 +287,17 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     // 3. Restore: out of the trash, back in the list.
     await clickOn(home, byText('Restore', `document.querySelector('[data-home-trashed="${id}"]')`), 'Restore');
     assert.ok(await home.waitFor(`!document.querySelector('[data-home-trashed="${id}"]')`, 10000), 'still in the trash after Restore');
-    await clickOn(home, byText('Artifacts'), 'the Artifacts tab');
+    assert.ok(await home.waitFor(`[...document.querySelectorAll('[data-home-trash] [role=status]')].some(e => e.textContent.includes('Restored'))`, 5000), 'Restore says nothing');
+    await openArtifacts(home);
     assert.ok(await home.waitFor(listed(id), 10000), 'not back in the list after Restore');
+    assert.equal(await home.evaluate('location.hash'), '', 'the Artifacts tab leaves the settings out of the address');
 
     // 4. Trash again, then Delete forever: a confirmation that says it cannot be undone and who loses it.
     await moveToTrash(home, id);
     assert.ok(await home.waitFor(`!${listed(id)}`, 10000));
-    await clickOn(home, byText('Trash'), 'the Trash tab');
+    await openSection(home, 'trash');
     await clickOn(home, byText('Delete forever', `document.querySelector('[data-home-trashed="${id}"]')`), 'Delete forever');
-    // (Toasts are dialogs too: the confirmation is the one with a Delete forever button.)
+    // The confirmation is the dialog with a Delete forever button.
     const CONFIRM = "[...document.querySelectorAll('[role=dialog]')].find(d => [...d.querySelectorAll('button')].some(b => b.textContent.trim() === 'Delete forever'))";
     assert.ok(await home.waitFor(`!!${CONFIRM}`, 5000), 'no confirmation');
     const dialog = await home.evaluate(`${CONFIRM}.innerText`);
@@ -283,8 +364,8 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
       await home.evaluate('Object.assign(window.__gate, { moves: [], lists: [], holdMoves: true, holdLists: true, after: 0 }), true');
       await moveToTrash(home, id);
       assert.ok(await home.waitFor('window.__gate.moves.length === 1', 10000), `${round}: the move was not sent`);
-      await clickOn(home, byText('Trash'), 'the Trash tab');
-      assert.ok(await home.waitFor('window.__gate.lists.length >= 1', 10000), `${round}: the Trash tab read no list`);
+      await openSection(home, 'trash');
+      assert.ok(await home.waitFor('window.__gate.lists.length >= 1', 10000), `${round}: Settings → Trash read no list`);
       await home.evaluate('window.__gate.holdLists = false, window.__gate.moves[0](), true');
       assert.ok(await home.waitFor('window.__gate.after >= 1', 10000), `${round}: the move did not read the trash again`);
       assert.ok(await home.waitFor(`!!${ROW}`, 10000), `${round}: the list read after the move does not show it`);
@@ -298,7 +379,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     // 2. Restored, then the same with the trash already loaded (two trash lists under way at once).
     await clickOn(home, byText('Restore', ROW), 'Restore');
     assert.ok(await home.waitFor(`!${ROW}`, 10000), 'still in the trash after Restore');
-    await clickOn(home, byText('Artifacts'), 'the Artifacts tab');
+    await openArtifacts(home);
     assert.ok(await home.waitFor(listed(id), 10000), 'not back in the list after Restore');
     await trashWhileListsCross('trash loaded');
     // And "Delete forever" on it asks first, as a person would press it now.
@@ -361,5 +442,27 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     assert.ok(await home.waitFor(`${card(plan)} && ${card(retro)} && ${SEARCH}.value === '' && ${FILTER}.dataset.active === 'false'`, 5000), 'the search and filters were not cleared');
     assert.deepEqual(home.problems, []);
     await home.close();
+  });
+
+  it('in Chinese: the tabs, Upload and Settings → Trash in its words', T, async () => {
+    const { app } = ctx;
+    // In Chinese, signed in (this browser's cookie): the tabs and Settings → Trash in its words.
+    const zh = await launch({ args: ['--lang=zh-CN', '--accept-lang=zh-CN'] });
+    try {
+      const { cookies } = await ctx.home.cdp('Network.getCookies', { urls: [app] });
+      const first = await zh.load(`${app}/`, { ready: "!!document.querySelector('[data-testid=open-artifacts-page]')", ignore: [...IGNORE, /HTTP 401/] });
+      await first.cdp('Network.setCookies', { cookies });
+      await first.close();
+      const page = await zh.load(`${app}/#settings/trash`, { ready: "!!document.querySelector('[data-home-trash]')", ignore: IGNORE });
+      assert.equal(await page.evaluate("[...document.querySelectorAll('.oa-tabs .oa-tab')].map(e => e.textContent.trim()).join(' | ')"), '作品 | 设置');
+      assert.equal(await page.evaluate("document.querySelector('.oa-set-nav-item[data-section=trash]').textContent.trim()"), '回收站');
+      await shots(page, 'site-settings-trash-zh.png');
+      await openArtifacts(page);
+      assert.ok(await page.waitFor("[...document.querySelectorAll('.oa-tools button')].some(e => e.textContent.trim() === '上传')", 5000), 'no 上传');
+      await shots(page, 'site-home-zh.png');
+      await page.close();
+    } finally {
+      await zh.close();
+    }
   });
 });
