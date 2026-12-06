@@ -71,8 +71,9 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   found", the folder the library had, Relocate… (the system's folder dialog, then `artifacts.relocate`; the tab opens
   from the new place, and a folder that is not the artifact's shows the daemon's answer as it is) and Remove from
   Library (the library's delete: the record goes, with Undo; no file is touched).
-- **Home**: the shared `ArtifactsPage` of `@openartifactsai/library-page`, with the page's own search and New buttons
-  hidden at the library's top level (the sidebar has them) and its type tiles in two groups: types that start blank and open in their editor
+- **Home**: the shared `ArtifactsPage` of `@openartifactsai/library-page`, with the page's own search button hidden
+  (the sidebar has Search), its New button in the heading (a menu of the types, New folder and Import from link; what
+  it makes goes where the library is, a folder's page or the top level) and its type tiles in two groups: types that start blank and open in their editor
   (`BUILTIN_START.blank`), and types an agent builds (`BUILTIN_START.agent`, made empty, the Shell shows the hand-over
   prompt). Thumbnails are taken by the main process in a hidden offscreen window of their own partition and shown
   through the `oa-thumbnail:` scheme; they are taken only while the window is on screen (or with `--thumbnails` in

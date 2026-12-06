@@ -102,14 +102,10 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.equal(groups.length, 2, js(groups));
     assert.match(groups[0], /^blank:/);
     assert.match(groups[1], /^agent:/);
-    // The host's own search and New are in the sidebar, not in the page's heading.
+    // The host's own search is in the sidebar, not in the page's heading. The page's own New is in the heading.
     const tools = await run<(string | null)[]>(`[...document.querySelectorAll('.oa-tools .oa-tool')].map((b) => b.getAttribute('aria-label'))`);
     assert.equal(tools.includes('Search artifacts'), false, js(tools));
-    assert.equal(
-      tools.some((label) => /^New/.test(label ?? '')),
-      false,
-      js(tools),
-    );
+    assert.equal(tools.filter((label) => label === 'New').length, 1, js(tools));
     assert.ok(tools.length >= 1, "the page's own tools (filter, layout) are still there");
   });
 

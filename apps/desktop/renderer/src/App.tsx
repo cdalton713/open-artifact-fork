@@ -6,7 +6,7 @@ import { errorInfo } from '../../src/errors.ts';
 // mounted while an artifact's tab is in front (its view covers this part of the window), so its list keeps following
 // the library and the sidebar keeps showing it.
 import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InstallAppDialog } from './InstallAppDialog.tsx';
 import { NewDialog } from './NewDialog.tsx';
 import { ServerButton, ServerPanel, useServers } from './ServerSwitcher.tsx';
@@ -167,13 +167,6 @@ export function App({ initial }: { initial: DesktopState }) {
     void window.desktop.focus().then(() => store.getState().openFolderDialog({ kind: 'new', parentId: store.getState().folder }));
     setFolderWanted(0);
   }, [folderWanted, state.current, store]);
-  // A folder's page has the page's own New (its types, New folder, Import from link): what it makes goes in that folder.
-  // The library's top level has none: New is the sidebar's and the tab bar's, as before folders.
-  const inFolder = useSyncExternalStore(
-    store.subscribe,
-    () => store.getState().folder !== null,
-  );
-
   // What the menu bar asks of this page.
   useEffect(
     () =>
@@ -318,7 +311,8 @@ export function App({ initial }: { initial: DesktopState }) {
                 theme={theme}
                 platform={platform}
                 searchButton={false}
-                createButton={inFolder}
+                // The page's own New (its types, New folder, Import from link): what it makes goes where the library
+                // is, a folder's page or the top level. The sidebar and the tab bar have theirs too.
                 createSession={false}
                 tileGroups={groups}
                 headingTools={

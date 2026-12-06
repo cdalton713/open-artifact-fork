@@ -71,8 +71,14 @@ describe('library folders in the app', () => {
     // Filed in Trips: not at the top level, and no folder of Trips's at the top level either.
     assert.equal(await run<boolean>(`!!(${artifactCard('Ferry notes')})`), false);
     assert.equal(await run<boolean>(`!!${folderCard(harbour.id)}`), false);
-    // The top level has no New of the page's own: the sidebar's and the tab bar's are this app's.
-    assert.equal(await run<boolean>(`[...document.querySelectorAll('.oa-tools .oa-tool')].some((b) => /^New/.test(b.getAttribute('aria-label') ?? ''))`), false);
+    // The top level has the page's own New too, with New folder in its menu.
+    const top = `[...document.querySelectorAll('.oa-tools .oa-tool')].find((b) => b.getAttribute('aria-label') === 'New')`;
+    assert.ok(await waitFor(`!!(${top})`), 'no New at the top level');
+    await run<boolean>(`${top}.click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('[role=menu] .oa-menu-item[data-testid=new-folder]')`), 'no New folder in its menu');
+    assert.equal(await run<boolean>(`[...document.querySelectorAll('[role=menu] .oa-menu-item')].some((b) => b.textContent === 'New session')`), false);
+    await run<boolean>(`${top}.click(), true`);
+    assert.ok(await waitFor(`!document.querySelector('[role=menu] .oa-menu-item[data-testid=new-folder]')`), 'the menu stayed open');
     await run<boolean>(`${folderCard(trips.id)}.click(), true`);
     assert.ok(await until(async () => (await folderTitle()) === 'Trips', 10_000), await run<string>('document.body.innerText'));
     assert.ok(await waitFor(`!!(${artifactCard('Ferry notes')}) && !!${folderCard(harbour.id)}`), await run<string>('document.body.innerText'));
