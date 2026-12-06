@@ -221,7 +221,10 @@ test('hermes: the guide prepares first, then links, enables, renders the skill a
   assert.ok(lines[0]!.includes(join('.hermes', 'plugins', 'open-artifacts')));
   assert.equal(lines[1], 'hermes plugins enable open-artifacts');
   assert.equal(lines[2], 'hermes config set plugins.entries.open-artifacts.allow_gateway_injection true');
-  assert.match(lines[3]!, /^node .*open-artifacts\.mjs skill install --command open-artifacts --dir .*skills"? --harness hermes$/);
+  const hermesHome = join(w.userHome, '.hermes');
+  const launcher = shellWord(join(hermesHome, 'plugins', 'open-artifacts', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs'));
+  const skillsDir = shellWord(join(hermesHome, 'skills'));
+  assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes`);
   assert.equal(after.steps[0]!.path, join(w.market, 'hermes'));
   assert.ok(!existsSync(join(w.userHome, '.hermes', 'plugins', 'open-artifacts')), 'the guide links nothing');
 

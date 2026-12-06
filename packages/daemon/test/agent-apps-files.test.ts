@@ -32,10 +32,11 @@ test('findProgram: the env override, then PATH, then the login shell, then the u
   const dir = (name: string): string => join(w.userHome, name);
   const inPath = touch(join(dir('path'), exe('claude')));
   const inLogin = touch(join(dir('login'), exe('claude')));
-  const usual = touch(join(w.userHome, '.local', 'bin', exe('claude')));
+  const usualDir = dir('usual');
+  const usual = touch(join(usualDir, exe('claude')));
   const named = touch(join(dir('named'), exe('claude')));
   const place = touch(join(dir('app'), exe('claude')));
-  const ctx = (env: NodeJS.ProcessEnv, login: string | null = null): AgentsContext => ({ ...w.ctx, env, loginPath: () => login });
+  const ctx = (env: NodeJS.ProcessEnv, login: string | null = null): AgentsContext => ({ ...w.ctx, env, binDirs: [usualDir], loginPath: () => login });
   assert.equal(findProgram(ctx({ PATH: dir('path'), [programVariable('claude')]: named }, dir('login')), 'claude'), named);
   assert.equal(findProgram(ctx({ [programVariable('claude')]: 'relative/claude' }), 'claude'), null, 'an override must be absolute');
   assert.equal(findProgram(ctx({ PATH: dir('path') }, dir('login')), 'claude'), inPath);

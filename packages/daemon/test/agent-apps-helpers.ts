@@ -181,8 +181,8 @@ export function world(options: { version?: string; programs?: string[]; override
 }
 
 /**
- * Copies fixture `name` into `dest`, its `<HOME>`, `<MARKET>` and `<OTHER>` replaced (escaped for JSON and TOML). A
- * folder named `_node_modules` is planted as `node_modules` (git ignores that name, so a fixture cannot hold it).
+ * Copies fixture `name` into `dest`, expanding paths rooted at `<HOME>`, `<MARKET>` and `<OTHER>` with native separators
+ * before escaping them for JSON and TOML. A folder named `_node_modules` is planted as `node_modules` (git ignores it).
  */
 export function plantFixture(name: string, dest: string, vars: Record<string, string>): void {
   const from = join(FIXTURES, name);
@@ -195,8 +195,11 @@ export function plantFixture(name: string, dest: string, vars: Record<string, st
       }
       const to = join(dest, ...relative(from, path).split(sep).map((part) => (part === '_node_modules' ? 'node_modules' : part)));
       mkdirSync(dirname(to), { recursive: true });
-      let text = readFileSync(path, 'utf8');
-      for (const [key, value] of Object.entries(vars)) text = text.split(`<${key}>`).join(JSON.stringify(value).slice(1, -1));
+      const text = readFileSync(path, 'utf8').replace(/<([A-Z]+)>(\/[^"\r\n]*)?/g, (placeholder, key: string, suffix?: string) => {
+        const root = vars[key];
+        if (root === undefined) return placeholder;
+        return JSON.stringify(suffix ? join(root, suffix) : root).slice(1, -1);
+      });
       writeFileSync(to, text);
     }
   };
