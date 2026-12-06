@@ -119,8 +119,9 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The tab bar: the tab's title and its type's color; the sidebar row of the artifact is the current one.
     assert.equal(await run<string>(`document.querySelector('[data-tab=${js(made.ferry.id)}] [data-slot=tab-title]').textContent`), 'Ferry notes');
     assert.equal(await run<string | null>(`document.querySelector('[data-artifact=${js(made.ferry.id)}]').getAttribute('aria-current')`), 'page');
-    // The view sits beside the sidebar and under the tab bar.
-    assert.equal(await view.evaluate<number>('innerWidth'), 1280 - 240);
+    // The view sits beside the sidebar and under the tab bar. The window is 1280 wide; on Windows its frame takes part
+    // of that, so the room is the window page's own width.
+    assert.equal(await view.evaluate<number>('innerWidth'), (await run<number>('innerWidth')) - 240);
   });
 
   it('the sidebar shows an artifact made meanwhile at the top of Recent', T, async () => {
@@ -252,22 +253,26 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The folder new artifacts go to cannot be written: the daemon's own refusal comes back.
     const record = await library(daemonState(profile), `artifact?id=${made.crossing.id}`);
     const folder = dirname(record.root);
-    chmodSync(folder, 0o555);
+    // Windows has no permission bits: a folder cannot be made unwritable there, so only the dialog's other parts run.
+    const unwritable = process.platform !== 'win32';
+    if (unwritable) chmodSync(folder, 0o555);
     try {
       await run<boolean>(`document.querySelector('[data-testid=nav-new]').click(), true`);
       assert.ok(await waitFor(`!!document.querySelector('[data-testid=new-dialog]')`), 'no dialog');
-      await run<boolean>(`document.querySelector('.new-type[data-type=docs]').click(), true`);
-      await fill('#new-name', 'Blocked');
-      await run<boolean>(`document.querySelector('[data-testid=new-create]').click(), true`);
-      const said = await waitFor(`document.querySelector('[data-testid=new-error]')?.textContent`, 30_000);
-      assert.match(String(said), /^It was not made: ./, String(said));
-      assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), true, 'the dialog closed');
-      assert.equal(
-        (await state()).tabs.some((t) => t.title === 'Blocked'),
-        false,
-      );
+      if (unwritable) {
+        await run<boolean>(`document.querySelector('.new-type[data-type=docs]').click(), true`);
+        await fill('#new-name', 'Blocked');
+        await run<boolean>(`document.querySelector('[data-testid=new-create]').click(), true`);
+        const said = await waitFor(`document.querySelector('[data-testid=new-error]')?.textContent`, 30_000);
+        assert.match(String(said), /^It was not made: ./, String(said));
+        assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), true, 'the dialog closed');
+        assert.equal(
+          (await state()).tabs.some((t) => t.title === 'Blocked'),
+          false,
+        );
+      }
     } finally {
-      chmodSync(folder, 0o755);
+      if (unwritable) chmodSync(folder, 0o755);
     }
     // The bridge refuses what is not a type id before the daemon sees it.
     assert.equal((await run<import('../src/types').Reply<{ id: string; title: string }>>(`desktop.library.create('not a type!', '')`)).ok, false);
@@ -302,11 +307,13 @@ describe('the home page, the sidebar and the tab bar', () => {
   it("the sidebar collapses (the view takes the room) and stays collapsed in the app's settings", T, async () => {
     await run<boolean>(`desktop.select(${js(made.ferry.id)})`);
     const view = await app.view(made.ferry.id);
+    // The window's room: 1280 on macOS, less the frame on Windows.
+    const width = await run<number>('innerWidth');
     await run<boolean>(`document.querySelector('[data-testid=toggle-sidebar]').click(), true`);
     assert.ok(await waitFor(`!document.querySelector('[data-testid=sidebar]')`), 'the sidebar stayed');
-    assert.ok(await until(async () => (await view.evaluate<number>('innerWidth')) === 1280, 5000), String(await view.evaluate<number>('innerWidth')));
+    assert.ok(await until(async () => (await view.evaluate<number>('innerWidth')) === width, 5000), String(await view.evaluate<number>('innerWidth')));
     assert.ok(
-      app.lines.some((line) => line.includes('[desktop] sidebar collapsed: view at x=0 width=1280')),
+      app.lines.some((line) => line.includes(`[desktop] sidebar collapsed: view at x=0 width=${width}`)),
       app.lines.join('\n'),
     );
     const settings = JSON.parse(readFileSync(join(profile.oaHome, 'desktop', 'user-data', 'settings.json'), 'utf8')) as SettingsValues;
@@ -317,7 +324,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await waitFor(`!!document.querySelector('[data-testid=sidebar]')`), 'the sidebar did not come back');
     // The view is placed beside the sidebar again. (A window that is never shown does not pass a smaller size on to its
     // page, so the page's own width is not checked here: the main process's placing of it is.)
-    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] sidebar open: view at x=240 width=1040')), 5000), app.lines.join('\n'));
+    assert.ok(await until(() => app.lines.some((line) => line.includes(`[desktop] sidebar open: view at x=240 width=${width - 240}`)), 5000), app.lines.join('\n'));
     assert.equal((JSON.parse(readFileSync(join(profile.oaHome, 'desktop', 'user-data', 'settings.json'), 'utf8')) as SettingsValues).sidebarCollapsed, false);
   });
 
@@ -444,7 +451,9 @@ describe('the home page, the sidebar and the tab bar', () => {
       [site, 'site', '1'],
     ]);
     assert.deepEqual(choices[2]?.slice(0, 2), ['', 'No project'], js(choices));
-    const pick = (project: string) => run<boolean>(`document.querySelector('[role=menuitemcheckbox][data-project=${js(project)}]').click(), true`);
+    // By the attribute's value, not in a selector: CSS reads a Windows path's `\` as an escape (`\A` in `\AppData`).
+    const pick = (project: string) =>
+      run<boolean>(`[...document.querySelectorAll('[role=menuitemcheckbox][data-project]')].find((b) => b.dataset.project === ${js(project)}).click(), true`);
     await pick(shop);
     assert.ok(await waitFor(`document.querySelectorAll('.oa-item').length === 2`), js(await shown()));
     assert.deepEqual(await shown(), ['Shop plan', 'Shop review']);

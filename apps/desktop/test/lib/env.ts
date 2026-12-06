@@ -32,8 +32,18 @@ export const RUNTIME = join(APP, 'resources', 'runtime');
 export const DEFAULT_HOME = join(homedir(), '.agents', 'open-artifacts');
 /** The port the person's own daemon uses by default. */
 export const DEFAULT_PORT = 4800;
-/** A PATH with the system's tools (`ps`, `env`) and no `node`. */
-export const NO_NODE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+const WINDOWS = process.platform === 'win32';
+/** Windows' own folder (`C:\Windows`), where its tools are. */
+const SYSTEM_ROOT = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows';
+/** A program of Windows' own, by its full path (`System32\<name>`). */
+export const windowsTool = (...name: string[]) => join(SYSTEM_ROOT, 'System32', ...name);
+/**
+ * A PATH with the system's tools (`ps`, `env`; on Windows `System32`, with `where`, `taskkill` and PowerShell) and no
+ * `node`.
+ */
+export const NO_NODE_PATH = WINDOWS
+  ? [windowsTool(), SYSTEM_ROOT, windowsTool('Wbem'), windowsTool('WindowsPowerShell', 'v1.0')].join(';')
+  : '/usr/bin:/bin:/usr/sbin:/sbin';
 
 /** Every file under `dir` as text, joined. A file gone while it is read (a save's temporary file, renamed) is skipped. */
 export function treeText(dir: string): string {
@@ -101,6 +111,8 @@ export function cleanEnv(profile: TestProfile, port: number, extra: NodeJS.Proce
     PATH: NO_NODE_PATH,
     HOME: profile.home,
     TMPDIR: profile.tmp,
+    // Windows reads the home and the temp folder from these, and a child given none gets this process's own.
+    ...(WINDOWS ? { USERPROFILE: profile.home, TEMP: profile.tmp, TMP: profile.tmp } : {}),
     OPEN_ARTIFACTS_HOME: profile.oaHome,
     OPEN_ARTIFACTS_PORT: String(port),
     // No update checks against the registry from a test.
@@ -150,9 +162,12 @@ export async function until<T>(check: () => MaybePromise<T>, timeoutMs = 10_000,
 }
 
 /**
- * Every process on this computer as `{ pid, ppid, command }` (`ps`, read only).
+ * Every process on this computer as `{ pid, ppid, command }` (`ps`, read only). `withEnv`: the command followed by the
+ * environment, for this user's processes (`ps -E`). On Windows, `Win32_Process` through PowerShell, and never the
+ * environment: Windows does not show another process's.
  */
-export function processes({ withEnv = false } = {}) {
+export function processes({ withEnv = false } = {}): ProcessInfo[] {
+  if (WINDOWS) return windowsProcesses();
   const text = execFileSync('/bin/ps', [withEnv ? '-axwwE' : '-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   return text
     .split('\n')
@@ -160,6 +175,25 @@ export function processes({ withEnv = false } = {}) {
     .filter((match): match is RegExpExecArray => match !== null)
     .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
 }
+
+/** Windows' processes with their command lines (empty for one this user may not read), as JSON in UTF-8. */
+const LIST_PROCESSES = [
+  "$ProgressPreference = 'SilentlyContinue'",
+  '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+  'ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | ForEach-Object { @{ pid = $_.ProcessId; ppid = $_.ParentProcessId; command = [string]$_.CommandLine } })',
+].join('; ');
+
+function windowsProcesses(): ProcessInfo[] {
+  const text = execFileSync(
+    windowsTool('WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(LIST_PROCESSES, 'utf16le').toString('base64')],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  return (JSON.parse(text) as ProcessInfo[]).map(({ pid, ppid, command }) => ({ pid: Number(pid), ppid: Number(ppid), command: command ?? '' }));
+}
+
+/** A command line names a folder: on Windows in any case (`c:\…`, `C:\…`). */
+const names = (command: string, path: string) => (WINDOWS ? command.toLowerCase().includes(path.toLowerCase()) : command.includes(path));
 
 /** `pid` and every process under it. */
 export function treeOf(pid: number, all = processes()) {
@@ -179,27 +213,89 @@ export function treeOf(pid: number, all = processes()) {
 }
 
 /**
+ * The daemons a profile has had and the processes under each, as `stopDaemon` saw them (on Windows, where nothing else
+ * says a process is the profile's once its `daemon.json` names another daemon or none).
+ */
+const daemonTrees = new Map<string, ProcessInfo[]>();
+
+/** The process of the pid in the profile's `daemon.json` and every process under it, when that pid runs a daemon. */
+function daemonTree(profile: TestProfile, all: ProcessInfo[]) {
+  const pid = daemonState(profile)?.pid;
+  const tree = pid ? treeOf(pid, all) : [];
+  // A pid Windows gave to another program since is not the profile's.
+  return tree[0]?.command.includes(' daemon run') ? tree : [];
+}
+
+/**
  * Processes whose command line or environment names the profile (what a test left running: a daemon names it only in
  * its environment, `HOME` and `OPEN_ARTIFACTS_HOME`; `ps -E` shows the environment of this user's processes).
+ *
+ * Windows shows no other process's environment: there, the processes whose command line names the profile (the app
+ * and its helpers), the daemon its `daemon.json` names with every process under it, and what `stopDaemon` saw under a
+ * daemon of the profile that still runs (the same pid and command line); only those that have not ended.
  */
 export function leftovers(profile: TestProfile) {
-  return processes({ withEnv: true })
-    .filter((p) => p.command.includes(profile.root) && p.pid !== process.pid)
-    .map((p) => ({ ...p, command: p.command.slice(0, 300) }));
+  const all = processes({ withEnv: true });
+  const left = new Map<number, ProcessInfo>();
+  for (const p of all) if (names(p.command, profile.root)) left.set(p.pid, p);
+  if (WINDOWS) {
+    for (const p of daemonTree(profile, all)) left.set(p.pid, p);
+    for (const seen of daemonTrees.get(profile.root) ?? []) {
+      const p = all.find((q) => q.pid === seen.pid && q.command === seen.command);
+      if (p) left.set(p.pid, p);
+    }
+  }
+  left.delete(process.pid);
+  return (
+    [...left.values()]
+      // Windows: one that has its exit code has ended, although it is listed while it goes.
+      .filter((p) => !WINDOWS || alive(p.pid))
+      .map((p) => ({ ...p, command: p.command.slice(0, 300) }))
+  );
 }
 
 /**
  * Stops the profile's daemon: `SIGTERM` to the pid in its own `daemon.json` (never by name), then waits for it and
  * its type servers to end. Returns the pid it stopped, or null when none ran.
+ *
+ * Windows has no signal a process can handle, and a process ended there leaves its children running: `taskkill /T /F`
+ * ends that pid and every process under it.
  */
 export async function stopDaemon(profile: TestProfile, timeoutMs = 15_000) {
   const state = daemonState(profile);
   if (!state?.pid || !alive(state.pid)) return null;
-  const tree = treeOf(state.pid);
+  const all = processes();
+  const tree = WINDOWS ? daemonTree(profile, all) : treeOf(state.pid, all);
   // Only a process started from this profile is ours to stop.
-  const own = processes().find((p) => p.pid === state.pid);
+  const own = tree.find((p) => p.pid === state.pid);
   if (!own) return null;
-  process.kill(state.pid, 'SIGTERM');
+  if (WINDOWS) {
+    daemonTrees.set(profile.root, [...(daemonTrees.get(profile.root) ?? []), ...tree]);
+    killTree(state.pid);
+  } else {
+    process.kill(state.pid, 'SIGTERM');
+  }
   await until(() => !alive(state.pid) && tree.every((p) => !alive(p.pid)), timeoutMs);
+  // Windows lists an ended process, which keeps its files open, for a while after it has its exit code.
+  if (WINDOWS) await until(() => listedNone(tree), timeoutMs, 250);
   return state.pid;
+}
+
+/** None of `these` is in the list of processes any more (by pid). */
+function listedNone(these: ProcessInfo[]) {
+  const listed = new Set(processes().map((p) => p.pid));
+  return these.every((p) => !listed.has(p.pid));
+}
+
+/**
+ * Windows: ends `pid` and every process under it (`taskkill /T /F`). A process ended there leaves its children
+ * running, and no signal reaches one as a request to quit.
+ */
+export function killTree(pid: number | undefined) {
+  if (!pid) return;
+  try {
+    execFileSync(windowsTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  } catch {
+    // It ended on its own meanwhile (taskkill exits 128), or a process under it did: the caller's wait says.
+  }
 }

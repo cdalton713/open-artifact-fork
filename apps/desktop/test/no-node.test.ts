@@ -27,6 +27,7 @@ import {
   processes,
   stopDaemon,
   treeOf,
+  windowsTool,
 } from './lib/env.ts';
 
 const TYPES = ['docs', 'sheets', 'slides', 'whiteboard'];
@@ -59,9 +60,11 @@ describe('no Node on PATH: Electron as Node runs the daemon and the type servers
   it('the PATH has no node', () => {
     let found: string | null | undefined = null;
     try {
-      found = execFileSync('/usr/bin/which', ['node'], { env: { PATH: NO_NODE_PATH }, encoding: 'utf8' }).trim();
+      // Windows: `where`, with the extensions a bare name is tried with (node.exe, node.cmd).
+      const [which, env] = process.platform === 'win32' ? [windowsTool('where.exe'), { PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD' }] : ['/usr/bin/which', {}];
+      found = execFileSync(which, ['node'], { env: { PATH: NO_NODE_PATH, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     } catch {
-      // `which` exits 1: none
+      // `which` (and `where`) exits 1: none
     }
     assert.equal(found, null, `node is on ${NO_NODE_PATH}: ${found}`);
   });
@@ -102,12 +105,20 @@ describe('no Node on PATH: Electron as Node runs the daemon and the type servers
     const state = daemonState(profile);
     assert.ok(state?.pid && alive(state.pid), 'no daemon runs');
     assert.equal(state.pid, present(report.daemon).pid);
-    tree = treeOf(state.pid, processes());
+    const all = processes();
+    tree = treeOf(state.pid, all);
     const daemon = tree[0];
-    // Detached: the probe has exited, so the daemon is no child of it (launchd took it).
-    assert.equal(daemon.ppid, 1, `the daemon's parent is ${daemon.ppid}`);
+    // Detached: the probe has exited, so the daemon is no child of it (launchd took it). Windows gives an orphan no new
+    // parent: there the pid it names is gone, or (reused) another program's.
+    if (process.platform === 'win32') {
+      const parent = all.find((p) => p.pid === daemon.ppid);
+      assert.ok(!parent?.command.includes('chain-probe'), `the daemon's parent still runs: ${parent?.command}`);
+    } else assert.equal(daemon.ppid, 1, `the daemon's parent is ${daemon.ppid}`);
     assert.ok(tree.length >= 2, `no type server runs under the daemon: ${JSON.stringify(tree)}`);
-    for (const p of tree) assert.ok(p.command.startsWith(electron), `not Electron: ${p.command}`);
+    // Windows quotes an executable whose path has a space, and may write its drive in another letter case.
+    const runs = (command: string) =>
+      process.platform === 'win32' ? command.replace(/^"/, '').toLowerCase().startsWith(electron.toLowerCase()) : command.startsWith(electron);
+    for (const p of tree) assert.ok(runs(p.command), `not Electron: ${p.command}`);
     if (process.env.OA_DESKTOP_VERBOSE) console.log(tree.map((p) => `${p.pid} ${p.ppid} ${p.command.slice(0, 200)}`).join('\n'));
     // The daemon says how it runs Node scripts: as child processes of the same executable.
     assert.equal(report.health?.nodeChildren?.mode, 'process', JSON.stringify(report.health));

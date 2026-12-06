@@ -214,10 +214,13 @@ describe('offline: each type works with no network', () => {
       assert.ok(await until(() => (tree = treeOf(daemon, processes({ withEnv: true }))).length > 1, 20_000), 'the daemon runs no type server');
       const [self, ...servers] = tree;
       assert.equal(self.pid, daemon);
-      assert.ok(hasProxy(self), `the daemon runs without the proxy variables: ${self.command.slice(0, 200)}…`);
-      const withProxy = servers.filter(hasProxy);
-      assert.ok(withProxy.length >= 1, `no type server runs with the proxy variables: ${servers.map((p) => p.command.slice(0, 160)).join(' | ')}`);
-      t.diagnostic(`proxy variables on the daemon (${daemon}) and ${withProxy.length} of ${servers.length} processes under it`);
+      // Windows does not show another process's environment: there, only that the daemon runs type servers.
+      if (process.platform !== 'win32') {
+        assert.ok(hasProxy(self), `the daemon runs without the proxy variables: ${self.command.slice(0, 200)}…`);
+        const withProxy = servers.filter(hasProxy);
+        assert.ok(withProxy.length >= 1, `no type server runs with the proxy variables: ${servers.map((p) => p.command.slice(0, 160)).join(' | ')}`);
+        t.diagnostic(`proxy variables on the daemon (${daemon}) and ${withProxy.length} of ${servers.length} processes under it`);
+      }
 
       // Export with the current fonts: what it needs from the network is what this records; its outcome is reported.
       const downloads = join(profile.home, 'Downloads');

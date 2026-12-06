@@ -7,7 +7,14 @@ import { isShellOf, library } from './lib/app.ts';
 import { connectCdp, type Cdp } from './lib/cdp.ts';
 import { APP, alive, cleanEnv, daemonState, freePort, leftovers, makeProfile, RUNTIME, sleep, stopDaemon, until } from './lib/env.ts';
 
-test('root launcher: React/CSS hot updates, guarded Electron restarts, fresh same-version runtime and cleanup', { timeout: 480_000 }, async () => {
+/**
+ * Windows: the daemon the first app starts inherits that app's DevTools socket (Chromium's sockets can be inherited
+ * there, and a child started from Node gets every such handle), so while that daemon runs, the app restarted after a
+ * main-process change cannot listen on the same `--devtools-port` and the test cannot reach it.
+ */
+const SAME_DEVTOOLS_PORT = process.platform === 'win32' ? "the daemon holds the first app's DevTools port, which the restarted app needs" : false;
+
+test('root launcher: React/CSS hot updates, guarded Electron restarts, fresh same-version runtime and cleanup', { timeout: 480_000, skip: SAME_DEVTOOLS_PORT }, async () => {
   const repo = resolve(APP, '../..');
   const profile = makeProfile('oa-desktop-dev-');
   const port = await freePort();

@@ -138,17 +138,22 @@ describe('navigation in a tab', () => {
     assert.equal(full.windowFullScreen, false, 'a test window is never taken to full screen');
     assert.equal(app.lines.some((line) => line.includes('permission denied: fullscreen')), false, app.lines.join('\n'));
 
-    // The page leaves it (Escape, the presenter's own button): the view goes back under the bar.
-    await inEditor('document.exitFullscreen().then(() => true)');
-    assert.ok(await until(async () => !(await info()).htmlFullScreen, 5_000), 'the app did not see the page leave full screen');
-    assert.deepEqual((await info()).bounds, before.bounds);
+    // Windows does not finish a page's own way out of full screen in a window never shown (test mode): its
+    // `exitFullscreen()` never settles and its `fullscreenElement` stays. There only the app's side is checked.
+    const pageLeaves = process.platform !== 'win32';
+    if (pageLeaves) {
+      // The page leaves it (Escape, the presenter's own button): the view goes back under the bar.
+      await inEditor('document.exitFullscreen().then(() => true)');
+      assert.ok(await until(async () => !(await info()).htmlFullScreen, 5_000), 'the app did not see the page leave full screen');
+      assert.deepEqual((await info()).bounds, before.bounds);
+      assert.equal(await enter(), 'full screen');
+      assert.ok(await until(async () => (await info()).htmlFullScreen, 5_000));
+    }
 
     // Another tab comes forward: the page leaves full screen, and comes back in its tab.
-    assert.equal(await enter(), 'full screen');
-    assert.ok(await until(async () => (await info()).htmlFullScreen, 5_000));
     await app.chrome.evaluate(`desktop.select('home')`);
     assert.ok(await until(async () => !(await info()).htmlFullScreen, 5_000), 'still full screen behind the home page');
-    assert.ok(await until(async () => !(await inEditor<boolean>('!!document.fullscreenElement')), 5_000), 'the editor is still full screen');
+    if (pageLeaves) assert.ok(await until(async () => !(await inEditor<boolean>('!!document.fullscreenElement')), 5_000), 'the editor is still full screen');
     await app.chrome.evaluate(`desktop.select(${JSON.stringify(first.id)})`);
     assert.ok(await until(async () => JSON.stringify((await info()).bounds) === JSON.stringify(before.bounds), 5_000), JSON.stringify(await info()));
   });

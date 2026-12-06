@@ -11,7 +11,7 @@ const setUnknown = (settings: Settings, name: unknown, value: unknown): void => 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { desktopChangelog, releaseNotesSources } from '../src/changelog.ts';
 import { TabHistory, folderOfEntry, homeEntry, tabOfEntry } from '../src/history.ts';
@@ -47,6 +47,8 @@ import { APP_LOOK, drawIcon, markPart } from '../scripts/placeholder-icon.ts';
 import { until } from './lib/env.ts';
 
 const user = '/Users/someone';
+/** A path as the profile makes one: resolved (`/tmp/p` is `D:\tmp\p` on Windows). */
+const abs = (...parts: string[]) => resolve(...parts);
 
 describe('profile', () => {
   const dev = (argv: string[], env = {}) => resolveProfile({ argv, env, packaged: false, userHome: user, accountHome: user });
@@ -54,20 +56,20 @@ describe('profile', () => {
   it("a development run with a home and a port of its own starts, with Electron's folders under the home", () => {
     const profile = dev(['--home', '/tmp/p/oa', '--port', '4891']);
     assert.deepEqual(profile.problems, []);
-    assert.equal(profile.home, '/tmp/p/oa');
+    assert.equal(profile.home, abs('/tmp/p/oa'));
     assert.equal(profile.port, 4891);
     assert.deepEqual(profile.paths, {
-      userData: '/tmp/p/oa/desktop/user-data',
-      sessionData: '/tmp/p/oa/desktop/session',
-      logs: '/tmp/p/oa/desktop/logs',
-      crashDumps: '/tmp/p/oa/desktop/crash-dumps',
+      userData: join(abs('/tmp/p/oa'), 'desktop', 'user-data'),
+      sessionData: join(abs('/tmp/p/oa'), 'desktop', 'session'),
+      logs: join(abs('/tmp/p/oa'), 'desktop', 'logs'),
+      crashDumps: join(abs('/tmp/p/oa'), 'desktop', 'crash-dumps'),
     });
   });
 
   it('takes the home and the port from the environment too; arguments win', () => {
-    assert.equal(dev([], { OPEN_ARTIFACTS_HOME: '/tmp/e', OPEN_ARTIFACTS_PORT: '4892' }).home, '/tmp/e');
+    assert.equal(dev([], { OPEN_ARTIFACTS_HOME: '/tmp/e', OPEN_ARTIFACTS_PORT: '4892' }).home, abs('/tmp/e'));
     assert.equal(dev(['--home=/tmp/a', '--port=4893'], { OPEN_ARTIFACTS_HOME: '/tmp/e', OPEN_ARTIFACTS_PORT: '4892' }).port, 4893);
-    assert.equal(dev(['--home=/tmp/a', '--port=4893'], { OPEN_ARTIFACTS_HOME: '/tmp/e' }).home, '/tmp/a');
+    assert.equal(dev(['--home=/tmp/a', '--port=4893'], { OPEN_ARTIFACTS_HOME: '/tmp/e' }).home, abs('/tmp/a'));
   });
 
   it("a development run refuses the default home, under HOME or under the account's real home", () => {
@@ -94,9 +96,9 @@ describe('profile', () => {
     assert.deepEqual(profile.problems, []);
     assert.equal(profile.sharedHome, true);
     assert.equal(profile.guarded, false);
-    assert.equal(profile.home, `${user}/.agents/open-artifacts`);
+    assert.equal(profile.home, abs(user, '.agents', 'open-artifacts'));
     assert.equal(profile.port, null);
-    assert.equal(present(profile.paths).userData, `${user}/.agents/open-artifacts/desktop/user-data`);
+    assert.equal(present(profile.paths).userData, join(abs(user, '.agents', 'open-artifacts'), 'desktop', 'user-data'));
     assert.deepEqual(dev(['--shared-home', '--home', '~/.agents/open-artifacts', '--port', '4800']).problems, []);
     // The account's real home folder counts as the default home too.
     const elsewhere = resolveProfile({ argv: ['--shared-home', '--home', `${user}/.agents/open-artifacts`], packaged: false, userHome: '/tmp/fake-home', accountHome: user });
@@ -122,7 +124,7 @@ describe('profile', () => {
   it("a packaged app runs on the default home and port, with Electron's own folders", () => {
     const profile = resolveProfile({ argv: [], env: {}, packaged: true, userHome: user, accountHome: user });
     assert.deepEqual(profile.problems, []);
-    assert.equal(profile.home, `${user}/.agents/open-artifacts`);
+    assert.equal(profile.home, abs(user, '.agents', 'open-artifacts'));
     assert.equal(profile.paths, null);
     assert.equal(profile.guarded, false);
   });
@@ -133,8 +135,8 @@ describe('profile', () => {
     const profile = packagedTest(['--home', '/tmp/p/oa', '--port', '4891']);
     assert.deepEqual(profile.problems, []);
     assert.equal(profile.guarded, true);
-    assert.equal(present(profile.paths).userData, '/tmp/p/oa/desktop/user-data');
-    assert.equal(present(profile.paths).crashDumps, '/tmp/p/oa/desktop/crash-dumps');
+    assert.equal(present(profile.paths).userData, join(abs('/tmp/p/oa'), 'desktop', 'user-data'));
+    assert.equal(present(profile.paths).crashDumps, join(abs('/tmp/p/oa'), 'desktop', 'crash-dumps'));
     assert.match(packagedTest(['--port', '4891']).problems.join(' '), /default home/);
     assert.match(packagedTest(['--home', '/tmp/p', '--port', '4800']).problems.join(' '), /4800/);
     assert.match(packagedTest(['--home', '/tmp/p']).problems.join(' '), /needs a port/);
@@ -169,10 +171,10 @@ describe('profile', () => {
   });
 
   it('reads the variables by their names before 0.23 too, and refuses the home before 0.23 as a default home', () => {
-    assert.equal(dev([], { OPEN_ARTIFACT_HOME: '/tmp/old', OPEN_ARTIFACT_PORT: '4894' }).home, '/tmp/old');
+    assert.equal(dev([], { OPEN_ARTIFACT_HOME: '/tmp/old', OPEN_ARTIFACT_PORT: '4894' }).home, abs('/tmp/old'));
     assert.equal(dev([], { OPEN_ARTIFACT_HOME: '/tmp/old', OPEN_ARTIFACT_PORT: '4894' }).port, 4894);
-    assert.equal(dev([], { OPEN_ARTIFACTS_HOME: '/tmp/e', OPEN_ARTIFACT_HOME: '/tmp/old' }).home, '/tmp/e');
-    assert.equal(dev(['--home', '/tmp/p', '--port', '4891'], { OPEN_ARTIFACT_HOME_WORKSPACE: '~/w' }).workspace, `${user}/w`);
+    assert.equal(dev([], { OPEN_ARTIFACTS_HOME: '/tmp/e', OPEN_ARTIFACT_HOME: '/tmp/old' }).home, abs('/tmp/e'));
+    assert.equal(dev(['--home', '/tmp/p', '--port', '4891'], { OPEN_ARTIFACT_HOME_WORKSPACE: '~/w' }).workspace, abs(user, 'w'));
     assert.match(dev(['--home', '~/.agents/open-artifact', '--port', '4891']).problems.join(' '), /default home/);
     assert.match(dev(['--port', '4891'], { OPEN_ARTIFACT_HOME: `${user}/.agents/open-artifact` }).problems.join(' '), /default home/);
     assert.deepEqual(dev(['--shared-home', '--home', '~/.agents/open-artifact']).problems, []);
@@ -192,12 +194,12 @@ describe('profile', () => {
     assert.equal(named.home, `${user}/.agents/open-artifact`);
     const shared = resolveProfile({ argv: ['--shared-home'], env: {}, packaged: false, userHome: user, accountHome: user, findHome });
     assert.equal(shared.home, `${user}/.agents/open-artifact`);
-    assert.equal(present(shared.paths).userData, `${user}/.agents/open-artifact/desktop/user-data`);
+    assert.equal(present(shared.paths).userData, join(`${user}/.agents/open-artifact`, 'desktop', 'user-data'));
     // Under the account's real home folder when HOME points elsewhere.
     resolveProfile({ argv: ['--shared-home', '--home', `${user}/.agents/open-artifacts`], packaged: false, userHome: '/tmp/fake-home', accountHome: user, findHome });
     assert.deepEqual(asked, [user, user, user, user]);
     // A home of its own is used as it is; a guarded run never looks for the person's home.
-    assert.equal(resolveProfile({ argv: ['--home', '/tmp/mine'], env: {}, packaged: true, userHome: user, accountHome: user, findHome }).home, '/tmp/mine');
+    assert.equal(resolveProfile({ argv: ['--home', '/tmp/mine'], env: {}, packaged: true, userHome: user, accountHome: user, findHome }).home, abs('/tmp/mine'));
     resolveProfile({ argv: ['--port', '4891'], env: {}, packaged: false, userHome: user, accountHome: user, findHome });
     resolveProfile({ argv: ['--test-mode', '--port', '4891'], env: {}, packaged: true, userHome: user, accountHome: user, findHome });
     assert.equal(asked.length, 4);
@@ -227,15 +229,15 @@ describe('profile', () => {
   it("a guarded run's Open Artifacts folder is beside its home, never the person's ~/OpenArtifacts", () => {
     // Its daemon and the person's agents' daemon would otherwise make artifacts in the same folders, each with a
     // record the other never sees.
-    assert.equal(dev(['--home', '/tmp/p/oa', '--port', '4891']).workspace, '/tmp/p/oa-workspace');
-    assert.equal(dev(['--home', '/tmp/p/oa', '--port', '4891'], { OPEN_ARTIFACTS_HOME_WORKSPACE: '~/w' }).workspace, `${user}/w`);
+    assert.equal(dev(['--home', '/tmp/p/oa', '--port', '4891']).workspace, `${abs('/tmp/p/oa')}-workspace`);
+    assert.equal(dev(['--home', '/tmp/p/oa', '--port', '4891'], { OPEN_ARTIFACTS_HOME_WORKSPACE: '~/w' }).workspace, abs(user, 'w'));
     const test = resolveProfile({ argv: ['--test-mode', '--home', '/tmp/t', '--port', '4891'], env: {}, packaged: true, userHome: user, accountHome: user });
-    assert.equal(test.workspace, '/tmp/t-workspace');
+    assert.equal(test.workspace, `${abs('/tmp/t')}-workspace`);
     // The person's own library keeps the daemon's default (or what its settings.json says).
     assert.equal(dev(['--shared-home']).workspace, null);
     assert.equal(resolveProfile({ argv: [], env: {}, packaged: true, userHome: user, accountHome: user }).workspace, null);
     const env = daemonEnv({}, dev(['--home', '/tmp/p/oa', '--port', '4891']));
-    assert.equal(env.OPEN_ARTIFACTS_HOME_WORKSPACE, '/tmp/p/oa-workspace');
+    assert.equal(env.OPEN_ARTIFACTS_HOME_WORKSPACE, `${abs('/tmp/p/oa')}-workspace`);
     assert.equal(daemonEnv({}, dev(['--shared-home'])).OPEN_ARTIFACTS_HOME_WORKSPACE, undefined);
   });
 });
@@ -1096,7 +1098,8 @@ describe('the service panel and the runtime, as the page is sent them', async ()
 
   it('the folder for new artifacts: an absolute folder or the default; names as the daemon makes them', () => {
     assert.equal(validSetting('artifactsFolder', ''), true);
-    assert.equal(validSetting('artifactsFolder', '/Users/someone/Work'), true);
+    // Absolute and written as the system writes it (`D:\Users\someone\Work` on Windows).
+    assert.equal(validSetting('artifactsFolder', resolve('/Users/someone/Work')), true);
     assert.equal(validSetting('artifactsFolder', 'relative/path'), false);
     assert.equal(validSetting('artifactsFolder', '/a/../b'), false);
     assert.equal(validSetting('artifactsFolder', '/a\0b'), false);
@@ -1117,10 +1120,10 @@ describe('the service panel and the runtime, as the page is sent them', async ()
       // ~/OpenArtifacts.
       const home = join(base, 'home');
       mkdirSync(home);
-      assert.equal(libraryDefaultFolder(home, { userHome: '/u' }), '/u/OpenArtifacts/artifacts');
+      assert.equal(libraryDefaultFolder(home, { userHome: '/u' }), resolve('/u', 'OpenArtifacts', 'artifacts'));
       assert.equal(libraryDefaultFolder(home, { workspace: `${home}-workspace`, userHome: '/u' }), join(`${home}-workspace`, 'artifacts'));
       writeFileSync(join(home, 'settings.json'), JSON.stringify({ homeWorkspace: '~/Mine', artifactsDir: 'made' }));
-      assert.equal(libraryDefaultFolder(home, { workspace: `${home}-workspace`, userHome: '/u' }), '/u/Mine/made');
+      assert.equal(libraryDefaultFolder(home, { workspace: `${home}-workspace`, userHome: '/u' }), resolve('/u', 'Mine', 'made'));
       // Nothing saved: ~/OpenArtifact, the folder before 0.23, while ~/OpenArtifacts is not there; then the new one.
       const user = join(base, 'user');
       const plain = join(base, 'plain-home');
@@ -1273,7 +1276,9 @@ describe('downloads', () => {
 
   it('names: no folders or forbidden characters; a taken name gets (2), (3)…', () => {
     assert.equal(safeName('../../etc/passwd'), 'passwd');
-    assert.equal(safeName('a:b*c?.txt'), 'a_b_c_.txt');
+    assert.equal(safeName('ab:c*d?.txt'), 'ab_c_d_.txt');
+    // On Windows `a:` is a drive, and a drive is a folder too.
+    assert.equal(safeName('a:b*c?.txt'), process.platform === 'win32' ? 'b_c_.txt' : 'a_b_c_.txt');
     assert.equal(safeName('.hidden'), 'hidden');
     assert.equal(safeName(''), 'download');
     const dir = mkdtempSync(join(tmpdir(), 'oa-dl-'));
@@ -1287,7 +1292,7 @@ describe('downloads', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    assert.equal(downloadsFolder('/Users/someone'), '/Users/someone/Downloads');
+    assert.equal(downloadsFolder('/Users/someone'), join('/Users/someone', 'Downloads'));
   });
 });
 

@@ -10,6 +10,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { OpenArtifactsError, PROTOCOL_MAX, PROTOCOL_MIN, type DaemonHealth, type DaemonState, type ProtocolRange } from '@openartifactsai/protocol';
 import { fetchCurrentOrLegacy, legacyUrl, markerOf, withLegacyHeaderNames, type PeerNames } from '@openartifactsai/protocol/legacy-wire';
@@ -236,6 +237,21 @@ async function replaceDaemon(state: DaemonState, timeoutMs: number): Promise<voi
   }
   const deadline = Date.now() + timeoutMs;
   while (alive(state.pid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+  // Windows gives an ended process its exit code before it lets go of its port: a daemon started then would find the
+  // port taken and listen on the next one.
+  if (process.platform === 'win32' && !alive(state.pid)) {
+    while (!(await portFree(state.port)) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+/** Whether the daemon's loopback port can be listened on (as the daemon listens: `127.0.0.1`). */
+function portFree(port: number | undefined): Promise<boolean> {
+  if (!port) return Promise.resolve(true);
+  return new Promise((done) => {
+    const server = createServer();
+    server.once('error', () => done(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => done(true)));
+  });
 }
 
 /**
@@ -329,8 +345,8 @@ export interface StopDaemonOptions {
 }
 
 /**
- * Stops the home's daemon (`SIGTERM`, as `open-artifacts daemon stop`) and waits until its process has exited.
- * Resolves with the daemon it stopped, or `null` when none ran. Only a daemon that answers health is stopped; one that
+ * Stops the home's daemon (`SIGTERM`, as `open-artifacts daemon stop`) and waits until its process has exited (on
+ * Windows, until its port is free too, so a daemon started next listens where it did). Resolves with the daemon it stopped, or `null` when none ran. Only a daemon that answers health is stopped; one that
  * runs in this very process is refused (`invalid_argument`), and one that does not exit in time fails
  * (`daemon_failed`). Starts nothing: whoever needs a daemon next (any app's kit, a command line) starts one.
  */

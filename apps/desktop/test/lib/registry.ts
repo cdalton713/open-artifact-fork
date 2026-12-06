@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RUNTIME } from './env.ts';
+import { RUNTIME, windowsTool } from './env.ts';
 
 export { startRegistry } from '../../../../packages/daemon/test/runtime-fixtures.ts';
 
@@ -27,10 +27,15 @@ export function runtimeTarballOf(version: string, scratch: string) {
     swap(join(pkg, 'vendor', 'runtime.json'));
     swap(join(pkg, 'vendor', 'open-artifacts.mjs'));
     const out = join(work, 'package.tgz');
-    // No macOS metadata (AppleDouble files, extended attributes) in the archive.
-    execFileSync('/usr/bin/tar', ['--no-mac-metadata', '--no-xattrs', '-czf', out, '-C', work, 'package'], {
-      env: { PATH: '/usr/bin:/bin', COPYFILE_DISABLE: '1' },
-    });
+    if (process.platform === 'win32') {
+      // Windows' own bsdtar (`System32\tar.exe`); its entries use `/`, as npm's do.
+      execFileSync(windowsTool('tar.exe'), ['-czf', out, '-C', work, 'package'], { windowsHide: true });
+    } else {
+      // No macOS metadata (AppleDouble files, extended attributes) in the archive.
+      execFileSync('/usr/bin/tar', ['--no-mac-metadata', '--no-xattrs', '-czf', out, '-C', work, 'package'], {
+        env: { PATH: '/usr/bin:/bin', COPYFILE_DISABLE: '1' },
+      });
+    }
     return readFileSync(out);
   } finally {
     rmSync(work, { recursive: true, force: true });

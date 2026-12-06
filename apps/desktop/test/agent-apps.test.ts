@@ -9,7 +9,7 @@ import type { CliOptions, CliResult } from '../src/service.ts';
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { describe, it } from 'node:test';
 import { AGENT_CODES, errorArgs } from '../src/agent-contract.ts';
 import { AgentApps, agentsEnv, noticeDue, reportOf, skillUpdates, updatable, type AgentsAnswer, type AgentsReportView } from '../src/agent-apps.ts';
@@ -374,36 +374,41 @@ describe('Agent plugins, as the main process keeps them', () => {
 
   it('Add Projects: several folders in turn, one command line at a time; one failing does not stop the rest', async () => {
     const busy: unknown[] = [];
-    const install = (project: string) => ok({ ok: true, steps: [], next: [{ code: 'install-global-first', args: { path: `${HOME}/.agents/skills/open-artifacts` } }], skill: { ...LIST.skills[2], path: `${project}/.claude/skills/open-artifacts`, version: '0.25.0', state: 'current', display: project.replace(HOME, '~'), project: { dir: project, display: project.replace(HOME, '~'), subdir: '.claude/skills' } } });
+    // Folders in HOME as this system writes them (`D:\test-home\broken` on Windows), said as `~/…`.
+    const home = resolve(HOME);
+    const broken = join(home, 'broken');
+    const b = join(home, 'b');
+    const said = (project: string) => project.replace(home, '~').split(sep).join('/');
+    const install = (project: string) => ok({ ok: true, steps: [], next: [{ code: 'install-global-first', args: { path: `${HOME}/.agents/skills/open-artifacts` } }], skill: { ...LIST.skills[2], path: `${project}/.claude/skills/open-artifacts`, version: '0.25.0', state: 'current', display: said(project), project: { dir: project, display: said(project), subdir: '.claude/skills' } } });
     const picked: string[] = [];
     const calls: string[] = [];
     let agents: AgentApps;
     agents = new AgentApps({
       runtimeDir: '/runtime',
       profile: { home: '/h', port: 1 },
-      env: { HOME },
+      env: { HOME: home },
       cli: async ({ args }) => {
         if (args[1] === 'list') return ok(LIST);
         calls.push(args.join(' '));
         busy.push(agents.view().busy);
         const project = args[args.indexOf('--project') + 1];
-        if (project === `${HOME}/broken`) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'copy_failed', message: 'Copying the plugin folder failed.' }, steps: [] }), stderr: '' };
+        if (project === broken) return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'copy_failed', message: 'Copying the plugin folder failed.' }, steps: [] }), stderr: '' };
         if (project === '/p/crash') throw new Error('spawn failed');
         return install(project);
       },
       pick: async () => assert.fail('one folder is not asked for'),
-      pickMany: async (purpose) => (picked.push(purpose), ['/p/a', `${HOME}/broken`, '/p/a', '/p/crash', `${HOME}/b`]),
+      pickMany: async (purpose) => (picked.push(purpose), ['/p/a', broken, '/p/a', '/p/crash', b]),
     });
     await agents.open();
     const results = batchOf(await agents.do({ act: 'skill-project', full: false, subdir: '.claude/skills' }));
     assert.deepEqual(picked, ['project']);
     assert.deepEqual(calls, [
       'agents skill install --project /p/a --subdir .claude/skills --json',
-      `agents skill install --project ${HOME}/broken --subdir .claude/skills --json`,
+      `agents skill install --project ${broken} --subdir .claude/skills --json`,
       'agents skill install --project /p/crash --subdir .claude/skills --json',
-      `agents skill install --project ${HOME}/b --subdir .claude/skills --json`,
+      `agents skill install --project ${b} --subdir .claude/skills --json`,
     ]);
-    assert.deepEqual(busy, ['/p/a', `${HOME}/broken`, '/p/crash', `${HOME}/b`].map((path) => ({ kind: 'skill-install', action: 'project', path })));
+    assert.deepEqual(busy, ['/p/a', broken, '/p/crash', b].map((path) => ({ kind: 'skill-install', action: 'project', path })));
     assert.deepEqual(
       results.map((r) => [r.subject, r.ok, r.error?.code ?? null]),
       [

@@ -31,6 +31,11 @@ const js = (value: unknown) => JSON.stringify(value);
 const link = (id: string) => `open-artifacts://artifact/${id}`;
 /** A link as it was written before the rename. */
 const legacyLink = (id: string) => `open-artifact://artifact/${id}`;
+/**
+ * A start's arguments with links in them. Electron on Windows refuses a start where anything follows a link unless the
+ * arguments come after `--` (so that no switch can be slipped in behind a link): there they are passed that way.
+ */
+const withLinks = (args: string[]) => (process.platform === 'win32' ? ['--', ...args] : args);
 
 describe('one app per profile; open-artifacts:// links (and open-artifact://, of before the rename)', () => {
   let profile: TestProfile;
@@ -101,10 +106,10 @@ describe('one app per profile; open-artifacts:// links (and open-artifact://, of
   });
 
   it('a second start with a link opens it; a link of another form is refused and nothing opens', T, async () => {
-    await secondStart([link(ids.Beacon)]);
+    await secondStart(withLinks([link(ids.Beacon)]));
     assert.ok(await until(async () => (await tabIds(first)).includes(ids.Beacon), 15_000), js(await first.state()));
     const before = await tabIds(first);
-    await secondStart([`open-artifacts://artifact/${ids.Cobalt}/extra`, `open-artifacts://type/docs`]);
+    await secondStart(withLinks([`open-artifacts://artifact/${ids.Cobalt}/extra`, `open-artifacts://type/docs`]));
     await first.line(new RegExp(`link refused \\(second start\\): open-artifacts://artifact/${ids.Cobalt}/extra`));
     await first.line(/link refused \(second start\): open-artifacts:\/\/type\/docs/);
     assert.deepEqual(await tabIds(first), before, 'a refused link opened something');
@@ -133,7 +138,7 @@ describe('one app per profile; open-artifacts:// links (and open-artifact://, of
   });
 
   it('links of before the rename (open-artifact://) open as the links of now; their other forms are refused', T, async () => {
-    await secondStart([legacyLink(ids.Glacier)]);
+    await secondStart(withLinks([legacyLink(ids.Glacier)]));
     assert.ok(await until(async () => (await tabIds(first)).includes(ids.Glacier), 15_000), js(await first.state()));
     assert.equal(await first.chrome.evaluate<boolean>(`desktop.test.openUrl(${js(legacyLink(ids.Harbor))})`), true);
     assert.ok(await until(async () => (await tabIds(first)).includes(ids.Harbor), 15_000));
@@ -176,7 +181,7 @@ describe('one app per profile; open-artifacts:// links (and open-artifact://, of
     rmSync(join(session, 'Partitions', 'open-artifacts-servers'), { recursive: true, force: true });
     mkdirSync(join(session, 'Partitions', 'open-artifact-servers'), { recursive: true });
     writeFileSync(join(session, 'Partitions', 'open-artifact-servers', 'probe.txt'), 'kept');
-    first = await launchApp(profile, port, { args: [link(ids.Ember), 'open-artifacts://nope', '--open', ids.Fjord] });
+    first = await launchApp(profile, port, { args: withLinks([link(ids.Ember), 'open-artifacts://nope', '--open', ids.Fjord]) });
     await first.line(/\[desktop\] ready /);
     await first.connect();
     assert.ok(

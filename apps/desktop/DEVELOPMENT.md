@@ -63,13 +63,21 @@ npm run check
 - `npm run package:release` creates Developer ID signed, notarized ZIP / DMG files; `npm run test:release` checks
   release validation without Apple credentials. See [signing and GitHub Actions releases](RELEASING.md).
 
-On Windows the app builds and runs (`npm run desktop`, or `electron .` after `npm run build`) and `npm run typecheck`
-passes, but `npm test` is not a clean run there yet: the test harness is macOS's (`test/lib/env.ts` lists and stops
-processes with `/bin/ps`, `test/lib/app.ts` uses `plutil` and `defaults`, `test/lib/registry.ts` `/usr/bin/tar`), so
-every suite that starts the app fails in its cleanup and leaves its daemon and its profile under the temp folder
-(stop those daemons and delete the `oa-desktop-*` folders yourself), and some unit tests compare paths written with
-`/`. Read the result step by step (`✔` / `✖` per test). Packaging and the packaged tests are macOS-only. Node.js
-older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
+On Windows the app builds and runs (`npm run desktop`, or `electron .` after `npm run build`), and `npm run typecheck`
+and `npm test` pass. Windows shows no other process's environment and ends a process without its children, so there
+the harness (`test/lib/env.ts`) lists processes with PowerShell (`Win32_Process`, with their command lines), takes as a
+test's what names its profile on the command line plus the daemon its `daemon.json` names and every process under it,
+and stops that daemon with `taskkill /T /F`, then waits until it is gone from the list (Windows gives an ended process
+its exit code before it lets go of its files and its port). The processes a test starts get the profile's folders as
+`USERPROFILE`, `TEMP` and `TMP` too. Some tests do a thing the Windows way: the window's room is its page's width (the
+system frame takes part of the 1280), the agent apps are found by their folders in HOME (there is no `.app`), and a
+start with a link passes its arguments after `--` (Electron there refuses a start where anything follows a link).
+What Windows cannot do is left out, each with its reason: installing an artifact as an app (macOS's `plutil` and
+`xattr`, a package renamed onto an empty folder) and its menu items, the proxy variables in the daemon's environment, a
+folder made unwritable with `chmod`, a page's own way out of full screen in a window that is never shown, and the
+launcher's test (`dev-runner`): the daemon the first app starts inherits that app's DevTools socket there, so the app
+restarted after a main-process change cannot listen on the same `--devtools-port`. Packaging
+and the packaged tests are macOS-only. Node.js older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
 `apps/desktop/resources/runtime` keeps its files open, and Windows does not delete a folder with open files: started by
 an `electron .` run of your own (it outlives the app), it makes `npm run build` and `npm test` fail with `EPERM` after
 they removed part of that folder. Stop it first with `open-artifacts daemon stop` (`OPEN_ARTIFACTS_HOME` set to its

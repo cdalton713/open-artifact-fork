@@ -118,7 +118,9 @@ describe("Electron's folder of before the rename", () => {
     assert.ok(!existsSync(join(now, '.DS_Store')));
   });
 
-  it('a rename that fails: the old folder is used as it is, and tried again at the next start', () => {
+  // A folder made read-only (chmod) is what makes the rename fail; Windows has no permission bits.
+  const CHMOD = { skip: process.platform === 'win32' ? 'Windows has no permission bits: chmod cannot make the rename fail' : false };
+  it('a rename that fails: the old folder is used as it is, and tried again at the next start', CHMOD, () => {
     const { root, legacy, now } = appData();
     chmodSync(root, 0o555);
     try {
@@ -137,7 +139,7 @@ describe("Electron's folder of before the rename", () => {
     assert.deepEqual(adoptLegacyUserData(join(root, 'Open Artifacts')), { userData: join(root, 'Open Artifacts'), outcome: 'new', legacy: join(root, 'Open Artifact') });
     mkdirSync(join(root, 'open-artifact-desktop'));
     assert.deepEqual(adoptLegacyUserData(join(root, 'open-artifacts-desktop')), { userData: join(root, 'open-artifacts-desktop'), outcome: 'new', legacy: null });
-    assert.equal(legacyUserDataOf('/x/Open Artifacts'), '/x/Open Artifact');
+    assert.equal(legacyUserDataOf('/x/Open Artifacts'), join('/x', 'Open Artifact'));
     assert.equal(legacyUserDataOf('/x/Open Artifact'), null);
   });
 
@@ -263,8 +265,8 @@ describe('links of before the rename', () => {
 
 describe('the install folder and the desktop app of before the rename', () => {
   it('beside the install folder of now; the desktop app where 0.19.x put it', () => {
-    assert.equal(legacyInstallDirOf(installDirOf('/Users/x')), '/Users/x/Applications/Open Artifact Apps');
-    assert.deepEqual(legacyDesktopBundles('/Users/x'), ['/Applications/Open Artifact.app', '/Users/x/Applications/Open Artifact.app']);
+    assert.equal(legacyInstallDirOf(installDirOf('/Users/x')), join('/Users/x', 'Applications', 'Open Artifact Apps'));
+    assert.deepEqual(legacyDesktopBundles('/Users/x'), [join('/Applications', 'Open Artifact.app'), join('/Users/x', 'Applications', 'Open Artifact.app')]);
   });
 
   it('a daemon running from a package gone from either install folder is restarted', () => {

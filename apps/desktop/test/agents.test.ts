@@ -17,8 +17,8 @@ import type { TestProfile } from './lib/env.ts';
  * Copy, Show in Finder and links are only logged in test mode.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp } from './lib/app.ts';
 import { APP, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
@@ -27,11 +27,15 @@ const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
 const VERSION = (JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')) as { version: string }).version;
 
-/** The fake Applications folder and the environment that points the engine at it. */
+/**
+ * The fake Applications folder and the environment that points the engine at it. Windows has no `.app` (the engine
+ * looks for one only on macOS): there each of the three is found by its configuration folder in the throwaway HOME.
+ */
 function fakeApps(profile: TestProfile) {
   const apps = join(profile.root, 'Applications');
   const bin = join(profile.root, 'bin');
   for (const name of ['Cursor.app', 'Antigravity.app', 'DeepSeek Harness.app']) mkdirSync(join(apps, name, 'Contents'), { recursive: true });
+  if (process.platform === 'win32') for (const dir of [['.cursor'], ['.gemini', 'config'], ['.dsh']]) mkdirSync(join(profile.home, ...dir), { recursive: true });
   mkdirSync(bin, { recursive: true });
   return { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps, OPEN_ARTIFACTS_AGENTS_BIN_DIRS: bin, OPEN_ARTIFACTS_AGENTS_LOGIN_SHELL: 'off' };
 }
@@ -66,7 +70,7 @@ function on(app: DesktopTestApp) {
     place: (which: { target: string } | { project: string }) =>
       'target' in which
         ? `[data-testid=agent-skill-place][data-kind=global][data-target=${which.target}]`
-        : `[data-testid=agent-skill-place][data-kind=project]:has(.agents-path[title*=${js(`/${which.project}/`)}])`,
+        : `[data-testid=agent-skill-place][data-kind=project]:has(.agents-path[title*=${js(`${sep}${which.project}${sep}`)}])`,
     /** Says yes to the question showing. */
     async yes() {
       assert.ok(await waitFor(`!!document.querySelector('[data-testid=agents-confirm-yes]')`, 20_000), 'no question');
@@ -202,7 +206,9 @@ describe('Agent plugins', () => {
     assert.equal(await ui.run<boolean>(`[...document.querySelectorAll('[data-testid=agents-step]')].some((s) => /guide-/.test(s.textContent))`), false);
     assert.equal(await ui.click('[data-testid=agents-steps-close]'), true);
     assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=agents-steps]')`));
-    assert.equal(existsSync(join(profile.home, '.dsh')), false);
+    // On Windows its folder in HOME is how it was found (`fakeApps`): left empty.
+    if (process.platform === 'win32') assert.deepEqual(readdirSync(join(profile.home, '.dsh')), []);
+    else assert.equal(existsSync(join(profile.home, '.dsh')), false);
   });
 
   it("Hermes, a guide app with Prepare: the plugin folder is put in the managed folder and the steps are read again", T, async () => {

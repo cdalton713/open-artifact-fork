@@ -57,12 +57,17 @@ npm run check
 - `npm run package:release` 生成 Developer ID 签名、公证的 ZIP / DMG；`npm run test:release` 无需 Apple 凭据即可
   检查发布验证逻辑。见[签名与 GitHub Actions 发布](RELEASING.zh-CN.md)。
 
-在 Windows 上可以构建和运行（`npm run desktop`，或者 `npm run build` 之后 `electron .`），`npm run typecheck` 也能通过，
-但 `npm test` 在那里还跑不干净：测试的工具是按 macOS 写的（`test/lib/env.ts` 用 `/bin/ps` 列出和停止进程，
-`test/lib/app.ts` 用 `plutil` 和 `defaults`，`test/lib/registry.ts` 用 `/usr/bin/tar`），所以每个启动应用的测试组都会在
-清理时失败，并把它的守护进程和临时目录下的配置留下来（这些守护进程要自己停掉，`oa-desktop-*` 文件夹要自己删掉）；还有
-一些单元测试比较的是用 `/` 写的路径。看结果要逐条看（每个测试的 `✔` / `✖`）。打包和打包版测试只在 macOS 上。低于 22.18
-的 Node.js 运行不了 `.ts` 脚本。从 `apps/desktop/resources/runtime` 启动的守护进程会一直打开里面的文件，而 Windows 删不掉
+在 Windows 上可以构建和运行（`npm run desktop`，或者 `npm run build` 之后 `electron .`），`npm run typecheck` 和
+`npm test` 也都能通过。Windows 看不到别的进程的环境变量，结束一个进程时也不会带走它的子进程，所以在那里测试工具
+（`test/lib/env.ts`）用 PowerShell（`Win32_Process`，带命令行）列出进程，把命令行里写着测试配置目录的进程，加上这个配置
+的 `daemon.json` 里记的守护进程和它下面的所有进程，算作这个测试的，用 `taskkill /T /F` 停掉那个守护进程，再等到它从
+进程列表里消失（Windows 先给结束的进程设上退出码，过一会儿才放开它的文件和端口）。测试启动的进程还会把配置里的目录当作
+`USERPROFILE`、`TEMP` 和 `TMP`。有些测试按 Windows 的方式来做：窗口的可用宽度取它页面的宽度（系统边框占掉了 1280 的
+一部分），agent 应用靠 HOME 里的文件夹找到（那里没有 `.app`），带链接启动时参数放在 `--` 之后（Electron 在那里不接受
+链接后面还跟着别的参数的启动）。Windows 做不到的会被略过，每个都写明原因：把作品安装成应用（要用 macOS 的 `plutil` 和
+`xattr`，还要把包改名到一个空文件夹上）和它的菜单项、守护进程环境里的代理变量、用 `chmod` 让文件夹不可写、从未显示的
+窗口里页面自己退出全屏，以及启动器的测试（`dev-runner`）：在那里第一个应用启动的守护进程会继承这个应用的 DevTools
+套接字，所以主进程改动后重启的应用没法在同一个 `--devtools-port` 上监听。打包和打包版测试只在 macOS 上。低于 22.18 的 Node.js 运行不了 `.ts` 脚本。从 `apps/desktop/resources/runtime` 启动的守护进程会一直打开里面的文件，而 Windows 删不掉
 有文件被打开的文件夹：如果它是你自己 `electron .` 启动的（应用退出后它还在运行），`npm run build` 和 `npm test` 会在删掉
 那个文件夹的一部分之后报 `EPERM` 失败。先用 `open-artifacts daemon stop` 停掉它（`OPEN_ARTIFACTS_HOME` 设为它的
 home）。`npm run desktop` 在重新构建之前会自己停掉它的开发守护进程。

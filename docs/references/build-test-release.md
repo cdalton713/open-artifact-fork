@@ -121,6 +121,11 @@ The unit tests pass on Windows, and a new test has to as well. What usually brea
   the rest of the test running and leave out only that assertion (`if (process.platform !== 'win32') …`), or skip the
   one test with its reason (`{ skip: process.platform === 'win32' ? 'why' : false }`).
 - **Programs on the PATH.** A bare name finds only an `.exe`; npm's commands are `.cmd` files.
+- **Processes.** Windows shows no other process's environment, gives an orphan no new parent, ends a process without
+  its children, and gives an ended process its exit code before it lets go of its files and its port. The desktop
+  suite (`apps/desktop/test/lib/env.ts`) lists processes with PowerShell (`Win32_Process`), finds a test's daemon by
+  the pid in its `daemon.json` and the processes under it, stops it with `taskkill /T /F`, and waits until it is gone
+  from the list; the kit's `stopDaemon` waits for the daemon's port there.
 - **The room in Node.** The room's SQLite file system uses POSIX paths, as in workerd. The product room host suite
   loads hosted code with POSIX path handling on every platform. The standalone room suite is skipped on Windows.
 
