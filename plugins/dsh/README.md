@@ -50,12 +50,12 @@ reads or records it, and DSH runs none of its own tools for it (a page's tools r
 `open-artifacts agents list` shows whether DeepSeek Harness has the plugin and which version (Desktop: **Agent plugins**
 in the sidebar). On macOS, `open-artifacts agents install dsh` (Desktop: **Install**) runs the app's own command line,
 `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh plugin --profile desktop add dsh-open-artifacts@<version>`,
-pinned to the version of that Open Artifacts (DSH fetches it from npm, checks it and rolls back a failed add). As that
-command line asks, the app has to be quit fully first: while it runs, the install stops and says so. After Open
+pinned to the version of that Open Artifacts (DSH fetches it from npm, checks it and rolls back a failed add). The app
+can stay open: its command line waits for the profile's lock, which the app's own Plugins page takes too. After Open
 Artifacts is updated, `agents update dsh` (Desktop: **Update**) adds the newer version the same way; `agents uninstall
 dsh` runs `… plugin --profile desktop remove dsh-open-artifacts`. The profile is the one the package is in, else
-`desktop`, which the app makes the first time it opens. Then open the app again. `open-artifacts agents guide dsh`
-prints the steps below.
+`desktop`, which the app makes the first time it opens. Then, if the app is open, quit it and open it again.
+`open-artifacts agents guide dsh` prints the steps below.
 
 In DSH's Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI:
 
@@ -68,7 +68,7 @@ dsh plugin --profile web add dsh-open-artifacts
 Up to 0.22 the plugin was `dsh-open-artifact`. It keeps working until you switch, and its Open Artifact page offers it
 one last update, 0.23.0, after which it offers none (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)). To
 switch, remove `dsh-open-artifact` in Plugins, then add `dsh-open-artifacts` as above, or run `open-artifacts agents
-migrate dsh` (Desktop: **Migrate**) with the app quit: it adds the new one, then removes the old one. Keep only one of
+migrate dsh` (Desktop: **Migrate**): it adds the new one, then removes the old one. Keep only one of
 the two.
 
 A plugin added from a folder of this repository (a `link:` to `plugins/dsh`, as in development) is not updated by DSH

@@ -300,7 +300,7 @@ const ORCA_CLI = ['Contents', 'Resources', 'bin', 'orca'];
 
 const dshProfile = (w: World): string => join(w.userHome, '.dsh', 'profiles', 'desktop');
 
-test('dsh: the app’s own command line adds and removes the package in the desktop profile, only while the app is quit', async () => {
+test('dsh: the app’s own command line adds and removes the package in the desktop profile, the app open or not', async () => {
   const w = world();
   writeJsonAt(join(dshProfile(w), 'package.json'), { name: 'dsh-profile-desktop', private: true });
   const ctx = onMac(w, 'DeepSeek Harness.app', DSH_CLI);
@@ -308,32 +308,24 @@ test('dsh: the app’s own command line adds and removes the package in the desk
   assert.equal(before.app.by, 'cli');
   assert.deepEqual(before.actions, ['install', 'guide']);
 
-  // Running: its own process is the executable alone.
+  // The app running (its executable alone) stops nothing: its command line shares the profile's lock with it.
   const bundle = posix.join(ctx.appDirs[0]!, 'DeepSeek Harness.app');
-  writeFileSync(join(w.userHome, '.fake-ps'), `/usr/libexec/something\n${bundle}/Contents/MacOS/DeepSeek Harness\n`);
-  const running = await runAgentAction(ctx, 'dsh', 'install');
-  assert.equal(running.error?.code, 'app_running');
-  assert.equal(running.error?.message, 'DeepSeek Harness is running: quit it fully, then run again.');
-  assert.deepEqual(w.calls.map((call) => call.app), ['ps'], 'nothing of the app’s ran');
-
-  // A helper process of the app is not the app.
-  writeFileSync(join(w.userHome, '.fake-ps'), `${bundle}/Contents/Frameworks/DeepSeek Harness Helper.app/Contents/MacOS/DeepSeek Harness Helper --type=gpu\n`);
-  w.calls.length = 0;
+  writeFileSync(join(w.userHome, '.fake-ps'), `${bundle}/Contents/MacOS/DeepSeek Harness\n`);
   const result = await runAgentAction(ctx, 'dsh', 'install');
   assert.equal(result.ok, true, JSON.stringify(result.error));
-  assert.deepEqual(argv(w.calls.filter((call) => call.app !== 'ps')), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.0']);
+  assert.deepEqual(argv(w.calls), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.0'], 'no process list is read');
   assert.deepEqual(result.app?.plugin, { state: 'current', version: '0.25.0', path: join(dshProfile(w), 'node_modules', 'dsh-open-artifacts'), source: 'npm', legacy: null });
-  assert.deepEqual(result.next, [{ code: 'dsh-open' }]);
+  assert.deepEqual(result.next, [{ code: 'dsh-restart' }]);
 
   w.calls.length = 0;
   const later = onMac(w, 'DeepSeek Harness.app', DSH_CLI, w.withVersion('0.25.1'));
   assert.equal((await runAgentAction(later, 'dsh', 'update')).app?.plugin.version, '0.25.1');
-  assert.deepEqual(argv(w.calls.filter((call) => call.app !== 'ps')), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.1']);
+  assert.deepEqual(argv(w.calls), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.1']);
 
   w.calls.length = 0;
   const removed = await runAgentAction(ctx, 'dsh', 'uninstall');
   assert.equal(removed.ok, true, JSON.stringify(removed.error));
-  assert.deepEqual(argv(w.calls.filter((call) => call.app !== 'ps')), ['dsh plugin --profile desktop remove dsh-open-artifacts']);
+  assert.deepEqual(argv(w.calls), ['dsh plugin --profile desktop remove dsh-open-artifacts']);
   assert.equal(removed.app?.plugin.state, 'absent');
 });
 
@@ -346,7 +338,7 @@ test('dsh: the old name goes after the new one, in its own profile; a link: depe
   const ctx = onMac(w, 'DeepSeek Harness.app', DSH_CLI);
   const migrated = await runAgentAction(ctx, 'dsh', 'migrate');
   assert.equal(migrated.ok, true, JSON.stringify(migrated.error));
-  assert.deepEqual(argv(w.calls.filter((call) => call.app !== 'ps')), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.0', 'dsh plugin --profile work remove dsh-open-artifact']);
+  assert.deepEqual(argv(w.calls), ['dsh plugin --profile desktop add dsh-open-artifacts@0.25.0', 'dsh plugin --profile work remove dsh-open-artifact']);
   assert.equal(migrated.app?.plugin.legacy, null);
 
   const dev = world();

@@ -257,7 +257,7 @@ page shows and does is the carried command line's `open-artifacts agents … --j
   folders to show; for Hermes, Devin and ZCode it also has Prepare the Folder, which puts the plugin folder in Open
   Artifacts' managed folder (the result and its next step show in the dialog, and the steps are read again). When Orca
   asks to approve what the plugin may do, the page asks you with what it may do and the fingerprint, and Approve runs
-  it again with `--approve`; an app that must be signed in, running or quit first says so under its row. The apps not found are folded under "Not detected",
+  it again with `--approve`; an app that must be signed in or running first says so under its row. The apps not found are folded under "Not detected",
   each with a link to its setup page. Re-detect reads the list again; so does opening the page, the window coming
   back to the front (at most every 30 seconds, once the page was opened) and every action.
 - **Skill for other agents**: a list of places, each with its state and buttons. **Global folders**: every known

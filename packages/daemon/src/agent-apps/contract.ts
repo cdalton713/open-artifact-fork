@@ -232,7 +232,7 @@ export const AGENT_CODES = {
   'devin-new-session': 'Start a new Devin session.',
   'pi-reload': 'In Pi, run /reload or start a new session.',
   'omp-new-session': 'Start a new OMP session.',
-  'dsh-open': 'Open DeepSeek Harness again.',
+  'dsh-restart': 'If DeepSeek Harness is open, quit it and open it again.',
   'legacy-left': 'The old name was not fully removed: {what} is left at {path}.',
   'remove-by-hand': 'Remove it yourself: {command}',
   'daemon-restarted': 'The Open Artifacts daemon was restarted; connected apps reconnect.',
@@ -302,7 +302,6 @@ export const AGENT_CODES = {
   invalid_argument: 'The arguments are not right: {message}.',
   sign_in_first: 'Sign in to {title} first ({command}), then run again.',
   app_not_running: '{title} is not running: open it, then run again.',
-  app_running: '{title} is running: quit it fully, then run again.',
   needs_approval: '{title} asks you to approve what the plugin may do ({access}): run again with --approve {fingerprint}.',
 } as const;
 

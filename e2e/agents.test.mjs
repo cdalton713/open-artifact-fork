@@ -23,7 +23,8 @@
 //      Hermes is uninstalled and installed again (linked, turned on, its skill rendered by the real node from the
 //      linked plugin); Pi reinstalled pinned; Devin refused signed out (`sign_in_first`), then installed and shown from
 //      the ledger; Orca refused while not running (`app_not_running`), then migrated once `--approve` gives the
-//      fingerprint it asked for; DeepSeek Harness installed into its desktop profile.
+//      fingerprint it asked for; DeepSeek Harness installed into its desktop profile, with no check that the app is
+//      quit, and told to reopen it.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -498,13 +499,14 @@ describe('open-artifacts agents', { skip }, () => {
       assert.deepEqual(callLines().slice(-2), [`orca plugin install openartifactsai/open-artifacts-orca@v${version} --json --approve ${fingerprint}`, 'orca plugin uninstall someone.open-artifact --json']);
       assert.deepEqual([migrated.json.app.plugin.state, migrated.json.app.plugin.legacy], ['current', null]);
 
-      // DeepSeek Harness: its own command line, in the desktop profile it made.
+      // DeepSeek Harness: its own command line, in the desktop profile it made, whether the app is open or not.
       clearCalls();
       writeJson(path.join(home, '.dsh', 'profiles', 'desktop', 'package.json'), { name: 'dsh-profile-desktop', private: true });
       const dsh = await act('install', 'dsh');
       assert.equal(dsh.code, 0, dsh.stdout + dsh.stderr);
       assert.deepEqual(callLines(), [`dsh plugin --profile desktop add dsh-open-artifacts@${version}`]);
       assert.equal(dsh.json.app.plugin.state, 'current');
+      assert.deepEqual(dsh.json.next.map(n => n.code), ['dsh-restart']);
     }
   });
 });

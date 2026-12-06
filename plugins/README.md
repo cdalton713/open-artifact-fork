@@ -152,7 +152,7 @@ and you run `update`.
 | Devin | `devin plugins install --local -y <home>/agent-plugins/devin` (Devin reads the folder, so an update replaces it). Signed out, it stops with `sign_in_first`: run `devin auth login` first | A new session |
 | Pi | `pi install npm:pi-open-artifacts@<this version>` (Pi fetches it from npm; pinned, so Pi's own `pi update` leaves it) | `/reload` or a new session |
 | OMP | `omp plugin install omp-open-artifacts@<this version>` (from npm) | A new session |
-| DeepSeek Harness (macOS) | The app's own command line, `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh plugin --profile desktop add dsh-open-artifacts@<this version>` (from npm); a `dsh` on PATH is not used. Only while the app is quit: else `app_running` | Open the app again |
+| DeepSeek Harness (macOS) | The app's own command line, `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh plugin --profile desktop add dsh-open-artifacts@<this version>` (from npm); a `dsh` on PATH is not used. The app may be open | If the app is open, quit it and open it again |
 | Orca (macOS) | The app's own command line, `Orca.app/Contents/Resources/bin/orca plugin install openartifactsai/open-artifacts-orca@v<this version>`. Only while Orca runs: else `app_not_running`. The first install stops with `needs_approval`, which names what the plugin may do and a fingerprint: run it again with `--approve <fingerprint>` (Desktop asks you). An update that asks for nothing new keeps the approval | Nothing |
 | ZCode | Only the steps by hand: `agents guide zcode`, and `agents prepare zcode` assembles the folder they add as a marketplace in `<home>/agent-plugins/zcode/`. ZCode has no command line for plugins, and where it keeps them is not known | Install it in ZCode's plugin store |
 
@@ -210,8 +210,8 @@ Things to know:
   replaces a plugin that came from elsewhere, and it skips ZCode.
 - `--approve <fingerprint>`: what you approve for an app that asks (Orca); the first install stops with
   `needs_approval`, which says what the plugin may do and the fingerprint, and changes nothing.
-- An app that has to be signed in (`sign_in_first`, Devin), running (`app_not_running`, Orca) or quit
-  (`app_running`, DeepSeek Harness) stops the command before anything changes; do that and run it again.
+- An app that has to be signed in (`sign_in_first`, Devin) or running (`app_not_running`, Orca) stops the command
+  before anything changes; do that and run it again.
 - Each app's own files are changed only through its command line; only Cursor's and Antigravity's plugin folders,
   Hermes's link in `~/.hermes/plugins` (and the skill its runtime renders in `~/.hermes/skills`), and our own folder
   inside a skills folder are written directly. Open Artifacts never changes another app's permission settings (Hermes's

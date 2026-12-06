@@ -7,8 +7,10 @@
  * dsh-open-artifacts`; the old name `remove dsh-open-artifact`. A `dsh` on PATH is not used: one that is not the app's
  * refuses the desktop profile (`programInPlacesOnly`).
  *
- * That command line says to quit the app fully first (and refuses a desktop profile the app never made): an action finds
- * the app's own process (`ps`, the app's executable with no arguments) and stops with `app_running` while it runs.
+ * That command line runs while the app is open: it needs only a desktop profile the app has made (else it says to quit
+ * the app fully and open it once), and it takes the same profile lock as the app's own Plugins page, so the two never
+ * change the profile at once. Whether the open app loads the change by itself is not known, so the next step says to
+ * quit it and open it again.
  * Measured with DeepSeek Harness in a throwaway `DSH_HOME` (macOS): `add` of another version replaces the dependency;
  * `remove` of a package the profile does not have exits 1 (tolerated).
  *
@@ -23,8 +25,6 @@ import { join, posix } from 'node:path';
 import type { AgentsContext } from '../context.ts';
 import { expandTilde } from '../context.ts';
 import { nothingFound, type AgentDriver, type Detection, type FoundPlugin, type StepIo } from '../driver.ts';
-import { AgentsError } from '../errors.ts';
-import { findBundle } from '../programs.ts';
 import { dependencyAt, engineStep } from './shared.ts';
 
 const TITLE = 'DeepSeek Harness';
@@ -63,21 +63,8 @@ function detect(ctx: AgentsContext): Detection {
   return detection;
 }
 
-/** Stops while the app runs: its command line says to quit it fully first (its own process: its executable, alone). */
-async function quitFirst(io: StepIo): Promise<void> {
-  if (io.ctx.platform !== 'darwin') return;
-  const bundle = /^(.*\.app)\/Contents\/Resources\/runtime\/cli\/bin\/dsh$/.exec(io.cli)?.[1] ?? findBundle(io.ctx, [BUNDLE]);
-  if (!bundle) return;
-  const executable = posix.join(bundle, 'Contents', 'MacOS', 'DeepSeek Harness');
-  const ps = await io.ctx.exec('/bin/ps', ['-axo', 'args='], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 5000 });
-  if (ps.code === 0 && ps.stdout.split(/\r?\n/).some((line) => line.trim() === executable)) {
-    throw new AgentsError('app_running', { title: TITLE }, 'Quit DeepSeek Harness (DeepSeek Harness → Quit), then run again.');
-  }
-}
-
 /** Adds the package at the version carried here, in the profile that has it (else the desktop one). */
 async function add(io: StepIo, label: 'step-plugin-install' | 'step-plugin-update'): Promise<void> {
-  await quitFirst(io);
   const profile = found(io.ctx, PACKAGE)?.profile ?? DESKTOP;
   await io.run(label, ['plugin', '--profile', profile, 'add', `${PACKAGE}@${io.ctx.version}`]);
 }
@@ -86,7 +73,6 @@ async function add(io: StepIo, label: 'step-plugin-install' | 'step-plugin-updat
 async function remove(io: StepIo, name: string): Promise<void> {
   const where = found(io.ctx, name);
   if (!where) return;
-  await quitFirst(io);
   await io.run(name === PACKAGE ? 'step-plugin-uninstall' : 'step-legacy-uninstall', ['plugin', '--profile', where.profile, 'remove', name], { tolerate: true });
 }
 
@@ -113,7 +99,7 @@ export const dsh: AgentDriver = {
       await remove(io, LEGACY_PACKAGE).catch(() => undefined);
     },
   },
-  next: { install: ['dsh-open'], uninstall: ['dsh-open'], 'remove-legacy': ['dsh-open'] },
+  next: { install: ['dsh-restart'], uninstall: ['dsh-restart'], 'remove-legacy': ['dsh-restart'] },
   guide: (_ctx, status) => {
     const { state, path } = status.plugin;
     if (state === 'dev') return [{ code: 'guide-dev-link', args: { path: path ?? '' }, ...(path ? { path } : {}) }];

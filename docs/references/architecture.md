@@ -90,7 +90,7 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   driver's steps (`StepIo`: the app's command line, another program, and the engine's own folder swaps, each a labelled
   step), finds the app again (that, not exit codes, decides `ok`; a `recorded` app, whose files do not say, is found
   through the ledger record the action writes), and rolls the folders (and that record) back when it did not work. A
-  step's own check turns what the app said into the engine's error (`sign_in_first`, `app_not_running`, `app_running`,
+  step's own check turns what the app said into the engine's error (`sign_in_first`, `app_not_running`,
   `needs_approval` with the fingerprint, which `--approve` passes back: `ActionOptions.approve`). Every changing
   subcommand is the person's: it is refused inside an agent session (`PersonAct` `agent-plugin`, `agent-skill`;
   `prepare` and `--approve` included); `list`, `guide` and `skill list` are allowed.
