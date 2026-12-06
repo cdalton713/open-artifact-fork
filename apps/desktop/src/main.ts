@@ -59,6 +59,7 @@ import { adoptLegacyPartitions, adoptLegacyUserData, legacyInstallDirOf, useSafe
 import {
   createArg,
   etagArg,
+  folderCreateArg,
   folderDeleteArg,
   folderIdArg,
   folderNameArg,
@@ -66,6 +67,8 @@ import {
   idArg,
   libraryClient,
   linkArg,
+  folderRouteArg,
+  moveOptionsArg,
   moveSubjectArg,
   patchArg,
   placeArg,
@@ -721,6 +724,32 @@ async function start() {
   const libraryEvent = (event: LibraryChange) => {
     if (!window.isDestroyed()) window.webContents.send('desktop:library', event);
   };
+  /**
+   * Where a folder's sends stand: the daemon sends `folders/progress` to its Library event stream only, so this process
+   * reads that stream while connected and passes each one to the page. A stream that ends is read again after a pause.
+   */
+  let progress: AbortController | null = null;
+  const watchFolderProgress = () => {
+    progress?.abort();
+    const controller = new AbortController();
+    progress = controller;
+    const run = async () => {
+      while (!controller.signal.aborted) {
+        try {
+          await library.folderProgress((event) => libraryEvent(event), controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          log(`folder progress: ${errorInfo(error).message}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    };
+    void run();
+  };
+  const stopFolderProgress = () => {
+    progress?.abort();
+    progress = null;
+  };
 
   // ---- the servers (sites) this computer is connected to: the daemon's settings, read and changed here ----
   const servers = new Servers({
@@ -782,6 +811,7 @@ async function start() {
         if (!ok) return;
         tabs.setConnected(true);
         libraryEvent({ type: 'connected' });
+        watchFolderProgress();
         void refreshTypes();
         servers.start();
       });
@@ -789,6 +819,7 @@ async function start() {
     } else {
       tabs.setConnected(false, { stopped: state === 'stopped' });
       libraryEvent({ type: 'disconnected' });
+      stopFolderProgress();
       servers.stop();
       void servers.refresh();
       void runtime.refresh();
@@ -1052,12 +1083,14 @@ async function start() {
   // The library's folders: every argument checked here (ids, names, the fields of a change), the daemon's refusals
   // passed on with their codes, which the page says in its own words.
   answer('library:folders', () => library.folders.list());
-  answer('library:folders.create', (name, parentId) => library.folders.create(folderNameArg(name), placeArg(parentId)));
+  answer('library:folders.create', (name, parentId, options) => library.folders.create(folderNameArg(name), placeArg(parentId), folderCreateArg(options)));
   answer('library:folders.update', (id, patch, etag) => library.folders.update(folderIdArg(id), folderPatchArg(patch), etagArg(etag)));
   answer('library:folders.delete', (id, options) => library.folders.remove(folderIdArg(id), folderDeleteArg(options)));
-  answer('library:folders.move', (what, to, from) =>
-    library.folders.move(moveSubjectArg(what), placeArg(to), from === undefined ? undefined : placeArg(from)),
+  answer('library:folders.move', (what, to, from, options) =>
+    library.folders.move(moveSubjectArg(what), placeArg(to), from === undefined ? undefined : placeArg(from), moveOptionsArg(options)),
   );
+  // A folder's suggestions and sharing: only `FOLDER_ROUTES`, with the daemon's token.
+  answer('library:folders.call', (route, init) => library.folderCall(folderRouteArg(route), settingsCallArg(init)));
   // The home page's settings view: only its table's routes, never the runtime's update (this app's own to run).
   answer('library:settings', (route, init) => library.settings(settingsRouteArg(route), settingsCallArg(init)));
 
@@ -1502,6 +1535,7 @@ async function start() {
   void runtime.refresh();
   // The page asked before the connection was there: now it can list the library.
   if (harness.connected) libraryEvent({ type: 'connected' });
+  if (harness.connected) watchFolderProgress();
   if (harness.connected) void refreshTypes();
   if (harness.connected) servers.start();
   appUpdates.start();
@@ -1515,6 +1549,7 @@ async function start() {
       return;
     }
     quitAllowed = true;
+    stopFolderProgress();
     service.close();
     runtime.close();
     appUpdates.close();

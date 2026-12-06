@@ -173,6 +173,7 @@ export async function folderShareView(ctx: FolderCtx, asker: { principal: Princi
     guests: manager ? await folderGuestsOf(ctx, folder, linkMap) : [],
     // A member of a kind the site has turned off stays listed but gives nothing: the dialog shows them without access.
     ...sitePeople(ctx.config.sharePeople),
+    ...(guestsOn(ctx.config) ? {} : { signIn: true as const }),
   };
 }
 

@@ -14,9 +14,13 @@
 //      that link off, Cat has no access to the folder.
 //  (e) A folder made inside the shared one lists, in its Share dialog, Bob's access from the folder above.
 //  (f) Someone signed in to nothing at `/f/<id>` goes to the sign-in page.
+//  (g) Ann gives the folder a description from its menu and makes an artifact its home page from the artifact's menu;
+//      Bob, a viewer, sees the description under its name and the home page's mark in the library page
+//      (`/f/<id>?list`), and has neither entry.
 //
 // `OA_E2E_SHOTS=<folder>` saves screenshots (names start `site-`): the home page with a folder, the folder's page, the
-// owner's Share dialog, a subfolder's (with the access from above), Bob's home page and the move's confirmation.
+// owner's Share dialog, a subfolder's (with the access from above), Bob's home page, the move's confirmation and the
+// folder's page with its description and home page.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -404,6 +408,53 @@ describe('library folders on a site', { skip: skip() }, () => {
       assert.equal(new URL(await page.evaluate('location.href')).searchParams.get('return_to'), `/f/${ids.team}`);
     } finally {
       await page.close();
+    }
+  });
+
+  it('(g) a description and a home page set by the owner; a viewer sees both and may change neither', T, async () => {
+    const page = await homeOf(ANN, `/f/${ids.team}`, `${q(TITLE)}?.textContent === 'Team'`);
+    try {
+      await clickOn(page, '[data-testid=folder-path-current]');
+      assert.ok(await page.waitFor(`!!${q('.oa-menu [data-act=describe]')}`, 5000), "the owner's folder menu has Edit description");
+      await clickOn(page, '.oa-menu [data-act=describe]');
+      assert.ok(await page.waitFor(`!!${q('[data-testid=folder-describe-field]')}`, 5000));
+      await clickOn(page, '[data-testid=folder-describe-field]');
+      await page.type('Boards the team keeps.');
+      await clickOn(page, '[data-testid=folder-describe-save]');
+      assert.ok(await page.waitFor(`${q('[data-testid=folder-description]')}?.textContent === 'Boards the team keeps.'`, 10000), 'the description is under its name');
+      assert.ok(await until(async () => (await api(ANN, 'folders')).folders.find(f => f.id === ids.team)?.description === 'Boards the team keeps.', 10000), 'the site keeps it');
+      await moreOf(page, card(ids.alpha));
+      await clickOn(page, '.oa-menu [data-testid=folder-home-set]');
+      const mark = `${card(ids.alpha)} [data-testid=artifact-folder-mark]`;
+      assert.ok(await page.waitFor(`${q(mark)}?.dataset.mark === 'home'`, 10000), 'the home page has its mark');
+      assert.ok(await until(async () => (await api(ANN, 'folders')).folders.find(f => f.id === ids.team)?.home === ids.alpha, 10000), 'the site keeps the home page');
+      // Sharing from a computer is not on a site: no left-out entry, no strips.
+      await moreOf(page, card(ids.alpha));
+      assert.deepEqual(await page.evaluate(`({ unset: !!${q('.oa-menu [data-testid=folder-home-unset]')}, exclude: !!${q('.oa-menu [data-testid=folder-exclude]')} })`), { unset: true, exclude: false });
+      await page.press('Escape');
+      assert.equal(await page.evaluate(`!!${q('[data-testid=folder-suggested], [data-testid=folder-unsent]')}`), false);
+      await shots(page, 'site-folder-home-page.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+
+    // With a home page, `/f/<id>` opens it to read; `?list` is the library page.
+    const bob = await homeOf(BOB, `/f/${ids.team}?list`, `${q(TITLE)}?.textContent === 'Team'`);
+    try {
+      assert.ok(await bob.waitFor(`${q('[data-testid=folder-description]')}?.textContent === 'Boards the team keeps.'`, 10000), 'Bob reads the description');
+      assert.ok(await bob.waitFor(`${q(`${card(ids.alpha)} [data-testid=artifact-folder-mark]`)}?.dataset.mark === 'home'`, 10000), 'and sees the home page mark');
+      await moreOf(bob, card(ids.alpha));
+      assert.deepEqual(await bob.evaluate(`({ set: !!${q('.oa-menu [data-testid=folder-home-set]')}, unset: !!${q('.oa-menu [data-testid=folder-home-unset]')} })`), { set: false, unset: false }, 'a viewer has no home page entry');
+      await bob.press('Escape');
+      assert.ok(await bob.waitFor(`!${q('.oa-menu')}`, 5000));
+      await clickOn(bob, '[data-testid=folder-path-current]');
+      assert.ok(await bob.waitFor(`!!${q('.oa-menu')}`, 5000));
+      assert.equal(await bob.evaluate(`!!${q('.oa-menu [data-act=describe]')}`), false, 'nor Edit description');
+      await bob.press('Escape');
+      assert.deepEqual(bob.problems, []);
+    } finally {
+      await bob.close();
     }
   });
 });

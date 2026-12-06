@@ -9,10 +9,21 @@
 import { createContext, createElement, useContext, type ReactNode } from 'react';
 import { useStore as useZustand } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { FOLDER_LIMITS, folderName, type FolderLimits, type FolderMovePreview } from '@openartifactsai/protocol';
+import {
+  FOLDER_DESCRIPTION_MAX,
+  FOLDER_LIMITS,
+  folderDescription,
+  folderName,
+  type FolderFollow,
+  type FolderLimits,
+  type FolderMovePreview,
+  type FolderShareProgress,
+  type FolderShareStatus,
+} from '@openartifactsai/protocol';
 import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
-import { NO_FILTERS, type Filters } from './filters.ts';
+import { NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
+import { newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
 import { importFailure, sharedLinkIn } from './import-link.ts';
@@ -62,7 +73,34 @@ export type FolderDialogState =
   | { kind: 'new'; parentId: string | null; name?: string; then?: MoveSubject }
   | { kind: 'rename'; id: string }
   | { kind: 'delete'; id: string; full?: boolean }
-  | { kind: 'move'; what: MoveSubject };
+  | { kind: 'move'; what: MoveSubject }
+  /** This computer's library: the folder's sharing, one card per site. */
+  | { kind: 'share'; id: string }
+  /** This computer's library: the folder's description. */
+  | { kind: 'describe'; id: string };
+
+/** A folder's share progress event (`folders/progress`), read with care: null for any other event. */
+export function folderProgressOf(event: unknown): { id: string; site: string; progress: FolderShareProgress } | null {
+  if (!event || typeof event !== 'object') return null;
+  const e = event as { type?: unknown; id?: unknown; site?: unknown; progress?: unknown };
+  if (e.type !== 'folders/progress' || typeof e.id !== 'string' || typeof e.site !== 'string' || !e.progress || typeof e.progress !== 'object') return null;
+  const p = e.progress as Partial<FolderShareProgress>;
+  if (typeof p.phase !== 'string') return null;
+  return {
+    id: e.id,
+    site: e.site,
+    progress: {
+      phase: p.phase,
+      artifacts_done: typeof p.artifacts_done === 'number' ? p.artifacts_done : 0,
+      artifacts_total: typeof p.artifacts_total === 'number' ? p.artifacts_total : 0,
+      current: typeof p.current === 'string' ? p.current : null,
+      error: typeof p.error === 'string' ? p.error : null,
+      code: typeof p.code === 'string' ? p.code : null,
+      failures: Array.isArray(p.failures) ? p.failures : [],
+      at: typeof p.at === 'string' ? p.at : new Date().toISOString(),
+    },
+  };
+}
 
 /**
  * A move that waits for the person to agree to who it lets in or shuts out (a site's library answered
@@ -129,6 +167,15 @@ export interface PageState {
   folderShare: boolean;
   /** The move waiting for the person to agree to what it changes, while its dialog is open. */
   moveConfirm: MoveConfirmState | null;
+  /**
+   * This computer's library: the folder routes of a folder's suggestions and sharing are there (the host's
+   * `FolderApi.call`). A site's library has none of them.
+   */
+  localFolders: boolean;
+  /** Where each folder's sends stand, by folder and site: from the daemon's answers and its `folders/progress` events. */
+  shareProgress: Record<string, Record<string, FolderShareProgress>>;
+  /** Sends asked from the page and under way, by `<folder id> <site>`. */
+  sending: Record<string, true>;
 }
 
 /** What the store does. */
@@ -208,11 +255,27 @@ export interface PageActions {
   /**
    * Sends the move waiting in {@link PageState.moveConfirm} again with the preview's digest. Done: the dialog closes.
    * The preview changed meanwhile: the dialog stays with the new one, saying so. Refused otherwise: the dialog closes
-   * and a notice says why.
+   * and a notice says why. `publish` (this computer's library): what joins a shared folder goes up now, or waits.
    */
-  confirmMove(): Promise<void>;
+  confirmMove(publish?: boolean): Promise<void>;
   /** Puts the waiting move away: nothing moves. */
   cancelMove(): void;
+  /** Takes a folder's share status (a sharing route's answer): the folder as it is now, and where its sends stand. */
+  takeShareStatus(status: FolderShareStatus): void;
+  /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
+  describeFolder(folder: PageFolder, text: string): Promise<string | null>;
+  /** Makes an artifact directly in the folder its home page, or (null) leaves it without one. */
+  setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
+  /** What the folder does with its source's new artifacts. */
+  setFolderFollow(folder: PageFolder, follow: FolderFollow): Promise<void>;
+  /** Leaves an artifact out of a folder's share on a site, or (`exclude: false`) puts it back, from the next send. */
+  setExcluded(folder: PageFolder, site: string, artifact: PageArtifact, exclude: boolean): Promise<void>;
+  /** Sends what waits of a folder's share on a site (`folders.share` with `update`). */
+  sendFolder(folder: PageFolder, site: string): Promise<void>;
+  /** Copies a link (a folder's shared link) and says so. */
+  copyUrl(url: string): Promise<void>;
+  /** Makes a folder of one project (its source), filing the project's artifacts in no folder there, and opens it. */
+  folderFromProject(project: string): Promise<void>;
   copyFolderLink(folder: PageFolder): Promise<void>;
   /** Opens the host's share dialog for a folder ({@link PageHost.shareFolder}). */
   shareFolder(folder: PageFolder): void;
@@ -342,7 +405,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
      * Sends a move, the page showing it done at once and back where it was when it fails. A site's library that wants
      * the person to agree first (or again, the preview having changed) opens the dialog that asks (`moveConfirm`).
      */
-    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string): Promise<boolean> => {
+    const send = async (move: Pick<MoveConfirmState, 'what' | 'to' | 'from' | 'title' | 'quiet'>, confirm?: string, publish?: boolean): Promise<boolean> => {
       const folders = api.folders;
       if (!folders) return false;
       const { what, to, from, title, quiet } = move;
@@ -351,7 +414,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       placeAt(what, to);
       try {
         if (confirm === undefined) await folders.move(what, to, from);
-        else await folders.move(what, to, from, { confirm });
+        else await folders.move(what, to, from, { confirm, ...(publish !== undefined ? { publish } : {}) });
       } catch (error) {
         placeAt(what, from);
         const code = errorCode(error);
@@ -369,6 +432,25 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
       return true;
+    };
+
+    /** One of the folder routes of this computer's library (`FolderApi.call`). */
+    const folderCall = <T>(route: Parameters<NonNullable<NonNullable<PageApi['folders']>['call']>>[0], init?: { query?: Record<string, string>; body?: unknown }): Promise<T> => {
+      const call = api.folders?.call;
+      if (!call) return Promise.reject(new Error('This library does not share folders.'));
+      return call.call(api.folders, route, init) as Promise<T>;
+    };
+    /** A folder update (description, home page, follow): the folder as the daemon answers it, or a notice why not. */
+    const updateFolder = async (folder: PageFolder, change: Parameters<NonNullable<PageApi['folders']>['update']>[1]): Promise<PageFolder | null> => {
+      if (!api.folders) return null;
+      try {
+        const saved = await api.folders.update(folder.id, change);
+        if (saved && saved.id) patchFolder(folder.id, saved);
+        return saved;
+      } catch (error) {
+        failed(error);
+        return null;
+      }
     };
 
     const pump = () => {
@@ -424,8 +506,11 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       folderDialog: null,
       said: '',
       folderLinks: typeof host.folderLink === 'function',
-      folderShare: typeof host.shareFolder === 'function',
+      folderShare: typeof host.shareFolder === 'function' || typeof api.folders?.call === 'function',
       moveConfirm: null,
+      localFolders: typeof api.folders?.call === 'function',
+      shareProgress: {},
+      sending: {},
 
       reload() {
         if (loading) return loading;
@@ -571,7 +656,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       watchEvents() {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const stop = api.events(
-          () => {
+          (event) => {
+            // A send of a folder moved on: its progress, not a reload (the folder changes come as `folders/changed`).
+            const sent = folderProgressOf(event);
+            if (sent) {
+              const all = get().shareProgress;
+              set({ shareProgress: { ...all, [sent.id]: { ...(all[sent.id] ?? {}), [sent.site]: sent.progress } }, ...(get().live ? {} : { live: true }) });
+              return;
+            }
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
             clearTimeout(timer);
             timer = setTimeout(() => void get().reload(), eventDelayMs);
@@ -725,6 +817,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           // Something went into it meanwhile: ask again, saying where what it holds goes.
           if (errorCode(error) === 'folder_not_empty') return set({ folderDialog: { kind: 'delete', id: folder.id, full: true } });
           set({ folderDialog: null });
+          if (errorCode(error) === 'folder_shared') {
+            void get().reload();
+            return get().showToast(t('fs.deleteShared', { name: folderLabel(folder, t) }), 'error');
+          }
           if (errorCode(error) === 'folder_stale') void get().reload();
           return get().showToast(deleteFailure(error, t, folderLabel(folder, t)), 'error');
         }
@@ -759,16 +855,118 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         return send({ what, to, from, title, quiet: options?.quiet === true });
       },
 
-      async confirmMove() {
+      async confirmMove(publish) {
         const waiting = get().moveConfirm;
         if (waiting === null || waiting.busy) return;
         set({ moveConfirm: { ...waiting, busy: true } });
-        await send(waiting, waiting.preview.digest);
+        await send(waiting, waiting.preview.digest, publish);
       },
       cancelMove: () => set({ moveConfirm: null }),
 
       shareFolder(folder) {
-        if (folderActs(folder, { share: typeof host.shareFolder === 'function', links: false }).share) host.shareFolder?.(folder);
+        if (!folderActs(folder, { share: get().folderShare, links: false }).share) return;
+        // A site's library shows the host's own dialog; this computer's shows the folder's sharing on the page.
+        if (typeof host.shareFolder === 'function') host.shareFolder(folder);
+        else if (get().localFolders) set({ folderDialog: { kind: 'share', id: folder.id }, menuFor: null, dialog: null });
+      },
+
+      takeShareStatus(status) {
+        const folder = status?.folder;
+        if (!folder || typeof folder.id !== 'string') return;
+        patchFolder(folder.id, folder);
+        const before = get().shareProgress[folder.id] ?? {};
+        const merged: Record<string, FolderShareProgress> = { ...before };
+        for (const [site, progress] of Object.entries(status.progress ?? {})) {
+          const kept = newerProgress(before[site], progress);
+          if (kept) merged[site] = kept;
+        }
+        set({ shareProgress: { ...get().shareProgress, [folder.id]: merged } });
+      },
+
+      async describeFolder(folder, text) {
+        if (!api.folders) return null;
+        const checked = folderDescription(text);
+        if ('problem' in checked) return checked.problem === 'too_long' ? t('fs.describeLong', { max: String(FOLDER_DESCRIPTION_MAX) }) : t('fs.describeChars');
+        if (checked.description === (folder.description ?? '')) {
+          set({ folderDialog: null });
+          return null;
+        }
+        try {
+          const saved = await api.folders.update(folder.id, { description: checked.description });
+          patchFolder(folder.id, saved && saved.id ? saved : { description: checked.description });
+        } catch (error) {
+          return t('action.failed', { message: (error as Error).message });
+        }
+        set({ folderDialog: null });
+        get().showToast(t('fs.described'));
+        return null;
+      },
+
+      async setFolderHome(folder, artifact) {
+        const saved = await updateFolder(folder, { home: artifact ? artifact.id : null });
+        if (!saved) return;
+        get().showToast(artifact ? t('fs.homeSet', { title: artifact.title, folder: folderLabel(folder, t) }) : t('fs.homeUnset', { folder: folderLabel(folder, t) }));
+      },
+
+      async setFolderFollow(folder, follow) {
+        if (folder.follow === follow) return;
+        const saved = await updateFolder(folder, { follow });
+        if (saved) get().showToast(t('fs.followSet', { name: folderLabel(folder, t), what: t(`fs.follow.${follow}`) }));
+      },
+
+      async setExcluded(folder, site, artifact, exclude) {
+        try {
+          const status = await folderCall<FolderShareStatus>('folders.share.exclude', { body: { id: folder.id, site, [exclude ? 'exclude' : 'include']: [artifact.id] } });
+          get().takeShareStatus(status);
+          const words = { title: artifact.title, folder: folderLabel(folder, t), site: siteLabel(t, site) };
+          get().showToast(exclude ? t('fs.excludedDone', words) : t('fs.includedDone', words));
+        } catch (error) {
+          failed(error);
+        }
+      },
+
+      async sendFolder(folder, site) {
+        const key = `${folder.id} ${site}`;
+        if (get().sending[key]) return;
+        set({ sending: { ...get().sending, [key]: true } });
+        try {
+          const status = await folderCall<FolderShareStatus>('folders.share', { body: { id: folder.id, site, update: true } });
+          get().takeShareStatus(status);
+          get().showToast(t('fs.sent', { site: siteLabel(t, site) }));
+        } catch (error) {
+          get().showToast(t('fs.failed', { error: (error as Error).message }), 'error');
+        } finally {
+          const { [key]: _done, ...rest } = get().sending;
+          set({ sending: rest });
+        }
+      },
+
+      async folderFromProject(project) {
+        const folders = api.folders;
+        if (!folders || !get().localFolders) return;
+        const checked = folderName(projectName(project));
+        const name = 'problem' in checked ? t('folder.untitled') : checked.name;
+        let made: PageFolder;
+        try {
+          made = await folders.create(name, null, { source: { kind: 'project', project }, follow: 'suggest' });
+        } catch (error) {
+          get().showToast(t('fs.fromProjectFailed', { project: projectName(project), message: (error as Error).message }), 'error');
+          return;
+        }
+        // The project's filter goes with it: the folder's page lists what it holds.
+        set({ folders: [...get().folders.filter((f) => f.id !== made.id), made], filters: { ...NO_FILTERS, sort: get().filters.sort }, query: '' });
+        await get().reload();
+        get().openFolder(made.id);
+        get().showToast(t('fs.fromProjectDone', { project: projectName(project), name: folderLabel(made, t) }));
+      },
+
+      async copyUrl(url) {
+        try {
+          await host.copy(url);
+          get().showToast(t('toast.copied'));
+        } catch (error) {
+          failed(error);
+        }
       },
 
       async copyFolderLink(folder) {

@@ -41,7 +41,10 @@ import { UpdatePanel } from '../updates.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { Dialog } from './Dialog.tsx';
 import { Menu, SubMenu } from './Menu.tsx';
-import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { FolderSharingDialog } from './FolderSharing.tsx';
+import { FolderStrips } from './FolderStrips.tsx';
+import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
 import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
 import { ago, useNow } from '../time.ts';
@@ -94,7 +97,7 @@ function ChoiceItem({ label, on, count, onPick }: { label: string; on: boolean; 
   );
 }
 
-function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose }: {
+function FilterMenu({ anchor, filters, setFilters, types, counts, projects, sites, t, onClose, onFolderFromProject }: {
   anchor: HTMLElement;
   filters: Filters;
   setFilters(next: Filters): void;
@@ -106,8 +109,11 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
   sites: Map<string, number>;
   t: Translate;
   onClose(): void;
+  /** This computer's library: makes a folder of the one project chosen (its source) and opens it. */
+  onFolderFromProject?(project: string): void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const oneProject = filters.projects.length === 1 && filters.projects[0] !== NO_PROJECT ? filters.projects[0]! : null;
   const titleOf = (id: string) => typeLabel(t, id, types.find((type) => type.id === id)?.title);
   const typeValue = filters.types.length === 0 ? t('filter.any') : filters.types.length === 1 ? titleOf(filters.types[0]!) : t('filter.some', { count: String(filters.types.length) });
   const projectLabel = (choice: ProjectChoice) => (choice.project === NO_PROJECT ? t('filter.noProject') : choice.label);
@@ -210,6 +216,24 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
             <span className="oa-menu-label">{t('filter.clear')}</span>
           </button>
         )}
+        {oneProject !== null && onFolderFromProject && (
+          <>
+            <div className="oa-menu-rule" role="separator" />
+            <button
+              type="button"
+              className="oa-menu-item"
+              role="menuitem"
+              data-testid="folder-from-project"
+              onClick={() => {
+                onClose();
+                onFolderFromProject(oneProject);
+              }}
+            >
+              <Icon d={ICON.folderPlus} />
+              <span className="oa-menu-label">{t('fs.fromProject')}</span>
+            </button>
+          </>
+        )}
       </div>
     </Menu>
   );
@@ -234,6 +258,7 @@ function ActionsMenu({
   extra = [],
   onExtra,
   move,
+  inFolder,
 }: {
   anchor: HTMLElement;
   artifact: PageArtifact;
@@ -244,6 +269,11 @@ function ActionsMenu({
   onExtra?: (action: CardAction) => void;
   /** Move to, with the host's folders: a panel beside the menu, or a dialog on a narrow page. */
   move?: { narrow: boolean; panel: ReactNode; openDialog(): void };
+  /**
+   * This computer's library, for an artifact in a folder: making it the folder's home page (or not), and leaving it out
+   * of the shares of its folder and those above (or putting it back).
+   */
+  inFolder?: { home: 'set' | 'unset' | null; onHome(): void; shares: Array<{ key: string; label: string; excluded: boolean; run(): void }> };
 }) {
   const [open, setOpen] = useState<string | null>(null);
   // What the person's role does not allow is left out, and so are its keys (a site's library; on this computer's own
@@ -284,6 +314,19 @@ function ActionsMenu({
             {move.panel}
           </SubMenu>
         ))}
+      {inFolder && (inFolder.home !== null || inFolder.shares.length > 0) && <div className="oa-menu-rule" role="separator" />}
+      {inFolder?.home && (
+        <button type="button" className="oa-menu-item" role="menuitem" data-testid={inFolder.home === 'set' ? 'folder-home-set' : 'folder-home-unset'} onMouseEnter={() => setOpen(null)} onClick={inFolder.onHome}>
+          <Icon d={ICON.folder} />
+          <span className="oa-menu-label">{t(inFolder.home === 'set' ? 'fs.setHome' : 'fs.unsetHome')}</span>
+        </button>
+      )}
+      {inFolder?.shares.map((share) => (
+        <button key={share.key} type="button" className="oa-menu-item" role="menuitem" data-testid={share.excluded ? 'folder-include' : 'folder-exclude'} onMouseEnter={() => setOpen(null)} onClick={share.run}>
+          <Icon d={ICON.share} />
+          <span className="oa-menu-label">{share.label}</span>
+        </button>
+      ))}
       {extra.map((action) => (
         <button key={action.id} type="button" className="oa-menu-item" role="menuitem" data-action={action.id} onMouseEnter={() => setOpen(null)} onClick={() => onExtra?.(action)}>
           <Icon d={action.icon ?? ''} />
@@ -551,6 +594,20 @@ interface ItemProps {
   place?: string;
   /** With the host's folders: what lets it be dragged onto a folder. */
   drag?: MoveDrag;
+  /** On a folder's page of this computer's library: the folder's home page, or left out of every share of the folder. */
+  mark?: 'home' | 'excluded' | null;
+}
+
+/** An artifact's mark on a folder's page: Home page, or Not shared (left out of the folder's shares). */
+function FolderItemMark({ mark, t }: { mark: ItemProps['mark']; t: Translate }) {
+  if (!mark) return null;
+  return (
+    <>
+      <span className="oa-fs-mark" data-mark={mark} data-testid="artifact-folder-mark">
+        {t(mark === 'home' ? 'fs.homeMark' : 'fs.excludedMark')}
+      </span>{' '}
+    </>
+  );
 }
 
 /** A card's or a row's drag attributes, with the host's folders. */
@@ -584,7 +641,7 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
@@ -605,6 +662,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           <span className="oa-text">
             <span className="oa-name">{artifact.title}</span>
             <span className="oa-meta">
+              <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
@@ -620,7 +678,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag }: ItemProps) {
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
   const busy = opening === artifact.id;
   return (
     <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
@@ -632,6 +690,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             t('card.opening')
           ) : (
             <>
+              <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
@@ -839,6 +898,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const folderLinks = usePage((s) => s.folderLinks);
   const folderShare = usePage((s) => s.folderShare);
   const moveConfirm = usePage((s) => s.moveConfirm);
+  const localFolders = usePage((s) => s.localFolders);
   const index = useMemo(() => folderIndex(folders), [folders]);
   const current = folderAt === null ? undefined : index.byId.get(folderAt);
   /** Whether the library says who can open a folder (a site's): then a folder not shared is marked Only you. */
@@ -855,6 +915,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const {
     reload, watchEvents, watchThumbnails, setFilters, setQuery, setLayout, openDialog, closeDialog, open, create, pin, rename, copyLink, share, remove,
     openFolder, openFolderDialog, closeFolderDialog, createFolder, renameFolder, pinFolder, removeFolder, move, copyFolderLink, shareFolder, confirmMove, cancelMove,
+    describeFolder, setFolderHome, setFolderFollow, setExcluded, folderFromProject,
   } = usePage((s) => s);
   // The card of the tile the pointer rests on, and the timer that shows or hides it.
   const [peek, setPeek] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -993,7 +1054,36 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const actionsFor = popup?.kind === 'actions' ? artifacts.find((a) => a.id === popup.id) : undefined;
   const dialogFor = dialog ? artifacts.find((a) => a.id === dialog.id) : undefined;
   const folderFor = popup?.kind === 'folder' ? index.byId.get(popup.id) : undefined;
-  const dialogFolder = folderDialog && (folderDialog.kind === 'rename' || folderDialog.kind === 'delete') ? index.byId.get(folderDialog.id) : undefined;
+  const dialogFolder = folderDialog && folderDialog.kind !== 'new' && folderDialog.kind !== 'move' ? index.byId.get(folderDialog.id) : undefined;
+  /** What an artifact's menu offers about the folder it is in ({@link folderItemActs}). */
+  const inFolderActs = (artifact: PageArtifact) => {
+    const found = folderItemActs(artifact, index.byId, localFolders);
+    if (!found) return undefined;
+    const { folder, home, shares: acts } = found;
+    const many = acts.length > 1;
+    return {
+      home,
+      onHome: () => {
+        setPopup(null);
+        void setFolderHome(folder, folder.home === artifact.id ? null : artifact);
+      },
+      shares: acts.map((act) => {
+        const owner = index.byId.get(act.folder)!;
+        const site = siteLabel(t, act.site);
+        return {
+          key: `${act.folder} ${act.site}`,
+          excluded: act.excluded,
+          label: act.excluded ? (many ? t('fs.includeOn', { site }) : t('fs.includeItem')) : many ? t('fs.excludeOn', { site }) : t('fs.exclude'),
+          run: () => {
+            setPopup(null);
+            void setExcluded(owner, act.site, artifact, !act.excluded);
+          },
+        };
+      }),
+    };
+  };
+  /** On a folder's page: an artifact's mark ({@link folderItemMark}). */
+  const markOf = (artifact: PageArtifact): ItemProps['mark'] => (inFolder ? folderItemMark(artifact, current, index.byId, localFolders) : null);
   const peekTile = peek === null ? undefined : tiles.find((tile) => tile.id === peek.id);
 
   const itemProps = (artifact: PageArtifact): ItemProps => ({
@@ -1007,6 +1097,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     menuOpen: popup?.kind === 'actions' && popup.id === artifact.id,
     onMenu: (a, anchor) => setPopup((p) => (p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, id: a.id })),
     ...(hasFolders ? { drag } : {}),
+    mark: markOf(artifact),
   });
 
   const onFolderMenu = (folder: PageFolder, anchor: HTMLElement) =>
@@ -1303,6 +1394,12 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
                   </div>
                   {tools}
                 </div>
+                {current.description && (
+                  <p className="oa-fs-description" data-testid="folder-description" dir="auto">
+                    {current.description}
+                  </p>
+                )}
+                {localFolders && <FolderStrips folder={current} byId={index.byId} t={t} />}
               </>
             )
           ) : (
@@ -1424,7 +1521,20 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           )}
         </div>
       </div>
-      {popup?.kind === 'filter' && <FilterMenu anchor={popup.anchor} filters={filters} setFilters={(next) => setFilters(next)} types={filterTypes} counts={counts} projects={projects} sites={sites} t={t} onClose={closePopup} />}
+      {popup?.kind === 'filter' && (
+        <FilterMenu
+          anchor={popup.anchor}
+          filters={filters}
+          setFilters={(next) => setFilters(next)}
+          types={filterTypes}
+          counts={counts}
+          projects={projects}
+          sites={sites}
+          t={t}
+          onClose={closePopup}
+          {...(localFolders && newFolders ? { onFolderFromProject: (project: string) => void folderFromProject(project) } : {})}
+        />
+      )}
       {popup?.kind === 'create' && (
         <CreateMenu
           anchor={popup.anchor}
@@ -1458,6 +1568,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           extra={cardActions}
+          {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
           {...(hasFolders
             ? {
                 move: {
@@ -1541,6 +1652,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           pinToSidebar={pinToSidebar}
           links={folderLinks}
           share={folderShare}
+          local={localFolders}
+          onFollow={(follow) => void setFolderFollow(folderFor, follow)}
           onClose={closePopup}
           act={(what: FolderAct) => {
             setPopup(null);
@@ -1549,6 +1662,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
             else if (what === 'copy') void copyFolderLink(folderFor);
             else if (what === 'share') shareFolder(folderFor);
             else if (what === 'rename') openFolderDialog({ kind: 'rename', id: folderFor.id });
+            else if (what === 'describe') openFolderDialog({ kind: 'describe', id: folderFor.id });
             else if (what === 'move') openFolderDialog({ kind: 'move', what: { kind: 'folder', id: folderFor.id } });
             else openFolderDialog({ kind: 'delete', id: folderFor.id });
           }}
@@ -1582,6 +1696,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
         <FolderDeleteDialog
           folder={dialogFolder}
           full={folderDialog.full === true || folderHolds(dialogFolder.id, folders, artifacts)}
+          blocked={localFolders && deleteBlocked(folders, dialogFolder.id)}
+          onSharing={() => openFolderDialog({ kind: 'share', id: dialogFolder.id })}
           parent={index.byId.get(index.parentOf(dialogFolder.id) ?? '')}
           t={t}
           returnFocus={dialogAnchor.current}
@@ -1589,6 +1705,10 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           onDelete={() => removeFolder(dialogFolder)}
         />
       )}
+      {folderDialog?.kind === 'describe' && dialogFolder && (
+        <FolderDescribeDialog folder={dialogFolder} t={t} returnFocus={dialogAnchor.current} onClose={closeFolderDialog} onSave={(text) => describeFolder(dialogFolder, text)} />
+      )}
+      {folderDialog?.kind === 'share' && dialogFolder && <FolderSharingDialog t={t} folder={dialogFolder} onClose={closeFolderDialog} />}
       {folderDialog?.kind === 'move' && (
         <MoveDialog
           what={folderDialog.what}
@@ -1611,7 +1731,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           returnFocus={dialogAnchor.current}
           onClose={cancelMove}
-          onConfirm={() => void confirmMove()}
+          onConfirm={(publish) => void confirmMove(publish)}
         />
       )}
       {hasFolders && <MoveSaid />}

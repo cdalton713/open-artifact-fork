@@ -2,7 +2,8 @@
  * `@openartifactsai/library-page/library`: what a host's server and the library page share, with no DOM or React in it.
  * The shapes the page reads and the error a host's route throws (routes.ts), the Library API's answers made into them
  * (shape.ts), the release notes read out of CHANGELOG.md (changelog.ts), how each type's thumbnail is taken
- * (capture.ts), and the routes the settings view may call (settings-routes.ts).
+ * (capture.ts), the routes the settings view may call (settings-routes.ts), and those a folder of this computer's library
+ * calls for its suggestions and its sharing (folder-routes.ts).
  */
 export { errorCode, errorPreview, isNewer, latestOf, movePreview, RouteError, type ArtifactList, type DeleteAnswer, type FolderList, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type PageShare, type TypeTile } from './routes.ts';
 export { artifactList, deleteAnswer, folderList, importedView, openAnswer, pageView, thumbnailStamp, typeTiles } from './shape.ts';
@@ -19,3 +20,4 @@ export {
 } from './changelog.ts';
 export { areaScript, captureRecipe, type CaptureRecipe } from './capture.ts';
 export { SETTINGS_ROUTES, settingsRouteOf, type SettingsRoute } from './settings-routes.ts';
+export { FOLDER_ROUTES, folderRouteOf, type FolderRoute } from './folder-routes.ts';

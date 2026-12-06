@@ -6,6 +6,7 @@
  * or React, so the tests run them in Node.
  */
 import type { FolderMovePreview } from '@openartifactsai/protocol';
+import { sitePreviewWords } from './folder-sharing.ts';
 import type { Translate } from './i18n.ts';
 import type { PageArtifact, PageFolder } from './library/routes.ts';
 
@@ -44,8 +45,9 @@ export interface FolderActs {
 }
 
 /**
- * A folder's actions by its `can`; Share needs the host's `shareFolder` and a folder the person may share (`share`) or
- * one that is shared already (anyone it is shared with sees who has it); Copy link needs the host's `folderLink`.
+ * A folder's actions by its `can`; Share needs the host's `shareFolder` (or, on this computer's library, the folder
+ * routes that share one) and a folder the person may share (`share`) or one that is shared already (anyone it is
+ * shared with sees who has it); Copy link needs the host's `folderLink`.
  */
 export function folderActs(folder: Pick<PageFolder, 'can' | 'shared'>, host: { share: boolean; links: boolean }): FolderActs {
   const can = folder.can;
@@ -65,9 +67,11 @@ export const isTheirs = (folder: Pick<PageFolder, 'owner'>): boolean => folder.o
 
 /**
  * Whether the library says who can open its folders: a site's does (roles, or a folder shared), this computer's own
- * does not (no roles, nothing shared), and then no folder is marked Only you.
+ * does not (no roles; a folder shared to a site from here is marked Shared, the others nothing), and then no folder is
+ * marked Only you. This computer's folders always say `follow`.
  */
-export const sharingKnown = (folders: readonly Pick<PageFolder, 'role' | 'shared'>[]): boolean => folders.some((f) => f.role !== undefined || f.shared);
+export const sharingKnown = (folders: readonly Pick<PageFolder, 'role' | 'shared' | 'follow'>[]): boolean =>
+  folders.some((f) => f.role !== undefined || (f.shared && f.follow === undefined));
 
 /** Who can open a folder, as its mark says: other people too (`shared`), or only the person (`private`). */
 export type FolderAccess = 'shared' | 'private';
@@ -104,6 +108,11 @@ export interface PreviewWords {
   /** Sentences, one paragraph each. */
   body: string[];
   confirm: string;
+  /**
+   * This computer's library, when something joins a shared folder: the second button, which moves without sending
+   * (`publish: false`); `confirm` then moves and sends. Absent: one button.
+   */
+  only?: string;
 }
 
 /** `1 person`, `{n} people`. */
@@ -117,6 +126,15 @@ const peopleWords = (count: number, t: Translate) => (count === 1 ? t('move.pers
 export function previewWords(preview: FolderMovePreview, kind: 'artifact' | 'folder', what: string, t: Translate, stale = false): PreviewWords {
   const body: string[] = [];
   if (stale) body.push(t('move.stale'));
+  // This computer's library names the sites the move publishes it to, or takes it off.
+  if (preview.sites !== undefined) {
+    const words = sitePreviewWords(preview, t);
+    body.push(...words.body);
+    if (body.length === (stale ? 1 : 0)) body.push(t('move.changes'));
+    const title = t('move.confirmTitle', { what });
+    if (!words.joins) return { title, body, confirm: t(kind === 'artifact' ? 'move.confirmArtifact' : 'move.confirmFolder') };
+    return { title, body, confirm: t('move.share'), only: t('move.only') };
+  }
   const { gains, loses } = preview;
   if (gains.people > 0 || gains.link) {
     const who =

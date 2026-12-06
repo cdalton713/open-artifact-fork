@@ -10,7 +10,7 @@
  * the pointer is over it. A drop where it cannot go says why; where it is already, nothing. Touch and the keyboard
  * have Move to.
  */
-import { folderName, type FolderLimits } from '@openartifactsai/protocol';
+import { FOLDER_DESCRIPTION_MAX, FOLDER_FOLLOWS, folderName, type FolderFollow, type FolderLimits } from '@openartifactsai/protocol';
 import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FolderMovePreview } from '@openartifactsai/protocol';
 import { accessWords, folderActs, previewWords, type FolderAccess } from '../access.ts';
@@ -23,7 +23,8 @@ import { Icon, ICON, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
 import { since } from '../time.ts';
 import { Dialog } from './Dialog.tsx';
-import { ITEMS, Menu } from './Menu.tsx';
+import { sourceName } from '../folder-sharing.ts';
+import { ITEMS, Menu, SubMenu } from './Menu.tsx';
 
 /** A folder's mark: a filled folder. */
 export function FolderMark({ size = 28 }: { size?: number }) {
@@ -381,24 +382,31 @@ function FolderMoreButton({ folder, t, menuOpen, onMenu, extra }: { folder: Page
 
 // ---------- the folder's menu ----------
 
-export type FolderAct = 'pin' | 'rename' | 'move' | 'share' | 'copy' | 'delete';
+export type FolderAct = 'pin' | 'rename' | 'describe' | 'move' | 'share' | 'copy' | 'delete';
 
 /**
- * A folder's menu: pin, rename, move, share (with the host's dialog), copy its link (when the host has one), delete.
- * What the folder's `can` does not allow is left out ({@link folderActs}); pinning is the person's own, always there.
+ * A folder's menu: pin, rename, its description, move, share (the host's dialog, or the
+ * folder's sharing on this computer), copy its link (when the host has one), what it does with its source's new
+ * artifacts (a folder of a project or a session, on this computer), delete. What the folder's `can` does not allow is
+ * left out ({@link folderActs}); pinning is the person's own, always there.
  */
-export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, onClose, act }: {
+export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, local = false, onClose, act, onFollow }: {
   anchor: HTMLElement;
   folder: PageFolder;
   t: Translate;
   pinToSidebar: boolean;
   links: boolean;
-  /** The host shares folders ({@link PageHost.shareFolder}). */
+  /** The host shares folders ({@link PageHost.shareFolder}), or the page does (this computer's library). */
   share: boolean;
+  /** This computer's library: a folder of a source says what it does with its new artifacts. (A description is anyone's who may rename it.) */
+  local?: boolean;
   onClose(): void;
   act(what: FolderAct): void;
+  onFollow?(follow: FolderFollow): void;
 }) {
   const acts = folderActs(folder, { share, links });
+  const [open, setOpen] = useState<string | null>(null);
+  const follow = folder.follow ?? 'suggest';
   const pin = folder.pinned ? (pinToSidebar ? 'folder.unpinSidebar' : 'action.unpin') : pinToSidebar ? 'folder.pinSidebar' : 'action.pin';
   const item = (what: FolderAct, icon: ReactNode | string, label: string, opts: { dialog?: boolean; danger?: boolean } = {}) => (
     <button
@@ -418,9 +426,38 @@ export function FolderMenu({ anchor, folder, t, pinToSidebar, links, share, onCl
     <Menu anchor={anchor} label={t('folder.moreOptions', { name: folderLabel(folder, t) })} onClose={onClose}>
       {item('pin', ICON.pin, t(pin))}
       {acts.rename && item('rename', ICON.rename, t('action.rename'), { dialog: true })}
+      {acts.rename && item('describe', ICON.info, t('fs.describe'), { dialog: true })}
       {acts.move && item('move', ICON.moveTo, t('folder.moveToDialog'), { dialog: true })}
-      {acts.share && item('share', ICON.share, t('action.share'), { dialog: true })}
+      {acts.share && item('share', ICON.share, local ? t('fs.openSharing') : t('action.share'), { dialog: true })}
       {acts.copy && item('copy', ICON.link, t('action.copy'))}
+      {local && folder.source && onFollow && acts.rename && (
+        <SubMenu id="follow" label={t('fs.follow', { source: sourceName(folder.source, t) })} value={t(`fs.follow.${follow}`)} open={open} setOpen={setOpen} icon={ICON.refresh} testId="folder-follow" panelClass="oa-fs-follow-menu">
+          {FOLDER_FOLLOWS.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              className="oa-menu-item"
+              role="menuitemradio"
+              aria-checked={choice === follow}
+              data-follow={choice}
+              onClick={() => {
+                onClose();
+                onFollow(choice);
+              }}
+            >
+              <span className="oa-menu-label">
+                {t(`fs.follow.${choice}`)}
+                <span className="oa-fs-menu-about">{t(`fs.follow.${choice}About`)}</span>
+              </span>
+              {choice === follow && (
+                <span className="oa-tick">
+                  <Icon d={ICON.tick} />
+                </span>
+              )}
+            </button>
+          ))}
+        </SubMenu>
+      )}
       {acts.delete && <div className="oa-menu-rule" role="separator" />}
       {acts.delete && item('delete', ICON.trash, t('folder.delete'), { dialog: true, danger: true })}
     </Menu>
@@ -870,10 +907,90 @@ export function FolderNameDialog({ t, title, initial, submit, busyWord, returnFo
   );
 }
 
+/** A folder's description (this computer's library): plain text, checked as the daemon does, Save. */
+export function FolderDescribeDialog({ folder, t, returnFocus, onClose, onSave }: {
+  folder: PageFolder;
+  t: Translate;
+  returnFocus: HTMLElement | null;
+  onClose(): void;
+  /** Answers what went wrong, or null when it is saved (the store closes the dialog). */
+  onSave(text: string): Promise<string | null>;
+}) {
+  const [text, setText] = useState(folder.description ?? '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+  const title = t('fs.describeTitle', { name: folderLabel(folder, t) });
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+  return (
+    <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-describe-dialog">
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy) return;
+          setBusy(true);
+          void onSave(text).then((problem) => {
+            setBusy(false);
+            if (problem !== null) {
+              setError(problem);
+              requestAnimationFrame(() => field.current?.focus());
+            }
+          });
+        }}
+      >
+        <h2>{title}</h2>
+        <label className="oa-field-label" htmlFor={`${id}-text`}>
+          {t('fs.describeLabel')}
+        </label>
+        <textarea
+          ref={field}
+          id={`${id}-text`}
+          className="oa-fs-textarea"
+          value={text}
+          dir="auto"
+          maxLength={FOLDER_DESCRIPTION_MAX * 2}
+          disabled={busy}
+          data-testid="folder-describe-field"
+          aria-describedby={`${id}-hint${error ? ` ${id}-error` : ''}`}
+          {...(error ? { 'aria-invalid': true } : {})}
+          onChange={(event) => {
+            setText(event.target.value);
+            setError('');
+          }}
+        />
+        <p id={`${id}-hint`} className="oa-fs-hint">
+          {t('fs.describeHint')}
+        </p>
+        {error && (
+          <p id={`${id}-error`} className="oa-field-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="oa-dialog-actions">
+          <button type="button" className="oa-btn" disabled={busy} onClick={onClose}>
+            {t('dialog.cancel')}
+          </button>
+          <button type="submit" className="oa-btn" data-primary="true" data-testid="folder-describe-save" disabled={busy}>
+            {t('fs.describeSave')}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /** Asks before a folder is deleted, saying where what it holds goes. Cancel has the keyboard. */
-export function FolderDeleteDialog({ folder, full, parent, t, returnFocus, onClose, onDelete }: {
+export function FolderDeleteDialog({ folder, full, blocked = false, parent, t, returnFocus, onClose, onDelete, onSharing }: {
   folder: PageFolder;
   full: boolean;
+  /** This computer's library: it, or a folder in it, is shared to a site, so it is not deleted until that stops. */
+  blocked?: boolean;
+  /** Opens the folder's sharing (with `blocked`). */
+  onSharing?(): void;
   /** The folder it is in (what it holds goes there); undefined at the top level. */
   parent: PageFolder | undefined;
   t: Translate;
@@ -882,6 +999,26 @@ export function FolderDeleteDialog({ folder, full, parent, t, returnFocus, onClo
   onDelete(): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  if (blocked) {
+    const name = folderLabel(folder, t);
+    const title = t('fs.deleteSharedTitle', { name });
+    return (
+      <Dialog label={title} onClose={onClose} returnFocus={returnFocus} testId="folder-delete-dialog">
+        <h2>{title}</h2>
+        <p data-testid="folder-delete-shared">{t('fs.deleteShared', { name })}</p>
+        <div className="oa-dialog-actions">
+          <button type="button" className="oa-btn" onClick={onClose}>
+            {t('dialog.close')}
+          </button>
+          {onSharing && folder.shares && Object.keys(folder.shares).length > 0 && (
+            <button type="button" className="oa-btn" data-primary="true" data-testid="folder-delete-sharing" onClick={onSharing}>
+              {t('fs.openSharing')}
+            </button>
+          )}
+        </div>
+      </Dialog>
+    );
+  }
   const title = t('folder.deleteTitle', { name: folderLabel(folder, t) });
   return (
     <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-delete-dialog">
@@ -909,9 +1046,10 @@ export function FolderDeleteDialog({ folder, full, parent, t, returnFocus, onClo
 }
 
 /**
- * Asks before a move changes who can open what moves (a site's library answered `move_preview_required`): who gains
- * and who loses access, from the preview ({@link previewWords}). Cancel has the keyboard; the move button sends it
- * again with the preview's digest.
+ * Asks before a move changes who can open what moves (the library answered `move_preview_required`): on a site's
+ * library who gains and who loses access, on this computer's the sites it is shared to or taken off, from the preview
+ * ({@link previewWords}). Cancel has the keyboard; the move button sends it again with the preview's digest. When
+ * something joins a shared folder on this computer, Move and share sends it now and Move only leaves it to wait.
  */
 export function MoveConfirmDialog({ kind, what, preview, stale, busy, t, returnFocus, onClose, onConfirm }: {
   kind: 'artifact' | 'folder';
@@ -923,7 +1061,8 @@ export function MoveConfirmDialog({ kind, what, preview, stale, busy, t, returnF
   t: Translate;
   returnFocus: HTMLElement | null;
   onClose(): void;
-  onConfirm(): void;
+  /** `publish`: this computer's library, Move and share (true) or Move only (false); undefined with one button. */
+  onConfirm(publish?: boolean): void;
 }) {
   const words = previewWords(preview, kind, what, t, stale);
   return (
@@ -935,10 +1074,15 @@ export function MoveConfirmDialog({ kind, what, preview, stale, busy, t, returnF
         </p>
       ))}
       <div className="oa-dialog-actions">
-        <button type="button" className="oa-btn" disabled={busy} onClick={onClose}>
+        <button type="button" className="oa-btn" disabled={busy} data-testid="move-cancel" onClick={onClose}>
           {t('dialog.cancel')}
         </button>
-        <button type="button" className="oa-btn" data-primary="true" disabled={busy} onClick={onConfirm}>
+        {words.only !== undefined && (
+          <button type="button" className="oa-btn" disabled={busy} data-testid="move-only" onClick={() => onConfirm(false)}>
+            {words.only}
+          </button>
+        )}
+        <button type="button" className="oa-btn" data-primary="true" disabled={busy} data-testid="move-confirm" onClick={() => onConfirm(words.only !== undefined ? true : undefined)}>
           {words.confirm}
         </button>
       </div>

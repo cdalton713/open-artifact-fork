@@ -14,7 +14,10 @@ export const routeUrl = (path: string, params?: Record<string, string>): string 
 async function call<T>(path: string, params: Record<string, string>, init: RequestInit = { method: 'POST' }): Promise<T> {
   const response = await fetch(routeUrl(path, params), init);
   const body = (await response.json().catch(() => ({}))) as T & { error?: unknown; code?: unknown };
-  if (!response.ok) throw new RouteError(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`, typeof body.code === 'string' ? body.code : undefined);
+  if (!response.ok) {
+    const preview = (body as { preview?: unknown }).preview;
+    throw new RouteError(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`, typeof body.code === 'string' ? body.code : undefined, preview !== undefined ? { preview } : undefined);
+  }
   return body;
 }
 
@@ -26,10 +29,25 @@ const post = <T,>(path: string, body: unknown) => call<T>(path, {}, { method: 'P
 /** The library's folders, through the folder routes (src/server/routes.ts). */
 export const httpFolders: FolderApi = {
   list: () => call<FolderList>(PATHS.folders, {}, { cache: 'no-store' }),
-  create: (name, parentId) => post<PageFolder>(PATHS.foldersCreate, { name, parentId }),
+  create: (name, parentId, options) => post<PageFolder>(PATHS.foldersCreate, { name, parentId, ...(options ?? {}) }),
   update: (id, patch, etag) => post<PageFolder>(PATHS.foldersUpdate, { id, ...patch, ...(etag ? { etag } : {}) }),
   remove: async (id, options) => void (await post(PATHS.foldersDelete, { id, ...(options?.etag ? { etag: options.etag } : {}), ...(options?.contents ? { contents: options.contents } : {}) })),
-  move: async (what, to, from) => void (await post(PATHS.foldersMove, { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) })),
+  move: async (what, to, from, options) =>
+    void (await post(PATHS.foldersMove, {
+      kind: what.kind,
+      id: what.id,
+      to,
+      ...(from !== undefined ? { from } : {}),
+      ...(options?.confirm !== undefined ? { confirm: options.confirm } : {}),
+      ...(options?.publish !== undefined ? { publish: options.publish } : {}),
+    })),
+  // A folder's suggestions and sharing, through the folder-call route.
+  call: <T,>(route: string, init?: { query?: Record<string, string>; body?: unknown }) =>
+    call<T>(PATHS.folderCall, { route }, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...(init?.query ? { query: init.query } : {}), ...(init?.body !== undefined ? { body: init.body } : {}) }),
+    }),
 };
 
 /** The routes over `fetch`. */
@@ -63,7 +81,16 @@ export const httpApi: PageApi = {
   events(onEvent, onError) {
     if (typeof EventSource === 'undefined') return null;
     const source = new EventSource(routeUrl(PATHS.events));
-    source.onmessage = () => onEvent();
+    // Each event's data goes with it (a folder's share progress is read from it); one that is not JSON goes as nothing.
+    source.onmessage = (message: MessageEvent) => {
+      let event: unknown;
+      try {
+        event = typeof message.data === 'string' && message.data ? JSON.parse(message.data) : undefined;
+      } catch {
+        event = undefined;
+      }
+      onEvent(event);
+    };
     source.onerror = () => onError();
     return () => source.close();
   },

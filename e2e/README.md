@@ -641,6 +641,29 @@ it. Nothing calls claude.ai.
 - The domain member: greyed, "No longer has access: this site does not share with whole domains now", no role menu, only Remove; Remove (asked) takes them off at the host.
 - With `OA_E2E_SHOTS=<folder>`, pictures of the panel go there.
 
+**The Share panel of an artifact in shared library folders** (`shell-share-folders.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home whose official site is the fake share service with folders (`lib/fake-share-server.mjs`, `folders: true`; its discovery says `snapshot.folders`), signed in as the command line does. "Harbour guide" holds the Lighthouse and the folder "Coast walk", which holds the Tide chart; both folders are shared as snapshots. The Tide chart was shared on its own first (the service has it as `link`); the Lighthouse went up with its folder (`folder`).
+- The Tide chart's card: "In the folder “Coast walk” and 1 more" (the nearest folder first), a link to `/#folder/<id>` that opens the library on that folder, and the switch "Its own link", on.
+- Stop sharing asks "Stop everywhere" or "Keep it in its folders"; kept, the service has it as `folder`, the card is still shared and the switch is off ("Reached only through its folders."); the switch on gives it its own link again (`link`).
+- The Lighthouse: "In the folder “Harbour guide”", its address inside the folder, the switch off; Stop has one choice, Stop everywhere, and says it leaves its folders too; Cancel changes nothing.
+- In Chinese: 在文件夹「Coast walk」里（还有 1 个） and 独立链接.
+- With `OA_E2E_SHOTS=<folder>`, `panel-folder-line.png`, `panel-stop-question.png` and `panel-folder-line-zh.png` go there.
+
+**Sharing library folders from the library page** (`home-folder-sharing.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home whose official site takes folders both ways: as snapshots on the fake share service (`lib/fake-share-server.mjs`, `folders: true`) and live on a fake Link host (`packages/daemon/test/fake-host.ts`, `folders` and `pages` on) named by the discovery document's `live.api`. Signed in for each way as the command line does. "Harbour guide" holds the Lighthouse and the folder "Coast walk" (the Tide chart); "Night ferries" holds the Lantern list and the folder "Stars"; two artifacts are made in a second workspace, the project "garden".
+- **Share** on the folder's page opens its sharing: the site's card, not shared; **Share** asks first. The confirmation offers Live and Snapshots, says the subfolder goes with it, and (snapshots picked) shares; while the service holds the uploads the card shows the upload as the daemon's `folders/progress` events say; then the card is shared, its link `<service>/f/<id>`, which the service serves; the service has the folder, its subfolder and both artifacts. The folder's card on the library has the Shared mark.
+- Moving an artifact into the shared folder asks with Cancel, **Move only** and **Move and share**: Move and share files it and sends it; Move only files it and leaves it out (`unsent: 1`), and the folder's page says "One artifact here is not shared on Open Artifacts yet." with **Send now**, which sends it.
+- **Do not share with the folder** in an artifact's menu: the card has the Not shared mark and the share's `excluded` has it; its menu then puts it back, and so does the sharing dialog's list of what is left out.
+- **Edit description…** in the folder's menu and **Set as folder home page** in an artifact's: the description is under the name, the artifact has the Home page mark; the card says the shared copy is behind, and **Send now** sends both (the service's folder has the description and the home page's share).
+- **Delete** of the shared folder says it is shared and opens its sharing instead.
+- The filter menu with one project chosen offers **File this project’s artifacts in a folder**: the folder "garden" takes the project's two artifacts, follows it (`follow: suggest`) and its menu has the follow choice; an artifact made in the project later is suggested on its page, and **Add** files it.
+- Live: the confirmation's Live says who can open it; the card is shared live; the Link host has the folder with its subfolder, and the daemon's share has the artifact.
+- In Chinese, the sharing dialog of the shared folder (分享“Harbour guide”, 停止分享).
+- **Stop sharing** (asked first), both ways: the card is not shared again, the service's folder is revoked and the Link host's is no longer the computer's.
+- `OA_E2E_SHOTS=<folder>` saves `folder-confirm.png`, `folder-sharing-progress.png`, `folder-sharing.png`, `folder-card-shared.png`, `folder-move-dialog.png`, `folder-strip-unsent.png`, `folder-home-page.png`, `folder-strip-suggested.png`, `folder-confirm-live.png` and `folder-sharing-zh.png`.
+
 **The cloud host's Share panel with people by email only** (`host-share-people.test.mjs`, Chrome only)
 
 - The real Node host with `OA_SHARE_PEOPLE=email` and one imported doc; the owner signs in with the printed address. The Shell's boot says `cloud.people: ['email']`.
@@ -679,7 +702,7 @@ it. Nothing calls claude.ai.
 - A folder's card and the artifact's card beside it are as tall as each other, in the light theme and the dark.
 - `OA_E2E_SHOTS=<folder>` saves the home page, a folder's page, the Move to submenu, a drag and the dark theme.
 - **As a site's library hands it to a person** (no daemon): `fixtures/library-site/main.tsx`, bundled with esbuild and served on a free port, mounts the real page and store over routes kept in memory and shaped as a site answers (roles, folders shared with the person, a shared folder that answers a move with `move_preview_required` until it carries the preview's digest, a host with `shareFolder` and `folderLink`); `window.site` keeps what the page asked.
-  - A viewer's artifact has Pin, Copy link and Share… only (the owner's has Rename, Move to and Delete too); a viewer's and an editor's folder have Pin, Share… and Copy link only (the owner's: Rename, Move to…, Delete too). Neither the viewer's artifact nor folder can be dragged; the person's own artifact dragged onto the viewer's folder makes it `data-drop=shut` and asks nothing.
+  - A viewer's artifact has Pin, Copy link and Share… only (the owner's has Rename, Move to and Delete too); a viewer's and an editor's folder have Pin, Share… and Copy link only (the owner's: Rename, Edit description…, Move to…, Delete too). Neither the viewer's artifact nor folder can be dragged; the person's own artifact dragged onto the viewer's folder makes it `data-drop=shut` and asks nothing.
   - Someone else's folders say "Shared with you" on the home page; the person's shared folder has the Shared icon, the private one "Only you" for a screen reader. Move to lists Mine (Only you), Team (Shared), a rule, the "Shared with you" heading, then each shared folder with "By {name}", the viewer's one off.
   - Move to into the shared folder: "Change who can open My notes?" with what it gains, Cancel focused; Cancel moves nothing (one move asked, no `confirm`). A drag onto it asks again; **Move artifact** sends the move with the digest and the artifact is on the folder's page.
   - **Share…** in a folder's menu and **Share** on its page call the host; its page has "Only you" or "Shared" beside the title. The viewer's folder's page has no New button and an empty page that says only that it is empty.
@@ -694,7 +717,19 @@ it. Nothing calls claude.ai.
 - In the dialog, general access set to **Anyone with the link** shows the role links (the viewer link turned on if it was off). Cat opens the viewer link (`/s/<token>`) and lands on `/f/<id>` with the folder's artifact (through the page that asks first when the browser's visit is not a plain one). Ann turns that link off in its menu; the site then answers Cat 403 at `/f/<id>` and at the artifact, and her list has it no more.
 - A folder made inside the shared one (New folder on the folder's page): its Share dialog lists Bob under "From folders above", through the folder above by name, read only.
 - The Chrome signed in to nothing at `/f/<id>` goes to `/auth/sign-in` with `return_to=/f/<id>`.
-- `OA_E2E_SHOTS=<folder>` saves `site-home-folders.png`, `site-folder-page.png`, `site-share-owner.png`, `site-member-home.png`, `site-move-confirm.png` and `site-share-inherited.png`.
+- Ann gives the folder a description from its menu (**Edit description…**) and makes an artifact its home page from the artifact's menu (**Set as folder home page**): the description is under the folder's name, the artifact has the Home page mark, and the site keeps both (`folders`). Her menus have no entry about sharing from a computer (no left-out entry), and the page has no strips. Bob, a viewer, at `/f/<id>?list` (with a home page, `/f/<id>` opens it to read) sees the description and the mark, and has neither entry in the artifact's menu nor Edit description in the folder's.
+- `OA_E2E_SHOTS=<folder>` saves `site-home-folders.png`, `site-folder-page.png`, `site-share-owner.png`, `site-member-home.png`, `site-move-confirm.png`, `site-share-inherited.png` and `site-folder-home-page.png`.
+
+**A library folder's own pages on a site** (`site-folder-pages.test.mjs`, Chrome only)
+
+- The real Node host from source behind the test sign-in proxy (`lib/proxy.mjs`, the `header-auth` example), twice: a site that lets guests in and one with `OA_GUESTS=false`. Ann's four whiteboards come through the import route; through the Library API she makes "Team" (with a description) holding Alpha and Beta, "Drafts" inside it holding Gamma, leaves Delta outside, and turns on the folder's viewer link.
+- The reading view, `/f/<id>/<artifact>` (Chrome 1280 wide): the served page's title is "Folder" with no Open Graph tags; the rail has the folder's name (a link to `/f/<id>`), its description, All contents (`/f/<id>?list`), the way to Ann's library, and the tree: Drafts first, then the artifacts by title, the one shown marked and Drafts closed. The Shell starts beside the rail, not under it. Opening Drafts and clicking Gamma goes to it with Drafts open on the way; Alpha back again. Delta (not in the folder) goes back to `/f/<id>`, which for Ann is the library page in the folder, as `?list` is.
+- In a window 420 wide: no rail; a bar with the folder's name and "2 / 3"; it opens the drawer (a popover) with the artifact shown marked; its close button closes it; Next goes to Beta ("3 / 3"), and Next is off there.
+- A Chrome signed in to nothing opens the folder's link, gives the name "Kim" and lands on `/f/<id>`: the listing the site writes (the name, the description, every artifact of the tree as a link, no way to a library); an artifact in it opens in the reading view. The site lists Kim as a viewer guest.
+- Ann's Share dialog for the folder (also in Chinese): Kim under "People who joined", the role as words with no role menu, general access "Anyone with the link"; Remove asks first, the site and the dialog drop Kim, the dialog stays open, and Kim's next visit to `/f/<id>` goes to sign in.
+- A home page set with the site's `folders.update` (as its library page sends it): `/f/<id>` opens it in the reading view, first at the top level of the rail; `/f/<id>?list` is still the library page.
+- On the site with `OA_GUESTS=false`: the folder's dialog says "Anyone signed in with the link" (its share view says `signIn: true`); the folder's link answers someone not signed in with a redirect to sign in that comes back to the link, in the browser too.
+- `OA_E2E_SHOTS=<folder>` saves `site-reading-wide.png`, `site-reading-narrow-drawer.png`, `site-guest-listing.png`, `site-folder-dialog-guest.png`, `site-folder-dialog-guest-zh.png` and `site-folder-dialog-signed-in-only.png`.
 
 **Copying a design canvas shared on claude.ai** (`claude-import.test.mjs`; the third case in Chrome)
 

@@ -571,6 +571,11 @@ export interface FolderShareView {
    */
   guests?: ShareGuest[];
   /**
+   * The site's links work only for a signed-in person (`OA_GUESTS=false`): the dialog words "Anyone with the link" as
+   * "Anyone signed in with the link". Absent: a link also lets in someone who is not signed in, as a guest.
+   */
+  signIn?: true;
+  /**
    * The kinds of people the site lets a folder be shared with by name (`OA_SHARE_PEOPLE`), as `ShellCloud.people`:
    * the Share dialog's "Add people" field takes only these, and a member of another kind (here or in `inherited`) is
    * shown as having no access. Empty: nobody by name. Absent: every kind (a host that predates it, or one that allows

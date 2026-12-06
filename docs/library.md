@@ -130,6 +130,22 @@ open-artifacts folder follow <id> off|suggest|auto
 open-artifacts folder suggestions <id>                    # folder dismiss <id> <artifact>… passes over them
 ```
 
+On the library page:
+
+- **Edit description…** in a folder's menu sets its description, which shows under the folder's name on its page.
+- **Set as folder home page** in the menu of an artifact on a folder's page makes it the home page, marked **Home page**
+  on its card; **Remove as home page** takes the mark off.
+- The filter menu, with one project chosen, offers **File this project’s artifacts in a folder**: a folder named after
+  the project, with the project as its source, that takes its artifacts in no folder yet and suggests its new ones.
+  The page opens it.
+- A folder with a source has **New artifacts from …** in its menu: **Do nothing**, **Suggest them** or **File them
+  here**. What is suggested shows above the folder's contents (**One suggested artifact**, or how many): **Review**
+  lists them, each with **Add** (a move into the folder) and **Pass over**; **Add all** and **Pass over all** do it for
+  each.
+- On a site's library page the description and the home page work the same for whoever may rename the folder (its
+  owner); everyone who can open the folder sees them. A source, suggestions and sharing from a computer are this
+  computer's library only.
+
 ## Share a folder from your computer
 
 A folder of your computer's library can be shared to a site as **one link**, with everything inside it: its artifacts
@@ -167,12 +183,34 @@ open-artifacts folder share <id> --stop --site <site>
   is in both links, and stopping one share leaves the other.
 - **Leaving something out.** `--exclude` keeps an artifact or a subfolder in the folder here and out of the folder's
   share on that site, from the next send.
-- **An artifact's own Share panel** names the shared folders it is in. One with no page of its own can be given one
-  (`open-artifacts share <id> --own-link on`), and one with its own link can stop only that link and stay in the
-  folders (`open-artifacts share <id> --stop --keep-in-folders`). Stopping its share altogether leaves it out of the
-  folders' shares on that site from then on.
+- **An artifact's own Share panel** names the shared folders it is in ("In the folder …", which opens the folder here).
+  One with no page of its own can be given one (the switch **Its own link**, or `open-artifacts share <id> --own-link
+  on`), and one with its own link can stop only that link and stay in the folders (**Keep it in its folders** when
+  stopping, or `open-artifacts share <id> --stop --keep-in-folders`). Stopping its share altogether (**Stop
+  everywhere**) leaves it out of the folders' shares on that site from then on. See [An artifact in a shared
+  folder](sharing.md#an-artifact-in-a-shared-folder).
 - **Stopping** a snapshot folder takes its link down; its artifacts with no page of their own end with it, those with
   a link of their own stay. On a live site the folder becomes yours alone again and stays in your library there.
+
+On the library page, **Share** on a folder's page (or **Sharing…** in its menu) opens the folder's sharing: one card per
+site you share to that takes folders.
+
+- **Share** on a card asks first, with what the command line says: **Live** or **Snapshots** when the site takes both,
+  what is uploaded or published and what is used as it is, that its subfolders go with it, what is left out and why,
+  who can open it (on a live site, **General access** and the role the link gives), **Allow copies** and **Update
+  automatically** (snapshots), and how many of your shares on the site it uses. A computer not signed in to the site
+  for that way signs in from there.
+- While it goes, the card shows the upload (**Uploading 1 of 3…**, then **Sending the folder…**). Shared, it has the
+  folder's link with **Copy link** and **Open**, when it was sent, whether it is **Up to date** or what is not sent
+  yet with **Send now**, the switches, what did not go and why, what is **Not shared with the folder** (each with
+  **Share with the folder**), and **Stop sharing**, which asks first. A share the site ended says so, and the card
+  offers to share it again.
+- The folder's card and its page say **Shared**.
+- **Do not share with the folder** in the menu of an artifact on the folder's page leaves it out from the next send
+  (its card is marked **Not shared**); **Share with the folder** puts it back. With more than one site, each has its
+  own entry.
+- Artifacts in the folder not sent yet show above its contents (**One artifact here is not shared on … yet.**), with
+  **Send now**.
 
 ## Moving into or out of a shared folder
 
@@ -193,6 +231,10 @@ open-artifacts folder move <artifact|folder> <folder> --yes --publish # moved an
 - An artifact in the **trash** leaves every shared copy at once; restored, it goes back to each.
 - A folder that is shared, or holds a shared folder, cannot be deleted (`folder_shared`): stop its share first
   (`open-artifacts folder share <id> --stop --site <site>`).
+
+On the library page the question is a dialog: **Move and share** moves and sends now, **Move only** moves and leaves
+what joins to wait, and **Cancel** moves nothing. **Delete** of a shared folder says it is shared and opens its
+sharing instead.
 
 ## The command line
 
@@ -285,9 +327,11 @@ browser keeps one guest cookie per folder. A guest has no library of their own: 
 list of the folder's contents beside its tree. They lose access when the link is turned off or reset, when the folder
 goes back to **Restricted**, or when the owner removes them.
 
-The folder's Share dialog lists, for its owner, the guests and the signed-in people who came in by a link, each with
-**Remove**. With `OA_GUESTS=false` a folder's link needs a signed-in person: an anonymous visitor signs in first and
-comes back to the link.
+The folder's Share dialog lists, for its owner, the guests and the signed-in people who came in by a link, under
+**People who joined**: each one's role (as words: it is the link's) and **Remove**, which asks first. Removed, they
+lose what the link gave them; a guest's next visit is sent to sign in, and they can join again with a link that still
+works. With `OA_GUESTS=false` a folder's link needs a signed-in person: an anonymous visitor signs in first and comes
+back to the link, and the dialog's general access reads **Anyone signed in with the link**.
 
 ### A folder from your computer
 

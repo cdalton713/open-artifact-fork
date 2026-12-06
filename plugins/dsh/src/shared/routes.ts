@@ -53,14 +53,25 @@ export const PATHS = Object.freeze({
   importLink: `${ROUTE_BASE}.import-link`,
   /** GET: the library's folders and the limits (`FolderList`, `@openartifactsai/library-page/library`). */
   folders: `${ROUTE_BASE}.folders`,
-  /** POST with `{ name, parentId? }`: a new folder (`PageFolder`). A failure has the daemon's `code`. */
+  /**
+   * POST with `{ name, parentId?, description?, source?, follow?, artifacts? }`: a new folder (`PageFolder`). A failure
+   * has the daemon's `code`.
+   */
   foldersCreate: `${ROUTE_BASE}.folders-create`,
-  /** POST with `{ id, name?, pinned?, etag? }`: renames, pins or unpins a folder (`PageFolder`). */
+  /** POST with `{ id, name?, pinned?, description?, home?, follow?, etag? }`: changes a folder (`PageFolder`). */
   foldersUpdate: `${ROUTE_BASE}.folders-update`,
   /** POST with `{ id, etag?, contents? }`: deletes a folder (`contents: 'up'` moves what it holds to its parent first). */
   foldersDelete: `${ROUTE_BASE}.folders-delete`,
-  /** POST with `{ kind, id, to, from? }`: moves an artifact or a folder into a folder, or to the top level (`to: null`). */
+  /**
+   * POST with `{ kind, id, to, from?, confirm?, publish? }`: moves an artifact or a folder into a folder, or to the top
+   * level (`to: null`). A move that changes a shared folder answers `move_preview_required` with its `preview` first.
+   */
   foldersMove: `${ROUTE_BASE}.folders-move`,
+  /**
+   * POST `?route=<name>` with `{ query?, body? }`: one of a folder's suggestion and sharing routes (`FOLDER_ROUTES`,
+   * `@openartifactsai/library-page/library`), forwarded with the method the table gives; the daemon's JSON answer.
+   */
+  folderCall: `${ROUTE_BASE}.folder-call`,
 });
 
 /** This plugin's newer release, which the browser half installs over it. */

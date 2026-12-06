@@ -607,6 +607,33 @@ describe('library page: folders', () => {
     for (const call of calls.slice(1)) assert.equal(call.init?.method, 'POST');
   });
 
+  it("sends a new folder's source, a move's digest and publish, and a folder's sharing routes with their method", async () => {
+    const { fetcher, calls } = fakeFetch({
+      'folders.create': { folder: { ...FOLDER, source: { kind: 'project', project: '/p' }, follow: 'suggest' } },
+      'folders.move': {},
+      'folders.share.status': { folder: FOLDER, progress: {} },
+      'folders.share': { folder: FOLDER, progress: {} },
+    });
+    const folders = daemonApi(fetcher).folders!;
+    const made = await folders.create('p', null, { source: { kind: 'project', project: '/p' }, follow: 'suggest' });
+    assert.deepEqual(made.source, { kind: 'project', project: '/p' });
+    assert.deepEqual(bodyOf(calls[0]!), { name: 'p', parentId: null, source: { kind: 'project', project: '/p' }, follow: 'suggest' });
+    await folders.move({ kind: 'artifact', id: 'art_1' }, FOLDER.id, undefined, { confirm: 'd1', publish: false });
+    assert.deepEqual(bodyOf(calls[1]!), { kind: 'artifact', id: 'art_1', to: FOLDER.id, confirm: 'd1', publish: false });
+    await folders.call!('folders.share.status', { query: { id: FOLDER.id } });
+    assert.equal(calls[2]!.url, `/api/open-artifacts.folders.share.status?id=${FOLDER.id}`);
+    assert.equal(calls[2]!.init?.method, undefined);
+    await folders.call!('folders.share', { body: { id: FOLDER.id, site: 'a' } });
+    assert.equal(calls[3]!.init?.method, 'POST');
+    await assert.rejects(folders.call!('folders.delete' as never), /not a folder route/);
+  });
+
+  it("throws a move's preview from this computer's library with its code", async () => {
+    const preview = { gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: null, to: 'Design', digest: 'd1', sites: [{ site: 'a', name: 'A', url: '' }] };
+    const fetcher = (async () => new Response(JSON.stringify({ code: 'move_preview_required', message: 'confirm', preview }), { status: 409 })) as unknown as typeof fetch;
+    await assert.rejects(daemonApi(fetcher).folders!.move({ kind: 'artifact', id: 'a' }, 'b'), (error: Error & { code?: string; preview?: unknown }) => error.code === 'move_preview_required' && (error.preview as { digest: string }).digest === 'd1');
+  });
+
   it("throws the daemon's folder code beside its words", async () => {
     const fetcher = (async () => new Response(JSON.stringify({ code: 'folder_cycle', message: 'not into itself' }), { status: 409 })) as unknown as typeof fetch;
     await assert.rejects(daemonApi(fetcher).folders!.move({ kind: 'folder', id: 'a' }, 'b'), (error: Error & { code?: string }) => error.code === 'folder_cycle' && error.message === 'not into itself');

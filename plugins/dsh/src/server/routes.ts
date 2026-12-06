@@ -6,7 +6,7 @@
  */
 import { ensureDaemon, type EnsureDaemonOptions } from '@openartifactsai/harness-kit';
 import { LIBRARY_ROUTES, hostToShellOf, type ArtifactView, type DaemonState, type FolderView, type HostToShell, type TypeView } from '@openartifactsai/protocol';
-import { artifactList, deleteAnswer, folderList, importedView, openAnswer, pageView as shapeView, SETTINGS_ROUTES, settingsRouteOf, thumbnailStamp, type ChangelogAnswer, type PageArtifact } from '@openartifactsai/library-page/library';
+import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, openAnswer, pageView as shapeView, SETTINGS_ROUTES, settingsRouteOf, thumbnailStamp, type ChangelogAnswer, type PageArtifact } from '@openartifactsai/library-page/library';
 import { PATHS, SHELL_EVENT, type UpdateCheck } from '../shared/routes.ts';
 import type { DshRoute } from './dsh.ts';
 import type { HostOpens } from './host-open.ts';
@@ -20,16 +20,21 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 /** One artifact of the daemon's library as the page reads one: an owner of the plugin's harness is a DSH session. */
 export const pageView = (a: Partial<ArtifactView>): PageArtifact => shapeView(a, HARNESS);
 
-/** A failure the daemon answered with: its words, the status the route answers with, and the daemon's code. */
+/**
+ * A failure the daemon answered with: its words, the status the route answers with, the daemon's code, and what a move
+ * would change when it said (`preview`, with `move_preview_required`).
+ */
 export class DaemonError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly preview?: unknown;
 
-  constructor(message: string, status: number, code = '') {
+  constructor(message: string, status: number, code = '', preview?: unknown) {
     super(message);
     this.name = 'DaemonError';
     this.status = status;
     this.code = code;
+    if (preview !== undefined) this.preview = preview;
   }
 }
 
@@ -122,8 +127,8 @@ export function libraryApi(options: RouteOptions = {}): LibraryApi {
 
   const api = async <T>(name: string, call: ApiCall = {}): Promise<T> => {
     const response = await send(name, call);
-    const out = (await response.json().catch(() => ({}))) as T & { code?: string; message?: string };
-    if (!response.ok) throw new DaemonError(out.message ?? `HTTP ${response.status}`, STATUS[out.code ?? ''] ?? response.status, typeof out.code === 'string' ? out.code : '');
+    const out = (await response.json().catch(() => ({}))) as T & { code?: string; message?: string; preview?: unknown };
+    if (!response.ok) throw new DaemonError(out.message ?? `HTTP ${response.status}`, STATUS[out.code ?? ''] ?? response.status, typeof out.code === 'string' ? out.code : '', out.preview);
     return out;
   };
 
@@ -144,9 +149,11 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
         try {
           return await handle(request);
         } catch (error) {
-          // The daemon's code goes with its words: the page says some failures in its own words (an import's).
+          // The daemon's code goes with its words: the page says some failures in its own words (an import's), and a
+          // move's preview goes too (the page asks before it sends the move again).
           const code = error instanceof DaemonError && error.code ? { code: error.code } : {};
-          return json({ error: (error as Error)?.message ?? String(error), ...code }, error instanceof DaemonError ? error.status : 502);
+          const preview = error instanceof DaemonError && error.preview !== undefined ? { preview: error.preview } : {};
+          return json({ error: (error as Error)?.message ?? String(error), ...code, ...preview }, error instanceof DaemonError ? error.status : 502);
         }
       },
     });
@@ -218,16 +225,29 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
   route(PATHS.folders, ['GET'], async () => json(folderList(await api<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders))));
 
   route(PATHS.foldersCreate, ['POST'], async (request) =>
-    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { body: pick(await body(request), ['name', 'parentId']) }))),
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { body: pick(await body(request), ['name', 'parentId', 'description', 'source', 'follow', 'artifacts']) }))),
   );
 
   route(PATHS.foldersUpdate, ['POST'], async (request) =>
-    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'etag']) }))),
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'description', 'home', 'follow', 'etag']) }))),
   );
 
   route(PATHS.foldersDelete, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersDelete, { body: pick(await body(request), ['id', 'etag', 'contents']) })));
 
-  route(PATHS.foldersMove, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersMove, { body: pick(await body(request), ['kind', 'id', 'to', 'from']) })));
+  route(PATHS.foldersMove, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersMove, { body: pick(await body(request), ['kind', 'id', 'to', 'from', 'confirm', 'publish']) })));
+
+  // A folder's suggestions and sharing: only `FOLDER_ROUTES`' names, with the table's method.
+  route(PATHS.folderCall, ['POST'], async (request) => {
+    const name = folderRouteOf(param(request, 'route'));
+    if (name === null) return json({ error: `Not a folder route: ${param(request, 'route') || '(none)'}.` }, 400);
+    const input = (await request.json().catch(() => null)) as { query?: unknown; body?: unknown } | null;
+    const query: Record<string, string> = {};
+    if (input?.query && typeof input.query === 'object') {
+      for (const [key, value] of Object.entries(input.query)) if (typeof value === 'string') query[key] = value;
+    }
+    const post = FOLDER_ROUTES[name] === 'POST';
+    return json(await api<unknown>(name, post ? { method: 'POST', query, body: input?.body ?? {} } : { method: 'GET', query }));
+  });
 
   route(PATHS.events, ['GET'], async (request) => {
     const response = await send(LIBRARY_ROUTES.events, { signal: request.signal });

@@ -15,6 +15,7 @@ import { siteApi, siteArtifact, siteHost, siteWords, type SiteHostEnv } from '..
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
+  folderGuests,
   folderShareAsView,
   folderShareChange,
   folderShareUrl,
@@ -122,6 +123,13 @@ describe('site library: routes', () => {
     assert.deepEqual(bodyOf(calls[4]!), { kind: 'artifact', id: 'art_1', to: FOLDER.id });
     await folders.move({ kind: 'folder', id: 'fld_b' }, null, FOLDER.id, { confirm: 'tok_1' });
     assert.deepEqual(bodyOf(calls[5]!), { kind: 'folder', id: 'fld_b', to: null, from: FOLDER.id, confirm: 'tok_1' });
+     // The owner's home page and description go to the site's folders.update as they are; null clears the home page.
+    await folders.update(FOLDER.id, { home: 'art_1', description: 'What it is for' });
+    assert.deepEqual(bodyOf(calls[6]!), { id: FOLDER.id, home: 'art_1', description: 'What it is for' });
+    await folders.update(FOLDER.id, { home: null });
+    assert.deepEqual(bodyOf(calls[7]!), { id: FOLDER.id, home: null });
+    // A site has none of this computer's folder routes (suggestions, sharing to a site).
+    assert.equal(folders.call, undefined);
   });
 
   it("throws a move's refusal with the site's code and the preview the page asks about", async () => {
@@ -329,7 +337,10 @@ describe('site library: sharing a folder', () => {
 
   it("asks only what a folder has of an artifact's change", () => {
     assert.deepEqual(folderShareChange({ access: 'public' }), {});
-    assert.deepEqual(folderShareChange({ access: 'link', settings: { viewersCanExport: true }, guests: { g: null } } as never), { access: 'link' });
+    assert.deepEqual(folderShareChange({ access: 'link', settings: { viewersCanExport: true } } as never), { access: 'link' });
+    // A guest who came in through its link is removed; a folder's guest has no role of their own to change.
+    assert.deepEqual(folderShareChange({ guests: { g1: null, g2: 'editor' } }), { guests: { g1: null } });
+    assert.deepEqual(folderShareChange({ guests: { g2: 'editor' } }), {});
     assert.deepEqual(folderShareChange({ members: { 'user:u2': null }, links: { viewer: false }, reset: [] }), { members: { 'user:u2': null }, links: { viewer: false } });
     assert.deepEqual(folderShareChange({ reset: ['editor'] }), { reset: ['editor'] });
   });
@@ -361,7 +372,21 @@ describe('site library: sharing a folder', () => {
     assert.equal('people' in read, false, 'a site that does not say allows every kind');
     assert.deepEqual(folderShareViewOf({ ...VIEW, people: ['email'] })!.people, ['email']);
     assert.deepEqual(folderShareViewOf({ ...VIEW, people: [] })!.people, [], 'nobody by name');
+    assert.equal('guests' in read, false);
+    assert.equal('signIn' in read, false, 'links let guests in');
+    assert.equal(folderShareViewOf({ ...VIEW, signIn: true })!.signIn, true, 'links need a signed-in person');
+    assert.equal('signIn' in folderShareViewOf({ ...VIEW, signIn: 'yes' })!, false);
+    const guest = { id: 'g1', name: 'Kim', role: 'viewer', joined: '2026-12-01T00:00:00Z', online: false, active: true };
+    assert.deepEqual(folderShareViewOf({ ...VIEW, guests: [guest, null, { id: 3 }] })!.guests, [guest]);
   });
+
+  it('lists who came in through its links as the Share panel lists guests: online first, then the one seen last', () => {
+    const at = (id: string, seen: string, online = false) => ({ id, name: id, role: 'viewer' as const, joined: '2026-12-01T00:00:00Z', seen, online, active: true });
+    const order = folderGuests({ guests: [at('old', '2026-12-02T00:00:00Z'), at('new', '2026-12-04T00:00:00Z'), at('here', '2026-12-01T00:00:00Z', true)] });
+    assert.deepEqual(order.map((g) => g.id), ['here', 'new', 'old']);
+    assert.deepEqual(folderGuests({}), []);
+  });
+
 
   it('reads with a GET by id and changes with a same-origin JSON POST; a refusal throws the site\'s words', async () => {
     assert.equal(folderShareUrl('a b'), '/api/open-artifacts.folder.share?id=a+b');

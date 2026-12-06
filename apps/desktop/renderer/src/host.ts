@@ -9,11 +9,14 @@ import { BUILTIN_START } from '@openartifactsai/protocol';
 
 const bridge = () => window.desktop;
 
-/** A bridge answer's value, or a throw with its words and its code (the daemon's, which the page reads). */
+/**
+ * A bridge answer's value, or a throw with its words and its code (the daemon's, which the page reads), and what a
+ * move would change when the daemon said (`preview`, with `move_preview_required`).
+ */
 async function unwrap<T>(answer: Promise<Reply<T>>): Promise<T> {
   const out = await answer;
   if (out?.ok === true) return out.value;
-  throw new RouteError(out?.error || 'no answer', out?.code);
+  throw new RouteError(out?.error || 'no answer', out?.code, out && out.preview !== undefined ? { preview: out.preview } : undefined);
 }
 
 /** What the page's store reads as a preview "address": only the artifact's id; the page itself stays in the main process. */
@@ -46,19 +49,24 @@ export const pageApi: PageApi = {
   saveThumbnail: (id, version, jpeg) => unwrap(bridge().library.saveThumbnail(id, version, new Uint8Array(jpeg))),
   thumbnailUrl: (id, version) => `oa-thumbnail://artifact/${encodeURIComponent(id)}?v=${encodeURIComponent(version ?? '')}`,
   events(onEvent, onError) {
-    // Every change reloads the list and the folders (`folders/changed` too): the sidebar's pinned folders follow.
-    return bridge().library.onEvent((event) => (event?.type === 'disconnected' ? onError() : onEvent()));
+    // Every change reloads the list and the folders (`folders/changed` too): the sidebar's pinned folders follow. A
+    // folder's send moving on (`folders/progress`) goes with its data, which the page reads instead.
+    return bridge().library.onEvent((event) => (event?.type === 'disconnected' ? onError() : onEvent(event)));
   },
   // The library's folders, through the main process too; a refusal is thrown with the daemon's code (`unwrap`).
   folders: {
     list: () => unwrap(bridge().library.folders.list()),
-    create: (name, parentId) => unwrap(bridge().library.folders.create(name, parentId)),
+    create: (name, parentId, options) => unwrap(bridge().library.folders.create(name, parentId, options)),
     update: (id, patch, etag) => unwrap(bridge().library.folders.update(id, patch, etag)),
     async remove(id, options) {
       await unwrap(bridge().library.folders.remove(id, options));
     },
-    async move(what, to, from) {
-      await unwrap(bridge().library.folders.move(what, to, from));
+    async move(what, to, from, options) {
+      await unwrap(bridge().library.folders.move(what, to, from, options));
+    },
+    // A folder's suggestions and sharing: the main process takes only `FOLDER_ROUTES`.
+    call<T>(route: string, init?: SettingsCall) {
+      return unwrap(bridge().library.folders.call(route, init)) as Promise<T>;
     },
   },
 };

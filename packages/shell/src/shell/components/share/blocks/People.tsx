@@ -7,15 +7,13 @@
  */
 
 import type { CloudMember, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView, SitePeopleKind } from '@openartifactsai/protocol';
-import { ChevronDown, Trash2 } from 'lucide-react';
-import { useContext } from 'react';
-import { IconButton, cn } from '@openartifactsai/ui';
-import { AddPeople as SharedAddPeople, CloudOwnerRow as SharedOwnerRow, MemberRow as SharedMemberRow } from '../../../../components/CloudShare.tsx';
-import { ago, avatarColor, initials } from '../../../../lib/format.ts';
+import { ChevronDown } from 'lucide-react';
+import { AddPeople as SharedAddPeople, CloudOwnerRow as SharedOwnerRow, GuestRow as SharedGuestRow, MemberRow as SharedMemberRow } from '../../../../components/CloudShare.tsx';
+import { avatarColor, initials } from '../../../../lib/format.ts';
 import { t } from '../../../../lib/i18n.ts';
-import { ROLES, sortedGuests } from '../../../model.ts';
+import { sortedGuests } from '../../../model.ts';
 import { useBoot, useShell } from '../../../store.ts';
-import { Label, LayersContext, PanelMenu, ROLE_NAME, ROW, selectTrigger } from '../parts.tsx';
+import { Label, ROW } from '../parts.tsx';
 
 /** One change of who may open it, as `artifact.share` takes it. Resolves `false` when it failed. */
 export type ShareChange = (change: Omit<ShareRequest, 'id'>) => Promise<boolean>;
@@ -46,53 +44,14 @@ export function OwnerRow() {
 
 /** Someone who joined through a link: online or when last seen, their role, Remove. */
 export function GuestRow({ guest, view, change }: { guest: ShareGuest; view: ShareView; change: ShareChange }) {
-  const layers = useContext(LayersContext);
-  const status = guest.online ? t('online') : guest.active ? t('seenAgo', { when: ago(guest.seen ?? guest.joined) }) : t('guestPaused');
   return (
-    <div className={ROW} data-share-guest={guest.id}>
-      <div
-        className={cn('relative grid size-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white', !guest.active && 'opacity-55 grayscale')}
-        style={{ background: avatarColor(guest.id) }}
-      >
-        {initials(guest.name)}
-        {guest.online ? <span aria-hidden className="absolute -bottom-px -right-px size-2.5 rounded-full border-2 border-surface bg-success" /> : null}
-      </div>
-      <div className={cn('min-w-0 flex-1', !guest.active && 'opacity-70')}>
-        <div className="truncate">{guest.name}</div>
-        <div className={cn('truncate text-xs', guest.online ? 'text-success' : 'text-fg-muted')}>{status}</div>
-      </div>
-      <PanelMenu
-        trigger={selectTrigger(t(ROLE_NAME[guest.role]), { 'aria-label': t('changeRole', { name: guest.name }) })}
-        items={ROLES.map((role) => {
-          const on = !!view.links[role]?.on;
-          return {
-            key: role,
-            label: t(ROLE_NAME[role]),
-            ...(on ? {} : { sub: t('roleLinkOff') }),
-            checked: role === guest.role,
-            disabled: !on,
-            run: () => {
-              if (role !== guest.role) void change({ guests: { [guest.id]: role } });
-            },
-          };
-        })}
-      />
-      <IconButton
-        label={t('removeGuest', { name: guest.name })}
-        title={t('remove')}
-        noTooltip
-        size="lg"
-        icon={<Trash2 className="size-4" />}
-        onClick={() =>
-          layers.ask({
-            title: t('removeTitle', { name: guest.name }),
-            body: t('removeBody'),
-            ok: t('remove'),
-            run: () => void change({ guests: { [guest.id]: null } }),
-          })
-        }
-      />
-    </div>
+    <SharedGuestRow
+      guest={guest}
+      links={view.links}
+      pick={(role) => void change({ guests: { [guest.id]: role } })}
+      removeBody={t('removeBody')}
+      remove={() => void change({ guests: { [guest.id]: null } })}
+    />
   );
 }
 

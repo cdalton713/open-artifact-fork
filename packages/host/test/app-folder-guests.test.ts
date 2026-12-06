@@ -161,6 +161,7 @@ test('a folder guest loses it all when the link goes off, the folder goes back t
 
     // The Share view lists them, as an artifact's does; removing them takes it away.
     const view = expect(await call(app, `folder.share?id=${box.id}`, ada.cookie), 200) as unknown as ViewWithGuests;
+    assert.equal('signIn' in view, false, 'guests are on: a link lets in someone not signed in');
     assert.deepEqual(
       view.guests.map((g) => [g.name, g.role, g.active]),
       [['Gus', 'viewer', true]],
@@ -226,7 +227,9 @@ test("the link's role is capped at OA_LINK_MAX_ROLE, and a link over it lets nob
 test('OA_GUESTS=false: no name form, and a guest who joined before gets nothing', async () => {
   const app = await makeApp({ env: { OA_GUESTS: 'false' } });
   try {
-    const { box, alpha, token } = await setUp(app);
+    const { ada, box, alpha, token } = await setUp(app);
+    // The Share view says the links need a signed-in person, so the dialog words them that way.
+    assert.equal((expect(await call(app, `folder.share?id=${box.id}`, ada.cookie), 200) as { signIn?: unknown }).signIn, true);
     const anonymous = await app.fetch(`/s/${token}`, { body: new URLSearchParams({ name: 'Gus' }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
     assert.equal(anonymous.status, 303);
     assert.equal(anonymous.headers.get('location'), `${SIGN_IN_PATH}?${new URLSearchParams({ return_to: `/s/${token}` })}`);

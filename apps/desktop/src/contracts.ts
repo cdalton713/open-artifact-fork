@@ -1,7 +1,8 @@
 /** The three sandboxed preloads expose data-only APIs, shared with their pages and IPC handlers. */
 import type { EmbedSavedState } from '@openartifactsai/harness-kit/embed';
 import type { AppUpdateAction, AppUpdateView } from './app-update.ts';
-import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, PageArtifact, PageFolder, SettingsCall } from '@openartifactsai/library-page';
+import type { ArtifactList, DeleteAnswer, FolderCreateOptions, FolderList, FolderPatch, ImportedArtifact, PageArtifact, PageFolder, SettingsCall } from '@openartifactsai/library-page';
+import type { FolderProgressEvent } from '@openartifactsai/protocol';
 import type { ChangelogAnswer } from '@openartifactsai/library-page/library';
 import type { ArtifactWindowSnapshot } from './artifact-window.ts';
 import type { InstallOutcome, InstalledAppState, RebuildOptions } from './installed-app-types.ts';
@@ -62,7 +63,9 @@ export type PageCommand =
   | { name: 'open-folder'; arg: { id: string | null } };
 export type LibraryChange =
   | { type: 'connected' | 'disconnected' | 'types/changed' | 'folders/changed' }
-  | { type: 'artifacts/changed'; id: string; removed: boolean };
+  | { type: 'artifacts/changed'; id: string; removed: boolean }
+  /** Where a folder's send to a site stands (the daemon's Library event stream). */
+  | FolderProgressEvent;
 type Result<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
 export interface ServiceResults {
   restart: Result<Service['restart']>;
@@ -248,10 +251,12 @@ export interface DesktopBridge {
      */
     folders: {
       list(): Promise<Reply<FolderList>>;
-      create(name: string, parentId: string | null): Promise<Reply<PageFolder>>;
-      update(id: string, patch: { name?: string; pinned?: boolean }, etag?: string): Promise<Reply<PageFolder>>;
+      create(name: string, parentId: string | null, options?: FolderCreateOptions): Promise<Reply<PageFolder>>;
+      update(id: string, patch: FolderPatch, etag?: string): Promise<Reply<PageFolder>>;
       remove(id: string, options?: { etag?: string; contents?: 'up' }): Promise<Reply<boolean>>;
-      move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null): Promise<Reply<boolean>>;
+      move(what: { kind: 'artifact' | 'folder'; id: string }, to: string | null, from?: string | null, options?: { confirm?: string; publish?: boolean }): Promise<Reply<boolean>>;
+      /** A folder's suggestions and sharing (`FOLDER_ROUTES`), by route name, answered with the daemon's JSON. */
+      call(route: string, init?: SettingsCall): Promise<Reply<unknown>>;
     };
     capture(id: string, type: string): Promise<Reply<Uint8Array<ArrayBuffer>>>;
     saveThumbnail(id: string, version: string, jpeg: Uint8Array<ArrayBuffer>): Promise<Reply<string | null>>;
@@ -332,6 +337,7 @@ export interface DesktopIpc {
   'library:folders.update': DesktopBridge['library']['folders']['update'];
   'library:folders.delete': DesktopBridge['library']['folders']['remove'];
   'library:folders.move': DesktopBridge['library']['folders']['move'];
+  'library:folders.call': DesktopBridge['library']['folders']['call'];
   'library:capture': DesktopBridge['library']['capture'];
   'library:save-thumbnail': DesktopBridge['library']['saveThumbnail'];
   'library:copy': DesktopBridge['library']['copy'];

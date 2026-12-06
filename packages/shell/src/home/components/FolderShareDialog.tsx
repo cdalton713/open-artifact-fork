@@ -1,8 +1,10 @@
 /**
  * A library folder's Share dialog on a site's home page (the library page's Share… on a folder): the people it is
  * shared with (Add people, each one's role, Remove access), its general access (only them, or anyone with one of its
- * links), each role's link (Copy link, on or off, reset), and the people who have it through a folder above (read
- * only, naming that folder). Drawn with the Share panel's own parts (components/CloudShare.tsx). A change is made at
+ * links), each role's link (Copy link, on or off, reset), the people who came in through its links (`guests`, for
+ * its owner: Remove), and the people who have it through a folder above (read only, naming that folder). "Anyone with
+ * the link" reads "Anyone signed in with the link" when the view says the site's links need a signed-in person
+ * (`signIn`, `OA_GUESTS=false`), as the artifact's Share panel words it. Drawn with the Share panel's own parts (components/CloudShare.tsx). A change is made at
  * once, as in the Share panel; the library page reads the list again after it. Someone who may not change it (anyone
  * but its owner) sees it as words. As in the Share panel, Add people takes only the kinds of people the site allows
  * (`FolderShareView.people`), and a member of another kind is shown as having no access.
@@ -12,10 +14,10 @@ import type { ShareRequest } from '@openartifactsai/protocol';
 import { ConfirmDialog, Dialog } from '@openartifactsai/ui';
 import { Link } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AddPeople, Circle, CloudAccess, CloudOwnerRow, CopyLinkButton, Label, LayersContext, LinkRow, MemberRow, ROLE_NAME, ROW, type AskSpec, type Layers, type ShareActions } from '../../components/CloudShare.tsx';
+import { AddPeople, Circle, CloudAccess, CloudOwnerRow, CopyLinkButton, GuestRow, Label, LayersContext, LinkRow, MemberRow, ROLE_NAME, ROW, type AskSpec, type Layers, type ShareActions } from '../../components/CloudShare.tsx';
 import { peopleKindsOf } from '../../lib/cloud.ts';
 import { copyText } from '../../lib/format.ts';
-import { applyFolderShareChange, FOLDER_ACCESS, folderShareAsView, folderShareChange, inheritedAccess, readFolderShare, sendFolderShare } from '../../lib/folder-share.ts';
+import { applyFolderShareChange, FOLDER_ACCESS, folderGuests, folderShareAsView, folderShareChange, inheritedAccess, readFolderShare, sendFolderShare } from '../../lib/folder-share.ts';
 import { t } from '../../lib/i18n.ts';
 import { ROLES } from '../../shell/model.ts';
 import type { FolderShareView } from '@openartifactsai/protocol';
@@ -158,6 +160,8 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
   const above = inheritedAccess(view.inherited);
   const kinds = peopleKindsOf(view.people);
   const linksShown = cloud.access === 'link' && ROLES.some((r) => asView.links[r]);
+  const guests = manage ? folderGuests(view) : [];
+  const signedInOnly = view.signIn === true;
   return (
     <div data-folder-share={manage ? 'manage' : 'read'}>
       {manage ? <AddPeople share={share} kinds={kinds} /> : null}
@@ -167,6 +171,14 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
         <MemberRow key={member.id} member={member} canManage={manage} share={share} removeBody={t('folderRemoveMemberBody')} kinds={kinds} />
       ))}
       {manage && !cloud.members.length ? <div className="pb-0.5 pt-1.5 text-xs text-fg-muted">{t('noMembers')}</div> : null}
+      {guests.length ? (
+        <section data-folder-guests="">
+          <Label>{t('joinedPeople')}</Label>
+          {guests.map((guest) => (
+            <GuestRow key={guest.id} guest={guest} removeBody={t('folderRemoveGuestBody')} remove={() => void share.send({ guests: { [guest.id]: null } })} />
+          ))}
+        </section>
+      ) : null}
       {above.length ? (
         <section data-folder-inherited="">
           <Label>{t('folderInherited')}</Label>
@@ -195,7 +207,8 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
         options={FOLDER_ACCESS}
         share={share}
         canManage={manage}
-        notes={{ restricted: 'folderAccessRestrictedSub', link: 'folderAccessLinkSub' }}
+        names={signedInOnly ? { link: 'accessLinkSignedIn' } : {}}
+        notes={{ restricted: 'folderAccessRestrictedSub', link: signedInOnly ? 'folderAccessLinkSignedInSub' : 'folderAccessLinkSub' }}
       />
       {linksShown ? (
         <>

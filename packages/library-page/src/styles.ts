@@ -2,7 +2,7 @@
  * The page's CSS. It reads neutral tokens (`--oa-page-*`, listed in the README) that the host maps onto its own design
  * tokens, and two attributes on the page's root (`.oa-page`): `data-theme="dark"` for the dark look, and
  * `data-platform="darwin"` for the room a macOS window's title bar takes (`--oa-page-top-clearance`). Every class starts
- * with `oa-`: nothing here reaches the app around the page. The settings view's classes start with `oa-set-`.
+ * with `oa-`: nothing here reaches the app around the page. The settings view's classes start with `oa-set-`, a folder's sharing's with `oa-fs-`.
  */
 
 /** The Open Artifacts page. */
@@ -467,6 +467,54 @@ export const PAGE_CSS = `
 .oa-dialog .oa-set-input{height:32px;padding:0 10px;border:.5px solid var(--oa-page-border-strong);border-radius:8px;background-color:var(--oa-page-bg)}
 .oa-dialog .oa-set-input:focus{border-color:var(--oa-page-accent)}
 @media (prefers-reduced-motion:reduce){.oa-set-switch,.oa-set-switch>span{transition:none}}
+.oa-dialog .oa-fs-intro{margin:0 0 14px;color:var(--oa-page-text-secondary);font-size:13px;line-height:20px}
+.oa-fs-cards{display:flex;flex-direction:column;gap:12px;min-width:0}
+.oa-fs-cards>.oa-set-card{margin:0}
+.oa-fs-cards .oa-set-row{padding:10px 12px}
+.oa-fs-site-on{min-width:0}
+.oa-fs-site-on>*+*{border-top:.5px solid var(--oa-page-border)}
+.oa-fs-site-on a.oa-set-btn{text-decoration:none}
+.oa-fs-link-btn{padding:0;border:0;background:none;color:var(--oa-page-accent);font:inherit;font-size:inherit;cursor:pointer}
+.oa-fs-link-btn:hover{text-decoration:underline}
+.oa-fs-status{display:flex;align-items:center;gap:8px;margin:0;color:var(--oa-page-text-tertiary);font-size:13px}
+.oa-fs-facts{display:flex;flex-direction:column;gap:12px;min-width:0;margin-top:12px;font-size:13px;line-height:20px}
+.oa-fs-facts p{margin:0}
+.oa-fs-facts .oa-set-card{margin:0}
+.oa-fs-signin{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;background:var(--oa-page-hover-bg)}
+.oa-fs-reasons{margin:4px 0 0;padding-left:18px;color:var(--oa-page-text-secondary);font-size:13px;line-height:20px}
+.oa-fs-reasons li{overflow-wrap:anywhere}
+.oa-fs-reason-title{color:var(--oa-page-text-primary);font-weight:500}
+.oa-fs-people-add{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.oa-fs-people-add .oa-set-input{flex:1 1 180px;min-width:0}
+.oa-fs-options .oa-set-row{padding:10px 12px}
+.oa-fs-progress{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}
+.oa-fs-bar{position:relative;display:block;height:4px;border-radius:2px;overflow:hidden;background:var(--oa-page-hover-bg)}
+.oa-fs-bar>span{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--oa-page-accent);transition:width .2s}
+.oa-fs-link{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+.oa-fs-url{min-width:0;overflow:hidden;color:var(--oa-page-accent);font-size:12px;line-height:18px;text-decoration:none;text-overflow:ellipsis;white-space:nowrap}
+.oa-fs-url:hover{text-decoration:underline}
+.oa-fs-excluded summary{color:var(--oa-page-text-secondary);font-size:12px;line-height:18px;cursor:pointer}
+.oa-fs-excluded li{display:flex;align-items:center;gap:8px}
+.oa-fs-strip{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--oa-page-accent) 7%,var(--oa-page-bg));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--oa-page-accent) 30%,transparent);font-size:13px;line-height:20px}
+.oa-fs-strip-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.oa-fs-strip-text{flex:1;min-width:200px}
+.oa-fs-strip-title{font-weight:500;overflow-wrap:anywhere}
+.oa-fs-strip-hint{color:var(--oa-page-text-secondary);overflow-wrap:anywhere}
+.oa-fs-strip-actions{flex:none;display:flex;flex-wrap:wrap;gap:8px}
+.oa-fs-strip-list{display:flex;flex-direction:column;gap:2px;margin:8px 0 0;padding:0;list-style:none}
+.oa-fs-strip-list li{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px}
+.oa-fs-strip-list .oa-fs-strip-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-fs-description{margin:-14px 0 20px;max-width:720px;color:var(--oa-page-text-secondary);font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.oa-fs-mark{display:inline-flex;align-items:center;gap:3px;padding:0 6px;border-radius:9px;background:var(--oa-page-hover-bg);color:var(--oa-page-text-secondary);font-size:11px;line-height:18px;white-space:nowrap}
+.oa-fs-mark[data-mark=home]{background:color-mix(in srgb,var(--oa-page-accent) 12%,var(--oa-page-bg));color:var(--oa-page-accent)}
+.oa-fs-textarea{width:100%;min-height:120px;padding:8px 10px;border:.5px solid var(--oa-page-border-strong);border-radius:8px;background:var(--oa-page-bg);color:var(--oa-page-text-primary);font:inherit;font-size:14px;line-height:20px;resize:vertical;box-sizing:border-box}
+.oa-fs-textarea:focus{outline:none;border-color:var(--oa-page-accent)}
+.oa-dialog-actions .oa-fs-left{margin-right:auto}
+.oa-fs-hint{margin:6px 0 0;color:var(--oa-page-text-tertiary);font-size:12px;line-height:18px}
+.oa-fs-menu-about{display:block;margin-top:1px;color:var(--oa-page-text-tertiary);font-size:12px;line-height:16px;white-space:normal}
+.oa-fs-follow-menu{max-width:300px}
+.oa-fs-follow-menu .oa-menu-item{height:auto;white-space:normal;min-height:32px;padding-top:6px;padding-bottom:6px;align-items:flex-start}
+@media (prefers-reduced-motion:reduce){.oa-fs-bar>span{transition:none}}
 `;
 
 /** The update panel's CSS (updates.tsx), and the tag the changelog puts beside a version. */

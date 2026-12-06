@@ -16,7 +16,9 @@ import type { ChangelogReader, PageApi, PageHost, PageUpdates, SettingsApi, Sett
 import {
   artifactList,
   deleteAnswer,
+  FOLDER_ROUTES,
   folderList,
+  folderRouteOf,
   importedView,
   isNewer,
   openAnswer,
@@ -53,7 +55,7 @@ export const routeUrl = (name: string, query?: Record<string, string>): string =
 
 /**
  * One Library API call: its JSON answer, or a throw with the host's words and its error code (a `RouteError`), with
- * the error body's `preview` when it has one (a site's `move_preview_required`; the daemon sends none).
+ * the error body's `preview` when it has one (`move_preview_required`, from a site's library or this computer's).
  */
 export async function libraryCall<T>(fetcher: typeof fetch, name: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
   const response = await fetcher(routeUrl(name, init?.query), {
@@ -117,19 +119,43 @@ export function daemonApi(
     // The library's folders (`folders*`): a refusal throws a RouteError with the daemon's code.
     folders: {
       list: async () => folderList(await get<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders)),
-      create: async (name, parentId) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { name, parentId })),
+      create: async (name, parentId, options) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersCreate, { name, parentId, ...(options ?? {}) })),
       update: async (id, patch, etag) => folderOf(await post<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { id, ...patch, ...(etag ? { etag } : {}) })),
       async remove(id, options) {
         await post(LIBRARY_ROUTES.foldersDelete, { id, ...(options?.etag ? { etag: options.etag } : {}), ...(options?.contents ? { contents: options.contents } : {}) });
       },
-      async move(what, to, from) {
-        await post(LIBRARY_ROUTES.foldersMove, { kind: what.kind, id: what.id, to, ...(from !== undefined ? { from } : {}) });
+      async move(what, to, from, options) {
+        await post(LIBRARY_ROUTES.foldersMove, {
+          kind: what.kind,
+          id: what.id,
+          to,
+          ...(from !== undefined ? { from } : {}),
+          ...(options?.confirm !== undefined ? { confirm: options.confirm } : {}),
+          ...(options?.publish !== undefined ? { publish: options.publish } : {}),
+        });
+      },
+      // A folder's suggestions and sharing (`FOLDER_ROUTES`), each with the method the table gives it.
+      call<T>(route: Parameters<NonNullable<NonNullable<PageApi['folders']>['call']>>[0], init?: SettingsCall): Promise<T> {
+        if (!folderRouteOf(route)) return Promise.reject(new Error(`not a folder route: ${String(route)}`));
+        return libraryCall<T>(fetcher, route, {
+          ...(init?.query ? { query: init.query } : {}),
+          ...(FOLDER_ROUTES[route] === 'POST' ? { body: init?.body ?? {} } : {}),
+        });
       },
     },
     events(onEvent, onError) {
       if (typeof EventSource === 'undefined') return null;
       const source = new EventSource(routeUrl(LIBRARY_ROUTES.events));
-      source.onmessage = () => onEvent();
+      // Each event's data goes with it (a folder's share progress is read from it); one that is not JSON goes as nothing.
+      source.onmessage = (message: MessageEvent) => {
+        let event: unknown;
+        try {
+          event = typeof message.data === 'string' && message.data ? JSON.parse(message.data) : undefined;
+        } catch {
+          event = undefined;
+        }
+        onEvent(event);
+      };
       source.onerror = () => onError();
       return () => source.close();
     },
