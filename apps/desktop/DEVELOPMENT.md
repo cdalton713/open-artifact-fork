@@ -63,8 +63,13 @@ npm run check
 - `npm run package:release` creates Developer ID signed, notarized ZIP / DMG files; `npm run test:release` checks
   release validation without Apple credentials. See [signing and GitHub Actions releases](RELEASING.md).
 
-On Windows the app runs and is checked the same way (`npm run desktop`, `npm run check`); packaging and the packaged
-tests are macOS-only. Node.js older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
+On Windows the app builds and runs (`npm run desktop`, or `electron .` after `npm run build`) and `npm run typecheck`
+passes, but `npm test` is not a clean run there yet: the test harness is macOS's (`test/lib/env.ts` lists and stops
+processes with `/bin/ps`, `test/lib/app.ts` uses `plutil` and `defaults`, `test/lib/registry.ts` `/usr/bin/tar`), so
+every suite that starts the app fails in its cleanup and leaves its daemon and its profile under the temp folder
+(stop those daemons and delete the `oa-desktop-*` folders yourself), and some unit tests compare paths written with
+`/`. Read the result step by step (`✔` / `✖` per test). Packaging and the packaged tests are macOS-only. Node.js
+older than 22.18 cannot run the `.ts` scripts. A daemon that runs from
 `apps/desktop/resources/runtime` keeps its files open, and Windows does not delete a folder with open files: started by
 an `electron .` run of your own (it outlives the app), it makes `npm run build` and `npm test` fail with `EPERM` after
 they removed part of that folder. Stop it first with `open-artifacts daemon stop` (`OPEN_ARTIFACTS_HOME` set to its

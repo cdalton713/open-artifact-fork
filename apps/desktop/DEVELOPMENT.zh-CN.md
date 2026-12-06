@@ -57,8 +57,12 @@ npm run check
 - `npm run package:release` 生成 Developer ID 签名、公证的 ZIP / DMG；`npm run test:release` 无需 Apple 凭据即可
   检查发布验证逻辑。见[签名与 GitHub Actions 发布](RELEASING.zh-CN.md)。
 
-在 Windows 上同样可以运行和检查（`npm run desktop`、`npm run check`）；打包和打包版测试只在 macOS 上。低于 22.18 的
-Node.js 运行不了 `.ts` 脚本。从 `apps/desktop/resources/runtime` 启动的守护进程会一直打开里面的文件，而 Windows 删不掉
+在 Windows 上可以构建和运行（`npm run desktop`，或者 `npm run build` 之后 `electron .`），`npm run typecheck` 也能通过，
+但 `npm test` 在那里还跑不干净：测试的工具是按 macOS 写的（`test/lib/env.ts` 用 `/bin/ps` 列出和停止进程，
+`test/lib/app.ts` 用 `plutil` 和 `defaults`，`test/lib/registry.ts` 用 `/usr/bin/tar`），所以每个启动应用的测试组都会在
+清理时失败，并把它的守护进程和临时目录下的配置留下来（这些守护进程要自己停掉，`oa-desktop-*` 文件夹要自己删掉）；还有
+一些单元测试比较的是用 `/` 写的路径。看结果要逐条看（每个测试的 `✔` / `✖`）。打包和打包版测试只在 macOS 上。低于 22.18
+的 Node.js 运行不了 `.ts` 脚本。从 `apps/desktop/resources/runtime` 启动的守护进程会一直打开里面的文件，而 Windows 删不掉
 有文件被打开的文件夹：如果它是你自己 `electron .` 启动的（应用退出后它还在运行），`npm run build` 和 `npm test` 会在删掉
 那个文件夹的一部分之后报 `EPERM` 失败。先用 `open-artifacts daemon stop` 停掉它（`OPEN_ARTIFACTS_HOME` 设为它的
 home）。`npm run desktop` 在重新构建之前会自己停掉它的开发守护进程。
