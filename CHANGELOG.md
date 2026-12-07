@@ -8,6 +8,23 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.25.2] - 2026-12-06
+
+Open artifacts and wake agents on remote Orca servers, and see runtime updates as soon as the library finds them.
+
+### Added
+
+- Agents running on a remote Orca server open artifact pages in tabs on the paired Orca desktop. The Orca panel identifies remote workspaces and links to setup instructions. See [the Orca guide](plugins/orca/README.md#remote-orca-servers-ssh-and-wsl).
+- When an artifact sends a message to an idle agent on a remote Orca server, the daemon can wake the agent in its terminal. The `orca.wakeIdleAgents` and `orca.wakeLine` settings control when it does so and what it types. See [Settings](docs/settings.md#your-file).
+
+### Changed
+
+- Desktop uses orange for **Update** and **Migrate** on the Agent plugins page, matching the badges beside those actions.
+
+### Fixed
+
+- **Settings → About → Check for updates** refreshes the library's update offer immediately. The library also checks when its last check is more than a day old and refreshes its status when the tab comes back into view.
+
 ## [0.25.1] - 2026-12-06
 
 Install and update the plugin in every agent app from one place, and run Open Artifacts Desktop on Windows.
@@ -1097,6 +1114,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.25.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.25.1...v0.25.2
 [0.25.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.23.0...v0.24.0
