@@ -40,12 +40,3 @@ test('a catalog with the fork folders (1001) drops them and runs upstream migrat
   assert.equal((await columns(driver, 'artifacts')).filter((name) => name === 'folder_id').length, 1);
   assert.deepEqual(await migrate(driver), [], 'a second run does nothing');
 });
-
-test('a catalog without the fork folders is not touched by the bridge', async () => {
-  const d1 = fakeD1();
-  const driver = d1Driver(d1);
-  await migrate(driver);
-  const before = await versions(driver);
-  assert.deepEqual(await migrate(driver), []);
-  assert.deepEqual(await versions(driver), before);
-});

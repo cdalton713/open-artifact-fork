@@ -11,13 +11,13 @@
 import type { SqlDriver } from './driver.ts';
 
 /** The fork's retired migration. */
-export const FORK_FOLDERS_VERSION = 1001;
+const FORK_FOLDERS_VERSION = 1001;
 /** Upstream's migration that needs the names back. */
 const UPSTREAM_FOLDERS_VERSION = 14;
 
-/** Drops the fork's folders when `applied` has 1001 and not 14; true when it did. Removes 1001 from `applied`. */
-export async function dropForkFolders(driver: SqlDriver, applied: Set<number>): Promise<boolean> {
-  if (!applied.has(FORK_FOLDERS_VERSION) || applied.has(UPSTREAM_FOLDERS_VERSION)) return false;
+/** Drops the fork's folders when `applied` has 1001 and not 14, and removes 1001 from `applied`. */
+export async function dropForkFolders(driver: SqlDriver, applied: Set<number>): Promise<void> {
+  if (!applied.has(FORK_FOLDERS_VERSION) || applied.has(UPSTREAM_FOLDERS_VERSION)) return;
   await driver.batch([
     { sql: 'DROP INDEX IF EXISTS artifacts_folder' },
     { sql: 'ALTER TABLE artifacts DROP COLUMN folder_id' },
@@ -25,5 +25,4 @@ export async function dropForkFolders(driver: SqlDriver, applied: Set<number>): 
     { sql: 'DELETE FROM schema_migrations WHERE version = ?', params: [FORK_FOLDERS_VERSION] },
   ]);
   applied.delete(FORK_FOLDERS_VERSION);
-  return true;
 }
