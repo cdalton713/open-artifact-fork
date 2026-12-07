@@ -774,7 +774,34 @@ at a file that exists in this repository.
   traffic back to the server. `Artifact open` answers `opened_in: "orca"`; the hub logs `shown in Orca`, the step
   logs what Orca said when it fails. Tested with a fake run (`orca-open.test.ts`), an injected step
   (`orca-open-daemon.test.ts`) and a stand-in script (`e2e/orca-open.test.mjs`); not run against a real Remote Orca
-  Server here.
+  Server here. Finding the command line, the environment without those variables, running it and reading its `--json`
+  envelope are `packages/daemon/src/orca-cli.ts` (`orcaProgram`, `orcaEnv`, `orcaRunner`, `envelopeOf`, `saidBy`,
+  `unknownFlag`), shared with the waker below.
+
+- **Waking idle agents in Orca terminals** (`packages/daemon/src/orca-wake.ts`, for a Remote Orca Server, where the Orca
+  plugin cannot run): `open-artifacts hook` adds `orca: { pane }` to its `hook` body when `ORCA_PANE_KEY` is a pane key
+  (`orcaPaneKey` in `orca-cli.ts`: `<tab id>:<UUID or number>`, at most 200 characters); the daemon's `hook` route keeps it
+  with the session in `sessions.json` (`HarnessHub.remember(ref, { orca })`; a hook without one clears it).
+  `HarnessHub.orcaPaneOf` answers that pane, or the session id of an `orca` session (its MCP server's
+  `--session-env ORCA_PANE_KEY`). The `nudge` the daemon gives `WakeRouter` asks `OrcaWaker.claims(target)` first:
+  waking is on (`settings.orca.wakeIdleAgents`: `on`, or `auto`, the default, when `hasScreen` is false), Orca's
+  command line is found (`OPEN_ARTIFACTS_ORCA=off` turns it off), the session has a pane and a folder, and its harness
+  is not `claude-code` (its plugin's monitor wakes it). Claimed, `OrcaWaker.add` replaces the profile's nudge (Codex's
+  `codex queue` too, as the Orca plugin's `held` does); `NUDGE_REPEAT_MS` in the router still joins wakes on their way.
+  While sessions wait the waker reads `orca worktree ps --json --agent-wait --limit 10000` once a tick for all of them
+  (3 s after a wake or a change, doubling to 30 s while nothing changes; asked again without `--agent-wait` for an Orca
+  that does not know it), finds each pane's row (`paneKey`, else the same UUID leaf), and types only when the session's
+  inbox still holds messages (`Inbox.count`; empty: forgotten), wakes came since the last line, the row is `done` with
+  an `address`, `hasLivePty` is not false, `agentWait` is null or absent, and it has been done 1.5 s (`stateStartedAt`,
+  else when the waker first saw it). It runs `orca terminal send --terminal <address> --text <line> --enter --json`:
+  `orca.wakeLine` (`wakeLine`, as the plugin's: one printable line, at most 200 characters, not starting with `-`) for a
+  harness whose profile has a `hookDialect`, else `toolLine` (an `ArtifactComments` call for the artifact, or `wait`).
+  An `accepted: false` or error envelope is not typed and is tried again (three times); no envelope at all (a timeout)
+  counts as typed. A session that left Orca, or waited 24 hours, is forgotten; `Daemon.close` stops it. Logs: `orca
+  wake: typed the wake line for <key>`, and why a session in a pane was not claimed. `DaemonOptions.orcaWake` (Orca,
+  screen, clock, timings) and `DaemonOptions.nudge` are for tests: `orca-wake.test.ts` (fake run and clock),
+  `orca-wake-daemon.test.ts` (the hook route, the CLI's pane, the wiring, the settings) and `e2e/orca-wake.test.mjs` (a
+  stand-in script). The person's "assign artifact to a session" (`artifacts.assign`) still runs the profile's nudge.
 
 - **Where a new artifact goes** (`Tools.place` in `packages/daemon/src/tools.ts`, `project.ts`, `settings.ts`,
   `config.ts`): a `publish` that names no `folder` is placed by `artifactsLocation`, `home`
@@ -1297,6 +1324,7 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 | `harness-features.ts` | The feature names `hello` lists and the protocol versions (`PROTOCOL_MIN`/`PROTOCOL_MAX`). Within a version, only additions. |
 | `stdio-bridge.ts` | `harness --stdio`: JSON lines on stdin/stdout; starts the daemon, says `hello` with the token, reconnects and attaches sessions again. |
 | `harness-profiles.ts`, `hook-dialects.ts`, `nudge.ts`, `session-starter.ts` | Shipped (`packages/daemon/harnesses/*.json`), adapter-reported and person-added profiles; hook input/output formats; waking idle sessions; starting a session of an app by its profile's `start` command. |
+| `orca-cli.ts`, `orca-open.ts`, `orca-wake.ts` | Orca's command line as the daemon runs it (where it is, its environment, its envelope, pane keys); agents' pages in Orca's browser; waking idle agents in Orca terminals by typing a line. |
 | `harness-skill.ts` | `skill.get` and `commands.list`: the skill and the per-type commands rendered for a harness. |
 | `harness-embed.ts`, `harness-view.ts` | Declared host origins and view tickets for top-level views; `view.open` (this daemon's own artifacts only, `localArtifactIdOf`; no session); `view.context` for the owner session. |
 | `ownership.ts`, `release-guard.ts` | Which session owns an artifact (and when that moves); artifacts written by a newer type release are read-only. |

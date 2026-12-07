@@ -55,8 +55,8 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
 ## 远程 Orca 服务器、SSH 和 WSL
 
 插件管的是 Orca 桌面版所在这台电脑上的工作区。配对的 Orca 服务器（`orca-ide serve`）、SSH 主机或 WSL 里的 agent，
-用的是它所在那台机器上装的 Open Artifacts，不是本机的。对这样的工作区，面板会说明这一点，也没有列表、铃铛和唤醒的那一行：
-Orca 只显示桌面版自己的插件，它的服务器不运行插件。
+用的是它所在那台机器上装的 Open Artifacts，不是本机的。对这样的工作区，面板会说明这一点，插件不显示列表和铃铛，
+也不往那里输入唤醒的那一行：Orca 只显示桌面版自己的插件，它的服务器不运行插件。
 
 配对的 Orca 服务器，要像在本机一样在服务器上装好 Open Artifacts：你在那里用的每个 agent 各自的 Open Artifacts 插件，
 它带来运行时；没有插件的 agent 用 `npm i -g @openartifactsai/cli`。之后：
@@ -67,7 +67,13 @@ Orca 只显示桌面版自己的插件，它的服务器不运行插件。
   服务器，所以页面来自服务器上的 daemon。agent 的工具结果里写着 `opened_in: "orca"`；没有配对的桌面版显示浏览器页面时，
   agent 会把链接给你。在服务器上 daemon 的环境里，`OPEN_ARTIFACTS_BROWSER=none` 关掉自动打开，
   `OPEN_ARTIFACTS_BROWSER=orca` 让有屏幕的服务器也用 Orca 打开。本插件的设置管不到那里。
-- **评论。** Claude Code 自己的插件会让空闲的会话自己开始这一轮。其他 agent 在下一轮拿到消息。
+- **评论。** Claude Code 自己的插件会让空闲的会话自己开始这一轮。其他 agent 由服务器上的 daemon 做本插件在这里做的事：
+  页面消息在等 Orca 终端里的某个 agent、而这个 agent 已经**完成**（done）时，daemon 用 Orca 的命令行往它的终端输入
+  固定的一行（`orca worktree ps` 看 agent 的状态，`orca terminal send` 输入），这一轮就马上开始。agent 在工作、提问或
+  等待时不输入，输入的也从来不是页面上的文字。agent 的 Open Artifacts hook 会告诉 daemon 它在哪个终端里
+  （`ORCA_PANE_KEY`）；通过下面的 MCP 服务器接入的 agent 收到的那一行会写明该调用哪个工具。会话在 Orca 终端里时，
+  这一行代替 profile 自己的 nudge（Codex 的 `codex queue`）。在服务器上，`open-artifacts config set orca.wakeIdleAgents off`
+  关掉它（默认 `auto`：只在没有屏幕的电脑上开；`on`：哪里都开），`orca.wakeLine` 设定输入的那一行。
 - **作品库。** 在 Orca 浏览器里、服务器上的某个工作区中打开 daemon 的地址：`http://127.0.0.1:4800/`，4800 被占用时
   是下一个空闲端口。在服务器上运行 `open-artifacts daemon status` 会打印它（`url`）。
   `open-artifacts config set serverPort <端口>` 换一个端口，daemon 下次启动时生效。

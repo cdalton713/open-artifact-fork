@@ -72,6 +72,7 @@ import type { Inbox } from './inbox.ts';
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { nudgeableSession } from './nudge.ts';
 import { automaticOpening } from './orca-open.ts';
+import { orcaPaneKey } from './orca-cli.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
 import { harnessProfile, saveAdapterProfile, sessionWorkspaceOf } from './harness-profiles.ts';
 import { EMBED_METHODS, EmbedViews, handleEmbedCall } from './harness-embed.ts';
@@ -543,6 +544,8 @@ export interface LiveSession {
 interface KnownSession extends SessionRef {
   title?: string;
   seenAt: string;
+  /** The Orca pane the session's agent runs in, as its latest hook said (`ORCA_PANE_KEY`): `orca-wake.ts` types into it. */
+  orca?: { pane: string };
 }
 
 /** Fields a polling adapter sends with `session.*`. */
@@ -695,15 +698,32 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     writeJson(files.sessions(), { sessions: this.known });
   }
 
-  /** Remembers a session in `sessions.json`; returns its key. */
-  remember(ref: SessionRef, extra: { title?: string } = {}): string | null {
+  /**
+   * Remembers a session in `sessions.json`; returns its key. `orca`: the Orca pane its hook said it runs in, or `null`
+   * when its hook said none (it left Orca); left out, the pane known stays.
+   */
+  remember(ref: SessionRef, extra: { title?: string; orca?: { pane: string } | null } = {}): string | null {
     const key = sessionKeyOf(ref);
     if (!key) return null;
     const before = this.known[key];
+    const { orca, ...rest } = extra;
     // A call that does not know the folder keeps the one a hook said.
-    this.known[key] = { ...(before ?? {}), ...ref, workspace: ref.workspace || before?.workspace || null, ...extra, seenAt: new Date().toISOString() };
+    const next: KnownSession = { ...(before ?? {}), ...ref, workspace: ref.workspace || before?.workspace || null, ...rest, seenAt: new Date().toISOString() };
+    if (orca) next.orca = { pane: orca.pane };
+    else if (orca === null) delete next.orca;
+    this.known[key] = next;
     this.persist();
     return key;
+  }
+
+  /**
+   * The Orca pane session `ref`'s agent runs in: the one its latest hook said, or the session id itself for an `orca`
+   * session (its MCP server takes the id from `ORCA_PANE_KEY`). `null` when it is not known to be in Orca.
+   */
+  orcaPaneOf(ref: SessionRef): string | null {
+    if (ref.harness === 'orca') return orcaPaneKey(ref.session);
+    const key = sessionKeyOf(ref);
+    return orcaPaneKey(key ? this.known[key]?.orca?.pane : null);
   }
 
   /**

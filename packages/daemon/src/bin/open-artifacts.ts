@@ -50,6 +50,7 @@ import { files, openArtifactsHome } from '../paths.ts';
 import { remoteRemovedText, remoteStatusText } from '../remote-status.ts';
 import type { CloudStatus, RemoteStatus } from '../link.ts';
 import { CONFIG_KEYS, configList } from '../config.ts';
+import { orcaPaneKey } from '../orca-cli.ts';
 import { loadSettings } from '../settings.ts';
 import { TypeRegistry } from '../types.ts';
 import { checkType, typeDirOf } from '../type-authoring.ts';
@@ -106,8 +107,10 @@ open-artifacts config [list] [--workspace <dir>] [--harness <name>]   the settin
 open-artifacts config get <key> [--workspace <dir>]   one value in effect
 open-artifacts config set <key> <value> [--project | --local]   set artifactsLocation (home | workspace), artifactsDir,
                                                      homeWorkspace, serverPort, share.endpoint (the share service's
-                                                     https address) or share.enabled (true | false: sharing to the web
-                                                     at all) in your settings.json; --project: in
+                                                     https address), share.enabled (true | false: sharing to the web
+                                                     at all), orca.wakeIdleAgents (auto | on | off: type a line to wake
+                                                     an idle agent in an Orca terminal) or orca.wakeLine (that line)
+                                                     in your settings.json; --project: in
                                                      this project's .agents/open-artifacts/settings.json (for everyone
                                                      who uses the repository); --local: for you, in this project only
 open-artifacts config unset <key> [--project | --local]   remove it there, so the next source decides
@@ -578,9 +581,17 @@ async function hook(event: string | undefined): Promise<void> {
   if (!running && canonical !== 'SessionStart') return;
   const state = running ?? (await ensureDaemon());
   const take = !dialect.leaves(event, input);
-  const body = await api<{ messages?: string[] }>(state, 'hook', { event: canonical, harness, session, workspace, pids: ancestors(process.ppid, 4), take }).catch(
-    () => ({ messages: [] }),
-  );
+  // In an Orca terminal: the pane, where the daemon types a line to wake the agent when it is idle (orca-wake.ts).
+  const pane = orcaPaneKey(process.env.ORCA_PANE_KEY);
+  const body = await api<{ messages?: string[] }>(state, 'hook', {
+    event: canonical,
+    harness,
+    session,
+    workspace,
+    pids: ancestors(process.ppid, 4),
+    take,
+    ...(pane ? { orca: { pane } } : {}),
+  }).catch(() => ({ messages: [] }));
   const messages = body.messages ?? [];
   if (!messages.length) return;
   const answer = dialect.answer(event, messages.join('\n\n'), input);

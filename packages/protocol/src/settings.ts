@@ -163,6 +163,35 @@ export interface OpenArtifactsSettings {
    * `open-artifacts site`), never an agent's tool, and only the person's own settings file is read for it.
    */
   sharing?: SharingSettings;
+  /**
+   * Agents in Orca's terminals on this computer, when no Orca plugin speaks for them (a Remote Orca Server): the daemon
+   * wakes an idle one by typing a line into its terminal (`orca-wake.ts`). Only a person changes it
+   * (`open-artifacts config set orca.<key>`).
+   */
+  orca?: OrcaSettings;
+}
+
+/**
+ * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) on a computer without a screen only, as a Remote Orca
+ * Server is; `on` everywhere; `off` never.
+ */
+export type OrcaWakeMode = 'auto' | 'on' | 'off';
+
+/** The values of {@link OrcaWakeMode}. */
+export const ORCA_WAKE_MODES: readonly OrcaWakeMode[] = ['auto', 'on', 'off'];
+
+/** {@link OpenArtifactsSettings.orca}. */
+export interface OrcaSettings {
+  /**
+   * Whether the daemon types a line into the Orca terminal of an idle agent that has messages from a page waiting
+   * (`auto` when unset).
+   */
+  wakeIdleAgents?: OrcaWakeMode;
+  /**
+   * The line typed for agents whose Open Artifacts hooks hand them the messages: one line of printable text, at most
+   * 200 characters; anything else, or unset, is the default line.
+   */
+  wakeLine?: string;
 }
 
 /** {@link OpenArtifactsSettings.share}. */

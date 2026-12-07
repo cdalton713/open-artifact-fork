@@ -102,6 +102,12 @@ a tab in the Orca workspace that holds the agent's folder, on the Orca desktop p
 `OPEN_ARTIFACTS_BROWSER=orca` asks for that even with a screen, `OPEN_ARTIFACTS_BROWSER=none` turns all automatic
 opening off, and `OPEN_ARTIFACTS_ORCA` names Orca's command line (or `off`).
 
+Comments for an idle agent in an Orca terminal where no Orca plugin runs (a Remote Orca Server) start its turn the same
+way the Orca plugin does: the daemon types one fixed line into the agent's terminal once Orca says it is done (`orca
+worktree ps`, then `orca terminal send`), instead of the profile's nudge. The agent's hooks name its terminal
+(`ORCA_PANE_KEY`); Claude Code is left to its monitor. `orca.wakeIdleAgents` (`auto`: only on a computer without a
+screen; `on`; `off`) and `orca.wakeLine` are the person's settings ([Settings](../docs/settings.md#your-file)).
+
 On a Gemini model (Antigravity), design work pairs well with Google's `gemini-frontend-design` skill. No plugin
 here ships it: [the Antigravity guide](antigravity/README.md#recommended-with-gemini-models-gemini-frontend-design)
 has the link and how to install it.
