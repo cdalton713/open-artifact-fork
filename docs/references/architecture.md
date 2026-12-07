@@ -740,7 +740,9 @@ at a file that exists in this repository.
 - **A new session in an app that hosts several agents** (`packages/daemon/src/host-starters.ts`, `startByHost` in
   `daemon.ts`; `HOST_STARTER_PREFIX`, `SESSION_HOSTS` in the protocol): Paseo and Orca. `HostStarters` asks each
   host's own command line (`hostProgram`: `OPEN_ARTIFACTS_PASEO` / `OPEN_ARTIFACTS_ORCA`, a path or `off`, else `PATH`,
-  else where the app installs it, `~/` being `appHome`) for its agents: Paseo's providers that are enabled and
+  else where the app installs it, `~/` being `appHome`; Orca on Linux is `orca-ide` first, on `PATH`, then
+  `~/.local/bin`, `/usr/bin`, `/opt/orca-server/bin`, then `orca` on `PATH`, `~/.local/bin`, `/usr/local/bin`, never
+  `/usr/bin/orca` or `/bin/orca`, GNOME's screen reader) for its agents: Paseo's providers that are enabled and
   `available` (`paseo provider ls --json`, only while `paseo daemon status --json` says `localDaemon: running`, so
   listing never starts its daemon; asked again after 5 s while one is `loading`), Orca's `agent installed` (its JSON
   envelope; no answer while Orca is not running). `GET harnesses` appends one starter per agent
@@ -756,6 +758,23 @@ at a file that exists in this repository.
   `orca repo add --kind=folder` and launches again. Neither prints the new session's id: the session adopts the
   artifact from its first message. The tests set both variables to `off` (`scripts/test-env.mjs`, `e2e/run.mjs`);
   `DaemonOptions.hostStarters` takes a stand-in.
+
+- **Agents' artifacts in Orca** (`packages/daemon/src/orca-open.ts`, for a Remote Orca Server: `orca-ide serve` on a
+  machine without a screen, the Orca desktop a paired client): after `HarnessHub.show`'s browser step did not open the
+  page (`systemBrowse` is false on Linux without `DISPLAY`/`WAYLAND_DISPLAY`, and for `OPEN_ARTIFACTS_BROWSER=orca`),
+  `DaemonOptions.openInOrca` (default `openPageInOrca`; `null` never) gets the session's `workspace` and the
+  `view_url`. Nothing runs when `OPEN_ARTIFACTS_BROWSER` is `none`/`off`/`0`/`false`, for an address that is not
+  http(s), a workspace that is not an absolute folder, or no command line (`hostProgram('orca')`). It runs Orca's
+  command line without a shell, in the workspace, with `ORCA_CLI_CWD`, `ORCA_WORKTREE_ID`, `ORCA_WORKSPACE_ID`,
+  `ORCA_TERMINAL_HANDLE`, `ORCA_PANE_KEY`, `ORCA_TAB_ID` and `ORCA_ENVIRONMENT` left out of its environment (the daemon
+  may have them from the terminal that started it; `ORCA_USER_DATA_PATH` stays): `tab list --worktree active --json`
+  (8 s; a failure ends it), then `tab switch --page <browserPageId>` for a tab of the same artifact on the same daemon
+  (host and `/a/<id>`), else (or when the switch fails) `tab create --url <view_url>`, both `--worktree active --json
+  --focus` (15 s; asked again without `--focus` when this Orca does not know it). Orca puts the tab on the paired desktop and carries its loopback
+  traffic back to the server. `Artifact open` answers `opened_in: "orca"`; the hub logs `shown in Orca`, the step
+  logs what Orca said when it fails. Tested with a fake run (`orca-open.test.ts`), an injected step
+  (`orca-open-daemon.test.ts`) and a stand-in script (`e2e/orca-open.test.mjs`); not run against a real Remote Orca
+  Server here.
 
 - **Where a new artifact goes** (`Tools.place` in `packages/daemon/src/tools.ts`, `project.ts`, `settings.ts`,
   `config.ts`): a `publish` that names no `folder` is placed by `artifactsLocation`, `home`

@@ -18,7 +18,7 @@
  * Everything outside is passed in (`deps`), so the tests run it against a fake daemon and a fake Orca.
  */
 
-import { HOOKED, NUDGED, OTHER_HARNESS, WOKEN_ELSEWHERE, harnessOf, isLocalWorkspace, sessionStatus, toolLine, wakeLine, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
+import { HOOKED, NUDGED, OTHER_HARNESS, WOKEN_ELSEWHERE, harnessOf, isLocalWorkspace, sessionStatus, toolLine, wakeLine, workspaceHost, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
 import { openTab } from './cli.mjs';
 
 /** The settings when the person has not changed them (`contributes.settings` gives the same defaults). */
@@ -543,12 +543,24 @@ export function createWorker(orca, deps) {
     }
   }
 
-  /** The artifacts of a workspace (else of every workspace), newest first, for the panel. */
+  /**
+   * The artifacts of a workspace (else of every workspace), newest first, for the panel. A workspace on another
+   * computer (a paired Orca server, an SSH host, WSL) gets `remote` and no artifacts: its agents use the daemon there,
+   * and this computer's would list its own.
+   */
   async function list(input) {
-    const state = await deps.readDaemon(home).catch(() => null);
-    if (!state) return { daemon: false, workspace: null, artifacts: [] };
-    if (!workspaces.size) await sync();
+    if (!workspaces.size) {
+      try {
+        await sync();
+      } catch (error) {
+        log(`sync: ${message(error)}`);
+      }
+    }
     const workspace = (input?.workspaceId && workspaces.get(input.workspaceId)) || (await focusedWorkspace());
+    const state = await deps.readDaemon(home).catch(() => null);
+    const where = workspaceHost(workspace);
+    if (where && where !== 'local') return { daemon: !!state, workspace: { id: workspace.id, name: workspace.name, path: workspace.path }, remote: { kind: where }, artifacts: [] };
+    if (!state) return { daemon: false, workspace: null, artifacts: [] };
     let artifacts = [];
     try {
       artifacts = (await deps.api(state, 'artifacts'))?.artifacts ?? [];

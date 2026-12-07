@@ -74,6 +74,45 @@ test('no daemon: offers to start it, and how to install it', async () => {
   await view.unmount();
 });
 
+test('a workspace on another computer: says so, and links to how to set it up', async () => {
+  const host = mockHost({
+    requests: {
+      'oa.status': stopped,
+      'oa.list': { daemon: false, workspace: { id: 'w9', name: 'server-repo', path: '/home/me/repo' }, remote: { kind: 'runtime' }, artifacts: [] },
+    },
+    results: { 'shell.openExternal': { opened: true } },
+  });
+  const view = await mount(panel, { host });
+  assert.ok(view.find({ text: /This workspace runs on another computer/ }));
+  assert.ok(view.find({ text: /server-repo is on a paired Orca server/ }));
+  assert.ok(view.find({ text: /come up here, in Orca’s browser/ }));
+  assert.equal(view.find({ text: 'Start Open Artifacts' }), null);
+  assert.equal(view.find({ text: 'npm i -g @openartifactsai/cli' }), null);
+  await view.press({ role: 'button', text: 'How to set it up' });
+  const calls = host.callsOf('shell.openExternal');
+  assert.equal(calls.length, 1);
+  assert.match(JSON.stringify(calls[0]), /plugins\/orca\/README\.md#remote-orca-servers-ssh-and-wsl/);
+  assert.deepEqual(view.errors, []);
+  assert.deepEqual(view.warnings, []);
+  assert.deepEqual(view.refusals, []);
+  await view.unmount();
+});
+
+test('an SSH workspace: no word about pages coming up here', async () => {
+  const host = mockHost({
+    requests: {
+      'oa.status': running,
+      'oa.list': { daemon: true, workspace: { id: 'w8', name: 'box-repo', path: '/srv/repo' }, remote: { kind: 'ssh' }, artifacts: [] },
+    },
+  });
+  const view = await mount(panel, { host });
+  assert.ok(view.find({ text: /box-repo is on an SSH host/ }));
+  assert.equal(view.find({ text: /come up here/ }), null);
+  assert.equal(view.find({ label: 'No artifacts here yet' }), null);
+  assert.deepEqual(view.errors, []);
+  await view.unmount();
+});
+
 test('the worker says the list changed: the panel reads it again', async () => {
   let lists = 0;
   const host = mockHost({
