@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ModelsFile, SampleWireOptions } from '@open-artifact/protocol';
+import type { ModelsFile, SampleWireOptions } from '@openartifactsai/protocol';
 import {
   applyModelsSet,
   keySource,

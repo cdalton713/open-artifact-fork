@@ -1,6 +1,6 @@
 /** The file editor's checks: reading a picked file, parsing the edited text, and the columns a replacement loses. */
 
-import { parseDataFileTable, parseFileAnswer, type DataFileFormat, type Table } from '@open-artifact/data-core';
+import { parseDataFileTable, parseFileAnswer, type DataFileFormat, type Table } from '@openartifactsai/data-core';
 import { NO_READABLE_ROWS } from '../data/files.ts';
 import { describeLoadFailure } from '../data/status.ts';
 import { formatResultFileSize } from './result.ts';

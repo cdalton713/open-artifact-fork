@@ -1,4 +1,4 @@
-import type { CopiedWidgetNode, Edit } from '@open-artifact/sheets-core';
+import type { CopiedWidgetNode, Edit } from '@openartifactsai/sheets-core';
 import type { PageEffect } from '../state/transitions.ts';
 export function copiedChartNodesOfEdit(edit: Edit): readonly CopiedWidgetNode[] {
   if (edit.kind === 'copyPlacedView') return edit.copiedWidgetNodes;

@@ -4,13 +4,13 @@
  *
  *     screen = (board - camera) × zoom
  *
- * The generic math is `@open-artifact/canvas-engine/camera`; this module
+ * The generic math is `@openartifactsai/canvas-engine/camera`; this module
  * adds the board's zoom limits, its grid and per-tab camera memory.
  * Everything here is pure; the camera store (`state/camera.ts`) applies the
  * result to the DOM.
  */
 
-import { GRID_SPACING } from '@open-artifact/whiteboard-core';
+import { GRID_SPACING } from '@openartifactsai/whiteboard-core';
 import {
   clampZoom as clampZoomIn,
   fitRect as fitRectIn,
@@ -21,7 +21,7 @@ import {
   type FitOptions,
   type Point,
   type Rect,
-} from '@open-artifact/canvas-engine/camera';
+} from '@openartifactsai/canvas-engine/camera';
 
 export {
   FIT_PADDING,
@@ -36,7 +36,7 @@ export {
   visibleRect,
   zoomAround,
   zoomPercent,
-} from '@open-artifact/canvas-engine/camera';
+} from '@openartifactsai/canvas-engine/camera';
 export type { Point, Rect };
 
 /** A camera: the board point at the viewport's top-left and the zoom. */

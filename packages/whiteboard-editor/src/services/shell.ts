@@ -1,6 +1,6 @@
 /**
- * The bridge to an Open Artifact Shell framing this page
- * (`createShellBridge`, `@open-artifact/editor-kit`).
+ * The bridge to an Open Artifacts Shell framing this page
+ * (`createShellBridge`, `@openartifactsai/editor-kit`).
  *
  * Several parts of the board own a piece of the Shell's report (sync owns
  * `saved`, collaboration owns `comments`, export owns `formats`), so each
@@ -10,7 +10,7 @@
  * its own controls.
  */
 
-import { createShellBridge } from '@open-artifact/editor-kit';
+import { createShellBridge } from '@openartifactsai/editor-kit';
 import { maybeSession } from './session.ts';
 
 export const { useShellDraws, setShellReport, onShellCommand, startShell } = createShellBridge(() => maybeSession()?.shell);

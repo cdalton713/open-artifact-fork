@@ -37,8 +37,8 @@ import {
   type StylePatch,
   type TextNode,
   type TextStyleId,
-} from '@open-artifact/slides-core';
-import { toast, cn } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { toast, cn } from '@openartifactsai/ui';
 import { readableShade } from '../../lib/colorspace.ts';
 import type { ContrastInfo } from './ColorField.tsx';
 import { CommitInput, NumberInput } from './kit.tsx';

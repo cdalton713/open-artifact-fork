@@ -5,7 +5,7 @@
  * root element. Light values are the default; `data-mode="dark"` on the root
  * switches to the dark set. The root always carries `data-mode`: the viewer's
  * choice, else the host's theme, else the system's. The shared
- * `--open-artifact-*` tokens follow it too, so `@open-artifact/ui` parts and
+ * `--open-artifacts-*` tokens follow it too, so `@openartifactsai/ui` parts and
  * the page always agree. Semantic text colors are the shared ones.
  */
 
@@ -68,11 +68,11 @@
   --ui-text-primary: var(--ui-ink);
   --ui-text-secondary: #5c5c57;
   --ui-text-muted: #8a8a84;
-  --ui-text-accent: var(--open-artifact-accent);
-  --ui-text-danger: var(--open-artifact-danger);
-  --ui-text-success: var(--open-artifact-success);
+  --ui-text-accent: var(--open-artifacts-accent);
+  --ui-text-danger: var(--open-artifacts-danger);
+  --ui-text-success: var(--open-artifacts-success);
   --ui-bg-accent: color-mix(in srgb, var(--ui-fill-accent) 12%, transparent);
-  --ui-text-warning: var(--open-artifact-warning);
+  --ui-text-warning: var(--open-artifacts-warning);
   --ui-text-tint-red: #b91c1c;
   --ui-text-tint-orange: #c2410c;
   --ui-text-tint-yellow: #a16207;
@@ -118,7 +118,7 @@
   --ui-fill-ghost-selected: var(--ui-alpha-2);
   --ui-fill-button-ghost-hover: var(--ui-alpha-1);
   --ui-fill-button-layer: var(--ui-alpha-1);
-  --ui-fill-danger: var(--open-artifact-danger);
+  --ui-fill-danger: var(--open-artifacts-danger);
   --ui-fill-danger-hover: color-mix(in srgb, var(--ui-fill-danger) 88%, black);
   --ui-fill-warning: #f59e0b;
 
@@ -301,43 +301,43 @@
   --ui-shadow-popover: 0 8px 24px -6px rgb(0 0 0 / 0.5), 0 0 0 1px var(--ui-border);
   --ui-skeleton-sheen: color-mix(in srgb, #ffffff 8%, transparent);
 
-  --open-artifact-canvas: #1a1a19;
-  --open-artifact-surface: #242423;
-  --open-artifact-surface-2: #2c2c2a;
-  --open-artifact-hover: rgb(255 255 255 / 0.07);
-  --open-artifact-line: rgb(255 255 255 / 0.1);
-  --open-artifact-line-strong: rgb(255 255 255 / 0.2);
-  --open-artifact-fg: #ededeb;
-  --open-artifact-fg-muted: #a8a8a3;
-  --open-artifact-fg-subtle: #7c7c77;
-  --open-artifact-accent: #60a5fa;
-  --open-artifact-accent-fg: #0b1220;
-  --open-artifact-accent-soft: rgb(96 165 250 / 0.16);
-  --open-artifact-danger: #fb923c;
-  --open-artifact-warning: #fbbf24;
-  --open-artifact-success: #4ade80;
-  --open-artifact-select: #60a5fa;
+  --open-artifacts-canvas: #1a1a19;
+  --open-artifacts-surface: #242423;
+  --open-artifacts-surface-2: #2c2c2a;
+  --open-artifacts-hover: rgb(255 255 255 / 0.07);
+  --open-artifacts-line: rgb(255 255 255 / 0.1);
+  --open-artifacts-line-strong: rgb(255 255 255 / 0.2);
+  --open-artifacts-fg: #ededeb;
+  --open-artifacts-fg-muted: #a8a8a3;
+  --open-artifacts-fg-subtle: #7c7c77;
+  --open-artifacts-accent: #60a5fa;
+  --open-artifacts-accent-fg: #0b1220;
+  --open-artifacts-accent-soft: rgb(96 165 250 / 0.16);
+  --open-artifacts-danger: #fb923c;
+  --open-artifacts-warning: #fbbf24;
+  --open-artifacts-success: #4ade80;
+  --open-artifacts-select: #60a5fa;
 }
 
 /* The shared tokens follow the viewer's light choice even on a dark system. */
 :root[data-mode="light"] {
   color-scheme: light;
-  --open-artifact-canvas: #f2f2f0;
-  --open-artifact-surface: #ffffff;
-  --open-artifact-surface-2: #f7f7f5;
-  --open-artifact-hover: rgb(0 0 0 / 0.05);
-  --open-artifact-line: rgb(0 0 0 / 0.1);
-  --open-artifact-line-strong: rgb(0 0 0 / 0.2);
-  --open-artifact-fg: #1c1c1a;
-  --open-artifact-fg-muted: #5c5c57;
-  --open-artifact-fg-subtle: #8a8a84;
-  --open-artifact-accent: #2563eb;
-  --open-artifact-accent-fg: #ffffff;
-  --open-artifact-accent-soft: rgb(37 99 235 / 0.12);
-  --open-artifact-danger: #c2410c;
-  --open-artifact-warning: #b45309;
-  --open-artifact-success: #15803d;
-  --open-artifact-select: #2563eb;
+  --open-artifacts-canvas: #f2f2f0;
+  --open-artifacts-surface: #ffffff;
+  --open-artifacts-surface-2: #f7f7f5;
+  --open-artifacts-hover: rgb(0 0 0 / 0.05);
+  --open-artifacts-line: rgb(0 0 0 / 0.1);
+  --open-artifacts-line-strong: rgb(0 0 0 / 0.2);
+  --open-artifacts-fg: #1c1c1a;
+  --open-artifacts-fg-muted: #5c5c57;
+  --open-artifacts-fg-subtle: #8a8a84;
+  --open-artifacts-accent: #2563eb;
+  --open-artifacts-accent-fg: #ffffff;
+  --open-artifacts-accent-soft: rgb(37 99 235 / 0.12);
+  --open-artifacts-danger: #c2410c;
+  --open-artifacts-warning: #b45309;
+  --open-artifacts-success: #15803d;
+  --open-artifacts-select: #2563eb;
 }
 
 /* ---- utilities named after the tokens ---------------------------------------------------------------------- */

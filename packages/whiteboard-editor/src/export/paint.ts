@@ -105,7 +105,7 @@ import {
   type StickerElement,
   type TableElement,
   type TextElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
 import { gridPitchAtZoom } from '../lib/camera.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';

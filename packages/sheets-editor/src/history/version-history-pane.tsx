@@ -7,7 +7,7 @@ import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { TextInput } from '../kit/text-input.tsx';
 import { LiveAnnouncer } from '../ui/live-announcer.tsx';
 import {

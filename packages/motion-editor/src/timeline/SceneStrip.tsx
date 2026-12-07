@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
-import { cn } from '@open-artifact/ui';
-import { TIMELINE_SETTINGS } from '@open-artifact/motion-core';
-import type { SceneState } from '@open-artifact/motion-stage';
+import { cn } from '@openartifactsai/ui';
+import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
+import type { SceneState } from '@openartifactsai/motion-stage';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';

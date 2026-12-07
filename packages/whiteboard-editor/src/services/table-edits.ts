@@ -27,7 +27,7 @@ import {
   type TableAxis,
   type TableEditor,
   type TableElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { TABLE_TINT_MESSAGES, heatChangeMessage, heatColorFor } from '../lib/table-heat.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';

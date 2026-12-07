@@ -8,7 +8,7 @@ import { cellShownText } from '../clipboard/text-escaping.ts';
 import { columnLetters } from '../model/a1-references.ts';
 import { flattenEnteredText } from '../format/shown-text.ts';
 import type { PageState, SortColumnsPointedAt } from '../state/initial-state.ts';
-import type { ColumnId } from '@open-artifact/sheets-core';
+import type { ColumnId } from '@openartifactsai/sheets-core';
 import type { CellId, SheetRead, WorkbookReads } from '../model/workbook.ts';
 import type { CellPosition } from '../selection/model.ts';
 import type { GridHit } from '../grid/geometry.ts';

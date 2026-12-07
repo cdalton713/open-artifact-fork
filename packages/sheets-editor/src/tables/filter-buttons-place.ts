@@ -1,4 +1,4 @@
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import { cellPaddingBeside, textLineMiddleY } from '../grid/cell-metrics.ts';
 import { clampBetween, isSpanInSight } from '../grid/geometry.ts';
 import { clampSpanToShown } from './own-filter-list.ts';

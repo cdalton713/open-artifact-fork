@@ -7,7 +7,7 @@ import { CommentStore } from '../src/frame/comments.ts';
 import { FrameError } from '../src/frame/files.ts';
 
 test('comment storage resolves full IDs before unique prefixes and keeps its lookup errors', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'open-artifact-thread-'));
+  const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-thread-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new CommentStore(dir);
   const thread = store.create({ text: 'A comment' });

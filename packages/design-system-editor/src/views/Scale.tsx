@@ -3,8 +3,8 @@
  * with a visual of its value, the value and usage editable in place.
  */
 
-import { clearThemeOverride, familyEntries, setFamilyNote, setThemedValue, updateEntry, type PlainToken } from '@open-artifact/design-system-core';
-import { CommitInput, Popover, ShadowEditor, type ColorSwatch } from '@open-artifact/ui';
+import { clearThemeOverride, familyEntries, setFamilyNote, setThemedValue, updateEntry, type PlainToken } from '@openartifactsai/design-system-core';
+import { CommitInput, Popover, ShadowEditor, type ColorSwatch } from '@openartifactsai/ui';
 import { useMemo, type ReactNode } from 'react';
 import { useModel } from '../state/model.ts';
 import { CommentBadge } from '../components/Comments.tsx';

@@ -1,4 +1,4 @@
-import type { PatchName } from '@open-artifact/motion-core';
+import type { PatchName } from '@openartifactsai/motion-core';
 import { adsrEnvelope, decayEnvelope } from './envelope.ts';
 import { filter, modulator, oscillator } from './nodes.ts';
 import type { VoiceBus, VoiceOutput } from './nodes.ts';

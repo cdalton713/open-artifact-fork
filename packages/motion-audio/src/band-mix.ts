@@ -4,7 +4,7 @@
  * bus's band input. The chains follow the score's {@link BandPlan}.
  */
 
-import type { BandTrack, PlaySeconds, ScoreMaster } from '@open-artifact/motion-core';
+import type { BandTrack, PlaySeconds, ScoreMaster } from '@openartifactsai/motion-core';
 import { PUMP_DEPTH, pumpCurve, pumpLevelAt, sweepHz, sweepLevelAt } from './band-plan.ts';
 import type { BandPlan, SweepPoint } from './band-plan.ts';
 import { fadeLevel, masterGain } from './mixer.ts';

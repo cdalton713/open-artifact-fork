@@ -6,14 +6,14 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { createHarness, readDaemon } from '@open-artifact/harness-kit';
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { createHarness, readDaemon } from '@openartifactsai/harness-kit';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 import { DEFAULT_WAKE_LINE } from '../src/agents.mjs';
 import { createWorker } from '../src/worker.mjs';
 
 /** An Orca `activate` object that records what the worker does. */
-function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null } = {}) {
-  const state = { workspaces, agents, settings, context, accepted: true };
+function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null, listFails = false } = {}) {
+  const state = { workspaces, agents, settings, context, listFails, accepted: true };
   const handlers = {};
   const events = {};
   const commands = {};
@@ -33,6 +33,7 @@ function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null 
           case 'settings.get':
             return { settings: state.settings };
           case 'workspace.list':
+            if (state.listFails) throw Object.assign(new Error('workspace.list is not available'), { code: 'unavailable' });
             return { workspaces: state.workspaces, truncated: false };
           case 'agents.list':
             return { agents: state.agents[params.workspaceId] ?? [] };
@@ -191,7 +192,7 @@ describe('wakes', () => {
   it('held, then the fixed line once the message landed, only while the agent is idle', async () => {
     const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'done')] } });
     await until(() => fake.sessions.has('codex:thread-1'));
-    const answer = await fake.wake({ session: 'thread-1', workspace: '/repo/one', artifact: 'open-artifact://artifact/a1', artifactId: 'a1', text: 'Make the title bigger\nand bolder' });
+    const answer = await fake.wake({ session: 'thread-1', workspace: '/repo/one', artifact: 'open-artifacts://artifact/a1', artifactId: 'a1', text: 'Make the title bigger\nand bolder' });
     assert.equal(answer.status, 'held');
     assert.equal(o.sent.length, 0, 'nothing is typed before the message is in the inbox');
     fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'inbox' });
@@ -244,7 +245,7 @@ describe('wakes', () => {
     await until(() => fake.sessions.has('orca:tab:leaf'));
     assert.equal((await fake.wake({ session: 'tab:leaf', artifactId: 'abc123', text: 'x' })).status, 'held');
     await until(() => o.sent.length === 1);
-    assert.match(o.sent[0].text, /ArtifactComments \{action: "read", url: "open-artifact:\/\/artifact\/abc123"\}/);
+    assert.match(o.sent[0].text, /ArtifactComments \{action: "read", url: "open-artifacts:\/\/artifact\/abc123"\}/);
   });
 
   it('a daemon without wake.held: the kit answers failed; a session with a nudge gets no line', async () => {
@@ -298,7 +299,7 @@ describe('pages and the panel', () => {
     const { fake } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1')] } }, { runCli });
     await until(() => fake.sessions.has('codex:thread-1'));
     assert.ok(fake.hellos.at(-1).caps.open, 'it shows pages');
-    const answer = await fake.open({ session: 'thread-1', url: 'open-artifact://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' });
+    const answer = await fake.open({ session: 'thread-1', url: 'open-artifacts://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' });
     assert.equal(answer.opened, true);
     assert.deepEqual(runs.at(-1), ['tab', 'create', '--url', 'http://127.0.0.1:7777/a/a1', '--worktree', 'path:/repo/one', '--json', '--focus']);
   });
@@ -312,11 +313,11 @@ describe('pages and the panel', () => {
     };
     const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1')] } }, { runCli });
     await until(() => fake.sessions.has('codex:thread-1'));
-    assert.equal((await fake.open({ session: 'thread-1', url: 'open-artifact://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' })).opened, true);
+    assert.equal((await fake.open({ session: 'thread-1', url: 'open-artifacts://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' })).opened, true);
     assert.deepEqual(runs.at(-1).slice(0, 4), ['tab', 'switch', '--page', 'page-9']);
     o.state.settings = { openInOrca: false };
     const count = runs.length;
-    assert.equal((await fake.open({ session: 'thread-1', url: 'open-artifact://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' })).opened, false);
+    assert.equal((await fake.open({ session: 'thread-1', url: 'open-artifacts://artifact/a1', view_url: 'http://127.0.0.1:7777/a/a1' })).opened, false);
     assert.equal(runs.length, count);
   });
 
@@ -328,10 +329,10 @@ describe('pages and the panel', () => {
 
   it('oa.list gives the focused workspace artifacts, newest first, with what waits', async () => {
     const artifacts = [
-      { id: 'a1', url: 'open-artifact://artifact/a1', title: 'Deck', type: 'slides', typeTitle: 'Slides', root: '/repo/one/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: { harness: 'codex', session: 'thread-1', workspace: '/repo/one', status: 'idle', live: true } },
-      { id: 'a2', url: 'open-artifact://artifact/a2', title: 'Board', type: 'whiteboard', root: '/elsewhere/board', view_url: 'http://x/a/a2', updatedAt: '2026-02-01T00:00:00Z', owner: null },
-      { id: 'a3', url: 'open-artifact://artifact/a3', title: 'Doc', type: 'doc', root: '/repo/one-more/doc', view_url: 'http://x/a/a3', updatedAt: '2026-03-01T00:00:00Z', owner: null },
-      { id: 'a4', url: 'open-artifact://artifact/a4', title: 'Old', type: 'doc', root: '/repo/one/old', view_url: 'http://x/a/a4', updatedAt: '2026-04-01T00:00:00Z', owner: null, trashedAt: '2026-04-02T00:00:00Z' },
+      { id: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', type: 'slides', typeTitle: 'Slides', root: '/repo/one/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: { harness: 'codex', session: 'thread-1', workspace: '/repo/one', status: 'idle', live: true } },
+      { id: 'a2', url: 'open-artifacts://artifact/a2', title: 'Board', type: 'whiteboard', root: '/elsewhere/board', view_url: 'http://x/a/a2', updatedAt: '2026-02-01T00:00:00Z', owner: null },
+      { id: 'a3', url: 'open-artifacts://artifact/a3', title: 'Doc', type: 'doc', root: '/repo/one-more/doc', view_url: 'http://x/a/a3', updatedAt: '2026-03-01T00:00:00Z', owner: null },
+      { id: 'a4', url: 'open-artifacts://artifact/a4', title: 'Old', type: 'doc', root: '/repo/one/old', view_url: 'http://x/a/a4', updatedAt: '2026-04-01T00:00:00Z', owner: null, trashedAt: '2026-04-02T00:00:00Z' },
     ];
     const { fake, o } = await setUp(
       { workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'working')] }, context: { workspaceId: 'w1', branch: 'main', displayName: 'w1', terminals: [] } },
@@ -341,6 +342,7 @@ describe('pages and the panel', () => {
     await fake.wake({ session: 'thread-1', artifactId: 'a1', text: 'x' });
     const answer = await o.request('oa.list', {});
     assert.equal(answer.workspace.path, '/repo/one');
+    assert.equal(answer.remote, undefined, 'a local workspace is listed as before');
     assert.deepEqual(
       answer.artifacts.map((a) => [a.id, a.type, a.waiting, a.terminalId]),
       [['a1', 'Slides', 1, 't1']],
@@ -348,5 +350,84 @@ describe('pages and the panel', () => {
     const status = await o.request('oa.status', {});
     assert.equal(status.daemon.url, fake.url);
     assert.deepEqual(status.connected, ['codex']);
+  });
+
+  it('oa.list for a workspace on another computer: remote, and no artifacts from this daemon', async () => {
+    const asked = [];
+    const artifacts = [{ id: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', type: 'slides', root: '/home/me/repo/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: null }];
+    const { fake, o } = await setUp(
+      {
+        workspaces: [ws('w1', '/repo/one'), ws('srv', '/home/me/repo', { hostId: 'runtime:srv' }), ws('box', '/srv/repo', { hostId: 'ssh:x' }), ws('wsl', '\\\\wsl.localhost\\Ubuntu\\repo', { hostId: 'local' })],
+        agents: { w1: [agent('codex', 'thread-1', 't1')], srv: [agent('codex', 'remote-1', 't2')] },
+        context: { workspaceId: 'srv', branch: 'main', displayName: 'srv', terminals: [] },
+      },
+      { api: async (_state, name) => (asked.push(name), name === 'artifacts' ? { artifacts } : null) },
+    );
+    await until(() => fake.sessions.has('codex:thread-1'));
+    assert.deepEqual(await o.request('oa.list', {}), {
+      daemon: true,
+      workspace: { id: 'srv', name: 'srv', path: '/home/me/repo' },
+      remote: { kind: 'runtime' },
+      artifacts: [],
+    });
+    assert.equal((await o.request('oa.list', { workspaceId: 'box' })).remote.kind, 'ssh');
+    assert.equal((await o.request('oa.list', { workspaceId: 'wsl' })).remote.kind, 'wsl');
+    assert.deepEqual(asked, [], 'this computer\'s daemon is not asked for its artifacts');
+    assert.ok(!fake.sessions.has('codex:remote-1'), 'the server\'s agents are not attached here');
+
+    // The same workspace by its name and branch, when the context gives no id.
+    o.state.context = { branch: 'main', displayName: 'box', terminals: [] };
+    assert.equal((await o.request('oa.list', {})).remote.kind, 'ssh');
+
+    // A local one is listed as before.
+    const local = await o.request('oa.list', { workspaceId: 'w1' });
+    assert.equal(local.remote, undefined);
+    assert.equal(local.workspace.path, '/repo/one');
+    assert.deepEqual(asked, ['artifacts']);
+  });
+});
+
+describe('the panel without a daemon', () => {
+  /** A worker with no daemon running and none to start. */
+  function bare(orcaOptions) {
+    const o = fakeOrca(orcaOptions);
+    const worker = createWorker(o.orca, {
+      createHarness: async () => {
+        throw new Error('no runtime');
+      },
+      readDaemon: async () => null,
+      ensureDaemon: async () => {
+        throw new Error('no runtime');
+      },
+      api: async () => {
+        throw new Error('no daemon');
+      },
+      runCli: null,
+      timing: FAST,
+    });
+    worker.activate();
+    stops.push(() => worker.deactivate());
+    return { o, worker };
+  }
+
+  it('a workspace on a paired server is remote, with this computer\'s daemon not running', async () => {
+    const { o } = bare({
+      workspaces: [ws('srv', '/home/me/repo', { hostId: 'runtime:srv' })],
+      context: { workspaceId: 'srv', branch: 'main', displayName: 'srv', terminals: [] },
+    });
+    assert.deepEqual(await o.request('oa.list', {}), {
+      daemon: false,
+      workspace: { id: 'srv', name: 'srv', path: '/home/me/repo' },
+      remote: { kind: 'runtime' },
+      artifacts: [],
+    });
+  });
+
+  it('a local workspace, or one Orca cannot list, is not running as before', async () => {
+    const { o } = bare({ workspaces: [ws('w1', '/repo/one')], context: { workspaceId: 'w1', branch: 'main', displayName: 'w1', terminals: [] } });
+    assert.deepEqual(await o.request('oa.list', {}), { daemon: false, workspace: null, artifacts: [] });
+    const failing = bare({ listFails: true, context: { workspaceId: 'w1', branch: 'main', displayName: 'w1', terminals: [] } });
+    assert.deepEqual(await failing.o.request('oa.list', {}), { daemon: false, workspace: null, artifacts: [] });
+    assert.ok(failing.o.logs.some((line) => line.includes('workspace.list')));
   });
 });

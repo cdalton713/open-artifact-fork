@@ -1,6 +1,6 @@
 /**
  * Comment threads of a frame artifact, in the shared `comments.json` format
- * (version 1) the other Open Artifact types write:
+ * (version 1) the other Open Artifacts types write:
  * `{version: 1, threads: [{id: 'c_…', anchor, label, detail?, location, status, agent?, createdAt, updatedAt,
  * resolvedAt?, messages: [{id: 'm_…', author: {kind, name}, text, at, editedAt?, to?, reactions?, assignee?}]}]}`.
  *
@@ -13,7 +13,7 @@
  * never waits on a file, and removes a lock file a crash left behind.
  */
 
-import { findCommentThread } from '@open-artifact/protocol';
+import { findCommentThread } from '@openartifactsai/protocol';
 import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

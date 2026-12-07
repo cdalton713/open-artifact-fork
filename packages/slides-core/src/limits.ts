@@ -130,7 +130,7 @@ export const LIST_LEVELS = 9;
  * element's place in the source file (see `source.ts`). Only the compiler
  * and the serializer of source slides read or write it.
  */
-export const SOURCE_MARK = 'data-open-artifact-src';
+export const SOURCE_MARK = 'data-open-artifacts-src';
 
 /** Font size range in px. */
 export const FONT_SIZE_RANGE = { min: 8, max: 400 } as const;

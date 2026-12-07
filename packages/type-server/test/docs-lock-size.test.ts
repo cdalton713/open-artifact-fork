@@ -7,8 +7,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
-import type { DocCallAnswer, DocFrame, DocProject } from '@open-artifact/runtime/doc-api';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import type { DocCallAnswer, DocFrame, DocProject } from '@openartifactsai/runtime/doc-api';
 import { runCall } from '../src/docs/calls.ts';
 import { DocHost } from '../src/docs/host.ts';
 import { DocStore, LOCKED_WORDS, TAB_LIMITS, docDirOf, scaffoldDoc, tabSize, tabTooLarge } from '../src/docs/store.ts';
@@ -42,7 +42,7 @@ describe('a locked doc', () => {
   let store: DocStore;
 
   beforeEach(async () => {
-    dir ??= await mkdtemp(join(tmpdir(), 'open-artifact-docs-lock-'));
+    dir ??= await mkdtemp(join(tmpdir(), 'open-artifacts-docs-lock-'));
     root = await newDoc(dir);
     store = DocStore.open(docDirOf(root));
   });
@@ -124,7 +124,7 @@ describe('the size of a tab', () => {
   const saved = { ...TAB_LIMITS };
 
   beforeEach(async () => {
-    dir ??= await mkdtemp(join(tmpdir(), 'open-artifact-docs-size-'));
+    dir ??= await mkdtemp(join(tmpdir(), 'open-artifacts-docs-size-'));
     store = DocStore.open(docDirOf(await newDoc(dir)));
   });
 

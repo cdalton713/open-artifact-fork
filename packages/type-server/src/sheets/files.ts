@@ -6,8 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import type { XlsxPart } from '@open-artifact/sheets-core';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import type { XlsxPart } from '@openartifactsai/sheets-core';
 import { crc32 } from '../archive.ts';
 
 /** The folder, in the Sheet's, that holds the files people chose to import. */

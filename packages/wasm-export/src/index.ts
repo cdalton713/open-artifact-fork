@@ -1,6 +1,6 @@
 /**
  * Export packing for the editors: zip archives (deflate), PDFs of page
- * pictures and lossless PNG re-compression, done by `crates/open-artifact-export`
+ * pictures and lossless PNG re-compression, done by `crates/open-artifacts-export`
  * compiled to WebAssembly.
  *
  * In a page the work runs in a Worker (started on first use, stopped when
@@ -92,7 +92,7 @@ function getWorker(): Worker | null {
   if (worker) return worker;
   if (workerBroken || typeof Worker === 'undefined') return null;
   try {
-    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifact-export' });
+    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifacts-export' });
   } catch {
     workerBroken = true;
     return null;

@@ -8,8 +8,8 @@
  * An element that is not on the board shows the whole board and says so.
  */
 
-import { elementAnchorId, type ElementId } from '@open-artifact/whiteboard-core';
-import type { ChromeCommand } from '@open-artifact/runtime';
+import { elementAnchorId, type ElementId } from '@openartifactsai/whiteboard-core';
+import type { ChromeCommand } from '@openartifactsai/runtime';
 import { useBoard } from '../state/board.ts';
 import { announce, notify } from './announce.ts';
 import { fitBoard, goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';

@@ -1,6 +1,6 @@
 /** The export dialog: its picks or where the export stands, and the buttons for that step. */
 
-import { Button, Dialog } from '@open-artifact/ui';
+import { Button, Dialog } from '@openartifactsai/ui';
 import type { ReactNode } from 'react';
 import { reloadPage, useStaleBuild } from '../app/stale-build.ts';
 import { useFilm } from '../stores/film.ts';

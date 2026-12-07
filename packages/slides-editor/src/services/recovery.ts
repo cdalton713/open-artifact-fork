@@ -5,8 +5,8 @@
  * offers to bring them back. Copies older than three days are dropped.
  */
 
-import { STASH_KEEP_MS, storedJson } from '@open-artifact/editor-kit';
-import { parseDeckIndex, serializeDeckIndex, serializeSlide, type Slide } from '@open-artifact/slides-core';
+import { STASH_KEEP_MS, storedJson } from '@openartifactsai/editor-kit';
+import { parseDeckIndex, serializeDeckIndex, serializeSlide, type Slide } from '@openartifactsai/slides-core';
 import { isDirty, readSlide, deckFaces, useDeck, type SlideEntry } from '../state/deck.ts';
 import { offeredSlideChanged, type OfferedSlide } from '../lib/recovery-offer.ts';
 import { maybeSession } from './session.ts';
@@ -40,7 +40,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let waiting: Recovery | null = null;
 
 /** This artifact's stored copy (by page URL: one artifact per editor page). */
-const stored = () => storedJson<Recovery>(`open-artifact-slides:recovery:${location.pathname}`, (value) => value as Recovery | null);
+const stored = () => storedJson<Recovery>(`open-artifacts-slides:recovery:${location.pathname}`, (value) => value as Recovery | null);
 
 function read(): Recovery | null {
   const store = stored();

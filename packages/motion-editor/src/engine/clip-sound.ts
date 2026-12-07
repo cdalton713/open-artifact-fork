@@ -3,7 +3,7 @@
  * files are decoded here and every sound input given to the player from then on carries the footage with it.
  */
 
-import { loadFootage, type FilmSoundInput, type Footage } from '@open-artifact/motion-audio';
+import { loadFootage, type FilmSoundInput, type Footage } from '@openartifactsai/motion-audio';
 import type { ReadyMessage } from './stage-controller.ts';
 import type { SoundLoad } from './sound.ts';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Dataset, DatasetSource } from '@open-artifact/data-core';
+import type { Dataset, DatasetSource } from '@openartifactsai/data-core';
 import {
   buildDashboardExportManifest,
   collectExportSourceDependencies,

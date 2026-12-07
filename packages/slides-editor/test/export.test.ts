@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import zlib from 'node:zlib';
-import { clipPathPoints, emptySlide, parseClipPath, type Slide } from '@open-artifact/slides-core';
+import { clipPathPoints, emptySlide, parseClipPath, type Slide } from '@openartifactsai/slides-core';
 import {
   cornerRadii,
   cornerRadius,

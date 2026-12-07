@@ -1,5 +1,5 @@
 // End-to-end test of a `page` artifact on the product Worker (`packages/host-cloudflare`) under `wrangler dev`, in Chrome:
-// the catalog in local D1, the page in its own Durable Object, a real daemon (`open-artifact daemon run`, its own home
+// the catalog in local D1, the page in its own Durable Object, a real daemon (`open-artifacts daemon run`, its own home
 // and a free port) linked to it. The same flow as `e2e/host-page.test.mjs` on the Node site, with the synthetic fixture
 // e2e/fixtures/page-site/ (db rules, a file beside index.html).
 //
@@ -9,7 +9,7 @@
 //   folder. A db document written in the local folder shows on the open cloud page (pushed, then told to the object's
 //   open core).
 // - The page host reads files only: no API there, and its opaque part opens nothing of another artifact.
-// - The Link says pages run (`hello.features.pages`) and takes a page's capabilities (`link.capabilities`); a change
+// - The Link says pages run (`hello.features.pages`, with `types` and `share`) and takes a page's capabilities (`link.capabilities`); a change
 //   made over remote MCP (OAuth) reaches the computer's `.artifact.json`; an uploaded zip that is a page's marker alone
 //   is a page.
 // - A second person joins by the viewer share link: their own page host, they vote (the db rules let every level), do
@@ -32,7 +32,7 @@ import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'page-site');
 const OWNER_KEY = `owner-${randomBytes(12).toString('hex')}`;
 const SIGNING_KEY = randomBytes(32).toString('hex');
@@ -88,7 +88,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
       port: ctx.port,
       state: ctx.state,
       vars: { OA_APP_ORIGIN: ctx.app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${ctx.port}`, OA_SIGNING_KEYS: SIGNING_KEY, OA_OWNER_KEY: OWNER_KEY, OA_OAUTH_CLIENTS: JSON.stringify([{ client_id: 'e2e', client_name: 'E2E client', redirect_uris: [REDIRECT] }]) },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
     ctx.owner = await launch();
     ctx.guest = await launch();
@@ -116,8 +116,8 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const workspace = tmpDir('cf-page-agent');
     const daemonPort = await freePort();
     assert.notEqual(daemonPort, 4800);
-    const env = { ...process.env, OPEN_ARTIFACT_HOME: daemonHome, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', OPEN_ARTIFACT_LINK_RESCAN_MS: '0', OPEN_ARTIFACT_LINK_RETRY_MS: '200', OPEN_ARTIFACT_HARNESS: 'cli', OPEN_ARTIFACT_SESSION: 'e2e-cf-page' };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_REMOTE_NAME', 'OPEN_ARTIFACT_PUBLISH', 'OPEN_ARTIFACT_PLUGIN_REMOTE']) delete env[name];
+    const env = { ...process.env, OPEN_ARTIFACTS_HOME: daemonHome, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0', OPEN_ARTIFACTS_LINK_RESCAN_MS: '0', OPEN_ARTIFACTS_LINK_RETRY_MS: '200', OPEN_ARTIFACTS_HARNESS: 'cli', OPEN_ARTIFACTS_SESSION: 'e2e-cf-page' };
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_PLUGIN_REMOTE']) delete env[name];
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(daemonPort)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -158,7 +158,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     // 3. The page, from the fixture, with db rules: every level writes votes/, the root keeps its defaults.
     const made = await artifactTool({
       action: 'publish',
-      type_url: 'open-artifact://type/page',
+      type_url: 'open-artifacts://type/page',
       title: 'Team poll',
       open: 'never',
       capabilities: { db: { rules: [{ path: 'votes', write: 'view' }] }, comments: true, user: true, artifact: true },
@@ -170,7 +170,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const published = await cli(['publish', id]);
     assert.equal(published.code, 0, published.stdout + published.stderr);
     assert.equal(published.stdout.trim().split('\n')[0], `Published to cloud: ${app}/a/${id}`);
-    const second = await artifactTool({ action: 'publish', type_url: 'open-artifact://type/page', title: 'Other page', open: 'never' });
+    const second = await artifactTool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Other page', open: 'never' });
     await artifactTool({ action: 'publish', url: second.url, files: { 'index.html': '<!doctype html><title>Other page</title><p>other</p>', 'secret.txt': 'other artifact' } });
     const otherId = /art_[0-9a-z]+/.exec(second.url)?.[0];
     assert.equal((await cli(['publish', otherId])).code, 0);
@@ -207,7 +207,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     // 7. The page host reads files only.
     const pageApi = await asHost(port, ownerHost, '/api/frame/session');
     assert.ok(pageApi.status >= 400 && !pageApi.body.includes('"grants"'), `the page host answered its API: ${pageApi.status}`);
-    const appApi = await asHost(port, ownerHost, '/api/open-artifact.artifacts.list');
+    const appApi = await asHost(port, ownerHost, '/api/open-artifacts.artifacts.list');
     assert.ok(appApi.status >= 400 && !appApi.body.includes('"artifacts"'), `the page host answered the app's API: ${appApi.status}`);
     const opaque = ownerHost.split('.')[0].split('--')[1];
     const forged = `${otherId.replace('_', '-')}--${opaque}.content.localhost:${port}`;
@@ -218,7 +218,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     assert.ok(fromPage === 'blocked' || fromPage >= 400, `the page reached the inner shell's API: ${fromPage}`);
 
     // 8. Share links; the second person joins as viewer.
-    const share = async body => page.evaluate(`fetch('/api/open-artifact.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
+    const share = async body => page.evaluate(`fetch('/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
     const view = await share({ access: 'link', links: { viewer: true } });
     assert.ok(view.links?.viewer?.url, JSON.stringify(view));
     const join = await guest.load(view.links.viewer.url, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -260,9 +260,10 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const linkToken = Object.values(remotes)[0]?.accessToken;
     assert.ok(linkToken, 'the daemon keeps no Link token');
     const link = (name, body) =>
-      fetch(`${app}/api/open-artifact.link.${name}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${linkToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      fetch(`${app}/api/open-artifacts.link.${name}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${linkToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const hello = await (await link('hello')).json();
-    assert.deepEqual(hello.features, { pages: 1, types: 1 }, JSON.stringify(hello));
+    // The product Worker runs pages and published types, and shares from the computer.
+    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 }, JSON.stringify(hello));
     const declared = () => JSON.parse(local('.artifact.json') ?? '{}').capabilities;
     const now = declared();
     assert.equal((await link('capabilities', { id, capabilities: now })).status, 200);
@@ -302,7 +303,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const types = (await call('Artifact', { action: 'list', scope: 'types' })).types.map(t => t.id);
     assert.ok(types.includes('page'), types.join(','));
     const wanted = { ...now, downloads: true };
-    const changed = await call('Artifact', { action: 'publish', url: `open-artifact://artifact/${id}`, capabilities: wanted });
+    const changed = await call('Artifact', { action: 'publish', url: `open-artifacts://artifact/${id}`, capabilities: wanted });
     assert.ok(!changed.error, JSON.stringify(changed));
     assert.ok(await until(() => declared()?.downloads === true, 30000), `the MCP change did not reach the folder: ${local('.artifact.json')}\n${ctx.daemonLog.slice(-1500)}`);
 
@@ -311,7 +312,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     fs.writeFileSync(path.join(folder, '.artifact.json'), JSON.stringify({ type: 'page', title: 'Uploaded page', capabilities: {} }));
     fs.writeFileSync(path.join(folder, 'index.html'), '<!doctype html><title>Uploaded page</title><p>uploaded</p>');
     const session = await cookieOf(page, app, 'oa_session');
-    const uploaded = await fetch(`${app}/api/open-artifact.artifacts.import`, { method: 'POST', headers: { cookie: `oa_session=${session}`, 'content-type': 'application/zip', origin: app }, body: await zipFolder(folder) });
+    const uploaded = await fetch(`${app}/api/open-artifacts.artifacts.import`, { method: 'POST', headers: { cookie: `oa_session=${session}`, 'content-type': 'application/zip', origin: app }, body: await zipFolder(folder) });
     const upload = await uploaded.json();
     assert.equal(uploaded.status, 201, JSON.stringify(upload));
     assert.equal(upload.type ?? upload.artifact?.type, 'page', JSON.stringify(upload));

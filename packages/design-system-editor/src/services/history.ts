@@ -9,8 +9,8 @@
  * version, read-only (`services/sync.ts`).
  */
 
-import type { HistoryCapability, HistoryNotice, HistoryVersion } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import type { HistoryCapability, HistoryNotice, HistoryVersion } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { useFiles } from '../state/files.ts';
 import { session } from './session.ts';

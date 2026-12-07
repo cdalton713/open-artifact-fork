@@ -3,9 +3,9 @@
  * the parts that share a color. Pure.
  */
 
-import { MAX_RETOUCHED_LAYERS } from '@open-artifact/motion-core';
-import { flattenLayers } from '@open-artifact/motion-stage/layers';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+import { MAX_RETOUCHED_LAYERS } from '@openartifactsai/motion-core';
+import { flattenLayers } from '@openartifactsai/motion-stage/layers';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 
 export type SvgPaint = 'svgfill' | 'svgstroke';
 export const SVG_PAINTS: readonly SvgPaint[] = ['svgfill', 'svgstroke'];

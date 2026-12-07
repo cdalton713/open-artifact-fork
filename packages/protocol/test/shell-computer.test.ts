@@ -16,8 +16,8 @@ test('a Mac or a Windows computer has a screen; elsewhere only with a display', 
 test('the computer says its system, its screen and, when set, where exports go', () => {
   assert.deepEqual(shellComputer('linux', {}), { platform: 'linux', screen: false });
   assert.deepEqual(shellComputer('darwin', {}), { platform: 'darwin', screen: true });
-  assert.deepEqual(shellComputer('darwin', { OPEN_ARTIFACT_DOWNLOADS: 'browser' }), { platform: 'darwin', screen: true, downloads: 'browser' });
-  assert.deepEqual(shellComputer('linux', { OPEN_ARTIFACT_DOWNLOADS: ' Folder ' }), { platform: 'linux', screen: false, downloads: 'folder' });
+  assert.deepEqual(shellComputer('darwin', { OPEN_ARTIFACTS_DOWNLOADS: 'browser' }), { platform: 'darwin', screen: true, downloads: 'browser' });
+  assert.deepEqual(shellComputer('linux', { OPEN_ARTIFACTS_DOWNLOADS: ' Folder ' }), { platform: 'linux', screen: false, downloads: 'folder' });
   // Anything else is not a choice: the Shell decides as if it were unset.
-  assert.deepEqual(shellComputer('linux', { OPEN_ARTIFACT_DOWNLOADS: 'yes', DISPLAY: ':1' }), { platform: 'linux', screen: true });
+  assert.deepEqual(shellComputer('linux', { OPEN_ARTIFACTS_DOWNLOADS: 'yes', DISPLAY: ':1' }), { platform: 'linux', screen: true });
 });

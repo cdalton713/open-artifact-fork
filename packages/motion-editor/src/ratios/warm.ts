@@ -3,7 +3,7 @@
  * code are at hand by the time it is chosen. It is let go a while after the pointer leaves, or when another is warmed.
  */
 
-import { filmViewKey, type FilmView } from '@open-artifact/motion-core';
+import { filmViewKey, type FilmView } from '@openartifactsai/motion-core';
 import { storedFilmDocuments } from '../host/live-film.ts';
 import { viewDocuments } from '../versions/lens.ts';
 import { Follower } from '../versions/follower.ts';

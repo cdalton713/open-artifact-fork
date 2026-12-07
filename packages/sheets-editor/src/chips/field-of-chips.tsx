@@ -9,7 +9,7 @@ import { firstLineHeight } from '../grid/cell-metrics-values.ts';
 import { isTextInputOrEntryEditor, entryEditorOf } from '../dom/entry-editor.ts';
 import { preventMouseDownDefault } from '../ui/dom-events.ts';
 import type { ReactNode } from 'react';
-import type { VerticalAlignment } from '@open-artifact/sheets-core';
+import type { VerticalAlignment } from '@openartifactsai/sheets-core';
 import type { StyleWithVariables } from '../grid/cell-drawing.tsx';
 import type { GridPoint } from '../grid/geometry.ts';
 import type { FontToMeasure } from '../state/controller.ts';

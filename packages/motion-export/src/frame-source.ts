@@ -1,5 +1,5 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
-import type { FilmSound } from '@open-artifact/motion-audio';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
+import type { FilmSound } from '@openartifactsai/motion-audio';
 
 /** What a frame request asks the stage for: a snapshot `scale` times the film's size. */
 export interface FrameRequest {

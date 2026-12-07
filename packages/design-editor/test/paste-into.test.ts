@@ -7,7 +7,7 @@ import type { BoardOp } from '../src/lib/ops.ts';
 const stub = new URL('./toast-stub.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@open-artifact/ui') return { url: stub, shortCircuit: true };
+    if (specifier === '@openartifactsai/ui') return { url: stub, shortCircuit: true };
     return next(specifier, context);
   },
 });

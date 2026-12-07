@@ -8,7 +8,7 @@ import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { ArtifactView, DaemonState, HarnessesResponse, SessionModelsResult, StartSessionResult } from '@open-artifact/protocol';
+import type { ArtifactView, DaemonState, HarnessesResponse, SessionModelsResult, StartSessionResult } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { HostStarters, hostProgram, hostStarterOf, orcaAgents, orcaModels, paseoAgents, paseoModels, type HostRun, type HostRunResult } from '../src/host-starters.ts';
@@ -73,12 +73,32 @@ test('host:<host>:<agent> names an agent of Paseo or Orca, nothing else', () => 
 
 test('the command line is the env variable\'s, or off, else found on PATH or where the app installs it', () => {
   const none = (): boolean => false;
-  assert.equal(hostProgram('paseo', { env: { OPEN_ARTIFACT_PASEO: 'off', PATH: '/bin' }, exists: () => true }), null);
-  assert.equal(hostProgram('orca', { env: { OPEN_ARTIFACT_ORCA: '/opt/orca' }, exists: none }), '/opt/orca');
+  assert.equal(hostProgram('paseo', { env: { OPEN_ARTIFACTS_PASEO: 'off', PATH: '/bin' }, exists: () => true }), null);
+  assert.equal(hostProgram('orca', { env: { OPEN_ARTIFACTS_ORCA: '/opt/orca' }, exists: none }), '/opt/orca');
   assert.equal(hostProgram('paseo', { env: { PATH: '/a:/b' }, platform: 'linux', home: '/h', exists: (p) => p === '/b/paseo' }), '/b/paseo');
   assert.equal(hostProgram('orca', { env: { PATH: '' }, platform: 'darwin', home: '/h', exists: (p) => p === '/Applications/Orca.app/Contents/Resources/bin/orca' }), '/Applications/Orca.app/Contents/Resources/bin/orca');
   assert.equal(hostProgram('paseo', { env: { PATH: '' }, platform: 'linux', home: '/h', exists: (p) => p === '/h/.local/bin/paseo' }), '/h/.local/bin/paseo');
   assert.equal(hostProgram('paseo', { env: { PATH: '' }, platform: 'linux', home: '/h', exists: none }), null);
+});
+
+test('Orca on Linux: orca-ide first (PATH, then where its packages put it), then orca, never /usr/bin/orca (the screen reader)', () => {
+  const linux = (PATH: string, here: string[], env: NodeJS.ProcessEnv = {}) => hostProgram('orca', { env: { PATH, ...env }, platform: 'linux', home: '/h', exists: (p) => here.includes(p) });
+  const all = ['/shim/orca', '/usr/bin/orca', '/bin/orca', '/h/.local/bin/orca', '/usr/local/bin/orca', '/h/.local/bin/orca-ide', '/usr/bin/orca-ide', '/opt/orca-server/bin/orca-ide', '/srv/bin/orca-ide'];
+  assert.equal(linux('/shim:/srv/bin:/usr/bin:/bin', all), '/srv/bin/orca-ide');
+  assert.equal(linux('/shim:/usr/bin:/bin', all), '/usr/bin/orca-ide', 'the .deb and .rpm');
+  assert.equal(linux('/shim:/bin', all.filter((p) => p !== '/usr/bin/orca-ide')), '/h/.local/bin/orca-ide', 'the AppImage');
+  assert.equal(linux('/shim:/bin', ['/shim/orca', '/opt/orca-server/bin/orca-ide']), '/opt/orca-server/bin/orca-ide', 'the server-only tarball');
+  // No orca-ide: an `orca` on PATH (Orca's terminals have one), then where `orca serve` writes one.
+  assert.equal(linux('/usr/bin:/bin:/shim', ['/usr/bin/orca', '/bin/orca', '/shim/orca', '/h/.local/bin/orca']), '/shim/orca');
+  assert.equal(linux('/usr/bin:/bin', ['/usr/bin/orca', '/bin/orca', '/h/.local/bin/orca', '/usr/local/bin/orca']), '/h/.local/bin/orca');
+  assert.equal(linux('/usr/bin:/bin', ['/usr/bin/orca', '/bin/orca', '/usr/local/bin/orca']), '/usr/local/bin/orca');
+  assert.equal(linux('/usr/bin/:/bin', ['/usr/bin/orca', '/bin/orca']), null, 'GNOME\'s screen reader is never run');
+  // The person's own choice is theirs.
+  assert.equal(linux('/usr/bin', ['/usr/bin/orca'], { OPEN_ARTIFACTS_ORCA: '/usr/bin/orca' }), '/usr/bin/orca');
+  assert.equal(linux('/usr/bin', all, { OPEN_ARTIFACTS_ORCA: 'off' }), null);
+  // Paseo, and Orca elsewhere, as before.
+  assert.equal(hostProgram('paseo', { env: { PATH: '/usr/bin' }, platform: 'linux', home: '/h', exists: (p) => p === '/usr/bin/paseo' }), '/usr/bin/paseo');
+  assert.equal(hostProgram('orca', { env: { PATH: '/usr/bin' }, platform: 'darwin', home: '/h', exists: (p) => p === '/usr/bin/orca' }), '/usr/bin/orca');
 });
 
 test('what the hosts print is read into agents and models: available providers, thinking options and efforts as efforts, the default', () => {
@@ -220,21 +240,21 @@ test('start: Orca launches its agent in the folder; a folder no workspace has is
 let daemon: Daemon;
 let state: DaemonState;
 const fake = fakeHosts();
-const home = tempDir('open-artifact-host-start-ws-');
+const home = tempDir('open-artifacts-host-start-ws-');
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-'), hostStarters: new HostStarters({ run: fake.run, program: programs }) });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-'), hostStarters: new HostStarters({ run: fake.run, program: programs }) });
   state = (await readDaemon())!;
 });
 after(() => daemon.close());
 
 async function post<T>(name: string, body: unknown, headers: Record<string, string> = { origin: state.url }): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
   return { status: response.status, body: (await response.json()) as T };
 }
 async function get<T>(name: string, query = ''): Promise<T> {
-  return (await (await fetch(`${state.url}/api/open-artifact.${name}${query}`)).json()) as T;
+  return (await (await fetch(`${state.url}/api/open-artifacts.${name}${query}`)).json()) as T;
 }
 async function made(title: string): Promise<ArtifactView> {
   const out = await post<ArtifactView>('artifacts.create', { type: 'design', title, folder: join(home, `a-${++n}`) });
@@ -256,7 +276,7 @@ test('GET harnesses lists the hosts\' agents, harnesses.models their models, and
   assert.equal(daemon.store.require(artifact.id).owner, null);
   const launch = fake.runs.at(-1)!;
   assert.deepEqual(launch.args.slice(0, 5), ['agent', 'launch', '--agent=cursor', '--model=gpt-6.2-sol', '--effort=high']);
-  assert.match(launch.args[5]!, /^--prompt=a poster\n\nTake over artifact open-artifact:\/\/artifact\//);
+  assert.match(launch.args[5]!, /^--prompt=a poster\n\nTake over artifact open-artifacts:\/\/artifact\//);
   // In the artifact's folder: it was made for no project.
   assert.equal(launch.cwd, daemon.store.require(artifact.id).root);
 });
@@ -271,6 +291,6 @@ test('artifacts.start for a host\'s agent: an agent it does not list, or a model
   assert.match(wrong.body.message, /^Paseo · Claude: gpt-x is not a model it lists/);
   assert.equal((await post('artifacts.start', { id: artifact.id, adapter: 'host:paseo:claude', effort: 'high' })).status, 400);
   assert.equal((await post('artifacts.start', { id: artifact.id, adapter: 'host:paseo:claude' }, { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await post('artifacts.start', { id: artifact.id, adapter: 'host:paseo:claude' }, { origin: state.url, 'x-open-artifact-agent': '1' })).status, 403);
+  assert.equal((await post('artifacts.start', { id: artifact.id, adapter: 'host:paseo:claude' }, { origin: state.url, 'x-open-artifacts-agent': '1' })).status, 403);
   assert.equal(daemon.store.require(artifact.id).owner, null);
 });

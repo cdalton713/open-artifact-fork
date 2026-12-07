@@ -1,5 +1,5 @@
-import type { Harness } from '@open-artifact/harness-kit';
-import type { EmbedArtifactOptions, EmbedSavedState, EmbedTransport, HostTheme } from '@open-artifact/harness-kit/embed';
+import type { Harness } from '@openartifactsai/harness-kit';
+import type { EmbedArtifactOptions, EmbedSavedState, EmbedTransport, HostTheme } from '@openartifactsai/harness-kit/embed';
 import type { Session, WebContents, WebFrameMain } from 'electron';
 import type { OriginAllowlist } from './navigation.ts';
 import type { Log } from './types.ts';
@@ -45,14 +45,14 @@ export interface SiteNavigationOptions {
  *
  * Electron only through the objects the caller passes (a view's `webContents`, a session) and `WebContentsView`.
  */
-import { embedArtifact } from '@open-artifact/harness-kit/embed';
+import { embedArtifact } from '@openartifactsai/harness-kit/embed';
 import { WebContentsView, nativeTheme } from 'electron';
 import { decide, decideServer, httpish, serverSubframeAllowed, subframeAllowed } from './navigation.ts';
 
 /** The views' own storage: nothing the window keeps (or a page sets) is shared with it. */
-export const PARTITION = 'persist:open-artifact-pages';
+export const PARTITION = 'persist:open-artifacts-pages';
 /** The sites' pages (published artifacts, a site's home page): a partition of their own, apart from the local pages'. */
-export const SERVER_PARTITION = 'persist:open-artifact-servers';
+export const SERVER_PARTITION = 'persist:open-artifacts-servers';
 /**
  * The only permissions a page gets (and only on an allowed origin): writing to the clipboard, and full screen (a deck's
  * Present → Full screen, a motion piece's player): refused, `requestFullscreen()` never settles and the page stays in
@@ -67,8 +67,8 @@ export const themeOf = (): HostTheme => ({ scheme: nativeTheme.shouldUseDarkColo
 export const unsavedOf = (tab: { saved?: EmbedSavedState | null } | null | undefined) =>
   !!tab?.saved && (tab.saved.leaveLosesWork === true || tab.saved.state === 'unsaved' || tab.saved.state === 'saving');
 
-/** `open-artifact://artifact/<id>`. */
-export const artifactLink = (id: string) => `open-artifact://artifact/${id}`;
+/** `open-artifacts://artifact/<id>`. */
+export const artifactLink = (id: string) => `open-artifacts://artifact/${id}`;
 
 /** Permissions for every page in a partition: only clipboard writes and full screen, only from an origin `allows` lets in. */
 export function guardSession(ses: Session, allows: (origin: string) => boolean, log: Log) {

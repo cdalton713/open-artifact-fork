@@ -8,8 +8,8 @@
  * | `POST /oauth/token` | `authorization_code` (PKCE S256, one-time code bound to client and redirect URI) and `refresh_token` (rotating) |
  * | `POST /oauth/revoke` | RFC 7009: an access or refresh token stops working |
  * | `POST /oauth/register` | RFC 7591 dynamic registration, public clients only, rate-limited |
- * | `GET /api/open-artifact.auth.tokens` | the signed-in person's connected apps |
- * | `POST /api/open-artifact.auth.tokens.revoke` | `{id}` disconnects one |
+ * | `GET /api/open-artifacts.auth.tokens` | the signed-in person's connected apps |
+ * | `POST /api/open-artifacts.auth.tokens.revoke` | `{id}` disconnects one |
  *
  * Clients are known three ways: a Client ID Metadata Document (the client id is its https URL; `cimd.ts`), a client
  * listed in `OA_OAUTH_CLIENTS`, or one that registered itself. Every grant is for one resource, this host's `/mcp`
@@ -215,7 +215,7 @@ interface Words {
 
 const EN: Words = {
   title: 'Connect an app',
-  lead: (client) => `${client} asks to use Open Artifact on this site as you.`,
+  lead: (client) => `${client} asks to use Open Artifacts on this site as you.`,
   from: (host) => `It runs at ${host}, and you will be sent back there.`,
   selfRegistered: 'This app registered itself: its name is not verified.',
   wants: 'It will be able to:',
@@ -236,7 +236,7 @@ const EN: Words = {
 
 const ZH: Words = {
   title: '连接应用',
-  lead: (client) => `${client} 请求以你的身份使用这个站点上的 Open Artifact。`,
+  lead: (client) => `${client} 请求以你的身份使用这个站点上的 Open Artifacts。`,
   from: (host) => `它运行在 ${host}，完成后会回到那里。`,
   selfRegistered: '这个应用是自行注册的：它的名字未经验证。',
   wants: '它将可以：',
@@ -552,7 +552,7 @@ export function connectedAppRoutes<C extends BaseCtx>(router: Router<C>): Router
     return auth.principal.id;
   };
 
-  router.get('/api/open-artifact.auth.tokens', async (request, ctx) => {
+  router.get('/api/open-artifacts.auth.tokens', async (request, ctx) => {
     const userId = await sessionUser(request, ctx);
     const apps: ConnectedAppView[] = (await new McpStore(ctx.catalog, ctx.now).connectedApps(userId)).map((a) => ({
       id: a.tokenId,
@@ -566,7 +566,7 @@ export function connectedAppRoutes<C extends BaseCtx>(router: Router<C>): Router
     return json({ apps });
   });
 
-  router.post('/api/open-artifact.auth.tokens.revoke', async (request, ctx) => {
+  router.post('/api/open-artifacts.auth.tokens.revoke', async (request, ctx) => {
     assertSameOrigin(request, ctx.config);
     const userId = await sessionUser(request, ctx);
     const body = await readJson<{ id?: unknown }>(request);

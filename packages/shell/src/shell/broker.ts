@@ -1,7 +1,7 @@
 /**
- * The Shell's capability broker: runs the page's `window.openartifact`
- * calls (`cap_*` in `@open-artifact/protocol`'s `shell.ts`) against the
- * page's backend, the way the frame shell brokers `window.openartifact`.
+ * The Shell's capability broker: runs the page's `window.openartifacts`
+ * calls (`cap_*` in `@openartifactsai/protocol`'s `shell.ts`) against the
+ * page's backend, the way the frame shell brokers `window.openartifacts`.
  *
  * The backend is the page's own type server API, reached from the Shell
  * with `createLocalProvider({base})`; the base comes with the page's
@@ -21,7 +21,7 @@
  *   from the old generation (`STALE_MESSAGE`).
  */
 
-import { CAP_NAME, CAP_PROTOCOL, STALE_MESSAGE, type CapError, type CapToPage, type CapToShell } from '@open-artifact/protocol';
+import { CAP_NAME, CAP_PROTOCOL, STALE_MESSAGE, type CapError, type CapToPage, type CapToShell } from '@openartifactsai/protocol';
 import {
   BROKERED_EVENTS,
   BROKERED_METHODS,
@@ -31,7 +31,7 @@ import {
   type CapabilityName,
   type CapabilityProvider,
   validByteLimit,
-} from '@open-artifact/runtime';
+} from '@openartifactsai/runtime';
 import { awayProvider, cloudProvider, type CloudPolicy } from './cloud-provider.ts';
 
 /** Where answers go: the page's window at its origin. */
@@ -106,7 +106,7 @@ export function resetBroker(factory?: (base: string) => CapabilityProvider): voi
  */
 export function rewire(post?: PagePost, caps?: string[]): number {
   gen += 1;
-  post?.({ openArtifact: 'cap_rewired', gen, ...(caps ? { caps } : {}) });
+  post?.({ openArtifacts: 'cap_rewired', gen, ...(caps ? { caps } : {}) });
   return gen;
 }
 
@@ -153,16 +153,16 @@ function follow(target: Backend, cap: CapabilityName, ns: Record<string, unknown
     const subscribe = ns[method];
     if (typeof subscribe !== 'function') continue;
     const stop = (subscribe as (listener: (data: unknown) => void) => () => void).call(ns, (data) => {
-      if (backend === target) post({ openArtifact: 'cap_ev', cap, event, data });
+      if (backend === target) post({ openArtifacts: 'cap_ev', cap, event, data });
     });
     target.stops.push(stop);
   }
 }
 
 /** `cap_want`: grants the capability (with its config) or says no. */
-export async function want(message: Extract<CapToShell, { openArtifact: 'cap_want' }>, pageOrigin: string, post: PagePost): Promise<void> {
+export async function want(message: Extract<CapToShell, { openArtifacts: 'cap_want' }>, pageOrigin: string, post: PagePost): Promise<void> {
   const cap = message.cap;
-  const no = (): void => post({ openArtifact: 'cap_grant', cap: String(cap), ok: false, gen });
+  const no = (): void => post({ openArtifacts: 'cap_grant', cap: String(cap), ok: false, gen });
   if (typeof cap !== 'string' || !CAP_NAME.test(cap) || !Object.hasOwn(BROKERED_METHODS, cap)) return no();
   if (message.protocol !== CAP_PROTOCOL || typeof message.base !== 'string') return no();
   let base: URL;
@@ -192,7 +192,7 @@ export async function want(message: Extract<CapToShell, { openArtifact: 'cap_wan
     }
   }
   follow(target, cap as CapabilityName, ns, post);
-  post({ openArtifact: 'cap_grant', cap, ok: true, gen, config });
+  post({ openArtifacts: 'cap_grant', cap, ok: true, gen, config });
 }
 
 /** Whether the browser reported no click behind the message (unknown counts as a click). */
@@ -202,13 +202,13 @@ function withoutActivation(event: MessageEvent | null): boolean {
 }
 
 /** `cap`: runs one call and answers with `cap_r`. */
-export async function call(message: Extract<CapToShell, { openArtifact: 'cap' }>, event: MessageEvent | null, post: PagePost): Promise<void> {
+export async function call(message: Extract<CapToShell, { openArtifacts: 'cap' }>, event: MessageEvent | null, post: PagePost): Promise<void> {
   const { id, cap, method } = message;
   if (typeof id !== 'string' || !id) return;
-  const fail = (error: CapError): void => post({ openArtifact: 'cap_r', id, error });
+  const fail = (error: CapError): void => post({ openArtifacts: 'cap_r', id, error });
   if (message.gen !== gen) {
     // A missing user resolves to null rather than an error.
-    if (cap === 'user') return post({ openArtifact: 'cap_r', id, result: null });
+    if (cap === 'user') return post({ openArtifacts: 'cap_r', id, result: null });
     return fail({ code: 'unavailable', message: STALE_MESSAGE });
   }
   const methods = Object.hasOwn(BROKERED_METHODS, cap) ? BROKERED_METHODS[cap as CapabilityName] : null;
@@ -224,12 +224,12 @@ export async function call(message: Extract<CapToShell, { openArtifact: 'cap' }>
     const opts = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as { deliver?: AgentDelivery };
     args = [args[0], { ...opts, deliver: 'stage' satisfies AgentDelivery }];
   }
-  if (SLOW.has(`${cap}.${method}`)) post({ openArtifact: 'cap_ack', id });
+  if (SLOW.has(`${cap}.${method}`)) post({ openArtifacts: 'cap_ack', id });
   try {
     const result: unknown = await (fn as (...a: unknown[]) => unknown).apply(ns, args);
     if (backend !== target || message.gen !== gen) return fail({ code: 'unavailable', message: STALE_MESSAGE });
     const transfer = result instanceof Uint8Array && result.byteOffset === 0 && result.byteLength === result.buffer.byteLength && result.buffer instanceof ArrayBuffer ? [result.buffer] : undefined;
-    post({ openArtifact: 'cap_r', id, result }, transfer);
+    post({ openArtifacts: 'cap_r', id, result }, transfer);
     if (cap === 'downloads' && method === 'save' && result && typeof (result as { savedTo?: unknown }).savedTo === 'string') {
       try {
         onSavedFile?.((result as { savedTo: string }).savedTo);

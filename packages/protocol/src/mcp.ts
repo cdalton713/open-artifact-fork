@@ -1,5 +1,5 @@
 /**
- * The transport-neutral part of Open Artifact's MCP servers: protocol versions, the JSON-RPC shapes and one function,
+ * The transport-neutral part of Open Artifacts' MCP servers: protocol versions, the JSON-RPC shapes and one function,
  * {@link serveMcp}, that answers one message. The daemon's `/mcp` (loopback, the daemon token) and the cloud host's
  * `/mcp` (OAuth) both use it, each with its own tools and its own idea of who calls.
  *
@@ -10,6 +10,7 @@
  */
 
 import { RPC_ERRORS } from './harness.ts';
+import { currentMcpUiUri } from './legacy-wire.ts';
 import type { ToolCallResult, ToolDefinition } from './tools.ts';
 
 /** The revision answered when a client names none it shares with us. */
@@ -81,10 +82,10 @@ export function toolCallContent(result: ToolCallResult | null | undefined, struc
 }
 
 /** Where MCP `tools/list` puts each tool's action kinds (`ToolDefinition.actions`): MCP has no field of its own for them. */
-export const MCP_ACTIONS_META = 'open-artifact/actions';
+export const MCP_ACTIONS_META = 'open-artifacts/actions';
 
 /** Where MCP `tools/list` puts the actions that leave this computer for a remote type (`ToolDefinition.remoteActions`). */
-export const MCP_REMOTE_ACTIONS_META = 'open-artifact/remote-actions';
+export const MCP_REMOTE_ACTIONS_META = 'open-artifacts/remote-actions';
 
 /**
  * A tool definition as MCP lists it: its `actions` and `remoteActions` move under `_meta`, so a strict client sees
@@ -126,7 +127,7 @@ export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Prom
       return reply({
         protocolVersion: negotiateProtocol(params?.protocolVersion),
         capabilities: { tools: { listChanged: false }, ...(apps && endpoint.resources ? { resources: {} } : {}) },
-        serverInfo: { name: 'open-artifact', version: endpoint.version },
+        serverInfo: { name: 'open-artifacts', version: endpoint.version },
         instructions: endpoint.instructions(apps),
       });
     }
@@ -142,9 +143,11 @@ export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Prom
     case 'resources/templates/list':
       return reply({ resourceTemplates: [] });
     case 'resources/read': {
-      const contents = typeof params?.uri === 'string' ? (endpoint.resources?.read(params.uri) ?? null) : null;
+      // A client that kept a tool's view from before the rename asks for `ui://open-artifact/…`: the same resource.
+      const contents = typeof params?.uri === 'string' ? (endpoint.resources?.read(currentMcpUiUri(params.uri)) ?? null) : null;
       if (!contents) return fail(RPC_ERRORS.invalidParams, `No resource ${String(params?.uri)}.`);
-      return reply({ contents: [contents] });
+      // Under the address it was asked for, which the client matches its answer by.
+      return reply({ contents: [{ ...contents, uri: params!.uri }] });
     }
     case 'tools/call': {
       const name = String(params?.name ?? '');
@@ -158,7 +161,7 @@ export async function serveMcp(message: McpMessage, endpoint: McpEndpoint): Prom
 }
 
 /** The artifact card's resource (MCP Apps). */
-export const CARD_URI = 'ui://open-artifact/card.html';
+export const CARD_URI = 'ui://open-artifacts/card.html';
 /** MCP Apps' HTML resource type. */
 export const CARD_MIME = 'text/html;profile=mcp-app';
 
@@ -167,10 +170,10 @@ export function showArtifactTool(agent: string): Record<string, unknown> {
   return {
     name: 'ShowArtifact',
     title: 'Show artifact',
-    description: `Show an Open Artifact as a card in the conversation, with an Open button for its page and a button that sends the comments people left on it back to ${agent}. Call it once an artifact is filled and checked. Always include view_url in your reply too.`,
+    description: `Show an Open Artifacts as a card in the conversation, with an Open button for its page and a button that sends the comments people left on it back to ${agent}. Call it once an artifact is filled and checked. Always include view_url in your reply too.`,
     inputSchema: {
       type: 'object',
-      properties: { url: { type: 'string', description: 'The artifact: open-artifact://artifact/<id>.' } },
+      properties: { url: { type: 'string', description: 'The artifact: open-artifacts://artifact/<id>.' } },
       required: ['url'],
       additionalProperties: false,
     },
@@ -186,7 +189,7 @@ export function showArtifactTool(agent: string): Record<string, unknown> {
 }
 
 /** The card resource's `resources/list` entry. */
-export const CARD_LISTING = { uri: CARD_URI, name: 'open-artifact-card', title: 'Open Artifact card', mimeType: CARD_MIME };
+export const CARD_LISTING = { uri: CARD_URI, name: 'open-artifacts-card', title: 'Open Artifacts card', mimeType: CARD_MIME };
 
 /** The card resource's `resources/read` contents; `agent` names who the comments go to. */
 export function cardContents(agent: string): Record<string, unknown> {
@@ -197,7 +200,7 @@ export function cardContents(agent: string): Record<string, unknown> {
     _meta: {
       ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
       'openai/widgetPrefersBorder': true,
-      'openai/widgetDescription': `An Open Artifact: its title and type, an Open button for its page, and a button that sends its comments to ${agent}.`,
+      'openai/widgetDescription': `An Open Artifacts artifact: its title and type, an Open button for its page, and a button that sends its comments to ${agent}.`,
       'openai/widgetCSP': { connect_domains: [], resource_domains: [] },
     },
   };
@@ -230,7 +233,7 @@ button:disabled{opacity:.55;cursor:default}
 </style></head><body>
 <div class="card">
 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)" aria-hidden="true"><path d="M15 9V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h3"/><rect x="9" y="9" width="12" height="12" rx="3"/><circle cx="15" cy="15" r="2" fill="currentColor" stroke="none"/></svg>
-<div class="text"><div class="title" id="title">Open Artifact</div><div class="meta" id="meta">Loading…</div></div>
+<div class="text"><div class="title" id="title">Open Artifacts</div><div class="meta" id="meta">Loading…</div></div>
 <div class="actions"><button id="open" disabled>Open</button><button id="send" class="primary" disabled>Send comments to ${name}</button></div>
 </div>
 <div class="hint" id="hint">Comment on the page, then press “Send comments to ${name}”.</div>
@@ -254,7 +257,7 @@ button:disabled{opacity:.55;cursor:default}
     if(m.method==='ui/notifications/tool-result'&&m.params)show(m.params.structuredContent);
   });
   window.addEventListener('openai:set_globals',function(){if(window.openai)show(window.openai.toolOutput);});
-  if(oa){show(oa.toolOutput);}else{rpc('ui/initialize',{appInfo:{name:'open-artifact-card',version:'1'},appCapabilities:{},protocolVersion:'2025-11-21'}).then(function(){notify('ui/notifications/initialized');});}
+  if(oa){show(oa.toolOutput);}else{rpc('ui/initialize',{appInfo:{name:'open-artifacts-card',version:'1'},appCapabilities:{},protocolVersion:'2025-11-21'}).then(function(){notify('ui/notifications/initialized');});}
   document.getElementById('open').onclick=function(){
     if(!data||!data.view_url)return;
     if(window.openai&&window.openai.openExternal)window.openai.openExternal({href:data.view_url});

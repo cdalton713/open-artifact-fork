@@ -3,19 +3,19 @@
   "hooks": {
     "sessionStart": [
       {
-        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs\" hook sessionStart --harness cursor",
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs\" hook sessionStart --harness cursor",
         "timeout": 30
       }
     ],
     "postToolUse": [
       {
-        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs\" hook postToolUse --harness cursor",
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs\" hook postToolUse --harness cursor",
         "timeout": 30
       }
     ],
     "stop": [
       {
-        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs\" hook stop --harness cursor",
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs\" hook stop --harness cursor",
         "timeout": 30,
         "loop_limit": 10
       }

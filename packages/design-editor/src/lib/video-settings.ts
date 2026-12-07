@@ -5,7 +5,7 @@
  * video or cover is replaced.
  */
 
-import { videoOptions, type CanvasNote } from '@open-artifact/design-core';
+import { videoOptions, type CanvasNote } from '@openartifactsai/design-core';
 import { PLAY_SLOTS } from './play-slots.ts';
 
 export type VideoToggle = 'autoplay' | 'loop' | 'sound';

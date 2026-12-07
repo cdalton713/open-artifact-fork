@@ -3,7 +3,7 @@
  * store, so it runs under `node --test`.
  */
 
-import { ELEMENT_FRAGMENT, INLINE_VIEW_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@open-artifact/protocol';
+import { ELEMENT_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
 import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
@@ -11,8 +11,10 @@ import {
   SHELL_PARAMS,
   type ArtifactView,
   type ChromeAction,
+  type ChromeCommand,
   type ChromeFormat,
   type ChromePeer,
+  type ChromeRenameState,
   type ChromeReport,
   type ChromeSaved,
   type ChromeWhy,
@@ -27,7 +29,8 @@ import {
   type ShareRole,
   type ShareView,
   type ShellBoot,
-} from '@open-artifact/protocol';
+  type TranslateStatus,
+} from '@openartifactsai/protocol';
 import { isCloudShared } from '../lib/cloud.ts';
 
 /** A session the person can hand an artifact no session owns to (the Ask pane). */
@@ -204,7 +207,7 @@ export function modelGroups(list: SessionModelsResult | null | undefined): Array
 }
 
 /** Where the Shell keeps the model and effort the person last started a session with, per app (`localStorage`, JSON). */
-export const START_MODEL_KEY = 'open-artifact-start-model';
+export const START_MODEL_KEY = 'open-artifacts-start-model';
 
 /** The viewport width, px, from which the Ask pane shows beside the page; narrower, it lies over the page (`md`). */
 export const ASK_BESIDE_MIN = 768;
@@ -225,7 +228,7 @@ export function askOpensByItself(
 }
 
 /** Where the Shell keeps that the person closed the Ask pane that opened by itself (`localStorage`, `'1'`). */
-export const ASK_CLOSED_KEY = 'open-artifact-ask-closed';
+export const ASK_CLOSED_KEY = 'open-artifacts-ask-closed';
 
 /** The owner session as the library reports it. */
 export type Owner = NonNullable<ArtifactView['owner']>;
@@ -263,7 +266,7 @@ export function hostVerdict(origin: string, hosts: readonly string[] | null): 'd
 /** The host a `host_hello` makes, reduced to its fields; `null` for anything else. */
 export function hostOf(message: unknown, origin: string, declared: boolean, via: HostInfo['via'] = 'frame'): HostInfo | null {
   const hello = hostToShellOf(message);
-  if (!hello || hello.openArtifact !== 'host_hello') return null;
+  if (!hello || hello.openArtifacts !== 'host_hello') return null;
   return {
     origin,
     caps: hello.caps,
@@ -281,7 +284,7 @@ export function hostOf(message: unknown, origin: string, declared: boolean, via:
  */
 export function toHostMessage(host: HostInfo, message: ShellToHost): ShellToHost | null {
   if (host.declared) return message;
-  switch (message.openArtifact) {
+  switch (message.openArtifacts) {
     case 'new_session':
       return { ...message, prompt: '' };
     case 'comment_summon':
@@ -309,8 +312,8 @@ export function offersSwitch(host: Pick<HostInfo, 'caps'> | null): boolean {
  * The `saved` message for the host: the page's save state (`null` before it reported one, or while a page loads) and
  * whether leaving now loses work. Every host gets it, declared or not: it carries nothing the person typed.
  */
-export function savedMessage(report: Pick<ChromeReport, 'saved' | 'leaveLosesWork'>): Extract<ShellToHost, { openArtifact: 'saved' }> {
-  return { openArtifact: 'saved', state: report.saved ?? null, leaveLosesWork: report.leaveLosesWork === true };
+export function savedMessage(report: Pick<ChromeReport, 'saved' | 'leaveLosesWork'>): Extract<ShellToHost, { openArtifacts: 'saved' }> {
+  return { openArtifacts: 'saved', state: report.saved ?? null, leaveLosesWork: report.leaveLosesWork === true };
 }
 
 /** The page request a destination's pick sends the agent (data: the host's label and id, quoted). */
@@ -358,6 +361,17 @@ export function canOpenSession(host: HostInfo | null, owner: Owner | null | unde
 /** The comments button shows when the page has comments and no button of its own. */
 export function showsComments(report: ChromeReport): boolean {
   return !!(report.comments?.available && !report.comments.pageButton);
+}
+
+/**
+ * What the comments button does. It shows and hides the comments list for a viewer, and on a page whose button does
+ * only that (`listOnly`); otherwise it turns comment mode on and off. `menu`: the caret beside it, with the list and
+ * Comment on selection.
+ */
+export function commentsButtonOf(comments: NonNullable<ChromeReport['comments']>, viewer: boolean): { pressed: boolean; press: ChromeCommand; menu: boolean } {
+  if (comments.listOnly) return { pressed: comments.open, press: { cmd: 'comments_list', open: !comments.open }, menu: false };
+  if (viewer) return { pressed: comments.open, press: { cmd: 'comments_list', open: !comments.open }, menu: true };
+  return { pressed: comments.on, press: { cmd: 'comments_mode', on: !comments.on }, menu: true };
 }
 
 /** The count badge: empty for none, `99+` past 99. */
@@ -414,7 +428,7 @@ export function inlineView(boot: Pick<ShellBoot, 'type'>, shellHref: string, emb
 }
 
 /**
- * The page's address in the frame: the boot's page with `open_artifact_shell`, `open_artifact_id`
+ * The page's address in the frame: the boot's page with `open_artifacts_shell`, `open_artifacts_id`
  * and the `comment` thread taken from the Shell's own address. `null` when
  * there is no page.
  */
@@ -426,6 +440,9 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     const at = new URL(boot.page, shell.href);
     at.searchParams.set(SHELL_PARAMS.shell, shell.origin);
     at.searchParams.set(SHELL_PARAMS.id, boot.id);
+    // Under their names before the rename too: a type server's page on an older SDK or runtime finds its Shell by them.
+    at.searchParams.set(LEGACY_SHELL_PARAMS.shell, shell.origin);
+    at.searchParams.set(LEGACY_SHELL_PARAMS.id, boot.id);
     if (boot.type === 'slides' && SLIDE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type !== undefined && inlineView({ type: boot.type }, shell.href, embedded)) at.hash = shell.hash;
     if (boot.type === 'docs') {
@@ -441,8 +458,8 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
       if (hash) at.hash = hash;
     }
     if (boot.type === 'design' || boot.type === 'slides') {
-      if (shell.searchParams.get('open_artifact_engine') === 'off') at.searchParams.set('open_artifact_engine', 'off');
-      if (shell.searchParams.get('open_artifact_live') === 'all') at.searchParams.set('open_artifact_live', 'all');
+      if (shell.searchParams.get('open_artifacts_engine') === 'off') at.searchParams.set('open_artifacts_engine', 'off');
+      if (shell.searchParams.get('open_artifacts_live') === 'all') at.searchParams.set('open_artifacts_live', 'all');
     }
     if (thread) at.searchParams.set(SHELL_PARAMS.comment, thread);
     return at.href;
@@ -635,8 +652,9 @@ export function problemBoot(boot: ShellBoot, problem: string): ShellBoot {
  * reads as `not_open`: the address is asked for again either way.
  */
 export function frameDeniedReason(message: unknown): FrameDeniedReason | null {
-  const m = message as { openArtifact?: unknown; reason?: unknown } | null;
-  if (!m || typeof m !== 'object' || m.openArtifact !== 'frame_denied') return null;
+  // A type server on an older SDK sends the envelope under `openArtifact` only.
+  const m = adoptLegacyEnvelope(message) as { openArtifacts?: unknown; reason?: unknown } | null;
+  if (!m || typeof m !== 'object' || m.openArtifacts !== 'frame_denied') return null;
   return (FRAME_DENIED_REASONS as readonly unknown[]).includes(m.reason) ? (m.reason as FrameDeniedReason) : 'not_open';
 }
 
@@ -838,6 +856,12 @@ export function inkOnColor(hex: string): '#0b0b0b' | '#ffffff' {
 }
 
 /** Initials for a peer's avatar: the first letters of the first two words. */
+/** The viewer's own name, or '' while the server only has the stand-in it gives a viewer it can't name. */
+export function ownName(userName: string): string {
+  const name = userName.trim();
+  return name.toLowerCase() === 'you' ? '' : name;
+}
+
 export function peerInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = words.slice(0, 2).map((word) => [...word][0] ?? '');
@@ -907,6 +931,8 @@ export function saveIndicator(report: ChromeReport): SaveIndicator {
 
 const FORMAT_NAMES: Record<string, string> = {
   pdf: 'PDF',
+  // The browser's print dialog, offered for a page that declares no exports: most people save a PDF with it.
+  print: 'PDF',
   pptx: 'PowerPoint',
   docx: 'Word',
   xlsx: 'Excel',
@@ -943,6 +969,8 @@ export interface ExportEntry {
   interactive: boolean;
   /** The row opens something first: a chevron instead of the download arrow. */
   more: boolean;
+  /** The row opens the browser's print dialog: no download arrow. */
+  prints: boolean;
   disabled: boolean;
   why?: ChromeWhy;
   /** Why it is disabled, in the page's words (wins over `why`). */
@@ -955,7 +983,8 @@ export function exportEntries(report: ChromeReport): ExportEntry[] {
   const out: ExportEntry[] = [];
   for (const f of report.formats ?? []) {
     const name = f.label ?? FORMAT_NAMES[f.format] ?? f.format.toUpperCase();
-    const base = { kind: `${name} ${f.format}`, format: f.format, interactive: !!f.interactive, more: !!(f.more || f.interactive), ...(f.why ? { why: f.why } : {}) };
+    const more = !!(f.more || f.interactive);
+    const base = { kind: `${name} ${f.format}`, format: f.format, interactive: !!f.interactive, more, prints: f.format === 'print' && !more, ...(f.why ? { why: f.why } : {}) };
     if (f.variants?.length) {
       for (const v of f.variants) {
         const off = !!f.disabled || !!v.disabled;
@@ -983,4 +1012,102 @@ const REQUEST_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 /** A fresh export request id (matches `CHROME_REQUEST`). */
 export function exportRequestId(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
   return [...random(24)].map((b) => REQUEST_ALPHABET[b % REQUEST_ALPHABET.length]).join('');
+}
+
+/** How long Edit details waits for the page to say whether a new title was saved. */
+export const RENAME_TIMEOUT_MS = 15_000;
+
+/**
+ * How a `rename` went that the page did not answer within {@link RENAME_TIMEOUT_MS} (it was reloading, or it saves
+ * renames without answering): saved when the title the page reports by then is the new one, else not.
+ */
+export function unansweredRename(reported: string | undefined, title: string): ChromeRenameState {
+  return reported !== undefined && reported.trim() === title.trim() ? 'done' : 'failed';
+}
+
+/** A page's `chrome_rename` state; anything it does not know counts as not saved. */
+export function renameAnswer(state: unknown): ChromeRenameState {
+  return state === 'done' || state === 'refused' ? state : 'failed';
+}
+
+// ---- page translation ----------------------------------------------------------------------------------------------
+
+/** The base language of a tag (`pt-BR` → `pt`), lower-case; `''` for none. */
+export const baseLanguage = (tag: string | null | undefined): string => (tag ?? '').toLowerCase().split('-')[0];
+
+/** Most texts in one `translate_text`, and the longest text the Shell's translator takes. */
+export const TRANSLATE_TEXTS_MAX = 32;
+export const TRANSLATE_TEXT_MAX = 100_000;
+
+/** A `translate_text`'s texts the Shell will translate: 1 to {@link TRANSLATE_TEXTS_MAX} strings, none too long. */
+export function translatableTexts(texts: unknown): texts is string[] {
+  return Array.isArray(texts) && texts.length >= 1 && texts.length <= TRANSLATE_TEXTS_MAX && texts.every((x) => typeof x === 'string' && x.length <= TRANSLATE_TEXT_MAX);
+}
+
+/** Texts done of all, as a whole percent from 0 to 100; `null` when the numbers do not say. */
+export function progressPercent(progress: TranslateStatus['progress'] | null | undefined): number | null {
+  if (!progress || !Number.isFinite(progress.done) || !Number.isFinite(progress.total) || progress.total <= 0) return null;
+  return Math.round(Math.min(Math.max(progress.done / progress.total, 0), 1) * 100);
+}
+
+/** A language pack download's `progress` event as a percent; `null` when it does not say enough. */
+export function downloadPercent({ loaded, total }: { loaded?: number; total?: number }): number | null {
+  if (typeof loaded !== 'number' || !Number.isFinite(loaded) || loaded < 0) return null;
+  if (typeof total === 'number' && Number.isFinite(total) && total > 1 && loaded <= total) return Math.round((loaded / total) * 100);
+  return loaded <= 1 ? Math.round(loaded * 100) : null;
+}
+
+/** What the toast says when a translation fails with `error`. */
+export function translateFailure(error: string): 'translateUnavailable' | 'translateTooLong' | 'translateFailed' {
+  if (error === 'engine-unavailable') return 'translateUnavailable';
+  if (error === 'engine-timeout') return 'translateTooLong';
+  return 'translateFailed';
+}
+
+/** The Shell's translator could not be made for a reason that may pass (not a timeout, not a refusal). */
+export const translatorNotReady = (error: string): boolean => error !== 'engine-timeout' && error !== 'NotAllowedError';
+
+/** What the Shell knows of the page's translation. */
+export interface TranslateView {
+  /** The page's language, as it last said; `null` when it could not tell. */
+  lang: string | null;
+  /** The page has words it could translate into the viewer's language. */
+  usable: boolean;
+  phase: 'idle' | 'downloading' | 'translating' | 'translated';
+  /** Texts done of all, while translating. */
+  progress: { done: number; total: number } | null;
+  /** Percent of the language pack, while downloading. */
+  download: number | null;
+  /** The last try failed as not ready yet: the button offers to try again. */
+  retry: boolean;
+}
+
+export const TRANSLATE_START: TranslateView = { lang: null, usable: false, phase: 'idle', progress: null, download: null, retry: false };
+
+/**
+ * A probe's answer. Once the page said it can be translated (`settled`), later answers count only when nothing is
+ * under way and the page now says it is in the viewer's language. Returns the new view and whether it is settled, or
+ * `null` to leave things as they are.
+ */
+export function afterProbe(view: TranslateView, status: TranslateStatus, settled: boolean, viewer: string): { view: TranslateView; settled: boolean } | null {
+  if (settled && (view.phase !== 'idle' || typeof status.lang !== 'string' || baseLanguage(status.lang) !== baseLanguage(viewer))) return null;
+  const lang = typeof status.lang === 'string' || status.lang === null ? status.lang : view.lang;
+  const usable = status.usable === true;
+  const phase = view.phase === 'idle' && (status.state === 'translated' || status.state === 'translating') ? status.state : view.phase;
+  return { view: { ...view, lang, usable, phase }, settled: usable && typeof status.lang === 'string' };
+}
+
+/** What the bar's translation button shows, or `null` for no button. */
+export type TranslateButton =
+  | { kind: 'busy'; key: 'translateDownloading' | 'translateWorking'; percent: number | null }
+  | { kind: 'revert' }
+  | { kind: 'translate'; retry: boolean };
+
+/** The button for `view` and a viewer reading `viewer`: none unless the page is in another language it can leave. */
+export function translateButton(view: TranslateView, viewer: string): TranslateButton | null {
+  if (!view.usable || !view.lang || baseLanguage(view.lang) === baseLanguage(viewer)) return null;
+  if (view.phase === 'downloading') return { kind: 'busy', key: 'translateDownloading', percent: view.download };
+  if (view.phase === 'translating') return { kind: 'busy', key: 'translateWorking', percent: progressPercent(view.progress) };
+  if (view.phase === 'translated') return { kind: 'revert' };
+  return { kind: 'translate', retry: view.retry };
 }

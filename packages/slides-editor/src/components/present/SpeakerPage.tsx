@@ -10,8 +10,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle, type Slide } from '@open-artifact/slides-core';
-import { IconButton, cn } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle, type Slide } from '@openartifactsai/slides-core';
+import { IconButton, cn } from '@openartifactsai/ui';
 import { useDeck } from '../../state/deck.ts';
 import { useElementSize } from '../../render/SlideView.tsx';
 import { EXIT_LABEL, resetClock, speakerRows, toggleClock } from '../../lib/present-controls.ts';

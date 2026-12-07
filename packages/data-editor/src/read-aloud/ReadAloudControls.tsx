@@ -9,9 +9,9 @@
  * the page.
  */
 
-import type { DashboardFile } from '@open-artifact/data-core';
-import { announce } from '@open-artifact/editor-kit';
-import { Button, IconButton, Menu, MenuCheckboxItem, Tooltip, toast } from '@open-artifact/ui';
+import type { DashboardFile } from '@openartifactsai/data-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { Button, IconButton, Menu, MenuCheckboxItem, Tooltip, toast } from '@openartifactsai/ui';
 import { ChevronLeft, ChevronRight, Pause, Play, Volume2, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactElement, type Ref } from 'react';
 import { getScrollContainer } from '../edit/pieces.ts';

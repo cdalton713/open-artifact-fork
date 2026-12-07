@@ -4,7 +4,7 @@
  * app accepts (PNG, JPEG, GIF).
  */
 
-import { blobToDataUrl, canvasBlob, decodePicture } from '@open-artifact/export-kit';
+import { blobToDataUrl, canvasBlob, decodePicture } from '@openartifactsai/export-kit';
 
 /** The size in bytes a `data:` URL decodes to (about). */
 export function dataUrlBytes(url: string): number {

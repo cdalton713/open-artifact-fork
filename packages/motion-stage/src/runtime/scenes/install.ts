@@ -1,4 +1,4 @@
-import { DEFAULT_ENTER_SECONDS, enterLook, enterProgress, enterSeconds, isSceneEnterKind, type SceneEnter, type SceneEnterKind } from '@open-artifact/motion-core';
+import { DEFAULT_ENTER_SECONDS, enterLook, enterProgress, enterSeconds, isSceneEnterKind, type SceneEnter, type SceneEnterKind } from '@openartifactsai/motion-core';
 import { pickedEntrance, playedPieces, type PlayedPiece } from '../recut.ts';
 import type { RenderMode, SceneEntrance, SceneReport } from '../../protocol.ts';
 import type { Kit } from '../kit/index.ts';

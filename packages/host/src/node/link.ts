@@ -16,8 +16,8 @@
 
 import { lstat, rm, unlink } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
-import { siteTypePagePath } from '@open-artifact/protocol';
-import { isTypeName, readArtifactTitle } from '@open-artifact/type-server';
+import { siteTypePagePath } from '@openartifactsai/protocol';
+import { isTypeName, readArtifactTitle } from '@openartifactsai/type-server';
 
 import type { Catalog } from '../core/catalog/catalog.ts';
 import type { HostEvents } from '../core/events.ts';
@@ -59,7 +59,7 @@ export async function removeArtifactFolder(rooms: Pick<HostRooms, 'rootOf' | 'in
 
 /** The Link services over the rooms; `stop` ends the outbox feed of people's edits. */
 export function nodeLinkServices(input: {
-  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh' | 'internal'> & { frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes'] };
+  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh' | 'internal'> & { frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes']; connected?: HostRooms['connected']; refreshMany?: HostRooms['refreshMany'] };
   catalog: Catalog;
   events: HostEvents;
   presence: LinkPresenceCounter;
@@ -94,6 +94,9 @@ export function nodeLinkServices(input: {
         }
       : {}),
     refreshAccess: (id) => rooms.refresh(id),
+    ...(rooms.refreshMany ? { refreshAccessMany: (ids: string[]) => rooms.refreshMany!(ids) } : {}),
+    // Sharing from the linked computer (`link.share`): the Share panel's "online" reads who has a page open.
+    ...(rooms.connected ? { share: { connected: (id: string) => rooms.connected!(id) } } : {}),
     presence: input.presence,
     events,
     version: input.version,

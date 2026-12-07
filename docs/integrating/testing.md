@@ -7,12 +7,12 @@ person's computer when something does not work.
 
 ## A fake daemon in your unit tests
 
-`@open-artifact/harness-kit/testing` speaks the Harness API over a real WebSocket on a free port, in your test process,
+`@openartifactsai/harness-kit/testing` speaks the Harness API over a real WebSocket on a free port, in your test process,
 and writes `daemon.json` in a home of its own, so the kit finds it the way it finds the real daemon.
 
 ```js
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
-import { createHarness } from '@open-artifact/harness-kit';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
+import { createHarness } from '@openartifactsai/harness-kit';
 
 const fake = await startFakeDaemon();          // lists the real daemon's features
 const oa = await createHarness({ harness: 'my-agent', home: fake.home, autoStart: false, wake: (params) => 'delivered' });
@@ -34,7 +34,7 @@ await fake.close();
 | `request(method, params)` | sends any daemon-to-adapter call |
 | `emit(event)` | sends an event to subscribed adapters |
 | `queueInbox(session, message)` | the next `session.attach` or `inbox.take` returns it (`inbox.return` puts messages back in front) |
-| `setArtifact`, `removeArtifact` | what the Library API answers for an id (so `on('artifact')` can report it), and what `view.open` takes: `open-artifact://artifact/<id>` or the fake's `/a/<id>`, with a ticket when you declared `mode: 'view'` |
+| `setArtifact`, `removeArtifact` | what the Library API answers for an id (so `on('artifact')` can report it), and what `view.open` takes: `open-artifacts://artifact/<id>` or the fake's `/a/<id>`, with a ticket when you declared `mode: 'view'` |
 | `setContext(id, context)` | what `view.context` answers |
 | `runtimeUpdate(available, installed)` | sends `runtime/update` |
 | `sample(params)` | sends `sample.create` to your `sample.run` ([sampling](sampling.md#test-it)); the round's `result`, its `deltas` (the `sample.delta` texts), `cancel()` (sends `sample.cancel`) and `answers` (0 after a cancel); `sampleDeltas` keeps every delta |
@@ -51,7 +51,7 @@ Options: `home`, `token`, `version`, `protocols`, `features`, `types`, `onSkill`
 
 Three things to know:
 
-- **It lists the real daemon's features by default** (`HARNESS_FEATURES`, exported from `@open-artifact/protocol`).
+- **It lists the real daemon's features by default** (`HARNESS_FEATURES`, exported from `@openartifactsai/protocol`).
   Pass `features: []` to play an older daemon and test your fallbacks, or a shorter list to drop one feature.
 - **It answers `skill.get` and `commands.list`.** `skill.get` renders the protocol's skill template for your caps;
   `commands.list` gives `/<command> <type> ` for each of `types` (default one, `slides`). Pass `onSkill` or
@@ -67,31 +67,31 @@ Run the real daemon in a temporary home, with the browser off, as
 
 | Variable | Set to |
 | --- | --- |
-| `OPEN_ARTIFACT_HOME` | a temporary folder |
-| `OPEN_ARTIFACT_DAEMON_BIN` | the `open-artifact` entry to start (or pass `runtime` to `createHarness`) |
-| `OPEN_ARTIFACT_PORT` | `0`: any free port |
-| `OPEN_ARTIFACT_BROWSER` | `none` |
-| `OPEN_ARTIFACT_DESKTOP_LAUNCH` | `off`: never starts Open Artifact Desktop with an `open-artifact://` link |
-| `OPEN_ARTIFACT_USER_TYPES` | a folder with a small type of your own, so the test needs no built types |
-| `OPEN_ARTIFACT_BUILTIN_TYPES` | an empty folder |
-| `OPEN_ARTIFACT_WAKE_MERGE_MS` | a short merge window, e.g. `20` |
+| `OPEN_ARTIFACTS_HOME` | a temporary folder |
+| `OPEN_ARTIFACTS_DAEMON_BIN` | the `open-artifacts` entry to start (or pass `runtime` to `createHarness`) |
+| `OPEN_ARTIFACTS_PORT` | `0`: any free port |
+| `OPEN_ARTIFACTS_BROWSER` | `none`: nothing opens by itself, in the browser or in Orca |
+| `OPEN_ARTIFACTS_DESKTOP_LAUNCH` | `off`: never starts Open Artifacts Desktop with an `open-artifacts://` link |
+| `OPEN_ARTIFACTS_USER_TYPES` | a folder with a small type of your own, so the test needs no built types |
+| `OPEN_ARTIFACTS_BUILTIN_TYPES` | an empty folder |
+| `OPEN_ARTIFACTS_WAKE_MERGE_MS` | a short merge window, e.g. `20` |
 
 A page request reaches your session the way the Shell's **Ask** sends it, through the Library API:
 
 ```js
-import { api, readDaemon } from '@open-artifact/harness-kit';
+import { api, readDaemon } from '@openartifactsai/harness-kit';
 
-const state = await readDaemon(process.env.OPEN_ARTIFACT_HOME);
+const state = await readDaemon(process.env.OPEN_ARTIFACTS_HOME);
 const answer = await api(state, 'artifacts.ask', { id, text: 'Make the title bigger' });
 // answer.via is 'live' when your adapter took it
 ```
 
-Stop the daemon when the test ends: `open-artifact daemon stop`, or kill the `pid` in `daemon.json`.
+Stop the daemon when the test ends: `open-artifacts daemon stop`, or kill the `pid` in `daemon.json`.
 
 ## On a person's computer
 
 ```text
-open-artifact doctor --harness my-agent
+open-artifacts doctor --harness my-agent
 ```
 
 It checks Node, the home folder, `settings.json`, the daemon (and that `daemon.json` is readable only by the person),
@@ -99,18 +99,18 @@ whether type servers run as processes or in worker threads,
 the runtime, the types, the harness's profile, whether an adapter of the harness is connected, whether the app can
 answer pages' model calls and by which way (its adapter's `sample.create`, its MCP client's sampling, or its
 profile's `generate` command line, found on this computer or not; it only looks and never runs a model), the tools, the person's
-Open Artifact folder, where a session of the harness in the current folder (`--workspace <dir>` for another) keeps new
-artifacts and who chose that ([Settings](../settings.md#check-it-open-artifact-doctor)), the project's settings file,
+Open Artifacts folder, where a session of the harness in the current folder (`--workspace <dir>` for another) keeps new
+artifacts and who chose that ([Settings](../settings.md#check-it-open-artifacts-doctor)), the project's settings file,
 and each enabled remote type. It exits non-zero when a check fails; `--json` gives the findings to a script.
 
-`GET /api/open-artifact.harnesses` (with the token) lists the connected adapters, their caps, and the sessions.
+`GET /api/open-artifacts.harnesses` (with the token) lists the connected adapters, their caps, and the sessions.
 
 ## A conformance run
 
 With your app running and one of its sessions attached, check the whole path as that session:
 
 ```text
-open-artifact doctor --harness my-agent --session chat-1 --json
+open-artifacts doctor --harness my-agent --session chat-1 --json
 ```
 
 Doctor connects under your harness name with no caps of its own, so the daemon never sends it your wakes or pages, and

@@ -1,4 +1,4 @@
-import type { RowId, TableIntoSheet, WhatATableChangesAnswer } from '@open-artifact/sheets-core';
+import type { RowId, TableIntoSheet, WhatATableChangesAnswer } from '@openartifactsai/sheets-core';
 import type { WorkbookReads } from './workbook.ts';
 import { dataLineNumbers, importTextAt } from '../import/column-readings.ts';
 import { spanOfIndexes } from './a1-references.ts';

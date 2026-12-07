@@ -1,4 +1,4 @@
-import { isBandTrack, isLaidAsset, isLaidSceneKey, parseLaidItem, type LaidRecord } from '@open-artifact/motion-core';
+import { isBandTrack, isLaidAsset, isLaidSceneKey, parseLaidItem, type LaidRecord } from '@openartifactsai/motion-core';
 import { isClipSoundList } from './clip-guards.ts';
 import { isAskedLook, isLayersReport, isRetouchedRecord } from './layer-guards.ts';
 import { STAGE_CONNECT } from './types.ts';

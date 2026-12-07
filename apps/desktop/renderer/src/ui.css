@@ -6,30 +6,30 @@
    bar's own color, the text in the bar's. Hover is a wash, so it reads on the bar and on a menu alike. */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
-@import "@open-artifact/ui/theme.css";
+@import "@openartifactsai/ui/theme.css";
 @source "../../../../packages/ui/src/{tab-strip,menu}.tsx";
 
 :root {
-  --open-artifact-canvas: var(--bar-bg);
-  --open-artifact-surface: var(--tab-active);
-  --open-artifact-surface-2: var(--oa-page-hover-bg);
-  --open-artifact-hover: rgb(0 0 0 / 0.05);
-  --open-artifact-line: var(--oa-page-border-floating);
-  --open-artifact-line-strong: rgb(0 0 0 / 0.14);
-  --open-artifact-fg: var(--oa-page-text-primary);
-  --open-artifact-fg-muted: var(--tab-text);
-  --open-artifact-fg-subtle: var(--oa-page-text-caption);
-  --open-artifact-accent: var(--oa-page-accent);
-  --open-artifact-accent-fg: #ffffff;
-  --open-artifact-accent-soft: color-mix(in srgb, var(--oa-page-accent) 14%, transparent);
-  --open-artifact-danger: var(--oa-page-danger);
-  --open-artifact-warning: #b45309;
-  --open-artifact-success: #15803d;
-  --open-artifact-select: var(--oa-page-accent);
+  --open-artifacts-canvas: var(--bar-bg);
+  --open-artifacts-surface: var(--tab-active);
+  --open-artifacts-surface-2: var(--oa-page-hover-bg);
+  --open-artifacts-hover: rgb(0 0 0 / 0.05);
+  --open-artifacts-line: var(--oa-page-border-floating);
+  --open-artifacts-line-strong: rgb(0 0 0 / 0.14);
+  --open-artifacts-fg: var(--oa-page-text-primary);
+  --open-artifacts-fg-muted: var(--tab-text);
+  --open-artifacts-fg-subtle: var(--oa-page-text-caption);
+  --open-artifacts-accent: var(--oa-page-accent);
+  --open-artifacts-accent-fg: #ffffff;
+  --open-artifacts-accent-soft: color-mix(in srgb, var(--oa-page-accent) 14%, transparent);
+  --open-artifacts-danger: var(--oa-page-danger);
+  --open-artifacts-warning: #b45309;
+  --open-artifacts-success: #15803d;
+  --open-artifacts-select: var(--oa-page-accent);
 }
 :root[data-theme='dark'] {
-  --open-artifact-hover: rgb(255 255 255 / 0.07);
-  --open-artifact-line-strong: rgb(255 255 255 / 0.1);
-  --open-artifact-warning: #fbbf24;
-  --open-artifact-success: #4ade80;
+  --open-artifacts-hover: rgb(255 255 255 / 0.07);
+  --open-artifacts-line-strong: rgb(255 255 255 / 0.1);
+  --open-artifacts-warning: #fbbf24;
+  --open-artifacts-success: #4ade80;
 }

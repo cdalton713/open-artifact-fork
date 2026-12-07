@@ -4,7 +4,7 @@
   "agentName": "Agent",
   "level": "L3",
   "entry": "harness-api",
-  "plugin": "dsh-open-artifact",
+  "plugin": "dsh-open-artifacts",
   "wake": [
     "live",
     "inbox"
@@ -13,7 +13,7 @@
     "tools": "native",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     },
     "open": true,

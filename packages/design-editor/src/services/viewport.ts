@@ -4,8 +4,8 @@
  */
 
 import { noteBounds } from '../lib/notes.ts';
-import { nextZoomStep, ZOOM_PRESETS } from '@open-artifact/canvas-engine/camera';
-import { boardsOnPage, notesOnPage, unionRect, type Canvas, type Rect } from '@open-artifact/design-core';
+import { nextZoomStep, ZOOM_PRESETS } from '@openartifactsai/canvas-engine/camera';
+import { boardsOnPage, notesOnPage, unionRect, type Canvas, type Rect } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { MAX_ZOOM, MIN_ZOOM, useView, type Camera } from '../state/view.ts';
 import { screenCamera, shownOnCanvas } from '../lib/prototype-screens.ts';

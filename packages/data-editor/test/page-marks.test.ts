@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Table } from '@open-artifact/data-core';
+import type { Table } from '@openartifactsai/data-core';
 import { EMPTY_VALUE_PATTERN, matchesPossiblyScaledNumber, parseDisplayedNumbers, truncateRawText } from '../src/page/numbers.ts';
 import {
   encodeWhereAddress,

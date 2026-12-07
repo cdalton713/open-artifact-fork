@@ -4,8 +4,8 @@
  * end is disabled and says so.
  */
 
-import { isApplePlatform } from '@open-artifact/editor-kit';
-import { ChromeMenuItem } from '@open-artifact/editor-kit/react';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { stackSelection, stackRoom } from '../services/commands.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
 

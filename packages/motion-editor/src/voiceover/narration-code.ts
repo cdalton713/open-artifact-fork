@@ -5,8 +5,8 @@
  * `text`, a quoted `audio` name and a numeric `dur`. Anything else is left to the agent.
  */
 
-import { FILM_SCRIPT_PATH, MODULES_COLLECTION, NARRATION_MODULE, scanStringLiterals, splitModule, storeBytes, MAX_DOC_BYTES } from '@open-artifact/motion-core';
-import type { FilmModule } from '@open-artifact/motion-core';
+import { FILM_SCRIPT_PATH, MODULES_COLLECTION, NARRATION_MODULE, scanStringLiterals, splitModule, storeBytes, MAX_DOC_BYTES } from '@openartifactsai/motion-core';
+import type { FilmModule } from '@openartifactsai/motion-core';
 
 export interface NarrationFilm {
   script: string;

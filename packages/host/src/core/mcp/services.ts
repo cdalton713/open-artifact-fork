@@ -25,7 +25,7 @@ export interface McpTypeInfo {
   intents: string[];
   when?: string;
   exports: string[];
-  /** Types it builds on (`openArtifact.uses`). */
+  /** Types it builds on (`openArtifacts.uses`). */
   uses: string[];
   /** `db`: a document store (ArtifactData); `workbook`/`doc`: written only through actions. */
   store: 'db' | 'workbook' | 'doc' | null;
@@ -65,7 +65,7 @@ export interface McpServices {
    */
   siteTypes?: Pick<SiteTypeServices, 'skill' | 'scaffold'>;
   files: ArtifactFiles;
-  /** Runs an action of the embedded type server on an artifact (reserved `open-artifact.*` ones too). */
+  /** Runs an action of the embedded type server on an artifact (reserved `open-artifacts.*` ones too). */
   action(artifactId: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   /** The title the artifact's content gives (its manifest's `titleFrom`), when it has one. */
   contentTitle(artifactId: string, type: string): Promise<string | undefined>;

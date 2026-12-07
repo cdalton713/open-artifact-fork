@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { desktopPage, rendererUrl } from '../src/development.ts';
 import { pageUrlOf } from '../src/page-url.ts';
@@ -14,7 +15,8 @@ test('the Vite renderer is explicit, loopback only, and ignored by packaged apps
 });
 
 test('IPC accepts only the selected page, including the exact development path', () => {
-  const file = '/tmp/计划 #2 50%?.app/out/renderer/index.html';
+  // A path as this system writes one (`D:\tmp\…` on Windows): the address is read back as a path.
+  const file = resolve('/tmp/计划 #2 50%?.app/out/renderer/index.html');
   const production = desktopPage(file, null);
   assert.equal(production.url, pageUrlOf(file));
   assert.ok(production.matches(production.url));

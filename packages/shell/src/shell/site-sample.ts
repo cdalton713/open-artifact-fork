@@ -5,8 +5,8 @@
  * editor's `sample` (Sheets suggesting a tool) runs on the same gateway through the broker ({@link editorSample}).
  */
 
-import type { SampleStreamEvent, ShellToPage } from '@open-artifact/protocol';
-import { createSampleFunction, withTransport, type SampleCapability, type SampleTransport } from '@open-artifact/runtime';
+import type { SampleStreamEvent, ShellToPage } from '@openartifactsai/protocol';
+import { createSampleFunction, withTransport, type SampleCapability, type SampleTransport } from '@openartifactsai/runtime';
 import { ownsOnSite } from '../lib/cloud.ts';
 import { siteModels, siteTransport } from '../lib/models-backend.ts';
 import { useShell } from './store.ts';
@@ -25,7 +25,7 @@ function transportFor(artifact: { id: string; type: string; title: string }, ima
   if (!transport) {
     const owned = ownsOnSite(useShell.getState().boot);
     transport = siteTransport({ id: artifact.id, typeId: artifact.type, title: artifact.title, imagesDeclared: images, owned });
-    transport.onEvent(({ call, event }) => running.get(call)?.({ openArtifact: 'sample_ev', id: call, ev: event }));
+    transport.onEvent(({ call, event }) => running.get(call)?.({ openArtifacts: 'sample_ev', id: call, ev: event }));
     transports.set(key, transport);
   }
   return transport;
@@ -37,7 +37,7 @@ export function onSampleCall(message: SampleCallMessage, post: Post): void {
   if (!id) return;
   const boot = useShell.getState().boot;
   const args = Array.isArray(message.args) ? message.args : [];
-  const end = (ev: SampleStreamEvent | { t: 'result'; value: unknown }): void => post({ openArtifact: 'sample_ev', id, ev });
+  const end = (ev: SampleStreamEvent | { t: 'result'; value: unknown }): void => post({ openArtifacts: 'sample_ev', id, ev });
   if (!boot || !siteModels()) {
     if (message.method === 'cancel') return;
     return end({ t: 'error', code: 'capability_disabled', message: 'sample is not available on this site.' });

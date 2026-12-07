@@ -18,7 +18,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import {
   type Block,
   type DiskDoc,
@@ -36,14 +36,21 @@ import {
   isText,
   newBlock,
   recordWrite,
-} from '@open-artifact/docs-core';
+} from '@openartifactsai/docs-core';
 
 export const MANIFEST_FILE = 'doc.json';
 export const TABS_DIR = 'tabs';
 export const SESSIONS_FILE = '.sessions.json';
 const PEOPLE_FILE = '.people.json';
 export const DOC_DIR = 'doc';
-export const DOC_FORMAT = 'open-artifact-docs';
+export const DOC_FORMAT = 'open-artifacts-docs';
+/**
+ * {@link DOC_FORMAT} before the rename: every doc made by 0.22 or earlier says this. It is the same format: read as a
+ * doc, and kept as it is when the manifest is written back, so an older version still opens the doc.
+ */
+export const LEGACY_DOC_FORMAT = 'open-artifact-docs';
+/** True for a docs manifest's `format`, in either spelling. */
+export const isDocFormat = (format: unknown): format is Manifest['format'] => format === DOC_FORMAT || format === LEGACY_DOC_FORMAT;
 
 export interface Tab {
   name: string;
@@ -68,7 +75,7 @@ export interface EnumDef {
 }
 
 export interface Manifest {
-  format: typeof DOC_FORMAT;
+  format: typeof DOC_FORMAT | typeof LEGACY_DOC_FORMAT;
   version: 1;
   id: string;
   name: string;
@@ -326,7 +333,7 @@ function parseManifest(text: string, file: string): Manifest {
   } catch (error) {
     throw new StoreError('BAD_MANIFEST', `${file} is not readable JSON: ${(error as Error).message}`);
   }
-  if (!manifest || manifest.format !== DOC_FORMAT || typeof manifest.tabs !== 'object' || !manifest.tabs) throw new StoreError('BAD_MANIFEST', `${file} is not a docs manifest.`);
+  if (!manifest || !isDocFormat(manifest.format) || typeof manifest.tabs !== 'object' || !manifest.tabs) throw new StoreError('BAD_MANIFEST', `${file} is not a docs manifest.`);
   manifest.enums ??= {};
   manifest.head ??= 1;
   return manifest;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filmSeconds, playSeconds, type ClockPart, type SceneEntry } from '@open-artifact/motion-core';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+import { filmSeconds, playSeconds, type ClockPart, type SceneEntry } from '@openartifactsai/motion-core';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { groupMarks, hiddenCount, nextPage } from '../src/comments/mark-groups.ts';
 import { isCharacterKey } from '../src/keyboard/letter-keys.ts';
 import { localVoice, sceneReached, sceneWords, speakingLimitMs } from '../src/reading/aloud.ts';

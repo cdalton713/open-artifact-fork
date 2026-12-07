@@ -4,8 +4,8 @@
  * project and how to validate the view context its editor publishes.
  */
 
-import { checkDesignProject, emptyCanvas, serializeCanvas, validateViewContext } from '@open-artifact/design-core';
-import { checkDesignSystem, emptySystemIndex } from '@open-artifact/design-system-core';
+import { checkDesignProject, emptyCanvas, serializeCanvas, validateViewContext } from '@openartifactsai/design-core';
+import { checkDesignSystem, emptySystemIndex } from '@openartifactsai/design-system-core';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -15,7 +15,7 @@ import {
   newDeckIndex,
   serializeDeckIndex,
   validateViewContext as validateSlidesContext,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 import { DOC_MARKER, checkDoc, scaffoldDocType, validateDocContext } from './docs/type.ts';
 import { DATA_MARKER, checkData, dataCommenterWrites, dataHistoryIgnoresPath, dataWritesProblem, scaffoldData, validateDataContext } from './data.ts';
 import { MOTION_MARKER, checkMotion, motionHistoryIgnores, motionTypeWritesProblem, scaffoldMotion, validateMotionContext } from './motion.ts';

@@ -16,8 +16,8 @@ const b64url = (bytes: Uint8Array | string): string =>
   btoa(String.fromCharCode(...(typeof bytes === 'string' ? enc.encode(bytes) : bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const NOW = new Date('2026-01-01T00:00:00.000Z');
 
-test('three of the examples import nothing', async () => {
-  for (const name of ['static-groups', 'webhook-events', 'invite-email']) {
+test('four of the examples import nothing', async () => {
+  for (const name of ['static-groups', 'webhook-events', 'invite-email', 'plan-limits']) {
     const source = await readFile(new URL(`${name}.mjs`, EXAMPLES), 'utf8');
     assert.ok(!/^\s*import\b|\bimport\s*\(|\brequire\s*\(/m.test(source), name);
   }
@@ -250,4 +250,59 @@ test('invite-email: a templated message through the mail API, with the key in th
   assert.equal(h.failures.length, 1);
   assert.match(h.failures[0]!.message, /answered 500/);
   assert.equal(h.audits.length, 2);
+});
+
+test('plan-limits: capabilities tells an account without live sharing how to get it, and guard refuses the publish', async () => {
+  const h = createPluginHarness(await load('plan-limits'), { config: { paid: 'ann@example.com, @example.org' }, appOrigin: 'https://artifacts.example.test' });
+  const person = (email: string, verified = true) => h.userPrincipal(h.addUser({ email, emailVerified: verified }));
+  const asAgent = (user: ReturnType<typeof person>) => ({ kind: 'agent' as const, id: 'token_1', label: 'laptop', user });
+  const unpaid = {
+    live: null,
+    upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: 'https://artifacts.example.test/upgrade' },
+  };
+  // Paid by address and by domain: nothing to say, nothing refused.
+  for (const email of ['ann@example.com', 'bo@example.org']) {
+    assert.equal(await h.capabilitiesFor(asAgent(person(email))), null, email);
+    assert.deepEqual(await h.guard('link.publish', { principal: asAgent(person(email)), detail: { type: 'docs', bytes: 10, replaces: false } }), { allowed: true });
+  }
+  // Not paid, or an address nobody vouched for: no live sharing, the upgrade page, and the publish refused.
+  for (const who of [person('cy@example.net'), person('ann@example.com', false)]) {
+    assert.deepEqual(await h.capabilitiesFor(asAgent(who)), unpaid);
+    assert.deepEqual(await h.guard('link.publish', { principal: asAgent(who), detail: { type: 'docs', bytes: 10, replaces: false } }), {
+      allowed: false,
+      reason: 'Live sharing is not part of your plan. Ask for it at https://artifacts.example.test/upgrade.',
+    });
+  }
+  // Only the publish is guarded.
+  assert.deepEqual(await h.guard('artifact.export', { principal: person('cy@example.net'), detail: { format: 'zip' } }), { allowed: true });
+  assert.deepEqual(h.failures, []);
+});
+
+test('plan-limits: freeArtifacts caps what an unpaid account keeps, counted by ctx.host.usage', async () => {
+  const h = createPluginHarness(await load('plan-limits'), { config: { paid: 'ann@example.com', freeArtifacts: 2 }, appOrigin: 'https://artifacts.example.test' });
+  const cy = h.addUser({ email: 'cy@example.net' });
+  const ann = h.addUser({ email: 'ann@example.com' });
+  const create = (user: typeof cy) => h.guard('artifact.create', { principal: h.userPrincipal(user), detail: { type: 'docs', title: 'Plan', via: 'mcp' } });
+  h.addArtifact({ owner: cy.id });
+  assert.deepEqual(await create(cy), { allowed: true });
+  h.addArtifact({ owner: cy.id });
+  h.addArtifact({ owner: cy.id, trashedAt: '2026-01-01T00:00:00.000Z' }); // the trash does not count
+  assert.deepEqual(await create(cy), { allowed: false, reason: 'Your plan keeps 2 artifacts: move one to the trash, or ask for more at https://artifacts.example.test/upgrade.' });
+  assert.deepEqual(await h.guard('artifact.import', { principal: h.userPrincipal(cy), detail: { type: null, bytes: 10, via: 'library' } }), {
+    allowed: false,
+    reason: 'Your plan keeps 2 artifacts: move one to the trash, or ask for more at https://artifacts.example.test/upgrade.',
+  });
+  // A paid account has no cap; a site that cannot count does not limit.
+  for (let i = 0; i < 3; i++) h.addArtifact({ owner: ann.id });
+  assert.deepEqual(await create(ann), { allowed: true });
+  const old = createPluginHarness(await load('plan-limits'), { config: { freeArtifacts: 1 }, features: [] });
+  const dee = old.addUser({ email: 'dee@example.net' });
+  old.addArtifact({ owner: dee.id });
+  assert.deepEqual(await old.guard('artifact.create', { principal: old.userPrincipal(dee), detail: { type: 'docs', title: 'Plan', via: 'mcp' } }), { allowed: true });
+  assert.deepEqual(h.failures, []);
+});
+
+test('plan-limits: an upgradePath that leaves the site is refused when the host starts', async () => {
+  const plugin = await load('plan-limits');
+  assert.throws(() => createPluginHarness(plugin, { config: { upgradePath: '//elsewhere.test/x' } }), /upgradePath/);
 });

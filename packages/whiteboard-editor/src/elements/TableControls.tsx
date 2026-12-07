@@ -7,8 +7,8 @@
 
 import { useRef, type CSSProperties, type PointerEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { IconButton } from '@open-artifact/ui';
-import { columnWidth, exceedsTableCellLimit, isElementLocked, tableColumnIds, tableRowIds, type ElementId, type TableElement } from '@open-artifact/whiteboard-core';
+import { IconButton } from '@openartifactsai/ui';
+import { columnWidth, exceedsTableCellLimit, isElementLocked, tableColumnIds, tableRowIds, type ElementId, type TableElement } from '@openartifactsai/whiteboard-core';
 import { TABLE_MESSAGES, canEditBoard } from '../services/actions.ts';
 import { TABLE_ADD_LABELS, addTableLine, flushTableCell, tableEditor } from '../services/table-edits.ts';
 import { useCamera } from '../state/camera.ts';

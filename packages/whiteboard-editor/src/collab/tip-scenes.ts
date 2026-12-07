@@ -14,7 +14,7 @@
  * function that stops it. Nothing here runs at import time.
  */
 
-import { SHAPE_FILL_COLORS } from '@open-artifact/whiteboard-core';
+import { SHAPE_FILL_COLORS } from '@openartifactsai/whiteboard-core';
 import { TIP_SCENE_MS, type TipSceneKey } from './empty-tips.ts';
 
 /** The drawing's size, in its own units. */

@@ -15,7 +15,7 @@ const blocked = (name: string) => Object.assign(new Error(`This page does not ha
 
 function reference(name: string, options?: PageImportOptions): Reference {
   if (typeof name !== 'string' || !namePattern.test(name) || reservedNames.has(name)) throw new TypeError('A capability name must be a lowercase identifier.');
-  const frame = (globalThis as typeof globalThis & { openArtifact?: FramePageRuntime }).openArtifact;
+  const frame = (globalThis as typeof globalThis & { openArtifacts?: FramePageRuntime }).openArtifacts;
   if (options?.contract !== undefined && options.contract !== frame?.contract) {
     throw new RangeError(`This frame does not serve contract ${options.contract}.`);
   }

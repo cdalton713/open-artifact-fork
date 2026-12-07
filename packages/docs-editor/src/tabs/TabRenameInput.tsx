@@ -1,6 +1,6 @@
 /** A tab's name, being typed over in its row: Enter or leaving the field keeps it, Escape puts the old one back. */
 import { type ReactNode, useEffect, useRef } from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { renameTab } from './actions.ts';
 import { getTabsUi, setTabsUi, useTabsUi } from './state.ts';
 

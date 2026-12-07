@@ -1,6 +1,6 @@
 /** Small dots on a tab in the tab list, one per person (and the agent) on it, named in a tooltip. */
-import { Tip } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { Tip } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { type ReactNode } from 'react';
 import { usePeersOnTab } from './hooks.ts';
 

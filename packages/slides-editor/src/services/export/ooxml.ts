@@ -9,10 +9,10 @@
  * open paths with arrowheads, tables and cropped pictures.
  *
  * The parts are packed (deflated) into the `.pptx` zip by the export
- * Worker (`@open-artifact/wasm-export`).
+ * Worker (`@openartifactsai/wasm-export`).
  */
 
-import { packZip } from '@open-artifact/wasm-export';
+import { packZip } from '@openartifactsai/wasm-export';
 import type { CssColor } from './css.ts';
 import type { EmbeddedFont } from './font-embedding.ts';
 
@@ -567,9 +567,9 @@ function themeXml(name: string): string {
   const line = (w: number) => `<a:ln w="${w}" cap="flat" cmpd="sng" algn="ctr">${solid}<a:prstDash val="solid"/><a:miter lim="800000"/></a:ln>`;
   return (
     `${XML_HEAD}<a:theme xmlns:a="${NS_A}" name="${xml(name)}"><a:themeElements>` +
-    `<a:clrScheme name="Open Artifact">${scheme}</a:clrScheme>` +
-    `<a:fontScheme name="Open Artifact">${font('majorFont')}${font('minorFont')}</a:fontScheme>` +
-    `<a:fmtScheme name="Open Artifact"><a:fillStyleLst>${solid}${solid}${solid}</a:fillStyleLst>` +
+    `<a:clrScheme name="Open Artifacts">${scheme}</a:clrScheme>` +
+    `<a:fontScheme name="Open Artifacts">${font('majorFont')}${font('minorFont')}</a:fontScheme>` +
+    `<a:fmtScheme name="Open Artifacts"><a:fillStyleLst>${solid}${solid}${solid}</a:fillStyleLst>` +
     `<a:lnStyleLst>${line(6350)}${line(12700)}${line(19050)}</a:lnStyleLst>` +
     '<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>' +
     `<a:bgFillStyleLst>${solid}${solid}${solid}</a:bgFillStyleLst></a:fmtScheme>` +
@@ -762,8 +762,8 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
   entries.push({ name: 'ppt/notesMasters/notesMaster1.xml', data: notesMasterXml() });
   entries.push({ name: 'ppt/notesMasters/_rels/notesMaster1.xml.rels', data: notesMasterRels.toString() });
 
-  entries.push({ name: 'ppt/theme/theme1.xml', data: themeXml('Open Artifact') });
-  entries.push({ name: 'ppt/theme/theme2.xml', data: themeXml('Open Artifact Notes') });
+  entries.push({ name: 'ppt/theme/theme1.xml', data: themeXml('Open Artifacts') });
+  entries.push({ name: 'ppt/theme/theme2.xml', data: themeXml('Open Artifacts Notes') });
   entries.push({ name: 'ppt/presProps.xml', data: `${XML_HEAD}<p:presentationPr ${PML_NS}/>` });
   entries.push({
     name: 'ppt/viewProps.xml',
@@ -775,12 +775,12 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
     name: 'docProps/core.xml',
     data:
       `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
-      `<dc:title>${xml(deck.title)}</dc:title>${deck.description ? `<dc:description>${xml(deck.description)}</dc:description>` : ''}<dc:creator>Open Artifact</dc:creator><cp:lastModifiedBy>Open Artifact</cp:lastModifiedBy>` +
+      `<dc:title>${xml(deck.title)}</dc:title>${deck.description ? `<dc:description>${xml(deck.description)}</dc:description>` : ''}<dc:creator>Open Artifacts</dc:creator><cp:lastModifiedBy>Open Artifacts</cp:lastModifiedBy>` +
       `<dcterms:created xsi:type="dcterms:W3CDTF">${w3cDate(created)}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${w3cDate(created)}</dcterms:modified></cp:coreProperties>`,
   });
   entries.push({
     name: 'docProps/app.xml',
-    data: `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Open Artifact</Application><PresentationFormat>${width * 3 === height * 4 ? 'On-screen Show (4:3)' : 'Widescreen'}</PresentationFormat><Slides>${deck.slides.length}</Slides><Notes>${notesCount}</Notes></Properties>`,
+    data: `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Open Artifacts</Application><PresentationFormat>${width * 3 === height * 4 ? 'On-screen Show (4:3)' : 'Widescreen'}</PresentationFormat><Slides>${deck.slides.length}</Slides><Notes>${notesCount}</Notes></Properties>`,
   });
 
   override('ppt/presentation.xml', `${CT}.presentation.main+xml`);

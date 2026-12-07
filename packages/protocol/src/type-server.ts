@@ -1,6 +1,6 @@
 /**
  * The type server protocol: how the daemon starts and drives a local type
- * server (`entry.start`), and the Type API (`/api/open-artifact.type.*`) the server
+ * server (`entry.start`), and the Type API (`/api/open-artifacts.type.*`) the server
  * calls back.
  *
  * Start-up:
@@ -9,11 +9,11 @@
  *    {@link TypeServerEnv} variables.
  * 2. Within {@link READY_TIMEOUT_MS} the server prints one
  *    {@link ReadyLine} to stdout.
- * 3. The daemon probes `GET /__open-artifact/health` every {@link HEALTH_INTERVAL_MS};
+ * 3. The daemon probes `GET /__open-artifacts/health` every {@link HEALTH_INTERVAL_MS};
  *    after {@link HEALTH_MISSES} misses the server counts as stopped and is
  *    restarted with back-off, up to {@link MAX_RESTARTS} failures.
  *
- * Every `/__open-artifact/*` call carries `Authorization: Bearer <OPEN_ARTIFACT_SECRET>`.
+ * Every `/__open-artifacts/*` call carries `Authorization: Bearer <OPEN_ARTIFACTS_SECRET>`.
  */
 
 import type { ArtifactRequest, WakeRequestItem, WakeStatus, WakeThread, WakeVia } from './wake.ts';
@@ -30,59 +30,59 @@ export const MAX_RESTARTS = 5;
 /** Environment variables the daemon passes to a type server. */
 export interface TypeServerEnv {
   /** Protocol version, `1`. */
-  OPEN_ARTIFACT_PROTOCOL: string;
+  OPEN_ARTIFACTS_PROTOCOL: string;
   /** Type id. */
-  OPEN_ARTIFACT_TYPE: string;
+  OPEN_ARTIFACTS_TYPE: string;
   /** Absolute path of the type folder. */
-  OPEN_ARTIFACT_TYPE_DIR: string;
+  OPEN_ARTIFACTS_TYPE_DIR: string;
   /** Port to listen on (`0`: pick one). */
-  OPEN_ARTIFACT_PORT: string;
-  /** Bearer secret of the `/__open-artifact/*` routes. */
-  OPEN_ARTIFACT_SECRET: string;
+  OPEN_ARTIFACTS_PORT: string;
+  /** Bearer secret of the `/__open-artifacts/*` routes. */
+  OPEN_ARTIFACTS_SECRET: string;
   /** Base URL of the daemon. */
-  OPEN_ARTIFACT_DAEMON_URL: string;
+  OPEN_ARTIFACTS_DAEMON_URL: string;
   /** Bearer token of the Type API. */
-  OPEN_ARTIFACT_TYPE_TOKEN: string;
+  OPEN_ARTIFACTS_TYPE_TOKEN: string;
   /** Folder the server may keep state in. */
-  OPEN_ARTIFACT_STATE_DIR: string;
+  OPEN_ARTIFACTS_STATE_DIR: string;
   /** The scope the type was found in (`TypeScope`). */
-  OPEN_ARTIFACT_TYPE_SCOPE?: string;
+  OPEN_ARTIFACTS_TYPE_SCOPE?: string;
   /**
    * `1` for a type whose root is not trusted (installed, or a project not trusted yet), else `0`. frame-host serves a
    * restricted type's page with a Content-Security-Policy that keeps it to its own origin and the manifest's
-   * `openArtifact.network`, and frames it with a `sandbox` (no popups, no top navigation).
+   * `openArtifacts.network`, and frames it with a `sandbox` (no popups, no top navigation).
    */
-  OPEN_ARTIFACT_TYPE_RESTRICTED?: string;
+  OPEN_ARTIFACTS_TYPE_RESTRICTED?: string;
 }
 
 /** The line a type server prints to stdout once it listens. */
 export interface ReadyLine {
-  openArtifact: 'ready';
+  openArtifacts: 'ready';
   /** Base URL of the server, e.g. `http://127.0.0.1:4721`. */
   url: string;
 }
 
-/** `/__open-artifact/*` route paths on a type server. */
+/** `/__open-artifacts/*` route paths on a type server. */
 export const TYPE_SERVER_ROUTES = {
-  health: '/__open-artifact/health',
-  open: '/__open-artifact/open',
-  close: '/__open-artifact/close',
-  share: '/__open-artifact/share',
-  actions: '/__open-artifact/actions/',
-  summary: '/__open-artifact/summary',
-  archive: '/__open-artifact/archive',
+  health: '/__open-artifacts/health',
+  open: '/__open-artifacts/open',
+  close: '/__open-artifacts/close',
+  share: '/__open-artifacts/share',
+  actions: '/__open-artifacts/actions/',
+  summary: '/__open-artifacts/summary',
+  archive: '/__open-artifacts/archive',
 } as const;
 
-/** `GET /__open-artifact/health`. */
+/** `GET /__open-artifacts/health`. */
 export interface TypeServerHealth {
-  openArtifact: 1;
+  openArtifacts: 1;
   type: string;
   version?: string;
   /** Artifacts with an open page. */
   open?: number;
 }
 
-/** `POST /__open-artifact/open`: open (or find) the page of one artifact. */
+/** `POST /__open-artifacts/open`: open (or find) the page of one artifact. */
 export interface OpenRequest {
   id: string;
   /**
@@ -106,7 +106,7 @@ export interface OpenRequest {
   viewer?: string;
 }
 
-/** `POST /__open-artifact/open` answer. */
+/** `POST /__open-artifacts/open` answer. */
 export interface OpenResult {
   /** The page to frame (absolute, may carry a capability token). */
   url: string;
@@ -114,12 +114,12 @@ export interface OpenResult {
   page_url?: string;
 }
 
-/** `POST /__open-artifact/close`. */
+/** `POST /__open-artifacts/close`. */
 export interface CloseRequest {
   id: string;
 }
 
-/** `POST /__open-artifact/share`: change LAN sharing. `GET /__open-artifact/share?id=` reads it. */
+/** `POST /__open-artifacts/share`: change LAN sharing. `GET /__open-artifacts/share?id=` reads it. */
 export interface ShareRequest {
   id: string;
   /** Open (`true`) or stop (`false`) sharing on the local network. */
@@ -215,7 +215,7 @@ export interface ShareView {
 }
 
 /**
- * `GET /__open-artifact/archive?id=`: the artifact's whole folder as one
+ * `GET /__open-artifacts/archive?id=`: the artifact's whole folder as one
  * `.zip` (`Content-Disposition` names it), streamed; `HEAD` answers the same
  * headers without zipping, or 413 `too_large` for a folder over what a plain
  * zip holds (4 GiB, 65 535 files). The daemon passes it on as the Library
@@ -229,12 +229,12 @@ export const ARCHIVE_CONTENT_TYPE = 'application/zip';
  * server owns those stores. Other names are the type's own (`check`,
  * `upload`…). An unknown name answers 404 `unknown_action`.
  */
-export const RESERVED_ACTIONS = ['open-artifact.db.read', 'open-artifact.db.write', 'open-artifact.comments.read', 'open-artifact.comments.reply', 'open-artifact.comments.resolve'] as const;
+export const RESERVED_ACTIONS = ['open-artifacts.db.read', 'open-artifacts.db.write', 'open-artifacts.comments.read', 'open-artifacts.comments.reply', 'open-artifacts.comments.resolve'] as const;
 
 /** A reserved action name. */
 export type ReservedAction = (typeof RESERVED_ACTIONS)[number];
 
-/** `POST /__open-artifact/actions/<name>` body. */
+/** `POST /__open-artifacts/actions/<name>` body. */
 export interface ActionRequest {
   id: string;
   /** Absolute path of the artifact folder; left out for a remote type, as in {@link OpenRequest.root}. */
@@ -242,14 +242,14 @@ export interface ActionRequest {
   args: Record<string, unknown>;
 }
 
-/** `GET /__open-artifact/summary?id=`: a short text summary of an artifact for agents. */
+/** `GET /__open-artifacts/summary?id=`: a short text summary of an artifact for agents. */
 export interface SummaryResult {
   text: string;
 }
 
 // ---- Type API ----------------------------------------------------------------------------------------------------
 
-/** Type API route names, after `/api/open-artifact.type.`. Bearer `OPEN_ARTIFACT_TYPE_TOKEN`, loopback only. */
+/** Type API route names, after `/api/open-artifacts.type.`. Bearer `OPEN_ARTIFACTS_TYPE_TOKEN`, loopback only. */
 export const TYPE_API_ROUTES = {
   artifact: 'artifact',
   wake: 'wake',
@@ -299,7 +299,7 @@ export const TYPE_API_ROUTES = {
   mcpPageState: 'mcp.page.state',
 } as const;
 
-/** `GET /api/open-artifact.type.artifact?id=`. */
+/** `GET /api/open-artifacts.type.artifact?id=`. */
 export interface TypeApiArtifact {
   id: string;
   url: string;
@@ -310,14 +310,14 @@ export interface TypeApiArtifact {
   view_url: string;
   /**
    * A newer release of the type wrote the artifact than the one installed here: its pages open it view-only (every
-   * role becomes `viewer`) until Open Artifact is updated. Left out by an older daemon (read as writable).
+   * role becomes `viewer`) until Open Artifacts is updated. Left out by an older daemon (read as writable).
    */
   read_only?: boolean;
   type_release?: string | null;
   type_version?: string | null;
 }
 
-/** `POST /api/open-artifact.type.wake`. */
+/** `POST /api/open-artifacts.type.wake`. */
 export interface TypeApiWakeRequest {
   id: string;
   threads?: WakeThread[];
@@ -329,7 +329,7 @@ export interface TypeApiWakeRequest {
   stage?: boolean;
 }
 
-/** `POST /api/open-artifact.type.wake` answer. */
+/** `POST /api/open-artifacts.type.wake` answer. */
 export interface TypeApiWakeResult {
   status: WakeStatus;
   via: WakeVia;
@@ -342,7 +342,7 @@ export interface TypeApiWakeResult {
   ids?: string[];
 }
 
-/** Whether an agent is there to receive. `GET /api/open-artifact.type.presence?id=`. */
+/** Whether an agent is there to receive. `GET /api/open-artifacts.type.presence?id=`. */
 export interface TypeApiPresence {
   /** `online`: the owner's adapter is connected; `offline`: it is not; `none`: no owner. */
   presence: 'online' | 'offline' | 'none';
@@ -368,12 +368,12 @@ export interface TypeApiPresence {
   requests?: ArtifactRequest[];
 }
 
-/** Events of `GET /api/open-artifact.type.events?ids=<id,id>` (server-sent, `event:` is the type). */
+/** Events of `GET /api/open-artifacts.type.events?ids=<id,id>` (server-sent, `event:` is the type). */
 export type TypeApiEvent =
   | ({ type: 'presence'; id: string } & TypeApiPresence)
   | { type: 'artifact'; id: string; title?: string; removed?: boolean };
 
-/** `POST /api/open-artifact.type.touch`: the page wrote files. */
+/** `POST /api/open-artifacts.type.touch`: the page wrote files. */
 export interface TypeApiTouch {
   id: string;
   /** Who wrote: a viewer name or `agent`. */
@@ -384,7 +384,7 @@ export interface TypeApiTouch {
 }
 
 /**
- * `POST /api/open-artifact.type.task`: progress and end of a long action (one that
+ * `POST /api/open-artifacts.type.task`: progress and end of a long action (one that
  * answered `{task, pending: true}`). With `done`, the daemon hands `result`
  * (or `error`) to the session that called the action, as a message that
  * starts with {@link TASK_HEADER}.

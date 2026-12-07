@@ -1,4 +1,4 @@
-import type { FxName } from '@open-artifact/motion-core';
+import type { FxName } from '@openartifactsai/motion-core';
 import { synthesizeDrum } from './drums.ts';
 import { decayEnvelope } from './envelope.ts';
 import { filter, noise, oscillator } from './nodes.ts';

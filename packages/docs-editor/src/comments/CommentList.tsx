@@ -2,14 +2,15 @@
  * The threads of the open tab, or of every tab by tab, in one list beside the page, filtered to the open, those
  * involving the viewer, the resolved or all of them.
  */
-import { announce } from '@open-artifact/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, PanelEdge, usePanelWidth } from '@open-artifact/editor-kit/react';
-import type { CommentThread } from '@open-artifact/runtime';
+import { announce } from '@openartifactsai/editor-kit';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, PanelEdge, usePanelWidth } from '@openartifactsai/editor-kit/react';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { ListFilter, X } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
-import { setDocs, useDocs } from '../app/store.ts';
+import { useDocs } from '../app/store.ts';
 import { revealThread } from './actions.ts';
+import { closeCommentList } from './list-view.ts';
 import { NewThreadCard } from './NewThreadCard.tsx';
 import { lookedAt, useNewestOnTab } from './reads.ts';
 import { type CommentFilter, type CommentScope, docComments, myName, setCommentUi, useCommentUi, useThreads } from './store.ts';
@@ -105,12 +106,29 @@ export function CommentList(): ReactNode {
   const several = groups.length > 1;
   const panel = usePanelWidth('docs.comments.width', LIST_WIDTH, LIST_MIN, LIST_MAX);
   const phone = useMedia(PHONE_QUERY, false);
+  // Escape closes the list when nothing in it is open or being written; whether it may is decided before the cards
+  // and menus inside take the key.
+  const leaving = useRef(false);
+  const weighEscape = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement;
+    leaving.current =
+      event.key === 'Escape' && !event.repeat && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      !docComments.store.getState().active && !useCommentUi.getState().composer && !target.closest('[role="menu"], [aria-expanded="true"]');
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (!leaving.current || event.defaultPrevented) return;
+    leaving.current = false;
+    event.preventDefault();
+    closeCommentList();
+  };
 
   return (
     <aside
       className="relative flex max-w-[max(20rem,calc(100vw-24rem))] flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg"
       style={phone ? { width: '100%', maxWidth: 'none' } : { width: panel.width }}
       aria-label="Comments"
+      onKeyDownCapture={weighEscape}
+      onKeyDown={escape}
     >
       <div className="flex h-11 flex-none items-center gap-2 border-b border-chrome-line pr-2 pl-4">
         <div className="min-w-0 flex-1 truncate text-[13px] font-semibold">
@@ -160,26 +178,28 @@ export function CommentList(): ReactNode {
         <button
           type="button"
           aria-label="Close comments"
-          onClick={() => setDocs({ comments: 'margin' })}
+          onClick={closeCommentList}
           className="grid size-7 place-items-center rounded-md text-chrome-muted hover:bg-chrome-hover"
         >
           <X className="size-4" />
         </button>
       </div>
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-        {writing && <NewThreadCard />}
+      <div ref={list} className="flex min-h-0 flex-1 flex-col divide-y divide-chrome-line overflow-y-auto pb-6">
+        {writing && <NewThreadCard flat />}
         {groups.length === 0 && !writing ? (
           <div className="py-10 text-center text-[13px] text-chrome-muted">{EMPTY_FILTER[filter]}</div>
         ) : (
           groups.map(group => (
-            <section key={group.tab ?? ''} className="mt-2 flex flex-col gap-2" aria-label={group.name ?? 'Doc'}>
-              {several && group.name ? <h3 className="px-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{group.name}</h3> : null}
+            <section key={group.tab ?? ''} className="flex flex-col divide-y divide-chrome-line" aria-label={group.name ?? 'Doc'}>
+              {several && group.name ? <h3 className="px-4 pt-3 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{group.name}</h3> : null}
               {group.threads.map(thread => {
                 const open = thread.id === active;
                 const onOpen = () => void revealThread(thread);
                 const hold = holds.tab !== null && holds.tab === group.tab ? holds.holds[thread.id] : undefined;
                 return isReactionThread(thread) ? (
-                  <ReactionChip key={thread.id} thread={thread} open={open} onOpen={onOpen} />
+                  <div key={thread.id} className={open ? 'bg-chrome-pressed px-4 py-3' : 'px-4 py-3 hover:bg-chrome-hover'}>
+                    <ReactionChip thread={thread} open={open} onOpen={onOpen} />
+                  </div>
                 ) : (
                   <ThreadCard
                     key={thread.id}

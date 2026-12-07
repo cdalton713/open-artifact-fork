@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
-import { AGENT_AUTHOR, CommentStore } from '@open-artifact/server-sdk/comments';
+import { AGENT_AUTHOR, CommentStore } from '@openartifactsai/server-sdk/comments';
 import { main } from '../src/index.ts';
 import { countEdits, readEdits } from '../src/agent.ts';
 import { ARTIFACT_GITIGNORE, ensureGitignore } from '../src/artifact-files.ts';
@@ -75,7 +75,7 @@ describe('CLI chores', () => {
   let design: string;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-chores-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-chores-'));
     board = join(dir, 'Board');
     await writeFiles(join(board, 'db'), TYPES.whiteboard.scaffold('Board', join(board, 'db')));
     deck = join(dir, 'Deck');

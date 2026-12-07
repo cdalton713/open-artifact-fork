@@ -1,17 +1,17 @@
 /**
- * The Library API on the host (`/api/open-artifact.*`), as the Shell and the home page call it: the person's
- * artifacts with their role on each, rename and per-person pins, site folders, trash and restore, the archive, an uploaded
+ * The Library API on the host (`/api/open-artifacts.*`), as the Shell and the home page call it: the person's
+ * artifacts with their role on each, rename and per-person pins, trash and restore, the archive, an uploaded
  * archive as a new artifact (decision 21), the Shell's boot, and Ask (a request into the owner's outbox).
  */
 
-import { ARCHIVE_CONTENT_TYPE, askRequestText, FOLDER_ROUTES, type ArtifactDetail, type FolderOpRequest, type FolderOpResult, type LibraryFolderRef, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@open-artifact/protocol';
+import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@openartifactsai/protocol';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
+import { folderRoles } from '../authz/folders.ts';
 import { effectiveRole, roleAtLeast } from '../authz/roles.ts';
 import { httpError, json, readBody, readJson, type Router } from '../http.ts';
-import type { ArtifactRole, ArtifactRow, Principal, UserPrincipal } from '../types.ts';
-import { folderOp, type FolderActor } from './folders.ts';
+import type { ArtifactRole, ArtifactRow } from '../types.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
@@ -34,24 +34,6 @@ async function bodyWithId<T extends { id: string }>(request: Request): Promise<T
   return body as unknown as T;
 }
 
-/** A folder body's `id` (a folder id, not a name, from the library page). */
-function idOf(body: Record<string, unknown>): string {
-  if (typeof body.id !== 'string' || !body.id) throw invalid('The body is {id, …}.');
-  return body.id;
-}
-
-/** The folder actor of a request's principal. */
-function folderActorOf(principal: Principal, person: UserPrincipal): FolderActor {
-  return principal.kind === 'agent' ? { kind: 'agent', id: principal.id, userId: person.id } : { kind: 'user', id: person.id, userId: person.id };
-}
-
-/** The live artifact when the request's principal is its owner or an editor (else the usual 404/403). */
-async function editorOf(request: Request, ctx: AppCtx, id: string): Promise<ArtifactRow> {
-  const { access } = await reach(request, ctx, id);
-  if (!roleAtLeast(access.role, 'editor')) throw refused('Only its owner and editors move an artifact into a folder.');
-  return access.artifact;
-}
-
 /** Whether the role may download the folder or export: anyone but a viewer, a viewer when the owner allows it. */
 export function mayExport(role: ArtifactRole, artifact: Pick<ArtifactRow, 'settings'>): boolean {
   return role !== 'viewer' || artifact.settings.viewersCanExport;
@@ -66,14 +48,16 @@ export function mayAsk(role: ArtifactRole, artifact: Pick<ArtifactRow, 'settings
  * The artifacts a person (or their agent) can open, each with their role on it, the person's pin and whether it is
  * shared: what `AccessCache.role` answers row by row, worked out from one read ({@link Catalog.listArtifactsWithAccess})
  * so the number of queries does not grow with the list. The principal is loaded as the catalog has it now (decision
- * 15); `query` names who the grants are matched against. Without `trashed`, trashed artifacts are left out.
+ * 15); `query` names who the grants are matched against. Without `trashed`, trashed artifacts are left out. Each
+ * comes with the library folder it is in (`folderId`) when the person has a role on that folder, else `null`: an
+ * artifact shared with them by itself is at their top level.
  */
 export async function artifactsWithRoles(
   ctx: Pick<AppCtx, 'catalog' | 'config' | 'now'> & Partial<Pick<AppCtx, 'access' | 'plugins'>>,
   ref: PrincipalRef,
   query: GrantSubjectQuery,
   options: { trashed?: boolean } = {},
-): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folder: LibraryFolderRef | null }>> {
+): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folderId: string | null }>> {
   const [listed, principal] = await Promise.all([
     ctx.catalog.listArtifactsWithAccess(query, options),
     loadPrincipal(ctx.catalog, ctx.config, ref, { groupsOf: (id) => ctx.catalog.userGroups(id) }),
@@ -82,7 +66,7 @@ export async function artifactsWithRoles(
   // A plugin with `authz.role` may change each role, and one with `authz.artifacts` may add artifacts: one more
   // read for the access generation and one for the added rows, whatever the list's length.
   const access = ctx.access?.hasPluginRoles ? ctx.access : undefined;
-  const rows: Array<ArtifactRow & { hasGrants: boolean }> = [...listed.rows];
+  const rows: Array<ArtifactRow & { hasGrants: boolean; folderId?: string | null }> = [...listed.rows];
   let generation = 1;
   if (ctx.plugins || access) {
     const [stamp, extra] = await Promise.all([
@@ -97,16 +81,19 @@ export async function artifactsWithRoles(
     }
   }
   const now = ctx.now();
-  const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folder: LibraryFolderRef | null }> = [];
-  for (const { hasGrants, ...row } of rows) {
+  // The person's role on each folder, worked out once a folder from the same read.
+  const folderRole = folderRoles(principal, listed.folders, ctx.config, now);
+  const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folderId: string | null }> = [];
+  for (const { hasGrants, folderId: filedIn, ...row } of rows) {
     // Shared through a link the person opened (decision 20): only while that link still works.
     const userLinks = listed.guests.filter((guest) => guest.artifactId === row.id).map((guest) => guest.linkId);
     const links = userLinks.length > 0 ? listed.links.filter((link) => link.artifactId === row.id) : [];
-    const hostRole = effectiveRole(principal, row, listed.grants, ctx.config, { links, userLinks, now });
+    const folder = filedIn ? folderRole(filedIn) : null;
+    const hostRole = effectiveRole(principal, row, listed.grants, ctx.config, { links, userLinks, now, folder });
     if (!options.trashed && row.trashedAt !== null) continue;
     const role = access ? await access.pluginRole(principal, row, hostRole ?? null, generation) : hostRole;
     if (!role) continue;
-    out.push({ row, role, pinned: listed.pins.has(row.id), shared: row.generalAccess !== 'restricted' || hasGrants, folder: listed.folders.get(row.id) ?? null });
+    out.push({ row, role, pinned: listed.pins.has(row.id), shared: row.generalAccess !== 'restricted' || hasGrants, folderId: folder?.role ? filedIn! : null });
   }
   if (rows.length > listed.rows.length) out.sort((a, b) => (a.row.updatedAt < b.row.updatedAt ? 1 : a.row.updatedAt > b.row.updatedAt ? -1 : 0));
   return out;
@@ -114,16 +101,16 @@ export async function artifactsWithRoles(
 
 /** Registers the Library routes. */
 export function libraryRoutes(router: Router<AppCtx>): void {
-  router.get('/api/open-artifact.artifacts', async (request, ctx) => {
+  router.get('/api/open-artifacts.artifacts', async (request, ctx) => {
     const { auth, person } = await signedIn(request, ctx);
     const trashed = new URL(request.url).searchParams.get('trashed') === '1';
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
-    const artifacts = (await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed })).map(({ row, role, pinned, shared, folder }) => artifactView(ctx, row, role, { pinned, shared, folder }));
+    const artifacts = (await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed })).map(({ row, role, pinned, shared, folderId }) => artifactView(ctx, row, role, { pinned, shared, folderId }));
     const headers = auth.setCookie ? { 'set-cookie': auth.setCookie } : undefined;
     return json({ artifacts }, headers ? { headers } : {});
   });
 
-  router.get('/api/open-artifact.artifact', async (request, ctx) => {
+  router.get('/api/open-artifacts.artifact', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
     const view = await artifactViewFor(ctx, access.artifact, access.role, personOf(principal));
@@ -134,13 +121,13 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json(detail);
   });
 
-  router.get('/api/open-artifact.artifacts.boot', async (request, ctx) => {
+  router.get('/api/open-artifacts.artifacts.boot', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access } = await reach(request, ctx, id);
     return json(await shellBoot(ctx, access.artifact, access.principal, access.role));
   });
 
-  router.post('/api/open-artifact.artifacts.update', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.update', async (request, ctx) => {
     const body = await bodyWithId<UpdateArtifactRequest>(request);
     const { access, principal } = await reach(request, ctx, body.id);
     const person = personOf(principal);
@@ -160,17 +147,11 @@ export function libraryRoutes(router: Router<AppCtx>): void {
       if (!person) throw refused('Sign in to pin an artifact.');
       await ctx.catalog.setPinned(person.id, access.artifact.id, body.pinned);
     }
-    if (body.folder !== undefined) {
-      if (body.folder !== null && typeof body.folder !== 'string') throw invalid('folder is a folder id or null.');
-      if (!person) throw refused('Sign in to file an artifact.');
-      if (!roleAtLeast(access.role, 'editor')) throw refused('Only its owner and editors move an artifact into a folder.');
-      await folderOp(ctx, folderActorOf(principal, person), { op: 'move', id: access.artifact.id, folder: body.folder }, async () => access.artifact);
-    }
     const row = (await ctx.catalog.getArtifact(access.artifact.id)) ?? access.artifact;
     return json(await artifactViewFor(ctx, row, access.role, person));
   });
 
-  router.post('/api/open-artifact.artifacts.delete', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.delete', async (request, ctx) => {
     const body = await bodyWithId<{ id: string }>(request);
     const { access, principal } = await reach(request, ctx, body.id);
     if (access.role !== 'owner' || principal.kind !== 'user') throw refused('Only its owner deletes an artifact.');
@@ -185,7 +166,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json({ deleted: access.artifact.id, folderKept: '' });
   });
 
-  router.post('/api/open-artifact.artifacts.restore', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.restore', async (request, ctx) => {
     const body = await bodyWithId<{ id: string }>(request);
     const seen = await visit(request, ctx, body.id);
     // The owner still has a trashed artifact (and nobody else does).
@@ -200,7 +181,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json(await artifactViewFor(ctx, row, 'owner', seen.principal));
   });
 
-  router.post('/api/open-artifact.artifacts.purge', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.purge', async (request, ctx) => {
     const body = await bodyWithId<{ id: string }>(request);
     const seen = await visit(request, ctx, body.id);
     // Only the owner, and only from the trash: deleting for good is the second step.
@@ -218,7 +199,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json({ purged: id });
   });
 
-  router.get('/api/open-artifact.artifact.archive', async (request, ctx) => {
+  router.get('/api/open-artifacts.artifact.archive', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
     if (!mayExport(access.role, access.artifact)) throw refused('The owner does not let viewers download this artifact.');
@@ -226,7 +207,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return ctx.archive(access.artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET');
   });
 
-  router.post('/api/open-artifact.artifacts.import', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.import', async (request, ctx) => {
     const { auth, person } = await signedIn(request, ctx);
     const type = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
     if (type !== ARCHIVE_CONTENT_TYPE && type !== 'application/x-zip-compressed') {
@@ -255,27 +236,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     return json(await artifactViewFor(ctx, row, 'owner', person), { status: 201 });
   });
 
-  // Library folders (this fork): site-wide, flat, any signed-in person's to manage (`folders.ts`). Writes are the app
-  // origin's (same-origin), as every write.
-  const folderRoute = (route: string, status: number, toOp: (body: Record<string, unknown>) => FolderOpRequest, pick: (result: FolderOpResult) => unknown): void => {
-    router.post(`/api/open-artifact.${route}`, async (request, ctx) => {
-      const { auth, person } = await signedIn(request, ctx);
-      const body = await readJson<unknown>(request, LIBRARY_BODY_BYTES);
-      if (!isRecord(body)) throw invalid('The body is a JSON object.');
-      const result = await folderOp(ctx, folderActorOf(auth.principal, person), toOp(body), (id) => editorOf(request, ctx, id));
-      return json(pick(result), { status });
-    });
-  };
-  router.get(`/api/open-artifact.${FOLDER_ROUTES.folders}`, async (request, ctx) => {
-    const { auth, person } = await signedIn(request, ctx);
-    return json(await folderOp(ctx, folderActorOf(auth.principal, person), { op: 'list' }, (id) => editorOf(request, ctx, id)));
-  });
-  const folderOf = (result: FolderOpResult): unknown => ('folder' in result ? result.folder : result);
-  folderRoute(FOLDER_ROUTES.create, 201, (body) => ({ op: 'create', name: body.name as string }), folderOf);
-  folderRoute(FOLDER_ROUTES.rename, 200, (body) => ({ op: 'rename', folder: idOf(body), name: body.name as string }), folderOf);
-  folderRoute(FOLDER_ROUTES.delete, 200, (body) => ({ op: 'delete', folder: idOf(body) }), (result) => result);
-
-  router.post('/api/open-artifact.artifacts.ask', async (request, ctx) => {
+  router.post('/api/open-artifacts.artifacts.ask', async (request, ctx) => {
     const body = await bodyWithId<AskRequest>(request);
     const { access, principal } = await reach(request, ctx, body.id);
     if (!mayAsk(access.role, access.artifact)) throw refused(access.role === 'editor' ? 'The owner does not let editors ask their agent.' : 'Only its owner and editors ask the agent.');

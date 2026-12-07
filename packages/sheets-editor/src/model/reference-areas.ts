@@ -1,4 +1,4 @@
-import type { CellPoint, ColumnPoint, RowPoint, SheetId, StoredFormula } from '@open-artifact/sheets-core';
+import type { CellPoint, ColumnPoint, RowPoint, SheetId, StoredFormula } from '@openartifactsai/sheets-core';
 import type { WorkbookReads } from './workbook.ts';
 import type { CellArea } from '../selection/model.ts';
 import { areaAsSeen } from './a1-references.ts';

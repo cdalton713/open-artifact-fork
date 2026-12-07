@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import type { LayerBox, LayerLook, LayerRow, LayersReport } from '../../protocol.ts';
 import { realNow } from '../determinism.ts';
 import { srect } from '../kit/geometry.ts';

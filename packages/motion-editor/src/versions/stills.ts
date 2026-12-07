@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { stageKey } from '../engine/stage-film.ts';
-import { decodeFilm, type FilmView } from '@open-artifact/motion-core';
+import { decodeFilm, type FilmView } from '@openartifactsai/motion-core';
 import { filmSource, storedFilmDocuments, type FilmDocuments } from '../host/live-film.ts';
 import { viewDocuments } from './lens.ts';
 import { Follower, stillTime } from './follower.ts';

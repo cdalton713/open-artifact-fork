@@ -51,16 +51,16 @@ describe('the page type', { skip: skip() }, () => {
     const tmp = tmpDir('page');
     const workspace = path.join(tmp, 'workspace');
     fs.mkdirSync(workspace, { recursive: true });
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete process.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete process.env[name];
     Object.assign(process.env, {
-      OPEN_ARTIFACT_HOME: path.join(tmp, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: path.join(tmp, 'types'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+      OPEN_ARTIFACTS_HOME: path.join(tmp, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
     });
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
     ctx.daemon = await startDaemon({ port: await freePort(), idleMs: 0, quiet: true, browse: null });
     ctx.caller = { harness: 'dsh', session: 'e2e-page', workspace };
-    const made = await tool({ action: 'publish', type_url: 'open-artifact://type/page', title: 'Untitled page', capabilities: { db: true, network: true }, open: 'never' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Untitled page', capabilities: { db: true, network: true }, open: 'never' });
     assert.deepEqual(made.capabilities, { db: true, network: true });
     ctx.url = made.url;
     ctx.root = made.root;
@@ -76,7 +76,7 @@ describe('the page type', { skip: skip() }, () => {
 
   it('shows a neutral empty state before index.html exists', T, async () => {
     assert.equal(fs.existsSync(path.join(ctx.root, 'index.html')), false);
-    ctx.page = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `${IN_PAGE} && !!document.querySelector('[data-open-artifact-empty]')`, ignore: [/favicon\.ico/] });
+    ctx.page = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `${IN_PAGE} && !!document.querySelector('[data-open-artifacts-empty]')`, ignore: [/favicon\.ico/] });
     assert.deepEqual(ctx.page.problems, []);
     assert.match(String(await inPage('document.body.innerText')), /empty for now/);
   });
@@ -85,7 +85,7 @@ describe('the page type', { skip: skip() }, () => {
     await tool({ action: 'publish', url: ctx.url, files: { 'index.html': fs.readFileSync(FIXTURE, 'utf8') } });
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.getElementById('status')?.textContent === 'voted'`, 20000), `the page did not vote: ${await inPage("document.getElementById('status')?.textContent")}`);
     assert.equal(await inPage("document.querySelector('h1').textContent"), 'Lunch vote');
-    assert.equal(await inPage('claude === window.openArtifact && window.claude === window.openArtifact'), true, 'the page\'s own top-level const claude ran');
+    assert.equal(await inPage('claude === window.openArtifacts && window.claude === window.openArtifacts'), true, 'the page\'s own top-level const claude ran');
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.querySelector('[data-vote="first"]')?.textContent === 'noodles'`, 10000), 'the snapshot did not render the vote');
     const file = path.join(ctx.root, 'db', 'votes', 'first.json');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { choice: 'noodles', at: 1 });
@@ -94,8 +94,8 @@ describe('the page type', { skip: skip() }, () => {
 
   it('reads immutable snapshots and the external origins granted to this page', T, async () => {
     const result = await inPage(`(async () => {
-      const db = await window.openArtifact.use('db');
-      const network = await window.openArtifact.use('network');
+      const db = await window.openArtifacts.use('db');
+      const network = await window.openArtifacts.use('network');
       const votes = await db.collection('votes').get();
       const origins = await network.origins();
       origins.push('https://discard.example');
@@ -133,7 +133,7 @@ describe('the page type', { skip: skip() }, () => {
     const after = await tool({ action: 'call', url: ctx.url, name: 'info' });
     assert.ok(!after.info.files.some(f => f.path.startsWith('_agent')), JSON.stringify(after.info.files));
     // A built-in type's snapshot (the type server's) still draws.
-    const design = await tool({ action: 'publish', type_url: 'open-artifact://type/design', title: 'Snapshot check', open: 'never' });
+    const design = await tool({ action: 'publish', type_url: 'open-artifacts://type/design', title: 'Snapshot check', open: 'never' });
     const builtIn = await tool({ action: 'call', url: design.url, name: 'snapshot', args: { width: 640, height: 480 } });
     assert.ok(fs.existsSync(builtIn.image), JSON.stringify(builtIn));
     assert.deepEqual([readPng(fs.readFileSync(builtIn.image)).width, builtIn.height], [640, 480]);
@@ -145,7 +145,7 @@ describe('the page type', { skip: skip() }, () => {
   it('room: a view is connected and sees who has the page open from the start, after a reload too', T, async () => {
     const out = await tool({ action: 'publish', url: ctx.url, capabilities: { db: true, network: true, room: true } });
     assert.deepEqual(out.capabilities, { db: true, network: true, room: true });
-    const state = `window.openArtifact.use('room').then(r => r && { connected: r.connected(), peers: r.peers().length, me: r.peers().filter(p => p.isMe).length })`;
+    const state = `window.openArtifacts.use('room').then(r => r && { connected: r.connected(), peers: r.peers().length, me: r.peers().filter(p => p.isMe).length })`;
     // The capability change reloads the open view: its shell's stream stays up, so no new hello comes.
     let seen;
     for (let i = 0; i < 100 && seen?.connected !== true; i++) {
@@ -157,7 +157,7 @@ describe('the page type', { skip: skip() }, () => {
     try {
       const inSecond = async expression => (await second.evaluateAll(`${IN_PAGE} ? (${expression}) : undefined`).catch(() => [])).find(v => v !== undefined);
       assert.deepEqual(await inSecond(state), { connected: true, peers: 2, me: 1 }, 'a second view, as it opens');
-      assert.ok(await ctx.page.waitFor(`${IN_PAGE} && window.openArtifact.room?.peers().length === 2`, 10000), 'the first view sees the second');
+      assert.ok(await ctx.page.waitFor(`${IN_PAGE} && window.openArtifacts.room?.peers().length === 2`, 10000), 'the first view sees the second');
     } finally {
       await second.close();
     }

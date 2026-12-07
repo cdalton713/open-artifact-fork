@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RECOLORED_MODULE, RECUT_MODULE, playSeconds } from '@open-artifact/motion-core';
+import { RECOLORED_MODULE, RECUT_MODULE, playSeconds } from '@openartifactsai/motion-core';
 import { sourceFolder } from '../src/source/layout.ts';
 import type { SourceFolderInput } from '../src/source/layout.ts';
 import { FolderNames, fontFolder, licenceFileName, sourceRootFolder } from '../src/source/names.ts';

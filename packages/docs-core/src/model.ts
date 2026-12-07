@@ -6,7 +6,7 @@
  * has an id `<sess>.<n>`: the session that wrote it and that session's counter. The page predicts the ids of what it
  * types from its own session's counter, so the server mints in the same order (see ids.ts).
  */
-import { sha256Hex } from '@open-artifact/live-store';
+import { sha256Hex } from '@openartifactsai/live-store';
 
 const utf8 = new TextEncoder();
 const sha256Of = (text: string) => sha256Hex(utf8.encode(text));

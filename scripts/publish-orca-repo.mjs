@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Publishes the built Orca plugin (`dist/plugins/orca`) to the repository Orca installs it from (default
- * `JimLiu/open-artifact-orca`), whose root is the plugin folder. `orca plugin install JimLiu/open-artifact-orca` takes
+ * `openartifactsai/open-artifacts-orca`), whose root is the plugin folder. `orca plugin install openartifactsai/open-artifacts-orca` takes
  * the newest `vX.Y.Z` tag there, so each release commits the build and tags it `v<version>`.
  *
  *   node scripts/publish-orca-repo.mjs [--version x.y.z] [--build] [--dry-run] [--repo owner/name] [--branch main]
@@ -32,7 +32,7 @@ const arg = (name) => {
 };
 const log = (line) => console.log(`publish-orca-repo: ${line}`);
 
-const targetRepo = arg('repo') || process.env.ORCA_PLUGIN_REPO || 'JimLiu/open-artifact-orca';
+const targetRepo = arg('repo') || process.env.ORCA_PLUGIN_REPO || 'openartifactsai/open-artifacts-orca';
 const branch = arg('branch') || 'main';
 const dryRun = args.includes('--dry-run');
 const pluginDir = resolve(arg('from') || join(repoRoot, 'dist', 'plugins', 'orca'));
@@ -64,7 +64,7 @@ if (manifest.version !== version) {
 }
 const tag = `v${version}`;
 
-const scratch = mkdtempSync(join(tmpdir(), 'open-artifact-orca-'));
+const scratch = mkdtempSync(join(tmpdir(), 'open-artifacts-orca-'));
 const work = join(scratch, 'repo');
 const env = { ...process.env };
 const hide = (text) => (token ? String(text).replaceAll(token, '***') : String(text));

@@ -36,8 +36,8 @@
  */
 
 import { create } from 'zustand';
-import type { JsonValue, RoomCapability } from '@open-artifact/runtime';
-import type { BoardElement, InkColor } from '@open-artifact/whiteboard-core';
+import type { JsonValue, RoomCapability } from '@openartifactsai/runtime';
+import type { BoardElement, InkColor } from '@openartifactsai/whiteboard-core';
 import { canEditBoard } from '../services/actions.ts';
 import { maybeSession } from '../services/session.ts';
 import { flushSync } from '../services/sync.ts';

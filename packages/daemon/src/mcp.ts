@@ -1,24 +1,24 @@
 /**
  * MCP over HTTP (`POST /mcp`, JSON answers) and the caller's identity.
- * `open-artifact mcp` bridges a stdio MCP client to it, adding the `X-Open-Artifact-*` headers.
+ * `open-artifacts mcp` bridges a stdio MCP client to it, adding the `X-Open-Artifacts-*` headers.
  */
 
 import type { IncomingMessage } from 'node:http';
-import { serveMcp, type McpMessage, type McpMeta, type McpReply, type SessionRef, type ToolCallResult, type ToolDefinition } from '@open-artifact/protocol';
+import { serveMcp, type McpMessage, type McpMeta, type McpReply, type SessionRef, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
 import { MCP_APP_NOTE, SHOW_TOOL, VIEW_URI, clientShowsApps, viewContents, viewListing } from './mcp-app.ts';
 import { samePath } from './paths.ts';
 
-export { MCP_PROTOCOL, type McpMessage, type McpMeta, type McpReply } from '@open-artifact/protocol';
+export { MCP_PROTOCOL, type McpMessage, type McpMeta, type McpReply } from '@openartifactsai/protocol';
 
-/** Headers the `open-artifact mcp` bridge sets. */
+/** Headers the `open-artifacts mcp` bridge sets. */
 export const MCP_HEADERS = {
-  harness: 'x-open-artifact-harness',
-  session: 'x-open-artifact-session',
-  workspace: 'x-open-artifact-workspace',
+  harness: 'x-open-artifacts-harness',
+  session: 'x-open-artifacts-session',
+  workspace: 'x-open-artifacts-workspace',
   /** Comma-separated ancestor process ids, to find a session a hook registered. */
-  ppid: 'x-open-artifact-ppid',
+  ppid: 'x-open-artifacts-ppid',
   /** `1`: the client shows MCP Apps (it declared the extension in `initialize`). */
-  ui: 'x-open-artifact-ui',
+  ui: 'x-open-artifacts-ui',
 } as const;
 
 /** Finds a session from process ids or recent hooks, and a session's folder (the Harness hub). */

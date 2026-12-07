@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { useAnnouncer } from '@open-artifact/editor-kit';
-import type { DocEnum, DocEnumOption, DocFile } from '@open-artifact/runtime/doc-api';
+import { useAnnouncer } from '@openartifactsai/editor-kit';
+import type { DocEnum, DocEnumOption, DocFile } from '@openartifactsai/runtime/doc-api';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { schema } from '../src/editor/schema.ts';

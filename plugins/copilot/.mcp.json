@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "open-artifact": {
+    "open-artifacts": {
       "type": "stdio",
       "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+        "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
         "mcp",
         "--harness",
         "copilot"

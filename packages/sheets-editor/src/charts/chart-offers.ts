@@ -1,6 +1,6 @@
 import { PIE_MAX_SLICES, BAR_CHART_MAX_POINTS, HORIZONTAL_BAR_MAX_POINTS, HORIZONTAL_BAR_MAX_BARS } from './chart-kind-fit.ts';
 export { PIE_MAX_SLICES, BAR_CHART_MAX_POINTS, HORIZONTAL_BAR_MAX_POINTS, HORIZONTAL_BAR_MAX_BARS };
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { nonEmptyValueOfCell, DATE_TIME_FORMAT_KINDS, isYearCell } from '../selection/figures.ts';
 import { numberFormatOfCell } from '../model/workbook.ts';
 import { MAX_CHART_SOURCE_ROWS } from './placement.ts';

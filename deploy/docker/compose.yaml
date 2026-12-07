@@ -1,4 +1,4 @@
-# The Open Artifact host behind Caddy, which terminates HTTPS for the app host and every content host.
+# The Open Artifacts host behind Caddy, which terminates HTTPS for the app host and every content host.
 #
 #   cp .env.example .env      # then fill it in (see the comments there)
 #   docker compose up -d --build
@@ -11,6 +11,8 @@
 # Data lives in two named volumes: oa-data (the artifacts and the catalog: back it up, see ../backup.sh) and
 # caddy-data (certificates and ACME account; losing it only means certificates are fetched again).
 
+# The project's name from before the rename to Open Artifacts, kept: the volumes are named after it
+# (open-artifact_oa-data), and a new name would start a host with empty ones.
 name: open-artifact
 
 services:
@@ -18,7 +20,7 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: ${OA_IMAGE:-open-artifact-host:local}
+    image: ${OA_IMAGE:-open-artifacts-host:local}
     restart: unless-stopped
     init: true
     environment:
@@ -29,6 +31,8 @@ services:
       OA_SIGNING_KEYS: ${OA_SIGNING_KEYS:?set OA_SIGNING_KEYS in .env}
       OA_OWNER_KEY: ${OA_OWNER_KEY:-}
       OA_OWNER_NAME: ${OA_OWNER_NAME:-}
+      OA_SITE_NAME: ${OA_SITE_NAME:-}
+      OA_SITE_ICON: ${OA_SITE_ICON:-}
       OA_AUTH: ${OA_AUTH:-}
       OA_OWNERS: ${OA_OWNERS:-}
       OA_SIGNUP: ${OA_SIGNUP:-invite}
@@ -37,7 +41,7 @@ services:
       OA_MCP_ORIGINS: ${OA_MCP_ORIGINS:-}
       OA_OAUTH_CLIENTS: ${OA_OAUTH_CLIENTS:-}
       # Host plugins (docs/plugins.md): the list inline (JSON), or a list file other than /data/plugins.json. Plugin
-      # files go in the oa-data volume (e.g. /data/plugins/header-auth.mjs); they import @open-artifact/host-plugin
+      # files go in the oa-data volume (e.g. /data/plugins/header-auth.mjs); they import @openartifactsai/host-plugin
       # without installing it. A setting written {"env": "NAME"} reads NAME: add it here too (NAME: ${NAME:-}).
       OA_PLUGINS: ${OA_PLUGINS:-}
       OA_PLUGINS_FILE: ${OA_PLUGINS_FILE:-}

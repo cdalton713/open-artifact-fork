@@ -161,7 +161,7 @@ describe('check of the current format', () => {
   it('says a film without the prompt is in the older format and how to upgrade it', () => {
     const found = messages(film({ ...current, prompt: undefined }, [yard]));
     assert.equal(found.length, 1);
-    assert.match(found[0]!, /^warning db\/modules\/scenes\.json\.json .*older format.*open-artifact upgrade <root>/);
+    assert.match(found[0]!, /^warning db\/modules\/scenes\.json\.json .*older format.*open-artifacts upgrade <root>/);
   });
 
   it('warns of an entrance the player cuts in place of', () => {

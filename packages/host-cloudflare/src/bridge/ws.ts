@@ -8,7 +8,7 @@
  * while it attaches, and {@link DeferredSocket.accept} hands it to the pair's server end.
  */
 import { Buffer } from 'node:buffer';
-import type { HostedSocket } from '@open-artifact/type-server';
+import type { HostedSocket } from '@openartifactsai/type-server';
 
 export type { HostedSocket };
 
@@ -70,6 +70,8 @@ export interface DeferredSocket {
   readonly socket: HostedSocket;
   /** Accepts the pair's server end and replays what was sent, closed or listened for so far. */
   accept(server: WorkersWebSocket): void;
+  /** As {@link accept}, with a socket the host accepted itself (the room's, on the hibernation API: `sockets.ts`). */
+  attach(socket: HostedSocket): void;
   /** No connection will come (the handshake was refused): close listeners run, sends are dropped. */
   abandon(): void;
 }
@@ -105,7 +107,11 @@ export function deferredSocket(): DeferredSocket {
     accept(server) {
       if (live || abandoned) return;
       server.accept();
-      live = hostedSocket(server);
+      this.attach(hostedSocket(server));
+    },
+    attach(socket) {
+      if (live || abandoned) return;
+      live = socket;
       for (const listener of messageListeners.splice(0)) live.onMessage(listener);
       for (const listener of closeListeners.splice(0)) live.onClose(listener);
       for (const text of sent.splice(0)) live.sendText(text);

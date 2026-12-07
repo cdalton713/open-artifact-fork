@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFilmFontSlots, type FontModule, type MissingFont } from '@open-artifact/motion-core';
+import { readFilmFontSlots, type FontModule, type MissingFont } from '@openartifactsai/motion-core';
 import { fallbacksToTell, fontRows, googleFamiliesInUse, overFamilyLimit, refacedEditable, refacedTextFor, standInName, type FontRowsInput } from '../src/style/font-rows.ts';
 import { MAX_CATALOG_MATCHES, searchFonts } from '../src/style/font-search.ts';
 

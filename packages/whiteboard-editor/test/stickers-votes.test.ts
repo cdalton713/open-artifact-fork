@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement, NoteElement, Point } from '@open-artifact/whiteboard-core';
+import type { BoardElement, NoteElement, Point } from '@openartifactsai/whiteboard-core';
 import { FACE_STICKER_INSET, FACE_STICKER_SIZE, FACE_STICKER_SPACING, createVote, isVote, voteNudge, voteSeed, voteSpotOn } from '../src/lib/votes.ts';
 import { RECENT_STICKERS_LIMIT } from '../src/state/recent-stickers.ts';
 import { StickerPeelMotion, easePeelLayDown, peelDropShadowFilter, peelFoldGeometry, peelFoldReach } from '../src/lib/peel-motion.ts';

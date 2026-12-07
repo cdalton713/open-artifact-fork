@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { playTimeAt } from './window.ts';
 
 /** Milliseconds that stand still while the page is hidden, so a film does not jump ahead when it comes back. */

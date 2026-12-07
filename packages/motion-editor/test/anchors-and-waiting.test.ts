@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filmSeconds, makePointCommentAnchor, type SceneBuildSummary } from '@open-artifact/motion-core';
+import { filmSeconds, makePointCommentAnchor, type SceneBuildSummary } from '@openartifactsai/motion-core';
 import {
   anchorShowsAt,
   anchorSpan,

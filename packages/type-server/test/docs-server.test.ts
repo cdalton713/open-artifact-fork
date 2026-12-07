@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, docFromDisk } from '@open-artifact/docs-core';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import type { DocCallAnswer, DocFrame, DocSessionResponse, DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, docFromDisk } from '@openartifactsai/docs-core';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import type { DocCallAnswer, DocFrame, DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 
 type Json = Record<string, unknown>;
@@ -51,7 +51,7 @@ describe('docs on the type server', () => {
     return (await response.json()) as T;
   };
   const action = async (name: string, args: Json): Promise<{ status: number; body: Json }> => {
-    const response = await fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+    const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, root, args }),
@@ -60,7 +60,7 @@ describe('docs on the type server', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-docs-server-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-docs-server-'));
     root = join(dir, 'Plan');
     server = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0, downloadsDir: join(dir, 'downloads') });
     await server.listen();
@@ -76,7 +76,7 @@ describe('docs on the type server', () => {
 
   it('scaffolds a blank doc and offers the doc store', async () => {
     const manifest = JSON.parse(await readFile(join(root, 'doc', 'doc.json'), 'utf8')) as { format: string; name: string; tabs: Record<string, unknown> };
-    assert.equal(manifest.format, 'open-artifact-docs');
+    assert.equal(manifest.format, 'open-artifacts-docs');
     assert.equal(manifest.name, 'Plan');
     assert.equal(Object.keys(manifest.tabs).length, 1);
     const session = await (await fetch(new URL('_api/session', page))).json() as { stores: Json; artifact: { type: string } };
@@ -87,7 +87,7 @@ describe('docs on the type server', () => {
   });
 
   it('lists the doc actions', async () => {
-    const listed = (await (await fetch(new URL('/__open-artifact/actions', page), { headers: { authorization: `Bearer ${secret}` } })).json()) as { actions: { name: string }[] };
+    const listed = (await (await fetch(new URL('/__open-artifacts/actions', page), { headers: { authorization: `Bearer ${secret}` } })).json()) as { actions: { name: string }[] };
     for (const name of ['create', 'read', 'update', 'batch', 'delete', 'export', 'import']) assert.ok(listed.actions.some((a) => a.name === name), name);
   });
 

@@ -3,7 +3,7 @@
  * the film. A run that fails is tried once more; one that fails again offers no turns of the film's hues.
  */
 
-import type { Film, HueScheme } from '@open-artifact/motion-core';
+import type { Film, HueScheme } from '@openartifactsai/motion-core';
 import { assetBytes, assetUrl } from '../host/assets.ts';
 import { probePalette } from './palette-probe.ts';
 import { StylePreviewStage } from './preview-stage.ts';

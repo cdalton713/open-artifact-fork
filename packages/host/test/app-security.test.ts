@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, before, describe, it, test } from 'node:test';
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { APP_OPENER_POLICY, PLAIN_CSP, inlineScripts, isPotentiallyTrustworthyOrigin, scriptJson } from '../src/core/app/security.ts';
 import { guestCookie } from '../src/core/auth/session.ts';
 import type { ArtifactRow, UserRecord } from '../src/core/types.ts';
@@ -39,11 +39,11 @@ describe('app origin rules', () => {
 
   it('every answer has the app headers; JSON, redirects and errors load nothing', async () => {
     for (const [path, cookie] of [
-      [`/api/open-artifact.artifact?id=${board.id}`, ada.cookie],
-      [`/api/open-artifact.artifact?id=${board.id}`, sam.cookie],
-      ['/api/open-artifact.nothing', ada.cookie],
+      [`/api/open-artifacts.artifact?id=${board.id}`, ada.cookie],
+      [`/api/open-artifacts.artifact?id=${board.id}`, sam.cookie],
+      ['/api/open-artifacts.nothing', ada.cookie],
       ['/', undefined],
-      ['/_open-artifact/shell/missing.js', undefined],
+      ['/_open-artifacts/shell/missing.js', undefined],
     ] as const) {
       const response = await app.fetch(path, cookie ? { cookie } : {});
       assertAppHeaders(response);
@@ -76,7 +76,7 @@ describe('app origin rules', () => {
     const fetched = await app.fetch('/auth/owner-key', { body: 'key=x', origin: 'https://evil.example', headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', 'content-type': 'application/x-www-form-urlencoded' } });
     assert.equal(fetched.status, 403);
     assert.equal(((await fetched.json()) as { code: string }).code, 'not_granted');
-    const api = await app.fetch('/api/open-artifact.artifacts.update', { cookie: ada.cookie, body: { id: board.id, title: 'x' }, origin: 'https://evil.example', headers: navigate });
+    const api = await app.fetch('/api/open-artifacts.artifacts.update', { cookie: ada.cookie, body: { id: board.id, title: 'x' }, origin: 'https://evil.example', headers: navigate });
     assert.equal(api.status, 403);
     assert.match(api.headers.get('content-type') ?? '', /json/);
   });
@@ -116,14 +116,14 @@ describe('app origin rules', () => {
 
   it('cross-site writes are refused before they reach a route', async () => {
     const rename = (headers: Record<string, string>, origin?: string | null): Promise<Response> =>
-      app.fetch('/api/open-artifact.artifacts.update', { cookie: ada.cookie, body: { id: board.id, title: 'Pwned' }, headers, ...(origin === undefined ? {} : { origin }) });
+      app.fetch('/api/open-artifacts.artifacts.update', { cookie: ada.cookie, body: { id: board.id, title: 'Pwned' }, headers, ...(origin === undefined ? {} : { origin }) });
     const evil = await rename({}, 'https://evil.example');
     assert.equal(evil.status, 403);
     assertAppHeaders(evil);
     assert.equal((await rename({ 'sec-fetch-site': 'cross-site' }, null)).status, 403);
     // A content origin is another site too.
     assert.equal((await rename({}, `http://${board.id.replace('_', '-')}.content.localhost:4900`)).status, 403);
-    assert.equal((await app.fetch('/api/open-artifact.artifacts.import', { cookie: ada.cookie, body: '{}', headers: { 'content-type': 'application/zip' }, origin: 'https://evil.example' })).status, 403);
+    assert.equal((await app.fetch('/api/open-artifacts.artifacts.import', { cookie: ada.cookie, body: '{}', headers: { 'content-type': 'application/zip' }, origin: 'https://evil.example' })).status, 403);
     assert.equal((await app.fetch('/auth/sign-out', { cookie: ada.cookie, body: '', origin: 'https://evil.example' })).status, 403);
     assert.equal((await app.catalog.getArtifact(board.id))?.title, 'Retro');
     // Reads from anywhere are fine; a same-origin write is fine.
@@ -163,18 +163,18 @@ describe('app origin rules', () => {
     assert.doesNotMatch(theirs, /Unpublished board|trash/i);
   });
 
-  it("serves the built Shell's files under /_open-artifact/, and 404s anything else", async () => {
-    const file = await app.fetch('/_open-artifact/shell/assets/index-Ab12.js');
+  it("serves the built Shell's files under /_open-artifacts/, and 404s anything else", async () => {
+    const file = await app.fetch('/_open-artifacts/shell/assets/index-Ab12.js');
     assert.equal(file.status, 200);
     assert.equal(file.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     assertAppHeaders(file);
-    assert.equal((await app.fetch('/_open-artifact/shell/index.html')).status, 404);
+    assert.equal((await app.fetch('/_open-artifacts/shell/index.html')).status, 404);
     assert.equal((await app.fetch('/nope')).status, 404);
   });
 
   describe('import', () => {
     const upload = (cookie: string | undefined, body: string | Uint8Array, type = 'application/zip'): Promise<Response> =>
-      app.fetch('/api/open-artifact.artifacts.import', { ...(cookie ? { cookie } : {}), body, headers: { 'content-type': type } });
+      app.fetch('/api/open-artifacts.artifacts.import', { ...(cookie ? { cookie } : {}), body, headers: { 'content-type': type } });
 
     it('makes the uploader the owner of a new artifact', async () => {
       const response = await upload(sam.cookie, JSON.stringify({ type: 'design', title: '  Poster  ' }));
@@ -202,7 +202,7 @@ describe('app origin rules', () => {
       const missing = await upload(sam.cookie, JSON.stringify({ type: 'spreadsheet' }));
       assert.equal(missing.status, 400);
       assert.match(((await missing.json()) as { message: string }).message, /spreadsheet type is not installed/);
-      const big = await app.fetch('/api/open-artifact.artifacts.import', { cookie: sam.cookie, body: 'x', headers: { 'content-type': 'application/zip', 'content-length': String(101 * 1024 * 1024) } });
+      const big = await app.fetch('/api/open-artifacts.artifacts.import', { cookie: sam.cookie, body: 'x', headers: { 'content-type': 'application/zip', 'content-length': String(101 * 1024 * 1024) } });
       assert.equal(big.status, 413);
       assert.equal((await app.catalog.listArtifactsFor({ id: sam.user.id, email: null, emailVerified: false })).length, before);
     });
@@ -212,7 +212,7 @@ describe('app origin rules', () => {
     /** Opens the stream; `next` waits for text containing `needle`, `quiet` checks nothing more arrives. */
     const open = async (cookie?: string): Promise<{ next(needle: string): Promise<string>; quiet(ms?: number): Promise<string>; close(): void; response: Response }> => {
       const abort = new AbortController();
-      const response = await app.fetch('/api/open-artifact.events', { ...(cookie ? { cookie } : {}), signal: abort.signal });
+      const response = await app.fetch('/api/open-artifacts.events', { ...(cookie ? { cookie } : {}), signal: abort.signal });
       assert.equal(response.status, 200);
       const reader = response.body!.getReader();
       const decoder = new TextDecoder();
@@ -322,7 +322,7 @@ describe('app origin rules', () => {
     });
 
     it('a bad Bearer is a 401, not an anonymous stream', async () => {
-      const response = await app.fetch('/api/open-artifact.events', { headers: { authorization: 'Bearer nope' } });
+      const response = await app.fetch('/api/open-artifacts.events', { headers: { authorization: 'Bearer nope' } });
       assert.equal(response.status, 401);
     });
   });
@@ -367,7 +367,7 @@ async function appAnswers(env: Record<string, string>): Promise<Record<'api' | '
   try {
     const ada = await app.person('Ada');
     const board = await app.artifact(ada.user);
-    const api = await app.fetch(`/api/open-artifact.artifact?id=${board.id}`, { cookie: ada.cookie });
+    const api = await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: ada.cookie });
     const missing = await app.fetch('/nothing-here');
     const shell = await app.fetch(`/a/${board.id}`, { cookie: ada.cookie });
     assert.equal(shell.status, 200, `${env.OA_APP_ORIGIN}: the Shell page`);

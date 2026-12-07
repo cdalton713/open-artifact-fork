@@ -1,8 +1,8 @@
 /**
  * Argument encoding shared by the modules whose geometry runs in
- * WebAssembly (`crates/open-artifact-wb-geom`): kinds and sides as small codes, point
+ * WebAssembly (`crates/open-artifacts-wb-geom`): kinds and sides as small codes, point
  * and command lists as flat number arrays, seeds as UTF-16 code units.
- * The codes match `crates/open-artifact-wb-geom/src/shape_paths.rs` and `routing.rs`.
+ * The codes match `crates/open-artifacts-wb-geom/src/shape_paths.rs` and `routing.rs`.
  */
 
 import type { ArrowSide } from './schema.ts';

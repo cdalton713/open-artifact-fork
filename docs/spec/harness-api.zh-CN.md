@@ -2,16 +2,16 @@
 
 [English](harness-api.md)
 
-本页列出 Harness API（协议 1）的每个方法、通知、事件、功能和错误。TypeScript 类型在 `packages/protocol/src/harness.ts`（`AdapterToDaemon`、`DaemonToAdapter`、`HarnessEvent`）。要知道怎么用它们，从[接入 Open Artifact](../integrating.zh-CN.md) 开始。
+本页列出 Harness API（协议 1）的每个方法、通知、事件、功能和错误。TypeScript 类型在 `packages/protocol/src/harness.ts`（`AdapterToDaemon`、`DaemonToAdapter`、`HarnessEvent`）。要知道怎么用它们，从[接入 Open Artifacts](../integrating.zh-CN.md) 开始。
 
 ## 传输
 
 | | |
 | --- | --- |
-| WebSocket | `ws://127.0.0.1:<port>/__harness`，子协议 `open-artifact-harness` |
+| WebSocket | `ws://127.0.0.1:<port>/__harness`，子协议 `open-artifacts-harness` |
 | 消息 | JSON-RPC 2.0；双方都发请求 |
 | 端口和令牌 | `<home>/daemon.json`（`port`、`token`、`pid`、`version`） |
-| stdio | `open-artifact harness --stdio --harness <name>`：同样的方法，以 JSON 行传输（[非 JavaScript 应用](../integrating/non-node.zh-CN.md)） |
+| stdio | `open-artifacts harness --stdio --harness <name>`：同样的方法，以 JSON 行传输（[非 JavaScript 应用](../integrating/non-node.zh-CN.md)） |
 | HTTP 轮询 | [见下文](#http-轮询) |
 
 第一个请求必须是 `hello`。在它之前的任何请求都以 `unauthorized` 拒绝。
@@ -23,6 +23,10 @@
 在同一个协议版本内，方法、可选字段、事件和功能名只会**增加**。使用某个功能前按名字检查它；绝不比较 daemon 版本。忽略你不认识的字段和事件。
 
 从 0.14.0 起，凡是改动了 Harness API、Shell 或唤醒消息、kit、随附 profile 或 stdio 分帧的版本，[CHANGELOG.md](../../CHANGELOG.md) 里都有一节 `### Integrators`，说明对你有什么变化。
+
+### 改名前的名字
+
+0.22 及以前产品叫 Open Artifact，名字里没有 `s`。请用本页的名字。daemon 仍然回答基于 0.22 写的适配器：子协议 `open-artifact-harness`，路由 `/api/open-artifact.*` 和 `/__open-artifact/health`（回答里 `openArtifacts: 1` 旁边还有 `openArtifact: 1`），请求头 `X-Open-Artifact-*`，以及工具参数里的链接 `open-artifact://artifact/<id>` 和 `open-artifact://type/<id>`（回答给出 `open-artifacts://`）。只要了 `open-artifact-harness` 子协议、或在 `/api/open-artifact.session.attach` 挂接的适配器，收到的唤醒 `source.kind` 是 `open-artifact.event`；其他适配器收到 `open-artifacts.event`。以 `open-artifact-harness` 连上的连接，收到的 `open-artifacts://` 链接都写成 `open-artifact://`，这是 0.22 的 kit 的 `owns()` 认的写法。kit 两个子协议都要，新的在前；还在运行的 0.22 daemon 它也找得到（按 `/__open-artifact/health`），调它的 Library API 走 `/api/open-artifact.*`，所以 `ensureDaemon` 会像对待任何更旧的 daemon 一样，用更新的运行时替换它。
 
 ## 功能
 
@@ -86,7 +90,7 @@
 | `mcp` | boolean | 你回答 `mcp.listTools` 和 `mcp.callTool`：把你应用的 MCP 服务器以 `host:<名字>` 借给页面（[见下文](#mcpcalltool)） |
 | `sessions` | `{ start?: boolean, models?: boolean }` | `start`：你接收 `session.start`，你的应用能新开一个会话，并把一条消息交给它的第一个回合（[见下文](#sessionstart)）。`models`：你还回答 `session.models`，列出这样的会话能用哪些模型，供用户挑选（[见下文](#sessionmodels)）；没有 `start` 时它不起作用 |
 
-`library` 不改变 daemon 或 Shell 的任何行为：daemon 检查这个值、记下它、写进日志和 `GET /api/open-artifact.harnesses`，`doctor --session` 会把它打印出来（不写时显示 `library (not said)`）。不管写哪个值或不写，作品事件、首页和 `embedLibrary` 都一样工作。你的应用没有列出作品的地方时就不写它；没有专门表示这种情况的值。
+`library` 不改变 daemon 或 Shell 的任何行为：daemon 检查这个值、记下它、写进日志和 `GET /api/open-artifacts.harnesses`，`doctor --session` 会把它打印出来（不写时显示 `library (not said)`）。不管写哪个值或不写，作品事件、首页和 `embedLibrary` 都一样工作。你的应用没有列出作品的地方时就不写它；没有专门表示这种情况的值。
 
 ## 适配器 → daemon
 
@@ -111,7 +115,7 @@
 | `view.context` | `url`、`session?`、`workspace?` | `{ at, context, changed }`；只限所有者会话 |
 | `runtime.status` | — | `RuntimeStatus` |
 | `runtime.update` | `version?` | `{ installed, pending, message }` |
-| `view.open` | `url`（`open-artifact://artifact/<id>`，或这个 daemon 的 `http://<host>:<port>/a/<id>`） | `{ url, view_url, title?, view?, embed_url?, remote? }`：即 `host.open` 带的内容，没有 `session` |
+| `view.open` | `url`（`open-artifacts://artifact/<id>`，或这个 daemon 的 `http://<host>:<port>/a/<id>`） | `{ url, view_url, title?, view?, embed_url?, remote? }`：即 `host.open` 带的内容，没有 `session` |
 
 `session.status`（以及 `session.attach` 的 `status`）就是人看到的状态：会话处于 `running` 时，这一轮正在处理的作品页面会显示 Agent 正在工作（Shell 顶栏、作品库的标记和页面本身）。这一轮对某个作品调用了作品工具或创建了它、打开了它、写了它的文件（`agent.wrote`），或者收下了它的唤醒，就算在处理它；唤醒在会话空闲时到达的，算在它引起的那一轮里。它拥有的其他作品页面保持原样，这一轮结束时全部清空。这一轮结束时（包括失败或被停止）把它设回 `idle`，否则这些页面会一直这样显示。
 
@@ -212,12 +216,12 @@ daemon 为回答最多等 `SAMPLE_ROUND_TIMEOUT_MS`（295 000 毫秒），之后
 
 ### `session.start`
 
-让你的应用新开一个会话。只发给 `hello` 的 caps 声明了 `sessions: { start: true }` 的 WebSocket 适配器（轮询的适配器不会被问到）。只有一种情况会发：用户在一份没有会话拥有的作品的页面里选了你的应用（“新会话”），也就是 `POST /api/open-artifact.artifacts.start`（[见下文](#适配器用到的其他-http-路由)）；Agent 调这个路由会被拒绝。声明了这项能力，你的应用才会出现在那里供用户选，即使它当时一个会话都没挂上。完整讲解见[唤醒](../integrating/wake.zh-CN.md#新开一个会话)。
+让你的应用新开一个会话。只发给 `hello` 的 caps 声明了 `sessions: { start: true }` 的 WebSocket 适配器（轮询的适配器不会被问到）。只有一种情况会发：用户在一份没有会话拥有的作品的页面里选了你的应用（“新会话”），也就是 `POST /api/open-artifacts.artifacts.start`（[见下文](#适配器用到的其他-http-路由)）；Agent 调这个路由会被拒绝。声明了这项能力，你的应用才会出现在那里供用户选，即使它当时一个会话都没挂上。完整讲解见[唤醒](../integrating/wake.zh-CN.md#新开一个会话)。
 
 | 参数 | |
 | --- | --- |
 | `text` | 新会话第一个回合收到的内容：先是用户的要求，再是怎么接手这份作品（`Artifact {action: "adopt", url}`）。原样交给 Agent |
-| `artifact` | 为哪份作品开的会话：`{ id, url, title, type, root }`（`url` 是 `open-artifact://artifact/<id>`，`root` 是它的文件夹） |
+| `artifact` | 为哪份作品开的会话：`{ id, url, title, type, root }`（`url` 是 `open-artifacts://artifact/<id>`，`root` 是它的文件夹） |
 | `model?` | 用户选的模型：你的 `session.models` 回答里的某个 `id`（[见下文](#sessionmodels)）。只在你的 caps 声明了 `sessions.models` 时才会发；不带时，会话用你应用的默认模型 |
 | `effort?` | 用户选的推理强度：该模型 `efforts` 里某一项的 `id`。只会和 `model` 一起发 |
 
@@ -229,7 +233,7 @@ daemon 原样转交 `model` 和 `effort`，不会再问一遍你的列表：请�
 
 ### `session.models`
 
-你的应用新开的会话能用哪些模型。只发给接收 `session.start`、并且 caps 还声明了 `sessions: { start: true, models: true }` 的适配器。用户每次准备为作品选你的应用时，daemon 都会问一次（`GET /api/open-artifact.harnesses.models`，[见下文](#适配器用到的其他-http-路由)）；参数是 `{}`。要在 `SESSION_MODELS_TIMEOUT_MS`（10 000 毫秒）内回答：
+你的应用新开的会话能用哪些模型。只发给接收 `session.start`、并且 caps 还声明了 `sessions: { start: true, models: true }` 的适配器。用户每次准备为作品选你的应用时，daemon 都会问一次（`GET /api/open-artifacts.harnesses.models`，[见下文](#适配器用到的其他-http-路由)）；参数是 `{}`。要在 `SESSION_MODELS_TIMEOUT_MS`（10 000 毫秒）内回答：
 
 ```json
 {
@@ -259,6 +263,7 @@ daemon 会先整理这个回答，再给用户看。只保留前 200 个带有�
 | `type` | 字段 | 时机 |
 | --- | --- | --- |
 | `artifacts/changed` | `id`、`author?`、`paths?`、`removed?` | 作品被创建、写入或删除 |
+| `folders/changed` | — | 库文件夹被新建、重命名、置顶、移动或删除：请重新读一遍 `folders`（作品放进了别的文件夹，则以 `artifacts/changed` 到来） |
 | `types/changed` | — | 类型被安装、删除或改变 |
 | `harness/changed` | — | 适配器或会话变化 |
 | `wake/state` | `artifactId`、`via`、`status?` | 一次唤醒的结果；所有者会话从收件箱取走等着的唤醒时为 `via: "taken"` |
@@ -279,7 +284,7 @@ daemon 会先整理这个回答，再给用户看。只保留前 200 个带有�
 
 按 `data.code` 判断，不要按 JSON-RPC 代码。
 
-WebSocket 和 stdio 桥用同一套数字回答（`@open-artifact/protocol` 里的 `rpcErrorCode`）；HTTP 轮询用 HTTP 状态码和同样的 `{ code, message, fix? }` 请求体回答。
+WebSocket 和 stdio 桥用同一套数字回答（`@openartifactsai/protocol` 里的 `rpcErrorCode`）；HTTP 轮询用 HTTP 状态码和同样的 `{ code, message, fix? }` 请求体回答。
 
 | `data.code` | 含义 |
 | --- | --- |
@@ -302,7 +307,7 @@ WebSocket 和 stdio 桥用同一套数字回答（`@open-artifact/protocol` 里�
 | `type_mismatch` | 作品是同 id 的另一个类型做的（`typeUid` 不同）：不打开也不写入 |
 | `server_failed` | 类型服务器或远程类型失败 |
 | `unavailable` | 需要的服务现在不在 |
-| `newer_release` | 作品是更新的 Open Artifact 写的；先更新 |
+| `newer_release` | 作品是更新的 Open Artifacts 写的；先更新 |
 | `redirected` | 链接主机回了重定向；什么都没有转发 |
 | `download_failed`、`integrity_failed`、`bad_archive` | 运行时更新或类型包下载失败、与 integrity 不符，或无法安全解包（要导入的压缩包不是作品压缩包也是它） |
 | `connect_failed`、`disconnected`、`timeout` | 连不上、连接断了，或太久没回；kit 还会在应用停掉 daemon（`harness.daemon.stop()`）且没有再启动时返回 `disconnected` |
@@ -313,16 +318,16 @@ WebSocket 和 stdio 桥用同一套数字回答（`@open-artifact/protocol` 里�
 
 ## HTTP 轮询
 
-给无法保持 WebSocket 的适配器用。每个路由都是 `POST`，带 `Authorization: Bearer <token>` 和 `X-Open-Artifact-Harness: <name>`；请求体是 JSON。
+给无法保持 WebSocket 的适配器用。每个路由都是 `POST`，带 `Authorization: Bearer <token>` 和 `X-Open-Artifacts-Harness: <name>`；请求体是 JSON。
 
 | 路由 | 请求体 | 回答 |
 | --- | --- | --- |
-| `/api/open-artifact.session.attach` | attach 的参数、`agentName?` | `{ key, inbox }` |
-| `/api/open-artifact.session.wait` | `session`、`workspace`、`timeoutMs?`（默认 25 秒，1 到 60 秒） | `{ messages }`，超时后为 `[]` |
-| `/api/open-artifact.session.status` | `session`、`workspace`、`status` | `{ ok }` |
-| `/api/open-artifact.session.detach` | `session`、`workspace` | `{ ok }` |
-| `/api/open-artifact.tools` | — | `{ tools }` |
-| `/api/open-artifact.tools.call` | `name`、`arguments`、`caller?` | 工具的结果 |
+| `/api/open-artifacts.session.attach` | attach 的参数、`agentName?` | `{ key, inbox }` |
+| `/api/open-artifacts.session.wait` | `session`、`workspace`、`timeoutMs?`（默认 25 秒，1 到 60 秒） | `{ messages }`，超时后为 `[]` |
+| `/api/open-artifacts.session.status` | `session`、`workspace`、`status` | `{ ok }` |
+| `/api/open-artifacts.session.detach` | `session`、`workspace` | `{ ok }` |
+| `/api/open-artifacts.tools` | — | `{ tools }` |
+| `/api/open-artifacts.tools.call` | `name`、`arguments`、`caller?` | 工具的结果 |
 
 每个会话同时只有一个 `session.wait`；新的会以 `[]` 结束旧的。20 秒没再出现的轮询适配器算断开，它的唤醒进收件箱。轮询适配器收不到事件，也收不到 `host.open`、`shell.event` 或 `wake.deliver`：它们的唤醒以 `session.wait` 消息的形式到达。
 
@@ -330,8 +335,102 @@ WebSocket 和 stdio 桥用同一套数字回答（`@open-artifact/protocol` 里�
 
 | 路由 | |
 | --- | --- |
-| `GET /__open-artifact/health` | daemon 在运行 |
-| `GET /api/open-artifact.harnesses` | 适配器、它们的 caps、会话（需令牌）。还有 `starters`，一个都没有时不带：daemon 此刻能自己用 profile 的 `start` 命令新开会话的应用（[profile](profile.zh-CN.md#start)），每项是 `{ id: "profile:<harness>", harness, title, models }`（`models`：它列出可选的模型）。应用有已连接的适配器并声明了 `caps.sessions.start`（轮询的不算）时不在其中：问的是它的适配器。接着是承载多个智能体的应用里、daemon 能通过这个应用的命令行启动的每个智能体：`{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<应用> · <智能体的名字>", models: true }`。`host` 是 `paseo` 或 `orca`。`paseo` 列出 Paseo 正在运行的 daemon 里已启用、可用的 provider（`paseo provider ls --json`）。`orca` 在 Orca 运行时列出 `orca agent installed --json` 给的智能体。应用列出的内容会保留一分钟；还没有保留的内容时，这个路由最多等 1.5 秒，晚到的智能体下次调用时才出现。daemon 会在 `PATH` 和应用的安装位置找 `paseo` 和 `orca`；`OPEN_ARTIFACT_PASEO`、`OPEN_ARTIFACT_ORCA` 可以指定别的路径，设成 `off` 就不列这个应用。还有 `recent`，一个都没有时不带：没有挂上、但 daemon 仍然能在里面开始一个回合的会话，每项是 `{ key, harness, harnessTitle?, session, workspace, title?, seenAt }`：最近 24 小时内有过动静（hook、工具调用），并且所属应用的 profile 有此刻能运行的 `nudge`（[profile](profile.zh-CN.md#nudge)），最近的在前，每个应用最多 5 个。用户可以把没有会话拥有的作品交给其中一个：`POST /api/open-artifact.artifacts.assign` `{ id, session: key }`（这条路由也接受在线会话的 key）；daemon 先运行 nudge，消息内容是怎么接手这份作品，命令成功了才把这个会话设为所有者（否则回 502 `unavailable`，什么都不变）。作品已有所有者时会被拒绝（`conflict`），除非带了 `move: true`，这时作品转过去，原来那个会话里还在等的消息也跟着走 |
-| `GET /api/open-artifact.harnesses.models?adapter=<id>` | 适配器连接 `adapter`（`harnesses` 里的 `adapters[].id`）所属的应用新开的会话能用哪些模型：你的 `session.models` 回答，按[上文](#sessionmodels)整理后的 `{ models, default? }`。适配器没有同时声明 `caps.sessions.start` 和 `caps.sessions.models`、没连上或者没回答时，是 `{ models: [] }`。`adapter=profile:<harness>`（`starters[].id`）时：这个 profile 的 `start` 有 `modelsFrom` 时是运行中的应用列出的模型，否则是它的 `models`，每项是 `{ id, label }`，没有推理强度，也没有 `default`。`adapter=host:<host>:<agent>` 时，是这个应用给这个智能体列出的模型，保留一分钟。Paseo 用 `paseo provider models --json -- <provider>`，每个模型的 thinking 选项就是它的推理强度。Orca 用 `orca agent models --agent=<agent> --json`，每个模型带着自己的推理强度，Orca 标为默认的模型就是 `default`。启动时不接受模型的智能体，回答里没有模型。只能来自 Shell 或命令行（来自其他源是 `not_granted`，403）；不带 `adapter`，或者用 `POST`（405），是 `invalid_argument` |
-| `POST /api/open-artifact.artifacts.start` | 只能由用户发起，来自 Shell 或命令行（会话内部和其他源都不行）：`{ id, adapter, text?, model?, effort? }` 让适配器连接 `adapter`（`harnesses` 里的 `adapters[].id`，要有 `caps.sessions.start`）所属的应用为没有会话拥有的作品 `id` 新开一个会话。`text` 是第一条消息（去掉首尾空白，按 UTF-8 最多 8,000 个字节）；除非文本里已经写了作品的链接，后面会接上接手提示；不传 `text` 时整条消息就是接手提示。`model` 和 `effort` 是用户从 `harnesses.models` 里选的（各自去掉首尾空白，最多 200 个字符），原样交给 `session.start`；只有 `effort` 没有 `model`，或者适配器没有声明 `caps.sessions.models` 却带了 `model`，是 `invalid_argument`。回答 `{ artifact, started: true, session? }`；没有能开会话的这个适配器时是 `not_found`，作品已有所有者时是 `conflict`，除非带了 `move: true`：用户为一份已有会话拥有的作品选了新会话，作品就离开原来的会话（`artifacts.assign` 的 `move` 也是这个意思）。应用没开成时是 `unavailable`（502），应用没回答时是 `timeout`（504）。`adapter` 也可以是 `starters[].id`（`profile:<harness>`）：这时 daemon 自己运行这个 profile 的 `start` 命令，命令打印了会话 id 的话，它就是 `session`。这种情况下带 `effort` 是 `invalid_argument`（这个应用只接受模型，不接受推理强度），`model` 不在 profile 列出的模型里也是；profile 没有 `start` 时是 `not_found`；应用没在运行或找不到它的程序时是 `unavailable`（502，解决办法：打开应用再试一次），命令失败或运行超过 30 秒时也是。`adapter` 还可以是 `host:<host>:<agent>`：daemon 让这个应用启动这个智能体，第一条消息是用户写的文字加接手提示。工作目录是作品所属项目的文件夹，没有项目时用作品自己的文件夹。Paseo 运行 `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<文件夹> --title=<标题> -- <文字>`。Orca 在这个文件夹里运行 `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<文字> --json`；文件夹还不在任何 Orca 工作区里时，先运行 `orca repo add --path=<文件夹> --kind=folder` 把它加进去。两个应用都不告诉 daemon 新会话的 id，所以回答里没有 `session`，新会话自己接手作品。应用此刻没有列出这个智能体时是 `not_found`。`model` 或 `effort` 不在这个智能体的列表里（daemon 已经拿到列表时才检查），或者以 `-` 开头，是 `invalid_argument`。应用没在运行或命令失败时是 `unavailable`（502） |
-| `GET /api/open-artifact.embed` | 已声明宿主的源（`hosts`）和 `embed.origins` |
+| `GET /__open-artifacts/health` | daemon 在运行 |
+| `GET /api/open-artifacts.harnesses` | 适配器、它们的 caps、会话（需令牌）。还有 `starters`，一个都没有时不带：daemon 此刻能自己用 profile 的 `start` 命令新开会话的应用（[profile](profile.zh-CN.md#start)），每项是 `{ id: "profile:<harness>", harness, title, models }`（`models`：它列出可选的模型）。应用有已连接的适配器并声明了 `caps.sessions.start`（轮询的不算）时不在其中：问的是它的适配器。接着是承载多个智能体的应用里、daemon 能通过这个应用的命令行启动的每个智能体：`{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<应用> · <智能体的名字>", models: true }`。`host` 是 `paseo` 或 `orca`。`paseo` 列出 Paseo 正在运行的 daemon 里已启用、可用的 provider（`paseo provider ls --json`）。`orca` 在 Orca 运行时列出 `orca agent installed --json` 给的智能体。应用列出的内容会保留一分钟；还没有保留的内容时，这个路由最多等 1.5 秒，晚到的智能体下次调用时才出现。daemon 会在 `PATH` 和应用的安装位置找 `paseo` 和 `orca`；`OPEN_ARTIFACTS_PASEO`、`OPEN_ARTIFACTS_ORCA` 可以指定别的路径，设成 `off` 就不列这个应用。还有 `recent`，一个都没有时不带：没有挂上、但 daemon 仍然能在里面开始一个回合的会话，每项是 `{ key, harness, harnessTitle?, session, workspace, title?, seenAt }`：最近 24 小时内有过动静（hook、工具调用），并且所属应用的 profile 有此刻能运行的 `nudge`（[profile](profile.zh-CN.md#nudge)），最近的在前，每个应用最多 5 个。用户可以把没有会话拥有的作品交给其中一个：`POST /api/open-artifacts.artifacts.assign` `{ id, session: key }`（这条路由也接受在线会话的 key）；daemon 先运行 nudge，消息内容是怎么接手这份作品，命令成功了才把这个会话设为所有者（否则回 502 `unavailable`，什么都不变）。作品已有所有者时会被拒绝（`conflict`），除非带了 `move: true`，这时作品转过去，原来那个会话里还在等的消息也跟着走 |
+| `GET /api/open-artifacts.harnesses.models?adapter=<id>` | 适配器连接 `adapter`（`harnesses` 里的 `adapters[].id`）所属的应用新开的会话能用哪些模型：你的 `session.models` 回答，按[上文](#sessionmodels)整理后的 `{ models, default? }`。适配器没有同时声明 `caps.sessions.start` 和 `caps.sessions.models`、没连上或者没回答时，是 `{ models: [] }`。`adapter=profile:<harness>`（`starters[].id`）时：这个 profile 的 `start` 有 `modelsFrom` 时是运行中的应用列出的模型，否则是它的 `models`，每项是 `{ id, label }`，没有推理强度，也没有 `default`。`adapter=host:<host>:<agent>` 时，是这个应用给这个智能体列出的模型，保留一分钟。Paseo 用 `paseo provider models --json -- <provider>`，每个模型的 thinking 选项就是它的推理强度。Orca 用 `orca agent models --agent=<agent> --json`，每个模型带着自己的推理强度，Orca 标为默认的模型就是 `default`。启动时不接受模型的智能体，回答里没有模型。只能来自 Shell 或命令行（来自其他源是 `not_granted`，403）；不带 `adapter`，或者用 `POST`（405），是 `invalid_argument` |
+| `POST /api/open-artifacts.artifacts.start` | 只能由用户发起，来自 Shell 或命令行（会话内部和其他源都不行）：`{ id, adapter, text?, model?, effort? }` 让适配器连接 `adapter`（`harnesses` 里的 `adapters[].id`，要有 `caps.sessions.start`）所属的应用为没有会话拥有的作品 `id` 新开一个会话。`text` 是第一条消息（去掉首尾空白，按 UTF-8 最多 8,000 个字节）；除非文本里已经写了作品的链接，后面会接上接手提示；不传 `text` 时整条消息就是接手提示。`model` 和 `effort` 是用户从 `harnesses.models` 里选的（各自去掉首尾空白，最多 200 个字符），原样交给 `session.start`；只有 `effort` 没有 `model`，或者适配器没有声明 `caps.sessions.models` 却带了 `model`，是 `invalid_argument`。回答 `{ artifact, started: true, session? }`；没有能开会话的这个适配器时是 `not_found`，作品已有所有者时是 `conflict`，除非带了 `move: true`：用户为一份已有会话拥有的作品选了新会话，作品就离开原来的会话（`artifacts.assign` 的 `move` 也是这个意思）。应用没开成时是 `unavailable`（502），应用没回答时是 `timeout`（504）。`adapter` 也可以是 `starters[].id`（`profile:<harness>`）：这时 daemon 自己运行这个 profile 的 `start` 命令，命令打印了会话 id 的话，它就是 `session`。这种情况下带 `effort` 是 `invalid_argument`（这个应用只接受模型，不接受推理强度），`model` 不在 profile 列出的模型里也是；profile 没有 `start` 时是 `not_found`；应用没在运行或找不到它的程序时是 `unavailable`（502，解决办法：打开应用再试一次），命令失败或运行超过 30 秒时也是。`adapter` 还可以是 `host:<host>:<agent>`：daemon 让这个应用启动这个智能体，第一条消息是用户写的文字加接手提示。工作目录是作品所属项目的文件夹，没有项目时用作品自己的文件夹。Paseo 运行 `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<文件夹> --title=<标题> -- <文字>`。Orca 在这个文件夹里运行 `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<文字> --json`；文件夹还不在任何 Orca 工作区里时，先运行 `orca repo add --path=<文件夹> --kind=folder` 把它加进去。两个应用都不告诉 daemon 新会话的 id，所以回答里没有 `session`，新会话自己接手作品。应用此刻没有列出这个智能体时是 `not_found`。`model` 或 `effort` 不在这个智能体的列表里（daemon 已经拿到列表时才检查），或者以 `-` 开头，是 `invalid_argument`。应用没在运行或命令失败时是 `unavailable`（502） |
+| `GET /api/open-artifacts.embed` | 已声明宿主的源（`hosts`）和 `embed.origins` |
+
+## 库文件夹
+
+人在作品库页面里把作品库整理成文件夹（[指南](../library.zh-CN.md)）。库文件夹不是磁盘上的文件夹：作品的文件还在原来的地方（`ArtifactView.root`），文件夹记在 Open Artifacts 主目录的 `folders.json` 里，每个作品自己的记录写着它放在哪个文件夹。下面这些路由是 Library API 的，和上面的路由一样，带 `Authorization: Bearer <token>`（来自 `daemon.json`）调用。`GET /api/open-artifacts.folders` 是 `GET`；其余都是带 JSON 请求体的 `POST`（对它们发 `GET` 会被 405 `invalid_argument` 拒绝）。文件夹 id 是 `fld_` 加 10 到 40 个小写字母和数字。
+
+| 路由 | 请求体 | 回答 |
+| --- | --- | --- |
+| `GET /api/open-artifacts.folders` | | `{ folders, limits }`：每个文件夹的 `FolderView`，以及上限 `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId?, description?, source?, follow?, artifacts? }`（`parentId` 不写或为 `null`：最上层） | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, etag? }` | `{ folder }`；检查后名称没变就什么都不改 |
+| `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`：上移了多少 |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }`（`to`：文件夹 id，或 `null` 表示最上层） | `{ kind, id, folderId, folder? }`：它现在在哪，移动的文件夹则带上它现在的样子 |
+| `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`：文件夹来源里不在任何文件夹的作品，新的在前，每项 `{ id, title, type, updatedAt, source }` |
+| `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`：跳过的不再推荐 |
+
+`FolderView` 是 `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home, source?, follow, suggested?, shares?, sharedBy?, ended? }`。`parentId` 在最上层时是 `null`。`path` 是它所在的各级文件夹，从上到下，每项 `{ id, name }`。`etag` 是字符串，文件夹每次写入都会变；在 `folders.update` 和 `folders.delete` 里原样作为 `etag` 传回，就能拒绝覆盖你没看到的改动。`can` 列出能对它做什么：`add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename`，分享打开且有站点接收文件夹时还有 `share`。在这台电脑上：
+
+- `description` 是最多 2,000 个字符的纯文本（否则 `folder_description_invalid`）；空的就清掉。
+- `home` 是直接放在文件夹里的一个作品，或 `null`（其他的答 `folder_home_invalid`）。
+- `source` 是 `{ kind: "project", project }`（磁盘上的一个文件夹）或 `{ kind: "session", harness, session }`。它里面不在任何文件夹的作品是 `suggested`（个数；`folders.suggestions` 列出它们）。`folders.create` 带 `source` 而不带 `artifacts` 时，会把来源里还不在任何文件夹的作品放进来；`artifacts`（id 或 URL）放进新文件夹，有一个不存在就什么都不建（`not_found`）。
+- `follow` 是 `suggest`（默认）、`auto`（来源通过 `Artifact` 工具新建、又不在任何文件夹的作品，放进用 `auto` 跟随它来源的最早的文件夹，记一行 `audit:`）或 `off`。带 `X-Open-Artifacts-Agent` 的调用方设 `auto` 会被拒绝（`not_granted`）。
+- 文件夹自己或它上层文件夹的某个分享包含它时，`shared` 为 true。`shares`（按站点）是文件夹自己的分享：`{ id, url, endpoint, sync, auto, allow_copy, updated_at, members, folders?, excluded?, behind?, behindBy?, unsent? }`。`sharedBy` 列出每个站点上它上层最近的分享，`{ site, id, name }`。`ended`（按站点）说明没经这台电脑停止就结束了的分享（`revoked`、`removed`、`gone`）。
+
+#### 分享文件夹
+
+这些路由把这台电脑作品库里的文件夹连同里面的一切分享到站点（`packages/daemon/src/folder-shares.ts`）。它们和 `shares.*` 一样把关：只接受命令行和 daemon 自己的页面（其他来源答 `403 not_granted`），除两个 `GET` 外，带 `X-Open-Artifacts-Agent` 的调用方一律被拒绝（`403 not_granted`）。每次改动记一行 `audit:`。
+
+| 路由 | 请求体 | 回答 |
+| --- | --- | --- |
+| `GET folders.share.facts?id=&site=[&sync=]` | | `FolderShareFacts`：方式（`sync`）、沿用的（`reused`）、要上传的（`uploads`）或要发布的（`publishes`）、子文件夹、跳过的（`skipped`）、占用的分享名额、`can_share` 和 `refusal` |
+| `GET folders.share.status?id=[&fresh=1]` | | `FolderShareStatus`：`{ folder, progress, live? }`；`fresh=1` 会从各个站点重新读它的分享 |
+| `POST folders.share` | `{ id, site?, sync?, allow_copy?, auto?, update?, access?, role? }` | 发送完成后答 `FolderShareStatus` |
+| `POST folders.share.settings` | `{ id, site, auto?, allow_copy?, sharing? }` | `FolderShareStatus`；`sharing` 是实时站点上的访问权限、成员和链接 |
+| `POST folders.share.stop` | `{ id, site }` | `FolderShareStatus` |
+| `POST folders.share.exclude` | `{ id, site, exclude?, include? }` | `FolderShareStatus`；排除的东西随下一次发送生效 |
+
+发到分享服务时，文件夹以快照方式发送：还没在那里的作品用 `visibility: "folder"`（没有自己的页面）上传，然后发送结构（`POST /folders` 或 `PUT /folders/<id>/items`；见[分享服务](share-service.zh-CN.md#共享文件夹)）。发到实时站点时，以 `link.folders` 发送（以文件夹 id 为键的 `LinkFolderPut`），里面还没在那里实时发布的作品先发布；`remove` 列出之前发送时放进去、现在已不在文件夹里的作品，站点把它们移到这个人在那里的作品库最上层。两种都不接收的站点答 `folders_unsupported`（400）。发送进度通过作品库事件流以 `{ type: "folders/progress", id, site, progress }` 发出。
+
+分享的 `auto` 打开时，人做的改动（名字、简介、主页、移进移出的作品、新版本）大约 30 秒后自动发送；除了 `follow: auto` 的来源自动归档的作品和人带 `publish: true` 移进来的作品，不会上传新东西。agent 做的改动从不发送。放进回收站的作品立刻离开所有分享，`artifacts.restore` 把它放回每一个。
+
+#### 共享文件夹的移动和删除
+
+让一项加入或离开共享文件夹（`folderMoveShares`）的 `folders.move` 会被 409 `move_preview_required` 拒绝，并在 `code`、`message` 旁带上 `preview`（`FolderMovePreview`：`gains`、`loses`、`from`、`to`、`sites`（离开的站点带 `leaves`）和 `digest`），直到请求把预览的 `digest` 当作 `confirm` 带上；`confirm` 不再是预览的 `digest` 时答 `move_preview_stale`，带现在的预览。这样的移动从其他来源发起会被拒绝。确认后，离开分享的东西立刻从站点撤下；加入分享的东西带 `publish: true` 时立刻发送，否则等着、不发送。带 `X-Open-Artifacts-Agent` 的调用方的移动不预览，也什么都不发送。`folders.delete` 删除已共享、或里面有已共享文件夹的文件夹，会被 409 `folder_shared` 拒绝。
+
+- 名称会去掉首尾空白；不能为空，不能含控制字符、不可见字符或换行分隔符（粘贴时常带进来的那些），不能超过 200 个码点。两个文件夹可以同名。
+- `folders.delete` 不带 `contents` 时只能删空文件夹（否则 `folder_not_empty`）。带 `contents: "up"` 时，里面的文件夹和作品先移到它的父文件夹（或最上层）。它从不删除任何作品。
+- `folders.move` 带 `from` 时，如果这一项现在不在那个文件夹里（`null` 表示最上层），就被拒绝（`moved_elsewhere`）。把东西移到它已经在的地方算完成，不是错误。文件夹不能移进它自己，也不能移进它里面的文件夹。
+- `ArtifactView.folderId`（`artifacts`、`artifact` 和上面这些路由的回答里都有）是作品放在哪个文件夹，或 `null`；文件夹已经不存在时读作 `null`。`artifacts.create` 接受 `folderId`，把新作品放进那里；没有这个文件夹就是 `not_found`，什么都不创建。复制出来的副本放在原作品所在的文件夹。把作品归到文件夹不会移动它的任何文件。
+
+拒绝时返回通常的错误体 `{ code, message }`：
+
+| `code` | HTTP | 何时 |
+| --- | --- | --- |
+| `folder_name_invalid` | 400 | 名称为空、含不允许的字符，或太长 |
+| `not_found` | 404 | 文件夹、作品、目标或父文件夹不存在 |
+| `folder_limit` | 409 | 作品库已经有 1,000 个文件夹 |
+| `folder_full` | 409 | 目标（或父文件夹）里已经有 1,000 个文件夹 |
+| `folder_depth_limit` | 409 | 这个文件夹连同里面的内容会超过 8 层 |
+| `folder_cycle` | 409 | 文件夹被移进它自己或它里面的文件夹 |
+| `folder_closed` | 409 | 目标不接受它（它的 `can` 里没有 `add_artifact` 或 `add_child`） |
+| `folder_not_empty` | 409 | `folders.delete` 删一个有内容的文件夹，又没带 `contents: "up"` |
+| `folder_stale` | 409 | 传的 `etag` 已不是文件夹现在的 |
+| `moved_elsewhere` | 409 | 传的 `from` 不是这一项现在所在的位置 |
+| `folder_description_invalid` | 400 | 简介超过 2,000 个字符或不是文本 |
+| `folder_home_invalid` | 400 | 主页不是直接放在文件夹里的作品 |
+| `folder_shared` | 409 | `folders.delete` 删除已共享、或里面有已共享文件夹的文件夹 |
+| `move_preview_required`、`move_preview_stale` | 409 | 移进或移出共享文件夹而未确认（带 `preview`） |
+| `folders_unsupported` | 400 | `folders.share` 到不接收文件夹的站点 |
+
+`folders/changed`（[事件](#事件)）表示文件夹变了（记录、推荐或分享），请重新读一遍 `folders`。
+
+### 在站点上
+
+站点（`packages/host`，[它的 README](../../packages/host/README.md#library-folders)）的 Library API 用同样的路由名，面向登录的人回答，用会话 cookie 代替 daemon 的令牌，并在同样的形状里多了一些东西。这台电脑的 daemon 从不发送也不要求这些。
+
+- `FolderView` 还有 `role`（`owner`、`editor`、`commenter` 或 `viewer`：这个人自己的文件夹和站点管理员是 `owner`；其他人取文件夹本身或它所在文件夹的分享、
+  已打开的链接所给的最高角色），以及在别人的树里的文件夹上有 `owner`（`{ id, name }`）。文件夹自己被分享（有分享，或一般访问权限是 `link` 且有开着的链接）时，
+  `shared` 为 true。`can` 跟着角色走：`owner` 有 `add_artifact`、`add_child`、`delete`、`delete_keeps`、`move`、`rename` 和 `share` 全部；`editor` 有 `add_artifact` 和 `add_child`；其余没有。
+  文件夹的 `path` 到这个人能看到的最上一层为止。置顶是每个人自己的，不管什么角色。
+- `ArtifactView.role` 包含作品所在文件夹给的角色；`ArtifactView.folderId` 只在这个人对那个文件夹有角色时才是它，否则是 `null`（单独分享给他的作品在他的最上层）。
+- `folders.move` 接受 `confirm`。会改变谁能打开的移动（它加入或离开共享文件夹）会被 409 `move_preview_required` 拒绝，直到请求把预览的 `digest` 当作 `confirm` 带上；
+  错误体里，预览在顶层，和 `code`、`message` 并列：`{ code, message, preview: { gains: { people, link }, loses: { people, link }, from, to, digest } }`。
+  `gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否有开着的链接通过它要加入或离开的文件夹到达它；`from` 和 `to` 是它现在所在文件夹和要去的文件夹的名字（`null`：最上层）；
+  这些里任何一项变了，`digest` 就变。`confirm` 不再是现在预览的 `digest` 时，答 409 `move_preview_stale`，带新的 `preview`。不改变任何人访问权限的移动不需要 `confirm`。
+  只有作品的所有者能移动作品（否则 403 `not_granted`），目标文件夹的 `can` 要有 `add_artifact`；文件夹只能在它所有者的树里移动（否则 `folder_closed`）。
+- `GET folder.share?id=` 和 `POST folder.share` 读取和修改文件夹的分享。`POST` 的请求体是 `{ id, access?, members?, links?, reset? }`：`access` 是 `restricted` 或 `link`；
+  `members` 把成员 id（和作品的 `artifact.share` 一样：`user:<id>`、`email:<地址>`、`domain:<域名>`、`group:<提供方>:<名称>`）对应到 `editor`、`commenter`、`viewer` 或 `null`（移除）；
+  `links` 把角色对应到开或关；`reset` 列出要换新地址的链接角色。整个请求先检查完才应用，并返回新的视图。视图是 `{ id, name, links, cloud, inherited }`：
+  `links` 和 `cloud` 同作品的 `ShareView`（`cloud` 有 `url`（文件夹的页面，`/f/<id>`）、`access`、`owner`、`members` 和 `canManage`，没有 `settings`），
+  `inherited` 是上层的共享文件夹，最近的在前，只列读者有角色的，每项 `{ id, name, access, members }`；站点关掉了某类人（`OA_SHARE_PEOPLE`）时还有
+  `people`，即文件夹能按名字分享给的那几类人，读法同 `ShellCloud.people`（没有这个字段：所有类别都可以；其他类别的成员不给任何权限，显示为没有访问权限）。
+  只有文件夹的所有者或以个人身份登录的站点管理员能改（否则 403 `not_granted`，添加站点已关掉的那类成员也是这样）；
+  `guests`、`settings` 和 `lan` 会被 400 拒绝（`invalid_argument`、`unsupported`）。
+- 对文件夹没有角色的人，每个文件夹路由都答 404 `not_found`。`folders/changed` 只发给登录的人的事件流。

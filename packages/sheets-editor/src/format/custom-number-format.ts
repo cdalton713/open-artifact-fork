@@ -25,7 +25,7 @@ import type { PageTransition } from '../state/transitions.ts';
 import type { PageEvent } from '../state/event-reducer.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { CustomFormatProblem } from '../i18n/format-labels.ts';
-import type { Edit, NumberFormat, ValueIn } from '@open-artifact/sheets-core';
+import type { Edit, NumberFormat, ValueIn } from '@openartifactsai/sheets-core';
 /** Where a custom pattern is typed: the custom format dialog, or the search field of the list of number formats. */
 export type CustomPatternTypedIn = 'dialog' | 'list';
 /** What a typed custom pattern reads as. */

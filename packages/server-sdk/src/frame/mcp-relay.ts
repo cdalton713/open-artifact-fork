@@ -23,7 +23,7 @@ import {
   type TypeApiMcpPageCallRequest,
   type TypeApiMcpPageDescribeRequest,
   type TypeApiMcpPageToolsRequest,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { FrameReply, FrameViewer } from './env.ts';
 
 /**

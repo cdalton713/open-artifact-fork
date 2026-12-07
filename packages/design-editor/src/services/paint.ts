@@ -6,9 +6,9 @@
  * locked layers: the lock keeps only their place and size.
  */
 
-import { attributeValue, elementKind, elementPath, hasDynamicStyle, styleMap, type HtmlElement, type StylePatch, type TemplateModel } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
-import { noteCssValue, type CanvasNote } from '@open-artifact/design-core';
+import { attributeValue, elementKind, elementPath, hasDynamicStyle, styleMap, type HtmlElement, type StylePatch, type TemplateModel } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
+import { noteCssValue, type CanvasNote } from '@openartifactsai/design-core';
 import { shapeFill } from '../lib/note-look.ts';
 import { noteRoles } from '../lib/mixed-panel.ts';
 import { useDocument } from '../state/document.ts';

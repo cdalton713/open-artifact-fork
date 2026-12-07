@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { LIBRARY_ROUTES, THIRD_PARTY_NOTICE, artifactIdOf, type DaemonState, type TypePackagePreview, type TypesPublishResponse, type TypesSitesResponse, type TypesSite, type ToolCallResult } from '@open-artifact/protocol';
+import { LIBRARY_ROUTES, THIRD_PARTY_NOTICE, artifactIdOf, type DaemonState, type TypePackagePreview, type TypesPublishResponse, type TypesSitesResponse, type TypesSite, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { siteTypeListed } from '../src/link.ts';
@@ -21,10 +21,10 @@ import { RemotesFile } from '../src/remote.ts';
 import { siteTypeStanding } from '../src/type-packages.ts';
 import { startRealHost, type RealHost } from './real-host.ts';
 
-process.env.OPEN_ARTIFACT_LINK_RETRY_MS = '100';
-process.env.OPEN_ARTIFACT_LINK_RESCAN_MS = '0';
+process.env.OPEN_ARTIFACTS_LINK_RETRY_MS = '100';
+process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS = '0';
 // Each site's list within 1.5 s here (5 s by default).
-process.env.OPEN_ARTIFACT_SITE_TYPES_MS = '1500';
+process.env.OPEN_ARTIFACTS_SITE_TYPES_MS = '1500';
 
 let real: RealHost;
 let down: RealHost | undefined;
@@ -32,9 +32,9 @@ let daemon: Daemon;
 let state: DaemonState;
 const fakes: Server[] = [];
 
-const shellDir = tempDir('open-artifact-shell-');
-const caller = { harness: 'dsh', session: 'site-lists-1', workspace: tempDir('open-artifact-ws-') };
-const AGENT = { 'X-Open-Artifact-Agent': 'dsh session site-lists-1' };
+const shellDir = tempDir('open-artifacts-shell-');
+const caller = { harness: 'dsh', session: 'site-lists-1', workspace: tempDir('open-artifacts-ws-') };
+const AGENT = { 'X-Open-Artifacts-Agent': 'dsh session site-lists-1' };
 type Refusal = { code?: string; message?: string };
 
 /** Connects a real host as `name` (the device flow, approved by a signed-in person there). */
@@ -94,7 +94,7 @@ async function installFromPage(page: string, as?: string): Promise<{ id: string;
 }
 
 test('each type a site lists says how it stands here: new, installed, update, published-here, clash', async () => {
-  const keep = tempDir('open-artifact-kept-');
+  const keep = tempDir('open-artifacts-kept-');
   // published-here: a type of this computer's own, published from here.
   await published('mine-kit');
   // new: published from here, then its folder taken away (another computer's type, as far as this one knows).
@@ -160,7 +160,7 @@ test('each type a site lists says how it stands here: new, installed, update, pu
 
 test('a delisted type is not offered', async () => {
   await api(state, LIBRARY_ROUTES.typesNew, { id: 'gone-kit', scope: 'user', name: 'Gone' });
-  const art = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/gone-kit', title: 'Uses it' });
+  const art = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/gone-kit', title: 'Uses it' });
   assert.equal(art.error, undefined, JSON.stringify(art.error));
   const pub = await api<Refusal>(state, 'artifacts.publish', { id: artifactIdOf(String(art.url)), remote: 'cloud', withType: true });
   assert.equal(pub.code, undefined, JSON.stringify(pub));
@@ -189,7 +189,7 @@ test("an agent's request is answered, with the third-party notice; a page of ano
 /** A fake site at a free port: `typesList` answers (or never does) its `link.types.list`. */
 async function fakeSite(typesList: 'missing' | 'hang'): Promise<string> {
   const server = createServer((req, res) => {
-    if (req.url?.startsWith('/api/open-artifact.link.types.list') && typesList === 'hang') return; // never answers
+    if (req.url?.startsWith('/api/open-artifacts.link.types.list') && typesList === 'hang') return; // never answers
     res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 'not_found', message: 'No such route.' }));
   });
   fakes.push(server);
@@ -237,7 +237,7 @@ test('each site answers on its own: down, older (no types.list), too slow, signe
     assert.match(slow.error ?? '', /did not answer within 2 seconds|did not answer within 1 seconds|did not answer within/);
     const away = site(answer, 'away');
     assert.equal(away.code, 'signed_out');
-    assert.match(away.error ?? '', /open-artifact remote add away http:\/\/localhost:9/);
+    assert.match(away.error ?? '', /open-artifacts remote add away http:\/\/localhost:9/);
   } finally {
     for (const name of ['down', 'older', 'slow', 'away']) await api(state, 'remotes.remove', { name, force: true });
   }

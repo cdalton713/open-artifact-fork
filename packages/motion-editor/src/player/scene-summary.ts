@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { partSceneId, sceneBuildSummary, type SceneBuildSummary } from '@open-artifact/motion-core';
+import { partSceneId, sceneBuildSummary, type SceneBuildSummary } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 

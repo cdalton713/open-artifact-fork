@@ -5,7 +5,7 @@
  * with a FLIP animation of the cards that shifted.
  */
 
-import { announce } from '@open-artifact/editor-kit';
+import { announce } from '@openartifactsai/editor-kit';
 import { DRAW_ATTRIBUTE } from '../page/draw.ts';
 import { MARK_SOURCE_ATTRIBUTE } from '../page/sources.ts';
 import type { PageDraft } from './draft.ts';

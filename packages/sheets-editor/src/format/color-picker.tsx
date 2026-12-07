@@ -1,5 +1,5 @@
 import { Tabs } from '../kit/tabs.tsx';
-import type { Color } from '@open-artifact/sheets-core';
+import type { Color } from '@openartifactsai/sheets-core';
 import * as React from 'react';
 import { scrollDeltaToReveal } from '../links/link-hover-card.tsx';
 import { sampleNumberText } from '../i18n/format-labels.ts';

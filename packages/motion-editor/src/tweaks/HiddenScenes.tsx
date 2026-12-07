@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { ChromeButton } from '@open-artifact/editor-kit/react';
-import { goneScenes, parseRecutRecord, RECUT_MODULE } from '@open-artifact/motion-core';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
+import { goneScenes, parseRecutRecord, RECUT_MODULE } from '@openartifactsai/motion-core';
 import { showScene } from '../recut/actions.ts';
 import * as recutWords from '../recut/words.ts';
 import { useFilm } from '../stores/film.ts';

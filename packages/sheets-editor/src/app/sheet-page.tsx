@@ -1,5 +1,5 @@
 import { DEFAULT_TOAST_TIMEOUT_MS, useToasts } from '../kit/toast.tsx';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { Surface } from '../kit/surface.tsx';
 import { UiRoot } from '../kit/theme.tsx';
 import { useStore } from 'zustand';
@@ -60,7 +60,7 @@ import type { CaretAtEnd } from '../state/initial-state.ts';
 import type { EntryEditorChange } from '../editor/entry-field.tsx';
 import type { PickerAskedInCellsMenuBy } from '../ui/format-toolbar.tsx';
 import type { MenuOpenChange } from '../ui/sheet-tabs/add-sheet.tsx';
-import type { CellAt } from '@open-artifact/sheets-core';
+import type { CellAt } from '@openartifactsai/sheets-core';
 import type { ActInDropdownPane } from '../chips/dropdown-pane.tsx';
 import type { ActInRulesPane } from '../format/conditional/pane-state.ts';
 import {
@@ -83,7 +83,7 @@ import type { HowActBegan } from '../format/answer-holds.ts';
 import type { CellsToSortChosen } from '../state/event-reducer.ts';
 import type { GroupLevelChosen, OwnFiltersCleared } from '../state/event-reducer.ts';
 import type { CellHistoryScope } from '../state/initial-state.ts';
-import type { ColumnId, SheetId, SortDirection } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId, SortDirection } from '@openartifactsai/sheets-core';
 import type { OwnFilterListActs } from '../tables/own-filter-list-view.tsx';
 import type { FilterButtonPressed } from '../tables/filter-buttons-layer.tsx';
 import type { BorderChoice, BorderLine } from '../format/borders.ts';
@@ -9390,7 +9390,7 @@ export function SheetsPage({
     let { mode: latestMode, escapeInCells, notice: latestNotice, isFormulaBarReadOnly } = store.getView();
     let act = keyActOf(latestMode, key, null, escapeInCells === 'letsGo' ? escapeInCells : 'leaves');
     let keyOnRecords = act === null ? undefined : KEY_ACTS_ON_RECORDS.get(act.kind);
-    if (act === null || keyOnRecords === undefined || isComposingKey(event) || event.key === 'Tab') return;
+    if (act === null || keyOnRecords === undefined || isComposingKey(event.nativeEvent) || event.key === 'Tab') return;
     if (!mayKeyActHere(event, act, latestMode) || isKeyOfMenu(event)) return;
     event.preventDefault();
     if (latestNotice !== null && doesStepOutLeaveNotice(act, latestNotice, saveCard)) {

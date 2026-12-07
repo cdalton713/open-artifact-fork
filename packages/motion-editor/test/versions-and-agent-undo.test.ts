@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { FILM_VERSIONS_PATH, MAIN_FILM_VIEW, readFilmVersions, type JsonObject } from '@open-artifact/motion-core';
+import { FILM_VERSIONS_PATH, MAIN_FILM_VIEW, readFilmVersions, type JsonObject } from '@openartifactsai/motion-core';
 import { fitGridHigh, GRID_FULL_HIGH, GRID_MAX_LIVE, gridBoards, liveBoards, reducedRatio, wheelPan, arrived } from '../src/versions/grid.ts';
 import { heldReason } from '../src/versions/held.ts';
 import { LOADING } from '../src/player/words.ts';

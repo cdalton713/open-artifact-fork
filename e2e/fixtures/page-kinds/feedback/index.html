@@ -11,7 +11,7 @@
 <script>
   // A page that places its own comments and sends them to the agent. window.feedback is what its buttons would do.
   (async () => {
-    const comments = await window.openArtifact.use('comments');
+    const comments = await window.openArtifacts.use('comments');
     if (!comments) { document.getElementById('status').textContent = 'no comments'; return; }
     window.feedback = {
       ask: async (text) => {

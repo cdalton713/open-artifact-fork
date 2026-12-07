@@ -5,12 +5,12 @@ page made from artboards on this canvas.
 
 ## A deck, an animation or a doc made from artboards
 
-Read `project/canvas.json` and the artboards it is to be made from: the ones named or selected (`open-artifact
+Read `project/canvas.json` and the artboards it is to be made from: the ones named or selected (`open-artifacts
 context <root>`), else all on the page in view, in reading order (rows top to bottom, each left to right;
 `boards` gives each one's `x`, `y`). An artboard is one part: its `title` (or file name) names it, its copy is the
 content, its look is the brief. Make the thing in its own type, never a picture of the canvas: one slide or section
 per artboard unless the content asks otherwise, the text retyped as text, the images uploaded into the new artifact
-(`open-artifact upload` there, from this canvas's `_blobs/`); an installed design system goes along, installed in
+(`open-artifacts upload` there, from this canvas's `_blobs/`); an installed design system goes along, installed in
 the new artifact the same way from its source folder. Leave the artboards as they are: never move, resize or edit
 one for this.
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { captionCues, readNarration } from '../src/runtime/captions.ts';
 import { cardInk, DARK_INK, LIGHT_INK } from '../src/runtime/scenes/card.ts';
 import { readScenes } from '../src/runtime/scenes/read.ts';

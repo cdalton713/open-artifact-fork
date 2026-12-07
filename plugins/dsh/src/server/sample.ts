@@ -1,7 +1,7 @@
 /**
  * Pages asking DSH's model for text (`sample.create`, one round at a time). The round is one request of DSH's model
  * runtime (`ctx.get('llm')`: `prepareCall`, then the prepared call's `stream`), with the auth DSH's settings hold. It
- * is an auxiliary request (`purpose: 'open-artifact-sample'`, no session id): no session reads or records it, DSH runs
+ * is an auxiliary request (`purpose: 'open-artifacts-sample'`, no session id): no session reads or records it, DSH runs
  * none of its tools, and page tools come back to the daemon as `toolCalls`.
  *
  * The model is the default one DSH's settings name for new sessions (`agentDefaultModel`), or with `inherit` the one
@@ -9,11 +9,11 @@
  * attachment service holds.
  */
 import { randomUUID } from 'node:crypto';
-import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@open-artifact/harness-kit';
+import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@openartifactsai/harness-kit';
 import { service, type DshAgentDefaultModel, type DshAgents, type DshContext, type DshLlm, type DshLlmBlock, type DshLlmFailure, type DshLlmMessage, type DshModelSelection, type DshPreparedLlmCall } from './dsh.ts';
 
 /** What DSH's model requests from pages are marked as. */
-export const SAMPLE_PURPOSE = 'open-artifact-sample';
+export const SAMPLE_PURPOSE = 'open-artifacts-sample';
 
 /** What `hello` declares: DSH's default model (and the session's for `inherit`), streamed, with native tools. */
 export const DSH_SAMPLE_CAPS: Readonly<AdapterSampleCaps> = Object.freeze({ tiers: ['default' as const], inherit: true, stream: true, tools: true });

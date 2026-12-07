@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Captions } from 'lucide-react';
-import { MenuItem } from '@open-artifact/ui';
+import { MenuItem } from '@openartifactsai/ui';
 import { pause, seekTo } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -9,7 +9,7 @@ import type { SceneMenuContext } from '../timeline/scene-menu.ts';
 import { TWEAKS_PANEL } from '../tweaks/panel-id.ts';
 import { useSceneCaptions } from './scene-captions.ts';
 import { onTimeline } from './timing.ts';
-import { visibleCaptionIndices } from '@open-artifact/motion-core';
+import { visibleCaptionIndices } from '@openartifactsai/motion-core';
 import * as words from './words.ts';
 
 /** Puts the caret in the scene's first caption, or its words field, once the panel shows it: tries for two seconds. */

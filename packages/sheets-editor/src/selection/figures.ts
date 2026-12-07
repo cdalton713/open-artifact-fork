@@ -1,4 +1,4 @@
-import type { CellControl, NumberFormatKind, SheetId, ValueContents } from '@open-artifact/sheets-core';
+import type { CellControl, NumberFormatKind, SheetId, ValueContents } from '@openartifactsai/sheets-core';
 import type { CellId, SignsOfNumbers, WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { PageTransition } from '../state/transitions.ts';

@@ -11,7 +11,7 @@
  * reports through it) also runs where there is no DOM, such as tests.
  */
 
-import { TEXT_SIZE_STYLES, type BoardElement, type BoardTextSize, type ElementType, type TextAlign } from '@open-artifact/whiteboard-core';
+import { TEXT_SIZE_STYLES, type BoardElement, type BoardTextSize, type ElementType, type TextAlign } from '@openartifactsai/whiteboard-core';
 
 /** Receives every announcement (tests and debugging). */
 export type AnnouncementListener = (message: string) => void;
@@ -93,7 +93,7 @@ export function onAnnouncement(listener: AnnouncementListener): () => void {
 /** Shows a short notice as a toast (loaded lazily; silently skipped without a page). */
 export function notify(title: string, description?: string): void {
   if (typeof document === 'undefined') return;
-  void import('@open-artifact/ui')
+  void import('@openartifactsai/ui')
     .then(({ toast }) => {
       toast.add({ title, ...(description !== undefined ? { description } : {}) });
     })

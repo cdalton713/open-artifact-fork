@@ -63,3 +63,25 @@ export class TabHistory {
     this.at = Math.min(at, this.entries.length - 1);
   }
 }
+
+/**
+ * The home tab's entries carry the library folder it showed: `home` for the library's top level, `home#folder/<id>`
+ * for a folder's page. Back and forward then go up and down the folders the person opened as they go over tabs; the
+ * tab of an entry is what it was before (`tabOfEntry`). No tab id has a `#`.
+ */
+const FOLDER_ENTRY = '#folder/';
+
+/** The entry of the home tab (`home`) at a folder, or at the top level (null). */
+export const homeEntry = (home: string, folder: string | null) => (folder === null ? home : `${home}${FOLDER_ENTRY}${folder}`);
+
+/** The tab an entry is of. */
+export const tabOfEntry = (entry: string) => {
+  const at = entry.indexOf(FOLDER_ENTRY);
+  return at < 0 ? entry : entry.slice(0, at);
+};
+
+/** The library folder an entry of the home tab shows; null at the top level, and for any other tab's entry. */
+export const folderOfEntry = (entry: string) => {
+  const at = entry.indexOf(FOLDER_ENTRY);
+  return at < 0 ? null : entry.slice(at + FOLDER_ENTRY.length) || null;
+};

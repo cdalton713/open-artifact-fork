@@ -1,5 +1,5 @@
 /** The top bar's history button: opens and closes the version history beside the page. */
-import { ToolButton } from '@open-artifact/editor-kit/react';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { History } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { setDocs, useDocs } from '../app/store.ts';

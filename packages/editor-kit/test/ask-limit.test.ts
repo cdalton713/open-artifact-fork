@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_ASK_BYTES, utf8Bytes } from '@open-artifact/protocol';
+import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { ASK_TEXT_BYTES, ASK_TOO_LONG, askTooLong } from '../src/agent.ts';
 
 test('the same limit as the Shell Ask (MAX_ASK_BYTES), counted in UTF-8 bytes of the trimmed words', () => {

@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { readsAsStored, cellRefOf } from '../model/workbook.ts';
 import { areasAsSeen } from '../model/a1-references.ts';
 import { ownRowOrderOfSheet } from '../model/line-ids.ts';
@@ -33,7 +33,7 @@ import type { PageTransition } from '../state/transitions.ts';
 import type { GridPoint, GridScroll } from '../grid/geometry.ts';
 import type { GridLayout } from '../grid/layout.ts';
 import type { DrawnBox } from '../grid/view-boxes.ts';
-import type { OffsetOfAPlacement } from '@open-artifact/sheets-core';
+import type { OffsetOfAPlacement } from '@openartifactsai/sheets-core';
 import type { OwnRowOrder } from '../model/line-ids.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';
 import type { KeyAct } from '../keys/key-acts.ts';

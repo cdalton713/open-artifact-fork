@@ -11,14 +11,14 @@
 
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { SampleUsageRecord } from '@open-artifact/protocol';
-import { UsageBook } from '@open-artifact/model-gateway';
-import { ensureDir, openArtifactHome, writeFileAtomic } from '../paths.ts';
+import type { SampleUsageRecord } from '@openartifactsai/protocol';
+import { UsageBook } from '@openartifactsai/model-gateway';
+import { ensureDir, openArtifactsHome, writeFileAtomic } from '../paths.ts';
 
-export { noUsage, tookTurn } from '@open-artifact/model-gateway';
+export { noUsage, tookTurn } from '@openartifactsai/model-gateway';
 
 /** Where the usage records are. */
-export const usageFile = (): string => join(openArtifactHome(), 'usage', 'models.jsonl');
+export const usageFile = (): string => join(openArtifactsHome(), 'usage', 'models.jsonl');
 
 /** The usage log; the records are read once and kept in memory as they are appended. */
 export class UsageLog extends UsageBook {

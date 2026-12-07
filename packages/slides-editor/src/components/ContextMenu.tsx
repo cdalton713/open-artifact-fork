@@ -5,7 +5,7 @@
 
 import { ContextMenu as BaseContextMenu } from '@base-ui/react/context-menu';
 import { useRef, type HTMLAttributes, type ReactNode } from 'react';
-import { MenuTreeProvider, POPUP_CLASS, useMenuShortcutPopup } from '@open-artifact/ui';
+import { MenuTreeProvider, POPUP_CLASS, useMenuShortcutPopup } from '@openartifactsai/ui';
 
 /** How a context menu closed: the Escape key, a row chosen, or anything else (an outside press, the focus leaving). */
 export type MenuCloseReason = 'escape' | 'pick' | undefined;

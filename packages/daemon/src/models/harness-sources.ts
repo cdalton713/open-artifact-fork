@@ -40,8 +40,8 @@ import {
   type SampleToolCall,
   type SampleTurn,
   type TierModels,
-} from '@open-artifact/protocol';
-import { cancelled, SampleFailure, type ModelProvider, type ProviderDescription, type ResolvedSource, type RoundRequest, type RoundResult, type Turn } from '@open-artifact/model-gateway';
+} from '@openartifactsai/protocol';
+import { cancelled, SampleFailure, type ModelProvider, type ProviderDescription, type ResolvedSource, type RoundRequest, type RoundResult, type Turn } from '@openartifactsai/model-gateway';
 import { generateOf, harnessProfile, listProfiles } from '../harness-profiles.ts';
 import { chosenModels, cliSources, effortsOf, takes, type CliSource } from './cli/index.ts';
 import { readModels } from './config.ts';

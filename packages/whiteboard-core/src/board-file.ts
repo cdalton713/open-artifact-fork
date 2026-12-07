@@ -4,7 +4,7 @@
  *
  * ```
  * {
- *   "format": "open-artifact-whiteboard",
+ *   "format": "open-artifacts-whiteboard",
  *   "version": 1,
  *   "title": "Retro",
  *   "url": "https://…",          optional: where the board lives
@@ -24,7 +24,10 @@ import { omitAuthorshipFields, type Board, type BoardElement } from './schema.ts
 import { stripInlineMarkers, stripMarkdownLinks, tableCellGrid } from './table.ts';
 
 /** The `format` marker of a board file. */
-export const BOARD_FILE_FORMAT = 'open-artifact-whiteboard';
+export const BOARD_FILE_FORMAT = 'open-artifacts-whiteboard';
+
+/** {@link BOARD_FILE_FORMAT} before the rename: files downloaded from 0.22 or earlier say this, and still import. */
+export const LEGACY_BOARD_FILE_FORMAT = 'open-artifact-whiteboard';
 
 /** The current board file version. */
 export const BOARD_FILE_VERSION = 1;
@@ -206,7 +209,7 @@ export function parseBoardFile(input: unknown): ParsedBoardFile | undefined {
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const file = value as Partial<Record<keyof BoardFile, unknown>>;
-  if (file.format !== BOARD_FILE_FORMAT || file.version !== BOARD_FILE_VERSION || !Array.isArray(file.items)) return undefined;
+  if ((file.format !== BOARD_FILE_FORMAT && file.format !== LEGACY_BOARD_FILE_FORMAT) || file.version !== BOARD_FILE_VERSION || !Array.isArray(file.items)) return undefined;
   const elements = parseBoardContent({ elements: file.items }).elements;
   const title = typeof file.title === 'string' && file.title.trim() !== '' ? file.title.trim() : BOARD_FILE_DEFAULT_TITLE;
   return { title, ...(typeof file.url === 'string' ? { url: file.url } : {}), elements };

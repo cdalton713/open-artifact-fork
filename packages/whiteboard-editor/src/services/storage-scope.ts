@@ -8,7 +8,7 @@
  * artifact id when it gave one, else the path with the token taken out.
  */
 
-import { shellArtifactId } from '@open-artifact/runtime';
+import { shellArtifactId } from '@openartifactsai/runtime';
 
 /** A page-token path segment (`/v1.<payload>.<mac>`). */
 const TOKEN_SEGMENT = /\/v1\.[^/]*(?=\/|$)/;

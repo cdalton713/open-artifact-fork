@@ -1,16 +1,16 @@
 // End-to-end test of Link and remote MCP on the product Worker (`packages/host-cloudflare`) under `wrangler dev`: a real
-// daemon (`open-artifact daemon run`, a temporary OPEN_ARTIFACT_HOME, a free port: never the default home or 4800) and
+// daemon (`open-artifacts daemon run`, a temporary OPEN_ARTIFACTS_HOME, a free port: never the default home or 4800) and
 // Chrome, against the catalog in local D1 and each artifact in its own Durable Object.
 //
-// 1. The owner signs in with the owner key. `open-artifact remote add` prints the approval address; the owner approves
+// 1. The owner signs in with the owner key. `open-artifacts remote add` prints the approval address; the owner approves
 //    it in Chrome (`/link/device`, rendered and posted through the Worker). A local whiteboard folder and a local doc
 //    are published. A file written in the local folder shows on the open cloud page with no reload; a note written on
 //    the cloud page comes down into the working copy. A comment sent to the agent on the cloud page reaches the
 //    owning session's inbox once; the agent's `ArtifactComments reply` shows on the page. With the daemon stopped, a
 //    comment sent meanwhile is delivered once when it is back. Then both are unpublished.
-// 2. The administrator mints a Link token with the Worker's admin API (`POST /api/open-artifact.admin.link-tokens`, the
-//    stand-in for `open-artifact-host link-token`). A second daemon with only OPEN_ARTIFACT_REMOTE,
-//    OPEN_ARTIFACT_REMOTE_TOKEN and OPEN_ARTIFACT_PUBLISH=auto links itself and publishes a new artifact by itself.
+// 2. The administrator mints a Link token with the Worker's admin API (`POST /api/open-artifacts.admin.link-tokens`, the
+//    stand-in for `open-artifacts-host link-token`). A second daemon with only OPEN_ARTIFACTS_REMOTE,
+//    OPEN_ARTIFACTS_REMOTE_TOKEN and OPEN_ARTIFACTS_PUBLISH=auto links itself and publishes a new artifact by itself.
 // 3. Measured with another minted token: what `link.hello` advertises, and what a room takes (a pushed file of 1, 8
 //    and 16 MiB; a body past 32 MiB is refused).
 // 4. Listing 25 artifacts costs the same number of D1 queries as listing one (`OA_DEBUG_STATS=1`).
@@ -33,14 +33,14 @@ import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 const OWNER_KEY = `owner-${randomBytes(12).toString('hex')}`;
 const SIGNING_KEY = randomBytes(32).toString('hex');
 const REDIRECT = 'http://127.0.0.1:9/callback';
-const LINK = '/api/open-artifact.link.';
-const ADMIN = '/api/open-artifact.admin.link-tokens';
-const IMPORT = '/api/open-artifact.artifacts.import';
+const LINK = '/api/open-artifacts.link.';
+const ADMIN = '/api/open-artifacts.admin.link-tokens';
+const IMPORT = '/api/open-artifacts.artifacts.import';
 const IGNORE = [/favicon\.ico/];
 const DRAWN = "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0";
 const MiB = 1024 * 1024;
@@ -73,9 +73,9 @@ async function daemon(label, extra = {}) {
   const workspace = tmpDir(`${label}-agent`);
   const port = await freePort();
   assert.notEqual(port, 4800);
-  const env = { ...process.env, OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', OPEN_ARTIFACT_LINK_RESCAN_MS: '0', OPEN_ARTIFACT_LINK_RETRY_MS: '200', OPEN_ARTIFACT_HARNESS: 'cli', OPEN_ARTIFACT_SESSION: `e2e-${label}`, ...extra };
-  for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE_NAME', 'OPEN_ARTIFACT_REMOTE_INSECURE_HTTP', 'OPEN_ARTIFACT_PLUGIN_REMOTE']) delete env[name];
-  if (!extra.OPEN_ARTIFACT_REMOTE) for (const name of ['OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_PUBLISH']) delete env[name];
+  const env = { ...process.env, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0', OPEN_ARTIFACTS_LINK_RESCAN_MS: '0', OPEN_ARTIFACTS_LINK_RETRY_MS: '200', OPEN_ARTIFACTS_HARNESS: 'cli', OPEN_ARTIFACTS_SESSION: `e2e-${label}`, ...extra };
+  for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP', 'OPEN_ARTIFACTS_PLUGIN_REMOTE']) delete env[name];
+  if (!extra.OPEN_ARTIFACTS_REMOTE) for (const name of ['OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_PUBLISH']) delete env[name];
   const caller = { harness: 'cli', session: `e2e-${label}`, workspace };
   let child = null;
   let log = '';
@@ -90,7 +90,7 @@ async function daemon(label, extra = {}) {
       child.stdout.on('data', chunk => (log += chunk));
       child.stderr.on('data', chunk => (log += chunk));
       assert.ok(await until(() => fs.existsSync(path.join(home, 'daemon.json')), 30000), `the daemon did not start:\n${log}`);
-      assert.ok(await until(async () => (await fetch(`${d.state().url}/__open-artifact/health`).catch(() => null))?.ok, 15000), 'the daemon does not answer');
+      assert.ok(await until(async () => (await fetch(`${d.state().url}/__open-artifacts/health`).catch(() => null))?.ok, 15000), 'the daemon does not answer');
     },
     async stop() {
       await stop(child);
@@ -98,7 +98,7 @@ async function daemon(label, extra = {}) {
     state: () => JSON.parse(fs.readFileSync(path.join(home, 'daemon.json'), 'utf8')),
     async api(name, body) {
       const state = d.state();
-      const res = await fetch(`${state.url}/api/open-artifact.${name}`, {
+      const res = await fetch(`${state.url}/api/open-artifacts.${name}`, {
         method: body === undefined ? 'GET' : 'POST',
         headers: { authorization: `Bearer ${state.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -176,7 +176,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
         OA_DEBUG_STATS: '1',
         OA_OAUTH_CLIENTS: JSON.stringify([{ client_id: 'e2e', client_name: 'E2E client', redirect_uris: [REDIRECT] }]),
       },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
     ctx.owner = await launch();
     ctx.clean = await launch();
@@ -217,7 +217,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     const ownerId = d1(ctx.state, 'SELECT user_id FROM agent_tokens ORDER BY created_at DESC LIMIT 1')[0]?.user_id;
     assert.ok(ownerId);
     // The daemon's event stream is open: the owner's agent is online on the Worker's hub.
-    const hub = async () => (await (await asOwner('/__open-artifact/stats')).json()).hub;
+    const hub = async () => (await (await asOwner('/__open-artifacts/stats')).json()).hub;
     assert.ok(await until(async () => (await hub())?.links >= 1, 15000), `no Link stream on the hub: ${JSON.stringify(await hub())}`);
 
     // 2. A local whiteboard folder (the sample, renamed) and a new local doc, published.
@@ -225,16 +225,16 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     fs.cpSync(SAMPLE, folder, { recursive: true, filter: src => !/[\\/](_agent|history)([\\/]|$)/.test(src.slice(SAMPLE.length)) });
     const meta = path.join(folder, 'db', 'board', 'meta.json');
     fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), title: 'Linked board' }));
-    const adopted = await agent.tool('Artifact', { action: 'adopt', folder, type_url: 'open-artifact://type/whiteboard' });
+    const adopted = await agent.tool('Artifact', { action: 'adopt', folder, type_url: 'open-artifacts://type/whiteboard' });
     assert.equal(adopted.error, undefined, JSON.stringify(adopted));
     const board = /art_[0-9a-z]+/.exec(adopted.url)[0];
     // A doc folder adopted as it is (the folder's name is not the doc's): the doc's own name is its title.
     const docFolder = path.join(agent.workspace, 'docs-browser-qa');
     fs.cpSync(path.join(repoRoot, 'test-artifacts', 'docs', 'browser-qa'), docFolder, { recursive: true });
-    const adoptedDoc = await agent.tool('Artifact', { action: 'adopt', folder: docFolder, type_url: 'open-artifact://type/docs' });
+    const adoptedDoc = await agent.tool('Artifact', { action: 'adopt', folder: docFolder, type_url: 'open-artifacts://type/docs' });
     assert.equal(adoptedDoc.error, undefined, JSON.stringify(adoptedDoc));
     const folderDoc = /art_[0-9a-z]+/.exec(adoptedDoc.url)[0];
-    const madeDoc = await agent.tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/docs', title: 'Plan doc' });
+    const madeDoc = await agent.tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Plan doc' });
     assert.equal(madeDoc.error, undefined, JSON.stringify(madeDoc));
     const doc = /art_[0-9a-z]+/.exec(madeDoc.url)[0];
     const wroteDoc = await agent.tool('Artifact', { action: 'call', url: madeDoc.url, name: 'create', args: { call: { name: 'Plan doc', doc: { markdown: '# Plan\n\nFirst draft.' } } } });
@@ -299,7 +299,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     assert.equal((await agent.messages()).filter(m => m.includes('Please make it blue')).length, 0, 'the comment came twice');
 
     // 6. The agent replies from the daemon: the reply shows on the cloud page.
-    const url = `open-artifact://artifact/${board}`;
+    const url = `open-artifacts://artifact/${board}`;
     const replied = await agent.tool('ArtifactComments', { action: 'reply', url, thread_id: first.thread, text: 'Done, it is blue now' });
     assert.equal(replied.error, undefined, JSON.stringify(replied));
     const threadText = async () => inFrame(boardPage, `async (base) => JSON.stringify(await (await fetch(base + '_api/comments')).json())`);
@@ -335,11 +335,11 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     assert.equal(minted.status, 201, JSON.stringify(minted.body));
     assert.equal(minted.body.remote, ctx.app);
     assert.match(minted.body.token, /^oa_rt_/);
-    const auto = (ctx.auto = await daemon('cf-auto', { OPEN_ARTIFACT_REMOTE: ctx.app, OPEN_ARTIFACT_REMOTE_TOKEN: minted.body.token, OPEN_ARTIFACT_PUBLISH: 'auto' }));
+    const auto = (ctx.auto = await daemon('cf-auto', { OPEN_ARTIFACTS_REMOTE: ctx.app, OPEN_ARTIFACTS_REMOTE_TOKEN: minted.body.token, OPEN_ARTIFACTS_PUBLISH: 'auto' }));
     let listed = '';
     assert.ok(await until(async () => ((listed = (await auto.cli(['remote', 'list'])).stdout), listed.includes('\tada@example.com\t')), 30000), `the preset remote did not sign in:\n${listed}\n${auto.log().slice(-1500)}`);
     assert.match(listed, /\tdefault/);
-    const created = await auto.tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Published by itself' });
+    const created = await auto.tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Published by itself' });
     assert.equal(created.error, undefined, JSON.stringify(created));
     const id = /art_[0-9a-z]+/.exec(created.url)[0];
     assert.ok(await until(() => catalogRow(id)?.title === 'Published by itself', 30000, 500), `not published by itself\n${auto.log().slice(-1500)}`);
@@ -403,7 +403,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     assert.ok(declared > 32 * MiB);
     note('push of a 25 MiB file (body ~33 MiB)', { status: tooBig.status });
     assert.equal(tooBig.status, 413, tooBig.body.slice(0, 300));
-    const room = await (await asOwner(`/__open-artifact/stats?id=${id}`)).json();
+    const room = await (await asOwner(`/__open-artifacts/stats?id=${id}`)).json();
     note('room after the pushes', { storage: room.room?.storage, d1: room.room?.d1 });
   });
 
@@ -413,8 +413,8 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     // count is therefore taken after a pause, from the second of two lists in a row.
     const list = async () => {
       await sleep(500);
-      await asOwner('/api/open-artifact.artifacts');
-      const res = await asOwner('/api/open-artifact.artifacts');
+      await asOwner('/api/open-artifacts.artifacts');
+      const res = await asOwner('/api/open-artifacts.artifacts');
       const body = await res.json();
       return { count: body.artifacts.length, cost: d1Cost(res) };
     };
@@ -479,10 +479,10 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     const types = (await call('Artifact', { action: 'list', scope: 'types' })).types.map(t => t.id);
     assert.ok(types.includes('whiteboard') && types.includes('docs'), types.join(','));
 
-    const created = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Made over MCP' });
+    const created = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Made over MCP' });
     assert.ok(!created.error, JSON.stringify(created));
     const url = String(created.url);
-    const id = url.replace('open-artifact://artifact/', '');
+    const id = url.replace('open-artifacts://artifact/', '');
     assert.equal(catalogRow(id)?.title, 'Made over MCP');
     const note1 = { type: 'note', x: 80, y: 80, w: 240, h: 120, text: 'Written over MCP', color: 'yellow' };
     const metaNow = await call('Artifact', { action: 'read', url, path: 'db/board/meta.json' });

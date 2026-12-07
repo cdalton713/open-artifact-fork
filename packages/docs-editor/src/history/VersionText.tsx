@@ -1,5 +1,5 @@
 /** A version's text, drawn read-only in the page's schema, with what it changed highlighted when asked. */
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import { EditorState } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useMemo, useRef } from 'react';

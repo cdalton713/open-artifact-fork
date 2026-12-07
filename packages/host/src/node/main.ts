@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 /**
- * `open-artifact-host`: the Node cloud host's command line.
+ * `open-artifacts-host`: the Node cloud host's command line.
  *
- *     open-artifact-host [serve]                         start the host (the default)
- *     open-artifact-host import <folder|zip> [--owner <email>]   add an artifact (owned by the owner-key owner, or <email>)
- *     open-artifact-host owner-key                       replace the owner key and print a fresh sign-in address
- *     open-artifact-host link-token --user <email> [--label <text>]   mint a Link refresh token for a computer's daemon
- *     open-artifact-host link-token --revoke <id>        revoke one
- *     open-artifact-host audit [--artifact <id>] [--actor <id>] [--action <prefix>] [--before <time>] [--limit <n>] [--json]
- *                                                        the audit log, newest first (site admins: GET /api/open-artifact.admin.audit)
- *     open-artifact-host plugin list|check               the site's plugins, and whether each can run
- *     open-artifact-host plugin role <artifact id> --as <email> [--json]   that person's role and what decided it
- *     open-artifact-host plugin add <use> [--config <json>] [--optional] [--disabled] [--timeout-ms <n>] [--cache-seconds <n>]
- *     open-artifact-host plugin remove|enable|disable <id or use>   change the list file (at the next restart)
- *     open-artifact-host plugin set <id or use> <setting>=<value>… [--secret <setting>=<ENV_NAME>] [--timeout-ms <n>] [--cache-seconds <n>] [--optional]
- *     open-artifact-host plugin unset <id or use> <setting>…         change an entry's settings, checked against the plugin
+ *     open-artifacts-host [serve]                         start the host (the default)
+ *     open-artifacts-host import <folder|zip> [--owner <email>]   add an artifact (owned by the owner-key owner, or <email>)
+ *     open-artifacts-host owner-key                       replace the owner key and print a fresh sign-in address
+ *     open-artifacts-host link-token --user <email> [--label <text>]   mint a Link refresh token for a computer's daemon
+ *     open-artifacts-host link-token --revoke <id>        revoke one
+ *     open-artifacts-host audit [--artifact <id>] [--actor <id>] [--action <prefix>] [--before <time>] [--limit <n>] [--json]
+ *                                                        the audit log, newest first (site admins: GET /api/open-artifacts.admin.audit)
+ *     open-artifacts-host plugin list|check               the site's plugins, and whether each can run
+ *     open-artifacts-host plugin role <artifact id> --as <email> [--json]   that person's role and what decided it
+ *     open-artifacts-host plugin add <use> [--config <json>] [--optional] [--disabled] [--timeout-ms <n>] [--cache-seconds <n>]
+ *     open-artifacts-host plugin remove|enable|disable <id or use>   change the list file (at the next restart)
+ *     open-artifacts-host plugin set <id or use> <setting>=<value>… [--secret <setting>=<ENV_NAME>] [--timeout-ms <n>] [--cache-seconds <n>] [--optional]
+ *     open-artifacts-host plugin unset <id or use> <setting>…         change an entry's settings, checked against the plugin
  *
- * Messages name the command as it was started (`invokedAs`): `open-artifact-host` through the bin link, else
+ * Messages name the command as it was started (`invokedAs`): `open-artifacts-host` through the bin link, else
  * `node <script>` (a source checkout; the Docker image's `node packages/host/src/node/main.ts`).
  *
  * Settings come from the environment: `HostConfig`'s (`OA_APP_ORIGIN`, `OA_CONTENT_ORIGIN`, `OA_SIGNING_KEYS`,
@@ -34,15 +34,15 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isPrivateNetworkHostName, OpenArtifactError } from '@open-artifact/protocol';
+import { isPrivateNetworkHostName, OpenArtifactsError } from '@openartifactsai/protocol';
 import { auditPage, type AuditPage } from '../core/app/audit.ts';
 import { accessExplanationText, explainAccess } from '../core/authz/explain.ts';
-import { archiveEntries, isTypeName, writeZip } from '@open-artifact/type-server';
+import { archiveEntries, isTypeName, writeZip } from '@openartifactsai/type-server';
 import { signInWith } from '../core/auth/accounts.ts';
 import { ensureOwnerKey, OWNER_KEY_ATTEMPTS, OWNER_KEY_HASH, OWNER_KEY_PROVIDER, OWNER_SUBJECT } from '../core/auth/owner-key.ts';
 import { SIGN_IN_PATH } from '../core/auth/routes.ts';
 import { newArtifactId, type Catalog } from '../core/catalog/catalog.ts';
-import { ConfigError, DEFAULT_APP_ORIGIN, parseConfig, sampleSummary } from '../core/config.ts';
+import { ConfigError, DEFAULT_APP_ORIGIN, parseConfig, sampleSummary, signInMethodsProblem } from '../core/config.ts';
 import { parseTrashDays } from '../core/catalog/trash.ts';
 import { LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from '../core/link/services.ts';
 import type { HostConfig } from '../core/types.ts';
@@ -57,7 +57,7 @@ import { createPlugins, type PluginDescription } from '../core/plugins/registry.
 import { pluginServices } from '../core/plugins/site.ts';
 import { changePluginList, invokedAs, loadSitePlugins } from './plugins.ts';
 
-/** This command as it was started (`open-artifact-host`, or `node …/main.ts` from a checkout or the Docker image). */
+/** This command as it was started (`open-artifacts-host`, or `node …/main.ts` from a checkout or the Docker image). */
 const CMD = invokedAs();
 
 type Env = Record<string, string | undefined>;
@@ -127,7 +127,7 @@ async function serve(env: Env): Promise<void> {
   const frames = host.rooms.frames;
   const pageHostsOnDemand = parsePageHostOnDemand(filled);
   const ask = internal ? await startTlsAsk({ config, catalog: host.catalog, ...internal, log, pageHostsOnDemand, ...(frames ? { pageHost: (name: string) => frames.pageHostAllowed(name) } : {}) }) : null;
-  log(`Open Artifact host ${HOST_VERSION} listening on ${host.listening}`);
+  log(`Open Artifacts host ${HOST_VERSION} listening on ${host.listening}`);
   log(`  app:     ${config.appOrigin}`);
   log(`  content: ${config.contentOrigin}${config.contentSameSite ? ' (same site as the app: OA_CONTENT_SAME_SITE)' : ''}`);
   log(`  data:   ${node.dataDir}`);
@@ -276,7 +276,7 @@ function options(args: string[], names: readonly string[], command: string): Rec
 /**
  * `link-token --user <email> [--label <text>]`: mints a Link refresh token for a person (made when missing, as
  * `import --owner` does), so a computer's daemon can be preset to sign in without a browser
- * (`OPEN_ARTIFACT_REMOTE_TOKEN`). The token is printed once, never stored in clear and never logged; it rotates on
+ * (`OPEN_ARTIFACTS_REMOTE_TOKEN`). The token is printed once, never stored in clear and never logged; it rotates on
  * first use, and the daemon's sign-in shows in the person's agent tokens, where it can be revoked.
  * `link-token --revoke <id>` revokes one. Both are written to the audit log (without the token).
  */
@@ -305,14 +305,14 @@ async function linkTokenCommand(env: Env, args: string[]): Promise<void> {
     const issued = await catalog.issueAgentToken({ userId, label, harness: null, scopes: [LINK_SCOPE], accessTtlMs: LINK_ACCESS_TTL_MS, refreshTtlMs: LINK_REFRESH_TTL_MS });
     await catalog.appendAudit({ actorKind: 'system', actorId: userId, action: 'link.token_issued', detail: { tokenId: issued.token.id, label, userId } });
     log(`A Link token for ${address} (${issued.token.id}) on the site at ${config.appOrigin}. It is shown this once; set it on the computer as`);
-    log(`  OPEN_ARTIFACT_REMOTE=${config.appOrigin}`);
-    log(`  OPEN_ARTIFACT_REMOTE_TOKEN=${issued.refreshToken}`);
+    log(`  OPEN_ARTIFACTS_REMOTE=${config.appOrigin}`);
+    log(`  OPEN_ARTIFACTS_REMOTE_TOKEN=${issued.refreshToken}`);
     // The address is this command's own environment's: without OA_APP_ORIGIN it is the default, which is the server's
     // only when the server runs without it too.
     if (!env.OA_APP_ORIGIN?.trim()) {
       log(`OA_APP_ORIGIN is not set here, so ${config.appOrigin} is only the default address, not necessarily the server's.`);
       log('Run this command with the same environment as the server (with Docker: `docker compose exec host …`), or replace');
-      log('OPEN_ARTIFACT_REMOTE above with the address people open the site at.');
+      log('OPEN_ARTIFACTS_REMOTE above with the address people open the site at.');
     }
     log(`It is good for one sign-in within ${Math.round(LINK_REFRESH_TTL_MS / 86_400_000)} days. Revoke it: ${CMD} link-token --revoke ${issued.token.id}`);
   } finally {
@@ -322,7 +322,7 @@ async function linkTokenCommand(env: Env, args: string[]): Promise<void> {
 
 /**
  * `audit [--artifact <id>] [--actor <id>] [--action <prefix>] [--before <time or next>] [--limit <n>] [--json]`: the
- * audit log, newest first (as `GET /api/open-artifact.admin.audit` answers a site admin). One line per entry, or the
+ * audit log, newest first (as `GET /api/open-artifacts.admin.audit` answers a site admin). One line per entry, or the
  * page as JSON with `--json`; `next` (when more follow) goes in `--before` for the next page.
  */
 async function auditCommand(env: Env, args: string[]): Promise<void> {
@@ -336,7 +336,7 @@ async function auditCommand(env: Env, args: string[]): Promise<void> {
     try {
       page = await auditPage(catalog, { ...given, ...(given.limit !== undefined ? { limit: Number(given.limit) } : {}) });
     } catch (error) {
-      if (error instanceof OpenArtifactError) throw new ConfigError('audit', error.message);
+      if (error instanceof OpenArtifactsError) throw new ConfigError('audit', error.message);
       throw error;
     }
     if (asJson) return console.log(JSON.stringify(page, null, 2));
@@ -374,6 +374,11 @@ async function pluginShow(env: Env, check: boolean): Promise<void> {
   const { loaded, source } = await loadSitePlugins(filled, node.dataDir);
   if (loaded.length === 0) {
     log(`No plugins (${source.text === undefined ? `no OA_PLUGINS and no ${source.source}` : `the list in ${source.source} is empty`}).`);
+    const problem = signInMethodsProblem(config, null);
+    if (problem) {
+      log(`The host would not start: OA_AUTH: ${problem}`);
+      if (check) process.exitCode = 1;
+    }
     return;
   }
   const { catalog, driver } = await openCatalog(node.dataDir, config);
@@ -381,10 +386,12 @@ async function pluginShow(env: Env, check: boolean): Promise<void> {
     const services = pluginServices({ catalog, config, version: HOST_VERSION, invalidateAccess: async () => undefined });
     const quiet: string[] = [];
     let described: PluginDescription[];
-    let failure: PluginConfigError | null = null;
+    let failure: PluginConfigError | ConfigError | null = null;
     try {
       const plugins = createPlugins({ plugins: loaded, env: filled, services, log: (line) => quiet.push(line) });
       described = plugins.describe();
+      const problem = signInMethodsProblem(config, plugins.size > 0 ? plugins : null);
+      if (problem) failure = new ConfigError('OA_AUTH', problem);
     } catch (error) {
       if (!(error instanceof PluginConfigError)) throw error;
       failure = error;
@@ -414,7 +421,7 @@ async function pluginShow(env: Env, check: boolean): Promise<void> {
 /**
  * `plugin role <artifact id> --as <email> [--json]`: the role that person has on the artifact, or would have once they
  * sign in, and what decided it: the host's own rule, then each plugin's `authz.role` (run with this environment's
- * settings, as the host runs them). The site admin's `GET /api/open-artifact.admin.access` answers the same.
+ * settings, as the host runs them). The site admin's `GET /api/open-artifacts.admin.access` answers the same.
  */
 async function pluginRole(env: Env, args: string[]): Promise<void> {
   const asJson = args.includes('--json');
@@ -492,7 +499,7 @@ export async function main(argv: string[] = process.argv.slice(2), env: Env = pr
   }
 }
 
-/** Whether this module is the program being run (directly, or through the `open-artifact-host` bin link). */
+/** Whether this module is the program being run (directly, or through the `open-artifacts-host` bin link). */
 function isMain(): boolean {
   try {
     return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -503,7 +510,7 @@ function isMain(): boolean {
 
 if (isMain()) {
   main().catch((error: unknown) => {
-    if (error instanceof ConfigError || error instanceof PluginConfigError) console.error(`open-artifact-host: ${error.message}`);
+    if (error instanceof ConfigError || error instanceof PluginConfigError) console.error(`open-artifacts-host: ${error.message}`);
     else console.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
     process.exit(1);
   });

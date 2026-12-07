@@ -10,7 +10,7 @@
  */
 
 import { useMemo } from 'react';
-import { CLAIM_FADE_MS, elementBounds, elementLayoutBox, shownTurn, unionBounds, type BoardElement, type Box, type ElementMeasures } from '@open-artifact/whiteboard-core';
+import { CLAIM_FADE_MS, elementBounds, elementLayoutBox, shownTurn, unionBounds, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';

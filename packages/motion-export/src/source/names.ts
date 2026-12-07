@@ -1,5 +1,5 @@
-import { FILM_NAME_PATTERN } from '@open-artifact/motion-core';
-import type { AssetMime, FontLicence, ModuleKind } from '@open-artifact/motion-core';
+import { FILM_NAME_PATTERN } from '@openartifactsai/motion-core';
+import type { AssetMime, FontLicence, ModuleKind } from '@openartifactsai/motion-core';
 
 const MODULE_EXTENSIONS: Readonly<Record<ModuleKind, RegExp>> = {
   js: /\.js$/i,

@@ -12,7 +12,7 @@
  * built-in player (player.ts) scales and plays the deck.
  */
 
-import { nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, videoEmbedUrl, type ImageNode } from '@open-artifact/slides-core';
+import { nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, videoEmbedUrl, type ImageNode } from '@openartifactsai/slides-core';
 import type { HtmlQuality } from '../exports.ts';
 import { BUILD_MS, slideStylesheet } from '../../render/css.ts';
 import { fontFaceRule } from '../../render/fonts.ts';
@@ -21,7 +21,7 @@ import { mountSlide, PAGE_RESET } from '../capture.ts';
 import { currentSourceDeck } from '../../state/deck.ts';
 import { elementMotion, readMotionRules } from '../motion.ts';
 import { buildSteps, TRANSITION_MS } from '../present.ts';
-import { blobToDataUrl, shrinkPicture } from '@open-artifact/export-kit';
+import { blobToDataUrl, shrinkPicture } from '@openartifactsai/export-kit';
 import { deckFontCss, deckText } from './fonts.ts';
 import { BROWSER_LIMIT } from './files.ts';
 import { linkToFit, picturesShrunkNote, shrinkToFit, stepsBelow } from './picture-fit.ts';
@@ -67,7 +67,7 @@ function shrinkEdge(step: HtmlPictureStep, shown: number): number {
 }
 
 /** What the markup holds in place of an inlined file until the page is put together. */
-const FILE_MARK = /data:,open-artifact-file-(\d+)/;
+const FILE_MARK = /data:,open-artifacts-file-(\d+)/;
 
 /** A file inlined in the page. */
 interface PageFile {
@@ -133,7 +133,7 @@ class Inliner {
       if (blob && (online === 'pictureOnline' || blob.size <= MAX_INLINE_CLIP)) {
         const data = blob === original ? await assets.dataUrl(src) : await blobToDataUrl(blob).catch(() => null);
         if (data) {
-          const file: PageFile = { mark: `data:,open-artifact-file-${this.files.length}`, src, link: absolute, data, bytes: data.length, uses: 0, shown: 0, online, slides: [] };
+          const file: PageFile = { mark: `data:,open-artifacts-file-${this.files.length}`, src, link: absolute, data, bytes: data.length, uses: 0, shown: 0, online, slides: [] };
           this.files.push(file);
           result = { url: file.mark, how: 'inlined', file };
         }
@@ -174,12 +174,12 @@ async function inlineStyle(el: Element, inliner: Inliner, slide: number, shown?:
 async function videoFrame(frame: HTMLElement, node: ImageNode, entry: ExportSlide, inliner: Inliner, job: ExportJob): Promise<void> {
   const video = node.video!;
   const poster = Array.from(frame.children).find((child): child is HTMLImageElement => child instanceof HTMLImageElement) ?? null;
-  frame.setAttribute('data-open-artifact-media', '');
-  frame.setAttribute('data-open-artifact-start', video.startOnClick ? 'click' : 'auto');
-  if (video.delay && !video.startOnClick) frame.setAttribute('data-open-artifact-delay', String(video.delay));
+  frame.setAttribute('data-open-artifacts-media', '');
+  frame.setAttribute('data-open-artifacts-start', video.startOnClick ? 'click' : 'auto');
+  if (video.delay && !video.startOnClick) frame.setAttribute('data-open-artifacts-delay', String(video.delay));
   if (video.src) {
     const clip = frame.ownerDocument.createElement('video');
-    clip.setAttribute('data-open-artifact-clip', '');
+    clip.setAttribute('data-open-artifacts-clip', '');
     clip.setAttribute('src', await inliner.url(video.src, entry.number, 'videoOnline'));
     clip.setAttribute('playsinline', '');
     clip.setAttribute('preload', 'auto');
@@ -198,7 +198,7 @@ async function videoFrame(frame: HTMLElement, node: ImageNode, entry: ExportSlid
   } else if (video.link) {
     const url = videoEmbedUrl(video.link);
     if (url) {
-      frame.setAttribute('data-open-artifact-hosted', url);
+      frame.setAttribute('data-open-artifacts-hosted', url);
       job.notes.add('hostedVideo', entry.number);
     }
   }
@@ -206,7 +206,7 @@ async function videoFrame(frame: HTMLElement, node: ImageNode, entry: ExportSlid
   if (video.startOnClick) {
     const button = frame.ownerDocument.createElement('button');
     button.type = 'button';
-    button.className = 'open-artifact-play';
+    button.className = 'open-artifacts-play';
     button.setAttribute('aria-label', 'Play video');
     button.innerHTML = PLAY_ICON;
     frame.appendChild(button);
@@ -226,7 +226,7 @@ async function slideMarkup(entry: ExportSlide, job: ExportJob, inliner: Inliner,
   const mounted = await mountSlide(slide, job.capture, false);
   try {
     const copy = mounted.root.cloneNode(true) as HTMLElement;
-    copy.setAttribute('data-open-artifact-mode', 'present');
+    copy.setAttribute('data-open-artifacts-mode', 'present');
     // Pictures and backgrounds.
     // The clone keeps the mounted slide's element order, so sizes read from the original.
     const shownImgs = Array.from(mounted.root.querySelectorAll('img'));
@@ -250,15 +250,15 @@ async function slideMarkup(entry: ExportSlide, job: ExportJob, inliner: Inliner,
       link.setAttribute('rel', 'noopener noreferrer');
     }
     // Embedded pages run again.
-    for (const still of Array.from(copy.querySelectorAll<HTMLElement>('.open-artifact-embed-still'))) {
-      const node = nodeAt(slide, parsePathKey(still.getAttribute('data-open-artifact-path') ?? ''));
+    for (const still of Array.from(copy.querySelectorAll<HTMLElement>('.open-artifacts-embed-still'))) {
+      const node = nodeAt(slide, parsePathKey(still.getAttribute('data-open-artifacts-path') ?? ''));
       if (node?.kind !== 'embed') continue;
       const frame = copy.ownerDocument.createElement('iframe');
-      for (const name of ['data-open-artifact-path', 'data-open-artifact-kind', 'style']) {
+      for (const name of ['data-open-artifacts-path', 'data-open-artifacts-kind', 'style']) {
         const value = still.getAttribute(name);
         if (value !== null) frame.setAttribute(name, value);
       }
-      frame.className = still.className.replace(/\bopen-artifact-embed-still\b/, '').trim();
+      frame.className = still.className.replace(/\bopen-artifacts-embed-still\b/, '').trim();
       frame.setAttribute('title', 'Embedded page');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.setAttribute('loading', 'lazy');
@@ -268,26 +268,26 @@ async function slideMarkup(entry: ExportSlide, job: ExportJob, inliner: Inliner,
       still.replaceWith(frame);
     }
     // Videos.
-    for (const frame of Array.from(copy.querySelectorAll<HTMLElement>('[data-open-artifact-kind="image"]'))) {
-      const node = nodeAt(slide, parsePathKey(frame.getAttribute('data-open-artifact-path') ?? ''));
+    for (const frame of Array.from(copy.querySelectorAll<HTMLElement>('[data-open-artifacts-kind="image"]'))) {
+      const node = nodeAt(slide, parsePathKey(frame.getAttribute('data-open-artifacts-path') ?? ''));
       if (node?.kind === 'image' && node.video) await videoFrame(frame, node, entry, inliner, job);
     }
     // Pinned children: ids for magic move, effects for builds.
     for (const el of Array.from(copy.children)) {
-      const key = el.getAttribute('data-open-artifact-path') ?? '';
+      const key = el.getAttribute('data-open-artifacts-path') ?? '';
       if (!/^\d+$/.test(key)) continue;
       const node = slide.children[Number(key)];
       if (!node) continue;
-      if (node.id) el.setAttribute('data-open-artifact-id', node.id);
-      if (node.buildIn) el.setAttribute('data-open-artifact-in', node.buildIn.effect);
-      if (node.buildOut) el.setAttribute('data-open-artifact-out', node.buildOut.effect);
+      if (node.id) el.setAttribute('data-open-artifacts-id', node.id);
+      if (node.buildIn) el.setAttribute('data-open-artifacts-in', node.buildIn.effect);
+      if (node.buildOut) el.setAttribute('data-open-artifacts-out', node.buildOut.effect);
     }
     let keyframes = '';
     if (slide.motion) {
       const motion = slide.motion;
       const fragments = new Set(motion.fragments.map(fragment => fragment.origin));
-      for (const element of [copy, ...copy.querySelectorAll<HTMLElement>('[data-open-artifact-path]')]) {
-        const node = element === copy ? undefined : nodeAt(slide, parsePathKey(element.dataset.openArtifactPath ?? ''));
+      for (const element of [copy, ...copy.querySelectorAll<HTMLElement>('[data-open-artifacts-path]')]) {
+        const node = element === copy ? undefined : nodeAt(slide, parsePathKey(element.dataset.openArtifactsPath ?? ''));
         const origin = element === copy ? 0 : node?.origin;
         if (origin === undefined) continue;
         if (fragments.has(origin)) element.dataset.fragment = String(origin);
@@ -372,7 +372,7 @@ export async function exportHtml(job: ExportJob, options: { quality: HtmlQuality
     job.begin(entry.number);
     const { html, plan, keyframes } = await slideMarkup(entry, job, inliner, rules);
     if (keyframes) motionCss.push(keyframes);
-    frames.push(`<section class="open-artifact-frame${index === 0 ? ' open-artifact-on' : ''}" aria-roledescription="slide" aria-label="Slide ${index + 1}">${html}</section>`);
+    frames.push(`<section class="open-artifacts-frame${index === 0 ? ' open-artifacts-on' : ''}" aria-roledescription="slide" aria-label="Slide ${index + 1}">${html}</section>`);
     plans.push(plan);
     job.progress(index + 1);
     await breathe();
@@ -384,16 +384,16 @@ ${READER_CSS}`;
   const page =
     '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-    '<meta name="generator" content="Open Artifact">\n' +
+    '<meta name="generator" content="Open Artifacts">\n' +
     `<script>${TEXT_SCALE_SCRIPT}</script>\n` +
     `<title>${escapeHtml(job.title)}</title>\n` +
     `${fonts}\n` +
     `<style>${PAGE_RESET}\n${slideStylesheet()}\n${PLAYER_CSS.replaceAll('1920px', `${SLIDE_WIDTH}px`)}\n${readerStyle}\n${motionCss.join('\n').replace(/<\/style/gi, '<\\/style')}</style>\n` +
-    `<noscript><style>${readerStyle.replaceAll('html.open-artifact-reader', 'html').replaceAll('.open-artifact-reader ', '')}</style></noscript>\n` +
+    `<noscript><style>${readerStyle.replaceAll('html.open-artifacts-reader', 'html').replaceAll('.open-artifacts-reader ', '')}</style></noscript>\n` +
     '</head>\n<body>\n' +
-    `<main class="open-artifact-deck" aria-roledescription="slide deck" aria-label="${escapeHtml(job.title)}">\n${frames.join('\n')}\n</main>\n` +
-    '<div class="open-artifact-hud" aria-hidden="true"></div>\n' +
-    `<script type="application/json" id="open-artifact-plan">${plan}</script>\n` +
+    `<main class="open-artifacts-deck" aria-roledescription="slide deck" aria-label="${escapeHtml(job.title)}">\n${frames.join('\n')}\n</main>\n` +
+    '<div class="open-artifacts-hud" aria-hidden="true"></div>\n' +
+    `<script type="application/json" id="open-artifacts-plan">${plan}</script>\n` +
     `<script>${PLAYER_SCRIPT.replace('var W = 1920', `var W = ${SLIDE_WIDTH}`)}</script>\n` +
     '</body>\n</html>\n';
   // Text and marks alternate; the page is put together from parts, so it never needs one string as large as the file.

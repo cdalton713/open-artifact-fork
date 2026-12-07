@@ -1,5 +1,5 @@
-import type { FilmShapeId } from '@open-artifact/motion-core';
-import { joinWithAnd } from '@open-artifact/motion-core';
+import type { FilmShapeId } from '@openartifactsai/motion-core';
+import { joinWithAnd } from '@openartifactsai/motion-core';
 
 export const ORIGINAL = 'Original';
 export const versionNumber = (n: number): string => `Version ${n}`;

@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import {
   detachClipSound,
   detachSoundBlocker,
@@ -13,7 +13,7 @@ import {
   restoreDetachedSound,
   type ClipSoundUse,
   type LaidItem,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import { changeLaid, laidBlock, laidNow, laidParts, selectLaid } from './state.ts';
 import { detachedAndMoved, type ClipSoundRowItem } from './model.ts';

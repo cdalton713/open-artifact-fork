@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { isStageToHost } from '../src/protocol.ts';
 import { captionCues } from '../src/runtime/captions.ts';
 import { languageTag } from '../src/runtime/clips.ts';

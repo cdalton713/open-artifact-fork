@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
 import { Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { announce } from '@open-artifact/editor-kit';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
 import { seekTo, setLoop, togglePlay } from '../engine/actions.ts';
 import { selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

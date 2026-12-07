@@ -32,7 +32,7 @@ import {
   type ResolvedEntry,
   type ToolCallResult,
   type TypesResponse,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { remoteOf } from '../src/harness-embed.ts';
@@ -61,7 +61,7 @@ test('remoteOf: the type origin, plus the page origin when it differs and is not
 });
 
 test('localPathIn: absolute paths under home or the root, or existing, are found; pointers and text are not', () => {
-  const root = tempDir('open-artifact-root-');
+  const root = tempDir('open-artifacts-root-');
   assert.deepEqual(localPathIn({ file: join(homedir(), 'notes.txt') }, 'args', root), { at: 'args.file', path: join(homedir(), 'notes.txt') });
   assert.deepEqual(localPathIn({ list: [{ src: `file://${join(root, 'a.png')}` }] }, 'args', root)?.at, 'args.list[0].src');
   assert.equal(localPathIn({ pointer: '/blocks/0', text: 'see /Users/x', root: '/' }, 'args', root), null);
@@ -83,7 +83,7 @@ let trapPort = 0;
 const trapped: string[] = [];
 
 function addType(id: string, manifest: Record<string, unknown>): void {
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, id);
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: id, ...manifest }));
 }
@@ -103,15 +103,15 @@ before(async () => {
       got.push({ method: req.method ?? 'GET', path, headers: { ...req.headers }, raw, body });
       const send = (status: number, out: unknown): void => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
       const bounce = (): void => void res.writeHead(307, { Location: `http://127.0.0.1:${trapPort}/took${path}` }).end();
-      if (path === '/b/__open-artifact/open') return send(200, { url: `http://0.0.0.0:${port}/b/page` });
-      if (path === '/b/__open-artifact/actions' && req.method === 'GET') return send(200, { actions: [{ name: 'go', title: 'Go', effect: 'read' }] });
-      if (path === '/b/__open-artifact/actions/go' || path === '/b/__open-artifact/archive') return bounce();
-      if (path === '/r/__open-artifact/actions/big') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(`{"pad":"${'x'.repeat(REMOTE_ANSWER_MAX)}"}`);
-      if (path === '/r/__open-artifact/share') return send(200, { lan: false, addresses: [], links: {} });
-      if (path === '/r/__open-artifact/archive') return void res.writeHead(200, { 'Content-Type': 'application/zip' }).end('PK');
-      if (path === '/r/__open-artifact/health') return send(200, { openArtifact: 1, type: 'remotetype' });
-      if (path === '/r/__open-artifact/open') return send(200, { url: `http://0.0.0.0:${port}/r/page/${String(body?.id)}` });
-      if (path === '/r/__open-artifact/actions' && req.method === 'GET') {
+      if (path === '/b/__open-artifacts/open') return send(200, { url: `http://0.0.0.0:${port}/b/page` });
+      if (path === '/b/__open-artifacts/actions' && req.method === 'GET') return send(200, { actions: [{ name: 'go', title: 'Go', effect: 'read' }] });
+      if (path === '/b/__open-artifacts/actions/go' || path === '/b/__open-artifacts/archive') return bounce();
+      if (path === '/r/__open-artifacts/actions/big') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(`{"pad":"${'x'.repeat(REMOTE_ANSWER_MAX)}"}`);
+      if (path === '/r/__open-artifacts/share') return send(200, { lan: false, addresses: [], links: {} });
+      if (path === '/r/__open-artifacts/archive') return void res.writeHead(200, { 'Content-Type': 'application/zip' }).end('PK');
+      if (path === '/r/__open-artifacts/health') return send(200, { openArtifacts: 1, type: 'remotetype' });
+      if (path === '/r/__open-artifacts/open') return send(200, { url: `http://0.0.0.0:${port}/r/page/${String(body?.id)}` });
+      if (path === '/r/__open-artifacts/actions' && req.method === 'GET') {
         return send(200, {
           actions: [
             { name: 'stamp', title: 'Stamp', effect: 'read', schema: { type: 'object', properties: { text: { type: 'string' }, file: { type: 'string' } } } },
@@ -119,7 +119,7 @@ before(async () => {
           ],
         });
       }
-      if (path === '/r/__open-artifact/actions/stamp') return send(200, { stamped: true });
+      if (path === '/r/__open-artifacts/actions/stamp') return send(200, { stamped: true });
       send(404, { code: 'not_found', message: path });
     });
   });
@@ -138,9 +138,9 @@ before(async () => {
   addType('downtype', { description: 'Stamps things, on a computer that is off.', intents: ['stamp sheet'], entry: { url: `http://0.0.0.0:${downPort}/d/{id}` } });
   addType('webtype', { description: 'A page on the web.', entry: { url: 'https://types.example.com/w/{id}' } });
   addType('neartype', { description: 'A page on this computer.', entry: { url: `http://127.0.0.1:${port}/n/{id}` } });
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   writeFileSync(join(shellDir, 'index.html'), '<!doctype html><title>shell</title>');
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -150,7 +150,7 @@ after(() => {
   trap.close();
 });
 
-const caller = (session: string) => ({ harness: 'remote-app', session, workspace: tempDir('open-artifact-ws-') });
+const caller = (session: string) => ({ harness: 'remote-app', session, workspace: tempDir('open-artifacts-ws-') });
 const call = (name: string, args: Record<string, unknown>, who = caller('r0')) => api<ToolCallResult>(state, 'tools.call', { name, arguments: args, caller: who });
 
 test('types list, Library types and quickstart say remote and origin', async () => {
@@ -162,7 +162,7 @@ test('types list, Library types and quickstart say remote and origin', async () 
   assert.equal(byId.get('neartype')?.remote, false);
   assert.equal(byId.get('neartype')?.origin, undefined);
 
-  const library = (await (await fetch(`${state.url}/api/open-artifact.types`)).json()) as TypesResponse;
+  const library = (await (await fetch(`${state.url}/api/open-artifacts.types`)).json()) as TypesResponse;
   const view = library.types.find((t) => t.id === 'webtype')!;
   assert.equal(view.remote, true);
   assert.equal(view.origin, 'https://types.example.com');
@@ -201,7 +201,7 @@ test('tools.list and MCP tools/list: remoteActions, and openWorldHint true while
 
 test('a remote type gets no path: open and actions leave out root; a path argument is refused before anything is sent', async () => {
   const who = caller('r1');
-  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/remotetype', title: 'Remote one' }, who);
+  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/remotetype', title: 'Remote one' }, who);
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const id = artifactIdOf(String(made.url))!;
   const actions = made.actions as Array<{ name: string; remote?: boolean }>;
@@ -214,10 +214,10 @@ test('a remote type gets no path: open and actions leave out root; a path argume
 
   const stamped = await call('Artifact', { action: 'call', url: made.url, name: 'stamp', args: { text: 'hello' } }, who);
   assert.equal(stamped.error, undefined, JSON.stringify(stamped.error));
-  const open = await until(() => got.find((r) => r.path === '/r/__open-artifact/open' && r.body?.id === id));
+  const open = await until(() => got.find((r) => r.path === '/r/__open-artifacts/open' && r.body?.id === id));
   assert.equal(open.body!.root, undefined, 'no folder path in the open request');
   assert.equal(open.body!.title, 'Remote one', 'the title is sent');
-  const action = got.find((r) => r.path === '/r/__open-artifact/actions/stamp')!;
+  const action = got.find((r) => r.path === '/r/__open-artifacts/actions/stamp')!;
   assert.deepEqual(action.body, { id, args: { text: 'hello' } }, 'the id and the arguments, nothing else');
   for (const request of got) assert.ok(!JSON.stringify(request.body ?? {}).includes(homedir()), `${request.path} carries no home path`);
 
@@ -229,7 +229,7 @@ test('a remote type gets no path: open and actions leave out root; a path argume
 });
 
 test('creating a remote type whose address does not answer fails saying where and what happened', async () => {
-  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/downtype', title: 'Down' });
+  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/downtype', title: 'Down' });
   assert.equal(made.error?.code, 'server_failed');
   assert.ok(made.error!.message.includes(`lives at http://0.0.0.0:${downPort}, on another computer, and http://0.0.0.0:${downPort}/d/ could not be reached (ECONNREFUSED`), made.error!.message);
   assert.match(made.error!.fix ?? '', /remote is false/);
@@ -274,25 +274,25 @@ test('commands.list entries say remote and origin', async () => {
 
 test('a remote type that redirects is never followed: a POST action and the archive GET fail naming its address', async () => {
   const who = caller('b1');
-  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/bouncetype', title: 'Bounce' }, who);
+  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/bouncetype', title: 'Bounce' }, who);
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const id = artifactIdOf(String(made.url))!;
 
   const went = await call('Artifact', { action: 'call', url: made.url, name: 'go', args: { text: 'secret words' } }, who);
   assert.equal(went.error?.code, 'server_failed');
-  assert.ok(went.error!.message.includes(`http://0.0.0.0:${port}/b/__open-artifact/actions/go answered with a redirect (307)`), went.error!.message);
+  assert.ok(went.error!.message.includes(`http://0.0.0.0:${port}/b/__open-artifacts/actions/go answered with a redirect (307)`), went.error!.message);
   assert.ok(!went.error!.message.includes(String(trapPort)), 'the target is not named');
 
-  const zip = await fetch(`${state.url}/api/open-artifact.artifact.archive?id=${id}`, { headers: { origin: state.url } });
+  const zip = await fetch(`${state.url}/api/open-artifacts.artifact.archive?id=${id}`, { headers: { origin: state.url } });
   const said = (await zip.json()) as { code?: string; message?: string };
   assert.equal(said.code, 'server_failed', JSON.stringify(said));
-  assert.ok(said.message?.includes(`http://0.0.0.0:${port}/b/__open-artifact/archive answered with a redirect (307)`), said.message);
+  assert.ok(said.message?.includes(`http://0.0.0.0:${port}/b/__open-artifacts/archive answered with a redirect (307)`), said.message);
   assert.deepEqual(trapped, [], 'the listener the redirects point at heard nothing');
 });
 
 test('an answer from a remote type past the cap is refused', async () => {
   const who = caller('big1');
-  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/remotetype', title: 'Big one' }, who);
+  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/remotetype', title: 'Big one' }, who);
   const big = await call('Artifact', { action: 'call', url: made.url, name: 'big', args: {} }, who);
   assert.equal(big.error?.code, 'server_failed');
   assert.match(big.error!.message, /answered more than 32 MiB/);
@@ -300,14 +300,14 @@ test('an answer from a remote type past the cap is refused', async () => {
 
 test('no credentials reach a remote type: no Authorization header, no daemon token, on any call', async () => {
   const who = caller('cred1');
-  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/remotetype', title: 'Creds' }, who);
+  const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/remotetype', title: 'Creds' }, who);
   const id = artifactIdOf(String(made.url))!;
   await call('Artifact', { action: 'call', url: made.url, name: 'stamp', args: { text: 'x' } }, who);
   await call('ArtifactData', { action: 'list', url: made.url, collection: 'things' }, who);
-  await fetch(`${state.url}/api/open-artifact.artifact.share?id=${id}`, { headers: { origin: state.url } });
-  await fetch(`${state.url}/api/open-artifact.artifact.archive?id=${id}`, { headers: { origin: state.url } });
+  await fetch(`${state.url}/api/open-artifacts.artifact.share?id=${id}`, { headers: { origin: state.url } });
+  await fetch(`${state.url}/api/open-artifacts.artifact.archive?id=${id}`, { headers: { origin: state.url } });
   const seen = new Set(got.map((r) => r.path.replace(/^\/[a-z]\//, '/')));
-  for (const route of ['/__open-artifact/open', '/__open-artifact/actions', '/__open-artifact/actions/stamp', '/__open-artifact/actions/open-artifact.db.read', '/__open-artifact/share', '/__open-artifact/archive']) {
+  for (const route of ['/__open-artifacts/open', '/__open-artifacts/actions', '/__open-artifacts/actions/stamp', '/__open-artifacts/actions/open-artifacts.db.read', '/__open-artifacts/share', '/__open-artifacts/archive']) {
     assert.ok(seen.has(route), `${route} was called (${[...seen].join(', ')})`);
   }
   for (const request of got) {

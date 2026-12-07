@@ -7,7 +7,7 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
               "hook",
               "SessionStart",
               "--harness",
@@ -25,7 +25,7 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
               "hook",
               "UserPromptSubmit",
               "--harness",
@@ -43,7 +43,7 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
               "hook",
               "Stop",
               "--harness",

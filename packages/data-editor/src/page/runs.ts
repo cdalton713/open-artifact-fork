@@ -1,4 +1,4 @@
-import type { DashboardContent, Dataset, DatasetRun, FailureStatus, Parameters, ToolCall } from '@open-artifact/data-core';
+import type { DashboardContent, Dataset, DatasetRun, FailureStatus, Parameters, ToolCall } from '@openartifactsai/data-core';
 import {
   MAX_ERROR_MESSAGE_CHARACTERS,
   getDatasetParameterNames,
@@ -7,7 +7,7 @@ import {
   parameterValuesEqual,
   sanitizeText,
   summarizeToolCallChain,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { getDatasetLoadKey, isFailedDatasetRun } from '../data/query-store.ts';
 import type { PageFault } from './faults.ts';
 import type { SourceMarkIssue } from './sources.ts';

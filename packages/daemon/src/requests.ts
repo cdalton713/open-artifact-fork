@@ -21,7 +21,7 @@
 
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@open-artifact/protocol';
+import { ARTIFACT_ID, isRequestSettled, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
 import { ensureDir, files, readJson, writeJson } from './paths.ts';
 
 /** What the ledger reads of a message: the artifact it is about, the items it carries, and when it was sent. */

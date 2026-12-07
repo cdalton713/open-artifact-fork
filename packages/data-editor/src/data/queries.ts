@@ -56,7 +56,7 @@ import {
   type UnknownRecord,
   type UnwrappedLoaderOutput,
   type WordedMessage,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import type { McpToolClient } from './mcp.ts';
 import { getToolCacheGcTime } from './tool-cache.ts';
 import { cloneJsonData, errorToMessage, getErrorCode, isNonDataConnector, joinAlternatives, parseJsonOrText, stableStringify } from './util.ts';

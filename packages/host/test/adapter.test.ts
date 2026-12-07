@@ -6,7 +6,7 @@ import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { Router, json, readBody, readJson, serializeCookie, type BaseCtx } from '../src/core/http.ts';
 import type { SqlDriver } from '../src/core/types.ts';
-import { LINK_API_PREFIX } from '@open-artifact/protocol';
+import { LINK_API_PREFIX } from '@openartifactsai/protocol';
 import { APP_MAX_BODY_BYTES } from '../src/core/app/routes.ts';
 import { LINK_MAX_BODY_BYTES } from '../src/core/link/services.ts';
 import { nodeHandler } from '../src/node/adapter.ts';
@@ -109,7 +109,7 @@ test('a body over the cap is refused with too_large, by length or while streamin
 test('the cap may depend on the request: the Link routes take what link.hello advertises, others the app cap', async () => {
   assert.equal(maxBodyBytesOf(`${LINK_API_PREFIX}files`), Math.max(LINK_MAX_BODY_BYTES, APP_MAX_BODY_BYTES));
   assert.ok(maxBodyBytesOf(`${LINK_API_PREFIX}files?id=art_x`) >= LINK_MAX_BODY_BYTES);
-  assert.equal(maxBodyBytesOf('/api/open-artifact.artifact.import'), APP_MAX_BODY_BYTES);
+  assert.equal(maxBodyBytesOf('/api/open-artifacts.artifact.import'), APP_MAX_BODY_BYTES);
   assert.equal(maxBodyBytesOf(undefined), APP_MAX_BODY_BYTES);
   // Per request: /count takes 1500 bytes under one cap and refuses them under the other.
   await withServer(async (base) => {

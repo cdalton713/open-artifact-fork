@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type Block, type DocState, applyOps, isAtom, walk } from '@open-artifact/docs-core';
+import { type Block, type DocState, applyOps, isAtom, walk } from '@openartifactsai/docs-core';
 import { describeParts, describeSuggestion, quote, sentenceText, suggestionParts } from '../src/suggest/summary.ts';
 
 const session = { sess: 's1', next: 1 };

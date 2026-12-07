@@ -21,7 +21,7 @@ import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronRight } from 'lucide-react';
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
-import type { ChromeDraw, ShellConnection } from '@open-artifact/runtime';
+import type { ChromeDraw, ShellConnection } from '@openartifactsai/runtime';
 import {
   ariaPressed,
   cn,
@@ -33,7 +33,7 @@ import {
   swallowFollowUpClicks,
   useMenuShortcutPopup,
   type KeyChord,
-} from '@open-artifact/ui';
+} from '@openartifactsai/ui';
 import { menuFit } from './menu-fit.ts';
 
 /** A floating chrome card. */

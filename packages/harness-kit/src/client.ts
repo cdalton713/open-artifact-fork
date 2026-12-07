@@ -8,7 +8,8 @@
 import {
   HARNESS_PATH,
   HARNESS_SUBPROTOCOL,
-  OpenArtifactError,
+  LEGACY_HARNESS_SUBPROTOCOL,
+  OpenArtifactsError,
   PendingCalls,
   PROTOCOL_MAX,
   PROTOCOL_MIN,
@@ -31,8 +32,9 @@ import {
   type ToolCallResult,
   type ToolDefinition,
   rpcErrorCode,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { ensureDaemon, readDaemon, type EnsureDaemonOptions } from './daemon.ts';
+import { envValue } from './legacy.ts';
 
 /**
  * Connection state reported to {@link HarnessClientOptions.onState}: `disconnected` when the connection dropped (the
@@ -45,7 +47,7 @@ export type HarnessConnectionState = 'connected' | 'disconnected' | 'stopped';
  * What a handler returns to send no answer at all (a `sample.create` round the daemon cancelled: the daemon has stopped
  * waiting for it, and an answer would only be noise).
  */
-export const NO_REPLY: unique symbol = Symbol('open-artifact.no-reply');
+export const NO_REPLY: unique symbol = Symbol('open-artifacts.no-reply');
 
 /** Handlers for the daemon's calls, as {@link HarnessClientOptions.handlers} takes them: each may answer {@link NO_REPLY}. */
 export type ClientCallHandlers = {
@@ -64,7 +66,7 @@ export interface HarnessClientOptions {
   hello?: HelloExtras;
   /**
    * Answers the daemon's calls (`wake.deliver`, `host.open`, `shell.event`, `sample.create`). A handler that throws an
-   * `OpenArtifactError` answers its `code` in `error.data`; any other throw answers a bare server error.
+   * `OpenArtifactsError` answers its `code` in `error.data`; any other throw answers a bare server error.
    */
   handlers?: DaemonCallHandlers | ClientCallHandlers;
   /** Takes events; when set, the client subscribes after connecting. */
@@ -149,9 +151,9 @@ export class HarnessClient {
    * starting the daemon: {@link resume} first.
    */
   connect(): Promise<HelloResult> {
-    if (this.closed) return Promise.reject(new OpenArtifactError('disconnected', 'The open-artifact client is closed.'));
+    if (this.closed) return Promise.reject(new OpenArtifactsError('disconnected', 'The open-artifacts client is closed.'));
     if (this.halted) {
-      return Promise.reject(new OpenArtifactError('disconnected', 'The open-artifact daemon was stopped by this app.', { fix: 'Start it again (harness.daemon.start()).' }));
+      return Promise.reject(new OpenArtifactsError('disconnected', 'The open-artifacts daemon was stopped by this app.', { fix: 'Start it again (harness.daemon.start()).' }));
     }
     if (this.ready) return this.ready;
     this.ready = this.open().catch((error: unknown) => {
@@ -163,14 +165,15 @@ export class HarnessClient {
 
   private async open(): Promise<HelloResult> {
     const daemon = this.options.daemon ?? {};
-    const state = this.options.autoStart === false ? await readDaemon(daemon.home ?? daemon.env?.OPEN_ARTIFACT_HOME) : await ensureDaemon(daemon);
-    if (!state) throw new OpenArtifactError('no_daemon', 'No open-artifact daemon is running.');
+    const state = this.options.autoStart === false ? await readDaemon(daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME')) : await ensureDaemon(daemon);
+    if (!state) throw new OpenArtifactsError('no_daemon', 'No open-artifacts daemon is running.');
     this.state = state;
-    const ws = new WebSocket(`${state.url.replace(/^http/, 'ws')}${HARNESS_PATH}`, [HARNESS_SUBPROTOCOL]);
+    // The older subprotocol too, second: a daemon from before the rename accepts only that one; a current one picks the first.
+    const ws = new WebSocket(`${state.url.replace(/^http/, 'ws')}${HARNESS_PATH}`, [HARNESS_SUBPROTOCOL, LEGACY_HARNESS_SUBPROTOCOL]);
     this.ws = ws;
     await new Promise<void>((resolveOpen, rejectOpen) => {
       ws.addEventListener('open', () => resolveOpen(), { once: true });
-      ws.addEventListener('error', () => rejectOpen(new OpenArtifactError('connect_failed', 'Could not connect to the open-artifact daemon.')), { once: true });
+      ws.addEventListener('error', () => rejectOpen(new OpenArtifactsError('connect_failed', 'Could not connect to the open-artifacts daemon.')), { once: true });
     });
     ws.addEventListener('message', (event) => void this.onMessage(String(event.data), ws));
     ws.addEventListener('close', () => this.onClose(ws));
@@ -201,7 +204,7 @@ export class HarnessClient {
     // A reconnect attaches the sessions again.
     for (const params of [...this.attached.values()]) {
       const result = await this.call('session.attach', params).catch((error: Error) => {
-        this.options.log?.(`open-artifact attach ${params.session ?? params.workspace}: ${error.message}`);
+        this.options.log?.(`open-artifacts attach ${params.session ?? params.workspace}: ${error.message}`);
         return null;
       });
       // Not awaited: handing over what waited may start turns, and the connection is ready before that.
@@ -209,7 +212,7 @@ export class HarnessClient {
       if (result && onReattach) {
         void Promise.resolve()
           .then(() => onReattach(params, result))
-          .catch((error: Error) => this.options.log?.(`open-artifact reattach: ${error.message}`));
+          .catch((error: Error) => this.options.log?.(`open-artifacts reattach: ${error.message}`));
       }
     }
     return hello;
@@ -217,7 +220,7 @@ export class HarnessClient {
 
   private onClose(ws: WebSocket): void {
     if (this.ws !== ws) return;
-    this.pending.rejectAll(() => new OpenArtifactError('disconnected', 'The open-artifact daemon went away.'));
+    this.pending.rejectAll(() => new OpenArtifactsError('disconnected', 'The open-artifacts daemon went away.'));
     const wasUp = !!this.hello;
     this.ready = null;
     this.ws = null;
@@ -240,7 +243,7 @@ export class HarnessClient {
       if (this.closed || this.halted || this.holding > 0 || this.connected) return;
       this.connect().catch((error: unknown) => {
         this.failures++;
-        this.options.log?.(`open-artifact reconnect: ${(error as Error).message}`);
+        this.options.log?.(`open-artifacts reconnect: ${(error as Error).message}`);
         // A socket that opened and then closed has scheduled the next try already.
         this.reconnect();
       });
@@ -261,7 +264,7 @@ export class HarnessClient {
       if (!this.pending.has(id)) return;
       if (message.error) {
         const data = message.error.data ?? {};
-        this.pending.reject(id, new OpenArtifactError(data.code ?? String(message.error.code), message.error.message, data.fix ? { fix: data.fix } : {}));
+        this.pending.reject(id, new OpenArtifactsError(data.code ?? String(message.error.code), message.error.message, data.fix ? { fix: data.fix } : {}));
       } else this.pending.resolve(id, message.result);
       return;
     }
@@ -269,7 +272,7 @@ export class HarnessClient {
       try {
         this.options.onEvent?.(message.params as HarnessEvent);
       } catch (error) {
-        this.options.log?.(`open-artifact event: ${(error as Error)?.message ?? error}`);
+        this.options.log?.(`open-artifacts event: ${(error as Error)?.message ?? error}`);
       }
       return;
     }
@@ -278,7 +281,7 @@ export class HarnessClient {
       try {
         (this.options.onNotification as ((method: string, params: unknown) => void) | undefined)?.(message.method, message.params ?? {});
       } catch (error) {
-        this.options.log?.(`open-artifact ${message.method}: ${(error as Error)?.message ?? error}`);
+        this.options.log?.(`open-artifacts ${message.method}: ${(error as Error)?.message ?? error}`);
       }
       return;
     }
@@ -296,7 +299,7 @@ export class HarnessClient {
       if (result === NO_REPLY) return;
       reply({ jsonrpc: '2.0', id: message.id, result: result ?? null });
     } catch (error) {
-      if (error instanceof OpenArtifactError) {
+      if (error instanceof OpenArtifactsError) {
         reply({ jsonrpc: '2.0', id: message.id, error: { code: rpcErrorCode(error.code), message: error.message, data: error.toJSON() } });
       } else reply({ jsonrpc: '2.0', id: message.id, error: { code: RPC_ERRORS.server, message: (error as Error)?.message ?? String(error) } });
     }
@@ -319,7 +322,7 @@ export class HarnessClient {
   /** Calls a daemon method on the current connection (without connecting). */
   private call<M extends keyof AdapterToDaemon>(method: M, params: AdapterToDaemon[M]['params']): Promise<AdapterToDaemon[M]['result']> {
     const id = `a${this.nextId++}`;
-    if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new OpenArtifactError('disconnected', 'Not connected to the open-artifact daemon.'));
+    if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new OpenArtifactsError('disconnected', 'Not connected to the open-artifacts daemon.'));
     // No deadline: the call waits for its answer or for the connection to drop.
     const answer = this.pending.wait(id) as Promise<AdapterToDaemon[M]['result']>;
     try {
@@ -386,7 +389,7 @@ export class HarnessClient {
    * again. When `work` fails the client goes back to reconnecting by itself.
    */
   async across<T>(work: () => Promise<T>): Promise<{ result: T; hello: HelloResult }> {
-    if (this.closed) throw new OpenArtifactError('disconnected', 'The open-artifact client is closed.');
+    if (this.closed) throw new OpenArtifactsError('disconnected', 'The open-artifacts client is closed.');
     // Asked for a daemon again: a stopped client connects once the work is done.
     this.halted = false;
     this.holding++;
@@ -427,7 +430,7 @@ export class HarnessClient {
    * after `work`. When `work` fails the client goes back to reconnecting by itself.
    */
   async halt<T>(work: () => Promise<T>): Promise<T> {
-    if (this.closed) throw new OpenArtifactError('disconnected', 'The open-artifact client is closed.');
+    if (this.closed) throw new OpenArtifactsError('disconnected', 'The open-artifacts client is closed.');
     const was = this.halted;
     this.halted = true;
     clearTimeout(this.retry);

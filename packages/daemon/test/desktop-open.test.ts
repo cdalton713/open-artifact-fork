@@ -1,7 +1,7 @@
 /**
  * "Open agents' artifacts in the app" (`settings.json`'s `openInDesktop`, `desktop.settings`): the step that would open
- * this computer's browser for an agent's `Artifact open` goes to Open Artifact Desktop instead: its adapter when it is
- * connected, else the app started with the artifact's `open-artifact://` link (an injected launcher here), else the
+ * this computer's browser for an agent's `Artifact open` goes to Open Artifacts Desktop instead: its adapter when it is
+ * connected, else the app started with the artifact's `open-artifacts://` link (an injected launcher here), else the
  * browser. Off (the default), nothing changes; hosts that show pages themselves are not affected; only the person
  * turns it on.
  */
@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { HARNESS_PATH, HARNESS_SUBPROTOCOL, type DaemonState, type SessionRef } from '@open-artifact/protocol';
+import { HARNESS_PATH, HARNESS_SUBPROTOCOL, type DaemonState, type SessionRef } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
@@ -20,12 +20,12 @@ let state: DaemonState;
 const browsed: string[] = [];
 const launched: string[] = [];
 let launchAnswer = true;
-const workspace = tempDir('open-artifact-desktop-ws-');
+const workspace = tempDir('open-artifacts-desktop-ws-');
 /** An agent whose app cannot show pages; its profile opens them in the browser. */
 const agent: SessionRef = { harness: 'claude-code', session: 'desktop-test', workspace };
 
 before(async () => {
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   writeFileSync(join(shellDir, 'index.html'), '<!doctype html><title>shell</title>');
   daemon = await startDaemon({
     port: 0,
@@ -76,7 +76,7 @@ async function adapter(harness: string, caps: Record<string, unknown>, opened = 
 
 const DESKTOP_CAPS = { open: { embed: 'view', origins: [] } };
 
-const create = async (title: string) => (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title }, agent)) as Record<string, any>;
+const create = async (title: string) => (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title }, agent)) as Record<string, any>;
 const open = async (url: string, caller: SessionRef = agent) => (await daemon.tools.call('Artifact', { action: 'open', url }, caller)) as Record<string, any>;
 
 const saved = () => {
@@ -85,16 +85,16 @@ const saved = () => {
 };
 
 const setting = (body: unknown, headers: Record<string, string> = {}) =>
-  fetch(`${state.url}/api/open-artifact.desktop.settings`, {
+  fetch(`${state.url}/api/open-artifacts.desktop.settings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}`, ...headers },
     body: JSON.stringify(body),
   });
 
 test('desktop: off (the default), an agent\'s open goes to the browser as before, even with the app connected', async () => {
-  const read = await fetch(`${state.url}/api/open-artifact.desktop.settings`, { headers: { authorization: `Bearer ${state.token}` } });
+  const read = await fetch(`${state.url}/api/open-artifacts.desktop.settings`, { headers: { authorization: `Bearer ${state.token}` } });
   assert.deepEqual(await read.json(), { openInDesktop: false });
-  const app = await adapter('open-artifact-desktop', DESKTOP_CAPS);
+  const app = await adapter('open-artifacts-desktop', DESKTOP_CAPS);
   try {
     const made = await create('Off board');
     const before = browsed.length;
@@ -110,7 +110,7 @@ test('desktop: off (the default), an agent\'s open goes to the browser as before
 });
 
 test('desktop: only the person turns it on: refused inside an agent\'s session and from another origin; saved in settings.json', async () => {
-  const fromAgent = await setting({ openInDesktop: true }, { 'x-open-artifact-agent': 'claude-code:abc' });
+  const fromAgent = await setting({ openInDesktop: true }, { 'x-open-artifacts-agent': 'claude-code:abc' });
   assert.equal(fromAgent.status, 403);
   assert.equal(((await fromAgent.json()) as { code: string }).code, 'not_granted');
   const foreign = await setting({ openInDesktop: true }, { origin: 'http://art.frame.localhost:1' });
@@ -122,11 +122,11 @@ test('desktop: only the person turns it on: refused inside an agent\'s session a
   assert.equal(done.status, 200);
   assert.deepEqual(await done.json(), { openInDesktop: true });
   assert.equal(saved().openInDesktop, true);
-  assert.match(readFileSync(join(TEST_HOME, 'logs', 'daemon.log'), 'utf8'), /audit: agents' artifacts open in Open Artifact Desktop, asked by /);
+  assert.match(readFileSync(join(TEST_HOME, 'logs', 'daemon.log'), 'utf8'), /audit: agents' artifacts open in Open Artifacts Desktop, asked by /);
 });
 
 test('desktop: on, with the app connected, the page goes to it (host.open, no session) and not to the browser', async () => {
-  const app = await adapter('open-artifact-desktop', DESKTOP_CAPS);
+  const app = await adapter('open-artifacts-desktop', DESKTOP_CAPS);
   try {
     const made = await create('App board');
     const before = browsed.length;
@@ -144,14 +144,14 @@ test('desktop: on, with the app connected, the page goes to it (host.open, no se
   }
 });
 
-test('desktop: on, with the app not connected, it is started with the open-artifact:// link; when that fails, the browser', async () => {
+test('desktop: on, with the app not connected, it is started with the open-artifacts:// link; when that fails, the browser', async () => {
   const made = await create('Launch board');
   launchAnswer = true;
   const before = browsed.length;
   const opened = await open(made.url);
   assert.equal(opened.opened_in, 'desktop');
   assert.deepEqual(launched, [made.url]);
-  assert.match(made.url, /^open-artifact:\/\/artifact\/art_/);
+  assert.match(made.url, /^open-artifacts:\/\/artifact\/art_/);
   assert.equal(browsed.length, before);
 
   launchAnswer = false;
@@ -164,7 +164,7 @@ test('desktop: on, with the app not connected, it is started with the open-artif
 });
 
 test('desktop: on, a running app that answers host.open not opened is passed over for the browser (not started again)', async () => {
-  const app = await adapter('open-artifact-desktop', DESKTOP_CAPS, false);
+  const app = await adapter('open-artifacts-desktop', DESKTOP_CAPS, false);
   try {
     const made = await create('Declined board');
     const count = launched.length;
@@ -181,7 +181,7 @@ test('desktop: on, a running app that answers host.open not opened is passed ove
 
 test('desktop: on, a host that shows pages itself still shows them; a caller with no browser step opens nothing', async () => {
   const host = await adapter('claude-code', { open: { embed: 'frame', origins: ['app://host'] } });
-  const desktop = await adapter('open-artifact-desktop', DESKTOP_CAPS);
+  const desktop = await adapter('open-artifacts-desktop', DESKTOP_CAPS);
   try {
     await host.call('session.attach', { session: 'desktop-test', workspace });
     const made = await create('Host board');
@@ -212,17 +212,17 @@ test('desktop: turned off again, the browser step is as before', async () => {
   assert.equal(launched.length, count);
 });
 
-test('desktop: the system launcher starts nothing where $OPEN_ARTIFACT_DESKTOP_LAUNCH is off, nor for another link', async () => {
+test('desktop: the system launcher starts nothing where $OPEN_ARTIFACTS_DESKTOP_LAUNCH is off, nor for another link', async () => {
   const { systemLaunchDesktop } = await import('../src/harness.ts');
-  assert.equal(process.env.OPEN_ARTIFACT_DESKTOP_LAUNCH, 'off');
-  assert.equal(await systemLaunchDesktop('open-artifact://artifact/art_x'), false);
-  const was = process.env.OPEN_ARTIFACT_DESKTOP_LAUNCH;
-  process.env.OPEN_ARTIFACT_DESKTOP_LAUNCH = '';
+  assert.equal(process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH, 'off');
+  assert.equal(await systemLaunchDesktop('open-artifacts://artifact/art_x'), false);
+  const was = process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH;
+  process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH = '';
   try {
     // Not an artifact link: refused before anything is spawned.
     assert.equal(await systemLaunchDesktop('https://example.com/'), false);
-    assert.equal(await systemLaunchDesktop('open-artifact://artifact/art_x;rm'), false);
+    assert.equal(await systemLaunchDesktop('open-artifacts://artifact/art_x;rm'), false);
   } finally {
-    process.env.OPEN_ARTIFACT_DESKTOP_LAUNCH = was;
+    process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH = was;
   }
 });

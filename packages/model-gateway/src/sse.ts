@@ -1,6 +1,6 @@
 /** A server-sent events reader over a fetch body, as the OpenAI- and Gemini-compatible streams send them. */
 
-import { readSse as readSseEvents } from '@open-artifact/protocol';
+import { readSse as readSseEvents } from '@openartifactsai/protocol';
 
 /** One event: its `event:` name (absent: a plain message) and its `data:` lines joined. */
 export interface SseMessage {

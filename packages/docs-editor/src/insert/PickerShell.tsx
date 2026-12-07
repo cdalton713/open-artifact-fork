@@ -1,5 +1,5 @@
 /** The frame of a chip's picker: placed under the chip, closed by Escape or a press outside it. */
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { PLACED, usePlaceAt } from './placement.ts';

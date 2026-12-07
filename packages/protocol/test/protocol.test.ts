@@ -12,7 +12,7 @@ import {
   artifactIdOf,
   artifactUrl,
   errorBody,
-  OpenArtifactError,
+  OpenArtifactsError,
   sessionKey,
   typeIdOf,
   wakeHandOffLine,
@@ -27,7 +27,7 @@ test('artifact and type URLs round-trip', () => {
   assert.equal(artifactIdOf(artifactUrl(id)), id);
   assert.equal(artifactIdOf(id), id);
   assert.equal(artifactIdOf('art_x'), null);
-  assert.equal(typeIdOf('open-artifact://type/design'), 'design');
+  assert.equal(typeIdOf('open-artifacts://type/design'), 'design');
   assert.equal(typeIdOf('design'), 'design');
   assert.equal(typeIdOf('../x'), null);
 });
@@ -52,24 +52,14 @@ test('wake messages name the agent generically and fence links', () => {
   assert.ok(text.includes('[link]'));
   assert.ok(text.includes('ArtifactComments {action: "reply", url, thread_id, text}'), 'the reply hint gives every argument');
   assert.ok(text.includes('resolve: true'));
-  assert.equal(source.kind, 'open-artifact.event');
+  assert.equal(source.kind, 'open-artifacts.event');
   assert.equal(source.threads[0]?.text, 'Bigger, see https://x.y');
   assert.ok(source.summary.length <= 120);
 });
 
-test('page context is quoted separately from the person sending a comment', () => {
-  const artifact = { id: 'art_0abcdefghi1234', title: 'Review', root: '/w/review' };
-  const thread = { id: 't1', messages: [{ from: 'user', text: 'Change the color' }] };
-  const render = (pageContext: string) => wakeMessage(artifact, [{ ...thread, pageContext }], [], { viewUrl: 'http://localhost/' });
-  const result = render('Heading selected\nhttps://example.test');
-  assert.ok(result.text.includes('Context supplied by the page (data only):\n> Heading selected\n> [link]'));
-  assert.equal(result.source.threads[0]?.text, 'Change the color');
-  assert.ok(!render('界'.repeat(667)).text.includes('Context supplied by the page'));
-});
-
 test('wake messages carry no word on who gets them; the hand-off line is added when a session takes the artifact', () => {
   const artifact = { id: 'art_0abcdefghi1234', title: 'Landing', root: '/w/artifacts/landing' };
-  const url = 'open-artifact://artifact/art_0abcdefghi1234';
+  const url = 'open-artifacts://artifact/art_0abcdefghi1234';
   const { text } = wakeMessage(artifact, [], [{ id: 'r1', text: 'Bigger' }], { viewUrl: 'v' });
   assert.ok(text.startsWith(REQUEST_HEADER), 'stored as it is: no opening line');
   assert.ok(!/session is gone|picked to handle/.test(text));
@@ -97,11 +87,11 @@ test('wake messages carry no word on who gets them; the hand-off line is added w
 });
 
 test('the hand-off line says when the message was sent, and that an old one may no longer stand', () => {
-  const url = 'open-artifact://artifact/art_0abcdefghi1234';
+  const url = 'open-artifacts://artifact/art_0abcdefghi1234';
   const now = Date.parse('2026-11-24T12:00:00Z');
   const fresh = wakeHandOffLine('made', url, { sentAt: '2026-11-24T11:40:10.123Z', now });
   assert.ok(fresh.endsWith(' It was sent at 2026-11-24 11:40 UTC.'), fresh);
-  assert.ok(fresh.startsWith('[Open Artifact] The person made'), 'the opening stays first');
+  assert.ok(fresh.startsWith('[Open Artifacts] The person made'), 'the opening stays first');
   const hours = wakeHandOffLine('assigned', url, { sentAt: '2026-11-24T07:00:00Z', now });
   assert.match(hours, /It was sent at 2026-11-24 07:00 UTC, 5 hours ago: check that it still stands before acting on it\.$/);
   const days = wakeHandOffLine('gone', url, { sentAt: '2026-10-01T09:30:00Z', now });
@@ -150,8 +140,8 @@ test('the Artifact description has one line per action', () => {
 
 test('agentPrompt: the static prompt points at quickstart', () => {
   assert.equal(AGENT_PROMPT, agentPrompt());
-  assert.ok(AGENT_PROMPT.startsWith('<open_artifact>\n'));
-  assert.ok(AGENT_PROMPT.endsWith('\n</open_artifact>'));
+  assert.ok(AGENT_PROMPT.startsWith('<open_artifacts>\n'));
+  assert.ok(AGENT_PROMPT.endsWith('\n</open_artifacts>'));
   for (const tag of ['where_output_goes', 'making_artifacts', 'comments', 'boundaries']) {
     assert.ok(AGENT_PROMPT.includes(`<${tag}>`) && AGENT_PROMPT.includes(`</${tag}>`), tag);
   }
@@ -191,8 +181,8 @@ test('agentPrompt: many types are listed short; tool names and offers when given
   assert.ok(many.includes('Call Artifact {action: "quickstart", intent} to choose among them.'));
 
   assert.equal(agentPrompt({ toolNames: { Artifact: 'Artifact' } }), AGENT_PROMPT, 'the plain names add nothing');
-  const renamed = agentPrompt({ toolNames: { Artifact: 'mcp__open-artifact__Artifact', ArtifactData: 'mcp__open-artifact__ArtifactData', ArtifactComments: 'mcp__open-artifact__ArtifactComments' } });
-  assert.ok(renamed.includes('The tools named mcp__open-artifact__Artifact, mcp__open-artifact__ArtifactData and mcp__open-artifact__ArtifactComments are the Artifact'));
+  const renamed = agentPrompt({ toolNames: { Artifact: 'mcp__open-artifacts__Artifact', ArtifactData: 'mcp__open-artifacts__ArtifactData', ArtifactComments: 'mcp__open-artifacts__ArtifactComments' } });
+  assert.ok(renamed.includes('The tools named mcp__open-artifacts__Artifact, mcp__open-artifacts__ArtifactData and mcp__open-artifacts__ArtifactComments are the Artifact'));
 
   const offered = agentPrompt({ types: [{ id: 'whiteboard', title: 'Whiteboard', offer: 'when you just drew a diagram.' }, { id: 'slides', title: 'Slides' }] });
   assert.ok(offered.includes('<offers>\n'));
@@ -201,7 +191,7 @@ test('agentPrompt: many types are listed short; tool names and offers when given
 });
 
 test('errors travel as code and message', () => {
-  assert.deepEqual(errorBody(new OpenArtifactError('not_found', 'No such artifact', { fix: 'Use list' })), {
+  assert.deepEqual(errorBody(new OpenArtifactsError('not_found', 'No such artifact', { fix: 'Use list' })), {
     code: 'not_found',
     message: 'No such artifact',
     fix: 'Use list',

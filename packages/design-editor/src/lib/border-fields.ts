@@ -5,7 +5,7 @@
  * a `border` shorthand is changed in the shorthand.
  */
 
-import type { StylePatch } from '@open-artifact/dc';
+import type { StylePatch } from '@openartifactsai/dc';
 import { splitShorthand } from './border-align.ts';
 
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;

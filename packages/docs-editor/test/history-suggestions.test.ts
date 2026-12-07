@@ -1,8 +1,8 @@
 /** A past version's open suggestions: read with the version, named from it, and shown as read-only cards. */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, committed, docFromDisk, proposalIds } from '@open-artifact/docs-core';
-import type { DocHistoryResponse, DocVersionResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, committed, docFromDisk, proposalIds } from '@openartifactsai/docs-core';
+import type { DocHistoryResponse, DocVersionResponse } from '@openartifactsai/runtime/doc-api';
 import { isUndoKey, versionSuggestionsLabel } from '../src/history/version-suggestions.ts';
 import { cardsOf } from '../src/suggest/model.ts';
 import { sentenceText } from '../src/suggest/summary.ts';

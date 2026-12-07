@@ -1,9 +1,9 @@
 /**
  * The page's {@link PageHost} over the DSH app: sessions are opened and started with the app's own navigation (a new
- * one to make an artifact gets `/open-artifact <type> …` in its input), an artifact shows in its session's right
+ * one to make an artifact gets `/open-artifacts <type> …` in its input), an artifact shows in its session's right
  * sidebar Browser (the desktop app's), and thumbnails come from the desktop app's Browser guests.
  */
-import type { PageHost } from '@open-artifact/library-page';
+import type { PageHost } from '@openartifactsai/library-page';
 import type { OpenAnswer } from '../shared/routes.ts';
 import { isStore, linkState, openInSidebar, service, sidebarBrowser, type ClientContext, type SessionsSnapshot, type UiWorkspace, type WorkspacesSnapshot } from './host.ts';
 import { onAnotherDevice, pendingWindow, type PendingWindow } from './remote.ts';
@@ -11,12 +11,15 @@ import { captureThumbnail, desktopBrowser } from './thumbnails.ts';
 import { isDshKey, type DshTranslate } from './words.ts';
 
 /**
- * What the input of a new session holds: the `/open-artifact` skill word with the type, which makes the app load the
- * skill (src/server/skill.ts), then the start of a sentence for the person to finish.
+ * What the input of a new session holds: the `/open-artifacts` skill word with the type, which makes the app load the
+ * skill (src/server/skill.ts), then the start of a sentence for the person to finish. Made from a library folder's
+ * page (`into`), it also tells the agent to file the artifact there (`library_folder`): before the sentence, so the
+ * sentence still ends where the person goes on typing.
  */
-export function promptFor(typeId: string, title: string, t: DshTranslate): string {
+export function promptFor(typeId: string, title: string, t: DshTranslate, into?: string | null): string {
   const key = `prompt.${typeId}`;
-  return `/open-artifact ${typeId} ${isDshKey(key) ? t(key) : t('prompt.generic', { type: title })}`;
+  const sentence = isDshKey(key) ? t(key) : t('prompt.generic', { type: title });
+  return `/open-artifacts ${typeId} ${into ? `${t('prompt.folder', { folder: into })} ` : ''}${sentence}`;
 }
 
 /** Copies text, with the old way when the page is not focused or the app refuses the clipboard. */
@@ -59,12 +62,12 @@ export function pageHost(ctx: Pick<ClientContext, 'get'>, t: DshTranslate): Page
   }
   return {
     canCreate: () => typeof nav()?.startSession === 'function',
-    create(type) {
+    create(type, into) {
       const workspace = nav();
       if (typeof workspace?.startSession !== 'function') return;
       // Added after anything already typed in the new session's input, as the app's own prompts are.
       if (type === undefined) workspace.startSession();
-      else workspace.startSession(undefined, { prompt: promptFor(type.id, type.title, t), whenDraftExists: 'append' });
+      else workspace.startSession(undefined, { prompt: promptFor(type.id, type.title, t, into), whenDraftExists: 'append' });
     },
     away: onAnotherDevice,
     pendingWindow,

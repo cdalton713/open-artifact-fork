@@ -31,7 +31,7 @@ import { namedRangeMessages } from '../messages/named-ranges.ts';
 import { rememberCaretAtEnd } from '../editor/entry-boxes.ts';
 import { entryEditorOf } from '../dom/entry-editor.ts';
 import { useCoveredUnderCells, popupCollisionPadding } from '../shell/bottom-insets.ts';
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import type { CatalogFunction } from './function-catalog.ts';
 import type { CaretInText, FunctionList as FunctionListState, FunctionListRow } from '../state/initial-state.ts';
 import type { FunctionGuideAtCall } from './autocomplete.ts';

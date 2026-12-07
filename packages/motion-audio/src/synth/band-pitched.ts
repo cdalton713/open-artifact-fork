@@ -5,7 +5,7 @@
  * band-limited oscillators through a filter; the "ooh" voice through formant filters.
  */
 
-import type { BandPitchedName } from '@open-artifact/motion-core';
+import type { BandPitchedName } from '@openartifactsai/motion-core';
 import { Biquad, Oscillator, attackAt, bendCents, centsToRatio, midiHz, releaseAt, type Wave } from './dsp.ts';
 
 /** What one note is synthesized from: the sample rate, its pitch, its layer of loudness (0…1), its length and bend. */

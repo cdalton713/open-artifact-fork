@@ -10,8 +10,8 @@
 
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Plus, RotateCcw, RotateCw } from 'lucide-react';
-import { isAncestorPath, isLocked, nodeAt, pathKey, resolveContextId, rotationOf, samePath, type ImageNode, type NodePath, type Slide, type TableNode } from '@open-artifact/slides-core';
-import { Button, SliderInput, Tooltip, cn } from '@open-artifact/ui';
+import { isAncestorPath, isLocked, nodeAt, pathKey, resolveContextId, rotationOf, samePath, type ImageNode, type NodePath, type Slide, type TableNode } from '@openartifactsai/slides-core';
+import { Button, SliderInput, Tooltip, cn } from '@openartifactsai/ui';
 import { editTable, tableAddRefusal } from '../../services/commands.ts';
 import { useComments } from '../../services/comments.ts';
 import { resolveSrc } from '../../services/session.ts';
@@ -123,7 +123,7 @@ export function Overlay({ ctx, slide, children }: OverlayProps): ReactNode {
   const union = frames.length > 1 ? unionRect(frames.map(shifted)) : null;
 
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-visible" data-open-artifact-overlay>
+    <div className="pointer-events-none absolute inset-0 overflow-visible" data-open-artifacts-overlay>
       {hoverFrame && !gesturing && !commenting ? <FrameBox box={hoverFrame.box} scale={s} className="border border-accent/60" /> : null}
       {hoverFrame && commenting && !commentOpen ? <FrameBox box={hoverFrame.box} scale={s} className="rounded-[2px] border-2 border-warning/80" /> : null}
 
@@ -189,7 +189,7 @@ function MenuCellFrame({ ctx, slide }: { ctx: StageContext; slide: Slide }): Rea
   }, [ctx, slide, target, current, tick]);
   if (!outline) return null;
   return (
-    <div data-open-artifact-menu-cell={outline.cell.join(':')}>
+    <div data-open-artifacts-menu-cell={outline.cell.join(':')}>
       <FrameBox box={outline.box} scale={ctx.scale} className="border-2 border-accent bg-accent/10" />
     </div>
   );
@@ -280,7 +280,7 @@ function TableAddButtons({ table, path }: { table: TableNode; path: NodePath }):
             <button
               type="button"
               tabIndex={-1}
-              data-open-artifact-table-add={what}
+              data-open-artifacts-table-add={what}
               aria-label={label}
               aria-disabled={refusal !== null}
               className={cn(

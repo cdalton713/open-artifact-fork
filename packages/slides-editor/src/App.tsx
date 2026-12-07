@@ -8,8 +8,8 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Loader2, Presentation, TriangleAlert } from 'lucide-react';
-import { LIMITS } from '@open-artifact/slides-core';
-import { CrashBoundary, EmptyState } from '@open-artifact/ui';
+import { LIMITS } from '@openartifactsai/slides-core';
+import { CrashBoundary, EmptyState } from '@openartifactsai/ui';
 import { useDeck } from './state/deck.ts';
 import { useOrder } from './state/outline.ts';
 import { useUi } from './state/ui.ts';
@@ -40,8 +40,8 @@ import { FindBar } from './components/FindBar.tsx';
 import { Rail } from './components/Rail.tsx';
 import { Stage } from './components/Stage.tsx';
 import { StageChrome } from './components/StageChrome.tsx';
-import { Announcer, TipGroup } from '@open-artifact/editor-kit/react';
-import { guardFileDrops } from '@open-artifact/editor-kit';
+import { Announcer, TipGroup } from '@openartifactsai/editor-kit/react';
+import { guardFileDrops } from '@openartifactsai/editor-kit';
 import { COMMENTS_ROOM, CommentList } from './components/comments/CommentList.tsx';
 import { PropertiesPanel } from './components/properties/PropertiesPanel.tsx';
 import { Presenter } from './components/present/Presenter.tsx';
@@ -96,7 +96,7 @@ function EmptyDeck(): ReactNode {
   // The agent is writing this deck: its outline as skeleton cells.
   if (writing) return <CreationView />;
   return (
-    <div data-open-artifact-empty-deck="" className="flex min-w-0 flex-1 flex-col overflow-y-auto text-center">
+    <div data-open-artifacts-empty-deck="" className="flex min-w-0 flex-1 flex-col overflow-y-auto text-center">
       <div className="m-auto flex flex-col items-center gap-3 p-6">
         <Presentation className="size-14 text-chrome-fg opacity-25" strokeWidth={1.5} aria-hidden />
         <p className="max-w-md text-sm text-chrome-muted">{emptyDeckMessage({ editable, agent: agent.available ? agent.name : null })}</p>
@@ -212,7 +212,7 @@ export function App(): ReactNode {
           </div>
           {onStage && showProperties && !empty && !commentsOpen ? <PropertiesPanel /> : null}
           {/* The All comments panel floats at the right; this keeps its room, so the stage narrows beside it. */}
-          {commentsOpen ? <div data-open-artifact-comments-room="" aria-hidden className="shrink-0" style={{ width: COMMENTS_ROOM }} /> : null}
+          {commentsOpen ? <div data-open-artifacts-comments-room="" aria-hidden className="shrink-0" style={{ width: COMMENTS_ROOM }} /> : null}
           <CommentList />
           <Dialogs />
           <HistoryDialog />

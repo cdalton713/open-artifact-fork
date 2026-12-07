@@ -1,4 +1,4 @@
-import type { CellCondition, NumberOperand } from '@open-artifact/sheets-core';
+import type { CellCondition, NumberOperand } from '@openartifactsai/sheets-core';
 import { dateToSerial, END_OF_DAY_FRACTION, serialToIsoDate } from '../model/date-serials.ts';
 import { operatorOfCondition } from '../format/conditional/conditions.ts';
 import { isSameJsonValue } from '../model/same-json.ts';

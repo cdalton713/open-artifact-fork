@@ -8,9 +8,9 @@
  * that loads nothing but what it is given and the page's own files.
  */
 
-import { STAGE_PERMISSIONS, STAGE_PROTOCOL_VERSION, openStagePort, stageDocument, stageSandbox } from '@open-artifact/motion-stage';
-import type { PlaySeconds, RetouchedRecord } from '@open-artifact/motion-core';
-import type { ErrorPhase, HostToStage, RenderMode, StageFilm, StageOrigin, StagePort, StageToHost } from '@open-artifact/motion-stage';
+import { STAGE_PERMISSIONS, STAGE_PROTOCOL_VERSION, openStagePort, stageDocument, stageSandbox } from '@openartifactsai/motion-stage';
+import type { PlaySeconds, RetouchedRecord } from '@openartifactsai/motion-core';
+import type { ErrorPhase, HostToStage, RenderMode, StageFilm, StageOrigin, StagePort, StageToHost } from '@openartifactsai/motion-stage';
 import { videoFlags } from '../host/flags.ts';
 import { StageFrameError, StageGoneError } from './frame-errors.ts';
 import { ANOTHER_FILM_LOADED, LOAD_TOO_SLOW, NO_FILM_ON_STAGE, STAGE_GONE, STAGE_NAVIGATED, STAGE_VERSION_MISMATCH, frameTimedOut } from './words.ts';

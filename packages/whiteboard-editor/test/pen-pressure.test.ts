@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { normalizeElement, strokeWidthFactors, type StrokeElement } from '@open-artifact/whiteboard-core';
+import { normalizeElement, strokeWidthFactors, type StrokeElement } from '@openartifactsai/whiteboard-core';
 import { encodeGestureFrame, readGestureFrame } from '../src/collab/gesture-wire.ts';
 import { handSketches } from '../src/collab/peer-hands.ts';
 import { appendPressureSample, matchFactors, penWidthShare, smoothPenShare, strokeFromSamples } from '../src/tools/pen.ts';

@@ -1,4 +1,4 @@
-import type { CellCondition } from '@open-artifact/sheets-core';
+import type { CellCondition } from '@openartifactsai/sheets-core';
 /** A span of days a due date may be asked to fall in, or before today. */
 export type DueDatePreset = 'overdue' | 'thisMonth' | 'thisWeek' | 'nextWeek';
 /** A condition that a number falls between two ends. */

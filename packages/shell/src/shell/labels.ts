@@ -3,7 +3,7 @@
  * action or export format is disabled.
  */
 
-import type { ChromeAction, ChromeWhy } from '@open-artifact/protocol';
+import type { ChromeAction, ChromeWhy } from '@openartifactsai/protocol';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { humanize } from './model.ts';
 

@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RoomCapability } from '@open-artifact/runtime';
+import type { RoomCapability } from '@openartifactsai/runtime';
 import {
   PRESENCE_DEBOUNCE_MS,
   buildDashboardPresenceContext,
@@ -20,7 +20,7 @@ import {
   type PresenceContextPair,
   type PresenceRunReport,
   type PresenceSelectionPoint,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
 import { useDocument } from '../state/document.ts';
 import { getEditCount, subscribeEditCount } from './edit-count.ts';

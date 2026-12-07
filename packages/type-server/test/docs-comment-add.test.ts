@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
-import { CommentStore } from '@open-artifact/server-sdk/comments';
+import { CommentStore } from '@openartifactsai/server-sdk/comments';
 import { runCall } from '../src/docs/calls.ts';
 import { CommentTargetError, WHOLE_TAB_LABEL, docCommentTarget } from '../src/docs/comment-target.ts';
 import { DocStore, docDirOf, scaffoldDoc } from '../src/docs/store.ts';
@@ -64,7 +64,7 @@ describe('the agent starts a comment on a doc', () => {
   let tab: string;
 
   beforeEach(async () => {
-    dir ??= await mkdtemp(join(tmpdir(), 'open-artifact-docs-comment-add-'));
+    dir ??= await mkdtemp(join(tmpdir(), 'open-artifacts-docs-comment-add-'));
     root = await newDoc(dir);
     store = DocStore.open(docDirOf(root));
     tab = store.tabIds()[0]!;

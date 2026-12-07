@@ -1,6 +1,6 @@
-import { DEFAULT_NARRATION_LIMITS } from '@open-artifact/motion-audio';
-import { EXPORT_SETTINGS, HAND_TITLES_MODULE, RETOUCHED_MODULE, type Film, type FilmAsset, type FilmModule } from '@open-artifact/motion-core';
-import type { RenderMode, StageAsset, StageFaces, StageFilm, StageModule } from '@open-artifact/motion-stage';
+import { DEFAULT_NARRATION_LIMITS } from '@openartifactsai/motion-audio';
+import { EXPORT_SETTINGS, HAND_TITLES_MODULE, RETOUCHED_MODULE, type Film, type FilmAsset, type FilmModule } from '@openartifactsai/motion-core';
+import type { RenderMode, StageAsset, StageFaces, StageFilm, StageModule } from '@openartifactsai/motion-stage';
 
 /** Reads an asset's bytes (`null`: not to be had) and the URL a clip streams from. */
 export interface AssetReader {

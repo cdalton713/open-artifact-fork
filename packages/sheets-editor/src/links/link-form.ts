@@ -1,4 +1,4 @@
-import type { CellEdit, DecimalSignName } from '@open-artifact/sheets-core';
+import type { CellEdit, DecimalSignName } from '@openartifactsai/sheets-core';
 import { safeLinkUrl, readCellLink, encodedLinkUrl, shortenUrlMiddle, MAX_SHOWN_LINK_LENGTH } from './cell-links.ts';
 import { formulaArgumentSeparator, withDecimalSign } from '../format/number-signs.ts';
 import { stripTextPrefixQuote, booleanText, addTextPrefixQuote, sanitizeCellText } from '../model/cell-text.ts';

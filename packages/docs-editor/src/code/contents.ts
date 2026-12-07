@@ -2,7 +2,7 @@
  * A table of contents on the page: an empty code block in the `toc` language, drawn as links to the headings of its
  * tab. The rules for which headings and how far in are the files' rules too (docs-core).
  */
-import { CONTENTS_LANGUAGE, contentsGrouped, contentsLines, isContentsLanguage } from '@open-artifact/docs-core';
+import { CONTENTS_LANGUAGE, contentsGrouped, contentsLines, isContentsLanguage } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type Command, type EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { insertBlocks } from '../editor/commands.ts';

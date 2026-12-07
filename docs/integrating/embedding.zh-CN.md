@@ -2,7 +2,7 @@
 
 [English](embedding.md)
 
-读完后你能在自己的应用里显示作品页面（放在框架里或顶层视图里），只放行属于 Open Artifact 的地址，响应 Shell 的请求，并保存缩略图和浏览位置。
+读完后你能在自己的应用里显示作品页面（放在框架里或顶层视图里），只放行属于 Open Artifacts 的地址，响应 Shell 的请求，并保存缩略图和浏览位置。
 
 ## 页面怎么到达你的界面
 
@@ -11,19 +11,19 @@ Agent 显示一个作品时（`Artifact {action: "open"}`、带 `open` 的 `publ
 | 字段 | 内容 |
 | --- | --- |
 | `session` | 发起的会话，或 `null` |
-| `url` | `open-artifact://artifact/<id>`：用它作键 |
+| `url` | `open-artifacts://artifact/<id>`：用它作键 |
 | `viewUrl` | Shell 页面，`http://127.0.0.1:<port>/a/<id>` |
 | `embedUrl` | 顶层视图要加载的地址：带一次性票据（`?oa_view=<ticket>`）的 `viewUrl`；框架宿主则就是 `viewUrl` |
 | `view` | 票据，给顶层视图用 |
 | `title` | 作品标题 |
 | `remote` | 类型页面在另一台电脑上时为 `{ type, origins }`（[远程类型](remote-types.zh-CN.md)） |
 
-没有显示时返回 `false`。daemon 会退而求其次：profile 写了 `"open": "browser"` 就用电脑的浏览器，否则由 Agent 把链接给人。人在 Open Artifact Desktop 里打开了“agent 做的作品在这个 App 里打开”（`settings.json` 的 `openInDesktop`，默认关）时，浏览器这一步改交给这个 App，工具结果里是 `opened_in: "desktop"`。自己显示页面的宿主永远不会被跳过。
+没有显示时返回 `false`。daemon 会退而求其次：profile 写了 `"open": "browser"` 就用电脑的浏览器，否则由 Agent 把链接给人。人在 Open Artifacts Desktop 里打开了“agent 做的作品在这个 App 里打开”（`settings.json` 的 `openInDesktop`，默认关）时，浏览器这一步改交给这个 App，工具结果里是 `opened_in: "desktop"`。浏览器打不开（没有屏幕，比如在服务器上，或者设了 `OPEN_ARTIFACTS_BROWSER=orca`）而这里有 Orca 的命令行时，页面会成为包含会话文件夹的 Orca 工作区里的一个标签页，工具结果里是 `opened_in: "orca"`。自己显示页面的宿主永远不会被跳过。
 
-人在你的应用里打开作品（最近列表、粘贴的链接）、没有 Agent 发起时，调用 `oa.view(url)`（功能 `view.open`）。它回答同样的字段，`session` 为 `null`，自己不显示任何东西：由你把页面放进面板。只接受这个 daemon 自己的作品：`open-artifact://artifact/<id>` 或它自己的 `http://127.0.0.1:<port>/a/<id>`；其他地址是 `invalid_argument`，未知的 id 是 `not_found`。用 `mode: 'view'` 时它带一张新票据。远程类型的页面和 `open` 一样要经过 `allowRemote`；被拒绝时是 `not_granted`。
+人在你的应用里打开作品（最近列表、粘贴的链接）、没有 Agent 发起时，调用 `oa.view(url)`（功能 `view.open`）。它回答同样的字段，`session` 为 `null`，自己不显示任何东西：由你把页面放进面板。只接受这个 daemon 自己的作品：`open-artifacts://artifact/<id>` 或它自己的 `http://127.0.0.1:<port>/a/<id>`；其他地址是 `invalid_argument`，未知的 id 是 `not_found`。用 `mode: 'view'` 时它带一张新票据。远程类型的页面和 `open` 一样要经过 `allowRemote`；被拒绝时是 `not_granted`。
 
 ```js
-if (oa.features.includes('view.open')) pane.show(await oa.view('open-artifact://artifact/a1b2c3'));
+if (oa.features.includes('view.open')) pane.show(await oa.view('open-artifacts://artifact/a1b2c3'));
 ```
 
 ## 两种嵌入方式
@@ -41,17 +41,17 @@ const oa = await createHarness({
 
 ### 框架
 
-你的界面是一个网页，它把 Shell 放进 `<iframe>`，用 `postMessage` 通信。使用 `@open-artifact/harness-kit/embed` 里的 `embedArtifact`（不依赖 Node，在渲染进程里运行）：
+你的界面是一个网页，它把 Shell 放进 `<iframe>`，用 `postMessage` 通信。使用 `@openartifactsai/harness-kit/embed` 里的 `embedArtifact`（不依赖 Node，在渲染进程里运行）：
 
 ```js
-import { embedArtifact } from '@open-artifact/harness-kit/embed';
+import { embedArtifact } from '@openartifactsai/harness-kit/embed';
 
 const view = embedArtifact(iframe, { url: viewUrl, agentName: 'My Agent', onNewSession: ({ prompt }) => draft(prompt) });
 ```
 
 kit 用 `host_hello` 回答 Shell 的 `shell_hello`，只发给 Shell 的源，也只接收来自该 iframe 窗口和该源的消息。
 
-**你页面的源必须声明**在 `embed.origins` 里（在 `hello` 中作为 `caps.open.origins` 发出）。Shell 读取已连接适配器声明的源（`GET /api/open-artifact.embed`，字段 `hosts`），并判断发 hello 的宿主：
+**你页面的源必须声明**在 `embed.origins` 里（在 `hello` 中作为 `caps.open.origins` 发出）。Shell 读取已连接适配器声明的源（`GET /api/open-artifacts.embed`，字段 `hosts`），并判断发 hello 的宿主：
 
 | 判定 | 条件 | 宿主得到 |
 | --- | --- | --- |
@@ -149,28 +149,31 @@ if (oa.features.includes('view.context')) {
 
 给 `embedArtifact` 传 `capture`（视图的一张 JPEG）和 `saveThumbnail`（通过适配器的 `saveThumbnail(url, jpeg)` 保存）。kit 在 Shell 就绪 2 秒后截一次，之后位置变化时最多每分钟截一次。浏览器页面不应持有 daemon 令牌：把字节发给你的适配器，在那里保存。
 
+用户也可以自己选缩略图（分享面板里的“编辑详情”）。这时作品库显示他选的那张（作品带 `thumbnailPicked`），你保存的截图照样留着，等他改回自动截取的那张时再用，所以你照常截图就行。
+
 ## 作品库页面
 
 `embedLibrary(iframe, { url, harness, workspace, onOpenArtifact, … })` 嵌入 daemon 的首页，只列出你的 harness 或某个工作目录的作品（也包括为这个工作目录所在项目创建的作品，不管文件夹在哪：见[作品放在哪里](../settings.zh-CN.md)）。有 `onOpenArtifact` 时，点击会给你发 `open_artifact`，而不是跳转，由你在自己的面板里显示作品。
 
 ## 给持有链接者看的只读快照
 
-向公众展示作品快照的页面（不需要账号，什么都不能写，没有智能体，没有历史，没有其他在场的人）不在框架里加载 daemon 的 Shell：它打包 `packages/shell` 的源码，用自己的启动数据挂载 Shell 的 `App`（先设 `window.__OPEN_ARTIFACT_BOOT__`，再调 `loadBoot()`），并把能力代理指向这份快照（`resetBroker(() => provider)`），`e2e/fixtures/snapshot-shell/` 是这样做的一个小页面。启动数据里带上 `snapshot`，Shell 自己的顶栏就变成快照视图，你不必隐藏它（`?toolbar=0`）再另画一条顶栏：
+向公众展示作品快照的页面（不需要账号，什么都不能写，没有智能体，没有历史，没有其他在场的人）不在框架里加载 daemon 的 Shell：它打包 `packages/shell` 的源码，用自己的启动数据挂载 Shell 的 `App`（先设 `window.__OPEN_ARTIFACTS_BOOT__`，再调 `loadBoot()`），并把能力代理指向这份快照（`resetBroker(() => provider)`），`e2e/fixtures/snapshot-shell/` 是这样做的一个小页面。启动数据里带上 `snapshot`，Shell 自己的顶栏就变成快照视图，你不必隐藏它（`?toolbar=0`）再另画一条顶栏：
 
-- 左边：你的品牌链接（你的小图片，或 Open Artifact 标志）、纯文本标题、只读标记，以及“更新于 27 分钟前”（随时间重新计算；悬停显示完整日期和时间）。
-- 右边：最多一个主操作（带文字和图标的按钮，可以显示进度和失败），然后是“更多”菜单（⋯），里面是你的链接和操作。
-- 永远不出现：标题菜单、分享、历史、评论、询问（即使带 `?ask=1` 也没有询问面板）、在场的其他人、保存状态、账号、关闭、AI 标记和用量提示。
-- 窄屏上，品牌、只读标记和主操作只留图标（名称仍留给读屏软件），更新时间隐藏；文档类作品保留较矮的顶栏。
+- 左边：你的首页链接（一个图标：你的小图片，或一个房子图标；它的 label 是名称，也是悬停提示）、标题，以及淡色文字“只读”。
+- 点标题会在下方打开一个菜单：第一行是“更新于 27 分钟前”（只是一行说明，不是菜单项：随时间重新计算，悬停显示完整日期和时间），下面是你给的行（链接、操作和分隔线）。既没有更新时间也没有行时，标题是纯文本。
+- 右边：最多一个主操作（带文字和图标的按钮，可以显示进度和失败）。
+- 永远不出现：作品菜单、分享、历史、评论、询问（即使带 `?ask=1` 也没有询问面板）、在场的其他人、保存状态、账号、关闭、AI 标记和用量提示。
+- 窄屏上，标题截断，“只读”只留给读屏软件，主操作只留图标（名称仍留给读屏软件）；文档类作品保留较矮的顶栏。
 
 不管启动数据里还写了什么，Shell 都把它当作背后没有 daemon 的查看者（`typeServer: { role: 'viewer' }`）。静态部分在启动数据里；操作是回调，用 `packages/shell/src/shell/snapshot.ts` 的 `setSnapshotActions` 设置（只有你的页面能设置，框架里的编辑器或作品都不能）。文字由你提供，已经翻译好；Shell 自己的文字由 Shell 翻译。
 
 ```tsx
-import { Copy, Flag } from 'lucide-react';
+import { Copy, Flag, Printer } from 'lucide-react';
 import { setSnapshotActions } from '<shell>/src/shell/snapshot.ts';
 
-window.__OPEN_ARTIFACT_BOOT__ = {
+window.__OPEN_ARTIFACTS_BOOT__ = {
   ...boot, // id、title、type、page……与任何 Shell 相同
-  snapshot: { brand: { label: 'Open Artifact', href: '/' }, updatedAt: '2026-12-04T09:30:00Z' },
+  snapshot: { brand: { label: 'Open Artifacts', href: '/' }, updatedAt: '2026-12-04T09:30:00Z' },
 };
 setSnapshotActions({
   main: {
@@ -183,14 +186,36 @@ setSnapshotActions({
       }
     },
   },
-  menu: [
+  menu: [ // 标题菜单里“更新于 27 分钟前”下面的行
+    { label: '打印', icon: <Printer />, run: () => print() },
+    { separator: true }, // 只放在两行之间：开头、结尾或紧挨着另一条的分隔线会被去掉
     { label: '举报此页面', href: 'https://example.com/report', icon: <Flag /> }, // 新标签页打开，rel="noopener noreferrer nofollow"
-    { label: '打印', run: () => print() },
   ],
 });
 ```
 
-只写了 `snapshot: {}`、别的什么都没给时，顶栏仍然显示标题和只读标记。`?toolbar=0` 仍然隐藏整条顶栏。字段见 [Embed 参考](../spec/embed.zh-CN.md#快照视图)。
+只写了 `snapshot: {}`、别的什么都没给时，顶栏仍然显示标题（纯文本）和只读标记。`?toolbar=0` 仍然隐藏整条顶栏。字段见 [Embed 参考](../spec/embed.zh-CN.md#快照视图)。
+
+## 在类型服务器自己的 Shell 里编辑详情
+
+自己挂载 Shell 的 `App`、用的是类型服务器的启动数据（`typeServer`：背后没有作品库）的页面，默认没有详情卡，也没有“编辑详情”，除非它自己保存作品的标题和缩略图。用 `packages/shell/src/shell/details-host.ts` 的 `setDetailsHost` 告诉 Shell：分享面板就会以详情卡开头，“编辑详情”经你的回调保存。你不保存的就不给：没有 `viewPicture` 就没有“使用当前视图”，没有 `rename` 就不能改标题（文档的标题总是由它的页面改）。
+
+```ts
+import { setDetailsHost } from '<shell>/src/shell/details-host.ts';
+
+setDetailsHost({
+  thumbnail: null, // 一开始显示的缩略图：<img> 能加载的地址，没有就是 null
+  async rename(title) {
+    await save({ title }); // 抛错就是保存失败：编辑详情会提示，并保持打开
+  },
+  async pickThumbnail(picture) { // 1200×630 的 JPEG data: URL；null 表示回到你自己的那张
+    await save({ thumbnail: picture });
+    return { thumbnail: picture ?? own, thumbnailPicked: picture !== null };
+  },
+});
+```
+
+字段见 [Embed 参考](../spec/embed.zh-CN.md#页面保存的详情)。
 
 ## Webview 检查清单
 

@@ -11,13 +11,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { RECENT_SESSIONS_MAX, RECENT_SESSION_WINDOW_MS, type ArtifactView, type AssignArtifactResult, type DaemonState, type HarnessesResponse } from '@open-artifact/protocol';
+import { RECENT_SESSIONS_MAX, RECENT_SESSION_WINDOW_MS, type ArtifactView, type AssignArtifactResult, type DaemonState, type HarnessesResponse } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { handOverPrompt, startDaemon, takeOverPrompt, type Daemon } from '../src/daemon.ts';
 import { nudgeReady, nudgeSession } from '../src/nudge.ts';
 
-const profiles = tempDir('open-artifact-recent-profiles-');
-const scripts = tempDir('open-artifact-recent-scripts-');
+const profiles = tempDir('open-artifacts-recent-profiles-');
+const scripts = tempDir('open-artifacts-recent-scripts-');
 const record = join(scripts, 'ran.json');
 const script = join(scripts, 'fake-app.mjs');
 writeFileSync(
@@ -37,23 +37,23 @@ writeFileSync(
 );
 // An app with no nudge at all.
 writeFileSync(join(profiles, 'quiet.json'), JSON.stringify({ name: 'quiet', title: 'Quiet' }));
-process.env.OPEN_ARTIFACT_HARNESS_PROFILES = profiles;
+process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = profiles;
 
 const ran = (): string[] => JSON.parse(readFileSync(record, 'utf8'));
 
 let daemon: Daemon;
 let state: DaemonState;
-const home = tempDir('open-artifact-recent-ws-');
+const home = tempDir('open-artifacts-recent-ws-');
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 after(() => daemon.close());
 
 async function post<T>(name: string, body: unknown): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: state.url }, body: JSON.stringify(body) });
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: state.url }, body: JSON.stringify(body) });
   return { status: response.status, body: (await response.json()) as T };
 }
 async function made(title: string): Promise<ArtifactView> {
@@ -62,7 +62,7 @@ async function made(title: string): Promise<ArtifactView> {
   return out.body;
 }
 const recent = async (): Promise<NonNullable<HarnessesResponse['recent']>> =>
-  ((await (await fetch(`${state.url}/api/open-artifact.harnesses`)).json()) as HarnessesResponse).recent ?? [];
+  ((await (await fetch(`${state.url}/api/open-artifacts.harnesses`)).json()) as HarnessesResponse).recent ?? [];
 
 test('nudgeReady: an app with a nudge whose program is found and whose app runs', () => {
   assert.equal(nudgeReady('nudgy'), true);
@@ -74,17 +74,17 @@ test('nudgeReady: an app with a nudge whose program is found and whose app runs'
 test('nudgeSession passes the text it is given, else its own', async () => {
   const calls: string[][] = [];
   const run = async (_command: string, args: string[]): Promise<null> => (calls.push(args), null);
-  assert.equal(await nudgeSession({ harness: 'nudgy', session: 's1', workspace: null }, 'open-artifact://artifact/art_x', { run, text: 'Read this first' }), true);
-  assert.equal(await nudgeSession({ harness: 'nudgy', session: 's1', workspace: null }, 'open-artifact://artifact/art_x', { run }), true);
+  assert.equal(await nudgeSession({ harness: 'nudgy', session: 's1', workspace: null }, 'open-artifacts://artifact/art_x', { run, text: 'Read this first' }), true);
+  assert.equal(await nudgeSession({ harness: 'nudgy', session: 's1', workspace: null }, 'open-artifacts://artifact/art_x', { run }), true);
   assert.deepEqual(calls[0]!.slice(-3), ['send-message', 's1', 'Read this first']);
-  assert.match(calls[1]!.at(-1)!, /^Open Artifact: the person sent comments or requests from open-artifact:\/\/artifact\/art_x/);
+  assert.match(calls[1]!.at(-1)!, /^Open Artifacts: the person sent comments or requests from open-artifacts:\/\/artifact\/art_x/);
 });
 
 test('handOverPrompt: an empty artifact is to be built, a written one adopted and read first', () => {
   const artifact = { id: 'art_x', title: 'Deck', root: '/tmp/deck' };
   assert.equal(handOverPrompt(artifact, 'Slides', true), takeOverPrompt(artifact, 'Slides'));
   const written = handOverPrompt(artifact, 'Slides', false);
-  assert.match(written, /^Take over artifact open-artifact:\/\/artifact\/art_x \(Slides "Deck", folder \/tmp\/deck\): call Artifact \{action: "adopt", url: "open-artifact:\/\/artifact\/art_x"\}/);
+  assert.match(written, /^Take over artifact open-artifacts:\/\/artifact\/art_x \(Slides "Deck", folder \/tmp\/deck\): call Artifact \{action: "adopt", url: "open-artifacts:\/\/artifact\/art_x"\}/);
   assert.match(written, /the messages sent from its page, then read it before you change it\./);
   assert.doesNotMatch(written, /build it as they say/);
 });
@@ -126,7 +126,7 @@ test('artifacts.assign to a recent session: its turn is started with how to take
   const args = ran();
   assert.deepEqual(args.slice(0, 2), ['send-message', 'conv-pick']);
   assert.equal(args.length, 3);
-  assert.match(args[2]!, /^Open Artifact: the person handed you an artifact from its page\. Take over artifact open-artifact:\/\/artifact\//);
+  assert.match(args[2]!, /^Open Artifacts: the person handed you an artifact from its page\. Take over artifact open-artifacts:\/\/artifact\//);
   assert.match(args[2]!, /call Artifact \{action: "adopt"/);
   assert.deepEqual(daemon.store.require(artifact.id).owner, { harness: 'nudgy', session: 'conv-pick', workspace: join(home, 'site') });
   assert.deepEqual(out.body.delivered, [{ via: 'inbox' }]);

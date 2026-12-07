@@ -6,9 +6,10 @@
  * The Node host fills it with `nodeLinkServices` (`node/link.ts`); tests may pass fakes.
  */
 
-import type { LinkFile, LinkWrite, LinkWriteResult } from '@open-artifact/protocol';
+import type { LinkFile, LinkWrite, LinkWriteResult } from '@openartifactsai/protocol';
 import type { HostEvents } from '../events.ts';
 import type { SiteTypeCandidate, SiteTypeRow } from '../catalog/site-types.ts';
+import type { PrincipalRef } from '../authz/access.ts';
 
 /** The files of an artifact by archive path (the paths `archiveKeeps` allows), with sha256 etags. */
 export interface ArtifactFiles {
@@ -38,7 +39,7 @@ export interface LinkPresenceRegistry {
 export interface LinkServices {
   files: ArtifactFiles;
   /**
-   * Unpacks an archive into the new artifact's folder; answers its type and a title. Refuses (an `OpenArtifactError`)
+   * Unpacks an archive into the new artifact's folder; answers its type and a title. Refuses (an `OpenArtifactsError`)
    * anything that is not an artifact archive; `exists` (409) when the folder is there already.
    */
   importArchive(artifactId: string, bytes: Uint8Array): Promise<{ type: string; title: string }>;
@@ -58,6 +59,11 @@ export interface LinkServices {
   contentTitle(artifactId: string, type: string): Promise<string | undefined>;
   /** After the artifact's access changed (unpublished): drops the page connections that lost it. */
   refreshAccess(artifactId: string): Promise<void>;
+  /**
+   * After the access of many artifacts changed at once, as `AppServices.refreshAccessMany`: one call that has every
+   * open page re-checked soon after, instead of a room call per artifact in the request. Absent: `refreshAccess` for each, a few at a time.
+   */
+  refreshAccessMany?(artifactIds: string[]): Promise<void>;
   presence: LinkPresenceRegistry;
   events: HostEvents;
   /** The host's version (`link.hello`). */
@@ -72,6 +78,17 @@ export interface LinkServices {
    * routes). Absent: those routes answer `unsupported`.
    */
   siteTypes?: SiteTypeServices;
+  /**
+   * Sharing from the linked computer (`link.share`, `link.hello` says `features.share`): what the site's own Share
+   * panel reads besides the catalog. Absent: the route is not there (a hub that serves only the event stream).
+   */
+  share?: LinkShareServices;
+}
+
+/** What `link.share` needs of the platform besides the catalog, `refreshAccess` and `events` (the app's own). */
+export interface LinkShareServices {
+  /** The principals that have a page of the artifact open now (the Share panel's "online"), as `AppServices.connected`. */
+  connected(artifactId: string): PrincipalRef[] | Promise<PrincipalRef[]>;
 }
 
 /**
@@ -81,7 +98,7 @@ export interface LinkServices {
 export interface SiteTypeServices {
   /**
    * Reads and checks a package (what `types install` checks, and that it is a type a site runs: a page type, with
-   * an `index.html` declaration and no server of its own); nothing is kept. Refuses with an `OpenArtifactError`.
+   * an `index.html` declaration and no server of its own); nothing is kept. Refuses with an `OpenArtifactsError`.
    */
   read(bytes: Uint8Array): Promise<SiteTypeCandidate>;
   /** Keeps a checked package's bytes and unpacked files as `uid`'s `version` (replacing what that version had). */
@@ -124,6 +141,11 @@ export interface PageServices {
 
 /** The scope a Link token carries; every Link route requires it. */
 export const LINK_SCOPE = 'link';
+/**
+ * The scope that lets a Link token read and change the sharing of its person's own artifacts (`link.share`). A device
+ * approval grants it beside {@link LINK_SCOPE}; tokens approved before, and preset tokens, do not have it.
+ */
+export { LINK_SHARE_SCOPE } from '@openartifactsai/protocol';
 /** How long an access token lasts: 1 hour. */
 export const LINK_ACCESS_TTL_MS = 3600_000;
 /** How long a refresh token lasts from its last use: 90 days. */

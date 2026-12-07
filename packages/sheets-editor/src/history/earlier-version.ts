@@ -1,4 +1,4 @@
-import type { IdRun, Refused, SheetId } from '@open-artifact/sheets-core';
+import type { IdRun, Refused, SheetId } from '@openartifactsai/sheets-core';
 import type { ChartEditsByAgent } from '../charts/agent-edits.ts';
 import type { ChartWriterByAgent, StockChartMaker } from '../charts/new-charts.ts';
 import type { OpenedWorkbook } from '../engine/worker-workbook.ts';

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
-import { StillsError, levelsLine, parseStillScale, parseStillTimes, stillFileName, stillsDocumentsFor } from '@open-artifact/motion-stage/stills';
+import { playSeconds } from '@openartifactsai/motion-core';
+import { StillsError, levelsLine, parseStillScale, parseStillTimes, stillFileName, stillsDocumentsFor } from '@openartifactsai/motion-stage/stills';
 import { stillsRequest } from '../src/stills-cli.ts';
 
 const flags = (entries: [string, string | true][] = []): Map<string, string | true> => new Map(entries);

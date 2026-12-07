@@ -19,7 +19,7 @@ export function Action({ primary, onClick, children, label, disabled }: { primar
   );
 }
 
-/** The panel at the top of the Open Artifact page: the offer, then the run and how it went. */
+/** The panel at the top of the Open Artifacts page: the offer, then the run and how it went. */
 export function UpdatePanel() {
   const { phase, updates, to, restart, failure, dismissed, offer } = useUpdates();
   const { t, start, later, close, reopen } = offer;
@@ -27,7 +27,7 @@ export function UpdatePanel() {
   if (phase === 'idle' && latest === '') return null;
   if (phase === 'idle' && latest === dismissed) {
     return (
-      <div className="oau-line" data-testid="open-artifact-update-line">
+      <div className="oau-line" data-testid="open-artifacts-update-line">
         <span>{t('available', { version: latest })}</span>
         <button type="button" className="oau-show" onClick={reopen}>
           {t('show')}
@@ -79,7 +79,7 @@ export function UpdatePanel() {
     );
   }
   return (
-    <section className="oau-panel" role={phase === 'failed' ? 'alert' : 'status'} data-testid="open-artifact-update" data-phase={phase}>
+    <section className="oau-panel" role={phase === 'failed' ? 'alert' : 'status'} data-testid="open-artifacts-update" data-phase={phase}>
       <div className="oau-head">
         <div className="oau-head-text">
           <div className="oau-title">{title}</div>

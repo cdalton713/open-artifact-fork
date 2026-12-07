@@ -7,7 +7,7 @@ import type {
   RowId,
   RuleInIds,
   SheetId,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { areasOfRuleRanges } from './descriptions.ts';
 import { measureOfColumn } from '../../words/column-holds.ts';
 import { cornerCellIdsOf, tableColumnsInAbout, isSameRulesJson } from './pane-state.ts';

@@ -7,9 +7,9 @@
 
 import { useId, type ReactElement, type ReactNode } from 'react';
 import { Italic, RotateCcw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart } from 'lucide-react';
-import { IconButton, Row, Section, Segmented, SelectInput, Tooltip, cn } from '@open-artifact/ui';
-import { TEXT_ALIGNS, type TextAlign } from '@open-artifact/motion-core';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+import { IconButton, Row, Section, Segmented, SelectInput, Tooltip, cn } from '@openartifactsai/ui';
+import { TEXT_ALIGNS, type TextAlign } from '@openartifactsai/motion-core';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { ColorRow, NumberRow, ResetButton, onGroupKeyDown } from './AppearanceGroup.tsx';
 import { TEXT_KEYS, useTextStyles } from './text-style-model.ts';
 import * as words from './words.ts';

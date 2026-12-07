@@ -1,5 +1,5 @@
 /**
- * The page's connection to its host: installs `window.openartifact` (unless
+ * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves the capabilities the editor uses.
  */
 
@@ -13,10 +13,10 @@ import type {
   RoomCapability,
   ShellConnection,
   Viewer,
-} from '@open-artifact/runtime';
-import { connectHost, sessionSlot } from '@open-artifact/editor-kit';
+} from '@openartifactsai/runtime';
+import { connectHost, sessionSlot } from '@openartifactsai/editor-kit';
 
-export { artifactPath, projectPath } from '@open-artifact/editor-kit';
+export { artifactPath, projectPath } from '@openartifactsai/editor-kit';
 
 /** Everything the editor talks to. Missing capabilities are `null`. */
 export interface Session {
@@ -31,7 +31,7 @@ export interface Session {
   canEdit: boolean;
   /** Only the owner sends requests to the agent (comments included) and saves downloads on this computer. */
   isOwner: boolean;
-  /** The Open Artifact Shell framing this page, if any. */
+  /** The Open Artifacts Shell framing this page, if any. */
   shell: ShellConnection | null;
 }
 

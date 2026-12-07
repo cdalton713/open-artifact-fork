@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Builds the single executable for the platform it runs on (design 11, 15): `dist/sea/open-artifact-<platform>-<arch>`
+ * Builds the single executable for the platform it runs on (design 11, 15): `dist/sea/open-artifacts-<platform>-<arch>`
  * (`.exe` on Windows), Node with the runtime inside, for a host that has neither Node nor Electron. It has the same
- * command line as `open-artifact`; on first use it unpacks the runtime into `<OPEN_ARTIFACT_HOME>/runtime/<version>/`
+ * command line as `open-artifacts`; on first use it unpacks the runtime into `<OPEN_ARTIFACTS_HOME>/runtime/<version>/`
  * and runs it from there, and it runs the runtime's own processes (the daemon, type servers) as Node would
  * (packages/daemon/src/sea.ts).
  *
- *   dist/sea/stage/package/        the runtime: skills/open-artifact/ (scripts/, vendor/, SKILL.md) with the package.json
- *                                  @open-artifact/cli publishes (scripts/build-npm.mjs), so the unpacked folder is that
+ *   dist/sea/stage/package/        the runtime: skills/open-artifacts/ (scripts/, vendor/, SKILL.md) with the package.json
+ *                                  @openartifactsai/cli publishes (scripts/build-npm.mjs), so the unpacked folder is that
  *                                  package
  *   dist/sea/stage/runtime.tgz     that folder as one gzip tarball (the asset `runtime.tgz`)
  *   dist/sea/stage/runtime.json    its version, sha512 and protocols (the asset `runtime.json`)
@@ -22,7 +22,7 @@
  *
  *   node scripts/build-sea.mjs [--node <path to node>] [--out <file>]
  *
- * `--node` (or `$OPEN_ARTIFACT_SEA_NODE`) is the Node to build with and embed; default: the one running this script.
+ * `--node` (or `$OPEN_ARTIFACTS_SEA_NODE`) is the Node to build with and embed; default: the one running this script.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,10 +31,11 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildSync } from 'esbuild';
+import { legacyPackageField } from './legacy-runtime.mjs';
 import { missingSkillVendorFiles } from './vendor-types.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SKILL = join(ROOT, 'skills', 'open-artifact');
+const SKILL = join(ROOT, 'skills', 'open-artifacts');
 const OUT_DIR = join(ROOT, 'dist', 'sea');
 const STAGE = join(OUT_DIR, 'stage');
 /** The fuse Node's single executable support looks for (`:0` until a blob is injected). */
@@ -49,7 +50,7 @@ const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 /** The executable's file name for a platform and architecture. */
 export function executableName(platform = process.platform, arch = process.arch) {
-  return `open-artifact-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`;
+  return `open-artifacts-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`;
 }
 
 /** Whether the file carries Node's single executable fuse (read in pieces; a Node binary is 100 MB or more). */
@@ -80,7 +81,7 @@ export function checkBaseNode(node) {
   const version = execFileSync(node, ['-p', 'process.versions.node'], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }).trim();
   const [major = 0, minor = 0] = version.split('.').map(Number);
   const help = spawnSync(node, ['--help'], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }).stdout ?? '';
-  const official = 'Pass --node <file> (or set OPEN_ARTIFACT_SEA_NODE) with an official Node.js build (https://nodejs.org/download/release/) of 25.5 or newer for this platform.';
+  const official = 'Pass --node <file> (or set OPEN_ARTIFACTS_SEA_NODE) with an official Node.js build (https://nodejs.org/download/release/) of 25.5 or newer for this platform.';
   if (!help.includes('--build-sea')) {
     throw new SeaBuildError(`Node ${version} at ${node} has no --build-sea (it came in Node 25.5; ${major} ≤ 24 needs the postject injector, which this build does not use). ${official}`);
   }
@@ -160,7 +161,7 @@ export function packFolder(dir) {
 function stageRuntime() {
   const missing = missingSkillVendorFiles(SKILL, { repo: ROOT });
   if (missing.length > 0) {
-    throw new SeaBuildError(`skills/open-artifact is incomplete (missing ${missing.join(', ')}): run npm run build, then node scripts/build-skill.mjs.`);
+    throw new SeaBuildError(`skills/open-artifacts is incomplete (missing ${missing.join(', ')}): run npm run build, then node scripts/build-skill.mjs.`);
   }
   const dir = join(STAGE, 'package');
   rmSync(dir, { recursive: true, force: true });
@@ -168,13 +169,13 @@ function stageRuntime() {
   const daemon = readJson(join(ROOT, 'packages', 'daemon', 'package.json'));
   const own = existsSync(join(SKILL, 'vendor', 'runtime.json')) ? readJson(join(SKILL, 'vendor', 'runtime.json')) : {};
   const pkg = {
-    name: '@open-artifact/cli',
+    name: '@openartifactsai/cli',
     version: daemon.version,
     type: 'module',
-    bin: { 'open-artifact': 'scripts/open-artifact.mjs' },
+    bin: { 'open-artifacts': 'scripts/open-artifacts.mjs' },
     engines: readJson(join(ROOT, 'package.json')).engines,
     license: daemon.license ?? 'Apache-2.0',
-    ...(own.protocols ? { openArtifact: { protocols: own.protocols } } : {}),
+    ...(own.protocols ? { openArtifacts: { protocols: own.protocols }, ...legacyPackageField(own.protocols) } : {}),
   };
   writeFileSync(join(dir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
   for (const name of ['LICENSE', 'NOTICE']) if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(dir, name));
@@ -209,7 +210,7 @@ function sign(file) {
 }
 
 /** Builds the executable; returns where it is and what it carries. */
-export function buildSea({ node = process.env.OPEN_ARTIFACT_SEA_NODE || process.execPath, out } = {}) {
+export function buildSea({ node = process.env.OPEN_ARTIFACTS_SEA_NODE || process.execPath, out } = {}) {
   const nodeVersion = checkBaseNode(node);
   mkdirSync(STAGE, { recursive: true });
   const runtime = stageRuntime();
@@ -251,7 +252,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const out = arg('out');
     const result = buildSea({ ...(node ? { node: resolve(node) } : {}), ...(out ? { out } : {}) });
     const mb = (n) => `${(n / (1 << 20)).toFixed(1)} MB`;
-    log(`${relative(process.cwd(), result.file) || result.file}: Open Artifact ${result.version} on Node ${result.node}, ${mb(result.size)} (runtime ${mb(result.payload)} compressed); ${result.signed}`);
+    log(`${relative(process.cwd(), result.file) || result.file}: Open Artifacts ${result.version} on Node ${result.node}, ${mb(result.size)} (runtime ${mb(result.payload)} compressed); ${result.signed}`);
   } catch (error) {
     console.error(`sea build: ${error instanceof SeaBuildError ? error.message : error?.stack ?? error}`);
     process.exit(1);

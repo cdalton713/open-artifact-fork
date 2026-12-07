@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type ArtifactRecord, type DaemonState, type ToolCallResult } from '@open-artifact/protocol';
+import { artifactIdOf, type ArtifactRecord, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { REMOTE_ARCHIVE_MAX, REMOTE_ERROR_MAX, readCapped } from '../src/remote-archive.ts';
@@ -26,7 +26,7 @@ let port = 0;
 let streamed = 0;
 
 function addType(id: string, url: string): void {
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, id);
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: id, description: `${id} for the archive cap.`, entry: { url, open: true } }));
 }
@@ -36,9 +36,9 @@ before(async () => {
     req.resume();
     const path = new URL(req.url ?? '/', 'http://x').pathname;
     const [, kind, route] = path.split('/');
-    if (route !== '__open-artifact') return void res.writeHead(404).end();
-    const tail = path.split('/__open-artifact/')[1];
-    if (tail === 'health') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ openArtifact: 1, type: kind }));
+    if (route !== '__open-artifacts') return void res.writeHead(404).end();
+    const tail = path.split('/__open-artifacts/')[1];
+    if (tail === 'health') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ openArtifacts: 1, type: kind }));
     if (tail === 'open') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ url: `http://0.0.0.0:${port}/${kind}/page` }));
     if (tail !== 'archive') return void res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"code":"not_found","message":"no"}');
     // A small zip, as it should be.
@@ -72,9 +72,9 @@ before(async () => {
   port = await new Promise<number>((done) => stub.listen(0, '127.0.0.1', () => done((stub.address() as { port: number }).port)));
   for (const kind of ['ok', 'declared', 'stream', 'loud', 'fair']) addType(`arc${kind}`, `http://0.0.0.0:${port}/${kind}/{id}`);
   addType('arcnear', `http://127.0.0.1:${port}/near/{id}`);
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   writeFileSync(join(shellDir, 'index.html'), '<!doctype html><title>shell</title>');
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -84,10 +84,10 @@ after(() => {
   stub.close();
 });
 
-const who = { harness: 'archive-app', session: 'a1', workspace: tempDir('open-artifact-ws-') };
+const who = { harness: 'archive-app', session: 'a1', workspace: tempDir('open-artifacts-ws-') };
 
 async function made(type: string): Promise<ArtifactRecord> {
-  const result = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifact://type/${type}`, title: type }, caller: who });
+  const result = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifacts://type/${type}`, title: type }, caller: who });
   assert.equal(result.error, undefined, JSON.stringify(result.error));
   return daemon.store.get(artifactIdOf(String(result.url)))!;
 }
@@ -109,12 +109,12 @@ test('a remote zip within the cap is read whole; a local type is not capped', as
 test('a remote zip past the cap fails server_failed naming the address, declared or streamed', async () => {
   await assert.rejects(archiveBytes(await made('arcdeclared')), (error: { code?: string; message?: string }) => {
     assert.equal(error.code, 'server_failed');
-    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/declared/__open-artifact/archive answered a zip of more than 128 MiB`), error.message);
+    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/declared/__open-artifacts/archive answered a zip of more than 128 MiB`), error.message);
     return true;
   });
   await assert.rejects(archiveBytes(await made('arcstream')), (error: { code?: string; message?: string }) => {
     assert.equal(error.code, 'server_failed');
-    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/stream/__open-artifact/archive answered a zip of more than 128 MiB`), error.message);
+    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/stream/__open-artifacts/archive answered a zip of more than 128 MiB`), error.message);
     return true;
   });
   // It stopped reading: the stub did not get to write all it would have.
@@ -125,11 +125,11 @@ test('a remote refused answer with an unbounded body fails server_failed; a fair
   const loud = await made('arcloud');
   await assert.rejects(archiveBytes(loud), (error: { code?: string; message?: string }) => {
     assert.equal(error.code, 'server_failed');
-    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/loud/__open-artifact/archive answered an error (500) of more than 64 KiB`), error.message);
+    assert.ok(error.message?.includes(`http://0.0.0.0:${port}/loud/__open-artifacts/archive answered an error (500) of more than 64 KiB`), error.message);
     return true;
   });
   // The same through the Library's archive route.
-  const zip = await fetch(`${state.url}/api/open-artifact.artifact.archive?id=${loud.id}`, { headers: { origin: state.url } });
+  const zip = await fetch(`${state.url}/api/open-artifacts.artifact.archive?id=${loud.id}`, { headers: { origin: state.url } });
   const said = (await zip.json()) as { code?: string; message?: string };
   assert.equal(said.code, 'server_failed', JSON.stringify(said));
   await assert.rejects(archiveBytes(await made('arcfair')), (error: { code?: string; message?: string }) => error.code === 'too_large' && /fair: the folder/.test(error.message ?? ''));

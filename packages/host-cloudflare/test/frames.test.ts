@@ -13,8 +13,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { pageHostOpaque, pageOriginOf, type AppCtx } from '@open-artifact/host';
-import { readMcpTypes } from '@open-artifact/host/node';
+import { pageHostOpaque, pageOriginOf, type AppCtx } from '@openartifactsai/host';
+import { readMcpTypes } from '@openartifactsai/host/node';
 import { frameLevelOf as nodeLevelOf, pageNetworkPolicy as nodePolicy, parsePageNetwork as nodeNetwork } from '../../host/src/node/frames.ts';
 import { cloudflareLinkServices, cloudflareMcpServices, mcpTypesOf, roomPageServices } from '../src/agents.ts';
 import { colorOf, frameLevelOf, pageNetworkPolicy, pageScaffold, parsePageNetwork, sitePagesOf, type FrameBuild } from '../src/frames.ts';
@@ -29,7 +29,7 @@ function frameBuild(): FrameBuild {
   const dir = join(typesDir, 'page');
   return {
     types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'f'.repeat(16), manifest: JSON.parse(readFileSync(join(dir, 'artifact-type.json'), 'utf8')), skill: readFileSync(join(dir, 'SKILL.md'), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim(), indexHtml: null, files: {}, page: true }],
-    client: { base: '/_open-artifact/frame/ffff/', files: ['runtime.js'] },
+    client: { base: '/_open-artifacts/frame/ffff/', files: ['runtime.js'] },
   };
 }
 

@@ -2,7 +2,7 @@
  * A panel's edge that resizes it: drag it, or with it focused press the arrow keys (Shift for bigger steps); a double
  * click puts the panel back to its first width. `usePanelWidth` keeps the width per panel in this browser.
  */
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useRef, useState } from 'react';
 
 const STEP = 8;

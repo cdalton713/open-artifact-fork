@@ -1,12 +1,12 @@
-import type { TypeTile } from '@open-artifact/library-page';
+import type { TypeTile } from '@openartifactsai/library-page';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { errorInfo } from '../../src/errors.ts';
 import type { DialogProps, WordsProps } from './types.ts';
 // The new-artifact dialog: the types that go straight to their editor (made blank, then opened to write in), the types
 // an agent builds (made empty, then opened: the Shell says how to hand it to an agent), and a name. A create that did
 // not work says why here, and the dialog stays.
-import { TypeIcon, typeStyle, usePage } from '@open-artifact/library-page';
-import { BUILTIN_START, builtinStartOf } from '@open-artifact/protocol';
+import { TypeIcon, typeStyle, usePage } from '@openartifactsai/library-page';
+import { BUILTIN_START, builtinStartOf } from '@openartifactsai/protocol';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createArtifact } from './host.ts';
 import { typeName } from './words.ts';
@@ -43,7 +43,8 @@ function TypeButton({
   );
 }
 
-export function NewDialog({ t, onClose }: DialogProps) {
+/** `into`: the library folder the new artifact is filed in (the folder the home page showed when it asked); none: the top level. */
+export function NewDialog({ t, onClose, into = null }: DialogProps & { into?: string | null }) {
   const types = usePage((s) => s.types);
   const blank = useMemo(() => types.filter((tile) => builtinStartOf(tile.id) === 'blank').sort(order(BUILTIN_START.blank)), [types]);
   const agent = useMemo(() => types.filter((tile) => builtinStartOf(tile.id) !== 'blank').sort(order(BUILTIN_START.agent)), [types]);
@@ -68,7 +69,7 @@ export function NewDialog({ t, onClose }: DialogProps) {
     setBusy(true);
     setError('');
     try {
-      await createArtifact(picked, title.trim());
+      await createArtifact(picked, title.trim(), into);
       onClose();
     } catch (failure) {
       setError(t('new.failed', { message: errorInfo(failure).message }));

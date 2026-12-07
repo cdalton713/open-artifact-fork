@@ -6,10 +6,10 @@ import type { WordsProps } from './types.ts';
 // - `UnsavedDialog`: the main process's question (`state.ask`) before work that is not saved is let go: a tab's close,
 //   the app's quit (every such tab named), a Reload of a tab kept as it was. The same question as the service panel's
 //   (`Confirm`), on a scrim of its own; the artifact's view makes room for it (the overlay).
-// - `MissingFolder`: a tab whose artifact's folder is gone (moved, renamed or deleted outside Open Artifact): where the
+// - `MissingFolder`: a tab whose artifact's folder is gone (moved, renamed or deleted outside Open Artifacts): where the
 //   library still has it, Relocate… (the folder picked with the system's dialog, the library told, the tab opened from
 //   there) and Remove from Library (the library's delete: the record goes to the trash, with Undo; no file is touched).
-import { TypeIcon, typeStyle, usePage } from '@open-artifact/library-page';
+import { TypeIcon, typeStyle, usePage } from '@openartifactsai/library-page';
 import { useEffect, useState } from 'react';
 import { Confirm } from './ServicePanel.tsx';
 import { listOf } from './service.ts';

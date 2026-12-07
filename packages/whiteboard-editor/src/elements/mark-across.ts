@@ -23,7 +23,7 @@ import {
   type ShapeElement,
   type TextElement,
   type TextProfile,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { capText } from './edit.ts';
 import { buildEditorNodes, editorBlocks, serializeEditorText, type EditorBlock, type EditorList, type RichNode, type RichNodeFactory } from './rich-text.ts';
 

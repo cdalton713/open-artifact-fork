@@ -1,4 +1,4 @@
-import { getLinkHost, type Dataset, type DatasetRun } from '@open-artifact/data-core';
+import { getLinkHost, type Dataset, type DatasetRun } from '@openartifactsai/data-core';
 import { getLastSuccessfulRun } from '../data/query-store.ts';
 import { formatVersionDate } from '../history/describe.ts';
 

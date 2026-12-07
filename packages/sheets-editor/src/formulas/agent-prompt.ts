@@ -1,4 +1,4 @@
-import type { DecimalSignName, SheetId, StoredFormula } from '@open-artifact/sheets-core';
+import type { DecimalSignName, SheetId, StoredFormula } from '@openartifactsai/sheets-core';
 import { isNonNullObject } from '../utils/objects.ts';
 import { upperCaseAsciiLetters, tokenizeFormulaWithReferences } from './tokenizer.ts';
 import { A1_CELL_PATTERN, normalizeA1Reference, parseA1AreaAsSeen, columnLetters } from '../model/a1-references.ts';

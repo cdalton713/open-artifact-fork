@@ -21,7 +21,7 @@ import type {
   TableOfASheet,
   TableWithColumns,
   XlsxFileAnswer,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { rememberLatestCausesOfError } from './cause-of-error-cache.ts';
 import { createLocaleReaders, applyCoreReadout } from './core-reads.ts';
 import { createWorkbookAccessor, type CellId, type RowsToSort, type SheetRead, type WorkbookRead, type WorkbookReads, type WorkbookServices } from '../model/workbook.ts';

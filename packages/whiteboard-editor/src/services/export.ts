@@ -7,8 +7,8 @@
  * the host's downloads capability or a browser download.
  */
 
-import { saveFile as saveKit } from '@open-artifact/editor-kit';
-import { hasFlowingArrow, type ColorScheme } from '@open-artifact/whiteboard-core';
+import { saveFile as saveKit } from '@openartifactsai/editor-kit';
+import { hasFlowingArrow, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_PX, exportFrameFor } from '../export/frame.ts';
 import { exportBoardFile } from '../export/board-file.ts';
 import { exportBoardGif } from '../export/gif.ts';

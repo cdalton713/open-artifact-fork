@@ -3,7 +3,7 @@
  * files, then every artboard file. Paths are relative to `project/`.
  */
 
-import { checkDcFile, isBoardPath, type Diagnostic } from '@open-artifact/dc';
+import { checkDcFile, isBoardPath, type Diagnostic } from '@openartifactsai/dc';
 import {
   CANVAS_VERSION,
   DS_FOLDER_PATTERN,

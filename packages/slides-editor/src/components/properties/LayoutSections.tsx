@@ -51,9 +51,9 @@ import {
   type StyleMap,
   type StylePatch,
   type Track,
-} from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
-import { ALT, ChromeMenu, ChromeMenuItem } from '@open-artifact/editor-kit/react';
+} from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
+import { ALT, ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { IconButton, Note, NumberInput, QuadRow, Row, Section, Segmented, SelectInput, type Quad } from './kit.tsx';
 import { ALIGN_KEYS, alignSelection, changeCurrent } from '../../services/commands.ts';
 import { useDeck } from '../../state/deck.ts';
@@ -190,7 +190,7 @@ function spanOf(value: string | undefined): number {
 
 /** The element at `path` on the stage. */
 function stageElement(path: NodePath): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-open-artifact-stage] [data-open-artifact-path="${path.join('.')}"]`);
+  return document.querySelector<HTMLElement>(`[data-open-artifacts-stage] [data-open-artifacts-path="${path.join('.')}"]`);
 }
 
 /**

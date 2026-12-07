@@ -1,4 +1,4 @@
-import type { AgentCapability, McpCapability } from '@open-artifact/runtime';
+import type { AgentCapability, McpCapability } from '@openartifactsai/runtime';
 import {
   EMPTY_DASHBOARD_CONTENT,
   SYSTEM_CLOCK,
@@ -28,7 +28,7 @@ import {
   type ResultMetadata,
   type Row,
   type Table,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
 import { useShown } from '../state/shown.ts';
 import { useAgentActivity } from '../platform/agent-activity.ts';

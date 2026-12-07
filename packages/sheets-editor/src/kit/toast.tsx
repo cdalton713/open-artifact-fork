@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { Toast as BaseToast } from '@base-ui/react/toast';
 import { Button } from './button.tsx';
 import { guardHeldActivationKey, guardWhileClosing } from './closing-guard.ts';

@@ -1,4 +1,4 @@
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import type { CatalogFunction } from './function-catalog.ts';
 import { formulaArgumentSeparator } from '../format/number-signs.ts';
 import { describeFunction, describedArgumentAt } from './function-help.ts';

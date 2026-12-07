@@ -24,7 +24,7 @@ import {
   type SessionModelsResult,
   type SessionStartParams,
   type StartSessionResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, takeOverPrompt, type Daemon } from '../src/daemon.ts';
 import { sanitizeAdapterProfile } from '../src/harness-profiles.ts';
@@ -33,11 +33,11 @@ import { UNOWNED_KEY } from '../src/wake.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const home = tempDir('open-artifact-start-ws-');
+const home = tempDir('open-artifacts-start-ws-');
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -45,7 +45,7 @@ after(() => daemon.close());
 
 /** A JSON POST from the daemon's own page (same origin), as the Shell sends; or with other headers. */
 async function post<T>(name: string, body: unknown, headers: Record<string, string> = { origin: state.url }): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
@@ -63,7 +63,7 @@ async function made(title: string): Promise<ArtifactView> {
 
 /** A read of the Library API, as the daemon's own page makes it (no `Origin`); or with other headers. */
 async function get<T>(name: string, query = '', headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}${query}`, { headers });
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}${query}`, { headers });
   return { status: response.status, body: (await response.json()) as T };
 }
 
@@ -129,7 +129,7 @@ test('session.start: listed as a feature; GET harnesses lists the adapter with c
   const app = await adapter('starter-app', STARTS);
   try {
     assert.ok(app.features.includes('session.start'));
-    const listed = (await (await fetch(`${state.url}/api/open-artifact.harnesses`, { headers: { authorization: `Bearer ${state.token}` } })).json()) as HarnessesResponse;
+    const listed = (await (await fetch(`${state.url}/api/open-artifacts.harnesses`, { headers: { authorization: `Bearer ${state.token}` } })).json()) as HarnessesResponse;
     const row = listed.adapters.find((a) => a.id === app.id);
     assert.deepEqual(row, { id: app.id, harness: 'starter-app', caps: STARTS, sessions: [], polling: false });
   } finally {
@@ -262,7 +262,7 @@ test('artifacts.start is the person’s: an agent or another origin is refused, 
   const app = await adapter('starter-app', STARTS, () => ({ started: true, session: 'never' }));
   try {
     const token = { authorization: `Bearer ${state.token}` };
-    const fromAgent = await post<{ code: string; message: string }>('artifacts.start', { id: artifact.id, adapter: app.id }, { ...token, 'x-open-artifact-agent': 'claude-code:abc' });
+    const fromAgent = await post<{ code: string; message: string }>('artifacts.start', { id: artifact.id, adapter: app.id }, { ...token, 'x-open-artifacts-agent': 'claude-code:abc' });
     assert.equal(fromAgent.status, 403);
     assert.equal(fromAgent.body.code, 'not_granted');
     assert.match(fromAgent.body.message, /for the person to decide/);

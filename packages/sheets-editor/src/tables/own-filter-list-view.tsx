@@ -5,7 +5,7 @@ import { Combobox } from '../kit/combobox.tsx';
 import { Popover } from '../kit/popover.tsx';
 import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { ConditionChoice } from '../messages/conditional-format.ts';
 import type { PopoverPopupProps } from '../kit/popover.tsx';
 import type { OwnFilterListAct } from '../state/event-reducer.ts';

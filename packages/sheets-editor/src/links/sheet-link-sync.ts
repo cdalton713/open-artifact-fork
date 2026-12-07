@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { SheetController } from '../state/controller.ts';
 import type { PlaceOfLink, SheetLinks } from '../shell/sheet-links.ts';
 import { IS_APPLE_PLATFORM } from '../ui/dom-events.ts';

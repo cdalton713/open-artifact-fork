@@ -1,5 +1,5 @@
 import type { CellSelection } from '../selection/model.ts';
-import type { ColumnId } from '@open-artifact/sheets-core';
+import type { ColumnId } from '@openartifactsai/sheets-core';
 import type { PageState } from './initial-state.ts';
 import type { PageEvent } from './event-reducer.ts';
 import type { StepReversedOutcome } from '../store/workbook-sync.ts';

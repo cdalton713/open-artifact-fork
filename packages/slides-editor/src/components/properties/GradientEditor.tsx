@@ -6,8 +6,8 @@
 
 import { Minus, Plus, RotateCw } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { formatBackground, type Gradient } from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
+import { formatBackground, type Gradient } from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
 import { ColorField, useColorGroups } from './ColorField.tsx';
 import { IconButton, NumberInput, SelectInput } from './kit.tsx';
 

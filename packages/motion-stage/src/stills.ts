@@ -2,15 +2,17 @@
  * Stills of a video artifact, drawn as its export draws them, by a headless Chromium driving the tools page (see
  * `./tools`). It needs only Node (22 or later: it uses the built-in WebSocket) and a Chromium: `CHROME_PATH`, else one
  * from Playwright's browser cache, else Chrome or Chromium where the system keeps it. It speaks the DevTools protocol
- * itself, so it installs nothing. Shared by `scripts/stills.mjs` and the `open-artifact stills` command.
+ * itself, so it installs nothing. Shared by `scripts/stills.mjs` and the `open-artifacts stills` command.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BAND_TRACKS, documentsInViewRatio, filmExtraRatios, FILM_COLLECTIONS, isPlainObject, readFilmVersions, VERSION_COLLECTIONS, versionFilmDocuments, type JsonObject } from '@open-artifact/motion-core';
+import { stopChild } from '@openartifactsai/server-sdk/child';
+import { closeBrowserAt, removeProfile, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
+import { BAND_TRACKS, documentsInViewRatio, filmExtraRatios, FILM_COLLECTIONS, isPlainObject, readFilmVersions, VERSION_COLLECTIONS, versionFilmDocuments, type JsonObject } from '@openartifactsai/motion-core';
 import type { RenderMode } from './protocol.ts';
 import type { SceneLevels, ScoreReport, ToolsFiles, ToolsLoad, ToolsLogLine } from './tools/types.ts';
 
@@ -52,7 +54,7 @@ export interface StillsJson {
 
 export const STILLS_MAX_SCALE = 4;
 
-/** The tools page's file name beside a built `open-artifact` command. */
+/** The tools page's file name beside a built `open-artifacts` command. */
 export const STILLS_TOOLS_PAGE = 'motion-tools.html';
 
 /** Played seconds, comma-separated (`0.8,2.4,5`); `null` when any is not a second of the film. */
@@ -205,33 +207,27 @@ const CHROMIUM_ARGS = [
   '--proxy-bypass-list=<-loopback>',
 ];
 
-function launch(binary: string, profile: string): Promise<{ child: ChildProcess; url: string }> {
+/**
+ * Starts Chromium on `profile`; `child` is known at once, `url` (its DevTools address) once it says where it serves.
+ * The browser may be a process this one never started (see server-sdk's chrome.ts): it is ended over DevTools.
+ */
+function launch(binary: string, profile: string): { child: ChildProcess; url: Promise<string> } {
   // Keep this temporary profile independent of the macOS login keychain: under a HOME that has none, Chrome stops to
   // ask the person for one.
   const keychain = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
   const child = spawn(binary, [...CHROMIUM_ARGS, ...keychain, '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  return new Promise((done, fail) => {
-    let said = '';
-    const timer = setTimeout(() => fail(new Error('Chromium did not start within 30 s:\n' + said.slice(-2000))), 30000);
-    child.stderr?.on('data', (chunk: Buffer) => {
-      said += String(chunk);
-      const url = /DevTools listening on (ws:\/\/\S+)/.exec(said)?.[1];
-      if (url === undefined) return;
-      clearTimeout(timer);
-      done({ child, url });
-    });
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      fail(error);
-    });
-    child.on('exit', (code) => fail(new Error('Chromium exited (' + String(code) + '):\n' + said.slice(-2000))));
+  let said = '';
+  child.stderr?.on('data', (chunk: Buffer) => {
+    said += String(chunk);
   });
+  return { child, url: waitForDevTools({ child, profile, stderr: () => said, timeoutMs: 30000, name: 'Chromium' }) };
 }
 
 interface Browser {
   navigate(to: string): Promise<unknown>;
   evaluate<T>(expression: string): Promise<T>;
-  close(): Promise<void>;
+  /** Hangs up; the browser itself is ended with `closeBrowserAt`. */
+  close(): void;
 }
 
 interface Waiter {
@@ -280,8 +276,7 @@ async function connect(url: string): Promise<Browser> {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
     },
-    async close() {
-      await send('Browser.close').catch(() => undefined);
+    close() {
       socket.close();
     },
   };
@@ -330,11 +325,13 @@ export async function drawStills(request: StillsRequest, toolsPage: string, say:
     if (!json) say(text);
   };
   let child: ChildProcess | null = null;
+  let url: string | null = null;
   let browser: Browser | null = null;
   try {
-    const launched = await launch(binary, join(work, 'profile'));
+    const launched = launch(binary, join(work, 'profile'));
     child = launched.child;
-    browser = await connect(launched.url);
+    url = await launched.url;
+    browser = await connect(url);
     await browser.navigate(pathToFileURL(page).href);
     for (let i = 0; i < 100 && (await browser.evaluate<string>('typeof window.filmTools')) !== 'object'; i++) await new Promise((next) => setTimeout(next, 100));
     const loaded = await browser.evaluate<ToolsLoad>('window.filmTools.load(' + JSON.stringify(files) + ')');
@@ -370,13 +367,11 @@ export async function drawStills(request: StillsRequest, toolsPage: string, say:
     if (json) say(JSON.stringify({ ...report, error: messageOf(error) }));
     return 1;
   } finally {
-    await browser?.close();
-    const running = child;
-    if (running !== null && running.exitCode === null)
-      await new Promise<void>((done) => {
-        running.once('exit', () => done());
-        running.kill();
-      });
-    rmSync(work, { recursive: true, force: true });
+    // The browser first, over DevTools, then the child started (gone already when the browser started itself again),
+    // then the folder its profile is in, which a browser just closed can still hold for a moment.
+    browser?.close();
+    if (url !== null) await closeBrowserAt(url);
+    if (child !== null) await stopChild(child, { graceMs: 3000 });
+    removeProfile(work);
   }
 }

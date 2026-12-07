@@ -3,7 +3,7 @@
  * picks, an export with its progress and cancel, the file handed over, and what went wrong said in the page's words.
  */
 
-import { exportProblemRequest, type ExportFormat, type FilmShape } from '@open-artifact/motion-core';
+import { exportProblemRequest, type ExportFormat, type FilmShape } from '@openartifactsai/motion-core';
 import {
   EncoderFailure,
   EncoderSilentError,
@@ -25,9 +25,9 @@ import {
   type MovChoices,
   type VideoFormat,
   type VideoSettings,
-} from '@open-artifact/motion-export';
-import type { FilmSound } from '@open-artifact/motion-audio';
-import { toast } from '@open-artifact/ui';
+} from '@openartifactsai/motion-export';
+import type { FilmSound } from '@openartifactsai/motion-audio';
+import { toast } from '@openartifactsai/ui';
 import { askShape } from '../agent/requests.ts';
 import { isStaleBuildError } from '../app/stale-build.ts';
 import { sendAgentRequest } from '../agent/send.ts';

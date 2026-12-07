@@ -4,12 +4,12 @@
  * measured to the real outline of ellipses, hollow shapes and irregular
  * shapes, honoring rotation).
  *
- * The math runs in WebAssembly (`crates/open-artifact-wb-geom/src/end_snap.rs`):
+ * The math runs in WebAssembly (`crates/open-artifacts-wb-geom/src/end_snap.rs`):
  * {@link findArrowEndTarget} sends all candidates (with their layout
  * boxes, resolved here) in one call.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { SIDE_ORDER, kindCode } from '../geom-codec.ts';
 import { elementTurn, type ArrowElement, type ArrowEnd, type ArrowSide, type BoardElement, type ElementId, type ShapeKind } from '../schema.ts';
 import type { ArrowEndPoint, ElementLayoutBoxResolver } from './layout.ts';

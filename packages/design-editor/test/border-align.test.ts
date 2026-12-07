@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { attributeValue, parseTemplate, patchStyle } from '@open-artifact/dc';
+import { attributeValue, parseTemplate, patchStyle } from '@openartifactsai/dc';
 import { alignedLookEdit, alignedLookPatch, alignEdit, alignModeFor, alignPatch, alignRefusal, ALIGN_REFUSALS, focusRing, nextAlignment, plusPx, readAlignment, type AlignContext, type BorderAlignment } from '../src/lib/border-align.ts';
-import { styleMap } from '@open-artifact/dc';
+import { styleMap } from '@openartifactsai/dc';
 
 const element = (style: string, tag = 'div', extra = '', inner = '') => parseTemplate(`<${tag} ${extra} style="${style}">${inner}</${tag}>`).elements[0]!;
 const step = (style: string, to: BorderAlignment, tag = 'div', computed: Record<string, string> = {}, context: AlignContext = {}) => {

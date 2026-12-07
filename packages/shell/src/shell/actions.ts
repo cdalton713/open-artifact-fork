@@ -3,11 +3,12 @@
  * their results written to the store and failures shown as toasts.
  */
 
-import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@open-artifact/protocol';
-import { toast } from '@open-artifact/ui';
+import { DOC_FRAGMENT, SLIDE_FRAGMENT, artifactIdOf, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
+import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
 import { copyText, fileNameOf } from '../lib/format.ts';
-import { t } from '../lib/i18n.ts';
+import { t, type MessageKey } from '../lib/i18n.ts';
+import { thumbnailProblem, wordsProblem } from '../lib/thumbnail-picture.ts';
 import {
   ASK_BESIDE_MIN,
   ASK_CLOSED_KEY,
@@ -34,9 +35,11 @@ import { offersWebShare, webShareFailureText, type WebShareFailure } from '../li
 import { answerOf as grantAnswerOf, coveredAsks, isRequestAsk, withPending, type GrantAnswer } from './grant.ts';
 import { answerRequestAsk } from './sample-permission.ts';
 import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
-import { filesChanged, openExternal, toHost } from './bridge.ts';
+import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
+import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { onSampleUsed } from './usage-actions.ts';
+import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 
 const notify = (title: string): void => {
@@ -63,7 +66,7 @@ export function shellLink(fragment = location.hash): string {
   return base + shareFragment(boot, fragment);
 }
 
-/** Records a load phase (`window.__OPEN_ARTIFACT_VITALS__`). */
+/** Records a load phase (`window.__OPEN_ARTIFACTS_VITALS__`). */
 export function markPhase(phase: Phase): void {
   installVitals(window);
   mark(window, phase);
@@ -75,7 +78,7 @@ export function markPhase(phase: Phase): void {
  * `pending` boot draws the Shell at once; its finished boot follows.
  */
 export async function loadBoot(): Promise<void> {
-  const injected = (window as { __OPEN_ARTIFACT_BOOT__?: ShellBoot | null }).__OPEN_ARTIFACT_BOOT__;
+  const injected = (window as { __OPEN_ARTIFACTS_BOOT__?: ShellBoot | null }).__OPEN_ARTIFACTS_BOOT__;
   const store = useShell.getState();
   if (injected) {
     store.setBoot(injected);
@@ -245,6 +248,74 @@ export async function rename(next: string): Promise<void> {
   }
 }
 
+/** What Edit details saves: a new title, and a new thumbnail (a JPEG `data:` URL, or `''` for the captured one again). */
+export interface DetailsChange {
+  title?: string;
+  picture?: string;
+  /** The picture is made from the person's own image (a file they chose, dropped or pasted). */
+  uploaded?: boolean;
+}
+
+const WORDS_PROBLEM: Record<ReturnType<typeof wordsProblem>, MessageKey> = {
+  sessionExpired: 'detailsSessionExpired',
+  refused: 'detailsRefused',
+  failed: 'detailsFailed',
+};
+
+const THUMBNAIL_PROBLEM: Record<ReturnType<typeof thumbnailProblem>, MessageKey> = {
+  unreadable: 'detailsUnreadable',
+  noThumbnail: 'detailsNoThumbnail',
+  sessionExpired: 'detailsSessionExpired',
+  refused: 'detailsRefused',
+  thumbnailFailed: 'detailsThumbnailFailed',
+};
+
+const statusOf = (error: unknown): number => (error instanceof ApiError ? error.status : 0);
+
+/**
+ * Saves Edit details: the title (a doc keeps its own: the page renames it), then the thumbnail. Says what failed in an
+ * error toast, and whether the rest was saved before it; `false` when something was not saved.
+ */
+export async function saveDetails(change: DetailsChange): Promise<boolean> {
+  const store = useShell.getState();
+  const boot = bootOf();
+  let saved = false;
+  const failed = (key: MessageKey): false => {
+    const problem = t(key);
+    errorToast(saved ? t('detailsRestSaved', { problem }) : problem);
+    return false;
+  };
+  // A type server's own Shell has no Library: the page that mounts it keeps the details (`setDetailsHost`).
+  const hosted = !!boot.typeServer;
+  if (change.title !== undefined) {
+    if (boot.type === 'docs') {
+      // A doc keeps its title itself: the page saves it and says how that went.
+      const state = await renameInPage(change.title);
+      if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
+    } else {
+      try {
+        if (hosted) await hostRename(change.title);
+        else store.mergeArtifact(await api.update({ id: boot.id, title: change.title }));
+      } catch (error) {
+        return failed(WORDS_PROBLEM[wordsProblem(statusOf(error))]);
+      }
+    }
+    saved = true;
+  }
+  if (change.picture !== undefined) {
+    try {
+      if (hosted) await hostPickThumbnail(change.picture || null);
+      else {
+        const view = await api.pickThumbnail(boot.id, change.picture || null);
+        store.mergeArtifact({ ...view, thumbnailPicked: view.thumbnailPicked ?? false });
+      }
+    } catch (error) {
+      return failed(THUMBNAIL_PROBLEM[thumbnailProblem(statusOf(error), !!change.uploaded)]);
+    }
+  }
+  return true;
+}
+
 /** Duplicates the artifact and opens the copy. */
 export async function duplicate(): Promise<void> {
   try {
@@ -262,7 +333,7 @@ export function closeShell(): void {
   if (host) {
     // The host removes the Shell without unloading it: ask here (standalone, `beforeunload` asks).
     if (report.leaveLosesWork && !window.confirm(t('leaveLosesWork'))) return;
-    toHost({ openArtifact: 'close' });
+    toHost({ openArtifacts: 'close' });
   } else location.href = '/';
 }
 
@@ -280,12 +351,12 @@ export async function deleteArtifact(): Promise<void> {
 export function openSession(): void {
   const owner = useShell.getState().artifact?.owner;
   if (!owner) return;
-  toHost({ openArtifact: 'open_session', session: owner.session, harness: owner.harness });
+  toHost({ openArtifacts: 'open_session', session: owner.session, harness: owner.harness });
 }
 
 /** Asks the host to start a session with this prompt. */
 export function newSession(prompt: string): void {
-  toHost({ openArtifact: 'new_session', prompt, artifact: bootOf().url });
+  toHost({ openArtifacts: 'new_session', prompt, artifact: bootOf().url });
 }
 
 /**
@@ -876,7 +947,7 @@ export async function downloadArchive(): Promise<void> {
 
 // ---- asking the agent ----------------------------------------------------------------------------------------------
 
-const sentKey = (): string => `open-artifact-ask-${bootOf().id}`;
+const sentKey = (): string => `open-artifacts-ask-${bootOf().id}`;
 
 /** Restores the messages sent from this tab. */
 export function restoreSent(): void {
@@ -932,7 +1003,7 @@ export async function ask(text: string, agent: string): Promise<boolean> {
       const said = cloudSentLine(out.status, cloudAgent);
       store.setAskStatus(t(said.key, said.vars));
     } else store.setAskStatus(delivery === 'inbox' ? t('sentInbox', { agent }) : delivery === 'drafted' ? t('sentDrafted', { agent }) : delivery === 'delivered' ? t('sent') : t('notDelivered'));
-    toHost({ openArtifact: 'comment_summon', text: body });
+    toHost({ openArtifacts: 'comment_summon', text: body });
     return true;
   } catch (error) {
     store.setAskStatus(t('notSent', { error: errorText(error) }));
@@ -1067,7 +1138,7 @@ export async function answerGrant(ask: GrantAskEvent, answer: GrantAnswer): Prom
 
 // ---- live updates --------------------------------------------------------------------------------------------------
 
-/** Follows `/api/open-artifact.events`: refreshes the artifact, forgets the library, passes file changes to the page. */
+/** Follows `/api/open-artifacts.events`: refreshes the artifact, forgets the library, passes file changes to the page. */
 export function startEvents(): () => void {
   const stop = subscribeLibraryEvents((event) => {
     const boot = useShell.getState().boot;
@@ -1083,6 +1154,8 @@ export function startEvents(): () => void {
         void refreshRemotes();
         // Shared to the web or stopped (here or from the command line).
         if (useShell.getState().webShare.status) void refreshWebShare();
+        // The Share tab's site cards, while they show.
+        if (useShell.getState().shareOpen && useShell.getState().sharing.view) void refreshShares();
         // A static entry's files changed: the page applies them itself or the frame loads again.
         if (event.paths?.length && boot.pageKind === 'static') filesChanged(event.paths);
         break;
@@ -1116,12 +1189,18 @@ export function startEvents(): () => void {
         if (event.id !== boot.id) return;
         const status = useShell.getState().webShare.status;
         if (status) useShell.getState().patchWebShare({ status: { ...status, progress: event.progress } });
-        if (event.progress.phase === 'done' || event.progress.phase === 'failed') void refreshWebShare();
+        // The site card that shows the snapshot.
+        showSnapshotProgress(event.progress);
+        if (event.progress.phase === 'done' || event.progress.phase === 'failed') {
+          void refreshWebShare();
+          void refreshShares();
+        }
         break;
       }
       case 'webshare/account':
         // Signed in or out (here, in another tab, or from the command line).
         void refreshWebShare();
+        void refreshShares();
         break;
       default:
         break;

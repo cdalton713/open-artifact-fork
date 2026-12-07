@@ -6,10 +6,10 @@
  * Ask pane both show it.
  */
 
-import type { SessionModelsResult } from '@open-artifact/protocol';
+import type { SessionModelsResult } from '@openartifactsai/protocol';
 import { Send, UserCheck } from 'lucide-react';
 import { useEffect, useState, type MutableRefObject } from 'react';
-import { Button } from '@open-artifact/ui';
+import { Button } from '@openartifactsai/ui';
 import { api } from '../../lib/api.ts';
 import { ago } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';

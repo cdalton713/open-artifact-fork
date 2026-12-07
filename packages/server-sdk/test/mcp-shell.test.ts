@@ -23,7 +23,7 @@ async function load(tools: Record<string, unknown>) {
   const g = globalThis as Record<string, unknown>;
   let mod: McpShellModule | null = null;
   const host: McpShellHost = { client: 'client01', gen: () => 1, api: (name) => `http://frame.test/api/frame/${name}`, toPage: () => undefined, ask: () => undefined };
-  g.window = { __openArtifactMcpShell: (factory: (h: McpShellHost) => McpShellModule) => void (mod = factory(host)) };
+  g.window = { __openArtifactsMcpShell: (factory: (h: McpShellHost) => McpShellModule) => void (mod = factory(host)) };
   g.document = { visibilityState: 'visible', addEventListener: () => undefined };
   const realFetch = globalThis.fetch;
   g.fetch = async (url: string, init?: { body?: string }) => {

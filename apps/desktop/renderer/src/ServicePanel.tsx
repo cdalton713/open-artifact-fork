@@ -7,8 +7,8 @@ import type { DialogProps, WordsProps } from './types.ts';
 // The service panel: the daemon this app shares with the agent apps on this computer. What it runs (version, address,
 // process, profile folder), the apps connected, the editors (type servers) running, the runtime and its updates; the
 // person's restart, stop and start (each asked first, naming the other apps it affects), an editor's restart, the
-// logs folder and `open-artifact doctor`. Every one of them runs in the main process; this page gets display data.
-import { TypeIcon, typeStyle } from '@open-artifact/library-page';
+// logs folder and `open-artifacts doctor`. Every one of them runs in the main process; this page gets display data.
+import { TypeIcon, typeStyle } from '@openartifactsai/library-page';
 import { useEffect, useRef, useState } from 'react';
 import { CloseIcon } from './icons.tsx';
 import { listOf, runtimeDo, runtimeLine, runtimeVersion, serviceDo, uptime } from './service.ts';
@@ -39,7 +39,7 @@ export function ServiceStatus({ t, service, onOpen }: WordsProps & { service: Se
 const othersOf = (service: ServiceView | null) => (service?.apps ?? []).filter((a) => !a.self).map((a) => a.title || a.harness);
 
 /** The runtime's row: its version, where its updates stand, and Check. */
-export function RuntimeRow({ t, runtime, compact }: WordsProps & { runtime: RuntimeView | null; compact?: boolean }) {
+export function RuntimeRow({ t, runtime }: WordsProps & { runtime: RuntimeView | null }) {
   const [error, setError] = useState('');
   const check = async () => {
     setError('');
@@ -51,7 +51,7 @@ export function RuntimeRow({ t, runtime, compact }: WordsProps & { runtime: Runt
   };
   const allowed = runtime?.policy && !runtime.unreadable && runtime.policy.update !== 'off' && runtime.policy.update !== 'bundled';
   return (
-    <div className={compact ? 'settings-row' : 'service-runtime'} data-testid="runtime-row">
+    <div className="service-runtime" data-testid="runtime-row">
       <span className="row-text">
         <span>{runtimeVersion(t, runtime)}</span>
         <span className="row-hint" data-testid="runtime-line">

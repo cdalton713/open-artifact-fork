@@ -193,7 +193,7 @@ test('the sign-in page: providers, escaped return_to, a hashed fragment script, 
 });
 
 test('auth.me: the principal, the providers, the sign-in and sign-out addresses; 401 for a bad Bearer', async () => {
-  const anon = await (await host.fetch('/api/open-artifact.auth.me')).json();
+  const anon = await (await host.fetch('/api/open-artifacts.auth.me')).json();
   assert.deepEqual(anon.principal, { kind: 'anonymous' });
   assert.deepEqual(anon.providers.map((p: { id: string }) => p.id), ['owner-key', 'github']);
   assert.equal(anon.signInUrl, 'http://localhost:4900/auth/sign-in');
@@ -204,11 +204,11 @@ test('auth.me: the principal, the providers, the sign-in and sign-out addresses;
 
   const signedIn = await host.fetch('/auth/owner-key', form({ key: KEY }));
   const token = setCookies(signedIn).oa_session!;
-  const me = await (await host.fetch('/api/open-artifact.auth.me', { cookies: { oa_session: token } })).json();
+  const me = await (await host.fetch('/api/open-artifacts.auth.me', { cookies: { oa_session: token } })).json();
   assert.equal(me.principal.kind, 'user');
   assert.equal(me.principal.siteRole, 'admin');
 
-  const bad = await host.fetch('/api/open-artifact.auth.me', { headers: { authorization: 'Bearer nope' } });
+  const bad = await host.fetch('/api/open-artifacts.auth.me', { headers: { authorization: 'Bearer nope' } });
   assert.equal(bad.status, 401);
   assert.equal(bad.headers.get('www-authenticate'), 'Bearer error="invalid_token"');
   assert.equal((await bad.json()).code, 'unauthorized');
@@ -218,26 +218,26 @@ test('sessions: list, revoke one, revoke all; others’ sessions are not reachab
   const login = async (): Promise<string> => setCookies(await host.fetch('/auth/owner-key', form({ key: KEY }))).oa_session!;
   const a = await login();
   const b = await login();
-  const list = await (await host.fetch('/api/open-artifact.auth.sessions', { cookies: { oa_session: a } })).json();
+  const list = await (await host.fetch('/api/open-artifacts.auth.sessions', { cookies: { oa_session: a } })).json();
   assert.ok(list.sessions.length >= 2);
   const current = list.sessions.find((s: { current: boolean }) => s.current);
   const otherSession = list.sessions.find((s: { current: boolean }) => !s.current);
   assert.ok(current && otherSession);
   assert.ok(!JSON.stringify(list).includes(a), 'the cookie value is not listed');
 
-  assert.equal((await host.fetch('/api/open-artifact.auth.sessions')).status, 401);
+  assert.equal((await host.fetch('/api/open-artifacts.auth.sessions')).status, 401);
   const stranger = await session('Stranger');
-  const notMine = await host.fetch('/api/open-artifact.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ id: otherSession.id }), cookies: { oa_session: stranger.token } });
+  const notMine = await host.fetch('/api/open-artifacts.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ id: otherSession.id }), cookies: { oa_session: stranger.token } });
   assert.equal(notMine.status, 404);
-  const crossSite = await host.fetch('/api/open-artifact.auth.sessions.revoke', { method: 'POST', headers: { origin: 'https://evil.example' }, body: JSON.stringify({ all: true }), cookies: { oa_session: a } });
+  const crossSite = await host.fetch('/api/open-artifacts.auth.sessions.revoke', { method: 'POST', headers: { origin: 'https://evil.example' }, body: JSON.stringify({ all: true }), cookies: { oa_session: a } });
   assert.equal(crossSite.status, 403);
 
-  const one = await host.fetch('/api/open-artifact.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ id: otherSession.id }), cookies: { oa_session: a } });
+  const one = await host.fetch('/api/open-artifacts.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ id: otherSession.id }), cookies: { oa_session: a } });
   assert.deepEqual(await one.json(), { revoked: 1 });
   assert.equal(setCookies(one).oa_session, undefined, 'the current session stays');
   assert.ok((await host.catalog.listAudit({ limit: 1000 })).some((a) => a.action === 'auth.sessions_revoked'));
 
-  const all = await host.fetch('/api/open-artifact.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ all: true }), cookies: { oa_session: b } });
+  const all = await host.fetch('/api/open-artifacts.auth.sessions.revoke', { method: 'POST', body: JSON.stringify({ all: true }), cookies: { oa_session: b } });
   assert.equal(setCookies(all).oa_session, '', 'the current cookie is cleared');
   assert.equal((await resolvePrincipal(req(cookie({ oa_session: a })), host.ctx)).kind, 'anonymous');
   assert.equal((await resolvePrincipal(req(cookie({ oa_session: b })), host.ctx)).kind, 'anonymous');

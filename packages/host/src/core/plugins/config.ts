@@ -4,14 +4,14 @@
  * The list comes from `OA_PLUGINS` (JSON) or, on the Node host, `plugins.json`: a list of entries
  * `{use, config?, enabled?, optional?, timeoutMs?, cacheSeconds?}` (a bare string is `{use}`; `{"plugins": [...]}` is the list too).
  * Loading a module by its `use` is the platform's (Node imports it; Cloudflare bundles it): this module checks the
- * list, then each loaded plugin object and its settings with the rules of `@open-artifact/host-plugin/contract`, so
+ * list, then each loaded plugin object and its settings with the rules of `@openartifactsai/host-plugin/contract`, so
  * the host and the plugin test kit say the same things.
  *
  * Platform neutral.
  */
 
-import type { PluginEntry } from '@open-artifact/host-plugin';
-import { checkPlugin, DEFAULT_TIMEOUT_MS, didYouMean, kindOf, MAX_CACHE_SECONDS, MAX_TIMEOUT_MS, redact, runValidate, validateConfig, type CheckedPlugin } from '@open-artifact/host-plugin/contract';
+import type { PluginEntry } from '@openartifactsai/host-plugin';
+import { checkPlugin, DEFAULT_TIMEOUT_MS, didYouMean, kindOf, MAX_CACHE_SECONDS, MAX_TIMEOUT_MS, redact, runValidate, validateConfig, type CheckedPlugin } from '@openartifactsai/host-plugin/contract';
 
 /** The plugin configuration is wrong: every problem found, each a sentence naming the plugin and the setting. */
 export class PluginConfigError extends Error {

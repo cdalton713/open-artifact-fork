@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { ClipSoundUse, PlaySeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { ClipSoundUse, PlaySeconds } from '@openartifactsai/motion-core';
 import { duckEnvelope, sampleEnvelope } from '../narration/duck.ts';
 import type { DuckPoint } from '../narration/duck.ts';
 import { stretchChannels } from './stretch.ts';

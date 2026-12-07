@@ -41,7 +41,7 @@
   // Each call is recorded in window.calls (its result or error, as the page saw it), so a test reads exactly that.
   (async () => {
     const $ = (id) => document.getElementById(id);
-    const mcp = await window.openArtifact.use('mcp');
+    const mcp = await window.openArtifacts.use('mcp');
     const calls = (window.calls = []);
     const watches = (window.watches = {});
     const plain = (value) => JSON.parse(JSON.stringify(value ?? null));

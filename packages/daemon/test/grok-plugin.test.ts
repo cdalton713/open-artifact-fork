@@ -1,6 +1,6 @@
 /**
  * The Grok Build plugin (`plugins/grok`): its manifest, MCP server and hooks agree with the `grok` harness profile,
- * and `open-artifact hook … --harness grok` reads Grok's hook input and answers in the shape Grok reads: messages as
+ * and `open-artifacts hook … --harness grok` reads Grok's hook input and answers in the shape Grok reads: messages as
  * PostToolUse context or as a Stop that blocks, never from SessionStart (Grok shows the model nothing it prints).
  */
 
@@ -15,23 +15,23 @@ import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { harnessProfile } from '../src/harness-profiles.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const PLUGIN = resolve(import.meta.dirname, '..', '..', '..', 'plugins', 'grok');
 const json = (file: string): Record<string, unknown> => JSON.parse(readFileSync(resolve(PLUGIN, file), 'utf8')) as Record<string, unknown>;
-const SCRIPT = '${GROK_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs';
+const SCRIPT = '${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs';
 
 let daemon: Daemon;
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
 });
 after(() => daemon.close());
 
-/** Runs `open-artifact hook <event> --harness grok` the way Grok does: its input on stdin, run in `cwd`. */
+/** Runs `open-artifacts hook <event> --harness grok` the way Grok does: its input on stdin, run in `cwd`. */
 function hook(event: string, input: object, cwd: string, env: Record<string, string> = {}): Promise<{ code: number | null; stdout: string }> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [BIN, 'hook', event, '--harness', 'grok'], {
       cwd,
-      env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, ...env },
+      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, ...env },
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     let stdout = '';
@@ -44,16 +44,16 @@ function hook(event: string, input: object, cwd: string, env: Record<string, str
 
 test('the plugin is a Grok plugin folder, and its MCP server is the profile\'s', () => {
   const manifest = json('.grok-plugin/plugin.json');
-  assert.equal(manifest.name, 'open-artifact');
+  assert.equal(manifest.name, 'open-artifacts');
   const version = (JSON.parse(readFileSync(resolve(PLUGIN, '..', 'claude-code', '.claude-plugin', 'plugin.json'), 'utf8')) as { version: string }).version;
   assert.equal(manifest.version, version, 'one version for every plugin');
-  const server = (json('.mcp.json').mcpServers as Record<string, { command: string; args: string[]; env: Record<string, string> }>)['open-artifact']!;
+  const server = (json('.mcp.json').mcpServers as Record<string, { command: string; args: string[]; env: Record<string, string> }>)['open-artifacts']!;
   const profile = harnessProfile('grok');
   assert.equal(server.command, profile.mcp?.command);
   assert.deepEqual(server.args, profile.mcp?.args);
   assert.deepEqual(server.args, [SCRIPT, 'mcp', '--harness', 'grok']);
   // Grok starts the server with only the variables the file names: a remote is passed on by name, empty when unset.
-  for (const name of ['OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_NAME', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_PUBLISH', 'OPEN_ARTIFACT_REMOTE_INSECURE_HTTP']) {
+  for (const name of ['OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP']) {
     assert.equal(server.env[name], `\${${name}:-}`, name);
   }
   assert.equal(profile.hookDialect, 'grok');
@@ -76,12 +76,12 @@ test('hooks.json installs SessionStart, PostToolUse and Stop, each naming the gr
 
 test('the marketplace entry points at the plugin folder', () => {
   const market = JSON.parse(readFileSync(resolve(PLUGIN, '..', '_marketplace', '.grok-plugin', 'marketplace.json'), 'utf8')) as { plugins: Array<{ name: string; source: string }> };
-  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [['open-artifact', './grok']]);
+  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [['open-artifacts', './grok']]);
 });
 
 test('hook --harness grok: SessionStart registers, PostToolUse carries the messages, Stop blocks', async () => {
-  const project = tempDir('open-artifact-grok-ws-');
-  const root = tempDir('open-artifact-grok-plugin-');
+  const project = tempDir('open-artifacts-grok-ws-');
+  const root = tempDir('open-artifacts-grok-plugin-');
   const env = { GROK_PLUGIN_ROOT: root, GROK_SESSION_ID: 'grok-s1' };
   const ref = { harness: 'grok', session: 'grok-s1', workspace: project };
   const key = sessionKeyOf(ref)!;
@@ -112,7 +112,7 @@ test('hook --harness grok: SessionStart registers, PostToolUse carries the messa
 });
 
 test('hook --harness grok run in the plugin folder with no cwd in the input: no folder rather than the plugin\'s', async () => {
-  const root = tempDir('open-artifact-grok-plugin-');
+  const root = tempDir('open-artifacts-grok-plugin-');
   const done = await hook('SessionStart', { hook_event_name: 'SessionStart', sessionId: 'grok-s2' }, root, { GROK_PLUGIN_ROOT: root });
   assert.equal(done.code, 0);
   assert.equal(daemon.harnesses.workspaceOf({ harness: 'grok', session: 'grok-s2', workspace: null }), null);

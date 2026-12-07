@@ -3,9 +3,9 @@
  * positioned layers, centred on the part of the artboard in view.
  */
 
-import { elementPath, elementSource, parseTemplate, elementChildren, styleMap, attributeValue, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
-import { isLockedObject, type Rect } from '@open-artifact/design-core';
-import { toast } from '@open-artifact/ui';
+import { elementPath, elementSource, parseTemplate, elementChildren, styleMap, attributeValue, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { isLockedObject, type Rect } from '@openartifactsai/design-core';
+import { toast } from '@openartifactsai/ui';
 import type { ClipboardPayload, ElementsPayload, MixedPayload, ObjectsPayload } from '../lib/clipboard-data.ts';
 import { noteHtml } from '../lib/note-html.ts';
 import { arrangeLayers, boundsOf, dropPoint, layerPatch, staysInPlace, styledMarkup, type Layer } from '../lib/paste-layers.ts';

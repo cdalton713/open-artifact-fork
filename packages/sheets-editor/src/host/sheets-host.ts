@@ -1,4 +1,4 @@
-import { connectHost, createShellBridge, type HostCapabilities, type RoleAbilities, type ShellBridge } from '@open-artifact/editor-kit';
+import { connectHost, createShellBridge, type HostCapabilities, type RoleAbilities, type ShellBridge } from '@openartifactsai/editor-kit';
 import type {
   AgentCapability,
   AgentStatus,
@@ -10,8 +10,8 @@ import type {
   SheetWalkthrough,
   ShellConnection,
   Viewer,
-} from '@open-artifact/runtime';
-import { personId } from '@open-artifact/sheets-core/person-ids';
+} from '@openartifactsai/runtime';
+import { personId } from '@openartifactsai/sheets-core/person-ids';
 import { isNonNullObject } from '../utils/objects.ts';
 import { setAgentName } from '../agent/agent-name.ts';
 import { startPageComments, type PageComments } from '../comments/page-comments.ts';

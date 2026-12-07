@@ -1,6 +1,6 @@
 /**
  * A site's `sample` run in this window with the viewer's own key: the model gateway, the consent host and the usage
- * records of `@open-artifact/model-gateway` (the daemon runs the same ones on a computer), over what this browser keeps
+ * records of `@openartifactsai/model-gateway` (the daemon runs the same ones on a computer), over what this browser keeps
  * ({@link JsonStore}: `localStorage`, versioned, read again when another tab writes, in memory where it cannot be
  * kept). The calls go from here straight to the endpoint the viewer entered; nothing of them reaches the site's
  * server. Loaded on first use (`models-backend.ts`), so a page that never asks for a model does not load it.
@@ -36,9 +36,9 @@ import {
   type ConsentCallContext,
   type FetchLike,
   type ResolvedSource,
-} from '@open-artifact/model-gateway';
+} from '@openartifactsai/model-gateway';
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   lookupSampleGrant,
   parseProviderRef,
   type GrantChoice,
@@ -62,8 +62,8 @@ import {
   type SampleUsageRecord,
   type SiteSampleConfig,
   type UsageSummaryResponse,
-} from '@open-artifact/protocol';
-import type { SampleEndEvent, SampleGrantState, SampleProgressEvent, SampleTransport } from '@open-artifact/runtime';
+} from '@openartifactsai/protocol';
+import type { SampleEndEvent, SampleGrantState, SampleProgressEvent, SampleTransport } from '@openartifactsai/runtime';
 import { t } from './i18n.ts';
 import { SITE_KEYS, reachProblemOf, siteEndpointProblem, type KeyValueStorage } from './site-models.ts';
 
@@ -459,8 +459,8 @@ export class BrowserModels {
   #checkSource(value: unknown): void {
     const config = providerFrom(value, { modelsOptional: true });
     const problem = this.endpointProblem(config);
-    if (problem) throw new OpenArtifactError('invalid_argument', problem);
-    if (config.apiKey && /^\$\{/.test(config.apiKey)) throw new OpenArtifactError('invalid_argument', t('siteKeyNoEnv'));
+    if (problem) throw new OpenArtifactsError('invalid_argument', problem);
+    if (config.apiKey && /^\$\{/.test(config.apiKey)) throw new OpenArtifactsError('invalid_argument', t('siteKeyNoEnv'));
   }
 
   /** `models.set`; with `tabOnly`, the source is kept for this tab only. */
@@ -511,9 +511,9 @@ export class BrowserModels {
       const before = name ? saved[name] : undefined;
       carryKey(config, before, request.provider);
     } else {
-      if (!name) throw new OpenArtifactError('invalid_argument', 'name (a saved source) or provider (one to try).');
+      if (!name) throw new OpenArtifactsError('invalid_argument', 'name (a saved source) or provider (one to try).');
       const found = saved[name];
-      if (!found) throw new OpenArtifactError('not_found', `No model source ${name}.`);
+      if (!found) throw new OpenArtifactsError('not_found', `No model source ${name}.`);
       config = found;
     }
     const problem = this.endpointProblem(config);
@@ -570,10 +570,10 @@ export class BrowserModels {
 
   /** `grants.revoke`. */
   grantsRevoke(request: GrantsRevokeRequest): { changed: boolean } {
-    if (request.server !== undefined) throw new OpenArtifactError('invalid_argument', 'server: there are no connectors on a site.');
+    if (request.server !== undefined) throw new OpenArtifactsError('invalid_argument', 'server: there are no connectors on a site.');
     // A wider tier answered for one artifact (its page's `permissions.request`) only when the account owns it.
     if ((request.scope === 'type' || request.scope === 'all') && request.provider !== undefined && request.artifactId && !this.#owned(request.artifactId)) {
-      throw new OpenArtifactError('invalid_argument', 'scope: an artifact this account does not own may be allowed by itself only (scope: artifact).');
+      throw new OpenArtifactsError('invalid_argument', 'scope: an artifact this account does not own may be allowed by itself only (scope: artifact).');
     }
     const next = revokeGrant(this.#grants.read(), request);
     if (next) this.#writeGrants(next);

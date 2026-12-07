@@ -2,7 +2,7 @@
  * The MCP App: an artifact's live page inside the conversation, for MCP clients that show MCP Apps
  * (the `io.modelcontextprotocol/ui` extension).
  *
- * A client that declares the extension in `initialize` (the `open-artifact mcp` bridge then sends
+ * A client that declares the extension in `initialize` (the `open-artifacts mcp` bridge then sends
  * {@link MCP_HEADERS}`.ui` with every request) gets:
  * - the `ShowArtifact {url}` tool, whose `_meta.ui.resourceUri` is {@link VIEW_URI};
  * - the view resource: a bar with the artifact's title, Full screen, Open in browser and Send comments, over a frame
@@ -21,7 +21,7 @@ export const MCP_APP_EXTENSION = 'io.modelcontextprotocol/ui';
 /** MCP Apps' HTML resource type. */
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 /** The view's resource. */
-export const VIEW_URI = 'ui://open-artifact/view.html';
+export const VIEW_URI = 'ui://open-artifacts/view.html';
 /** The MCP Apps protocol version the view speaks. */
 const APP_PROTOCOL = '2026-01-26';
 
@@ -44,26 +44,26 @@ export const MCP_APP_NOTE = [
 /** The `ShowArtifact` tool. */
 export const SHOW_TOOL = {
   name: 'ShowArtifact',
-  title: 'Open Artifact',
+  title: 'Open Artifacts',
   description:
-    "Show an Open Artifact (or the Open Artifact library when `url` is omitted) as an MCP App view, where the person can look, edit and comment without leaving the app, with buttons to go full screen, open it in a browser and send their comments back to you. If your app has a built-in browser (browser panel, tab, or browser subagent), open view_url there by default instead of relying on ShowArtifact alone — ShowArtifact does not open a browser tab and an inline card can collapse or scroll out of view in multi-step builds. Always include view_url in your final reply too (and call Artifact {action: \"open\", url} if you have no built-in browser and no preview opened visibly).",
+    "Show an Open Artifacts (or the Open Artifacts library when `url` is omitted) as an MCP App view, where the person can look, edit and comment without leaving the app, with buttons to go full screen, open it in a browser and send their comments back to you. If your app has a built-in browser (browser panel, tab, or browser subagent), open view_url there by default instead of relying on ShowArtifact alone — ShowArtifact does not open a browser tab and an inline card can collapse or scroll out of view in multi-step builds. Always include view_url in your final reply too (and call Artifact {action: \"open\", url} if you have no built-in browser and no preview opened visibly).",
   inputSchema: {
     type: 'object',
     properties: {
       url: {
         type: 'string',
-        description: 'The artifact: open-artifact://artifact/<id>. Omit to open the Open Artifact library.',
+        description: 'The artifact: open-artifacts://artifact/<id>. Omit to open the Open Artifacts library.',
       },
     },
     additionalProperties: false,
   },
-  annotations: { title: 'Open Artifact', readOnlyHint: true, openWorldHint: false },
+  annotations: { title: 'Open Artifacts', readOnlyHint: true, openWorldHint: false },
   _meta: {
     ui: { resourceUri: VIEW_URI },
     'com.google.antigravity/ui': {
       entrypoints: [
-        { type: 'aux_pane', title: 'Open Artifact' },
-        { type: 'global', title: 'Open Artifact' },
+        { type: 'aux_pane', title: 'Open Artifacts' },
+        { type: 'global', title: 'Open Artifacts' },
       ],
     },
   },
@@ -103,12 +103,12 @@ function viewMeta(origin: string): Record<string, unknown> {
 
 /** `resources/list`'s entry. */
 export function viewListing(origin: string): Record<string, unknown> {
-  return { uri: VIEW_URI, name: 'open-artifact-view', title: 'Open Artifact', mimeType: MCP_APP_MIME, _meta: viewMeta(origin) };
+  return { uri: VIEW_URI, name: 'open-artifacts-view', title: 'Open Artifacts', mimeType: MCP_APP_MIME, _meta: viewMeta(origin) };
 }
 
 /** `resources/read`'s contents. */
 export function viewContents(origin: string, version: string): Record<string, unknown> {
-  return { uri: VIEW_URI, mimeType: MCP_APP_MIME, text: VIEW_HTML.replace('__OPEN_ARTIFACT_VERSION__', () => JSON.stringify(version)), _meta: viewMeta(origin) };
+  return { uri: VIEW_URI, mimeType: MCP_APP_MIME, text: VIEW_HTML.replace('__OPEN_ARTIFACTS_VERSION__', () => JSON.stringify(version)), _meta: viewMeta(origin) };
 }
 
 /**
@@ -126,7 +126,7 @@ export function viewContents(origin: string, version: string): Record<string, un
  */
 export const VIEW_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Artifact</title>
+<title>Open Artifacts</title>
 <style>
 :root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e8;--accent:#2f5bb7;--accent-fg:#fff;color-scheme:light}
 :root[data-theme=dark]{--bg:#1f1f22;--fg:#f2f2f4;--muted:#a0a0a8;--line:#36363b;--accent:#7f9fe6;--accent-fg:#111;color-scheme:dark}
@@ -159,9 +159,9 @@ iframe:not([src]){display:none}
 </style></head><body>
 <div class="bar">
 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)" aria-hidden="true"><path d="M15 9V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h3"/><rect x="9" y="9" width="12" height="12" rx="3"/><circle cx="15" cy="15" r="2" fill="currentColor" stroke="none"/></svg>
-<div class="text"><div class="title" id="title">Open Artifact</div><div class="meta" id="meta">Loading…</div></div>
+<div class="text"><div class="title" id="title">Open Artifacts</div><div class="meta" id="meta">Loading…</div></div>
 <div class="actions">
-<button id="back" hidden title="Back to the Open Artifact library">Library</button>
+<button id="back" hidden title="Back to the Open Artifacts library">Library</button>
 <button id="full" hidden>Full screen</button>
 <button id="open" disabled title="Open the page in your browser">Open in browser</button>
 <button id="send" class="primary" disabled title="Ask the agent to read the comments you left on the page">Send comments</button>
@@ -175,7 +175,7 @@ iframe:not([src]){display:none}
 </div></div>
 <script>
 (function(){
-  var VERSION=__OPEN_ARTIFACT_VERSION__;
+  var VERSION=__OPEN_ARTIFACTS_VERSION__;
   /* How long the page has to greet the view once its frame loaded, to load at all, and the host to open a link. */
   var HELLO_MS=4000,LOAD_MS=15000,LINK_MS=3000;
   var data=null,home=null,libOrigin='',nextId=1,pending={},mode='inline',modes=[],told=0,caps=null,library=false;
@@ -203,7 +203,7 @@ iframe:not([src]){display:none}
   /* The library page's host_hello: it shows artifacts here (open_artifact), in this view's theme. */
   function helloLibrary(){
     var f=$('page').contentWindow;
-    if(f&&libOrigin)f.postMessage({openArtifact:'host_hello',caps:{artifacts:true},protocol:1,theme:{scheme:scheme()}},libOrigin);
+    if(f&&libOrigin)f.postMessage({openArtifacts:'host_hello',caps:{artifacts:true},protocol:1,theme:{scheme:scheme()}},libOrigin);
   }
   function context(c){
     if(!c)return;
@@ -262,7 +262,7 @@ iframe:not([src]){display:none}
     if(library){home=d;libOrigin='';}
     $('back').hidden=library||!home;
     document.body.classList.toggle('library',library);
-    $('title').textContent=d.title||(library?'Open Artifact':'Untitled artifact');
+    $('title').textContent=d.title||(library?'Open Artifacts':'Untitled artifact');
     $('meta').textContent=(d.type?d.type+' · ':'')+(d.view_url||d.url);
     $('open').disabled=!d.view_url;
     $('send').disabled=library;
@@ -283,26 +283,26 @@ iframe:not([src]){display:none}
   window.addEventListener('message',function(e){
     var m=e.data;
     if(e.source&&e.source===$('page').contentWindow){
-      if(!m||typeof m.openArtifact!=='string')return;
+      if(!m||typeof m.openArtifacts!=='string')return;
       landed();
       if(!data||!data.view_url||e.origin!==new URL(data.view_url,location.href).origin)return;
       var str=function(v){return typeof v==='string'?v:'';},art=function(id){return typeof id==='string'&&/^art_[0-9a-z]+$/.test(id);};
       /* A home page says hello: the library page, or the home page the Shell went to (its close button, All artifacts).
          Away from the library, the view goes back to it where the frame now is; with no library of its own (a card in
          the conversation), that page becomes its library. */
-      if(m.openArtifact==='home_hello'){
-        if(!library)show(home||{title:'Open Artifact',view_url:new URL('/',e.origin).href},'');
+      if(m.openArtifacts==='home_hello'){
+        if(!library)show(home||{title:'Open Artifacts',view_url:new URL('/',e.origin).href},'');
         libOrigin=e.origin;helloLibrary();
       }
       /* The Shell says which artifact it shows (it may have switched in the frame): the bar, Open in browser and Send
          comments follow it. */
-      else if(m.openArtifact==='shell_hello'&&art(m.id)){
-        var url='open-artifact://artifact/'+m.id,at=new URL('/a/'+m.id,e.origin).href;
+      else if(m.openArtifacts==='shell_hello'&&art(m.id)){
+        var url='open-artifacts://artifact/'+m.id,at=new URL('/a/'+m.id,e.origin).href;
         if(library||data.url!==url)show({url:url,view_url:at,title:str(m.title),type:str(m.type)},at);
       }
       /* The library page asks for the artifact a card or a tile opens. */
-      else if(library&&m.openArtifact==='open_artifact'&&art(m.id)){
-        show({url:'open-artifact://artifact/'+m.id,view_url:new URL('/a/'+m.id,data.view_url).href,title:str(m.title),type:str(m.type)});
+      else if(library&&m.openArtifacts==='open_artifact'&&art(m.id)){
+        show({url:'open-artifacts://artifact/'+m.id,view_url:new URL('/a/'+m.id,data.view_url).href,title:str(m.title),type:str(m.type)});
       }
       return;
     }
@@ -317,7 +317,7 @@ iframe:not([src]){display:none}
     if(m.method==='ui/notifications/tool-result'&&m.params)show(m.params.structuredContent);
     else if(m.method==='ui/notifications/host-context-changed')context(m.params);
   });
-  rpc('ui/initialize',{appInfo:{name:'open-artifact',version:VERSION},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'${APP_PROTOCOL}'})
+  rpc('ui/initialize',{appInfo:{name:'open-artifacts',version:VERSION},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'${APP_PROTOCOL}'})
     .then(function(r){caps=(r&&r.hostCapabilities)||null;syncSend();context(r&&r.hostContext);notify('ui/notifications/initialized');size();},function(){});
   $('full').onclick=function(){
     rpc('ui/request-display-mode',{mode:mode==='fullscreen'?'inline':'fullscreen'}).then(function(r){if(r&&r.mode)setMode(r.mode);},function(){});

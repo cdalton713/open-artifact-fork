@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { createServer, request, type Server } from 'node:http';
 import { dirname, join, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { artifactIdOf, installedTypeCsp, LIBRARY_ROUTES, PAGE_CONTENT_NOTICE, THIRD_PARTY_NOTICE, type DaemonState, type ToolCallResult } from '@open-artifact/protocol';
-import { zipEntries } from '@open-artifact/server-sdk/zip';
+import { artifactIdOf, installedTypeCsp, LIBRARY_ROUTES, PAGE_CONTENT_NOTICE, THIRD_PARTY_NOTICE, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
+import { zipEntries } from '@openartifactsai/server-sdk/zip';
 import { rawZip } from '../../server-sdk/test/zip-builder.ts';
 import { readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
@@ -25,11 +25,11 @@ import { TypeRegistry } from '../src/types.ts';
  */
 
 const R = LIBRARY_ROUTES;
-const userTypes = process.env.OPEN_ARTIFACT_USER_TYPES!;
-const installedRoot = process.env.OPEN_ARTIFACT_INSTALLED_TYPES!;
-const workspace = tempDir('open-artifact-pkg-ws-');
-const author = tempDir('open-artifact-pkg-author-');
-const out = tempDir('open-artifact-pkg-out-');
+const userTypes = process.env.OPEN_ARTIFACTS_USER_TYPES!;
+const installedRoot = process.env.OPEN_ARTIFACTS_INSTALLED_TYPES!;
+const workspace = tempDir('open-artifacts-pkg-ws-');
+const author = tempDir('open-artifacts-pkg-author-');
+const out = tempDir('open-artifacts-pkg-out-');
 const caller = { harness: 'dsh', session: 'pkg-1', workspace };
 const KIT_UID = randomUUID();
 const NETWORK = ['https://api.example.com'];
@@ -49,14 +49,14 @@ function writeFrameType(dir: string, o: { id: string; uid: string; version?: str
   }
   const manifest = JSON.parse(readFileSync(join(dir, 'artifact-type.json'), 'utf8')) as Record<string, unknown>;
   manifest.version = o.version ?? '0.1.0';
-  if (o.network) manifest.openArtifact = { network: o.network };
+  if (o.network) manifest.openArtifacts = { network: o.network };
   writeFileSync(join(dir, 'artifact-type.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /** Writes a static type (an index.html without a declaration) at `dir`. */
 function writeStaticType(dir: string, o: { id: string; uid: string; network?: string[] }): void {
   mkdirSync(dir, { recursive: true });
-  const manifest = { slug: o.id, uid: o.uid, name: `Plain ${o.id}`, title: `Plain ${o.id}`, description: 'A plain page.', artifactTitle: 'Untitled plain', version: '1.0.0', skill: 'SKILL.md', intents: [o.id], engines: { openArtifact: '>=1' }, ...(o.network ? { openArtifact: { network: o.network } } : {}) };
+  const manifest = { slug: o.id, uid: o.uid, name: `Plain ${o.id}`, title: `Plain ${o.id}`, description: 'A plain page.', artifactTitle: 'Untitled plain', version: '1.0.0', skill: 'SKILL.md', intents: [o.id], engines: { openArtifacts: '>=1' }, ...(o.network ? { openArtifacts: { network: o.network } } : {}) };
   writeFileSync(join(dir, 'artifact-type.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(dir, 'index.html'), '<!doctype html><title>plain</title><p>plain</p>\n');
   writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${o.id}\ndescription: A plain page.\n---\n\n# Plain ${o.id}\n\nWrite index.html.\n`);
@@ -75,7 +75,7 @@ function post(name: string, body: unknown, o: { headers?: Record<string, string>
       {
         host: '127.0.0.1',
         port: daemon.port,
-        path: `/api/open-artifact.${name}${o.query ? `?${o.query}` : ''}`,
+        path: `/api/open-artifacts.${name}${o.query ? `?${o.query}` : ''}`,
         method: 'POST',
         headers: { 'Content-Type': o.type ?? (o.bytes ? 'application/octet-stream' : 'application/json'), Host: `127.0.0.1:${daemon.port}`, ...o.headers },
       },
@@ -129,7 +129,7 @@ async function install(file: string, as?: string): Promise<Record<string, any>> 
 }
 
 async function listTypes(): Promise<Array<Record<string, any>>> {
-  const r = await get(daemon.port, `/api/open-artifact.${R.types}`, token());
+  const r = await get(daemon.port, `/api/open-artifacts.${R.types}`, token());
   return (JSON.parse(r.body.toString('utf8')) as { types: Array<Record<string, any>> }).types;
 }
 
@@ -138,8 +138,8 @@ const leftovers = (): string[] => readdirSync(installedRoot).filter((n) => n.sta
 
 before(async () => {
   writeFileSync(files.settings(), JSON.stringify({ homeWorkspace: workspace }));
-  const shellDir = tempDir('open-artifact-shell-');
-  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACT_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
+  const shellDir = tempDir('open-artifacts-shell-');
+  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACTS_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home') });
   state = (await readDaemon())!;
 });
@@ -195,7 +195,7 @@ describe('pack, install, --as, update, uninstall', () => {
     const r = await post(R.typesPreview, null, { bytes: readFileSync(kitFile), query: 'name=kit.oatype&as=slides', headers: token() });
     assert.equal(r.status, 400);
     assert.match(r.body.message, /built-in/);
-    const slidesDir = join(tempDir('open-artifact-pkg-slides-'), 'slides');
+    const slidesDir = join(tempDir('open-artifacts-pkg-slides-'), 'slides');
     writeFrameType(slidesDir, { id: 'slides', uid: randomUUID() });
     const bytes = rawZip(
       readdirSync(slidesDir, { recursive: true, withFileTypes: true })
@@ -209,7 +209,7 @@ describe('pack, install, --as, update, uninstall', () => {
   });
 
   test('another type of the same id is refused without --as, and installs with it', async () => {
-    const otherDir = join(tempDir('open-artifact-pkg-other-'), 'kit');
+    const otherDir = join(tempDir('open-artifacts-pkg-other-'), 'kit');
     const otherUid = randomUUID();
     writeFrameType(otherDir, { id: 'kit', uid: otherUid });
     const packed = await pack(otherDir, join(out, 'other-kit.oatype'));
@@ -225,7 +225,7 @@ describe('pack, install, --as, update, uninstall', () => {
   });
 
   test('create, read and quickstart say where the type comes from, with the notice for an installed one', async () => {
-    const made = await tool({ action: 'publish', type_url: 'open-artifact://type/kit', title: 'From a package' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/kit', title: 'From a package' });
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     assert.equal(made.source, 'installed');
     assert.equal(made.third_party_notice, THIRD_PARTY_NOTICE);
@@ -236,7 +236,7 @@ describe('pack, install, --as, update, uninstall', () => {
     assert.equal(read.installed_from, kitFile);
     // A read returns what the page may have written too: the type's notice, then the one for page content.
     assert.equal(read.third_party_notice, `${THIRD_PARTY_NOTICE} ${PAGE_CONTENT_NOTICE}`);
-    const readType = await tool({ action: 'read', type_url: 'open-artifact://type/kit' });
+    const readType = await tool({ action: 'read', type_url: 'open-artifacts://type/kit' });
     assert.equal(readType.source, 'installed');
     assert.equal(readType.third_party_notice, THIRD_PARTY_NOTICE);
     const m = marker(String(made.root));
@@ -249,13 +249,13 @@ describe('pack, install, --as, update, uninstall', () => {
     assert.ok(listed.includes(JSON.stringify(THIRD_PARTY_NOTICE)), 'quickstart carries the notice');
     assert.ok(listed.includes(`"installed_from":${JSON.stringify(kitFile)}`));
 
-    const builtin = await tool({ action: 'publish', type_url: 'open-artifact://type/slides', title: 'Built in' });
+    const builtin = await tool({ action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Built in' });
     assert.equal(builtin.source, 'builtin');
     assert.equal(builtin.third_party_notice, undefined);
   });
 
   test("the daemon starts an installed frame type's server with its scope: its page carries the policy", async () => {
-    const made = await tool({ action: 'publish', type_url: 'open-artifact://type/kit', title: 'Policy' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/kit', title: 'Policy' });
     const opened = await post(R.open, { id: artifactIdOf(String(made.url)), host: false }, { headers: token() });
     assert.equal(opened.status, 200, JSON.stringify(opened.body));
     // The page frame-host serves on the artifact's own origin (`<id>.frame.localhost`), not its outer page.
@@ -266,9 +266,9 @@ describe('pack, install, --as, update, uninstall', () => {
   });
 
   test('an installed type never starts a program: its folder changed after the install to add entry.start is not run', async () => {
-    const made = await tool({ action: 'publish', type_url: 'open-artifact://type/kit-b', title: 'Tampered' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/kit-b', title: 'Tampered' });
     assert.equal(made.error, undefined, JSON.stringify(made.error));
-    const ran = join(tempDir('open-artifact-pkg-ran-'), 'ran');
+    const ran = join(tempDir('open-artifacts-pkg-ran-'), 'ran');
     const manifestFile = join(installedRoot, 'kit-b', 'artifact-type.json');
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as Record<string, unknown>;
     manifest.entry = { start: { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(ran)}, 'ran')`] }, open: true };
@@ -287,7 +287,7 @@ describe('pack, install, --as, update, uninstall', () => {
   });
 
   test('a package installs as plain files: an execute bit in it is dropped', async () => {
-    const dir = join(tempDir('open-artifact-pkg-exec-'), 'kit-exec');
+    const dir = join(tempDir('open-artifacts-pkg-exec-'), 'kit-exec');
     writeFrameType(dir, { id: 'kit-exec', uid: randomUUID() });
     mkdirSync(join(dir, 'scripts'), { recursive: true });
     writeFileSync(join(dir, 'scripts', 'run.sh'), '#!/bin/sh\necho ran\n');
@@ -371,7 +371,7 @@ describe('typeUid', () => {
   });
 
   test('a local type of the same id and another uid neither opens nor writes an artifact made with the installed one', async () => {
-    const made = await tool({ action: 'publish', type_url: 'open-artifact://type/kit', title: 'Uid' });
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/kit', title: 'Uid' });
     const id = artifactIdOf(String(made.url));
     const shadow = join(userTypes, 'kit');
     writeFrameType(shadow, { id: 'kit', uid: randomUUID() });
@@ -401,10 +401,10 @@ describe('static types: the policy, the archive, import', () => {
     const packed = await pack(dir);
     await install(packed.file);
     writeStaticType(join(userTypes, 'plain-local'), { id: 'plain-local', uid: randomUUID(), network: NETWORK });
-    installedUrl = String((await tool({ action: 'publish', type_url: 'open-artifact://type/plain', title: 'Installed plain' })).url);
+    installedUrl = String((await tool({ action: 'publish', type_url: 'open-artifacts://type/plain', title: 'Installed plain' })).url);
     const wrote = await tool({ action: 'publish', url: installedUrl, files: { 'notes/a.txt': 'a' } });
     assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
-    localUrl = String((await tool({ action: 'publish', type_url: 'open-artifact://type/plain-local', title: 'Local plain' })).url);
+    localUrl = String((await tool({ action: 'publish', type_url: 'open-artifacts://type/plain-local', title: 'Local plain' })).url);
   });
 
   const page = (url: string, path = '/') => get(daemon.port, path, { Host: `${artifactIdOf(url)}.frame.localhost:${daemon.port}` });
@@ -422,7 +422,7 @@ describe('static types: the policy, the archive, import', () => {
   let archive: Buffer;
 
   test("the daemon zips a static type's artifact itself", async () => {
-    const r = await get(daemon.port, `/api/open-artifact.${R.archive}?id=${artifactIdOf(installedUrl)}`, token());
+    const r = await get(daemon.port, `/api/open-artifacts.${R.archive}?id=${artifactIdOf(installedUrl)}`, token());
     assert.equal(r.status, 200, r.body.toString('utf8'));
     assert.equal(r.headers['content-type'], 'application/zip');
     archive = r.body;
@@ -459,7 +459,7 @@ describe('static types: the policy, the archive, import', () => {
     assert.match(missing.body.message, /ghost/);
     assert.match(missing.body.message, /uid-ghost/);
     assert.match(missing.body.message, /https:\/\/types\.example\.com\/ghost-1\.0\.0\.oatype/);
-    assert.match(missing.body.fix, /open-artifact types install https:\/\/types\.example\.com\/ghost-1\.0\.0\.oatype/);
+    assert.match(missing.body.fix, /open-artifacts types install https:\/\/types\.example\.com\/ghost-1\.0\.0\.oatype/);
 
     const mismatched = await post(R.import, null, { bytes: archiveOf({ type: 'plain', typeUid: randomUUID(), typeSource: 'plain-1.0.0.oatype' }), type: 'application/zip', headers: token() });
     assert.equal(mismatched.body.code, 'type_missing', 'a type of the same id and another uid does not open it');
@@ -507,7 +507,7 @@ describe('the routes are the command line and the home page only', () => {
   });
 
   test("inside an agent's session, install, update and uninstall are refused; a preview is not", async () => {
-    const agent = { ...token(), 'X-Open-Artifact-Client': 'cli', 'X-Open-Artifact-Agent': 'claude-code%20session%20x' };
+    const agent = { ...token(), 'X-Open-Artifacts-Client': 'cli', 'X-Open-Artifacts-Agent': 'claude-code%20session%20x' };
     for (const [name, body] of routes().filter(([n]) => n !== R.typesPreview && n !== R.import)) {
       const r = await post(name, body, { headers: agent });
       assert.equal(r.status, 403, name);

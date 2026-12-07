@@ -54,7 +54,7 @@ function entryOf(bytes: Buffer, wanted: string): string {
 describe('formatting in exported files', () => {
   const roots: string[] = [];
   const formatted = () => {
-    const root = mkdtempSync(join(tmpdir(), 'open-artifact-docs-formatting-'));
+    const root = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-formatting-'));
     roots.push(root);
     assert.equal(birth(docDirOf(root), { name: 'Styled', doc: { markdown: '' } }, person).status, 200);
     const store = DocStore.open(docDirOf(root));

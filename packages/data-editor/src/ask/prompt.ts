@@ -5,9 +5,9 @@
  * the request itself (the person's own words).
  */
 
-import type { AgentRequest, SelectionSnapshot } from '@open-artifact/runtime';
-import { agentResultMessage, selectionSnapshotOf } from '@open-artifact/editor-kit';
-import { stripColumnNamespace, type ParameterValue, type Parameters, type SourceAddress } from '@open-artifact/data-core';
+import type { AgentRequest, SelectionSnapshot } from '@openartifactsai/runtime';
+import { agentResultMessage, selectionSnapshotOf } from '@openartifactsai/editor-kit';
+import { stripColumnNamespace, type ParameterValue, type Parameters, type SourceAddress } from '@openartifactsai/data-core';
 import type { RequestSelection } from '../drafts/request.ts';
 import { getSelectionLabelText, type ElementSelection } from '../page/selection.ts';
 

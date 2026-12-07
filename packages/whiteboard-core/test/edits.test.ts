@@ -220,9 +220,9 @@ describe('order and paste placement', () => {
     assert.equal(arrowNeedsEndsMessage('copy'), 'To copy an arrow, select what it is attached to as well.');
   });
 
-  it('makes a link card only for Open Artifact addresses', () => {
+  it('makes a link card only for Open Artifacts addresses', () => {
     const center = { x: 0, y: 0 };
-    const href = 'open-artifact://artifact/art_abc1234567';
+    const href = 'open-artifacts://artifact/art_abc1234567';
     const card = linkCardFromPaste(`  ${href}\n`, [], center, 24);
     assert.equal(card?.type, 'link');
     assert.equal(card?.href, href);

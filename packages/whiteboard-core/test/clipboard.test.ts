@@ -55,25 +55,33 @@ describe('clipboard payload', () => {
     assert.deepEqual(parseArtifactClipboardHtml(`<meta charset="utf-8">${html}`), { kind: BOARD_CLIPBOARD_KIND, data: [{ a: 1 }] });
   });
 
-  it('reads existing Open Artifact copies alongside the interoperable envelope', () => {
+  it('reads existing Open Artifacts copies alongside the interoperable envelope', () => {
     const data = [note('n1', 'Shared note')];
-    const old = encodeClipboardUtf8(JSON.stringify({ openArtifact: 1, kind: BOARD_CLIPBOARD_KIND, data }));
-    assert.deepEqual(parseArtifactClipboardHtml(`<span data-open-artifact-object="${old}">Shared note</span>`), { kind: BOARD_CLIPBOARD_KIND, data });
+    const old = encodeClipboardUtf8(JSON.stringify({ openArtifacts: 1, kind: BOARD_CLIPBOARD_KIND, data }));
+    assert.deepEqual(parseArtifactClipboardHtml(`<span data-open-artifacts-object="${old}">Shared note</span>`), { kind: BOARD_CLIPBOARD_KIND, data });
     const html = artifactClipboardHtml({ kind: BOARD_CLIPBOARD_KIND, data }, 'Shared note');
     const encoded = /data-appifact-object="([^"]+)"/.exec(html)?.[1];
     assert.ok(encoded);
     const stored = JSON.parse(decodeClipboardUtf8(encoded)!);
     assert.equal(stored.appifact, 1);
-    assert.equal(stored.openArtifact, 1);
-    assert.equal(/data-open-artifact-object="([^"]+)"/.exec(html)?.[1], encoded);
+    assert.equal(stored.openArtifacts, 1);
+    assert.equal(/data-open-artifacts-object="([^"]+)"/.exec(html)?.[1], encoded);
+  });
+
+  it('reads a copy made before the rename (data-open-artifact-object, openArtifact: 1)', () => {
+    const data = [note('n1', 'Older note')];
+    const older = encodeClipboardUtf8(JSON.stringify({ openArtifact: 1, kind: BOARD_CLIPBOARD_KIND, data }));
+    assert.deepEqual(parseArtifactClipboardHtml(`<span data-open-artifact-object="${older}">Older note</span>`), { kind: BOARD_CLIPBOARD_KIND, data });
+    const wrong = encodeClipboardUtf8(JSON.stringify({ openArtifact: 2, kind: BOARD_CLIPBOARD_KIND, data }));
+    assert.equal(parseArtifactClipboardHtml(`<span data-open-artifact-object="${wrong}"></span>`), undefined);
   });
 
   it('ignores HTML without a valid payload', () => {
     assert.equal(parseArtifactClipboardHtml(''), undefined);
     assert.equal(parseArtifactClipboardHtml('<p>hello</p>'), undefined);
-    const wrongVersion = `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encodeClipboardUtf8(JSON.stringify({ openArtifact: 2, kind: 'k', data: 1 }))}"></span>`;
+    const wrongVersion = `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encodeClipboardUtf8(JSON.stringify({ openArtifacts: 2, kind: 'k', data: 1 }))}"></span>`;
     assert.equal(parseArtifactClipboardHtml(wrongVersion), undefined);
-    const noData = `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encodeClipboardUtf8(JSON.stringify({ openArtifact: 1, kind: 'k' }))}"></span>`;
+    const noData = `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encodeClipboardUtf8(JSON.stringify({ openArtifacts: 1, kind: 'k' }))}"></span>`;
     assert.equal(parseArtifactClipboardHtml(noData), undefined);
   });
 

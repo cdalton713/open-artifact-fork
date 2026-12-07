@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import type { MasterBus } from './mixer.ts';
 import type { FilmSound } from './offline.ts';
 import type { PlayedSound } from './played-score.ts';

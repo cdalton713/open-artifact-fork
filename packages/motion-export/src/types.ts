@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 
 export interface ExportDimensions {
   width: number;

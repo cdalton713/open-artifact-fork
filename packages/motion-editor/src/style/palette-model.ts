@@ -28,7 +28,7 @@ import {
   type RecoloredColor,
   type RecoloredRecord,
   type ScenePalettes,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 
 const PAGE_RECORDS: ReadonlySet<string> = new Set(PAGE_ONLY_RECORDS);
 

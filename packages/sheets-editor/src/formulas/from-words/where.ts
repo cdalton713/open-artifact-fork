@@ -1,4 +1,4 @@
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import { rowSpansIn, mergedSpans, ownRowOrderOfSheet, rowIndexIn } from '../../model/line-ids.ts';
 import { rowSpanOfArea, areaToA1, areaWithRowSpan, parseA1AreaAsSeen } from '../../model/a1-references.ts';
 import { readsAsStored } from '../../model/workbook.ts';

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filmSeconds, playSeconds } from '@open-artifact/motion-core';
-import type { LayerLook, LayerRow } from '@open-artifact/motion-stage/protocol';
+import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
+import type { LayerLook, LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { boldItalicKey, placeTextBar, styleChipLabel, textBarApplies, textRowForWord, wordEdges, type TextBarGate } from '../src/layers/text-bar-place.ts';
 
 const look = { cls: 'line', kin: '0/1', at: filmSeconds(1) } as unknown as LayerLook;

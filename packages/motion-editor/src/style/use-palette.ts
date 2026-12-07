@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { equalColorPairs, type BaseColor, type Film, type RecoloredColor } from '@open-artifact/motion-core';
+import { equalColorPairs, type BaseColor, type Film, type RecoloredColor } from '@openartifactsai/motion-core';
 import { useCameUp } from '../engine/came-up.ts';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';

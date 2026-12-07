@@ -22,7 +22,7 @@ import {
   type Slide,
   type SlideNode,
   type StyleMap,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 
 /** Factors the field and the grips accept at most. */
 export const SCALE_RANGE = { min: 0.01, max: 100 } as const;

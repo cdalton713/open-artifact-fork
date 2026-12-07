@@ -1,4 +1,4 @@
-import type { CellContents, DecimalSignName } from '@open-artifact/sheets-core';
+import type { CellContents, DecimalSignName } from '@openartifactsai/sheets-core';
 import type { LocaleHelpers } from '../model/workbook.ts';
 import { findFormulaReferences } from './references.ts';
 /** The cell's formula written with `.` decimals and `,` between arguments, or `null` where it cannot surely be. */

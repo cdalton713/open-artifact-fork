@@ -19,10 +19,10 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
-import type { CommentThread } from '@open-artifact/runtime';
-import { COMMENT_TEXT_BYTES, createComments, openMessageCount } from '@open-artifact/editor-kit';
-import { boardPointTarget, elementBounds, type Box } from '@open-artifact/whiteboard-core';
+import { toast } from '@openartifactsai/ui';
+import type { CommentThread } from '@openartifactsai/runtime';
+import { COMMENT_TEXT_BYTES, createComments, openMessageCount } from '@openartifactsai/editor-kit';
+import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { revealBox } from '../services/navigation.ts';

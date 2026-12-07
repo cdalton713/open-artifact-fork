@@ -29,8 +29,8 @@ import {
   Undo2,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { boardsOnPage } from '@open-artifact/design-core';
-import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@open-artifact/ui';
+import { boardsOnPage } from '@openartifactsai/design-core';
+import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument, type SaveState } from '../state/document.ts';
 import { PEN_WEIGHTS, useView, type PenStyle, type Tool } from '../state/view.ts';
 import { useAgent } from '../services/agent.ts';
@@ -43,7 +43,7 @@ import { useCoarsePointer } from '../services/pointer.ts';
 import { dragScrollStep, dropLine, PAGE_DRAG_THRESHOLD, pageAfterDrop, pageDropIndex } from '../lib/page-order.ts';
 import { ZOOM_PRESETS, zoomStep, zoomTo, zoomToBoards, zoomToFit } from '../services/viewport.ts';
 import { MAX_ZOOM, MIN_ZOOM } from '../state/view.ts';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, useShellDraw, useWheelZooms, WheelZoomMenuItem } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, useShellDraw, useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { ErrorsList } from './BoardErrors.tsx';
 import { ArrowIcon, CursorIcon, FrameIcon, LineIcon, NoteIcon, OvalIcon, PencilIcon, RectIcon, TextIcon } from './tool-icons.tsx';
 import { boardsReached } from '../lib/selection.ts';

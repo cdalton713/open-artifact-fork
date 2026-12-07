@@ -1,4 +1,4 @@
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { PhraseMeaning } from './tokens.ts';
 import { phrasesMeaning } from './tokens.ts';
 import { NUMBER_COMPARISON_PHRASES, NUMBER_TRAILING_COMPARISON_PHRASES, LARGEST_SMALLEST_PHRASES } from './numbers-values.ts';

@@ -48,7 +48,7 @@ if (!existsSync(cli)) {
 }
 if (type === 'data') {
   const state = path.join(HERE, '.home', 'data-cli');
-  process.env.OPEN_ARTIFACT_TYPE_SERVER_HOME = state;
-  process.env.OPEN_ARTIFACT_CONNECTORS = writeTestConnectors(state);
+  process.env.OPEN_ARTIFACTS_TYPE_SERVER_HOME = state;
+  process.env.OPEN_ARTIFACTS_CONNECTORS = writeTestConnectors(state);
 }
 process.exit(argv.includes('--stop') ? run(cli, 'stop', root) : run(cli, 'open', root, '--type', type, '--json'));

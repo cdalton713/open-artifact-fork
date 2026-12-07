@@ -4,7 +4,7 @@
  * included) is stored as given.
  */
 
-import type { UnknownRecord } from '@open-artifact/data-core';
+import type { UnknownRecord } from '@openartifactsai/data-core';
 
 /** True for the `DELETE_FIELD` marker (`{__delete__: true}`). */
 export function isDeleteField(value: unknown): boolean {

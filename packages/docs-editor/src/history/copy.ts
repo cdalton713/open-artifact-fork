@@ -1,6 +1,6 @@
 /** "Make a copy": a past version of a tab as a new tab, named for the tab and the version's time. */
-import type { DocState } from '@open-artifact/docs-core';
-import type { DocJson, DocMember } from '@open-artifact/runtime/doc-api';
+import type { DocState } from '@openartifactsai/docs-core';
+import type { DocJson, DocMember } from '@openartifactsai/runtime/doc-api';
 import { blockToJson, docToPage } from '../sync/page.ts';
 
 /** The longest tab name the doc takes. */

@@ -1,30 +1,30 @@
 {
-  "name": "@open-artifact/type-server",
-  "version": "0.21.2",
+  "name": "@openartifactsai/type-server",
+  "version": "0.25.2",
   "private": true,
   "type": "module",
   "description": "Local type server and command line of the Design, Design System, Slides, Whiteboard, Data, Docs, Sheets and Motion artifact types.",
   "bin": {
-    "open-artifact-type-server": "./src/cli.ts"
+    "open-artifacts-type-server": "./src/cli.ts"
   },
   "exports": {
     ".": "./src/index.ts",
     "./archive": "./src/archive.ts"
   },
   "dependencies": {
-    "@open-artifact/protocol": "0.21.2",
-    "@open-artifact/server-sdk": "0.21.2",
-    "@open-artifact/runtime": "0.21.2",
-    "@open-artifact/design-core": "0.21.2",
-    "@open-artifact/design-system-core": "0.21.2",
-    "@open-artifact/slides-core": "0.21.2",
-    "@open-artifact/whiteboard-core": "0.21.2",
-    "@open-artifact/data-core": "0.21.2",
-    "@open-artifact/docs-core": "0.21.2",
-    "@open-artifact/sheets-core": "0.21.2",
-    "@open-artifact/wasm-sheets": "0.21.2",
-    "@open-artifact/motion-core": "0.21.2",
-    "@open-artifact/motion-stage": "0.21.2",
+    "@openartifactsai/protocol": "0.25.2",
+    "@openartifactsai/server-sdk": "0.25.2",
+    "@openartifactsai/runtime": "0.25.2",
+    "@openartifactsai/design-core": "0.25.2",
+    "@openartifactsai/design-system-core": "0.25.2",
+    "@openartifactsai/slides-core": "0.25.2",
+    "@openartifactsai/whiteboard-core": "0.25.2",
+    "@openartifactsai/data-core": "0.25.2",
+    "@openartifactsai/docs-core": "0.25.2",
+    "@openartifactsai/sheets-core": "0.25.2",
+    "@openartifactsai/wasm-sheets": "0.25.2",
+    "@openartifactsai/motion-core": "0.25.2",
+    "@openartifactsai/motion-stage": "0.25.2",
     "acorn": "8.19.0",
     "pdfjs-dist": "6.4.299"
   },

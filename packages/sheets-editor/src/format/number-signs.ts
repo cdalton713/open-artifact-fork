@@ -1,4 +1,4 @@
-import type { DecimalSignName, GroupSignName, SizesOfGroupsName } from '@open-artifact/sheets-core';
+import type { DecimalSignName, GroupSignName, SizesOfGroupsName } from '@openartifactsai/sheets-core';
 import type { SignsOfNumbers } from '../model/workbook.ts';
 export function groupSeparatorPattern(decimalSign: DecimalSignName): RegExp {
   let groupChars = Object.values(GROUP_SIGN_CHARS)

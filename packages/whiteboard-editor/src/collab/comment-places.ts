@@ -24,8 +24,8 @@ import {
   type Box,
   type CommentAnchor,
   type ElementMeasures,
-} from '@open-artifact/whiteboard-core';
-import type { JsonRecord } from '@open-artifact/runtime';
+} from '@openartifactsai/whiteboard-core';
+import type { JsonRecord } from '@openartifactsai/runtime';
 import type { Point } from '../lib/camera.ts';
 
 /**

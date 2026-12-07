@@ -9,22 +9,22 @@ your own: spawn one process and speak JSON lines over its stdin and stdout.
 
 | Way | You need | Use when |
 | --- | --- | --- |
-| **stdio bridge** | to spawn `open-artifact harness --stdio --harness <name>` | almost always: no token, no WebSocket, reconnects for you |
+| **stdio bridge** | to spawn `open-artifacts harness --stdio --harness <name>` | almost always: no token, no WebSocket, reconnects for you |
 | WebSocket | a WebSocket client; read `<home>/daemon.json` for the port and token | you already have a WebSocket stack and want no child process |
 | HTTP polling | an HTTP client | you cannot keep a connection open ([Harness API](../spec/harness-api.md#http-polling)); no events, no `host.open` |
 
 All three carry the same methods ([Harness API](../spec/harness-api.md)).
 
-The bridge needs Node 22.18 or later on the computer to run `open-artifact`, or the single executable, which carries
+The bridge needs Node 22.18 or later on the computer to run `open-artifacts`, or the single executable, which carries
 its own Node and which you build and ship with your app ([runtime](runtime.md#a-single-executable)). Inside the
 executable, the commands the daemon tells your agent to run start with the executable's path instead of `node`, and
-`open-artifact doctor` names the executable on its Node.js line. In PowerShell such a quoted path must be called with
+`open-artifacts doctor` names the executable on its Node.js line. In PowerShell such a quoted path must be called with
 `&`, which the daemon's text does not add. The executable has been built and tested on macOS arm64 only.
 
 ## The stdio bridge
 
 ```text
-open-artifact harness --stdio --harness my-agent
+open-artifacts harness --stdio --harness my-agent
 ```
 
 It starts the daemon if none runs, says `hello` for you with the token from `daemon.json` (the token never crosses
@@ -81,7 +81,7 @@ If you name no `runtime` in `hello`, the bridge registers the runtime it runs fr
 import json, subprocess, threading
 
 bridge = subprocess.Popen(
-    ["open-artifact", "harness", "--stdio", "--harness", "my-agent"],
+    ["open-artifacts", "harness", "--stdio", "--harness", "my-agent"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
 pending, next_id = {}, 0
 
@@ -133,7 +133,7 @@ the browser or the link.
 ## The WebSocket directly
 
 Read `<home>/daemon.json` (`port`, `token`; the file is readable only by the person), connect to
-`ws://127.0.0.1:<port>/__harness` with the subprotocol `open-artifact-harness`, and send `hello` with the `token`.
+`ws://127.0.0.1:<port>/__harness` with the subprotocol `open-artifacts-harness`, and send `hello` with the `token`.
 Everything else is the same as over stdio, without the `bridge.*` notifications: reconnecting and attaching your
 sessions again is your job.
 

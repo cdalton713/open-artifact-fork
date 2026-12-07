@@ -23,21 +23,21 @@ afterEach(() => {
 test('the environment gives the preset; empty values count as unset', () => {
   assert.deepEqual(readPreset({}), {});
   assert.deepEqual(
-    readPreset({ OPEN_ARTIFACT_REMOTE: 'https://oa.example.com', OPEN_ARTIFACT_REMOTE_NAME: 'work', OPEN_ARTIFACT_REMOTE_TOKEN: 'oa_rt_x', OPEN_ARTIFACT_PUBLISH: 'AUTO', OPEN_ARTIFACT_REMOTE_INSECURE_HTTP: '1' }),
+    readPreset({ OPEN_ARTIFACTS_REMOTE: 'https://oa.example.com', OPEN_ARTIFACTS_REMOTE_NAME: 'work', OPEN_ARTIFACTS_REMOTE_TOKEN: 'oa_rt_x', OPEN_ARTIFACTS_PUBLISH: 'AUTO', OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP: '1' }),
     { remote: 'https://oa.example.com', name: 'work', token: 'oa_rt_x', publish: 'auto', insecureHttp: true },
   );
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_REMOTE: '  ', OPEN_ARTIFACT_PUBLISH: 'sometimes' }), {});
-  // A plugin's setting (OPEN_ARTIFACT_PLUGIN_REMOTE) counts only when the shell sets no OPEN_ARTIFACT_REMOTE.
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_PLUGIN_REMOTE: 'http://oa.lan:4900' }), { remote: 'http://oa.lan:4900' });
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_PLUGIN_REMOTE: 'http://oa.lan:4900', OPEN_ARTIFACT_REMOTE: 'https://oa.example.com' }), { remote: 'https://oa.example.com' });
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_PLUGIN_REMOTE: '' }), {});
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_REMOTE: '  ', OPEN_ARTIFACTS_PUBLISH: 'sometimes' }), {});
+  // A plugin's setting (OPEN_ARTIFACTS_PLUGIN_REMOTE) counts only when the shell sets no OPEN_ARTIFACTS_REMOTE.
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_PLUGIN_REMOTE: 'http://oa.lan:4900' }), { remote: 'http://oa.lan:4900' });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_PLUGIN_REMOTE: 'http://oa.lan:4900', OPEN_ARTIFACTS_REMOTE: 'https://oa.example.com' }), { remote: 'https://oa.example.com' });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_PLUGIN_REMOTE: '' }), {});
 });
 
 test('preset.json takes the same keys; the environment wins per key, and a token stays with its address', () => {
-  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACT_REMOTE: 'http://oa.lan:4900', OPEN_ARTIFACT_REMOTE_TOKEN: 'file-token', OPEN_ARTIFACT_PUBLISH: 'auto' }), { mode: 0o600 });
+  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACTS_REMOTE: 'http://oa.lan:4900', OPEN_ARTIFACTS_REMOTE_TOKEN: 'file-token', OPEN_ARTIFACTS_PUBLISH: 'auto' }), { mode: 0o600 });
   assert.deepEqual(readPreset({}), { remote: 'http://oa.lan:4900', token: 'file-token', publish: 'auto' });
   // The environment's address comes without the file's token.
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_REMOTE: 'https://oa.example.com', OPEN_ARTIFACT_PUBLISH: 'manual' }), { remote: 'https://oa.example.com', publish: 'manual' });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_REMOTE: 'https://oa.example.com', OPEN_ARTIFACTS_PUBLISH: 'manual' }), { remote: 'https://oa.example.com', publish: 'manual' });
   writeFileSync(presetFile, '{broken');
   assert.deepEqual(readPreset({}), {});
 });

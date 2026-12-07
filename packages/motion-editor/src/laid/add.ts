@@ -3,8 +3,8 @@
  * the playhead on the scene there. Each is one undo step.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import {
   ASSET_MIMES,
   MAX_LAID_SECONDS,
@@ -17,7 +17,7 @@ import {
   type LaidItem,
   type LaidRecord,
   type LaidShape,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { filmSource, writeFilmDocument } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';

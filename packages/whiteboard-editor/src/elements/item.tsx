@@ -5,7 +5,7 @@
  * (`data-wb-id`, `data-wb-type`, `data-wb-locked`).
  */
 
-import type { BoardElement, ElementId } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { boardListItemProps, describeElement, type BoardListItemProps } from './describe.ts';
 import { useBoardDerived } from './hooks.ts';
 import { useElementView } from './view-state.ts';

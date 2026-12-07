@@ -13,8 +13,8 @@
 
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type UIEvent, type WheelEvent } from 'react';
-import { isComposingKey } from '@open-artifact/ui';
-import type { CommentMessage, CommentThread } from '@open-artifact/runtime';
+import { isComposingKey } from '@openartifactsai/ui';
+import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
 import { Avatar, Button, cn, Icon, Menu, MenuItems, MenuPopup, Tooltip, type MenuItemSpec } from './cds/cds.tsx';
 import { Actions, Comment, CommentCard, DeleteConfirm, EditField, MoreMenu, Replies, ReplyField, ResolveAction, useLayerMenu, type WorkingState } from './cds/comment-card.tsx';
 import { CommentComposer as CdsComposer } from './cds/comment-composer.tsx';

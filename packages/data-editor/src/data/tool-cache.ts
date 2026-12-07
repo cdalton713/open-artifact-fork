@@ -1,4 +1,4 @@
-import { isPlainObject, type CachedToolResult, type McpToolResult, type UnknownRecord } from '@open-artifact/data-core';
+import { isPlainObject, type CachedToolResult, type McpToolResult, type UnknownRecord } from '@openartifactsai/data-core';
 import { sha256Hex } from './hash.ts';
 import { stableStringify } from './util.ts';
 
@@ -10,7 +10,7 @@ export const TOOL_CACHE_MAX_AGE_MS = 7 * DAY_MS;
 /** Answers bigger than this (as JSON text) aren't kept: browser storage is small. */
 export const TOOL_CACHE_MAX_ENTRY_CHARS = 1_000_000;
 
-const KEY_PREFIX = 'open-artifact-data:tool-cache:';
+const KEY_PREFIX = 'open-artifacts-data:tool-cache:';
 const ENTRY_VERSION = 1;
 
 /** How long a tool's answers are kept for answers reused up to `ms` old: at least a day, at most a week. */

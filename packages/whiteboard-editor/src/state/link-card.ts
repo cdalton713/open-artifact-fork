@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import type { LinkBlock, ScreenBox } from '../lib/link-card.ts';
 
 /** The card on show. */

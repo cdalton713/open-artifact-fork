@@ -202,7 +202,7 @@ export interface CopiedLinkBoards {
  * - a link to an element copied with it points at that element's copy;
  * - a link to an element left behind keeps pointing at it: on the same
  *   board as it is, on another board through the source board's address
- *   (`open-artifact://artifact/<from>#element=<id>`);
+ *   (`open-artifacts://artifact/<from>#element=<id>`);
  * - a link to an element of the destination board through that board's
  *   address becomes a plain `#element=<id>`.
  */

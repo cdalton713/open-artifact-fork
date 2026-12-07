@@ -5,7 +5,7 @@
  * item when one fits there, and a drag draws an arrow.
  */
 
-import { sideDotHasRoom, type ArrowSide, type BoardElement, type Box, type ElementMeasures } from '@open-artifact/whiteboard-core';
+import { sideDotHasRoom, type ArrowSide, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import type { Point } from './camera.ts';
 
 /** Distance of a side dot from its item's edge, screen pixels. */

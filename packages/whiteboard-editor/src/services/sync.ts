@@ -23,8 +23,8 @@
  *   the board still shows, and edits wait until it can.
  */
 
-import { toast } from '@open-artifact/ui';
-import type { ChromeCommand } from '@open-artifact/runtime';
+import { toast } from '@openartifactsai/ui';
+import type { ChromeCommand } from '@openartifactsai/runtime';
 import {
   AGENT_STEP_LABEL,
   applyBoardDiff,
@@ -49,7 +49,7 @@ import {
   type StepDocument,
   type SyncChangeEvent,
   type SyncTransport,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { onBoardFontsLoaded } from '../lib/fonts.ts';
 import { shellSaved } from './save-state.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';

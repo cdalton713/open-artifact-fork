@@ -1,4 +1,4 @@
-import type { DateOrder, DecimalSign, FitOfAColumnReading } from '@open-artifact/sheets-core';
+import type { DateOrder, DecimalSign, FitOfAColumnReading } from '@openartifactsai/sheets-core';
 import { parseBooleanText, booleanText } from '../model/cell-text.ts';
 import { MAX_IMPORT_QUESTIONS } from './import-basics.ts';
 import type { WorkbookReads } from '../model/workbook.ts';

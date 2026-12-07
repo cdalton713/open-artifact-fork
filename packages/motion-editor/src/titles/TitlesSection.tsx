@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { IconButton, NumberInput, Section, SwitchInput, cn, isComposingKey } from '@open-artifact/ui';
-import { MAX_HAND_TITLE_LENGTH, MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, type HandTitle, type TitleInk, type TitlePart } from '@open-artifact/motion-core';
+import { IconButton, NumberInput, Section, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
+import { MAX_HAND_TITLE_LENGTH, MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, type HandTitle, type TitleInk, type TitlePart } from '@openartifactsai/motion-core';
 import { pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

@@ -1,6 +1,6 @@
 /** A date chip's calendar: a month of days, the months around it, and today or tomorrow in one press. */
-import { ChromeButton } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';

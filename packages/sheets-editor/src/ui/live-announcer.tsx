@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { askTooLong } from '@open-artifact/editor-kit';
+import { askTooLong } from '@openartifactsai/editor-kit';
 import { cleanAskWords } from '../agent/ask-words.ts';
 import type { ChatWithAgent } from '../agent/chat-with-agent.ts';
 import type { SheetController } from '../state/controller.ts';

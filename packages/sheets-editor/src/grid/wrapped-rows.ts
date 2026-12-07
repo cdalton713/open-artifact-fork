@@ -8,7 +8,7 @@ import { isInSpan } from './geometry.ts';
 import { rowHeightForLinesAtDensity } from './cell-metrics-values.ts';
 import { personChipLinesNeeded } from '../chips/person-chip-lines.ts';
 import { rowHeightForPersonChipLines } from './chip-metrics.ts';
-import type { RowId, SheetId } from '@open-artifact/sheets-core';
+import type { RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat, IndexRunsOfEntry } from '../model/cell-format.ts';
 import type { CellId, RowAsItStands, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { ReadsWithTextMeasurer, TextMeasurer } from '../state/controller.ts';

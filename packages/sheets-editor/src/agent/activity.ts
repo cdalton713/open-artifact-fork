@@ -1,4 +1,4 @@
-import type { AgentStatus } from '@open-artifact/runtime';
+import type { AgentStatus } from '@openartifactsai/runtime';
 
 export interface AgentStatusSource {
   agentStatus(): AgentStatus | null;

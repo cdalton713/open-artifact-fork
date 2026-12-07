@@ -142,7 +142,7 @@ function getWorker(): Worker | null {
   if (worker) return worker;
   if (workerBroken || typeof Worker === 'undefined') return null;
   try {
-    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifact-gif' });
+    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifacts-gif' });
   } catch {
     workerBroken = true;
     return null;

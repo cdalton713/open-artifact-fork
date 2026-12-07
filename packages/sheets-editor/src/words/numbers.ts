@@ -1,4 +1,4 @@
-import type { CellCondition, ColumnOfATable, Comparison, NumberOperand } from '@open-artifact/sheets-core';
+import type { CellCondition, ColumnOfATable, Comparison, NumberOperand } from '@openartifactsai/sheets-core';
 import type { ColumnHolds } from '../state/initial-state.ts';
 import type { ConditionRead } from './conditions.ts';
 import type { PhraseFound, TypedWord } from './tokens.ts';

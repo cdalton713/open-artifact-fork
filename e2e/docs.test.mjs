@@ -15,12 +15,14 @@ import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.m
 
 const T = { timeout: 90000 };
 const TYPE = 'docs';
+/** The bar's Comments button: it only shows and hides the comments list. */
+const COMMENTS_BUTTON = `document.querySelector('[data-comments-button] button[aria-label="Comments"]')`;
 const SOURCE = ['# Plan', '', 'Intro words with a [link](https://example.com).', '', '## Goals', '', '- One', '- Two', '', '| Owner | Task |', '| --- | --- |', '| Ana | Design |', ''].join('\n');
 
 async function clickInEditor(page, element) {
   let point;
   assert.ok(await until(async () => (point = await page.evaluate(`(() => {
-    const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+    const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
     const rect = (document => (${element})?.getBoundingClientRect())(frame.contentDocument);
     const outer = frame.getBoundingClientRect();
     return rect?.width ? [outer.x + rect.x + rect.width / 2, outer.y + rect.y + rect.height / 2] : null;
@@ -43,7 +45,7 @@ describe(TYPE, { skip: skip() }, () => {
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
     ctx.home = tmpDir('docs-home');
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-state'), 'state'), HOME: ctx.home, OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-state'), 'state'), HOME: ctx.home, OPEN_ARTIFACTS_USER: 'E2E' });
     ctx.root = path.join(tmpDir('docs-root'), 'plan');
     const source = path.join(tmpDir('docs-src'), 'plan.md');
     fs.writeFileSync(source, SOURCE);
@@ -140,8 +142,7 @@ describe(TYPE, { skip: skip() }, () => {
     const browser = await launch();
     try {
       const page = await browser.load(url, { ready: textIn('Intro words'), ignore: [/\/favicon\.ico$/] });
-      await clickOn(page, buttonNamed('Comment options'));
-      await clickOn(page, buttonNamed('Show all comments'));
+      await clickOn(page, COMMENTS_BUTTON);
       await clickInEditor(page, "document.querySelector('.doc-text h1')");
       await page.press('Home');
       await page.press('End', { shift: true });
@@ -161,7 +162,7 @@ describe(TYPE, { skip: skip() }, () => {
   });
 
   describe('a new comment on the selection', () => {
-    const WORDS = `(document.querySelector('iframe[name="open-artifact-shell"]')?.contentDocument)`;
+    const WORDS = `(document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument)`;
     const marked = `[...(${WORDS}?.querySelectorAll('[data-comment="__new"]') ?? [])].map(el => el.textContent).join('')`;
     const composerBox = `${WORDS}?.querySelector('[data-comment-composer] textarea')`;
 
@@ -169,7 +170,7 @@ describe(TYPE, { skip: skip() }, () => {
     async function pickWord(page, word) {
       let point;
       assert.ok(await until(async () => (point = await page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const doc = frame.contentDocument;
         const walk = doc.createTreeWalker(doc.querySelector('.doc-text'), NodeFilter.SHOW_TEXT);
         for (let node; (node = walk.nextNode());) {
@@ -371,7 +372,7 @@ describe(TYPE, { skip: skip() }, () => {
         assert.ok(await guest.waitFor("document.querySelector('input[name=name]')"));
         await guest.evaluate("document.querySelector('[name=name]').value = 'Guest'; document.querySelector('form').requestSubmit()");
         assert.ok(await guest.waitFor("document.querySelector('.doc-text h1')?.textContent === 'Extra'"), role + ' failed to open the linked tab');
-        assert.equal(await guest.evaluate('window.__OPEN_ARTIFACT_BOOT__.typeServer.role'), role);
+        assert.equal(await guest.evaluate('window.__OPEN_ARTIFACTS_BOOT__.typeServer.role'), role);
         if (role === 'viewer') {
           const card = `document.querySelector('[data-comment-card="${threadId}"][data-open]')`;
           assert.ok(await guest.waitFor(card + "?.innerText.includes('Guest feedback on Extra')", 5000), 'linked comment did not open');
@@ -427,8 +428,8 @@ describe(TYPE, { skip: skip() }, () => {
 
   it('keeps the daemon library, editor title and tab links in sync when renaming and copying', { ...T, skip: chromeSkip() }, async () => {
     const overrides = {
-      OPEN_ARTIFACT_HOME: tmpDir('docs-daemon'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('docs-daemon-state'),
-      OPEN_ARTIFACT_USER_TYPES: tmpDir('docs-user-types'), OPEN_ARTIFACT_BROWSER: 'none',
+      OPEN_ARTIFACTS_HOME: tmpDir('docs-daemon'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('docs-daemon-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('docs-user-types'), OPEN_ARTIFACTS_BROWSER: 'none',
     };
     const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
     Object.assign(process.env, overrides);
@@ -439,7 +440,7 @@ describe(TYPE, { skip: skip() }, () => {
       daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, builtinTypesDir: path.dirname(typePath('docs')) });
       const state = await readDaemon();
       const made = await api(state, 'tools.call', {
-        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifact://type/docs', title: 'Library review' },
+        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Library review' },
         caller: { harness: 'e2e', session: 'docs-library', workspace: tmpDir('docs-workspace') },
       });
       assert.equal(made.error, undefined, JSON.stringify(made.error));
@@ -500,7 +501,7 @@ describe(TYPE, { skip: skip() }, () => {
     await call('delete', root, { ref: { object: 'file', id: made.acks[0].minted } });
     const { url } = await ctx.cli.json(['open', root, '--json']);
     const browser = await launch();
-    const toast = `[...document.querySelector('iframe[name="open-artifact-shell"]').contentDocument.querySelectorAll('[data-toast]')].find(toast => toast.textContent.includes('Tab restored'))`;
+    const toast = `[...document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelectorAll('[data-toast]')].find(toast => toast.textContent.includes('Tab restored'))`;
     try {
       const page = await browser.load(url, { ready: textIn('Intro words'), ignore: [/\/favicon\.ico$/] });
       await clickInEditor(page, `document.querySelector('button[title="Document tabs"]')`);
@@ -547,7 +548,7 @@ describe(TYPE, { skip: skip() }, () => {
     const { f: first, second } = born.lids;
     const onDisk = async tab => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
     const { url } = await ctx.cli.json(['open', root, '--json']);
-    const editorHas = text => `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument.querySelector('.doc-text')?.innerText.includes(${JSON.stringify(text)})`;
+    const editorHas = text => `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('.doc-text')?.innerText.includes(${JSON.stringify(text)})`;
     const typeAndLand = async (page, tab, line, key) => {
       await page.type(key);
       const want = line + key;
@@ -708,7 +709,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
   /** Click `element` in the editor once it holds still: the page moves its lines while its fonts and cards come in. */
   const clickStill = async (page, element) => {
     const middle = `(() => {
-      const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+      const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
       const rect = (document => (${element})?.getBoundingClientRect())(frame.contentDocument);
       const outer = frame.getBoundingClientRect();
       return rect?.width ? [outer.x + rect.x + rect.width / 2, outer.y + rect.y + rect.height / 2] : null;
@@ -725,7 +726,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
 
   before(() => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-dock-state'), 'state'), HOME: tmpDir('docs-dock-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-dock-state'), 'state'), HOME: tmpDir('docs-dock-home'), OPEN_ARTIFACTS_USER: 'E2E' });
   });
 
   after(async () => {
@@ -801,7 +802,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     const browser = await launch();
     // Points on the page from boxes in the editor's frame.
     const onPage = selector => `(() => {
-      const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+      const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
       const box = frame?.contentDocument?.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
       const outer = frame?.getBoundingClientRect();
       return box?.width ? { x: outer.x + box.x + box.width / 2, y: outer.y + box.y + box.height / 2 } : null;
@@ -995,7 +996,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   /** Where `element` (in the editor's frame) is in the top page: its left edge plus `dx` (its middle when null), and its middle. */
   const placeOf = (element, dx = null) => `(() => {
-    const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+    const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
     const rect = (document => (${element})?.getBoundingClientRect())(frame.contentDocument);
     const outer = frame.getBoundingClientRect();
     return rect?.width ? [outer.x + rect.x + ${dx ?? 'rect.width / 2'}, outer.y + rect.y + rect.height / 2] : null;
@@ -1044,7 +1045,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.deepEqual(fold, { onFirstLine: true, besideText: true });
       // The chevron as drawn: the rows it inks are centered in the button (before, it sat on the text's baseline).
       const clip = await page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const rect = (${heading.replaceAll('document', 'frame.contentDocument')}).querySelector('.doc-fold-button').getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
         return { x: outer.x + rect.x, y: outer.y + rect.y, width: rect.width, height: rect.height, scale: 1 };
@@ -1340,7 +1341,7 @@ describe(`${TYPE}: long links and refused comments`, { skip: skip() }, () => {
   async function clickSteady(page, element, dy = null) {
     const where = () =>
       page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const el = (document => (${element}))(frame.contentDocument);
         el?.scrollIntoView({ block: 'nearest' });
         const rect = el?.getBoundingClientRect();
@@ -1362,7 +1363,7 @@ describe(`${TYPE}: long links and refused comments`, { skip: skip() }, () => {
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-links-state'), 'state'), HOME: tmpDir('docs-links-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-links-state'), 'state'), HOME: tmpDir('docs-links-home'), OPEN_ARTIFACTS_USER: 'E2E' });
     ctx.root = path.join(tmpDir('docs-links-root'), 'route');
     const source = path.join(tmpDir('docs-links-src'), 'route.md');
     fs.writeFileSync(source, '# Route\n\nwhole route\n\nThe ferry leaves at nine.\n');
@@ -1562,7 +1563,7 @@ describe(`${TYPE} in Chrome: Ask Agent as a comment on an agent chip`, { skip: s
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-ask-state'), 'state'), HOME: tmpDir('docs-ask-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-ask-state'), 'state'), HOME: tmpDir('docs-ask-home'), OPEN_ARTIFACTS_USER: 'E2E' });
     Object.assign(ctx, await make('harbour', '# Harbour\n\nThe ferry leaves at nine.\n\nTickets are sold on board.\n\nBikes ride free.\n'));
   });
 
@@ -1869,6 +1870,36 @@ describe(`${TYPE} in Chrome: Ask Agent as a comment on an agent chip`, { skip: s
       await w.exited;
     }
   });
+
+  it('Ask Agent at the end of the foot toolbar shows while an agent waits and opens the same prompt at the caret', T, async () => {
+    const foot = await make('foot', '# Foot\n\nThe pier opens at dawn.\n\nBoats leave hourly.\n');
+    const { browser, page } = await opened(foot.root, 'The pier opens');
+    const ASK = `document.querySelector('[data-doc-foot] [data-testid="doc-foot-ask"]')`;
+    let w;
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      assert.ok(!(await page.waitFor(ASK, 500)), 'Ask Agent showed with no agent waiting');
+      w = await startWait(ctx, foot.root, 60);
+      assert.ok(await page.waitFor(`${ASK}?.textContent === 'Ask Agent'`, 10000), 'Ask Agent did not show once an agent waited');
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('Boats leave'))`);
+      await page.press('End');
+      await clickInEditor(page, ASK);
+      assert.ok(await page.waitFor(`document.activeElement === ${PROMPT} && ${ASK}?.getAttribute('aria-pressed') === 'true'`, 5000), 'Ask Agent opened no prompt');
+      await page.cdp('Input.insertText', { text: 'Say when the last boat leaves' });
+      await page.press('Enter');
+      const got = await w.done;
+      assert.equal(got.code, 0, got.stderr);
+      assert.match(got.stdout, /"text":"@Agent Say when the last boat leaves"/);
+      assert.ok(await page.waitFor(`document.querySelector('${AGENT_CHIP}')?.closest('p')?.textContent.startsWith('Boats leave hourly.')`, 5000), 'the agent chip is not at the end of the line');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      if (w) {
+        w.child.kill();
+        await w.exited;
+      }
+    }
+  });
 });
 
 describe(`${TYPE} in Chrome: unread comments, comments involving you, links to a selection`, { skip: skip() || chromeSkip() }, () => {
@@ -1898,7 +1929,7 @@ describe(`${TYPE} in Chrome: unread comments, comments involving you, links to a
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-unread-state'), 'state'), HOME: tmpDir('docs-unread-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-unread-state'), 'state'), HOME: tmpDir('docs-unread-home'), OPEN_ARTIFACTS_USER: 'E2E' });
     ctx.root = path.join(tmpDir('docs-unread-root'), 'trips');
     const source = path.join(tmpDir('docs-unread-src'), 'trips.md');
     fs.writeFileSync(source, '# Trips\n\nThe ferry leaves at nine.\n\nThe bus leaves at ten.\n\nThe train leaves at noon.\n');
@@ -1934,9 +1965,7 @@ describe(`${TYPE} in Chrome: unread comments, comments involving you, links to a
       assert.ok(await page.waitFor(`${card(ferry.id)}?.matches('[data-unread]')`, 1000), 'the thread only seen lost its dot');
 
       // The list: "Involving you" holds the thread naming the viewer; each filter says when it is empty.
-      await clickOn(page, buttonNamed('Comment options'));
-      // The item carries the count of open threads after its name.
-      await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim().startsWith('Show all comments'))`);
+      await clickOn(page, COMMENTS_BUTTON);
       const list = `document.querySelector('aside[aria-label="Comments"]')`;
       const filterItem = text => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(text)})`;
       assert.ok(await page.waitFor(`${list} && ${buttonNamed('Filter comments')}`, 5000), 'no Filter menu');
@@ -2027,9 +2056,13 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')`, 5000), 'no version preview');
   }
 
+  /** The More actions button of the version being shown. */
+  const pickedMenu = `document.querySelector('[data-testid="history-version"]:has(> div > button[aria-pressed="true"]) [data-testid="history-row-menu"]')`;
+  const menuItem = words => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-v-state'), 'state'), HOME: tmpDir('docs-v-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-v-state'), 'state'), HOME: tmpDir('docs-v-home'), OPEN_ARTIFACTS_USER: 'E2E' });
   });
 
   after(async () => {
@@ -2086,7 +2119,8 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     const { browser, page } = await opened(url, 'Second words');
     try {
       await pickOldest(page);
-      await clickInEditor(page, `document.querySelector('[data-testid="history-copy"]')`);
+      await clickInEditor(page, pickedMenu);
+      await clickInEditor(page, menuItem('Make a copy'));
       assert.ok(await page.waitFor(pageSays('Copy opened in a new tab'), 10000), 'no word that the copy opened');
       assert.ok(await page.waitFor(`!document.querySelector('[data-testid="version-preview"]')`, 5000), 'the preview stayed');
       const files = (await ctx.cli.json(['read', root])).files;
@@ -2106,11 +2140,12 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     try {
       await pickOldest(page);
       // Copy the oldest version, then pick the newest before the copy is done.
-      await page.evaluate(`(() => {
-        const editor = document.querySelector('iframe[name="open-artifact-shell"]').contentDocument;
-        editor.querySelector('[data-testid="history-copy"]').click();
-        editor.querySelector('[data-testid="history-version"] button[aria-pressed]').click();
-      })()`);
+      await clickInEditor(page, pickedMenu);
+      assert.ok(await page.waitFor(menuItem('Make a copy'), 3000), 'no More actions menu');
+      await page.evaluate(`(document => {
+        (${menuItem('Make a copy')}).click();
+        document.querySelector('[data-testid="history-version"] button[aria-pressed]').click();
+      })(document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument)`);
       assert.ok(await page.waitFor(pageSays('Copy created'), 10000), 'no word that the copy was made');
       assert.equal(await page.waitFor(pageSays('Copy opened in a new tab'), 500), false, 'the copy opened over the version picked since');
       assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')`, 3000), 'the preview of the version picked since closed');
@@ -2126,6 +2161,46 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     }
   });
 
+  it('the version list titles rows by their time, folds one author\'s run under a caret, and its Files list the doc\'s pictures', T, async () => {
+    const { root, url, tab } = await blankThenWritten('folded');
+    await ctx.cli.json(['update', root, JSON.stringify(insert(tab, 'Third words from the agent.'))]);
+    const { browser, page } = await opened(url, 'Third words');
+    try {
+      await clickOn(page, buttonNamed('Version history'));
+      const rows = `[...document.querySelectorAll('[data-testid="history-version"]')]`;
+      assert.ok(await page.waitFor(`${rows}.length === 2`, 10000), 'not the current version and one folded row');
+      assert.ok(await page.waitFor(`/^Today at .+Current/.test(${rows}[0].querySelector('button[aria-pressed]').textContent)`, 3000), 'the current row is not titled by its time');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="history-group-count"]')?.textContent.includes('2 versions')`, 3000), 'the folded row does not count its versions');
+      assert.equal(await page.waitFor(`document.querySelector('[data-testid="history-restore"], [data-testid="history-copy"]')`, 300), false, 'buttons under a row');
+      const toggle = `document.querySelector('[data-testid="history-group-toggle"]')`;
+      assert.ok(await page.waitFor(`${toggle}?.getAttribute('aria-label') === 'Show 2 versions'`, 3000), 'the caret does not say what it shows');
+      await clickInEditor(page, toggle);
+      assert.ok(await page.waitFor(`${rows}.length === 4 && ${toggle}.getAttribute('aria-label') === 'Hide 2 versions'`, 3000), 'the folded row did not open');
+      // Restore from the folded row's More actions: it is picked, and the restore asks first.
+      await clickInEditor(page, `${rows}[1].querySelector('[data-testid="history-row-menu"]')`);
+      await clickInEditor(page, menuItem('Restore this version'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]') && [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(dialog => dialog.textContent.includes('Restore this version'))`, 5000), 'the restore did not ask first');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`![...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(dialog => dialog.textContent.includes('Restore this version'))`, 3000), 'Escape did not cancel the restore');
+      // Files: none yet, then the picture the agent adds. (The dialog's backdrop fades out over the panel first.)
+      const filesTab = `document.querySelector('[data-testid="rail-tab-files"]')`;
+      assert.ok(await page.waitFor(`(t => { const r = t?.getBoundingClientRect(); return !!r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t; })(${filesTab})`, 3000), 'the Files tab is covered');
+      await clickInEditor(page, filesTab);
+      const files = `document.querySelector('[data-testid="files-list"]')?.textContent`;
+      assert.ok(await page.waitFor(`${files}?.includes('Images, video, and other files added to this document will appear here.')`, 5000), `no empty Files: ${(await page.evaluateAll(`${files} ?? null`)).filter(Boolean)}`);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid="version-preview"]')`, 3000), 'the preview stayed over Files');
+      const picture = path.join(tmpDir('docs-v-files'), 'red.png');
+      fs.writeFileSync(picture, png([200, 30, 30], { width: 40, height: 30 }));
+      const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+      assert.ok(blob, 'the picture is uploaded');
+      await ctx.cli.json(['update', root, JSON.stringify(insert(tab, `![Red square](blob/${blob})`))]);
+      assert.ok(await page.waitFor(`(rows => rows.length === 1 && rows[0].textContent.startsWith('Red square'))(document.querySelectorAll('[data-testid="files-row"]'))`, 10000), 'Files does not list the picture');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   it('a page reloaded after its saving stopped warns once to check that nothing is missing', T, async () => {
     const { root, url, tab } = await blankThenWritten('reloaded');
     const doc = JSON.parse(fs.readFileSync(path.join(root, 'doc', 'doc.json'), 'utf8')).id;
@@ -2135,7 +2210,7 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     try {
       assert.equal(await page.waitFor(notice, 1000), false);
       // What a page whose saving stopped leaves behind for the next load of the same tab.
-      await page.evaluate(`sessionStorage.setItem(${JSON.stringify(`open-artifact.docs.left-unsaved.${doc}.${tab}`)}, String(Date.now()))`);
+      await page.evaluate(`sessionStorage.setItem(${JSON.stringify(`open-artifacts.docs.left-unsaved.${doc}.${tab}`)}, String(Date.now()))`);
       await page.evaluate('setTimeout(() => location.reload(), 0)');
       assert.ok(await page.waitFor(`${notice}?.textContent.includes('Check that nothing is missing')`, 8000), 'no warning after the reload');
       await clickInEditor(page, `document.querySelector('[data-testid="reload-notice"] button[aria-label="Dismiss"]')`);
@@ -2157,7 +2232,7 @@ describe(`${TYPE} in Chrome: tables of contents`, { skip: skip() || chromeSkip()
 
   before(() => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-toc-state'), 'state'), HOME: tmpDir('docs-toc-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-toc-state'), 'state'), HOME: tmpDir('docs-toc-home'), OPEN_ARTIFACTS_USER: 'E2E' });
   });
 
   after(async () => {
@@ -2258,11 +2333,11 @@ describe(`${TYPE} in Chrome: tables of contents`, { skip: skip() || chromeSkip()
       const selected = `document.querySelector('.doc-text .contents-block.ProseMirror-selectednode') !== null`;
       await clickInEditor(page, `document.querySelector('button[aria-label="Editing, mode"]')`);
       await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Suggesting'))`);
-      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"] [data-suggest-glyph]')`, 5000), 'Suggesting did not come on with its own icon');
 
       // A press beside its links selects it; Enter reaches them and Escape comes back.
       const blank = await page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const rect = frame.contentDocument.querySelector('.doc-text .contents-list').getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
         return [outer.x + rect.right - 24, outer.y + rect.y + rect.height / 2];
@@ -2321,7 +2396,7 @@ describe(`${TYPE} in Chrome: a table of contents' bar, and what inserting says`,
 
   before(() => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-toc-bar-state'), 'state'), HOME: tmpDir('docs-toc-bar-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-toc-bar-state'), 'state'), HOME: tmpDir('docs-toc-bar-home'), OPEN_ARTIFACTS_USER: 'E2E' });
   });
 
   after(async () => {
@@ -2347,7 +2422,7 @@ describe(`${TYPE} in Chrome: a table of contents' bar, and what inserting says`,
 
       // A press beside the second one's links selects it: its bar shows, and the selection says both ways on.
       const blank = await page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const rect = frame.contentDocument.querySelectorAll('.doc-text .contents-list')[1].getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
         return [outer.x + rect.right - 24, outer.y + rect.y + rect.height - 6];
@@ -2372,7 +2447,7 @@ describe(`${TYPE} in Chrome: a table of contents' bar, and what inserting says`,
       const firstContents = `document.querySelector('.doc-text .contents-block')`;
       const selectFirst = async () => {
         const at = await page.evaluate(`(() => {
-          const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+          const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
           const rect = frame.contentDocument.querySelectorAll('.doc-text .contents-list')[0].getBoundingClientRect();
           const outer = frame.getBoundingClientRect();
           return [outer.x + rect.right - 24, outer.y + rect.y + rect.height - 6];
@@ -2438,7 +2513,7 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
   async function clickOnTop(page, element) {
     const where = () =>
       page.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const el = (document => (${element}))(frame.contentDocument);
         const rect = el?.getBoundingClientRect();
         if (!rect?.width) return null;
@@ -2459,7 +2534,7 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-g2-state'), 'state'), HOME: tmpDir('docs-g2-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-g2-state'), 'state'), HOME: tmpDir('docs-g2-home'), OPEN_ARTIFACTS_USER: 'E2E' });
     ctx.root = path.join(tmpDir('docs-g2-root'), 'trips');
     const source = path.join(tmpDir('docs-g2-src'), 'trips.md');
     fs.writeFileSync(source, '# Trips\n\nThe ferry leaves at nine.\n\nThe bus leaves at ten.\n');
@@ -2486,10 +2561,57 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       assert.equal((await ctx.cli.run(['comment-reply', ctx.root, ferry.id, 'The timetable says ten now.'])).code, 0);
       assert.ok(await page.waitFor(`${unreadButton} && document.querySelector('[data-comments-button] [data-comments-unread]')`, 10000), 'the button does not mark the new reply');
 
-      await clickOn(page, buttonNamed('Comment options'));
-      await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim().startsWith('Show all comments'))`);
+      await clickOn(page, COMMENTS_BUTTON);
       assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the list did not open');
       assert.ok(await page.waitFor(`!${unreadButton} && !document.querySelector('[data-comments-unread]')`, 5000), 'the button stays marked after the list was opened');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('the bar\'s Comments button shows and hides the list, and the comments then show as they did before it opened', T, async () => {
+    const ferry = await threadOn('ferry');
+    const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('The ferry leaves'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const list = `document.querySelector('aside[aria-label="Comments"]')`;
+      const margin = `document.querySelector('[data-margin] [data-comment-card="${ferry.id}"]')`;
+      // The button is in the Shell's bar, the list and the cards in the page's frame.
+      const nowhere = async expression => !(await page.evaluateAll(`Boolean(${expression})`)).includes(true);
+      const pressed = value => page.waitFor(`${COMMENTS_BUTTON}?.getAttribute('aria-pressed') === '${value}'`, 5000);
+      assert.ok(await page.waitFor(margin, 10000), 'no card in the margin');
+      assert.ok(await pressed(false), 'the button is pressed with the list shut');
+      assert.equal(await page.evaluate(`!!${buttonNamed('Comment options')}`), false, 'the comments button has a menu beside it');
+
+      // A card beside the text, a flat row in the list.
+      assert.ok(await page.waitFor(`getComputedStyle(${margin}).boxShadow !== 'none'`, 3000), 'the margin card is not a card');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await page.waitFor(list, 5000)) && (await pressed(true)), 'the button did not open the list');
+      const row = `${list}.querySelector('[data-comment-card="${ferry.id}"]')`;
+      assert.ok(await page.waitFor(`getComputedStyle(${row}).boxShadow === 'none' && getComputedStyle(${row}).borderTopLeftRadius === '0px'`, 3000), 'a thread in the list is drawn as a card');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await pressed(false)) && (await until(() => nowhere(list), 5000)), 'the button did not close the list');
+      assert.ok(await page.waitFor(margin, 5000), 'the list did not close back to the margin');
+
+      // Escape in the list, with no thread open in it, closes it.
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok(await page.waitFor(list, 5000), 'the list did not open again');
+      await page.evaluate(`document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('aside[aria-label="Comments"] button[aria-label="Close comments"]').focus()`);
+      await page.press('Escape');
+      assert.ok((await until(() => nowhere(list), 5000)) && (await pressed(false)), 'Escape did not close the list');
+
+      // Opened over hidden comments, the list closes back to hidden.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The bus'))`);
+      await page.press('c', { alt: true, shift: true });
+      assert.ok(await until(() => nowhere(margin), 5000), 'Alt-Shift-C did not hide the comments');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok(await page.waitFor(`${list}?.querySelector('[data-comment-card="${ferry.id}"]')`, 5000), 'the list did not open over hidden comments');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok((await pressed(false)) && (await until(() => nowhere(list), 5000)), 'the list did not close');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.ok(await nowhere(margin), 'the comments came back to the margin');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -2528,7 +2650,8 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       await clickInEditor(page, `${suggestion}.querySelector('p, div')`);
       await clickInEditor(page, reply);
       assert.ok(await page.waitFor(box, 5000), 'Reply opened no box');
-      await clickInEditor(page, box);
+      // The card slides to its place under the words: click it once it is there, clear of the cards over the page.
+      await clickOnTop(page, box);
       assert.ok(await page.waitFor(`document.activeElement === ${box}`, 3000), 'the box has no focus');
       await page.cdp('Input.insertText', { text: 'Eleven is too late.' });
       await page.press('Enter');
@@ -2539,7 +2662,7 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
 
       // Refused after the box was closed: kept for the card, and Reply on it puts them back.
       await page.evaluateAll(`window.__hold = true`);
-      await clickInEditor(page, box);
+      await clickOnTop(page, box);
       await page.press('Enter');
       assert.ok(await page.waitFor(`typeof window.__answer === 'function'`, 5000), 'the reply was not sent');
       // The box is busy while it sends; its Cancel still closes it.
@@ -2667,7 +2790,7 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
 
   before(() => {
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('docs-count-state'), 'state'), HOME: tmpDir('docs-count-home'), OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-count-state'), 'state'), HOME: tmpDir('docs-count-home'), OPEN_ARTIFACTS_USER: 'E2E' });
   });
 
   after(async () => {
@@ -2687,7 +2810,7 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       const lines = async () => (await page.evaluateAll(`[...(document.querySelector('[data-doc-word-count]')?.children ?? [])].map(line => line.textContent)`)).find(list => list?.length) ?? [];
       const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
       const openMore = async () => {
-        await clickInEditor(page, `document.querySelector('button[aria-label="More"]')`);
+        await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
         assert.ok(await until(async () => (await lines()).length === 2, 5000), 'More did not show the count');
         return lines();
       };
@@ -2695,10 +2818,6 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       // "Count", four words, three words.
       assert.deepEqual(await openMore(), ['8 words in this tab', '47 characters']);
       assert.ok(await until(() => said('8 words in this tab, 47 characters'), 5000), 'the count was not said');
-      // Rows that turn something on or off (Show all comments, Version history) keep their icons in line with the rest.
-      const iconLefts = (await page.evaluateAll(`[...document.querySelectorAll('[role=menuitem] [data-chrome-icon]')].map(icon => Math.round(icon.getBoundingClientRect().left))`)).find(list => list?.length) ?? [];
-      assert.ok(iconLefts.length >= 4, `too few menu icons: ${iconLefts}`);
-      assert.equal(new Set(iconLefts).size, 1, `the More menu's icons are not in line: ${iconLefts}`);
       await page.press('Escape');
       assert.ok(await until(async () => (await lines()).length === 0, 5000), 'Escape did not close the menu');
 
@@ -2719,12 +2838,99 @@ describe(`${TYPE} in Chrome: word count in the More menu`, { skip: skip() || chr
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.deepEqual(await openMore(), ['4 of 8 words selected', '23 of 47 characters']);
 
-      // A locked doc can't be edited: More has no count then.
-      await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Lock document'))`);
+      // The owner locks the doc from the Shell's title menu. A locked doc can't be edited: no toolbar, so no count.
+      await page.press('Escape');
+      assert.ok(await until(async () => (await lines()).length === 0, 5000), 'Escape did not close More');
+      await clickOn(page, buttonNamed('Artifact options'));
+      await clickOn(page, buttonNamed('Lock document'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-text[contenteditable="false"]')`, 10000), 'locking did not stop editing');
-      await clickInEditor(page, `document.querySelector('button[aria-label="More"]')`);
-      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role^=menuitem]')].some(item => item.textContent.includes('Unlock document'))`, 5000), 'More did not open on the locked doc');
-      assert.deepEqual(await lines(), []);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid="doc-foot-more"]')`, 5000), 'the locked doc still offers More');
+      await clickOn(page, buttonNamed('Artifact options'));
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role^=menuitem]')].some(item => item.textContent.trim() === 'Unlock document')`, 5000), 'the title menu does not offer Unlock document');
+      await page.press('Escape');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+});
+
+describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot`, { skip: skip() || chromeSkip() }, () => {
+  const ctx = {};
+
+  before(() => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-layout-state'), 'state'), HOME: tmpDir('docs-layout-home'), OPEN_ARTIFACTS_USER: 'E2E' });
+  });
+
+  after(async () => {
+    await ctx.cli?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('puts the tools at the foot with More holding the rest and the page width, and zooms the text from the top right card', T, async () => {
+    const root = path.join(tmpDir('docs-layout'), 'layout');
+    const source = path.join(tmpDir('docs-layout-src'), 'layout.md');
+    fs.writeFileSync(source, ['# Layout', '', 'First words here.', '', '## Part', '', 'More words.', '', '| Owner | Status |', '| --- | --- |', '| Ana | Ready |', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Layout']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('First words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const FOOT = `document.querySelector('[role="toolbar"][aria-label="Page"][data-doc-foot]')`;
+      const items = async () => (await page.evaluateAll(`[...document.querySelectorAll('[role^=menuitem]')].map(item => item.textContent.trim())`)).find(list => list?.length) ?? [];
+      const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+
+      // No bar under the top bar: the tabs card at the top left, the mode and the zoom at the top right.
+      assert.ok(await page.waitFor(`${FOOT} && document.querySelector('[data-doc-page-card="tabs"] button[aria-label$=", tabs"]') && document.querySelector('[data-doc-page-card="view"] [data-testid="doc-zoom"]')?.textContent === '100%'`, 10000), 'the cards or the foot toolbar did not show');
+      // The top right card holds only the mode and the zoom; who is here shows in the Shell's bar, the viewer last.
+      const viewCard = (await page.evaluateAll(`[...(document.querySelector('[data-doc-page-card="view"]')?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label'))`)).find(list => list?.length) ?? [];
+      assert.deepEqual(viewCard, ['Editing, mode', 'Zoom, 100%']);
+      assert.ok(await page.waitFor(`document.querySelector('[data-peers] [data-peer-self]')`, 10000), 'the Shell does not show the viewer');
+      // A doc of one unnamed tab keeps only ☰ on its card; the name folds out on hover or focus.
+      assert.equal((await page.evaluateAll(`document.querySelector('[data-doc-page-card="tabs"] [data-card-fold]')?.dataset.cardFold`)).find(Boolean), 'shut-at-rest');
+      const tools = (await page.evaluateAll(`[...(${FOOT}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`)).find(list => list?.length) ?? [];
+      assert.deepEqual(tools.filter(name => name !== 'Image'), ['Font', 'Table', 'Checklist', 'Dropdown', 'More']);
+
+      // More: the count, the blocks without a button of their own, and the page's width.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'First words here.')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'More did not open');
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-word-count]')`, 3000), 'More has no word count');
+      assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Make page wide']);
+      const rows = (await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem], [role=menu] [role=separator]')].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`)).find(list => list?.length) ?? [];
+      assert.deepEqual(rows, ['—', 'Bulleted list', 'Numbered list', '—', 'Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Date', '—', 'Make page wide']);
+      await clickInEditor(page, named('Make page wide'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-page')?.dataset.width === 'wide'`, 5000), 'Make page wide did not widen the page');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'More did not close');
+
+      // The zoom: its steps and Find and replace; a step draws the text bigger.
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'the zoom menu did not open');
+      const zoomItems = await items();
+      assert.deepEqual(zoomItems.slice(0, 8), ['Fit', '50%', '75%', '90%', '100%', '125%', '150%', '200%']);
+      assert.ok(zoomItems[8]?.startsWith('Find and replace'), `zoom menu: ${zoomItems}`);
+      await clickInEditor(page, named('150%'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-zoom]')?.style.zoom === '1.5' && document.querySelector('[data-testid="doc-zoom"]')?.textContent === '150%'`, 5000), 'the zoom did not change');
+      // A table's room is set in the text's own pixels: the page does not scroll sideways.
+      assert.ok(await page.waitFor(`(m => m.scrollWidth <= m.clientWidth)(document.querySelector('[data-doc-scroll]'))`, 5000), 'the zoomed page scrolls sideways');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'the zoom menu did not close');
+
+      // The version list and the comments list take each other's place, and the margin keeps left of the list.
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]')`, 5000), 'Version history did not open');
+      await clickOn(page, COMMENTS_BUTTON);
+      assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]') && !document.querySelector('[data-testid=history-panel]')`, 5000), 'the comments list did not take the version list’s place');
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid=history-panel]') && !document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the version list did not take the comments list’s place');
+      assert.ok(await page.waitFor(`(m => !m || m.getBoundingClientRect().right <= document.querySelector('[data-testid=history-panel]').getBoundingClientRect().left + 1)(document.querySelector('[data-margin]'))`, 5000), 'the margin lies over the version list');
+      await clickOn(page, buttonNamed('Version history'));
+      assert.ok(await page.waitFor(`!document.querySelector('[data-testid=history-panel]')`, 5000), 'Version history did not close');
+
+      // Escape in the text goes to the toolbar at the foot.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'More words.')`);
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`document.activeElement?.closest('[data-doc-foot]')`, 5000), 'Escape did not reach the foot toolbar');
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);

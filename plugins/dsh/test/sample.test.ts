@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@open-artifact/harness-kit/testing';
+import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
 import type { DshAgent, DshContext, DshGenerateOptions, DshLlmCallConfig, DshLlmChunk, DshLlmModelInfo, DshModelSelection } from '../src/server/dsh.ts';
 import { setup } from '../src/server/index.ts';
 import { SAMPLE_PURPOSE } from '../src/server/sample.ts';

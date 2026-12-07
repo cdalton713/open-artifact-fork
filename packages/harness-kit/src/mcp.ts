@@ -5,12 +5,12 @@
  */
 
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   type HarnessMcpCallToolParams,
   type HarnessMcpListToolsParams,
   type HarnessMcpListToolsResult,
   type PageMcpToolResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { NO_REPLY } from './client.ts';
 
 /** The second argument of {@link McpOptions.callTool}. */
@@ -38,13 +38,13 @@ export interface McpOptions {
 export const MCP_REFUSAL_CODES = Object.freeze(['rate_limited', 'needs_reauth', 'server_unavailable', 'timeout'] as const);
 
 /** A refusal that also says when to try again. */
-class McpRefusal extends OpenArtifactError {
+class McpRefusal extends OpenArtifactsError {
   readonly retryAfterMs: number | undefined;
   constructor(code: string, message: string, retryAfterMs?: number) {
     super(code, message);
     this.retryAfterMs = retryAfterMs;
   }
-  override toJSON(): ReturnType<OpenArtifactError['toJSON']> & { retryAfterMs?: number } {
+  override toJSON(): ReturnType<OpenArtifactsError['toJSON']> & { retryAfterMs?: number } {
     return { ...super.toJSON(), ...(this.retryAfterMs !== undefined ? { retryAfterMs: this.retryAfterMs } : {}) };
   }
 }
@@ -56,7 +56,7 @@ export function mcpLender(options: McpOptions, log: (line: string) => void) {
   const cancel = (id: string, why: string): void => {
     const controller = calls.get(id);
     if (!controller || controller.signal.aborted) return;
-    log(`open-artifact mcp ${id}: ${why}`);
+    log(`open-artifacts mcp ${id}: ${why}`);
     controller.abort();
   };
 
@@ -72,21 +72,21 @@ export function mcpLender(options: McpOptions, log: (line: string) => void) {
 
   const callTool = async (params: HarnessMcpCallToolParams): Promise<PageMcpToolResult | typeof NO_REPLY> => {
     const id = params?.id;
-    if (typeof id !== 'string' || !id) throw new OpenArtifactError('invalid_argument', 'mcp.callTool: id is required.');
-    if (typeof params.server !== 'string' || typeof params.tool !== 'string') throw new OpenArtifactError('invalid_argument', 'mcp.callTool: server and tool are required.');
-    if (calls.has(id)) throw new OpenArtifactError('invalid_argument', `mcp.callTool: call ${id} is already running.`);
+    if (typeof id !== 'string' || !id) throw new OpenArtifactsError('invalid_argument', 'mcp.callTool: id is required.');
+    if (typeof params.server !== 'string' || typeof params.tool !== 'string') throw new OpenArtifactsError('invalid_argument', 'mcp.callTool: server and tool are required.');
+    if (calls.has(id)) throw new OpenArtifactsError('invalid_argument', `mcp.callTool: call ${id} is already running.`);
     const controller = new AbortController();
     calls.set(id, controller);
     try {
       const result = await options.callTool({ ...params, arguments: params.arguments ?? {} }, { signal: controller.signal });
       if (controller.signal.aborted) return NO_REPLY;
-      if (!result || typeof result !== 'object') throw new OpenArtifactError('server_unavailable', 'mcp.callTool: callTool resolved without a result.');
+      if (!result || typeof result !== 'object') throw new OpenArtifactsError('server_unavailable', 'mcp.callTool: callTool resolved without a result.');
       return { ...result, content: Array.isArray(result.content) ? result.content : [] };
     } catch (error) {
       if (controller.signal.aborted) return NO_REPLY;
       const e = error as { code?: unknown; message?: unknown; retryAfterMs?: unknown } | null;
       const message = typeof e?.message === 'string' && e.message ? e.message : String(error);
-      log(`open-artifact mcp ${id}: ${message}`);
+      log(`open-artifacts mcp ${id}: ${message}`);
       const code = typeof e?.code === 'string' && (MCP_REFUSAL_CODES as readonly string[]).includes(e.code) ? e.code : 'server_unavailable';
       throw new McpRefusal(code, message, code === 'rate_limited' && typeof e?.retryAfterMs === 'number' ? e.retryAfterMs : undefined);
     } finally {

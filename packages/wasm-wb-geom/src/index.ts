@@ -1,10 +1,10 @@
 /**
- * The Whiteboard geometry module (`crates/open-artifact-wb-geom`), instantiated on
+ * The Whiteboard geometry module (`crates/open-artifacts-wb-geom`), instantiated on
  * first use. The bytes are embedded, so this works the same in Node, in the
  * bundled CLI and in the editor page, and callers keep synchronous APIs.
  */
 
-import * as glue from '../generated/open_artifact_wb_geom.js';
+import * as glue from '../generated/open_artifacts_wb_geom.js';
 import { WASM_BASE64 } from '../generated/bytes.js';
 
 export type WbGeom = Omit<typeof glue, 'default' | 'initSync'>;

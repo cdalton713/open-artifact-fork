@@ -6,8 +6,8 @@
 
 import { useEffect, useState } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
-import { SliderInput, SwitchInput } from '@open-artifact/ui';
-import { videoOptions, type CanvasNote } from '@open-artifact/design-core';
+import { SliderInput, SwitchInput } from '@openartifactsai/ui';
+import { videoOptions, type CanvasNote } from '@openartifactsai/design-core';
 import { useVideo, videoElements } from '../state/video.ts';
 import { toggleVideoNote } from '../services/video-play.ts';
 import { patchNote, pickFile, replaceVideo, resetCoverImage, setCoverImage, setNoteCssKeys, setVideoSetting } from '../services/video-note.ts';

@@ -1,6 +1,6 @@
 /** A query's saved versions (this viewer's own `history-<id>` document) and how each differs from the query now. */
 
-import type { QuerySource } from '@open-artifact/data-core';
+import type { QuerySource } from '@openartifactsai/data-core';
 import { argumentViewsEqual, hasRestorableArguments, jsonArgumentsEqual, type QueryArgumentView } from './args.ts';
 import {
   EDITED_QUERY_TITLE,

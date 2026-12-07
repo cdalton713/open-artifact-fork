@@ -1,5 +1,5 @@
-import { TEXT_ALIGNS, TEXT_STYLE_BOUNDS } from '@open-artifact/motion-core';
-import type { TextAlign } from '@open-artifact/motion-core';
+import { TEXT_ALIGNS, TEXT_STYLE_BOUNDS } from '@openartifactsai/motion-core';
+import type { TextAlign } from '@openartifactsai/motion-core';
 import type { TypeLook } from '../../protocol.ts';
 
 /*

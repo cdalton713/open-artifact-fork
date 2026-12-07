@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLAIM_PADDING, OUTSIDE_CLAIM_IDLE_MS, type NoteElement } from '@open-artifact/whiteboard-core';
+import { CLAIM_PADDING, OUTSIDE_CLAIM_IDLE_MS, type NoteElement } from '@openartifactsai/whiteboard-core';
 import { AGENT_COLOR, claimFrame, claimOwner, isClaimIdle, type ClaimAsk } from '../src/collab/claim-frames.ts';
 import type { CollabPeer } from '../src/collab/peers.ts';
 

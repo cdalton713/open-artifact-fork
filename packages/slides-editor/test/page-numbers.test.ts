@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { parseDeckIndex, type DeckIndex, type Slide, type SlideNode, type TextNode } from '@open-artifact/slides-core';
+import { parseDeckIndex, type DeckIndex, type Slide, type SlideNode, type TextNode } from '@openartifactsai/slides-core';
 import { configureDeck, slideText, useDeck, type SentBatch } from '../src/state/deck.ts';
 
 /* A source deck whose sheet numbers its pages: `counter(page)` is each slide's place in the deck. */

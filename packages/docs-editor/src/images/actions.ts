@@ -1,6 +1,6 @@
 /** What the picture tools do to the picture they were opened on: size, alt text, copy, delete, resize and crop. */
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import type { Attrs, Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Selection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

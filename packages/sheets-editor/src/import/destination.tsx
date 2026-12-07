@@ -22,7 +22,7 @@ import type { ImportBeforePreview } from './import-flow.ts';
 import type { NamesListedWithMore } from './csv-file.tsx';
 import type { ImportHow, ImportOfAFile, ImportPlace } from '../state/initial-state.ts';
 import type { ImportDestinationPick, ImportReading } from '../state/event-reducer.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { joinAsUnitList } from '../tables/sort-filter-labels.ts';
 /** How a file can be imported: as a new sheet, or into a sheet in one of the ways. */
 export type ImportHowChoice = 'newSheet' | ImportHow['kind'];

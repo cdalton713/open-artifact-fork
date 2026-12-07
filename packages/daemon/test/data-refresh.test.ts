@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_DATA_REFRESH_MINUTES, DEFAULT_SETTINGS, type ArtifactRecord, type DataRefreshResult, type OpenArtifactSettings } from '@open-artifact/protocol';
+import { DEFAULT_DATA_REFRESH_MINUTES, DEFAULT_SETTINGS, type ArtifactRecord, type DataRefreshResult, type OpenArtifactsSettings } from '@openartifactsai/protocol';
 import { DataRefresher, liveQueryIds, refreshMinutes } from '../src/data-refresh.ts';
 import { loadSettings, saveSettings } from '../src/settings.ts';
 import { ArtifactStore } from '../src/store.ts';
@@ -17,7 +17,7 @@ const REMOTE = { name: 'work', host: 'https://host.test', url: 'https://host.tes
 
 /** A dashboard with two live queries, a file and an opted-out query. */
 function dashboard(store: ArtifactStore, fields: Partial<ArtifactRecord> = {}): ArtifactRecord {
-  const root = join(tempDir('open-artifact-data-refresh-'), 'dash');
+  const root = join(tempDir('open-artifacts-data-refresh-'), 'dash');
   const record = store.create({ root, type: 'data', title: 'Sales' });
   write(root, 'db/datasets/sales.json', { title: 'Sales', source: { kind: 'call', connector: 'shop', tool: 'sales', args: {} } });
   write(root, 'db/datasets/old.json', { title: 'Old', source: { kind: 'query', connector: 'shop', tool: 'sql', args: '{}' } });
@@ -32,7 +32,7 @@ interface Harness {
   runs: Array<{ id: string; args: { owner?: string; queries?: string[]; clear?: boolean } }>;
   syncs: string[];
   clock: { t: number };
-  settings: OpenArtifactSettings;
+  settings: OpenArtifactsSettings;
   fail: { next: string | null };
 }
 
@@ -41,7 +41,7 @@ function harness(): Harness {
   const runs: Harness['runs'] = [];
   const syncs: string[] = [];
   const clock = { t: Date.parse('2026-03-01T10:00:00Z') };
-  const settings: OpenArtifactSettings = structuredClone(DEFAULT_SETTINGS);
+  const settings: OpenArtifactsSettings = structuredClone(DEFAULT_SETTINGS);
   const fail = { next: null as string | null };
   const refresher = new DataRefresher({
     store,
@@ -81,7 +81,7 @@ test('data refresh: only a published dashboard whose data the person confirmed',
   const { store, refresher, runs } = harness();
   const unpublished = dashboard(store, { dataPublish: true });
   const unconfirmed = dashboard(store, { remote: REMOTE });
-  const design = store.create({ root: join(tempDir('open-artifact-data-refresh-'), 'd'), type: 'design', title: 'D' });
+  const design = store.create({ root: join(tempDir('open-artifacts-data-refresh-'), 'd'), type: 'design', title: 'D' });
   store.update(design.id, { remote: REMOTE, dataPublish: true });
   const ready = dashboard(store, { remote: REMOTE, dataPublish: true });
 

@@ -7,8 +7,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Eye, History, RotateCcw, Trash2, Zap } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { Button, ConfirmDialog, Dialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSwitchItem, cn, toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { Button, ConfirmDialog, Dialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSwitchItem, cn, toast } from '@openartifactsai/ui';
 import { openPanel } from '../app/panels.ts';
 import { useStyleEditor } from '../design/style.ts';
 import { followVersions, revertToBefore, useVersionHistory } from '../history/store.ts';

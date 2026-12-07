@@ -5,7 +5,7 @@
  * or nothing.
  */
 
-import { attributeValue, elementPath, resolveElement, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { attributeValue, elementPath, resolveElement, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 
 /** An element's address in a board's template. */
 export interface MediaAddress {

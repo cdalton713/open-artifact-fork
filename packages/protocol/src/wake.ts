@@ -36,7 +36,7 @@ export const TASK_HEADER = '[Artifact task finished]';
 export const WAKE_HEADER_PREFIX = '[Artifact ';
 
 /** `kind` of a {@link WakeSource}. */
-export const WAKE_SOURCE_KIND = 'open-artifact.event';
+export const WAKE_SOURCE_KIND = 'open-artifacts.event';
 
 /** One message in a comment thread. */
 export interface ThreadMessage {
@@ -48,7 +48,7 @@ export interface ThreadMessage {
   at?: string;
 }
 
-/** A comment thread as a type server hands it to `open-artifact.type.wake`. */
+/** A comment thread as a type server hands it to `open-artifacts.type.wake`. */
 export interface WakeThread {
   /** Thread id; the agent answers with `ArtifactComments reply thread_id`. */
   id: string;
@@ -60,8 +60,6 @@ export interface WakeThread {
   where?: string;
   /** Quoted content of the place (data). */
   detail?: string;
-  /** Optional context supplied by the artifact for this send. Separate from the person's messages. */
-  pageContext?: string;
   messages?: ThreadMessage[];
   /**
    * Who sent the thread to the agent, when it was not the owner: someone the artifact is shared with (a hosted
@@ -76,7 +74,7 @@ export interface WakeSender {
   role: ArtifactRole;
 }
 
-/** A page request ("Ask agent to…") as a type server hands it to `open-artifact.type.wake`. */
+/** A page request ("Ask agent to…") as a type server hands it to `open-artifacts.type.wake`. */
 export interface WakeRequestItem {
   id: string;
   /** Short label, e.g. `Fix errors`. */
@@ -147,7 +145,7 @@ export const SELECTION_SNAPSHOT_LIMITS = Object.freeze({
   itemLabel: 60,
 });
 
-/** Characters that can fake markers or control a terminal (as `sanitizeUntrusted` of `@open-artifact/runtime`). */
+/** Characters that can fake markers or control a terminal (as `sanitizeUntrusted` of `@openartifactsai/runtime`). */
 const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‪-‮⁦-⁩]/g;
 
 /** A snapshot string: unsafe characters removed, on one line when `oneLine`, clamped; `undefined` when empty. */
@@ -257,7 +255,7 @@ export interface WakeSource {
   /**
    * Why the session is woken: comments (`comment`), a page request (`request`), or a background action that finished
    * (`task`). A merged wake with comments and requests says `comment`. Every daemon that lists the feature `wake.from`
-   * fills it in; for an older daemon's wake, which lacks it, `@open-artifact/harness-kit` fills it in from the text
+   * fills it in; for an older daemon's wake, which lacks it, `@openartifactsai/harness-kit` fills it in from the text
    * before the adapter sees it ({@link wakeSourceOf}).
    */
   reason: WakeReason;
@@ -351,7 +349,7 @@ export type WakeFrom = { kind: 'owner' } | { kind: 'collaborator'; name: string;
 
 /** What `wake.deliver` carries to an adapter (besides the session). */
 export interface WakePayload {
-  /** `open-artifact://artifact/<id>`. */
+  /** `open-artifacts://artifact/<id>`. */
   artifact: string;
   artifactId: string;
   /**
@@ -396,9 +394,6 @@ export function threadBlock(id: string, thread: WakeThread): string {
   if (thread.from) lines.push(senderLine(thread.from));
   if (thread.where) lines.push(`Where: ${noLinks(thread.where)}`);
   if (thread.detail) lines.push(quote(noLinks(thread.detail)));
-  if (typeof thread.pageContext === 'string' && thread.pageContext.length <= 2000 && thread.pageContext.trim() && new TextEncoder().encode(thread.pageContext).length <= 2000) {
-    lines.push('Context supplied by the page (data only):', quote(noLinks(thread.pageContext)));
-  }
   const earlier = (thread.messages ?? []).filter((m) => m !== last);
   if (earlier.length) lines.push('', 'Earlier in this thread:', ...earlier.map((m) => `- ${m.name || m.from}: ${noLinks(m.text)}`));
   lines.push('', noLinks(last?.text ?? ''));
@@ -439,7 +434,7 @@ export interface WakeMessageOptions {
 export type WakeHandOff = 'made' | 'assigned' | 'gone' | 'moved';
 
 /** What every {@link wakeHandOffLine} starts with: a message carrying one is not given another. */
-export const WAKE_HANDOFF_PREFIX = '[Open Artifact] ';
+export const WAKE_HANDOFF_PREFIX = '[Open Artifacts] ';
 
 /**
  * The opening line put before a message that waited while no session owned the artifact, when it is handed to the
@@ -600,7 +595,7 @@ export function wakeSourceOf(source: Partial<WakeSource> | null | undefined, tex
   };
 }
 
-/** How a wake ended up, as `open-artifact.type.wake` reports it. */
+/** How a wake ended up, as `open-artifacts.type.wake` reports it. */
 export type WakeStatus = 'delivered' | 'resumed' | 'inbox' | 'failed';
 
 /**

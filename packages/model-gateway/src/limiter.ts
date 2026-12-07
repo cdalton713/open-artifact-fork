@@ -8,7 +8,7 @@ import {
   SAMPLE_MAX_RUNNING,
   SAMPLE_MAX_RUNNING_WITH_IMAGES,
   SAMPLE_MAX_WAITING,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { cancelled, SampleFailure } from './failure.ts';
 
 const HOUR_MS = 3_600_000;

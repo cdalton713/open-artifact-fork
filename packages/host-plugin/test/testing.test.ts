@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { definePlugin, HttpError, type PluginContext } from '../src/index.ts';
 import { createPluginHarness, PluginRefusedError } from '../src/testing.ts';
+import { ALL_FEATURES } from '../src/contract.ts';
 
 test('the harness refuses what the host refuses, with the host messages', () => {
   assert.throws(() => createPluginHarness({ id: 'x', apiVersion: 2 }), (e: unknown) => e instanceof PluginRefusedError && /needs plugin API version 2/.test(e.message));
@@ -91,6 +92,25 @@ test('role: no opinion keeps the role; cacheSeconds as declared', async () => {
   assert.deepEqual(await h.role({ principal: { kind: 'anonymous' }, artifact, role: 'editor' }), { role: 'editor', cacheSeconds: 5 });
 });
 
+test('capabilities: what the plugin says for an account; nothing when it has no hook; it fails open', async () => {
+  const noLive = { live: null, upgrade: { live: true, url: 'https://x.test/upgrade' } };
+  const h = createPluginHarness({ id: 'caps', apiVersion: 1, capabilities: ({ principal }: { principal: { kind: string } }) => (principal.kind === 'anonymous' ? undefined : noLive) });
+  assert.deepEqual(await h.capabilitiesFor(h.userPrincipal(h.addUser())), noLive);
+  assert.equal(await h.capabilitiesFor({ kind: 'anonymous' }), null);
+  assert.equal(await createPluginHarness({ id: 'none', apiVersion: 1 }).capabilitiesFor({ kind: 'anonymous' }), null);
+  // An error, a timeout or an answer that is not an object: no capabilities, never a refusal.
+  for (const answer of [() => { throw new Error('down'); }, () => new Promise(() => undefined), () => 'free', () => [1]]) {
+    const flaky = createPluginHarness({ id: 'flaky', apiVersion: 1, capabilities: answer }, { timeoutMs: 20 });
+    assert.equal(await flaky.capabilitiesFor(flaky.userPrincipal(flaky.addUser())), null);
+    assert.equal(flaky.failures.length, 1);
+  }
+  assert.throws(() => createPluginHarness({ id: 'caps', apiVersion: 1, capabilities: 'yes' }), (e: unknown) => e instanceof PluginRefusedError && /capabilities must be a function/.test(e.message));
+  // A plugin can ask whether the host it runs on has the hook.
+  const seen: boolean[] = [];
+  await createPluginHarness({ id: 'ask', apiVersion: 1, guard: (_: unknown, ctx: PluginContext) => void seen.push(ctx.host.supports('capabilities')) }).guard('agent.ask', { principal: { kind: 'anonymous' }, detail: { text: 'x' } });
+  assert.deepEqual(seen, [true]);
+});
+
 test('a missing fetch stub fails the hook with a message saying what to pass', async () => {
   const h = createPluginHarness({ id: 'f', apiVersion: 1, guard: async (_: unknown, ctx: PluginContext) => void (await ctx.fetch('https://x.test/')) });
   await h.guard('artifact.export', { principal: { kind: 'anonymous' }, detail: { format: 'zip' } });
@@ -143,6 +163,80 @@ test('sign-in round trip and sign-out', async () => {
   assert.deepEqual(await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback?u=ann')), { identity: { subject: 'ann' }, returnTo: '/a/1' });
   assert.equal(await h.signOutUrl(h.userPrincipal(h.addUser())), null);
   assert.equal(h.failures[0]!.reason, 'shape');
+});
+
+test('auth.signIn.state and {reject}: checked as the host checks them; the kit hands out and checks the state', async () => {
+  const signIn = (extra: Record<string, unknown>) => ({ id: 'sso', apiVersion: 1, auth: { signIn: { label: 'SSO', start: () => new Response(null, { status: 302 }), finish: () => ({ identity: { subject: 'a' } }), ...extra } } });
+  assert.throws(() => createPluginHarness(signIn({ state: 'yes' })), (e: unknown) => e instanceof PluginRefusedError && /auth\.signIn\.state must be true or false/.test(e.message));
+  assert.equal(createPluginHarness(signIn({})).plugin.signInState, false);
+
+  const given: Array<string | undefined> = [];
+  const h = createPluginHarness(
+    signIn({
+      state: true,
+      start: ({ state }: { state?: string }) => (given.push(state), Response.redirect(`https://sso.test/?state=${state}`, 302)),
+      finish: ({ request, state }: { request: Request; state?: string }) => {
+        given.push(state);
+        const who = new URL(request.url).searchParams.get('who');
+        return who === 'closed' ? { reject: '  Closed account.  ' } : who === 'blank' ? { reject: ' ' } : { identity: { subject: who } };
+      },
+    }),
+  );
+  await h.signInStart({ state: 'fixed-state' });
+  assert.equal(h.signInState, 'fixed-state');
+  const cb = (query: string) => new Request(`https://artifacts.example.test/auth/plugin:sso/callback?${query}`);
+  await assert.rejects(h.signInFinish(cb('state=other&who=ann')), /state does not match/);
+  assert.deepEqual(await h.signInFinish(cb('state=fixed-state&who=ann')), { identity: { subject: 'ann' } });
+  assert.equal(h.signInState, null, 'single use');
+  await assert.rejects(h.signInFinish(cb('state=fixed-state&who=ann')), /state does not match/);
+  await h.signInStart();
+  assert.deepEqual(await h.signInFinish(cb(`state=${h.signInState}&who=closed`)), { reject: 'Closed account.' });
+  await h.signInStart();
+  await assert.rejects(h.signInFinish(cb(`state=${h.signInState}&who=blank`)), /without a sentence/);
+  assert.deepEqual(given.slice(0, 2), ['fixed-state', 'fixed-state']);
+});
+
+test('auth.signIn: start and finish get the page language as the host picks it, or the one asked for; none without the feature', async () => {
+  const seen: Array<[string, string | undefined]> = [];
+  const plugin = {
+    id: 'sso',
+    apiVersion: 1,
+    auth: {
+      signIn: {
+        label: 'SSO',
+        start: ({ language }: { language?: string }) => (seen.push(['start', language]), new Response(null, { status: 302 })),
+        finish: ({ language }: { language?: string }) => (seen.push(['finish', language]), { identity: { subject: 'a' } }),
+      },
+    },
+  };
+  const h = createPluginHarness(plugin);
+  const zh = { headers: { 'accept-language': 'zh-CN,zh;q=0.9' } };
+  await h.signInStart({ request: new Request('https://artifacts.example.test/auth/plugin:sso/start', zh) });
+  await h.signInStart();
+  await h.signInStart({ language: 'zh-CN' });
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback', zh));
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback'), { language: 'zh-CN' });
+  await h.signInFinish(new Request('https://artifacts.example.test/auth/plugin:sso/callback', { headers: { 'accept-language': 'en-US' } }));
+  assert.deepEqual(seen, [['start', 'zh-CN'], ['start', 'en'], ['start', 'zh-CN'], ['finish', 'zh-CN'], ['finish', 'zh-CN'], ['finish', 'en']]);
+  seen.length = 0;
+  const older = createPluginHarness(plugin, { features: ALL_FEATURES.filter((name) => name !== 'auth.signIn.language') });
+  await older.signInStart({ request: new Request('https://artifacts.example.test/', zh) });
+  await older.signInFinish(new Request('https://artifacts.example.test/', zh));
+  assert.deepEqual(seen, [['start', undefined], ['finish', undefined]]);
+});
+
+test('ctx.host.users.bySubject, endSessions and usage in the kit', async () => {
+  const h = createPluginHarness({ id: 'probe', apiVersion: 1 });
+  const ann = h.addUser({ email: 'ann@example.com' });
+  h.bindSubject('plugin:probe', 's-1', ann);
+  assert.equal((await h.ctx.host.users.bySubject('plugin:probe', 's-1'))?.id, ann.id);
+  assert.equal(await h.ctx.host.users.bySubject('github', 's-1'), null);
+  h.addArtifact({ owner: ann.id });
+  h.addArtifact({ owner: ann.id, trashedAt: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(await h.ctx.host.usage(ann.id), { artifacts: 1, bytes: null });
+  assert.deepEqual(await h.ctx.host.users.endSessions(ann.id), { sessions: 0, tokens: 0 });
+  assert.deepEqual(h.endedSessions, [ann.id]);
+  assert.equal(h.audits.at(-1)!.action, 'user.sessions_ended');
 });
 
 test('definePlugin types ctx.config from the schema', () => {

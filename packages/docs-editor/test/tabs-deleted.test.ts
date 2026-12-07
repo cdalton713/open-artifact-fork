@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import { DELETED_TABS_WORDS, type DeletedTab, asNewTabNote, deletedRows, deletedWhen, hasEmbeds, previewDescription, restoreRefusal, rowLine, stepRow } from '../src/tabs/deleted.ts';
 
 const tab = (id: string, more: Partial<DeletedTab> = {}): DeletedTab => ({ id, name: id.toUpperCase(), known: true, deletedAt: null, returnsTo: 'place', subtabs: [], ...more });

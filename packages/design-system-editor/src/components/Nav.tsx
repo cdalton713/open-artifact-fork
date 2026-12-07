@@ -6,11 +6,11 @@
 
 import { Blocks, BookOpen, Circle, Files, Image, Layers, Palette, Ruler, Search, Square, Type, X } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { familyTitle } from '@open-artifact/design-system-core';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { familyTitle } from '@openartifactsai/design-system-core';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { anchorId, useView, type Focus, type SectionId } from '../state/view.ts';
-import { MOD } from '@open-artifact/editor-kit';
+import { MOD } from '@openartifactsai/editor-kit';
 
 interface NavItem {
   id: SectionId;

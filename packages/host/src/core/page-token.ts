@@ -18,7 +18,7 @@
  * made `-`: `art_abc` → `art-abc`).
  */
 
-import { artifactIdOfLabel, contentHostLabel } from '@open-artifact/protocol';
+import { artifactIdOfLabel, contentHostLabel } from '@openartifactsai/protocol';
 import { base64urlDecode, base64urlEncode, hmacSign, hmacVerify } from './crypto.ts';
 import { pageHostOf } from './page-host.ts';
 import type { ArtifactRole, HostConfig, Principal } from './types.ts';
@@ -233,7 +233,7 @@ export function hostKindOf(config: Pick<HostConfig, 'appOrigin' | 'contentOrigin
 export function wrongHostResponse(kind: Extract<HostKind, { kind: 'stray' | 'malformed' }>): Response {
   const body =
     kind.kind === 'stray'
-      ? `${kind.host} is not this site's app host nor an artifact's: Open Artifact does not answer it.\n`
+      ? `${kind.host} is not this site's app host nor an artifact's: Open Artifacts does not answer it.\n`
       : 'The request has no valid Host header.\n';
   return new Response(body, { status: kind.kind === 'stray' ? 421 : 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import {
@@ -83,7 +83,7 @@ test('thrown errors become answers; unknown ones are 500 without details', async
 
 test('statusOf follows the daemon mapping', () => {
   const cases: Array<[string, number]> = [['not_found', 404], ['unauthorized', 401], ['not_granted', 403], ['conflict', 409], ['unsupported', 409], ['too_large', 413], ['rate_limited', 429], ['server_failed', 502], ['invalid_argument', 400]];
-  for (const [code, status] of cases) assert.equal(statusOf(new OpenArtifactError(code, 'x')), status, code);
+  for (const [code, status] of cases) assert.equal(statusOf(new OpenArtifactsError(code, 'x')), status, code);
   assert.equal(statusOf(httpError('not_found', 'x', { status: 410 })), 410);
   assert.equal(errorResponse(httpError('conflict', 'x', { current: { v: 1 } })).status, 409);
 });
@@ -102,8 +102,8 @@ test('json and readJson', async () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-y'), 'z');
   assert.deepEqual(await readJson(req('POST', '/', { body: '{"b":2}' })), { b: 2 });
-  await assert.rejects(readJson(req('POST', '/', { body: 'nope' })), (e: unknown) => e instanceof OpenArtifactError && e.code === 'invalid_argument');
-  await assert.rejects(readJson(req('POST', '/', { body: JSON.stringify({ big: 'x'.repeat(100) }) }), 50), (e: unknown) => e instanceof OpenArtifactError && e.code === 'too_large');
+  await assert.rejects(readJson(req('POST', '/', { body: 'nope' })), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'invalid_argument');
+  await assert.rejects(readJson(req('POST', '/', { body: JSON.stringify({ big: 'x'.repeat(100) }) }), 50), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'too_large');
 });
 
 test('cookies parse and serialise', () => {
@@ -117,7 +117,7 @@ test('cookies parse and serialise', () => {
 });
 
 test('same-origin writes: reads pass, foreign origins and cross-site fetches are refused', () => {
-  const refused = (r: Request): void => assert.throws(() => assertSameOrigin(r, config), (e: unknown) => e instanceof OpenArtifactError && e.code === 'not_granted' && statusOf(e) === 403);
+  const refused = (r: Request): void => assert.throws(() => assertSameOrigin(r, config), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'not_granted' && statusOf(e) === 403);
   assertSameOrigin(req('GET', '/', { headers: { origin: 'https://evil.example' } }), config);
   assertSameOrigin(req('POST', '/', { headers: { origin: 'http://localhost:4900' } }), config);
   assertSameOrigin(req('POST', '/'), config);
@@ -130,7 +130,7 @@ test('same-origin writes: reads pass, foreign origins and cross-site fetches are
 test('same-origin writes with the exact headers a browser sends (decision 22)', () => {
   const allowed = (headers: Record<string, string>): void => assert.doesNotThrow(() => assertSameOrigin(req('POST', '/auth/owner-key', { headers }), config), JSON.stringify(headers));
   const refused = (headers: Record<string, string>): void =>
-    assert.throws(() => assertSameOrigin(req('POST', '/auth/owner-key', { headers }), config), (e: unknown) => e instanceof OpenArtifactError && e.code === 'not_granted', JSON.stringify(headers));
+    assert.throws(() => assertSameOrigin(req('POST', '/auth/owner-key', { headers }), config), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'not_granted', JSON.stringify(headers));
   const form = { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-dest': 'document', 'sec-fetch-user': '?1' };
   // (a) A form posted from one of the host's pages that was under `Referrer-Policy: no-referrer`: Chromium says `Origin: null`.
   allowed({ ...form, origin: 'null', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate' });

@@ -1,0 +1,10 @@
+{
+  "open-artifacts": {
+    "source": {
+      "source": "directory",
+      "path": "<MARKET>"
+    },
+    "installLocation": "<MARKET>",
+    "lastUpdated": "2026-12-06T04:41:49.811Z"
+  }
+}

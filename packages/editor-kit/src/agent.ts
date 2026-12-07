@@ -4,7 +4,7 @@
  * Pure; the editor shows the message (a toast).
  */
 
-import type { AgentCapability, AgentSendResult, AgentStatus, SelectionSnapshot } from '@open-artifact/runtime';
+import type { AgentCapability, AgentSendResult, AgentStatus, SelectionSnapshot } from '@openartifactsai/runtime';
 
 /** What {@link selectionSnapshotOf} takes: the selection as the request's `text` names it, taken when Send is pressed. */
 export interface SelectionSnapshotInput {
@@ -22,7 +22,7 @@ export interface SelectionSnapshotInput {
   text?: string;
 }
 
-/** Most items a snapshot lists (as `SELECTION_SNAPSHOT_LIMITS.items` of `@open-artifact/protocol`). */
+/** Most items a snapshot lists (as `SELECTION_SNAPSHOT_LIMITS.items` of `@openartifactsai/protocol`). */
 const SNAPSHOT_ITEMS = 20;
 
 /**
@@ -105,7 +105,7 @@ export function draftedText(agentName?: string | null, zh = chinese()): { sent: 
 
 /**
  * Longest Ask a person can send from an editor, in UTF-8 bytes of the trimmed words: what the Shell's Ask and
- * claude.ai's take (`MAX_ASK_BYTES` of `@open-artifact/protocol`). Longer words are refused when sent, with
+ * claude.ai's take (`MAX_ASK_BYTES` of `@openartifactsai/protocol`). Longer words are refused when sent, with
  * {@link ASK_TOO_LONG} and the draft kept, never cut. What the editor adds after them (the selection, the slide) does
  * not count: the type server keeps room for it.
  */

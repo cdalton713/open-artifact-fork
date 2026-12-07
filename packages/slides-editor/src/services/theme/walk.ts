@@ -7,7 +7,7 @@
  * alone. Models are immutable: an unchanged slide (or node) is returned as is.
  */
 
-import { NAMED_COLORS, type Run, type Slide, type SlideNode, type StyleMap, type TableRow } from '@open-artifact/slides-core';
+import { NAMED_COLORS, type Run, type Slide, type SlideNode, type StyleMap, type TableRow } from '@openartifactsai/slides-core';
 import { hexOf } from './color.ts';
 
 /** What a colour paints: a slide ground, an area, text, or a line. */

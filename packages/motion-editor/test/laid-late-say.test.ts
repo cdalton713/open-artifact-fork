@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { useAnnouncer } from '@open-artifact/editor-kit';
+import { useAnnouncer } from '@openartifactsai/editor-kit';
 import { useCameUp } from '../src/engine/came-up.ts';
 import { LATE_SAY_MS, SETTLE_SAY_MS, sayOnceShown } from '../src/laid/late-say.ts';
 

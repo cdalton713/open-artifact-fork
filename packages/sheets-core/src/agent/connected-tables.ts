@@ -5,7 +5,7 @@
  * file (its fields, each a list of distinct values and where each row's value is in it), which a snapshot names.
  */
 
-import type { AgentRequest } from '@open-artifact/runtime/capabilities';
+import type { AgentRequest } from '@openartifactsai/runtime/capabilities';
 import { type EngineMessage, isObject } from './engine.ts';
 import { AgentError } from './errors.ts';
 import { PAGE_REQUEST_PRESSED } from './page-requests.ts';

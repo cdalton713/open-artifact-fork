@@ -19,7 +19,7 @@ import { TEXT_WRAPPING_CHOICES, textWrappingOf, textWrappingChange } from '../..
 import { Icon } from '../../kit/icon.tsx';
 import { fontSizeText, fontSizeButtonLabel } from '../../i18n/menu-labels.ts';
 import type { ReactNode, Ref } from 'react';
-import type { HorizontalAlignment, SharedCellFormat, VerticalAlignment } from '@open-artifact/sheets-core';
+import type { HorizontalAlignment, SharedCellFormat, VerticalAlignment } from '@openartifactsai/sheets-core';
 import type { IconName } from '../../kit/icon.tsx';
 import type { FontMark } from '../../state/initial-state.ts';
 import type { FormatCommand } from '../../format/format-commands.ts';

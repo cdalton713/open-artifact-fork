@@ -1,5 +1,5 @@
-import type { Harness } from '@open-artifact/harness-kit';
-import type { DaemonState } from '@open-artifact/protocol';
+import type { Harness } from '@openartifactsai/harness-kit';
+import type { DaemonState } from '@openartifactsai/protocol';
 import type { DaemonHostInfo, DaemonHostMarker } from './types.ts';
 /**
  * Where the home's daemon lives: the files it runs from (never `ps`). The daemon runs with an executable and a runtime
@@ -108,13 +108,15 @@ export function writeDaemonHost(home: string, marker: DaemonHostMarker) {
 
 /**
  * Whether the daemon lives in an app's package that is gone (renamed, moved or removed since it started), so that it
- * needs a restart: a file its marker names is gone, or a path it lives at that is gone is (as written) inside the
- * install folder `installDir`. A daemon whose files are gone anywhere else (an agent's plugin updated under it) is not
- * this module's to restart: the daemon switches runtimes by itself, once idle.
+ * needs a restart: a file its marker names is gone, or a path it lives at that is gone is (as written) inside an
+ * install folder of `installDirs` (the install folder, and the one of before the rename). A daemon whose files are gone
+ * anywhere else (an agent's plugin updated under it) is not this module's to restart: the daemon switches runtimes by
+ * itself, once idle.
  */
-export function daemonHostGone(host: DaemonHostInfo | null, installDir: string | null = null) {
+export function daemonHostGone(host: DaemonHostInfo | null, installDirs: string | readonly string[] | null = null) {
   if (!host) return false;
   const gone = (path: string | undefined) => typeof path === 'string' && !!path && !existsSync(path);
   if (host.marker && (gone(host.marker.exe) || gone(host.marker.bin))) return true;
-  return !!installDir && host.paths.some((path) => gone(path) && pathWithin(path, installDir));
+  const dirs = typeof installDirs === 'string' ? [installDirs] : (installDirs ?? []);
+  return host.paths.some((path) => gone(path) && dirs.some((dir) => pathWithin(path, dir)));
 }

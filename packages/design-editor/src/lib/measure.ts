@@ -4,7 +4,7 @@
  * coordinates the rects are given in.
  */
 
-import type { Rect } from '@open-artifact/design-core';
+import type { Rect } from '@openartifactsai/design-core';
 
 /** One distance: a horizontal or vertical segment and its length. */
 export interface MeasureLine {

@@ -23,7 +23,7 @@
 给 `createHarness` 传 `sample`。`caps` 是 `hello` 里声明的 `caps.sample`；`run` 回答一轮。
 
 ```js
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 
 const oa = await createHarness({
   harness: 'my-agent',
@@ -123,7 +123,7 @@ daemon 为一轮最多等 `SAMPLE_ROUND_TIMEOUT_MS`（295 秒），之后就取�
 kit 的假 daemon 扮演 daemon 一方：`fake.sample(params)` 发出 `sample.create`，并收集这一轮的增量。
 
 ```js
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const fake = await startFakeDaemon();
 const oa = await createHarness({ harness: 'my-agent', home: fake.home, autoStart: false, sample });
@@ -157,7 +157,7 @@ adapter → {"jsonrpc":"2.0","id":"d7","result":{"text":"Hello","stop":"end","mo
 取消是 `{"jsonrpc":"2.0","method":"sample.cancel","params":{"id":"r1"}}`，之后不要再为 `r1` 发任何东西。拒绝是
 `{"jsonrpc":"2.0","id":"d7","error":{"code":-32000,"message":"…","data":{"code":"rate_limited","message":"…"}}}`。
 
-经 stdio 桥（`open-artifact harness --stdio`）时消息完全一样：在 `hello` 里声明 `caps.sample`，回答 `sample.create`，发 `sample.delta` 通知，收到 `sample.cancel` 就停。
+经 stdio 桥（`open-artifacts harness --stdio`）时消息完全一样：在 `hello` 里声明 `caps.sample`，回答 `sample.create`，发 `sample.delta` 通知，收到 `sample.cancel` 就停。
 
 stdio 宿主可以整段回答一轮：不发 `sample.delta`，只返回 `text` 和 `stop: "end"`，并且 `caps.sample` 里不声明
 `tools`，这样各轮不带工具列表（daemon 在这一轮的文字里描述页面工具，再从回答里读出调用）。停不下来的宿主可以不理 `sample.cancel`：桥不再等这一轮，宿主之后为它发来的东西也不会往下传。
@@ -169,7 +169,7 @@ daemon 把每个 Agent 应用列成一个模型来源，按它当下能用的最
 1. **适配器**（上面的 `sample.create`）：流式、页面工具、取消、用量。
 2. **MCP sampling**：在 `initialize` 里声明了 `sampling` 的 MCP 客户端会收到 `sampling/createMessage`。daemon 给这样的
    客户端一个自己的 `Mcp-Session-Id`；客户端带着它打开 `GET /mcp`（`Accept: text/event-stream`），daemon 把请求写在
-   那里，客户端用同一个会话 id 把回答 POST 回来。`open-artifact mcp` 替它桥接的 stdio 客户端这样做。这一轮的对话变成
+   那里，客户端用同一个会话 id 把回答 POST 回来。`open-artifacts mcp` 替它桥接的 stdio 客户端这样做。这一轮的对话变成
    `messages`，系统文字变成 `systemPrompt`，档位变成 `modelPreferences`（提示和优先级），并带 `includeContext: "none"`。
    没有流式（回答一次到达），用量只记次数，除非客户端报了 token；只有客户端声明了 `sampling.tools` 时，页面工具才以工具块发出
    （否则 daemon 在文字里要求调用）。停下一轮会发 `notifications/cancelled`；客户端拒绝请求算 `not_granted`。权限会记下是哪个客户端回答的（profile 加它的 `clientInfo.name`）；
@@ -182,4 +182,4 @@ daemon 把每个 Agent 应用列成一个模型来源，按它当下能用的最
    页面只收到错误码和固定的说明（比如 `upstream_error` 和 “Codex failed to answer.”）；程序自己的输出写进 daemon 日志和用量
    记录的 detail，从不交给页面。
 
-`open-artifact doctor --harness <name>` 会说你的应用走哪条路回答，或者为什么不能。它只看，从不调用模型。
+`open-artifacts doctor --harness <name>` 会说你的应用走哪条路回答，或者为什么不能。它只看，从不调用模型。

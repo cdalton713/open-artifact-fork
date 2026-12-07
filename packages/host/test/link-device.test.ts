@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LINK_API_PREFIX, type LinkDeviceStart, type LinkToken, type LinkTokenError } from '@open-artifact/protocol';
+import { LINK_API_PREFIX, type LinkDeviceStart, type LinkToken, type LinkTokenError } from '@openartifactsai/protocol';
 import { makeLinkHost, type LinkHost } from './link-fixture.ts';
 
 const start = async (host: LinkHost, name = 'Claude Code on laptop'): Promise<LinkDeviceStart> => {
@@ -88,7 +88,8 @@ test('device flow: pending, slow_down, approve, token once, audit', async (t) =>
 
   const tokens = await host.catalog.listAgentTokens(user.id);
   assert.equal(tokens.length, 1);
-  assert.deepEqual(tokens[0]!.scopes, ['link']);
+  // The approval page says the computer may change sharing too: the token carries both scopes.
+  assert.deepEqual(tokens[0]!.scopes, ['link', 'share']);
   assert.equal(tokens[0]!.label, 'Claude Code on laptop');
   const actions = (await host.catalog.listAudit()).map((row) => row.action);
   assert.ok(actions.includes('link.device_approved'));

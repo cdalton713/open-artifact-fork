@@ -1,5 +1,5 @@
 /**
- * The release notes on the Open Artifact page (changelog-state.ts holds them; the host's {@link PageEnv.changelog} reads them):
+ * The release notes on the Open Artifacts page (changelog-state.ts holds them; the host's {@link PageEnv.changelog} reads them):
  *
  *   - {@link WhatsNewPanel}: once a new version is installed, what it brings, at the top of the page until Got it;
  *   - {@link UpcomingNotes}: in the update's offer (updates.tsx), what the offered version brings;
@@ -140,7 +140,7 @@ export function WhatsNewPanel() {
   const releases = whatsNew(changelog);
   if (releases.length === 0) return null;
   return (
-    <section className="oau-panel oa-news" role="status" aria-label={t('changelog.new', { version: changelog.version })} data-testid="open-artifact-whats-new">
+    <section className="oau-panel oa-news" role="status" aria-label={t('changelog.new', { version: changelog.version })} data-testid="open-artifacts-whats-new">
       <div className="oau-head">
         <div className="oau-head-text">
           <div className="oau-title">{t('changelog.new', { version: changelog.version })}</div>
@@ -188,7 +188,7 @@ export function VersionBadge() {
   const update = latest !== '' && isNewer(latest, version);
   const label = update ? `${t('changelog.version', { version })} · ${offer.t('available', { version: latest })}` : t('changelog.version', { version });
   return (
-    <button type="button" className="oa-version" title={`${label} · ${t('changelog.title')}`} aria-label={label} data-update={update} onClick={openChangelog} data-testid="open-artifact-version">
+    <button type="button" className="oa-version" title={`${label} · ${t('changelog.title')}`} aria-label={label} data-update={update} onClick={openChangelog} data-testid="open-artifacts-version">
       v{version}
       {update && <span className="oa-version-dot" aria-hidden="true" />}
     </button>
@@ -204,7 +204,7 @@ export function ChangelogFooter() {
     <footer className="oa-foot">
       <span>{t('changelog.version', { version })}</span>
       <span aria-hidden="true">·</span>
-      <button type="button" className="oau-show" onClick={openChangelog} data-testid="open-artifact-changelog">
+      <button type="button" className="oau-show" onClick={openChangelog} data-testid="open-artifacts-changelog">
         {t('changelog.title')}
       </button>
     </footer>
@@ -236,7 +236,7 @@ export function ChangelogView() {
         {upcoming.length + releases.length === 0 ? <p>{t('changelog.none')}</p> : <ReleaseNotesList releases={[...upcoming, ...releases]} headings tag={tag} />}
       </div>
       <div className="oa-dialog-actions">
-        <a className="oa-btn oa-btn-link" href="https://github.com/JimLiu/open-artifact/releases" target="_blank" rel="noopener noreferrer">
+        <a className="oa-btn oa-btn-link" href="https://github.com/openartifactsai/open-artifacts/releases" target="_blank" rel="noopener noreferrer">
           {t('changelog.releases')}
         </a>
         <button type="button" className="oa-btn" data-primary="true" autoFocus onClick={closeChangelog}>

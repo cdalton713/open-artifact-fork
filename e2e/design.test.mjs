@@ -88,15 +88,15 @@ const VIDEO_KIT = `(async () => {
 async function withDesignShell(ctx, root, ready, check) {
   const home = tmpDir('design-frame-shell');
   const env = {
-    ...process.env, HOME: ctx.userHome, OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_PORT: '0',
-    OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(home, 'type-server'),
-    OPEN_ARTIFACT_BUILTIN_TYPES: path.dirname(ctx.typeDir),
-    OPEN_ARTIFACT_SHELL_DIR: path.join(repoRoot, 'dist/daemon/shell'),
+    ...process.env, HOME: ctx.userHome, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_PORT: '0',
+    OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'type-server'),
+    OPEN_ARTIFACTS_BUILTIN_TYPES: path.dirname(ctx.typeDir),
+    OPEN_ARTIFACTS_SHELL_DIR: path.join(repoRoot, 'dist/daemon/shell'),
   };
-  const bin = path.join(repoRoot, 'packages/daemon/src/bin/open-artifact.ts');
+  const bin = path.join(repoRoot, 'packages/daemon/src/bin/open-artifacts.ts');
   const run = (...args) => promisify(execFile)(process.execPath, [bin, ...args], { cwd: repoRoot, env, timeout: 30000 });
   try {
-    const { stdout } = await run('artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifact://type/design', folder: root, title: 'Design test' }), '--workspace', path.dirname(root));
+    const { stdout } = await run('artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/design', folder: root, title: 'Design test' }), '--workspace', path.dirname(root));
     const browser = await ctx.browser();
     await browser.downloadsTo(ctx.downloads);
     const page = await browser.load(JSON.parse(stdout).view_url, { ready });
@@ -326,7 +326,7 @@ editorSuite({
           return rect && [rect.x, rect.y, rect.width];
         })()`)).find(Boolean);
         const [x, y, width] = await bounds();
-        const top = await page.evaluate(`document.querySelector('iframe[name="open-artifact-shell"]').getBoundingClientRect().top`);
+        const top = await page.evaluate(`document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect().top`);
         await page.click(x + 12, top + y + 8);
         assert.ok(await page.waitFor(`${board}?.querySelector('.text-accent')`), 'the board was selected');
         await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 400, deltaX: 36, deltaY: 62 });
@@ -376,7 +376,7 @@ editorSuite({
         });
         const browser = await ctx.browser();
         const address = new URL('index.html', url);
-        if (renderer === 'dom') address.searchParams.set('open_artifact_engine', 'off');
+        if (renderer === 'dom') address.searchParams.set('open_artifacts_engine', 'off');
         const page = await browser.load(address.href, { ready: textIn('Smoke canvas') });
         try {
           assert.ok(await page.waitFor(textIn('Menu deck')));
@@ -635,7 +635,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await shell.waitFor(onPage('Review page')), 'opened the linked page');
         const clickEditorButton = async expression => {
           const point = await shell.evaluate(`(() => {
-            const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+            const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
             const doc = frame.contentDocument;
             const button = ${expression};
             const bounds = button.getBoundingClientRect();
@@ -702,7 +702,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       await server.listen();
       try {
         const opened = await server.open({ root, type: 'design' });
-        const response = await fetch(new URL('/__open-artifact/share', opened.url), { method: 'POST',
+        const response = await fetch(new URL('/__open-artifacts/share', opened.url), { method: 'POST',
           headers: { authorization: 'Bearer test-owner', 'content-type': 'application/json', 'x-test-owner': 'yes' },
           body: JSON.stringify({ id: opened.id, lan: true }) });
         assert.equal(response.status, 200);
@@ -886,12 +886,12 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
         });
         const address = new URL('index.html', url);
-        if (renderer === 'dom') address.searchParams.set('open_artifact_engine', 'off');
+        if (renderer === 'dom') address.searchParams.set('open_artifacts_engine', 'off');
         const title = `document.querySelector('[data-board-title="Main.dc.html"]')`;
         const board = `document.querySelector('div[data-board="Main.dc.html"]')`;
         const surface = `document.querySelector('[data-canvas-surface]')`;
         const size = `document.querySelector('[data-board-size]')`;
-        const camera = renderer === 'webgl' ? 'window.__openArtifactCanvas()?.zoom' : 'window.__openArtifactLive()?.camera.zoom';
+        const camera = renderer === 'webgl' ? 'window.__openArtifactsCanvas()?.zoom' : 'window.__openArtifactsLive()?.camera.zoom';
         const page = await (await ctx.browser()).load(address.href, { ready: `${title} && ${camera}` });
         const point = () => page.evaluate(`(() => { const box = ${title}.getBoundingClientRect(); return [box.left + 12, box.top + 10]; })()`);
         const wheel = deltaY => page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 450, deltaX: 0, deltaY, modifiers: 2 });
@@ -997,9 +997,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         canvas.order.push('Map.dc.html');
         fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
       });
-      const zoom = 'window.__openArtifactCanvas()?.zoom';
+      const zoom = 'window.__openArtifactsCanvas()?.zoom';
       const resting = `!document.querySelector('[data-canvas-surface]').hasAttribute('data-moving')`;
-      const ready = `Boolean(window.__openArtifactCanvas && document.querySelector('[data-board-title="Main.dc.html"]'))`;
+      const ready = `Boolean(window.__openArtifactsCanvas && document.querySelector('[data-board-title="Main.dc.html"]'))`;
       const steady = async (page) => {
         assert.ok(await page.waitFor(resting));
         const first = await page.evaluate(zoom);
@@ -1030,10 +1030,10 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
 
     it('keeps the WebGL artboard frame through zoom, then rests and reuses it in the overview', T, async () => {
       const { url } = await ctx.openNew('webgl-zoom-artboard', (_ctx, root) => webFontBoard(root));
-      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: 'window.__openArtifactCanvas', settle: 0 });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: 'window.__openArtifactsCanvas', settle: 0 });
       const board = `document.querySelector('[data-live-board][data-board="Main.dc.html"]')`;
       const surface = `document.querySelector('[data-canvas-surface]')`;
-      const camera = 'window.__openArtifactCanvas()';
+      const camera = 'window.__openArtifactsCanvas()';
       const zoomTo = async (zoom) => {
         const current = await page.evaluate(`${camera}.zoom`);
         await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 450, deltaX: 0, deltaY: Math.log(current / zoom) / 0.0025, modifiers: 2 });
@@ -1072,7 +1072,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           const board = ${board};
           const box = board.getBoundingClientRect();
           const viewport = ${surface}.getBoundingClientRect();
-          const camera = window.__openArtifactLive().camera;
+          const camera = window.__openArtifactsLive().camera;
           return { optimized: styles.some(([, willChange]) => willChange === 'transform'),
             hidden: styles.filter(([visibility]) => visibility === 'hidden').length, resizes,
             willChange: getComputedStyle(board).willChange, width: box.width, height: box.height,
@@ -1164,8 +1164,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
     it('zoomed out, an artboard shows a sharp snapshot in its web font, and keeps its frame for zooming back in', T, async () => {
       const { url } = await ctx.openNew('web-font-snapshot', (_ctx, root) => webFontBoard(root));
       // The DOM canvas shows a snapshot as an image the test can read (the engine draws it into its own canvas).
-      const page = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: 'window.__openArtifactLive', settle: 0 });
-      const live = expression => `(live => ${expression})(window.__openArtifactLive())`;
+      const page = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: 'window.__openArtifactsLive', settle: 0 });
+      const live = expression => `(live => ${expression})(window.__openArtifactsLive())`;
       const frame = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
       const snapshot = `document.querySelector('[data-board="Main.dc.html"] img[data-board-snapshot]')`;
       const zoomUntil = async (deltaY, done) => {
@@ -1216,8 +1216,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           index.order = Object.keys(index.boards);
           fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(index));
         });
-        const page = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: 'window.__openArtifactLive', settle: 0 });
-        const live = 'window.__openArtifactLive()';
+        const page = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: 'window.__openArtifactsLive', settle: 0 });
+        const live = 'window.__openArtifactsLive()';
         const image = name => `document.querySelector('[data-board="${name}.dc.html"] img[data-board-snapshot]')`;
         const swatches = async () => {
           const colours = [];
@@ -1250,8 +1250,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
 
     it('zoomed out, an artboard set in a big CJK web font shows its snapshot in a subset of the font', T, async () => {
       const { url } = await ctx.openNew('web-font-subset', (_ctx, root) => webFontBoard(root, {}, { han: true }));
-      const page = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: 'window.__openArtifactLive', settle: 0 });
-      const live = expression => `(live => ${expression})(window.__openArtifactLive())`;
+      const page = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: 'window.__openArtifactsLive', settle: 0 });
+      const live = expression => `(live => ${expression})(window.__openArtifactsLive())`;
       const snapshot = `document.querySelector('[data-board="Main.dc.html"] img[data-board-snapshot]')`;
       try {
         assert.ok(await page.waitFor(WEB_FONT_LOADED, 20000), 'the artboard loaded its web font');
@@ -1278,8 +1278,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         fs.writeFileSync(path.join(root, 'project/Far.dc.html'), source.replace('An artboard the smoke test opens.', 'Fresh <b>spring menu</b>, served all day.'));
       });
       const address = new URL('index.html', url);
-      address.searchParams.set('open_artifact_engine', 'off');
-      const camera = 'window.__openArtifactLive()?.camera';
+      address.searchParams.set('open_artifacts_engine', 'off');
+      const camera = 'window.__openArtifactsLive()?.camera';
       // Zoomed out, the canvas draws the artboards as pictures: the frame with the words is mounted once the view nears it.
       // Where the bold words are on screen, in px.
       const words = `(() => {
@@ -1712,7 +1712,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         canvas.notes = { r: { x: 0, y: 620, w: 160, h: 100, kind: 'rect', title: 'Box shape' }, o: { x: 240, y: 620, w: 160, h: 100, kind: 'oval', title: 'Round shape' } };
         fs.writeFileSync(file, JSON.stringify(canvas));
       });
-      const page = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const page = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
       const field = label => `document.querySelector('input[aria-label="${label}"]')`;
       const typeIn = async (label, text) => {
         await page.evaluate(`${field(label)}.scrollIntoView({ block: 'center' })`);
@@ -1807,7 +1807,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const { url } = await ctx.openNew('copy-png-shell');
       const browser = await ctx.browser();
       const shell = await browser.load(url + '#artboard-main', { ready: `document.querySelector('[data-board-title="Main.dc.html"] .text-accent')` });
-      const frame = `document.querySelector('iframe[name="open-artifact-shell"]')`;
+      const frame = `document.querySelector('iframe[name="open-artifacts-shell"]')`;
       try {
         assert.ok(await shell.waitFor(`document.querySelector('[data-board-title="Main.dc.html"] .text-accent')`), 'the artboard is selected');
         await shell.cdp('Browser.grantPermissions', { origin: new URL(url).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
@@ -1968,7 +1968,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       try {
         // A copy of unsaved work left by an earlier visit.
         const source = fs.readFileSync(path.join(root, BOARD), 'utf8').replace('</h1>', ' (edited)</h1>');
-        await first.evaluate(`localStorage.setItem('open-artifact-design:recovery:' + location.pathname, ${JSON.stringify(JSON.stringify({ v: 1, at: Date.now(), title: 'Smoke canvas', boards: { 'Main.dc.html': source } }))})`);
+        await first.evaluate(`localStorage.setItem('open-artifacts-design:recovery:' + location.pathname, ${JSON.stringify(JSON.stringify({ v: 1, at: Date.now(), title: 'Smoke canvas', boards: { 'Main.dc.html': source } }))})`);
       } finally { await first.close(); }
       const page = await browser.load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
       try {
@@ -2194,7 +2194,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
     it('a right-button drag pans the canvas, keeping the selection and opening no menu; a right-click still opens the menu', T, async () => {
       const { url } = await ctx.openNew('right-drag-pan');
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
-      const camera = () => page.evaluate('window.__openArtifactLive().camera');
+      const camera = () => page.evaluate('window.__openArtifactsLive().camera');
       // Where the selection bar sits from the heading: it stands at the box of what is selected.
       const barFromHeading = `(() => {
         const bar = document.querySelector('[data-selection-bar]')?.getBoundingClientRect();
@@ -2211,7 +2211,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         // Pressed on another element of the artboard: a right-click there would select it for its menu.
         const from = await elementAt(page, 'p');
         await page.dragMouse(from, [from[0] + 120, from[1] + 60], { button: 'right' });
-        assert.ok(await page.waitFor(`(c => Math.abs(c.x - ${before.camera.x + 120}) <= 2 && Math.abs(c.y - ${before.camera.y + 60}) <= 2)(window.__openArtifactLive().camera)`, 5000),
+        assert.ok(await page.waitFor(`(c => Math.abs(c.x - ${before.camera.x + 120}) <= 2 && Math.abs(c.y - ${before.camera.y + 60}) <= 2)(window.__openArtifactsLive().camera)`, 5000),
           `the camera went from ${JSON.stringify(before.camera)} to ${JSON.stringify(await camera())}`);
         assert.equal((await camera()).zoom, before.camera.zoom);
         await new Promise(resolve => setTimeout(resolve, 300));
@@ -2231,7 +2231,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
     it('with Scroll to zoom on, a plain wheel zooms the canvas; off, it pans', T, async () => {
       const { url } = await ctx.openNew('wheel-zoom');
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
-      const camera = () => page.evaluate('window.__openArtifactLive().camera');
+      const camera = () => page.evaluate('window.__openArtifactsLive().camera');
       const wheel = async deltaY => {
         const { x, y } = await middleOf(page, "document.querySelector('[data-canvas-surface]')");
         await page.hover(x, y);
@@ -2247,21 +2247,21 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const pans = async () => {
         const before = await camera();
         await wheel(100);
-        assert.ok(await page.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactLive().camera)`, 5000),
+        assert.ok(await page.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactsLive().camera)`, 5000),
           `the wheel did not pan: ${JSON.stringify(before)} to ${JSON.stringify(await camera())}`);
       };
       try {
         await pans();
         await toggle();
-        assert.equal(await page.evaluate(`localStorage.getItem('open-artifact-canvas-wheel-zoom')`), '1');
+        assert.equal(await page.evaluate(`localStorage.getItem('open-artifacts-canvas-wheel-zoom')`), '1');
         const before = await camera();
         await wheel(-100);
-        assert.ok(await page.waitFor(`window.__openArtifactLive().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
+        assert.ok(await page.waitFor(`window.__openArtifactsLive().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
         await toggle();
         await pans();
         assert.deepEqual(page.problems, []);
       } finally {
-        await page.evaluate(`localStorage.removeItem('open-artifact-canvas-wheel-zoom')`).catch(() => {});
+        await page.evaluate(`localStorage.removeItem('open-artifacts-canvas-wheel-zoom')`).catch(() => {});
         await page.close();
       }
     });
@@ -2961,7 +2961,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       try {
         const mod = await selectAcross(page);
         const copied = await copyEvent(page);
-        const payload = Buffer.from(/data-open-artifact-design="([^"]+)"/.exec(copied)?.[1] ?? '', 'base64').toString('utf8');
+        const payload = Buffer.from(/data-open-artifacts-design="([^"]+)"/.exec(copied)?.[1] ?? '', 'base64').toString('utf8');
         assert.ok(payload.includes('rgb(200, 0, 0)') && payload.includes('rgb(0, 0, 200)'), `the copy holds both boxes: ${payload.slice(0, 300)}`);
         assert.ok(!payload.includes('Across note'), 'the copy leaves the note out');
         await page.evaluate(`(() => { const dt = new DataTransfer(); document.querySelector('[data-canvas-surface]').dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
@@ -3406,7 +3406,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await page.click(a.x + a.w / 2, a.y + a.h / 2);
         await pause(300);
         const copied = await copyEvent(page);
-        assert.ok(copied.includes('data-open-artifact-design'), 'the notes were copied');
+        assert.ok(copied.includes('data-open-artifacts-design'), 'the notes were copied');
 
         await page.click(...await titleOf(page, 'Main.dc.html'));
         await pause(300);
@@ -3907,7 +3907,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
 
       // The guides are DOM lines on the DOM canvas (the engine draws its own into its canvas).
-      const dom = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: `document.querySelector('[data-note="memo"]')`, settle: 800 });
+      const dom = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: `document.querySelector('[data-note="memo"]')`, settle: 800 });
       try {
         const box = await noteBox(dom, 'memo');
         await dom.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
@@ -4232,7 +4232,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           .replace(/<x-dc>[\s\S]*?<\/x-dc>/, rows)
           .replace(/return \{ accent:[^\n]*/, "return { accent: '#666666', rows: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'] };"));
       });
-      const editor = `document.querySelector('iframe[name="open-artifact-shell"]')`;
+      const editor = `document.querySelector('iframe[name="open-artifacts-shell"]')`;
       const board = `${editor}?.contentDocument?.querySelector('iframe[data-board="Main.dc.html"]')`;
       const shell = await (await ctx.browser()).load(url, { ready: `${board}?.contentDocument?.querySelectorAll('p').length === 5` });
       const file = path.join(root, 'comments.json');
@@ -4885,7 +4885,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         fs.writeFileSync(path.join(dir, 'project/canvas.json'), JSON.stringify(canvas));
       });
       // On the DOM canvas, whose resize handles are elements.
-      const page = await (await ctx.browser()).load(new URL('index.html?open_artifact_engine=off', url).href, { ready: `document.querySelector('[data-note="pic"] img')?.style.width === '200%'`, settle: 800 });
+      const page = await (await ctx.browser()).load(new URL('index.html?open_artifacts_engine=off', url).href, { ready: `document.querySelector('[data-note="pic"] img')?.style.width === '200%'`, settle: 800 });
       const pic = () => canvasOf(root).notes.pic;
       try {
         const at = await middleOf(page, `document.querySelector('[data-note="pic"]')`);
@@ -5000,12 +5000,12 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       await server.listen();
       try {
         const opened = await server.open({ root, type: 'design' });
-        const response = await fetch(new URL('/__open-artifact/share', opened.url), { method: 'POST',
+        const response = await fetch(new URL('/__open-artifacts/share', opened.url), { method: 'POST',
           headers: { authorization: 'Bearer test-owner', 'content-type': 'application/json', 'x-test-owner': 'yes' },
           body: JSON.stringify({ id: opened.id, lan: true }) });
         assert.equal(response.status, 200);
         const { links } = await response.json();
-        const editor = `document.querySelector('iframe[name="open-artifact-shell"]')`;
+        const editor = `document.querySelector('iframe[name="open-artifacts-shell"]')`;
         const inside = `${editor}?.contentDocument`;
         for (const role of ['viewer', 'commenter']) {
           const page = await (await ctx.browser()).load(links[role].url, { ready: "document.querySelector('input[name=name]')" });
@@ -5041,7 +5041,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         canvas.notes = { ...canvas.notes, pic: { kind: 'image', x: 0, y: 620, w: 200, h: 100, title: 'Picture', src: picture, css: { 'border-radius': '12px' } } };
         fs.writeFileSync(path.join(dir, 'project/canvas.json'), JSON.stringify(canvas));
       });
-      const editor = `document.querySelector('iframe[name="open-artifact-shell"]')`;
+      const editor = `document.querySelector('iframe[name="open-artifacts-shell"]')`;
       const inside = `${editor}?.contentDocument`;
       const board = `${inside}?.querySelector('iframe[data-board="Main.dc.html"]')`;
       const shell = await (await ctx.browser()).load(url, { ready: `!!${board}?.contentDocument?.querySelector('h1') && !!${inside}.querySelector('[data-note="pic"] img')` });
@@ -5106,7 +5106,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       assert.equal(await post(new URL('index.html', url), limit + 1), 413, 'one byte more is refused');
       const editor = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 300 });
       try {
-        assert.equal(await editor.evaluate(`window.openartifact.use('assets').then((assets) => assets?.maxBytes)`), limit, 'the page is told the limit');
+        assert.equal(await editor.evaluate(`window.openartifacts.use('assets').then((assets) => assets?.maxBytes)`), limit, 'the page is told the limit');
       } finally { await editor.close(); }
       await withDesignShell(ctx, root, `document.querySelector('[data-board-title="Main.dc.html"]')`, async shell => {
         const pages = (await shell.evaluateAll(`document.querySelector('[data-canvas-surface]') ? location.href : null`)).filter(Boolean);
@@ -5114,7 +5114,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         // The editor posts its uploads next to its own page: under the daemon, that is the type server it started.
         assert.equal(await post(new URL(pages[0]), limit), 200, 'the type server the daemon started takes it');
         // Through the Shell's broker too, the grant carries the limit.
-        const limits = (await shell.evaluateAll(`document.querySelector('[data-canvas-surface]') ? window.openartifact.use('assets').then((assets) => assets?.maxBytes) : null`)).filter((value) => value !== null);
+        const limits = (await shell.evaluateAll(`document.querySelector('[data-canvas-surface]') ? window.openartifacts.use('assets').then((assets) => assets?.maxBytes) : null`)).filter((value) => value !== null);
         assert.deepEqual(limits, [limit], 'the framed page is told the limit');
       });
     });
@@ -5227,18 +5227,18 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const input = `${title}.querySelector('input[aria-label="Artboard name"]')`;
       const renameItem = `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === 'Rename')`;
       try {
-        assert.ok(await page.waitFor('window.__openArtifactCanvas?.()', 10000), 'the canvas camera is not exposed');
+        assert.ok(await page.waitFor('window.__openArtifactsCanvas?.()', 10000), 'the canvas camera is not exposed');
         await clickOn(page, title, 'the artboard title');
         // Zoom in low on the canvas, above the foot toolbar, so the title goes up off the screen.
         const low = await page.evaluate('innerHeight - 100');
         for (let i = 0; i < 6; i++) await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: low, deltaX: 0, deltaY: -60, modifiers: 2 });
         assert.ok(await page.waitFor(`${title}.getBoundingClientRect().bottom < 0`, 5000), 'the title scrolled off the top');
-        const zoom = await page.evaluate('window.__openArtifactCanvas().zoom');
+        const zoom = await page.evaluate('window.__openArtifactsCanvas().zoom');
         await page.rightClick(720, 600);
         assert.ok(await page.waitFor(renameItem, 5000), 'the artboard menu offers Rename');
         await clickOn(page, renameItem, 'Rename');
         assert.ok(await page.waitFor(`${input} === document.activeElement && ${title}.getBoundingClientRect().top > 56`, 5000), 'the title came into view with its name field focused');
-        assert.equal(await page.evaluate('window.__openArtifactCanvas().zoom'), zoom, 'revealing the title changed the zoom');
+        assert.equal(await page.evaluate('window.__openArtifactsCanvas().zoom'), zoom, 'revealing the title changed the zoom');
         await page.type('Home screen');
         await page.press('Enter');
         assert.ok(await until(() => canvasOf(root).boards['Main.dc.html'].title === 'Home screen'), 'the new name was not saved');
@@ -5448,7 +5448,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         copyFixture('design', dir);
         fs.writeFileSync(path.join(dir, BOARD), source);
       });
-      const editor = 'document.querySelector(\'iframe[name="open-artifact-shell"]\')';
+      const editor = 'document.querySelector(\'iframe[name="open-artifacts-shell"]\')';
       const board = `${editor}?.contentDocument?.querySelector('iframe[data-board="Main.dc.html"]')`;
       const layer = `${editor}.contentDocument.querySelector('[data-comment-layer]')?.shadowRoot`;
       const page = await (await ctx.browser()).load(url, { ready: `${board}?.contentDocument?.querySelector('#card')` });

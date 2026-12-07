@@ -1,5 +1,5 @@
 /**
- * A fake cloud host for the daemon's Link tests: the Link API (`/api/open-artifact.link.*`) over `node:http`, kept in
+ * A fake cloud host for the daemon's Link tests: the Link API (`/api/open-artifacts.link.*`) over `node:http`, kept in
  * memory. It does what the contract in the protocol's `link.ts` says and lets a test steer it: approve or refuse a
  * device sign-in, answer `slow_down`, let access tokens run out, revoke refresh tokens, edit files as a person, send
  * events, drop the event stream, refuse acknowledgements and go offline.
@@ -10,12 +10,24 @@
  * changes the file the type reads its title from answers the new `title`; and an action run with `call` sends no
  * `files` event (the host does not echo the Link's own changes). What it leaves out: event ids are `ev_…` rather than
  * the real host's numbers (both are opaque to the daemon), and it keeps no version history.
+ *
+ * With {@link FakeHost.share} on it offers `link.share` as the real host does (`features.share`, the `share` scope a
+ * device approval grants and a refresh keeps, `scope_missing` without it): an artifact's general access, one link per
+ * role (made on first look), members and guests, with the real host's checks and refusals (`lan`, a bad access, a bad
+ * member id, the owner as a member, an unknown guest, a guest's link off, a link above {@link FakeHost.linkMaxRole},
+ * `public` while {@link FakeHost.publicAccess} is off). People it knows are in {@link FakeHost.people}.
+ *
+ * What it says for the account is steered with {@link FakeHost.capabilities} (`hello.capabilities`: a plan without
+ * live artifacts refuses `import` with 403 `upgrade_required`), {@link FakeHost.guests} (`false`: links only for people
+ * signed in) and {@link FakeHost.siteName} (`hello.site.name`). With {@link FakeHost.folders} (and `share`) on it
+ * takes library folders shared from the computer (`link.folders`, `link.folders.stop`, `link.folder.share`) with the
+ * real host's checks: the `share` scope for each, only the person's own artifacts (404), one folder per key.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
-import type { LinkArtifact, LinkEvent, LinkFile, LinkWrite, LinkWriteResult } from '@open-artifact/protocol';
+import type { CloudMember, GeneralAccess, LinkArtifact, LinkEvent, LinkFile, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { parseTitleFrom, TITLE_FROM, valueAtPointer } from '../../type-server/src/title.ts';
 import { readZip } from '../../type-server/src/unzip.ts';
 import type { TypeName } from '../../type-server/src/types.ts';
@@ -57,6 +69,35 @@ export interface FakeArtifact {
   title: string;
   files: Map<string, Buffer>;
 }
+
+/** A folder of the person's tree on the fake host, put from the computer (`link.folders`). */
+export interface FakeFolder {
+  id: string;
+  /** The computer's folder id; `null` once stopped (no longer the computer's folder). */
+  key: string | null;
+  name: string;
+  description: string;
+  home: string | null;
+  /** Subfolders: key → { site id, name, parent key }. */
+  folders: Map<string, { id: string; name: string; parent: string | null }>;
+  items: Array<{ artifact: string; folder: string | null }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An artifact's sharing on the fake host. */
+export interface FakeSharing {
+  access: GeneralAccess;
+  /** One link per role, made on first look. */
+  links: Partial<Record<ShareRole, { on: boolean; token: string }>>;
+  members: CloudMember[];
+  guests: Array<ShareGuest & { link: ShareRole }>;
+  settings: { viewersCanExport: boolean; editorsCanAskAgent: boolean };
+}
+
+const ROLES: readonly ShareRole[] = ['viewer', 'commenter', 'editor'];
+const ROLE_RANK: Record<ShareRole, number> = { viewer: 0, commenter: 1, editor: 2 };
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** What a `link.call` handler gets; what it returns is the answer, what it throws becomes `{code, message}`. */
 export type CallHandler = (id: string, action: string, args: Record<string, unknown>) => unknown;
@@ -125,6 +166,45 @@ export class FakeHost {
   readonly followed = new Set<string>();
   /** Every `link.capabilities` body, in order. */
   readonly capabilityLog: Array<{ id: string; capabilities: Record<string, unknown> }> = [];
+  /** Offers `link.share`: `hello` says `features.share`, and a device approval grants the `share` scope. */
+  share = false;
+  /** The scopes a device approval grants; unset: `link`, and `share` while {@link share} is on. */
+  deviceScopes: string[] | null = null;
+  /** The scopes of each token (access and refresh); a refresh keeps them. */
+  readonly scopes = new Map<string, string[]>();
+  /** Each artifact's sharing (`link.share`). */
+  readonly sharing = new Map<string, FakeSharing>();
+  /** Every `link.share` change, in order. */
+  readonly shareChanges: Array<Record<string, unknown>> = [];
+  /** `OA_PUBLIC_ACCESS`: `public` may be set. */
+  publicAccess = true;
+  /** `OA_LINK_MAX_ROLE`: the widest role a link may give. */
+  linkMaxRole: ShareRole = 'editor';
+  /** People the host knows (`user:<id>` members). */
+  readonly people = new Map<string, { id: string; name: string; email?: string }>([['u_ann', { id: 'u_ann', name: 'Ann', email: 'ann@example.com' }]]);
+  /** `link.share` waits this long before it answers (a slow site). */
+  shareDelayMs = 0;
+  /**
+   * `hello.capabilities` (a `SiteAccountCaps`): what the site says for this account. `{ live: null, upgrade: {…} }`: a
+   * plan without live artifacts, whose `import` is then refused with 403 `upgrade_required`. `null`: none said.
+   */
+  capabilities: Record<string, unknown> | null = null;
+  /** `false`: a link works only for people signed in (`OA_GUESTS=false`); said in `hello.capabilities.live.guests`. */
+  guests = true;
+  /** `hello.site.name`: the name the site gives itself. */
+  siteName: string | null = null;
+  /** Takes library folders from the computer (`features.folders`, with {@link share}). */
+  folders = false;
+  /** The folders put from the computer, by their id on the site. */
+  readonly siteFolders = new Map<string, FakeFolder>();
+  /** Every `link.folders` body, in order. */
+  readonly folderPuts: Array<Record<string, unknown>> = [];
+  /** Every artifact id a `link.folders` put named in `remove`, in order. */
+  readonly removedFromFolders: string[] = [];
+  /** `<folder id> <artifact id>`: what the computer filed in a folder and has not removed. */
+  private readonly filedByComputer = new Set<string>();
+  /** `link.unpublish` answers 500 this many more times. */
+  failUnpublish = 0;
   private serial = 0;
 
   /** Listens on a free port of 127.0.0.1. */
@@ -212,11 +292,236 @@ export class FakeHost {
     return out;
   }
 
-  private issue(): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
+  /** A guest who joined an artifact through its `role` link (as a person opening it would). */
+  addGuest(id: string, role: ShareRole, name = 'Guest'): string {
+    const sharing = this.sharingOf(id);
+    const guest = { id: `g_${randomBytes(4).toString('hex')}`, name, role, joined: new Date().toISOString(), online: false, active: !!sharing.links[role]?.on && sharing.access !== 'restricted', link: role };
+    sharing.guests.push(guest);
+    return guest.id;
+  }
+
+  private sharingOf(id: string): FakeSharing {
+    let sharing = this.sharing.get(id);
+    if (!sharing) {
+      // A newly published artifact starts restricted, its links made and off.
+      sharing = { access: 'restricted', links: {}, members: [], guests: [], settings: { viewersCanExport: true, editorsCanAskAgent: true } };
+      this.sharing.set(id, sharing);
+    }
+    for (const role of ROLES) sharing.links[role] ??= { on: false, token: randomBytes(8).toString('hex') };
+    return sharing;
+  }
+
+  private shareView(id: string): ShareView {
+    const sharing = this.sharingOf(id);
+    const links: ShareView['links'] = {};
+    for (const role of ROLES) {
+      if (ROLE_RANK[role] > ROLE_RANK[this.linkMaxRole]) continue;
+      const link = sharing.links[role]!;
+      links[role] = { on: link.on, url: `${this.url}/s/${link.token}` };
+    }
+    const linksOn = sharing.access !== 'restricted';
+    return {
+      lan: false,
+      links,
+      guests: sharing.guests.map(({ link, ...guest }) => ({ ...guest, active: !!sharing.links[link]?.on && linksOn })),
+      cloud: { url: `${this.url}/${this.siteFolders.has(id) ? 'f' : 'a'}/${id}`, access: sharing.access, owner: { id: this.user.id, name: this.user.name }, members: sharing.members.map((m) => ({ ...m })), canManage: true, settings: { ...sharing.settings } },
+    };
+  }
+
+  /** Checks and applies a `link.share` change as the real host does; a refusal is thrown as a {@link HostFailure}. */
+  private changeSharing(id: string, body: Record<string, unknown>): void {
+    const invalid = (message: string): HostFailure => new HostFailure(400, 'invalid_argument', message);
+    const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+    const isRole = (value: unknown): value is ShareRole => ROLES.includes(value as ShareRole);
+    const sharing = this.sharingOf(id);
+    const steps: Array<() => void> = [];
+    if (body.lan !== undefined) {
+      if (body.lan === true) throw new HostFailure(400, 'unsupported', 'A cloud host has no local network sharing.');
+      if (body.lan !== false) throw invalid('lan is true or false.');
+    }
+    if (body.access !== undefined) {
+      const access = body.access;
+      if (access !== 'restricted' && access !== 'link' && access !== 'public') throw invalid('access is restricted, link or public.');
+      if (access === 'public' && !this.publicAccess) throw new HostFailure(403, 'not_granted', 'This host does not allow public artifacts.');
+      steps.push(() => (sharing.access = access));
+    }
+    if (body.members !== undefined) {
+      if (!isRecord(body.members)) throw invalid('members is {<member id>: role or null}.');
+      for (const [member, role] of Object.entries(body.members)) {
+        if (role !== null && !isRole(role)) throw invalid('A member role is editor, commenter or viewer (null removes them).');
+        const at = member.indexOf(':');
+        const kind = at > 0 ? member.slice(0, at) : '';
+        const value = at > 0 ? member.slice(at + 1) : '';
+        let entry: CloudMember;
+        if (kind === 'user') {
+          const person = this.people.get(value);
+          if (value === this.user.id) throw invalid('The owner is not a member: they always have access.');
+          if (!person) throw invalid(`No person ${member}.`);
+          entry = { id: `user:${person.id}`, kind: 'user', label: person.name, ...(person.email ? { email: person.email } : {}), role: role ?? 'viewer' };
+        } else if (kind === 'email') {
+          if (!EMAIL.test(value.trim())) throw invalid(`Not an email address: ${value}.`);
+          entry = { id: `email:${value.trim().toLowerCase()}`, kind: 'email', label: value.trim().toLowerCase(), email: value.trim().toLowerCase(), role: role ?? 'viewer' };
+        } else if (kind === 'domain') {
+          if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(value.replace(/^@/, ''))) throw invalid(`Not a domain: ${value}.`);
+          entry = { id: `domain:${value.replace(/^@/, '').toLowerCase()}`, kind: 'domain', label: value.replace(/^@/, '').toLowerCase(), role: role ?? 'viewer' };
+        } else throw invalid(`Not a member id: ${member} (user:, email:, domain: or group:).`);
+        steps.push(() => {
+          sharing.members = sharing.members.filter((m) => m.id !== entry.id);
+          if (role !== null) sharing.members.push(entry);
+        });
+      }
+    }
+    if (body.settings !== undefined) {
+      if (!isRecord(body.settings)) throw invalid('settings is {viewersCanExport?, editorsCanAskAgent?}.');
+      for (const [name, on] of Object.entries(body.settings)) {
+        if ((name !== 'viewersCanExport' && name !== 'editorsCanAskAgent') || typeof on !== 'boolean') throw invalid('settings is {viewersCanExport?, editorsCanAskAgent?} with true or false.');
+        steps.push(() => (sharing.settings[name as 'viewersCanExport'] = on));
+      }
+    }
+    const turnedOn = new Set<ShareRole>();
+    if (body.links !== undefined) {
+      if (!isRecord(body.links)) throw invalid('links is {editor|commenter|viewer: boolean}.');
+      for (const [role, on] of Object.entries(body.links)) {
+        if (!isRole(role) || typeof on !== 'boolean') throw invalid('links is {editor|commenter|viewer: boolean}.');
+        if (on && ROLE_RANK[role] > ROLE_RANK[this.linkMaxRole]) throw new HostFailure(403, 'not_granted', `Links on this host give at most ${this.linkMaxRole}.`);
+        if (on) turnedOn.add(role);
+        steps.push(() => (sharing.links[role]!.on = on));
+      }
+    }
+    if (body.reset !== undefined) {
+      const roles: unknown[] = Array.isArray(body.reset) ? body.reset : [body.reset];
+      for (const role of roles) {
+        if (!isRole(role)) throw invalid('reset lists editor, commenter or viewer.');
+        steps.push(() => {
+          sharing.links[role]!.token = randomBytes(8).toString('hex');
+          sharing.guests = sharing.guests.filter((g) => g.link !== role);
+        });
+      }
+    }
+    if (body.guests !== undefined) {
+      if (!isRecord(body.guests)) throw invalid('guests is {<guest id>: role or null}.');
+      for (const [guestId, role] of Object.entries(body.guests)) {
+        const guest = sharing.guests.find((g) => g.id === guestId);
+        if (!guest) throw new HostFailure(404, 'not_found', `No guest ${guestId}.`);
+        if (role === null) {
+          steps.push(() => (sharing.guests = sharing.guests.filter((g) => g.id !== guestId)));
+          continue;
+        }
+        if (!isRole(role)) throw invalid('A guest role is editor, commenter or viewer (null removes them).');
+        if (!turnedOn.has(role) && !sharing.links[role]?.on) throw new HostFailure(409, 'conflict', `The ${role} link is off.`);
+        steps.push(() => {
+          guest.link = role;
+          guest.role = role;
+        });
+      }
+    }
+    for (const step of steps) step();
+  }
+
+  /** `hello.capabilities`: {@link capabilities}, else the live caps with `guests: false` while {@link guests} is off. */
+  private helloCapabilities(): Record<string, unknown> | null {
+    if (this.capabilities) return this.capabilities;
+    if (this.guests) return null;
+    return { live: { access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['user', 'email'], ...(this.folders ? { folders: true } : {}), guests: false } };
+  }
+
+  /** `link.folders`, `link.folders.stop` and `link.folder.share`, with the real host's checks. */
+  private folderRoute(
+    route: string,
+    req: IncomingMessage,
+    url: URL,
+    bearer: string,
+    body: () => Record<string, unknown>,
+    json: (status: number, body: unknown) => void,
+    fail: (status: number, code: string, message: string) => void,
+  ): void {
+    if (!this.share || !this.folders) return fail(404, 'not_found', `${route}: no such route`);
+    if (!(this.scopes.get(bearer) ?? []).includes('share')) {
+      return json(403, { code: 'scope_missing', message: 'This computer was connected to the site before it could change sharing from here, so it may not.' });
+    }
+    const byKey = (key: unknown): FakeFolder | null => [...this.siteFolders.values()].find((f) => typeof key === 'string' && f.key === key) ?? null;
+    if (route === 'folders') {
+      const ask = body();
+      this.folderPuts.push(ask);
+      if (typeof ask.key !== 'string' || !ask.key || typeof ask.name !== 'string' || !Array.isArray(ask.folders) || !Array.isArray(ask.items)) {
+        return fail(400, 'invalid_argument', 'key, name, folders and items.');
+      }
+      const subs = ask.folders as Array<{ key: string; name: string; parent: string | null }>;
+      const keys = new Set(subs.map((f) => f.key));
+      for (const sub of subs) if (sub.parent !== null && !keys.has(sub.parent)) return fail(400, 'invalid_argument', `Unknown parent ${sub.parent}.`);
+      const items = ask.items as Array<{ artifact: string; folder: string | null }>;
+      for (const item of items) {
+        if (!this.artifacts.has(item.artifact)) return fail(404, 'not_found', `No artifact ${item.artifact} of yours on this site.`);
+        if (item.folder !== null && !keys.has(item.folder)) return fail(400, 'invalid_argument', `Unknown folder ${item.folder}.`);
+      }
+      const now = new Date().toISOString();
+      let folder = byKey(ask.key);
+      const created = !folder;
+      if (!folder) {
+        folder = { id: `fld_${randomBytes(6).toString('hex')}`, key: ask.key, name: ask.name, description: '', home: null, folders: new Map(), items: [], createdAt: now, updatedAt: now };
+        this.siteFolders.set(folder.id, folder);
+        const access = ask.access as { general?: unknown; role?: unknown } | undefined;
+        if (access?.general === 'link' || access?.general === 'restricted') {
+          const sharing = this.sharingOf(folder.id);
+          sharing.access = access.general;
+        }
+      }
+      // `remove`: filed here before, in the folder no longer; each still in it goes to the top level.
+      const removed = Array.isArray(ask.remove) ? (ask.remove as unknown[]).filter((r): r is string => typeof r === 'string') : [];
+      this.removedFromFolders.push(...removed);
+      const kept = new Map<string, { id: string; name: string; parent: string | null }>();
+      for (const sub of subs) kept.set(sub.key, { id: folder.folders.get(sub.key)?.id ?? `fld_${randomBytes(6).toString('hex')}`, name: sub.name, parent: sub.parent });
+      Object.assign(folder, {
+        name: ask.name,
+        description: typeof ask.description === 'string' ? ask.description : '',
+        home: typeof ask.home === 'string' ? ask.home : null,
+        folders: kept,
+        items: [
+          ...items.map((i) => ({ artifact: i.artifact, folder: i.folder })),
+          // What the computer did not list and did not remove stays (others' and what it never filed).
+          ...folder.items.filter((i) => !items.some((n) => n.artifact === i.artifact) && !removed.includes(i.artifact) && !this.filedByComputer.has(`${folder!.id} ${i.artifact}`)),
+        ],
+        updatedAt: now,
+      });
+      for (const i of items) this.filedByComputer.add(`${folder.id} ${i.artifact}`);
+      for (const r of removed) this.filedByComputer.delete(`${folder.id} ${r}`);
+      return json(created ? 201 : 200, { folder: { id: folder.id, url: `${this.url}/f/${folder.id}` }, folders: Object.fromEntries([...kept].map(([key, sub]) => [key, sub.id])), created });
+    }
+    if (route === 'folders.stop') {
+      const folder = byKey(body().key);
+      if (!folder) return fail(404, 'not_found', 'No such folder of yours on this site.');
+      folder.key = null;
+      this.sharing.delete(folder.id);
+      return json(200, {});
+    }
+    // folder.share
+    const id = req.method === 'GET' ? url.searchParams.get('id') : body().id;
+    const folder = typeof id === 'string' ? this.siteFolders.get(id) : undefined;
+    if (!folder) return fail(404, 'not_found', 'No such folder of yours on this site.');
+    const view = (): Record<string, unknown> => {
+      const v = this.shareView(folder.id) as unknown as { links: unknown; cloud: Record<string, unknown> };
+      return { id: folder.id, name: folder.name, links: v.links, cloud: { ...v.cloud }, inherited: [] };
+    };
+    if (req.method === 'GET') return json(200, view());
+    const ask = body();
+    if (ask.access === 'public') return fail(400, 'invalid_argument', 'A folder is restricted or link.');
+    try {
+      this.changeSharing(folder.id, ask);
+    } catch (error) {
+      if (error instanceof HostFailure) return fail(error.status, error.code, error.message);
+      throw error;
+    }
+    this.shareChanges.push(ask);
+    return json(200, view());
+  }
+
+  private issue(scopes: string[] = ['link']): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
     const access = `at_${randomBytes(8).toString('hex')}`;
     const refresh = `rt_${randomBytes(8).toString('hex')}`;
     this.accessTokens.set(access, Date.now() + this.accessTtl * 1000);
     this.refreshTokens.add(refresh);
+    this.scopes.set(access, scopes);
+    this.scopes.set(refresh, scopes);
     return { access_token: access, refresh_token: refresh, expires_in: this.accessTtl, user: this.user };
   }
 
@@ -235,7 +540,9 @@ export class FakeHost {
     };
     const fail = (status: number, code: string, message: string): void => json(status, { code, message });
     const body = (): Record<string, unknown> => (raw.length ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {});
-    const prefix = '/api/open-artifact.link.';
+    // What an Open Artifacts site answers at its health address: what a client reads to know it runs Link.
+    if (url.pathname === '/__open-artifacts/health' && req.method === 'GET') return json(200, { openArtifacts: 1, ok: true });
+    const prefix = '/api/open-artifacts.link.';
     if (!url.pathname.startsWith(prefix)) return fail(404, 'not_found', 'no such route');
     const route = url.pathname.slice(prefix.length);
 
@@ -264,7 +571,7 @@ export class FakeHost {
         if (device.state === 'denied') return json(400, { error: 'access_denied', error_description: 'The person refused.' });
         if (device.state === 'pending') return json(400, { error: 'authorization_pending' });
         this.devices.delete(device.deviceCode);
-        return json(200, this.issue());
+        return json(200, this.issue(this.deviceScopes ?? (this.share ? ['link', 'share'] : ['link'])));
       }
       if (ask.grant_type === 'refresh_token') {
         const token = String(ask.refresh_token);
@@ -272,7 +579,8 @@ export class FakeHost {
         this.refreshTokens.delete(token);
         this.refreshes++;
         if (this.refreshDelayMs) await new Promise((done) => setTimeout(done, this.refreshDelayMs));
-        return json(200, this.issue());
+        // A refresh keeps the token's scopes: it never adds one.
+        return json(200, this.issue(this.scopes.get(token) ?? ['link']));
       }
       return json(400, { error: 'access_denied' });
     }
@@ -284,12 +592,42 @@ export class FakeHost {
     switch (route) {
       case 'hello':
         return json(200, {
-          openArtifact: 1,
+          openArtifacts: 1,
           version: '0.12.3',
           user: this.user,
           limits: { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 },
-          ...(this.pages || this.follows ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}) } } : {}),
+          ...(this.pages || this.follows || this.share ? { features: { ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}), ...(this.share && this.folders ? { folders: 1 } : {}) } } : {}),
+          ...(this.helloCapabilities() ? { capabilities: this.helloCapabilities() } : {}),
+          ...(this.siteName ? { site: { name: this.siteName } } : {}),
+          scopes: this.scopes.get(bearer) ?? ['link'],
         });
+      case 'folders':
+      case 'folders.stop':
+      case 'folder.share':
+        return this.folderRoute(route, req, url, bearer, body, json, fail);
+      case 'share': {
+        if (!this.share) return fail(404, 'not_found', `${route}: no such route`);
+        if (!(this.scopes.get(bearer) ?? []).includes('share')) {
+          return json(403, { code: 'scope_missing', message: 'This computer was connected to the site before it could change sharing from here, so it may not.', fix: 'Connect this computer to the site again (and approve it): the approval lets it change the sharing of your artifacts.' });
+        }
+        if (this.shareDelayMs) await new Promise((done) => setTimeout(done, this.shareDelayMs));
+        if (req.method === 'GET') {
+          const id = url.searchParams.get('id') ?? '';
+          if (!this.artifacts.has(id)) return fail(404, 'not_found', 'No such artifact.');
+          return json(200, this.shareView(id));
+        }
+        const ask = body();
+        if (typeof ask.id !== 'string') return fail(400, 'invalid_argument', 'The body is {id, …changes} (a ShareRequest).');
+        if (!this.artifacts.has(ask.id)) return fail(404, 'not_found', 'No such artifact.');
+        try {
+          this.changeSharing(ask.id, ask);
+        } catch (error) {
+          if (error instanceof HostFailure) return fail(error.status, error.code, error.message);
+          throw error;
+        }
+        this.shareChanges.push(ask);
+        return json(200, this.shareView(ask.id));
+      }
       case 'requests': {
         if (!this.follows) return fail(404, 'not_found', `${route}: no such route`);
         if (this.failRequests > 0) {
@@ -308,6 +646,9 @@ export class FakeHost {
       }
       case 'import': {
         const id = url.searchParams.get('id') ?? '';
+        if (this.capabilities && this.capabilities.live === null) {
+          return json(403, { code: 'upgrade_required', message: 'Live artifacts need another plan.', current: { url: `${this.url}/upgrade` } });
+        }
         if (this.artifacts.has(id)) return fail(409, 'conflict', `${id} is here already.`);
         const files = new Map<string, Buffer>();
         for (const [name, read] of readZip(raw, 100 << 20)) {
@@ -401,8 +742,13 @@ export class FakeHost {
         }
       }
       case 'unpublish': {
+        if (this.failUnpublish > 0) {
+          this.failUnpublish--;
+          return fail(500, 'server_failed', 'The unpublish failed.');
+        }
         const id = String(body().id);
         if (!this.artifacts.delete(id)) return fail(404, 'not_found', 'No such artifact.');
+        this.sharing.delete(id);
         return json(200, {});
       }
       default:

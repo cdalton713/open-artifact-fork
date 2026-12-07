@@ -1,5 +1,5 @@
 /**
- * `OpenArtifactErrorCode` names every code the platform throws: a scan of `new OpenArtifactError('…'` and
+ * `OpenArtifactsErrorCode` names every code the platform throws: a scan of `new OpenArtifactsError('…'` and
  * `httpError('…'` in the daemon, the kit, the protocol and the hosts, and of the `newer_release` refusal.
  */
 
@@ -19,13 +19,13 @@ function sources(dir: string): string[] {
   });
 }
 
-test('every code thrown by the platform is in OpenArtifactErrorCode', () => {
+test('every code thrown by the platform is in OpenArtifactsErrorCode', () => {
   const declared = new Set([...readFileSync(join(PACKAGES, 'protocol/src/errors.ts'), 'utf8').matchAll(/^\s*\| '([a-z_]+)'/gm)].map((m) => m[1]));
   const thrown = new Map<string, string>();
   for (const pkg of ['daemon', 'harness-kit', 'protocol', 'host', 'host-cloudflare']) {
     for (const file of sources(join(PACKAGES, pkg, 'src'))) {
       const text = readFileSync(file, 'utf8');
-      for (const [, code] of text.matchAll(/(?:new OpenArtifactError|httpError)\(\s*'([a-z_]+)'/g)) thrown.set(code!, file);
+      for (const [, code] of text.matchAll(/(?:new OpenArtifactsError|httpError)\(\s*'([a-z_]+)'/g)) thrown.set(code!, file);
     }
   }
   thrown.set('newer_release', 'daemon/src/release-guard.ts');

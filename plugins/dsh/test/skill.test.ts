@@ -1,5 +1,5 @@
 /**
- * The `/open-artifact` skill provider (skill.ts) and the `host.open` requests between the server and browser halves
+ * The `/open-artifacts` skill provider (skill.ts) and the `host.open` requests between the server and browser halves
  * (host-open.ts).
  */
 import assert from 'node:assert/strict';
@@ -42,8 +42,8 @@ describe('skillProvider', () => {
       assert.ok(existsSync(candidate!.path));
       const text = readFileSync(candidate!.path, 'utf8');
       assert.match(text, /^---\n/);
-      assert.match(text, /name: open-artifact/);
-      assert.match(text, /\/open-artifact/);
+      assert.match(text, /name: open-artifacts/);
+      assert.match(text, /\/open-artifacts/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -103,9 +103,9 @@ describe('HostOpens', () => {
       throw new Error('gone');
     });
     const stop = opens.listenShell((event) => got.push(event.view));
-    opens.shell({ view: 'v1', session: 's1', event: { openArtifact: 'close' } as never });
+    opens.shell({ view: 'v1', session: 's1', event: { openArtifacts: 'close' } as never });
     stop();
-    opens.shell({ view: 'v2', session: 's1', event: { openArtifact: 'close' } as never });
+    opens.shell({ view: 'v2', session: 's1', event: { openArtifacts: 'close' } as never });
     assert.deepEqual(got, ['v1']);
   });
 });

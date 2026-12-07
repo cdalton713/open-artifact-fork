@@ -5,7 +5,7 @@
  * permissions (`mcp`) are left as they are.
  */
 
-import { OpenArtifactError, type ArtifactGrants, type GrantScope, type GrantsFile, type GrantsRevokeRequest, type ProviderRef } from '@open-artifact/protocol';
+import { OpenArtifactsError, type ArtifactGrants, type GrantScope, type GrantsFile, type GrantsRevokeRequest, type ProviderRef } from '@openartifactsai/protocol';
 
 /** The file with "allowed, with this source" recorded in a tier. An artifact grant says whether the page declared images. */
 export function allowGrant(
@@ -40,16 +40,16 @@ export function revokeGrant(current: GrantsFile, request: Partial<GrantsRevokeRe
   const file: GrantsFile = { ...current };
   let changed = false;
   if (request.scope === 'all') {
-    if (request.deny) throw new OpenArtifactError('invalid_argument', 'deny: only with scope artifact.');
+    if (request.deny) throw new OpenArtifactsError('invalid_argument', 'deny: only with scope artifact.');
     if (file.all?.sample) {
       const { sample: _gone, ...rest } = file.all;
       file.all = rest;
       changed = true;
     }
   } else if (request.scope === 'type') {
-    if (request.deny) throw new OpenArtifactError('invalid_argument', 'deny: only with scope artifact.');
+    if (request.deny) throw new OpenArtifactsError('invalid_argument', 'deny: only with scope artifact.');
     const typeId = typeof request.typeId === 'string' ? request.typeId : '';
-    if (!typeId) throw new OpenArtifactError('invalid_argument', 'typeId: the type whose permission to take back.');
+    if (!typeId) throw new OpenArtifactsError('invalid_argument', 'typeId: the type whose permission to take back.');
     if (file.types?.[typeId]?.sample) {
       const { sample: _gone, ...rest } = file.types[typeId]!;
       const types = { ...file.types };
@@ -60,7 +60,7 @@ export function revokeGrant(current: GrantsFile, request: Partial<GrantsRevokeRe
     }
   } else if (request.scope === 'artifact') {
     const artifactId = typeof request.artifactId === 'string' ? request.artifactId : '';
-    if (!artifactId) throw new OpenArtifactError('invalid_argument', 'artifactId: the artifact whose permission to take back.');
+    if (!artifactId) throw new OpenArtifactsError('invalid_argument', 'artifactId: the artifact whose permission to take back.');
     const artifacts = { ...file.artifacts };
     const entry: ArtifactGrants = { ...artifacts[artifactId] };
     if (request.deny) {
@@ -74,18 +74,18 @@ export function revokeGrant(current: GrantsFile, request: Partial<GrantsRevokeRe
     else delete artifacts[artifactId];
     file.artifacts = artifacts;
   } else {
-    throw new OpenArtifactError('invalid_argument', 'scope: artifact, type or all.');
+    throw new OpenArtifactsError('invalid_argument', 'scope: artifact, type or all.');
   }
   return changed ? file : null;
 }
 
 function switchGrant(current: GrantsFile, request: Partial<GrantsRevokeRequest>, at: string, who: { identity?: string; title?: string }): GrantsFile {
   const provider = typeof request.provider === 'string' ? request.provider : '';
-  if (!provider) throw new OpenArtifactError('invalid_argument', 'provider: the source to record the permission with.');
-  if (request.deny) throw new OpenArtifactError('invalid_argument', 'provider: not with deny.');
+  if (!provider) throw new OpenArtifactsError('invalid_argument', 'provider: the source to record the permission with.');
+  if (request.deny) throw new OpenArtifactsError('invalid_argument', 'provider: not with deny.');
   if (request.scope === 'artifact') {
     const artifactId = typeof request.artifactId === 'string' ? request.artifactId : '';
-    if (!artifactId) throw new OpenArtifactError('invalid_argument', 'artifactId: the artifact whose source to change.');
+    if (!artifactId) throw new OpenArtifactsError('invalid_argument', 'artifactId: the artifact whose source to change.');
     const own = current.artifacts?.[artifactId]?.sample;
     // The person was told now that the page can send images (`images: true`), or had allowed them before.
     const images = request.images === true || (!!own && 'provider' in own && own.images === true);
@@ -93,9 +93,9 @@ function switchGrant(current: GrantsFile, request: Partial<GrantsRevokeRequest>,
   }
   if (request.scope === 'type') {
     const typeId = typeof request.typeId === 'string' ? request.typeId : '';
-    if (!typeId) throw new OpenArtifactError('invalid_argument', 'typeId: the type whose source to change.');
+    if (!typeId) throw new OpenArtifactsError('invalid_argument', 'typeId: the type whose source to change.');
     return allowGrant(current, 'type', { artifactId: '', typeId }, provider, false, at, who);
   }
   if (request.scope === 'all') return allowGrant(current, 'all', { artifactId: '', typeId: '' }, provider, false, at, who);
-  throw new OpenArtifactError('invalid_argument', 'scope: artifact, type or all.');
+  throw new OpenArtifactsError('invalid_argument', 'scope: artifact, type or all.');
 }

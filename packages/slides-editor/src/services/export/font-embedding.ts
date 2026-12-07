@@ -28,7 +28,7 @@
  * the selection logic is unit-tested without a network.
  */
 
-import { parseUnicodeRange } from '@open-artifact/export-kit';
+import { parseUnicodeRange } from '@openartifactsai/export-kit';
 import { fetchRetrying } from './assets.ts';
 import { fontClass, fontFamilies } from './css.ts';
 import { containsGlyph, fsTypeAllowsEmbedding, panoseHex, readFontTables, wrapEot, type FontTables } from './font-tables.ts';

@@ -1,9 +1,9 @@
 /**
  * What every component of the page reads besides the store: the words, the routes, the app's conversation list, and
- * the host's update offer and release notes when it has them.
+ * the host's update offer, release notes and settings routes when it has them.
  */
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from 'react';
-import type { ChangelogReader, ExternalStore, PageApi, PageUpdates, SessionsSnapshot, UpdateState } from './api.ts';
+import type { ChangelogReader, ExternalStore, PageApi, PageUpdates, SessionsSnapshot, SettingsApi, UpdateState } from './api.ts';
 import type { Translate } from './i18n.ts';
 
 /** The page's surroundings. */
@@ -16,6 +16,8 @@ export interface PageEnv {
   updates?: PageUpdates;
   /** The host's release notes, for "What's new", the offer's notes and the changelog; none without them. */
   changelog?: ChangelogReader;
+  /** The host's way to the daemon's settings routes: with it the heading has a gear and the page a settings view. */
+  settings?: SettingsApi;
 }
 
 /** The same snapshot each time: a new one per read makes React draw again forever. */

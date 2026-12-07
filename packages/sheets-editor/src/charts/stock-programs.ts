@@ -1,8 +1,8 @@
-import type { StockKind } from '@open-artifact/sheets-core/stock-charts';
+import type { StockKind } from '@openartifactsai/sheets-core/stock-charts';
 import type { ChartCell, ChartRow } from '../chart-frame/messages.ts';
 import { MESSAGE_LOCALE, localeForSheetFormatting } from '../i18n/messages.ts';
 
-export { STOCK_CHART_PROGRAMS, STOCK_KINDS, type StockKind } from '@open-artifact/sheets-core/stock-charts';
+export { STOCK_CHART_PROGRAMS, STOCK_KINDS, type StockKind } from '@openartifactsai/sheets-core/stock-charts';
 
 const isNumericCell = (cell: ChartCell | undefined): boolean => typeof cell?.value === 'number';
 const isYearLikeCell = ({ value }: ChartCell): boolean =>

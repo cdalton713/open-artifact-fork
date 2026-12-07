@@ -1,7 +1,7 @@
 /**
- * The single executable (design 11, 15): `open-artifact-<platform>-<arch>`, one file per platform for a host that has
+ * The single executable (design 11, 15): `open-artifacts-<platform>-<arch>`, one file per platform for a host that has
  * neither Node nor Electron (a Python, Go, Rust or Swift app). It is Node with this module as its entry and the runtime
- * (`@open-artifact/cli`'s folder: `scripts/open-artifact.mjs`, `vendor/` with the daemon, the Shell, the type server and
+ * (`@openartifactsai/cli`'s folder: `scripts/open-artifacts.mjs`, `vendor/` with the daemon, the Shell, the type server and
  * the built-in types) as one embedded gzip tarball. Built by `scripts/build-sea.mjs`.
  *
  * What it does, by its first argument:
@@ -13,10 +13,10 @@
  *   `process.execPath` is the executable, so those work unchanged with no `node` on the computer. Nothing is unpacked
  *   in this mode. Node options go in `NODE_OPTIONS`.
  * - `--version`: prints the runtime's version.
- * - anything else: the `open-artifact` command line. The embedded runtime is unpacked once into the shared folder
- *   `<OPEN_ARTIFACT_HOME>/runtime/<version>/` the way `runtime update` installs one (sha512 checked against the
+ * - anything else: the `open-artifacts` command line. The embedded runtime is unpacked once into the shared folder
+ *   `<OPEN_ARTIFACTS_HOME>/runtime/<version>/` the way `runtime update` installs one (sha512 checked against the
  *   embedded manifest, written to a staging folder, renamed into place, `.install.json` beside it), then its
- *   `scripts/open-artifact.mjs` runs with the arguments. The folder is an ordinary runtime: the selection rule
+ *   `scripts/open-artifacts.mjs` runs with the arguments. The folder is an ordinary runtime: the selection rule
  *   (`runtimes.ts` in the kit) sees it as a shared one, and a newer runtime on the computer may still win. Whichever
  *   wins is run by this executable (a runtime folder is plain JavaScript), as long as its `engines.node` takes this
  *   executable's Node (`rankRuntimes` skips one that does not).
@@ -28,8 +28,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import * as sea from 'node:sea';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
-import { RUNTIME_ENTRY, parseVersion, runtimeInfo, sharedRuntimesOf } from '@open-artifact/harness-kit';
-import { ensureDir, openArtifactHome, readJson } from './paths.ts';
+import { RUNTIME_ENTRY, parseVersion, runtimeInfo, sharedRuntimesOf } from '@openartifactsai/harness-kit';
+import { ensureDir, openArtifactsHome, readJson } from './paths.ts';
 import { readTarball, runtimeLog, verifyIntegrity, writeEntries, type InstallRecord } from './runtime.ts';
 
 /** The asset that holds the runtime: a gzip tarball with one top folder (`package/`), as npm packs it. */
@@ -39,7 +39,7 @@ export const SEA_MANIFEST = 'runtime.json';
 
 /** What the executable carries, as `scripts/build-sea.mjs` writes it. */
 export interface SeaManifest {
-  /** The runtime's version (`@open-artifact/cli`'s). */
+  /** The runtime's version (`@openartifactsai/cli`'s). */
   version: string;
   /** The payload's sha512, `sha512-<base64>`. */
   integrity: string;
@@ -72,7 +72,7 @@ export function embeddedRuntime(): EmbeddedRuntime | null {
 
 /**
  * The script `args` asks to run (node's `node <file> …`), as an absolute path, or `null` when the first argument is a
- * command. A script is a file ending in `.mjs`, `.cjs` or `.js` that exists; no `open-artifact` command looks like one.
+ * command. A script is a file ending in `.mjs`, `.cjs` or `.js` that exists; no `open-artifacts` command looks like one.
  */
 export function scriptArgument(args: readonly string[], cwd: string = process.cwd()): string | null {
   const first = args[0];
@@ -97,7 +97,7 @@ function importFromDisk(file: string): Promise<unknown> {
     (emit as (...a: unknown[]) => void).call(process, warning, ...rest);
   }) as typeof process.emitWarning;
   try {
-    const options = { filename: 'open-artifact-sea-import.js', importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER } as vm.ScriptOptions;
+    const options = { filename: 'open-artifacts-sea-import.js', importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER } as vm.ScriptOptions;
     const load = new vm.Script('(url) => import(url)', options).runInThisContext() as (url: string) => Promise<unknown>;
     return load(pathToFileURL(file).href);
   } finally {
@@ -133,7 +133,7 @@ export interface UnpackResult {
 export function ensureUnpacked(embedded: EmbeddedRuntime, options: { home?: string; executable?: string } = {}): UnpackResult {
   const { manifest } = embedded;
   if (!parseVersion(manifest.version)) throw new Error(`the embedded runtime has no valid version (${JSON.stringify(manifest.version)})`);
-  const root = ensureDir(sharedRuntimesOf(options.home ?? openArtifactHome()));
+  const root = ensureDir(sharedRuntimesOf(options.home ?? openArtifactsHome()));
   const target = join(root, manifest.version);
   const there = runtimeInfo(target);
   const record = there ? recordOf(target) : null;
@@ -191,7 +191,7 @@ export function ensureUnpacked(embedded: EmbeddedRuntime, options: { home?: stri
 }
 
 function fail(message: string): never {
-  process.stderr.write(`open-artifact: ${message}\n`);
+  process.stderr.write(`open-artifacts: ${message}\n`);
   process.exit(1);
 }
 
@@ -213,7 +213,7 @@ export async function seaMain(): Promise<void> {
   try {
     dir = ensureUnpacked(embedded).dir;
   } catch (error) {
-    fail(`could not unpack the runtime into ${join(sharedRuntimesOf(openArtifactHome()), embedded.manifest.version)}: ${(error as Error)?.message ?? error}`);
+    fail(`could not unpack the runtime into ${join(sharedRuntimesOf(openArtifactsHome()), embedded.manifest.version)}: ${(error as Error)?.message ?? error}`);
   }
   await runScript(join(dir, RUNTIME_ENTRY), args);
 }

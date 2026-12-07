@@ -1,12 +1,12 @@
 /**
- * The Worker's stand-in for `open-artifact-host link-token`: on Cloudflare there is no shell next to the catalog, so a
+ * The Worker's stand-in for `open-artifacts-host link-token`: on Cloudflare there is no shell next to the catalog, so a
  * site administrator mints and revokes preset Link tokens through an authenticated API on the app origin.
  *
- * - `POST /api/open-artifact.admin.link-tokens` `{ user: "<email>", label? }` mints a Link refresh token for that
+ * - `POST /api/open-artifacts.admin.link-tokens` `{ user: "<email>", label? }` mints a Link refresh token for that
  *   person (made when missing, with the email counted as verified, as the command does) and answers
- *   `{ id, user, remote, token }` once. `remote` and `token` are what the computer is given as `OPEN_ARTIFACT_REMOTE`
- *   and `OPEN_ARTIFACT_REMOTE_TOKEN`.
- * - `POST /api/open-artifact.admin.link-tokens.revoke` `{ id }` revokes one (`{ revoked: id, already? }`).
+ *   `{ id, user, remote, token }` once. `remote` and `token` are what the computer is given as `OPEN_ARTIFACTS_REMOTE`
+ *   and `OPEN_ARTIFACTS_REMOTE_TOKEN`.
+ * - `POST /api/open-artifacts.admin.link-tokens.revoke` `{ id }` revokes one (`{ revoked: id, already? }`).
  *
  * Only a signed-in site administrator (`site_role = 'admin'`, e.g. who signed in with the owner key) may call them; the
  * app handler's same-origin rule applies (a write from another site is refused), and a Bearer token is never accepted
@@ -14,9 +14,9 @@
  * `no-store`.
  */
 
-import { httpError, json, LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE, readJson, signedIn, type AppCtx, type Router } from '@open-artifact/host';
+import { httpError, json, LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE, readJson, signedIn, type AppCtx, type Router } from '@openartifactsai/host';
 
-export const ADMIN_LINK_TOKENS_PATH = '/api/open-artifact.admin.link-tokens';
+export const ADMIN_LINK_TOKENS_PATH = '/api/open-artifacts.admin.link-tokens';
 export const ADMIN_LINK_TOKENS_REVOKE_PATH = `${ADMIN_LINK_TOKENS_PATH}.revoke`;
 const BODY_BYTES = 4096;
 

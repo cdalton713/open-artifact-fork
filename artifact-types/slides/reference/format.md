@@ -8,18 +8,18 @@ deck with one shares `project/deck.css` and is written as ordinary HTML with cla
 it, and writes it back in the same format, normalized (canonical values, its own attribute order and
 whitespace).
 
-The subset is closed: the tags below and exactly the CSS in the table. What `open-artifact check` reports, and
+The subset is closed: the tags below and exactly the CSS in the table. What `open-artifacts check` reports, and
 what each level means:
 
 | Level | When | What happens |
 |---|---|---|
-| `error` | Structure the page cannot represent: malformed markup, an unknown or misplaced tag, a limit passed, an image that is not an upload. | The slide is **held**: shown as far as it could be read, never edited or saved, until you fix the file. `open-artifact check` exits 1. |
+| `error` | Structure the page cannot represent: malformed markup, an unknown or misplaced tag, a limit passed, an image that is not an upload. | The slide is **held**: shown as far as it could be read, never edited or saved, until you fix the file. `open-artifacts check` exits 1. |
 | `warning` | A repair that changes what people see: a negative offset clamped to 0, an undeclared font dropped, a duplicate id dropped, a build on the wrong element dropped. | Applied when the slide is read; the next save writes the repaired form. Fix the file. |
 | `info` … `dropped` | A property, value or attribute outside the subset (`unsupported`). | Dropped; the slide still opens. It did not apply: rewrite it in the subset. |
 | `info` | An equivalent rewrite (a note): `pt` → `px`, `<strong>` → `<b>`, `class=` ignored, `font` shorthand expanded. | Nothing to do. |
 | `info` `layout: …` | An estimate (a lint): low contrast, a box narrower than its longest word, overlapping pinned text, a long block arrow, a tiny icon, a ruled cell with no side padding. | Treat each as probably real and fix it. |
 
-Lints are estimates from your styles: `open-artifact check` does not render the slide.
+Lints are estimates from your styles: `open-artifacts check` does not render the slide.
 
 ## Supported CSS
 
@@ -194,7 +194,7 @@ hold until set on them).
 
 `<img src alt style="width; height; object-fit:cover|contain; border-radius">`:
 
-- `src` is an upload, `/_blob/<id>` exactly as `open-artifact upload` printed it, or an installed design-system
+- `src` is an upload, `/_blob/<id>` exactly as `open-artifacts upload` printed it, or an installed design-system
   file, `project/ds/<folder>/<path>`. A `data:` URI, an http(s) URL or a bare file name is an error.
 - `alt` = what it shows (`alt=""` if decorative), at most 500 characters.
 - `data-crop="ZOOM X% Y%"` (zoom 1–50) is a person's crop: keep it unless `src` changes.

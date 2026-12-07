@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LINK_API_PREFIX } from '@open-artifact/protocol';
+import { LINK_API_PREFIX } from '@openartifactsai/protocol';
 import { linkEventOf, queueDataRefresh } from '../src/core/link/outbox.ts';
 import { b64, EventReader, makeLinkHost, until, type LinkHost } from './link-fixture.ts';
 

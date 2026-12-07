@@ -5,7 +5,7 @@
  * same on screen at any zoom.
  */
 
-import type { Box } from '@open-artifact/whiteboard-core';
+import type { Box } from '@openartifactsai/whiteboard-core';
 
 /** Stroke width of the frame, in screen pixels. */
 export const AREA_STROKE_PX = 2;

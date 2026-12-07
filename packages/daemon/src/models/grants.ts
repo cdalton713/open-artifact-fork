@@ -14,12 +14,12 @@ import {
   type McpServerGrant,
   type ProviderRef,
   type SampleGrantLookup,
-} from '@open-artifact/protocol';
-import { allowGrant, revokeGrant } from '@open-artifact/model-gateway';
-import { openArtifactHome, readJson, writeJson } from '../paths.ts';
+} from '@openartifactsai/protocol';
+import { allowGrant, revokeGrant } from '@openartifactsai/model-gateway';
+import { openArtifactsHome, readJson, writeJson } from '../paths.ts';
 
 /** Where `grants.json` is. */
-export const grantsFile = (): string => join(openArtifactHome(), 'grants.json');
+export const grantsFile = (): string => join(openArtifactsHome(), 'grants.json');
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

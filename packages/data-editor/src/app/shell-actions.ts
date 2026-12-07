@@ -6,8 +6,8 @@
  */
 
 import { create } from 'zustand';
-import type { ChromeReport } from '@open-artifact/runtime';
-import { agentChrome } from '@open-artifact/editor-kit';
+import type { ChromeReport } from '@openartifactsai/runtime';
+import { agentChrome } from '@openartifactsai/editor-kit';
 import { useAgentActivity } from '../platform/agent-activity.ts';
 import { setShellReport } from '../services/shell.ts';
 import { useDocument } from '../state/document.ts';

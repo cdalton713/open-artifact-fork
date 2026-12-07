@@ -12,7 +12,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUpRight, Play } from 'lucide-react';
-import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@open-artifact/whiteboard-core';
+import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
 import { drawnImagePen, drawnImageSrc } from '../export/drawn-svg.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { filmSeconds, playSeconds } from '@open-artifact/motion-core';
+import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
 import { identityTimeline, segmentTimeline } from '../src/timeline.ts';
 
 const film = filmSeconds;

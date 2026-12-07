@@ -15,7 +15,7 @@ import {
   renderSkillBody,
   type WakeDeliverParams,
   type WakeSource,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { HarnessClient, createHarness, readDaemon, type ArtifactReport, type Harness, type HarnessOptions } from '../src/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
@@ -98,12 +98,12 @@ test('fake daemon: writes daemon.json, answers health and hello over a real WebS
 test('fake daemon: serves artifact?id= from setArtifact, with the token', async () => {
   const daemon = await fake();
   daemon.setArtifact({ id: 'a1', title: 'Deck' });
-  const ok = await fetch(`${daemon.url}/api/open-artifact.artifact?id=a1`, { headers: { Authorization: `Bearer ${daemon.token}` } });
+  const ok = await fetch(`${daemon.url}/api/open-artifacts.artifact?id=a1`, { headers: { Authorization: `Bearer ${daemon.token}` } });
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { title: string }).title, 'Deck');
-  assert.equal((await fetch(`${daemon.url}/api/open-artifact.artifact?id=a1`)).status, 401);
+  assert.equal((await fetch(`${daemon.url}/api/open-artifacts.artifact?id=a1`)).status, 401);
   daemon.removeArtifact('a1');
-  assert.equal((await fetch(`${daemon.url}/api/open-artifact.artifact?id=a1`, { headers: { Authorization: `Bearer ${daemon.token}` } })).status, 404);
+  assert.equal((await fetch(`${daemon.url}/api/open-artifacts.artifact?id=a1`, { headers: { Authorization: `Bearer ${daemon.token}` } })).status, 404);
 });
 
 // ---- createHarness ----
@@ -124,7 +124,7 @@ test('createHarness: hello says the kit, the protocols, the caps the callbacks i
   const hello = daemon.hellos[0]!;
   assert.equal(hello.harness, 'test-app');
   assert.deepEqual(hello.protocols, { min: 1, max: PROTOCOL_MAX });
-  assert.equal(hello.kit?.name, '@open-artifact/harness-kit');
+  assert.equal(hello.kit?.name, '@openartifactsai/harness-kit');
   assert.match(hello.kit?.version ?? '', /^\d+\.\d+\.\d+/);
   assert.deepEqual(hello.caps, { agentName: 'Bot', wake: {}, open: { embed: 'frame', origins: ['app://test'], remote: 'ask' }, commands: { names: ['artifact'] } });
   assert.equal(hello.profile?.agentName, 'Bot');
@@ -327,7 +327,7 @@ test('startSession: hello declares caps.sessions.start, and session.start goes t
   answer = undefined;
   assert.deepEqual(await daemon.startSession(), { started: true });
   assert.equal(asked[1]!.artifact.id, 'a1', 'the fake fills the artifact in');
-  assert.match(asked[1]!.text, /open-artifact:\/\/artifact\/a1/);
+  assert.match(asked[1]!.text, /open-artifacts:\/\/artifact\/a1/);
   answer = { session: '' };
   assert.deepEqual(await daemon.startSession(), { started: true }, 'an empty id is left out');
   // Not started: the callback said false, or threw.
@@ -424,12 +424,15 @@ test('call, wrote, open: go to the daemon with the caller', async () => {
   assert.equal((await h.open(artifactUrl('a1'), { session: 's1' })).view_url, `${daemon.url}/a/a1`);
 });
 
-test('owns: a call about an open-artifact:// link', async () => {
+test('owns: a call about an open-artifacts:// link', async () => {
   const daemon = await fake();
   const h = await harness(daemon);
-  assert.equal(h.owns({ action: 'publish', type_url: 'open-artifact://type/slides' }), true);
-  assert.equal(h.owns({ action: 'read', url: ' open-artifact://artifact/a1' }), true);
+  assert.equal(h.owns({ action: 'publish', type_url: 'open-artifacts://type/slides' }), true);
+  assert.equal(h.owns({ action: 'read', url: ' open-artifacts://artifact/a1' }), true);
   assert.equal(h.owns({ action: 'read', url: 'https://claude.ai/artifact/x' }), false);
+  // A link as written before the rename, still in a transcript.
+  assert.equal(h.owns({ action: 'read', url: 'open-artifact://artifact/a1' }), true);
+  assert.equal(h.owns({ action: 'publish', type_url: 'open-artifact://type/slides' }), true);
   assert.equal(h.owns({ action: 'list' }), false);
   assert.equal(h.owns(null), false);
 });
@@ -470,7 +473,7 @@ test("on('artifact'): created, updated and removed, with the owning session of t
   assert.deepEqual(reports[0]!.paths, ['index.html']);
   assert.equal(reports[0]!.artifact.url, artifactUrl('a1'));
   assert.equal(reports[0]!.artifact.viewUrl, `${daemon.url}/a/a1`);
-  assert.equal(reports[0]!.artifact.thumbnail, `${daemon.url}/api/open-artifact.artifacts.thumbnail?id=a1&v=v7`);
+  assert.equal(reports[0]!.artifact.thumbnail, `${daemon.url}/api/open-artifacts.artifacts.thumbnail?id=a1&v=v7`);
 
   daemon.emit({ type: 'artifacts/changed', id: 'a1' });
   await until(() => reports.length === 2);

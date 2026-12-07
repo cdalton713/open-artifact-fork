@@ -41,7 +41,7 @@ import {
   type LayerEditRefusal,
   type LayerRef,
   type LayerShapes,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { focusBoardHome, isInSelectionBar } from '../elements/embed-control.ts';
 import type { Point } from '../lib/camera.ts';
 import {

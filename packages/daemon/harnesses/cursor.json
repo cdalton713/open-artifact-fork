@@ -4,11 +4,11 @@
   "agentName": "Cursor",
   "level": "L2",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "mcp": {
     "command": "node",
     "args": [
-      "${CURSOR_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+      "${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
       "mcp",
       "--harness",
       "cursor"
@@ -23,7 +23,7 @@
   "hookDialect": "cursor",
   "generate": {
     "command": [
-      "${env:OPEN_ARTIFACT_CURSOR_BIN}",
+      "${env:OPEN_ARTIFACTS_CURSOR_BIN}",
       "cursor-agent",
       "~/.local/bin/cursor-agent"
     ],
@@ -55,7 +55,7 @@
     "tools": "mcp",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     }
   },

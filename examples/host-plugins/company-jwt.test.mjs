@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { createPluginHarness, PluginRefusedError } from '@open-artifact/host-plugin/testing';
+import { createPluginHarness, PluginRefusedError } from '@openartifactsai/host-plugin/testing';
 import plugin from './company-jwt.mjs';
 
 const KEY = 'test-signing-key-0123456789abcdef';

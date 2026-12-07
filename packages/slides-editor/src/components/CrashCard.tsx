@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { RotateCw, TriangleAlert } from 'lucide-react';
-import { Button, EmptyState } from '@open-artifact/ui';
+import { Button, EmptyState } from '@openartifactsai/ui';
 
 /**
  * Shown when the editor failed to draw: changes are saved as they are made,

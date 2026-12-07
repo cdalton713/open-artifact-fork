@@ -1,6 +1,6 @@
 import type { ProcessExit, TestProfile } from './env.ts';
 /**
- * An Open Artifact site for a test: `packages/host` (the self-hosted server) on a free loopback port, its data in the
+ * An Open Artifacts site for a test: `packages/host` (the self-hosted server) on a free loopback port, its data in the
  * throwaway profile, signed in with an owner key made here. Nothing outside this computer: it listens on 127.0.0.1
  * only, and is stopped by the handle (the pid) this file keeps. A device sign-in (`remotes.add`) is approved as the
  * person would on the site's page, without a browser: the owner-key sign-in, then the approval form.

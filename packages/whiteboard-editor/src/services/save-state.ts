@@ -3,8 +3,8 @@
  * being written, `unsaved` only when a save failed.
  */
 
-import type { ChromeReport } from '@open-artifact/runtime';
-import type { LiveSnapshot } from '@open-artifact/whiteboard-core';
+import type { ChromeReport } from '@openartifactsai/runtime';
+import type { LiveSnapshot } from '@openartifactsai/whiteboard-core';
 
 /** The Shell's save badge for an engine status (`undefined` while loading). */
 export function shellSaved(snapshot: Pick<LiveSnapshot<unknown>, 'status' | 'loadState' | 'pending'>): ChromeReport['saved'] {

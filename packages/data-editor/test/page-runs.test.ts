@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DASH_DEFINED_TOKENS, type Dataset, type DatasetRun } from '@open-artifact/data-core';
+import { DASH_DEFINED_TOKENS, type Dataset, type DatasetRun } from '@openartifactsai/data-core';
 import { applyStyleTweaks, countStyleTweaks, readStyleTweaks, withoutStyleTweaks } from '../src/page/look.ts';
 import {
   buildDashboardRunReport,

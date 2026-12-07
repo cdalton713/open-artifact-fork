@@ -1,8 +1,8 @@
 /**
- * The OMP extension `omp-open-artifact` loads (`package.json` → `omp.extensions`). See `extension.ts`.
+ * The OMP extension `omp-open-artifacts` loads (`package.json` → `omp.extensions`). See `extension.ts`.
  */
-import { openArtifact } from './extension.ts';
+import { openArtifacts } from './extension.ts';
 
-export { openArtifact, type OpenArtifactOmpOptions } from './extension.ts';
+export { openArtifacts, type OpenArtifactsOmpOptions } from './extension.ts';
 
-export default openArtifact();
+export default openArtifacts();

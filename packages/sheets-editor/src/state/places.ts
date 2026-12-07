@@ -1,4 +1,4 @@
-import type { IdRun, InputOfAWidget, MadeBy, Reference, SheetId } from '@open-artifact/sheets-core';
+import type { IdRun, InputOfAWidget, MadeBy, Reference, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, InputRow, SheetSummary, ViewWithInputs, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellSelection, RangeWalked } from '../selection/model.ts';
 import type { PageState, SavedPlace } from './initial-state.ts';
@@ -98,7 +98,7 @@ export interface InteractiveDone {
   what: 'interactiveReset' | 'interactiveDefaultsSaved' | 'interactiveChangesUndone';
 }
 /** What made an edit of an interactive: the person's sitting at it, and their press in it. */
-export type { MadeBy } from '@open-artifact/sheets-core';
+export type { MadeBy } from '@openartifactsai/sheets-core';
 /** The presses in one interactive sheet close together, undone together. */
 export interface SittingInInteractive {
   viewId: string;

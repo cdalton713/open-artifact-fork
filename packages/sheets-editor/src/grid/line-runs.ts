@@ -1,4 +1,4 @@
-import type { RowId, SheetId } from '@open-artifact/sheets-core';
+import type { RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';
 import type { GroupOnGrid } from '../model/workbook.ts';
 /** A run of lines that a group covers, and whether it is collapsed. */

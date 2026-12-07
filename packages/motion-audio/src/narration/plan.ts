@@ -1,4 +1,4 @@
-import type { FilmSeconds, NarrationData, NarrationLine } from '@open-artifact/motion-core';
+import type { FilmSeconds, NarrationData, NarrationLine } from '@openartifactsai/motion-core';
 import { DEFAULT_NARRATION_LIMITS, DUCK_BOUNDS, MAX_CAPTION_UNITS, MAX_TAKE_NAME } from './limits.ts';
 import type { NarrationLimits } from './limits.ts';
 

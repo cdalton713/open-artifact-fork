@@ -1,6 +1,6 @@
 /** What the page's notices ask the agent, and the selection each request carries about where it came from. */
 
-import type { Dataset } from '@open-artifact/data-core';
+import type { Dataset } from '@openartifactsai/data-core';
 import type { RequestSelection } from '../drafts/request.ts';
 
 export const ASK_REQUESTS = {

@@ -12,8 +12,8 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createHarness, type Harness } from '@open-artifact/harness-kit';
-import type { DaemonState, GrantAskEvent, ModelsListResponse, SampleLibraryEvent, SampleStreamEvent, SampleUsedEvent, SampleUsageRecord } from '@open-artifact/protocol';
+import { createHarness, type Harness } from '@openartifactsai/harness-kit';
+import type { DaemonState, GrantAskEvent, ModelsListResponse, SampleLibraryEvent, SampleStreamEvent, SampleUsedEvent, SampleUsageRecord } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { addUserProfile } from '../src/harness-profiles.ts';
@@ -23,7 +23,7 @@ const FAKE = join(import.meta.dirname, 'fixtures', 'fake-cli.mjs');
 
 let daemon: Daemon;
 let state: DaemonState;
-const workspace = tempDir('open-artifact-harness-sample-ws-');
+const workspace = tempDir('open-artifacts-harness-sample-ws-');
 const events: SampleLibraryEvent[] = [];
 const stops: AbortController[] = [];
 const hosts: Harness[] = [];
@@ -53,11 +53,11 @@ async function stream(path: string, headers: Record<string, string>, onData: (da
 }
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
   const stop = new AbortController();
   stops.push(stop);
-  await stream('/api/open-artifact.events', { authorization: `Bearer ${state.token}` }, (data) => events.push(JSON.parse(data)), stop);
+  await stream('/api/open-artifacts.events', { authorization: `Bearer ${state.token}` }, (data) => events.push(JSON.parse(data)), stop);
 });
 
 after(async () => {
@@ -74,7 +74,7 @@ const typeHeaders = (): Record<string, string> => ({ 'content-type': 'applicatio
 
 async function sample(id: string, input = 'Say hello'): Promise<{ lines: SampleStreamEvent[]; end: Promise<SampleStreamEvent>; abort(): void }> {
   const stop = new AbortController();
-  const response = await fetch(`${state.url}/api/open-artifact.type.sample`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.type.sample`, {
     method: 'POST',
     headers: typeHeaders(),
     body: JSON.stringify({ id, view: `view-${++n}`, runtime: 'page', images: false, input, modelTier: 'default', options: { cache: false } }),
@@ -103,7 +103,7 @@ async function sample(id: string, input = 'Say hello'): Promise<{ lines: SampleS
 }
 
 async function library(name: string, body?: unknown): Promise<any> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: `Bearer ${state.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -212,7 +212,7 @@ test('sending side: a round out of time is cancelled at the adapter; deltas go t
 });
 
 test('an MCP client that declared sampling answers a page over POST and GET /mcp', async () => {
-  const headers = { authorization: `Bearer ${state.token}`, 'content-type': 'application/json', 'x-open-artifact-harness': 'mcpapp' };
+  const headers = { authorization: `Bearer ${state.token}`, 'content-type': 'application/json', 'x-open-artifacts-harness': 'mcpapp' };
   const init = await fetch(`${state.url}/mcp`, {
     method: 'POST',
     headers,
@@ -220,9 +220,9 @@ test('an MCP client that declared sampling answers a page over POST and GET /mcp
   });
   const session = init.headers.get('mcp-session-id')!;
   await init.json();
-  assert.ok(session && session !== 'open-artifact', 'a client that samples gets a session of its own');
-  const plain = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers, 'x-open-artifact-harness': 'plainmcp' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: {} } }) });
-  assert.equal(plain.headers.get('mcp-session-id'), 'open-artifact');
+  assert.ok(session && session !== 'open-artifacts', 'a client that samples gets a session of its own');
+  const plain = await fetch(`${state.url}/mcp`, { method: 'POST', headers: { ...headers, 'x-open-artifacts-harness': 'plainmcp' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: {} } }) });
+  assert.equal(plain.headers.get('mcp-session-id'), 'open-artifacts');
   await plain.json();
 
   const requests: any[] = [];
@@ -298,9 +298,9 @@ test("a person's profile with generate answers by its command line (a fake one)"
   assert.equal(record.tokens, 'estimated');
 });
 
-test('an MCP client through `open-artifact mcp` (stdio): its sampling stream is relayed both ways', async (t) => {
-  const BIN = join(import.meta.dirname, '..', 'src', 'bin', 'open-artifact.ts');
-  const child = spawn(process.execPath, [BIN, 'mcp', '--harness', 'stdiomcp'], { env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME }, stdio: ['pipe', 'pipe', 'pipe'] });
+test('an MCP client through `open-artifacts mcp` (stdio): its sampling stream is relayed both ways', async (t) => {
+  const BIN = join(import.meta.dirname, '..', 'src', 'bin', 'open-artifacts.ts');
+  const child = spawn(process.execPath, [BIN, 'mcp', '--harness', 'stdiomcp'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME }, stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   const seen: any[] = [];
   let buffer = '';

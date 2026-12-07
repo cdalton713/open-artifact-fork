@@ -9,8 +9,8 @@
  * `services/sync.ts`, which calls the bookkeeping actions here.
  */
 
-import { mergeLines } from '@open-artifact/editor-kit';
-import type { PublishBatch } from '@open-artifact/runtime';
+import { mergeLines } from '@openartifactsai/editor-kit';
+import type { PublishBatch } from '@openartifactsai/runtime';
 import { create, type StateCreator } from 'zustand';
 import {
   addSectionAtSlide,
@@ -42,7 +42,7 @@ import {
   type Diagnostic,
   type Slide,
   type SlideNode,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                       */

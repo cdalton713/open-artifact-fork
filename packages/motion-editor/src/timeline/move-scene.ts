@@ -5,9 +5,9 @@
  * moved scene and, when focus was on the strip, so does focus.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import type { DocumentValue } from '@open-artifact/live-store';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import type { DocumentValue } from '@openartifactsai/live-store';
+import { toast } from '@openartifactsai/ui';
 import {
   SCENES_MODULE,
   TIMELINE_SETTINGS,
@@ -21,7 +21,7 @@ import {
   type ClockPart,
   type ScoreData,
   type SceneMove,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { moduleDocuments, writeStep } from '../clips/edits.ts';
 import { seekTo } from '../engine/actions.ts';
 import { filmEngine } from '../engine/engine-context.ts';

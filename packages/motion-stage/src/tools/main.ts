@@ -1,4 +1,4 @@
-import { SNAPSHOT_SETTINGS, type PlaySeconds } from '@open-artifact/motion-core';
+import { SNAPSHOT_SETTINGS, type PlaySeconds } from '@openartifactsai/motion-core';
 import { STAGE_SANDBOX, openStagePort, stageDocument } from '../host.ts';
 import type { StagePort } from '../host.ts';
 import { OFFLINE_RUNTIME_ID } from '../offline/data.ts';

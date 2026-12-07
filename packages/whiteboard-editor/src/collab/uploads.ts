@@ -17,7 +17,7 @@
  */
 
 import { create } from 'zustand';
-import type { JsonValue, RoomCapability } from '@open-artifact/runtime';
+import type { JsonValue, RoomCapability } from '@openartifactsai/runtime';
 import { maybeSession } from '../services/session.ts';
 import { flushSync } from '../services/sync.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';

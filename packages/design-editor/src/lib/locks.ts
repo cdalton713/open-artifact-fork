@@ -13,7 +13,7 @@
  * Copies never carry a lock.
  */
 
-import { applySplices, attributeValue, parseStyle, parseTemplate, resolveElement, serializeStyle, setAttribute, type HtmlElement, type Splice, type StylePatch, type TemplateModel } from '@open-artifact/dc';
+import { applySplices, attributeValue, parseStyle, parseTemplate, resolveElement, serializeStyle, setAttribute, type HtmlElement, type Splice, type StylePatch, type TemplateModel } from '@openartifactsai/dc';
 import type { Address, BoardOp } from './ops.ts';
 
 /** The attribute that locks an element. */

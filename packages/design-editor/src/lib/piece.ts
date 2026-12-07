@@ -3,8 +3,8 @@
  * small artboard file of its own, drawn without a frame.
  */
 
-import { escapeText, SUPPORT_SCRIPT_TAG, type StylePatch } from '@open-artifact/dc';
-import type { Rect } from '@open-artifact/design-core';
+import { escapeText, SUPPORT_SCRIPT_TAG, type StylePatch } from '@openartifactsai/dc';
+import type { Rect } from '@openartifactsai/design-core';
 import { pixels } from './layout-write-back.ts';
 
 /** A piece's title: its element's tag, capitalised (`Div`, `Img`). */

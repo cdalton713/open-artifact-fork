@@ -1,11 +1,11 @@
 // End-to-end test of the local home page's types on the sites this computer is connected to (`types.sites`), in Chrome.
 //
-// The real Node host (`packages/host`) on a free port, and four real daemons (`open-artifact daemon run`, each its own
+// The real Node host (`packages/host`) on a free port, and four real daemons (`open-artifacts daemon run`, each its own
 // home, port and user types folder): Ada's, Ben's and Cara's, each connected to the site with a Link token minted by
-// `open-artifact-host link-token`, and one connected to nothing. The type is synthetic (e2e/fixtures/site-type/team-poll).
+// `open-artifacts-host link-token`, and one connected to nothing. The type is synthetic (e2e/fixtures/site-type/team-poll).
 //
 // - Ada publishes team-poll to the site for everyone there (`types publish --visibility site`).
-// - Ben's home page, Types tab: a section for the site (its name and host) with team-poll, who published it, and a link
+// - Ben's home page, Settings → Types: a section for the site (its name and host) with team-poll, who published it, and a link
 //   to its page on the site; Install opens the Install dialog on its page address (the publisher and the site named,
 //   the SKILL.md in full), nothing is installed before the confirm, then the row says installed and the type is listed
 //   among Ben's own.
@@ -27,7 +27,7 @@ import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'site-type', 'team-poll');
 const IGNORE = [/favicon\.ico/];
 
@@ -94,7 +94,7 @@ describe('the types on the connected sites, on the local home page in Chrome', {
     for (const email of ['ada@example.com', 'ben@example.com', 'cara@example.com']) {
       const minted = spawnSync(process.execPath, [MAIN, 'link-token', '--user', email, '--label', 'e2e'], { env: ctx.hostEnv, encoding: 'utf8', timeout: 60000 });
       assert.equal(minted.status, 0, `link-token failed: ${minted.stderr}`);
-      ctx.tokens[email] = /OPEN_ARTIFACT_REMOTE_TOKEN=(\S+)/.exec(minted.stdout)?.[1];
+      ctx.tokens[email] = /OPEN_ARTIFACTS_REMOTE_TOKEN=(\S+)/.exec(minted.stdout)?.[1];
       assert.ok(ctx.tokens[email], 'link-token printed no token');
     }
     ctx.log = '';
@@ -119,9 +119,9 @@ describe('the types on the connected sites, on the local home page in Chrome', {
     const types = tmpDir(`${name}-types`);
     const installed = tmpDir(`${name}-installed`);
     const port = await freePort();
-    const env = { ...process.env, OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_USER_TYPES: types, OPEN_ARTIFACT_INSTALLED_TYPES: installed, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0' };
-    for (const v of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'CLAUDECODE', 'OPEN_ARTIFACT_PUBLISH', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_REMOTE_NAME', 'NODE_TEST_CONTEXT', 'NODE_OPTIONS']) delete env[v];
-    if (email) Object.assign(env, { OPEN_ARTIFACT_REMOTE: ctx.app, OPEN_ARTIFACT_REMOTE_TOKEN: ctx.tokens[email], OPEN_ARTIFACT_REMOTE_NAME: 'cloud' });
+    const env = { ...process.env, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_USER_TYPES: types, OPEN_ARTIFACTS_INSTALLED_TYPES: installed, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0' };
+    for (const v of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'CLAUDECODE', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_REMOTE_NAME', 'NODE_TEST_CONTEXT', 'NODE_OPTIONS']) delete env[v];
+    if (email) Object.assign(env, { OPEN_ARTIFACTS_REMOTE: ctx.app, OPEN_ARTIFACTS_REMOTE_TOKEN: ctx.tokens[email], OPEN_ARTIFACTS_REMOTE_NAME: 'cloud' });
     let log = '';
     const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(port)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemons.push(child);
@@ -146,13 +146,10 @@ describe('the types on the connected sites, on the local home page in Chrome', {
     return { home, types, installed, state, cli, log: () => log };
   }
 
-  /** The home page of `computer`, on its Types tab. */
+  /** The home page of `computer` (the library page), on Settings → Types. */
   async function typesTab(computer) {
-    const page = await ctx.browser.load(`${computer.state.url}/`, { ready: "!!document.querySelector('[role=tab]')", ignore: IGNORE });
-    const tab = "[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Types')";
-    const box = await page.evaluate(`(() => { const r = ${tab}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    await page.click(box.x, box.y);
-    assert.ok(await page.waitFor("!!document.querySelector('[data-testid=new-type]')", 10000), 'the Types tab did not open');
+    const page = await ctx.browser.load(`${computer.state.url}/#settings/types`, { ready: "!!document.querySelector('[data-settings-section=types]')", ignore: IGNORE });
+    assert.ok(await page.waitFor("!!document.querySelector('[data-testid=new-type]')", 10000), 'Settings → Types did not open');
     return page;
   }
 
@@ -173,7 +170,7 @@ describe('the types on the connected sites, on the local home page in Chrome', {
       const row = '[data-connected-site=cloud] [data-connected-site-type="team-poll"]';
       assert.ok(await home.waitFor(`!!document.querySelector('${row}')`, 20000), `no row for team-poll: ${await home.evaluate("document.body.innerText.slice(-600)")}`);
       assert.equal(await home.evaluate(`document.querySelector('${row}').dataset.standing`), 'new');
-      assert.match(await home.evaluate("document.querySelector('[data-connected-site=cloud] h2').textContent"), new RegExp(`cloud.*localhost:${ctx.port}`));
+      assert.match(await home.evaluate("document.querySelector('[data-connected-site=cloud] h3').textContent"), new RegExp(`cloud.*localhost:${ctx.port}`));
       assert.match(await home.evaluate(`document.querySelector('${row} [data-testid=site-type-publisher]').textContent`), /ada@example\.com/);
       assert.equal(await home.evaluate(`document.querySelector('${row} [data-testid=site-type-page]').getAttribute('href')`), pageUrl);
       assert.equal(await home.evaluate(`document.querySelector('${row} [data-testid=site-type-page]').getAttribute('rel')`), 'noopener noreferrer');
@@ -268,7 +265,7 @@ describe('the types on the connected sites, on the local home page in Chrome', {
     const loneHome = await typesTab(lone);
     try {
       assert.ok(await loneHome.waitFor("!!document.querySelector('[data-connected-sites=none]')", 15000), 'no line for a computer without sites');
-      assert.match(await loneHome.evaluate("document.querySelector('[data-connected-sites=none]').textContent"), /Connect a site/);
+      assert.match(await loneHome.evaluate("document.querySelector('[data-connected-sites=none]').textContent"), /Add a site in Settings → Sharing/);
     } finally {
       await loneHome.close();
     }

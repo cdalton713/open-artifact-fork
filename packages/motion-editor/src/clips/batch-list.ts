@@ -3,7 +3,7 @@
  * take when it is trimmed or edited, and what the whole add came to. No DOM here, so it is tested on its own.
  */
 
-import { PHOTO_LONGEST_SECONDS, cleanPhotoDesc, placeMediaInRoom, type AddVideoBlock, type AddVideoFilm } from '@open-artifact/motion-core';
+import { PHOTO_LONGEST_SECONDS, cleanPhotoDesc, placeMediaInRoom, type AddVideoBlock, type AddVideoFilm } from '@openartifactsai/motion-core';
 import * as words from './words.ts';
 
 /** What the list needs of one picked file. */

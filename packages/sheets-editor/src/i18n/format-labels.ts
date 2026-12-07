@@ -1,4 +1,4 @@
-import type { BorderStyle, Color, Edges, HorizontalAlignment, Hue, VerticalAlignment } from '@open-artifact/sheets-core';
+import type { BorderStyle, Color, Edges, HorizontalAlignment, Hue, VerticalAlignment } from '@openartifactsai/sheets-core';
 import type { CellType, CurrencyCode } from '../format/number-format-choices.ts';
 import { translateMessage, localeForSheetFormatting, usesBaseMessageLocale } from './messages.ts';
 import { sheetMessages } from './sheet-messages.ts';

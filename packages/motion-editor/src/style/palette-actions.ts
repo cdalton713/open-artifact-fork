@@ -3,8 +3,8 @@
  * and a palette the film cannot play in is taken back by itself.
  */
 
-import { toast } from '@open-artifact/ui';
-import { PALETTE_WORDS, RECOLORED_MODULE, paletteFallReply, recordForChoice, recordVersion, serializeRecoloredRecord, type PaletteChoice } from '@open-artifact/motion-core';
+import { toast } from '@openartifactsai/ui';
+import { PALETTE_WORDS, RECOLORED_MODULE, paletteFallReply, recordForChoice, recordVersion, serializeRecoloredRecord, type PaletteChoice } from '@openartifactsai/motion-core';
 import { useCameUp, type CameUp } from '../engine/came-up.ts';
 import { clearUndo, pushUndo } from '../engine/undo.ts';
 import { useFilm } from '../stores/film.ts';

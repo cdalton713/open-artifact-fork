@@ -25,7 +25,7 @@ import {
   type SampleToolCall,
   type SampleToolResult,
   type SampleToolSpec,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { cancelled, SampleFailure, toSampleFailure } from './failure.ts';
 import { deadline } from './signals.ts';
 import type { ModelProvider, RoundResult, Turn } from './types.ts';

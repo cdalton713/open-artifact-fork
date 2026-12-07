@@ -2,7 +2,7 @@
  * A capability provider backed by the local type server's HTTP API.
  *
  * This is what makes an editor page work when it is served by
- * `@open-artifact/type-server`: every capability call becomes a `fetch`
+ * `@openartifactsai/type-server`: every capability call becomes a `fetch`
  * against the page base, and pushed changes arrive over one EventSource.
  */
 

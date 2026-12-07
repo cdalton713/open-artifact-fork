@@ -3,9 +3,9 @@
  * delete, copy a link; and open a thread where it is. Messages that @mention the agent are addressed to it and hand it
  * the thread.
  */
-import type { CommentReplyOptions, CommentThread } from '@open-artifact/runtime';
-import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, announce, commentTextBytes } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import type { CommentReplyOptions, CommentThread } from '@openartifactsai/runtime';
+import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, announce, commentTextBytes } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import type { EditorState } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';

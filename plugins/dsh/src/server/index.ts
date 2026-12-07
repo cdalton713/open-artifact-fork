@@ -1,6 +1,6 @@
 /**
- * dsh-open-artifact: the DeepSeek Harness (DSH) adapter of Open Artifact, a level-3 harness integration built on
- * `@open-artifact/harness-kit` (bundled into lib/index.js: DSH installs no dependencies).
+ * dsh-open-artifacts: the DeepSeek Harness (DSH) adapter of Open Artifacts, a level-3 harness integration built on
+ * `@openartifactsai/harness-kit` (bundled into lib/index.js: DSH installs no dependencies).
  *
  * - Connection: `createHarness` finds or starts the daemon, reconnects, attaches the sessions again after a reconnect
  *   and hands what waited in a session's inbox to the `wake` callback. `hello` declares the runtime this plugin carries
@@ -19,8 +19,8 @@
  * - Status: an attached session's agent going `running` and back to `idle` is passed on, so an artifact's Shell shows
  *   the agent working only while it is.
  * - System prompt: one short section saying the tools exist.
- * - Skill: `/open-artifact <type> …` makes an artifact of that type (skill.ts), rendered by the daemon for DSH.
- * - Routes: the Open Artifact page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
+ * - Skill: `/open-artifacts <type> …` makes an artifact of that type (skill.ts), rendered by the daemon for DSH.
+ * - Routes: the Open Artifacts page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
  *   The page itself is the browser half (`lib/client.js`, from src/client).
  * - New sessions: the person picks DSH for an artifact no session owns, on its page, with a model and reasoning effort
  *   from DSH's catalog (`session.models`); DSH starts a session whose first message is what they asked for
@@ -32,8 +32,8 @@
  * them to a message), the person's selection on the page as context (`context`; no hook before a message is sent) and
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
-import { createHarness, localSkill, renderSkill, type Harness, type HarnessOptions } from '@open-artifact/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@open-artifact/protocol';
+import { adoptLegacyEnv, createHarness, localSkill, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
@@ -64,7 +64,7 @@ import { deliverNotice, deliverWake, fromOwner, QuestionTracker, timedWaits, wak
 export { wakeMessage } from './wake.ts';
 
 /** Cordis plugin identity. */
-export const name = 'open-artifact';
+export const name = 'open-artifacts';
 
 /** Services the plugin needs before it applies. `workingDirectory`: the session's folder, as the built-in tools get it. */
 export const inject = ['tools', 'workingDirectory'];
@@ -79,7 +79,7 @@ export interface Config {
   /** Start the daemon when none runs. Default true. */
   autoStart?: boolean;
   /**
-   * The `open-artifact.mjs` to start, skipping the runtime choice (default: the newest compatible runtime on this
+   * The `open-artifacts.mjs` to start, skipping the runtime choice (default: the newest compatible runtime on this
    * computer, the vendored one among them).
    */
   daemonBin?: string;
@@ -151,7 +151,9 @@ export function apply(ctx: DshContext, config: Config = {}): Plugin {
 
 /** {@link apply}, with what it builds on replaceable. */
 export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}): Plugin {
-  const log = (level: 'warn' | 'info', message: string) => ctx.logger?.[level]?.(`open-artifact: ${message}`);
+  // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
+  adoptLegacyEnv();
+  const log = (level: 'warn' | 'info', message: string) => ctx.logger?.[level]?.(`open-artifacts: ${message}`);
   const agentName = config.agentName ?? 'Agent';
   const hostOpens = deps.hostOpens ?? new HostOpens();
 
@@ -404,7 +406,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     }).catch((error: Error) => log('warn', `tools.list: ${error.message}`)));
 
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');
-  if (typeof prompt?.section === 'function') prompt.section({ name: 'open-artifact', order: 900, text: AGENT_PROMPT, interpolate: false });
+  if (typeof prompt?.section === 'function') prompt.section({ name: 'open-artifacts', order: 900, text: AGENT_PROMPT, interpolate: false });
 
   // ---- the page, its routes and the skill ----
 
@@ -414,7 +416,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
       const h = await harness();
       await h.ready();
       const state = h.client.state;
-      if (!state) throw new Error('The open-artifact daemon is not reachable.');
+      if (!state) throw new Error('The open-artifacts daemon is not reachable.');
       return state;
     },
   });
@@ -433,11 +435,11 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
         { library, hostOpens, updates, changelog, shellCommand: async (view, command) => (await harness()).shellCommand(view, command) },
       );
     } catch (error) {
-      log('warn', `the Open Artifact page's routes: ${(error as Error).message}`);
+      log('warn', `the Open Artifacts page's routes: ${(error as Error).message}`);
     }
   });
 
-  // `/open-artifact <type> …`, in the app's skill registry when it has one: the daemon's rendering for DSH, else the kit's.
+  // `/open-artifacts <type> …`, in the app's skill registry when it has one: the daemon's rendering for DSH, else the kit's.
   const skillParams = { ...SKILL_RENDER, agentName };
   ctx.inject?.<DshSkillsContext>(['skills'], (sub) => {
     try {
@@ -453,7 +455,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
         }),
       );
     } catch (error) {
-      log('warn', `the /open-artifact skill: ${(error as Error).message}`);
+      log('warn', `the /open-artifacts skill: ${(error as Error).message}`);
     }
   });
 
@@ -466,7 +468,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
       attached.clear();
       void closing?.then((h) => h.close(), () => undefined);
     };
-  }, 'open-artifact: the daemon connection');
+  }, 'open-artifacts: the daemon connection');
 
   return { harness, hostOpens };
 }

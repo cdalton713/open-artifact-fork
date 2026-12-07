@@ -2,7 +2,7 @@
  * Pin geometry shared by every editor's comments. Pure.
  *
  * Editor-agnostic: this folder
- * imports only `@open-artifact/runtime`, `@open-artifact/ui`, React, zustand
+ * imports only `@openartifactsai/runtime`, `@openartifactsai/ui`, React, zustand
  * and lucide-react, never an editor's own stores. Where a comment sits is the
  * editor's business; it hands these modules world points and boxes.
  */

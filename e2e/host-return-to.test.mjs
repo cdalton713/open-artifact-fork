@@ -158,7 +158,7 @@ describe('return_to on a self-hosted site', () => {
       assert.equal(signOut.status, 303, bad);
       assert.equal(signOut.headers.location, '/', bad);
       assertOnSite(signOut.headers.location, bad);
-      const after = await ask('/api/open-artifact.auth.me', { headers: { cookie: session } });
+      const after = await ask('/api/open-artifacts.auth.me', { headers: { cookie: session } });
       assert.equal(JSON.parse(after.body).principal.kind, 'anonymous', `still signed in after sign-out: ${bad}`);
     }
 

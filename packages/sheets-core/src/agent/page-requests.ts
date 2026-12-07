@@ -3,7 +3,7 @@
  * request a file chosen with "Import from Excel" becomes (a connected table's refresh is in connected-tables.ts).
  */
 
-import type { AgentRequest } from '@open-artifact/runtime/capabilities';
+import type { AgentRequest } from '@openartifactsai/runtime/capabilities';
 
 /** The page's words for what was pressed, as a request's `context.pressed` carries them. */
 export const PAGE_REQUEST_PRESSED = {

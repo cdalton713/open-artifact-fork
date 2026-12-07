@@ -17,8 +17,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { VideoShrinkNotice } from '@open-artifact/editor-kit/video-shrink/notice';
-import { EmptyState } from '@open-artifact/ui';
+import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
+import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
 import { BoardSurface } from './canvas/BoardSurface.tsx';
 import { CollabBoardLayer, CollabChrome, CollabOverlay, UploadPlaceholders } from './collab/index.ts';

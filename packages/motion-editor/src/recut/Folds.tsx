@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { X } from 'lucide-react';
-import { Button, Popover, cn } from '@open-artifact/ui';
-import { clipTrimRange } from '@open-artifact/motion-core';
+import { Button, Popover, cn } from '@openartifactsai/ui';
+import { clipTrimRange } from '@openartifactsai/motion-core';
 import { trimScene } from '../clips/edits.ts';
 import { sceneClip, useClipLengths, useFilmDocuments } from '../clips/scene-clip.ts';
 import { useFilm } from '../stores/film.ts';

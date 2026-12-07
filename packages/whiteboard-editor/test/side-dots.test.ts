@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement, ShapeElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ShapeElement } from '@openartifactsai/whiteboard-core';
 import { glideCameraAt } from '../src/lib/camera.ts';
 import { SIDE_DOT_OFFSET_PX, sideDotCenter, sideDotReachPx, sideDotTitle, sideDotsWithRoom } from '../src/lib/side-dots.ts';
 

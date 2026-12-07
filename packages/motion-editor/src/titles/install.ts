@@ -5,10 +5,10 @@
 
 import { createElement } from 'react';
 import { Type } from 'lucide-react';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { toast } from '@open-artifact/ui';
-import { HAND_TITLES_MODULE, TIMELINE_SETTINGS, newTitleTimes, parseHandTitles, titleParts } from '@open-artifact/motion-core';
-import type { TitleBox } from '@open-artifact/motion-stage';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { toast } from '@openartifactsai/ui';
+import { HAND_TITLES_MODULE, TIMELINE_SETTINGS, newTitleTimes, parseHandTitles, titleParts } from '@openartifactsai/motion-core';
+import type { TitleBox } from '@openartifactsai/motion-stage';
 import { pause, seekTo } from '../engine/actions.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import { EDIT_TOOL_ORDER, registerEditTool } from '../edit-tools/slots.ts';

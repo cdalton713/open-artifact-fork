@@ -1,5 +1,6 @@
 /** Following a link inside the doc: to a tab, a heading or another block, and the address that names one. */
-import { toast } from '@open-artifact/ui';
+import { LEGACY_SHELL_PARAMS } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { docClient } from '../app/doc-client.ts';
@@ -104,8 +105,10 @@ export function docLinkBase(): URL {
       if (/^https?:$/.test(url.protocol)) return url;
     } catch { /* Older hosts supply only the frame address. */ }
   }
-  here.searchParams.delete('open_artifact_shell');
-  here.searchParams.delete('open_artifact_id');
+  here.searchParams.delete('open_artifacts_shell');
+  here.searchParams.delete('open_artifacts_id');
+  here.searchParams.delete(LEGACY_SHELL_PARAMS.shell);
+  here.searchParams.delete(LEGACY_SHELL_PARAMS.id);
   here.searchParams.delete('doc_link_base');
   return here;
 }

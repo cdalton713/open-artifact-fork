@@ -1,4 +1,4 @@
-import { versionWritePath } from '@open-artifact/motion-core';
+import { versionWritePath } from '@openartifactsai/motion-core';
 import { videoFlags } from '../host/flags.ts';
 import { useVersions } from './store.ts';
 

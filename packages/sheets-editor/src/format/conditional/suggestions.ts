@@ -8,7 +8,7 @@ import type {
   RowId,
   RuleInIds,
   SheetId,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { areasOfRuleRanges } from './descriptions.ts';
 import { defaultRuleForRanges, suggestedRulesFor } from './rule-edits.ts';
 import { isInSpan } from '../../grid/geometry.ts';

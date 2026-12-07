@@ -1,15 +1,16 @@
 /**
  * The Shell's bar as one model for every role and host (`bar.ts`), and its snapshot view (`snapshot.ts`): what the
- * bar shows, "Updated 27 minutes ago", and the main action's states.
+ * bar shows, its title menu's rows, "Updated 27 minutes ago", and the main action's states.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ShellBoot, ShellCloud } from '@open-artifact/protocol';
+import type { ShellBoot, ShellCloud } from '@openartifactsai/protocol';
 import { barSlots, type BarSlots } from '../src/shell/bar.ts';
 import {
   SNAPSHOT_IDLE,
   bootAsKept,
   failureOf,
+  isSeparator,
   menuRows,
   nextRunState,
   runSnapshotMain,
@@ -27,7 +28,7 @@ import { translate } from '../src/lib/i18n.ts';
 
 const base: ShellBoot = {
   id: 'art_1',
-  url: 'open-artifact://artifact/art_1',
+  url: 'open-artifacts://artifact/art_1',
   title: 'Deck',
   type: 'slides',
   typeTitle: 'Slides',
@@ -62,9 +63,9 @@ describe('what the bar shows, by role and host', () => {
 
   it('the local owner: the title menu, the save state, peers, History, Share, comments, Ask and Close', () => {
     assert.deepEqual(owner, {
-      brand: null, title: 'menu', working: true, saveState: true, aiBadge: true, readOnlyMark: false, updated: false,
+      brand: null, title: 'menu', working: true, saveState: true, aiBadge: true, readOnlyMark: false,
       peers: true, history: true, share: true, comments: 'write', ask: true, account: false, close: true,
-      snapshotActions: false, usageNotice: true, short: false,
+      snapshot: false, usageNotice: true, short: false,
     });
   });
 
@@ -93,15 +94,18 @@ describe('what the bar shows, by role and host', () => {
     assert.deepEqual(differs(barSlots({ ...base, type: 'docs' }, local), owner), { short: true });
   });
 
-  it('a snapshot view: the title as text, the read-only mark and its actions; nothing a snapshot cannot do', () => {
+  it('a snapshot view: the title (a menu when it has something to list), the read-only mark and the main action; nothing a snapshot cannot do', () => {
     const snapshot = barSlots({ ...base, typeServer: { role: 'viewer' }, snapshot: {} }, local);
     assert.deepEqual(snapshot, {
-      brand: null, title: 'text', working: false, saveState: false, aiBadge: false, readOnlyMark: true, updated: false,
+      brand: null, title: 'text', working: false, saveState: false, aiBadge: false, readOnlyMark: true,
       peers: false, history: false, share: false, comments: null, ask: false, account: false, close: false,
-      snapshotActions: true, usageNotice: false, short: false,
+      snapshot: true, usageNotice: false, short: false,
     });
-    const full = barSlots({ ...base, snapshot: { brand: { label: 'Open Artifact', href: '/' }, updatedAt: '2026-01-01T00:00:00Z' } }, { hostToolbar: true });
-    assert.deepEqual(differs(full, snapshot), { brand: 'snapshot', updated: true });
+    const full = barSlots({ ...base, snapshot: { brand: { label: 'Open Artifacts', href: '/' }, updatedAt: '2026-01-01T00:00:00Z' } }, { hostToolbar: true });
+    assert.deepEqual(differs(full, snapshot), { brand: 'snapshot', title: 'snapshot-menu' }, 'when it was updated opens from the title');
+    assert.equal(barSlots({ ...base, snapshot: {} }, { hostToolbar: false, snapshotRows: true }).title, 'snapshot-menu', 'so do the page’s rows');
+    assert.equal(barSlots({ ...base, snapshot: {} }, { hostToolbar: false, snapshotRows: false }).title, 'text');
+    assert.equal(barSlots(base, { hostToolbar: false, snapshotRows: true }).title, 'menu', 'rows mean nothing outside a snapshot view');
     assert.equal(barSlots({ ...base, type: 'docs', snapshot: {} }, local).short, true, 'docs keeps its shorter bar');
     // Whatever else the boot says, a snapshot offers no writer's control.
     const asOwner = barSlots({ ...base, cloud: cloud('owner', { site: { brand: { name: 'Acme' } } }), snapshot: {} }, local);
@@ -242,7 +246,7 @@ describe('the main action', () => {
   });
 });
 
-describe('the “more” menu', () => {
+describe('the title menu’s rows', () => {
   it('keeps labelled links to safe addresses and labelled actions, in order', () => {
     const run = () => {};
     const rows = menuRows([
@@ -253,9 +257,20 @@ describe('the “more” menu', () => {
       { label: 'About', href: '/about' },
       { label: 'Broken', run: 'no' as unknown as () => void },
     ]);
-    assert.deepEqual(rows.map((row) => row.label), ['Report', 'Print', 'About']);
+    assert.deepEqual(rows.map((row) => 'label' in row && row.label), ['Report', 'Print', 'About']);
     assert.equal('run' in rows[1]! && rows[1].run, run);
     assert.deepEqual(menuRows(undefined), []);
+  });
+
+  it('keeps a separator only between two rows', () => {
+    const run = () => {};
+    const shape = (menu: Parameters<typeof menuRows>[0]) => menuRows(menu).map((row) => (isSeparator(row) ? '—' : row.label));
+    assert.deepEqual(shape([{ separator: true }, { label: 'A', run }, { separator: true }, { label: 'B', run }, { separator: true }]), ['A', '—', 'B'], 'none at the start or the end');
+    assert.deepEqual(shape([{ label: 'A', run }, { separator: true }, { separator: true }, { label: 'B', run }]), ['A', '—', 'B'], 'two in a row are one');
+    assert.deepEqual(shape([{ label: 'A', run }, { separator: true }, { label: 'Bad', href: 'javascript:x' }, { separator: true }, { label: 'B', run }]), ['A', '—', 'B'], 'nor two around a row that was dropped');
+    assert.deepEqual(shape([{ separator: true }, { separator: true }]), [], 'separators alone are nothing');
+    assert.deepEqual(shape([{ label: 'A', run }, { separator: false as unknown as true }, { label: 'B', run }]), ['A', 'B'], 'only `separator: true` is one');
+    assert.deepEqual(shape([null as never, { label: 'A', run }]), ['A']);
   });
 
   it('setSnapshotActions drops an unlabelled main action and unsafe rows', () => {

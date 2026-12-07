@@ -10,7 +10,7 @@
  * this month's and all-time totals stay what they were.
  */
 
-import { SAMPLE_USAGE_KEPT_DAYS, SAMPLE_USAGE_MAX_RECORDS, type ArtifactUsageSummary, type SampleUsageRecord, type SampleUsageTotals } from '@open-artifact/protocol';
+import { SAMPLE_USAGE_KEPT_DAYS, SAMPLE_USAGE_MAX_RECORDS, type ArtifactUsageSummary, type SampleUsageRecord, type SampleUsageTotals } from '@openartifactsai/protocol';
 import type { CallCounter } from './limiter.ts';
 
 const HOUR_MS = 3_600_000;

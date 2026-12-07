@@ -1,4 +1,4 @@
-import type { PageUpdates, UpdateState } from '@open-artifact/library-page';
+import type { PageUpdates, UpdateState } from '@openartifactsai/library-page';
 import type { RuntimeResults, ServiceResults } from '../../src/contracts.ts';
 import type { RuntimeView } from '../../src/runtime.ts';
 import type { ServiceView } from '../../src/service.ts';
@@ -115,7 +115,7 @@ const NO_STATE: UpdateState = Object.freeze({ updates: [], phase: 'idle', to: ''
 /** Where the offer stands, for the shared page's update panel. */
 export function updateState(rt: RuntimeView | null): UpdateState {
   if (!rt || !rt.policy) return NO_STATE;
-  const offer = rt.available && rt.running ? [{ name: 'Open Artifact runtime', version: rt.running, latest: rt.available }] : [];
+  const offer = rt.available && rt.running ? [{ name: 'Open Artifacts runtime', version: rt.running, latest: rt.available }] : [];
   if (rt.busy === 'updating') return { ...NO_STATE, updates: offer, phase: 'running', to: rt.available ?? '' };
   if (rt.failure?.act === 'updating')
     return { ...NO_STATE, updates: rt.canUpdate ? offer : [], phase: 'failed', failure: { plugin: 'runtime', message: rt.failure.message, left: 'kept' } };

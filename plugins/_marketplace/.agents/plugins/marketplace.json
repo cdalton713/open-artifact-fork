@@ -1,11 +1,11 @@
 {
-  "name": "open-artifact",
+  "name": "open-artifacts",
   "interface": {
-    "displayName": "Open Artifact"
+    "displayName": "Open Artifacts"
   },
   "plugins": [
     {
-      "name": "open-artifact",
+      "name": "open-artifacts",
       "source": {
         "source": "local",
         "path": "./codex"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Canvas } from '@open-artifact/design-core';
+import type { Canvas } from '@openartifactsai/design-core';
 import { boxOnCanvas, Fit, fitOf, SHOW_MAX_ZOOM, showCamera, showTarget, textHolder, type TextTree } from '../src/lib/show-view.ts';
 
 const canvas: Canvas = {

@@ -43,7 +43,7 @@ export function protectedResourceMetadata(config: McpConfig): Record<string, unk
     authorization_servers: [config.issuer],
     scopes_supported: [...MCP_SCOPES],
     bearer_methods_supported: ['header'],
-    resource_name: 'Open Artifact',
+    resource_name: 'Open Artifacts',
   };
 }
 

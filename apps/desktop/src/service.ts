@@ -1,5 +1,5 @@
-import type { readDaemon as readDaemonType } from '@open-artifact/harness-kit';
-import type { DaemonState } from '@open-artifact/protocol';
+import type { readDaemon as readDaemonType } from '@openartifactsai/harness-kit';
+import type { DaemonState } from '@openartifactsai/protocol';
 import { errorInfo, objectOf } from './errors.ts';
 import type { LibraryClient } from './library.ts';
 import type { DaemonProfile } from './profile.ts';
@@ -11,6 +11,8 @@ export interface CliOptions {
   execPath?: string;
   args: string[];
   timeoutMs?: number;
+  /** Stops it (the app is quitting). */
+  signal?: AbortSignal;
 }
 export interface CliResult {
   code: number | null;
@@ -62,12 +64,12 @@ export interface DoctorState {
  * After a stop the home's `daemon.json` is read every {@link POLL_MS} (the kit's `readDaemon`, which also asks the
  * daemon's health), so `stopped` never stays on screen while a daemon runs again.
  *
- * The command line (`open-artifact doctor`, `runtime …`) runs with this app's executable as Node
+ * The command line (`open-artifacts doctor`, `runtime …`) runs with this app's executable as Node
  * (`ELECTRON_RUN_AS_NODE=1`) and the carried runtime's entry, with the daemon's environment: no `node` needs to be
  * installed, and it reads the app's home.
  */
-import { readDaemon } from '@open-artifact/harness-kit';
-import { LIBRARY_ROUTES } from '@open-artifact/protocol';
+import { readDaemon } from '@openartifactsai/harness-kit';
+import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { daemonEnv } from './profile.ts';
@@ -134,7 +136,7 @@ export function serversView(value: unknown) {
     .map((s) => ({ type: str(s.type, 64), state: str(s.state, 20), pid: num(s.pid), restarts: num(s.restarts) ?? 0, error: str(s.error) || null }));
 }
 
-/** What `open-artifact doctor --json` found, as the panel lists it. */
+/** What `open-artifacts doctor --json` found, as the panel lists it. */
 export function doctorView(value: unknown) {
   const report = objectOf(value);
   const findings = (Array.isArray(report?.findings) ? report.findings : [])
@@ -157,12 +159,14 @@ export function runCli({
   execPath = process.execPath,
   args,
   timeoutMs = CLI_TIMEOUT_MS,
+  signal,
 }: CliOptions): Promise<CliResult> {
   return new Promise((done, fail) => {
-    const child = spawn(execPath, [join(runtimeDir, 'scripts', 'open-artifact.mjs'), ...args], {
+    const child = spawn(execPath, [join(runtimeDir, 'scripts', 'open-artifacts.mjs'), ...args], {
       env: { ...daemonEnv(env, profile), ELECTRON_RUN_AS_NODE: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      ...(signal ? { signal } : {}),
     });
     let stdout = '';
     let stderr = '';
@@ -423,7 +427,7 @@ export class Service {
     return this.actions.reveal(this.profile.home);
   }
 
-  /** `open-artifact doctor --json`, with this app's executable as Node; the view carries the findings. */
+  /** `open-artifacts doctor --json`, with this app's executable as Node; the view carries the findings. */
   async runDoctor() {
     if (this.doctor?.running) return this.doctor;
     this.doctor = { running: true };

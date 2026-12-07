@@ -16,7 +16,7 @@ import { formulaReadsAsWords, namesOfSheetsAndRanges } from '../formulas/word-to
 import { keepsAgentsFormula } from './commit-entry.ts';
 import { isNonNullObject } from '../utils/objects.ts';
 import { canAskAgentForFormat } from '../format/custom-number-format.ts';
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { QueuedEvent, ReadsWithTextMeasurer } from '../state/controller.ts';
 import type { PageState } from '../state/initial-state.ts';

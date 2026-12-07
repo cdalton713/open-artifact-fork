@@ -5,7 +5,7 @@ import { toggleHistoryPanel, useCollabAsideKind } from '../services/collab.ts';
 import { useHistory } from '../services/history.ts';
 import { usePresence } from '../services/presence.ts';
 import { session } from '../services/session.ts';
-import { Card, ChromeButton, ChromeDivider, Tip } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider, Tip } from '@openartifactsai/editor-kit/react';
 import { PresenceAvatars } from './Presence.tsx';
 import { HistoryAside } from './HistoryPreview.tsx';
 

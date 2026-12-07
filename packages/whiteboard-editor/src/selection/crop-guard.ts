@@ -8,7 +8,7 @@
  * Pure: unit-tested. The crop frame (`SelectionOverlay.tsx`) listens.
  */
 
-import type { Board, BoardElement, ElementId } from '@open-artifact/whiteboard-core';
+import type { Board, BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 
 /** Said when cropping stops because someone else changed the picture. */
 export const CROP_IMAGE_CHANGED_ELSEWHERE = 'Someone else changed this picture, so cropping stopped.';

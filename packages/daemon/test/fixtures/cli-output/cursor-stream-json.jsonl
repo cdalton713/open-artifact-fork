@@ -1,4 +1,4 @@
-{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/open-artifact-cli-redacted","session_id":"00000000-0000-4000-8000-000000000000","model":"Auto","permissionMode":"default"}
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/open-artifacts-cli-redacted","session_id":"00000000-0000-4000-8000-000000000000","model":"Auto","permissionMode":"default"}
 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with the single word: ok"}]},"session_id":"00000000-0000-4000-8000-000000000000"}
 {"type":"thinking","subtype":"delta","text":"The","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671294}
 {"type":"thinking","subtype":"delta","text":" user","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671346}

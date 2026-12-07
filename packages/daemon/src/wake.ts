@@ -29,7 +29,7 @@
  */
 
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   WAKE_MERGE_MS,
   WAKE_PER_MINUTE,
   artifactUrl,
@@ -46,7 +46,7 @@ import {
   type WakeRequestItem,
   type WakeThread,
   type WakeVia,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { randomBytes } from 'node:crypto';
 import type { Inbox, InboxItem } from './inbox.ts';
 import type { RequestLedger } from './requests.ts';
@@ -105,7 +105,7 @@ export interface WakeRouterOptions {
   emit?: (event: LibraryEvent) => void;
   /** Wakes an idle session after its wake went to the inbox (see `nudge.ts`); not awaited. */
   nudge?: (target: SessionRef, payload: WakePayload) => void;
-  /** Merge window, ms. Default `$OPEN_ARTIFACT_WAKE_MERGE_MS`, else the protocol's. */
+  /** Merge window, ms. Default `$OPEN_ARTIFACTS_WAKE_MERGE_MS`, else the protocol's. */
   mergeMs?: number;
   /** A session's adapter took a message about artifact `artifactId` live (the session that took it). */
   delivered?: (session: SessionRef, artifactId: string) => void;
@@ -145,8 +145,8 @@ export class WakeRouter {
 
   private get mergeMs(): number {
     if (this.options.mergeMs !== undefined) return this.options.mergeMs;
-    const fromEnv = Number(process.env.OPEN_ARTIFACT_WAKE_MERGE_MS);
-    return Number.isFinite(fromEnv) && process.env.OPEN_ARTIFACT_WAKE_MERGE_MS ? fromEnv : WAKE_MERGE_MS;
+    const fromEnv = Number(process.env.OPEN_ARTIFACTS_WAKE_MERGE_MS);
+    return Number.isFinite(fromEnv) && process.env.OPEN_ARTIFACTS_WAKE_MERGE_MS ? fromEnv : WAKE_MERGE_MS;
   }
 
   /** The person asked from the Shell or the home page. */
@@ -162,7 +162,7 @@ export class WakeRouter {
   queue(id: string, item: WakeItem): Promise<WakeResult> {
     const recent = (this.sent.get(id) ?? []).filter((t) => Date.now() - t < 60_000);
     if (recent.length >= WAKE_PER_MINUTE) {
-      throw new OpenArtifactError('rate_limited', 'Too many messages to the agent from this artifact in the last minute.', { status: 429 });
+      throw new OpenArtifactsError('rate_limited', 'Too many messages to the agent from this artifact in the last minute.', { status: 429 });
     }
     let pending = this.pending.get(id);
     if (!pending) this.pending.set(id, (pending = { threads: new Map(), requests: [], timer: undefined, waiters: [] }));

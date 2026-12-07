@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
-import type { DaemonState } from '@open-artifact/protocol';
+import type { DaemonState } from '@openartifactsai/protocol';
 import { CARD_URI, chatgptSecret, serveChatGpt } from '../src/chatgpt.ts';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
@@ -12,10 +12,10 @@ import { startDaemon, type Daemon } from '../src/daemon.ts';
 let daemon: Daemon;
 let server: Server;
 let base: string;
-const workspace = tempDir('open-artifact-chatgpt-ws-');
+const workspace = tempDir('open-artifacts-chatgpt-ws-');
 
 before(async () => {
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: shellDir });
   const state = (await readDaemon()) as DaemonState;
   const secret = chatgptSecret();
@@ -53,11 +53,17 @@ test('chatgpt: initialize, the tools with ShowArtifact, and the card resource', 
   const card = (await rpc('resources/read', { uri: CARD_URI })).body?.result?.contents[0];
   assert.equal(card.mimeType, 'text/html;profile=mcp-app');
   assert.match(card.text, /sendFollowUpMessage/);
+  // ChatGPT may still hold the tool metadata of a connector added before the rename: its card's older address.
+  const older = 'ui://open-artifact/card.html';
+  const oldCard = (await rpc('resources/read', { uri: older })).body?.result?.contents[0];
+  assert.equal(oldCard.uri, older);
+  assert.equal(oldCard.text, card.text);
+  assert.match(String((await rpc('resources/read', { uri: 'ui://open-artifacts/other.html' })).body?.error?.message), /./);
 });
 
 test('chatgpt: publish with files, read, and ShowArtifact as harness chatgpt in the workspace', async () => {
   const call = async (name: string, args: Record<string, unknown>) => (await rpc('tools/call', { name, arguments: args })).body?.result as { content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
-  const made = JSON.parse((await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/design', title: 'Web deck' })).content[0]!.text);
+  const made = JSON.parse((await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Web deck' })).content[0]!.text);
   const record = daemon.store.require(String(made.url).split('/').pop()!);
   assert.deepEqual(record.owner, { harness: 'chatgpt', session: null, workspace });
   await call('Artifact', { action: 'publish', url: made.url, files: { 'notes.txt': 'hi' } });

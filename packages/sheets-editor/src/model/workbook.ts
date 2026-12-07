@@ -70,7 +70,7 @@ import type {
   View,
   ViewContents,
   WhatATableChangesAnswer,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { CellArea, CellPosition } from '../selection/model.ts';
 import type { CellFormatLookup, FormatAtIndexes, SharedCellFormatWithDefaults, IndexRunsOfEntry, KindedNumberFormat, KindOfPattern, NumberFormatAtIndexes, WholeCellFormat } from './cell-format.ts';
 import type { LineIndex, LineSpan, OwnRowOrder } from './line-ids.ts';
@@ -181,7 +181,7 @@ export type {
   CallOfAConnectedTable,
   ConnectedTableContents,
   ConnectedTableAnswer,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 /** A sheet's connected table as the page reads it. */
 export interface ConnectedTableRead extends ConnectedTableContents, ConnectedTableAnswer {
   widthOfUnsizedColumn: number;

@@ -12,8 +12,8 @@ import type {
   RoomCapability,
   ShellConnection,
   Viewer,
-} from '@open-artifact/runtime';
-import { connectHost, sessionSlot, type RoleAbilities } from '@open-artifact/editor-kit';
+} from '@openartifactsai/runtime';
+import { connectHost, sessionSlot, type RoleAbilities } from '@openartifactsai/editor-kit';
 
 export interface Session extends RoleAbilities {
   doc: DocCapability;

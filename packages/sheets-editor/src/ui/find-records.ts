@@ -3,7 +3,7 @@ import { indexOfActiveFindHit } from './find.ts';
 import type { Find, PageState } from '../state/initial-state.ts';
 import type { RecordsOfTable } from '../tables/sort.ts';
 import type { FoundInRecords } from '../tables/records-view.tsx';
-import type { ColumnId } from '@open-artifact/sheets-core';
+import type { ColumnId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 
 interface FoundInRecordsCached {

@@ -3,9 +3,9 @@
  * is printed by Chrome on the host's computer, or, where there is none (or on a cloud host), by this browser's print
  * dialog on the same print page.
  */
-import { assertMayExport, mayExportHere, saveFile } from '@open-artifact/editor-kit';
-import type { DocExportFormat, DocPaper } from '@open-artifact/runtime/doc-api';
-import { toast } from '@open-artifact/ui';
+import { assertMayExport, mayExportHere, saveFile } from '@openartifactsai/editor-kit';
+import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
+import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
 import { getDocs, useDocs } from '../app/store.ts';

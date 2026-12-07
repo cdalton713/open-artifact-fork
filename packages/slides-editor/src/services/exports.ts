@@ -12,8 +12,8 @@
  * ordinary browser download.
  */
 
-import { mayExportHere } from '@open-artifact/editor-kit';
-import { displayTitle } from '@open-artifact/slides-core';
+import { mayExportHere } from '@openartifactsai/editor-kit';
+import { displayTitle } from '@openartifactsai/slides-core';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import type { CaptureContext } from './capture.ts';
 import { AssetCache } from './export/assets.ts';

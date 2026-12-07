@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
-import { createMovWriter } from '@open-artifact/wasm-motion';
-import type { MovWriter } from '@open-artifact/wasm-motion';
+import { playSeconds } from '@openartifactsai/motion-core';
+import { createMovWriter } from '@openartifactsai/wasm-motion';
+import type { MovWriter } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../src/errors.ts';
 import type { ExportSurface } from '../src/gif/surface.ts';
 import { encodeMov, isOutOfMemory } from '../src/mov/encode.ts';

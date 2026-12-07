@@ -13,7 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { expectStatus, postJson, until } from './lib/http.mjs';
 import { after, before, describe, it } from 'node:test';
-import { launch } from './lib/browser.mjs';
+import { launch, screenshots } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
 import { textIn } from './lib/editor.mjs';
 import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
@@ -38,9 +38,9 @@ describe(TYPE, { skip: skip() }, () => {
   before(() => {
     const { dir } = install(typePath(TYPE), TYPE);
     ctx.cli = cli(dir, {
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmpDir('sheets-state'), 'state'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('sheets-state'), 'state'),
       HOME: tmpDir('sheets-home'),
-      OPEN_ARTIFACT_USER: 'E2E',
+      OPEN_ARTIFACTS_USER: 'E2E',
     });
     ctx.root = path.join(tmpDir('sheets-root'), 'budget');
     fs.mkdirSync(ctx.root, { recursive: true });
@@ -78,7 +78,7 @@ describe(TYPE, { skip: skip() }, () => {
     assert.deepEqual(cells.rows['4'], ['Total', { formula: '=SUM(B2:B3)', value: 1500 }]);
   });
 
-  // JimLiu/open-artifact#17: the page shows a formula with many words of its own to the person before pasting it
+  // openartifactsai/open-artifacts#17: the page shows a formula with many words of its own to the person before pasting it
   // (toBeShownFirst, and more than 50 such texts refuse); an agent's writeCells shows nothing first.
   it('writeCells takes formulas with many words of their own, in any script, and more than 50 of them at once', T, async () => {
     const root = path.join(tmpDir('sheets-long-texts'), 'orders');
@@ -168,7 +168,7 @@ describe(TYPE, { skip: skip() }, () => {
     assert.equal(again.url, opened.url, 'open again gave another address');
     const response = await fetch(opened.url);
     assert.equal(response.status, 200);
-    assert.match(await response.text(), /__OPEN_ARTIFACT_BOOT__/);
+    assert.match(await response.text(), /__OPEN_ARTIFACTS_BOOT__/);
     if (browserOff) return;
     ctx.browserPromise ??= launch();
     const page = await (await ctx.browserPromise).load(opened.url, { ready: `document.querySelector('[role=grid][aria-label="Budget"]') !== null && ${formulaBar}?.value === 'Item'`, settle: 800, ignore: [/\/favicon\.ico$/] });
@@ -248,7 +248,7 @@ describe(TYPE, { skip: skip() }, () => {
     const grid = "document.querySelector('[role=gridcell]')";
     const owner = await browser.load(opened.url, { ready: grid, ignore: [/\/favicon\.ico$/] });
     let guest;
-    const frame = "document.querySelector('iframe[name=open-artifact-shell]')";
+    const frame = "document.querySelector('iframe[name=open-artifacts-shell]')";
     const click = async (page, expr, inSheet = true) => {
       assert.ok(await page.waitFor(expr, 8000), expr);
       const point = await page.evaluate(`(() => {
@@ -268,7 +268,7 @@ describe(TYPE, { skip: skip() }, () => {
       await owner.press('Escape');
       guest = await browser.load(links.editor.url, { ready: 'document.querySelector("form input[name=name]")', ignore: [/\/favicon\.ico$/] });
       await guest.evaluate(`(() => { const form = document.querySelector('form'); form.elements.name.value = 'Sheet guest'; form.submit() })()`);
-      assert.ok(await guest.waitFor("document.querySelector('iframe[name=open-artifact-shell]')"));
+      assert.ok(await guest.waitFor("document.querySelector('iframe[name=open-artifacts-shell]')"));
       assert.equal(await guest.evaluate("fetch('_api/frame/share').then(r => r.status)"), 403);
       await click(guest, grid);
       await guest.type('Guest edit');
@@ -312,7 +312,7 @@ describe(TYPE, { skip: skip() }, () => {
       fs.mkdirSync(path.dirname(context), { recursive: true });
       const selection = JSON.stringify({ context: { activeCell: 'B2' } });
       fs.writeFileSync(context, selection);
-      const response = await fetch(new URL('/__open-artifact/actions/snapshot', opened.url), {
+      const response = await fetch(new URL('/__open-artifacts/actions/snapshot', opened.url), {
         method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
         body: JSON.stringify({ id: opened.id, root, args: { width: 800, height: 600 } }),
       });
@@ -329,10 +329,10 @@ describe(TYPE, { skip: skip() }, () => {
     const browser = await (ctx.browserPromise ??= launch());
     const overrides = {
       HOME: tmpDir('sheets-shell-home'),
-      OPEN_ARTIFACT_HOME: tmpDir('sheets-daemon'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('sheets-shell-state'),
-      OPEN_ARTIFACT_USER_TYPES: tmpDir('sheets-user-types'),
-      OPEN_ARTIFACT_BROWSER: 'none',
+      OPEN_ARTIFACTS_HOME: tmpDir('sheets-daemon'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('sheets-shell-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('sheets-user-types'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
     };
     const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
     Object.assign(process.env, overrides);
@@ -343,7 +343,7 @@ describe(TYPE, { skip: skip() }, () => {
       daemon = await startDaemon({ port: 0, quiet: true, idleMs: 0, builtinTypesDir: path.dirname(typePath(TYPE)) });
       const state = await readDaemon();
       const made = await api(state, 'tools.call', {
-        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifact://type/sheets', title: 'Frame workbook' },
+        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/sheets', title: 'Frame workbook' },
         caller: { harness: 'e2e', session: 'sheet-frame', workspace: tmpDir('sheets-workspace') },
       });
       assert.equal(made.error, undefined, JSON.stringify(made));
@@ -365,6 +365,16 @@ describe(TYPE, { skip: skip() }, () => {
       await click("document.querySelector('[aria-label=\"General access\"]')");
       await click("[...document.querySelectorAll('[data-share-menu] [role^=menuitem]')].find(el => el.textContent.includes('Only this computer'))");
       assert.ok(await shell.waitFor("!document.querySelector('[data-share-dot]')"));
+      // 2026-12-04: the Share tab grew taller than the room under the Share button, and the panel moved beside the
+      // button over the sheet, then back under it when Export was picked: a click on an export row just after missed.
+      const panelBox = `(() => { const panel = document.querySelector('[role=dialog][aria-label="Share this artifact"]'); const r = panel.getBoundingClientRect();
+        return { side: panel.dataset.side, x: Math.round(r.x), y: Math.round(r.y), under: r.top >= (${share}).getBoundingClientRect().bottom }; })()`;
+      const onShare = await shell.evaluate(panelBox);
+      assert.deepEqual([onShare.side, onShare.under], ['bottom', true], 'the Share panel is not under its button: ' + JSON.stringify(onShare));
+      await click(textButton('Export'));
+      await new Promise(done => setTimeout(done, 200));
+      const onExport = await shell.evaluate(panelBox);
+      assert.deepEqual([onExport.x, onExport.y], [onShare.x, onShare.y], 'the Share panel moved when Export was picked');
       const downloads = path.join(overrides.HOME, 'Downloads');
       for (const [label, suffix] of [['Excel', '.xlsx'], ['CSV', '.csv']]) {
         if (label === 'CSV') await click(share);
@@ -424,10 +434,10 @@ describe(TYPE, { skip: skip() }, () => {
     const browser = await (ctx.browserPromise ??= launch());
     const overrides = {
       HOME: tmpDir('sheets-whole-home'),
-      OPEN_ARTIFACT_HOME: tmpDir('sheets-whole-daemon'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('sheets-whole-state'),
-      OPEN_ARTIFACT_USER_TYPES: tmpDir('sheets-whole-types'),
-      OPEN_ARTIFACT_BROWSER: 'none',
+      OPEN_ARTIFACTS_HOME: tmpDir('sheets-whole-daemon'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('sheets-whole-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('sheets-whole-types'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
     };
     const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
     Object.assign(process.env, overrides);
@@ -438,7 +448,7 @@ describe(TYPE, { skip: skip() }, () => {
       daemon = await startDaemon({ port: 0, quiet: true, idleMs: 0, builtinTypesDir: path.dirname(typePath(TYPE)) });
       const state = await readDaemon();
       const made = await api(state, 'tools.call', {
-        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifact://type/sheets', title: 'Whole workbook' },
+        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/sheets', title: 'Whole workbook' },
         caller: { harness: 'e2e', session: 'sheet-whole', workspace: tmpDir('sheets-whole-workspace') },
       });
       assert.equal(made.error, undefined, JSON.stringify(made));
@@ -501,7 +511,7 @@ describe(TYPE, { skip: skip() }, () => {
   });
 
   // The cases below drive the page as a person does. `open` serves the Shell, and the sheet page runs in its frame.
-  const SHELL = "document.querySelector('iframe[name=open-artifact-shell]')";
+  const SHELL = "document.querySelector('iframe[name=open-artifacts-shell]')";
   /** Statements run in the tab, with `shell` the Shell's frame and `document` the sheet page's own. */
   const inShellFrame = body => `((shell) => ((document) => { ${body} })(shell?.contentDocument))(${SHELL})`;
   /** `expression`, asked of the sheet page alone: the Shell around it has no cells, so a check that something is gone needs it. */
@@ -726,6 +736,41 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await page.waitFor(`window.__copiedText === ${JSON.stringify(label)}`, 5000), `the copy key did not copy A1: ${JSON.stringify(await page.evaluateAll('window.__copiedText'))}`);
       await ctx.cli.json(['update', root, edits(revision, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'B1', rows: [[null]] }])]);
       assert.ok(await page.waitFor(shows([label, '', '7']), 10000), `B1 was not cleared on the page: ${JSON.stringify((await page.evaluateAll(rowOne)).find(Array.isArray))}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // 2026-12-05 (#128): an Enter an input method took while it composed saved the named range form: the field asked
+  // React's event for isComposing, which it never has, so only key code 229 counted. Here the key keeps its own code.
+  it('an Enter that an input method takes while it composes a name does not save the named range', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-ime'), 'book');
+    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
+    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Tea', 4]] }])]);
+    const page = await openSheet(opened.url, cellWith('Tea'));
+    const NAME = `document.querySelector('input[aria-label="Name"]')`;
+    const shots = screenshots();
+    const named = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })])).namedRanges;
+    const enter = async () => {
+      await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    };
+    try {
+      await clickOnSheet(page, cellWith('Tea'), { right: true });
+      await clickOnSheet(page, menuItem('Named ranges'));
+      await clickOnSheet(page, menuItem('Name this range'));
+      assert.ok(await page.waitFor(`${NAME} === document.activeElement`, 10000), 'the name field takes focus');
+      await page.cdp('Input.imeSetComposition', { text: 'Prices', selectionStart: 6, selectionEnd: 6 });
+      assert.ok(await page.waitFor(`${NAME}?.value === 'Prices'`, 5000), 'the composed name shows');
+      await enter();
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await shots(page, 'sheets-named-range-composing-enter.png');
+      assert.deepEqual(await named(), [], 'the Enter the input method took saved the named range');
+      assert.ok(await page.evaluate(inShellFrame(`return ${NAME} !== null`)), 'the form stays open while the name is composed');
+      await page.cdp('Input.insertText', { text: 'Prices' });
+      await enter();
+      assert.ok(await until(async () => (await named()).some(range => range.name === 'Prices'), 10000), 'an Enter after the composition saves the named range');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

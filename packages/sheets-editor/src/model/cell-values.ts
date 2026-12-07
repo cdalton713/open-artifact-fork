@@ -1,4 +1,4 @@
-import type { CellContents, DecimalSignName, ListLine, Mark, Person, ValueContents } from '@open-artifact/sheets-core';
+import type { CellContents, DecimalSignName, ListLine, Mark, Person, ValueContents } from '@openartifactsai/sheets-core';
 import type { CellOnShow } from './workbook.ts';
 import type { ShownCell } from '../grid/formulas-shown.ts';
 import { shownCellText } from '../format/shown-text.ts';

@@ -1,4 +1,4 @@
-import { MAX_ERROR_MESSAGE_CHARACTERS, sanitizeText } from '@open-artifact/data-core';
+import { MAX_ERROR_MESSAGE_CHARACTERS, sanitizeText } from '@openartifactsai/data-core';
 
 export type PageFaultKind = 'stopped' | 'error' | 'rejection';
 

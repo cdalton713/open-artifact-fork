@@ -1,5 +1,5 @@
 /** What the font menu lists for headings and for text, and how its search finds a font. */
-import { DEVICE_FONT_KEYS, DEVICE_FONTS, type DeviceFont, type DocFont, type FontFamilyKind } from '@open-artifact/docs-core';
+import { DEVICE_FONT_KEYS, DEVICE_FONTS, type DeviceFont, type DocFont, type FontFamilyKind } from '@openartifactsai/docs-core';
 
 export interface FontChoice {
   font: DocFont;

@@ -1,4 +1,4 @@
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import { showsRealError, errorCodeOfCell } from '../error-tells.ts';
 import { isSameCell } from '../../selection/model.ts';
 import { cellExplained } from '../../state/explained-under-cell.ts';

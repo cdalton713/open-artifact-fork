@@ -1,6 +1,6 @@
 import { Button } from '../kit/button.tsx';
 import * as React from 'react';
-import type { Color, SharedCellFormat } from '@open-artifact/sheets-core';
+import type { Color, SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { ExamplesOfNumberFormats } from '../state/initial-state.ts';
 import type { FormatCommand } from '../format/format-commands.ts';
 import type { NumberFormatChoice, NumberFormatOrControlChoice } from '../format/number-format-choices.ts';

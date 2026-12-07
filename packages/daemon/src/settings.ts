@@ -8,44 +8,53 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   ARTIFACTS_LOCATIONS,
   DEFAULT_SETTINGS,
+  ORCA_WAKE_MODES,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
   type ArtifactsLocation,
   type CloudSettings,
-  type OpenArtifactSettings,
+  type OpenArtifactsSettings,
+  type OrcaSettings,
+  type OrcaWakeMode,
   type ProjectSettings,
   type ShareSettings,
-} from '@open-artifact/protocol';
+  type SiteSettings,
+} from '@openartifactsai/protocol';
+import { defaultHomeWorkspace } from '@openartifactsai/harness-kit/legacy';
 import { expandHome, files, readJson, writeJson } from './paths.ts';
 import type { CloudPreset } from './preset.ts';
 import { projectMatcher, projectOf, projectPath, type ProjectInfo } from './project.ts';
 
 /**
  * The settings in effect: the saved file over {@link DEFAULT_SETTINGS}, with
- * `~` expanded. `$OPEN_ARTIFACT_USER_TYPES`, `$OPEN_ARTIFACT_EXTRA_TYPES` (colon separated) and
- * `$OPEN_ARTIFACT_PORT` move the type roots and the port without touching the file
- * (tests, dev checkouts). `$OPEN_ARTIFACT_HOME_WORKSPACE` is the person's Open Artifact folder (`homeWorkspace`) while
- * the file does not set it, so a test never writes into the real one. `preset` (the environment's and `preset.json`'s cloud presets, `preset.ts`) fills
- * `cloud.publish` when the file does not set it: what the person saved wins.
+ * `~` expanded. `$OPEN_ARTIFACTS_USER_TYPES`, `$OPEN_ARTIFACTS_EXTRA_TYPES` (colon separated) and
+ * `$OPEN_ARTIFACTS_PORT` move the type roots and the port without touching the file
+ * (tests, dev checkouts). `$OPEN_ARTIFACTS_HOME_WORKSPACE` is the person's Open Artifacts folder (`homeWorkspace`) while
+ * the file does not set it, so a test never writes into the real one; without either, `~/OpenArtifacts` (or the old
+ * `~/OpenArtifact` when only that one exists). `preset` (the environment's and `preset.json`'s cloud presets, `preset.ts`) fills
+ * `cloud.publish` when the file does not set it: what the person saved wins (`sharing.autoShare` over both, `sharingOf`).
  */
-export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArtifactSettings {
-  const saved = readJson<Partial<OpenArtifactSettings> | null>(files.settings(), {}) ?? {};
-  const merged: OpenArtifactSettings = {
+export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArtifactsSettings {
+  const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
+  const merged: OpenArtifactsSettings = {
     ...DEFAULT_SETTINGS,
     ...saved,
     typeRoots: { ...DEFAULT_SETTINGS.typeRoots, ...(saved.typeRoots ?? {}) },
     wake: { ...DEFAULT_SETTINGS.wake, ...(saved.wake ?? {}) },
   };
-  if (process.env.OPEN_ARTIFACT_USER_TYPES) merged.typeRoots.user = process.env.OPEN_ARTIFACT_USER_TYPES;
-  if (process.env.OPEN_ARTIFACT_EXTRA_TYPES) {
-    merged.typeRoots.extra = [...merged.typeRoots.extra, ...process.env.OPEN_ARTIFACT_EXTRA_TYPES.split(':').filter(Boolean)];
+  if (process.env.OPEN_ARTIFACTS_USER_TYPES) merged.typeRoots.user = process.env.OPEN_ARTIFACTS_USER_TYPES;
+  if (process.env.OPEN_ARTIFACTS_EXTRA_TYPES) {
+    merged.typeRoots.extra = [...merged.typeRoots.extra, ...process.env.OPEN_ARTIFACTS_EXTRA_TYPES.split(':').filter(Boolean)];
   }
   merged.typeRoots.user = expandHome(merged.typeRoots.user);
   merged.typeRoots.extra = merged.typeRoots.extra.map(expandHome);
-  if (process.env.OPEN_ARTIFACT_HOME_WORKSPACE && typeof saved.homeWorkspace !== 'string') merged.homeWorkspace = process.env.OPEN_ARTIFACT_HOME_WORKSPACE;
+  if (typeof saved.homeWorkspace !== 'string') {
+    // Not saved: `~/OpenArtifacts`, or `~/OpenArtifact` for a person who has only that one (from before 0.23).
+    merged.homeWorkspace = process.env.OPEN_ARTIFACTS_HOME_WORKSPACE || defaultHomeWorkspace();
+  }
   merged.homeWorkspace = expandHome(merged.homeWorkspace);
   merged.trustedProjects = (merged.trustedProjects ?? []).map(expandHome);
-  if (process.env.OPEN_ARTIFACT_PORT) merged.serverPort = Number(process.env.OPEN_ARTIFACT_PORT);
+  if (process.env.OPEN_ARTIFACTS_PORT) merged.serverPort = Number(process.env.OPEN_ARTIFACTS_PORT);
   const cloud: CloudSettings = {};
   const savedCloud = saved.cloud && typeof saved.cloud === 'object' ? saved.cloud : {};
   if (typeof savedCloud.default === 'string' && savedCloud.default) cloud.default = savedCloud.default;
@@ -61,25 +70,91 @@ export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArt
   if (typeof savedShare.enabled === 'boolean') share.enabled = savedShare.enabled;
   if (Object.keys(share).length) merged.share = share;
   else delete merged.share;
+  // `sharing` is read by `sharingOf`, which checks each key; one that is not an object is no setting.
+  if (!isObject(saved.sharing)) delete merged.sharing;
+  // `orca`: only the values it can have; what is not set is its default (`orca-wake.ts`).
+  const orca: OrcaSettings = {};
+  const savedOrca = isObject(saved.orca) ? (saved.orca as OrcaSettings) : {};
+  if (ORCA_WAKE_MODES.includes(savedOrca.wakeIdleAgents as OrcaWakeMode)) orca.wakeIdleAgents = savedOrca.wakeIdleAgents;
+  if (typeof savedOrca.wakeLine === 'string') orca.wakeLine = savedOrca.wakeLine;
+  if (Object.keys(orca).length) merged.orca = orca;
+  else delete merged.orca;
   return merged;
 }
 
 /** Changes `cloud` in the saved file: a value sets its key, `null` removes it (the default or the preset applies again). */
 export function saveCloudSettings(patch: { [K in keyof CloudSettings]?: CloudSettings[K] | null }): void {
-  const saved = readJson<Partial<OpenArtifactSettings> | null>(files.settings(), {}) ?? {};
+  const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
   const cloud: Record<string, unknown> = { ...(saved.cloud ?? {}) };
   for (const [key, value] of Object.entries(patch)) {
     if (value === null) delete cloud[key];
     else if (value !== undefined) cloud[key] = value;
   }
-  const next: Partial<OpenArtifactSettings> = { ...saved, cloud: cloud as CloudSettings };
+  const next: Partial<OpenArtifactsSettings> = { ...saved, cloud: cloud as CloudSettings };
   if (!Object.keys(cloud).length) delete next.cloud;
   writeJson(files.settings(), next);
 }
 
+/** A change to `sharing` ({@link saveSharingSettings}): a value sets its key, `null` removes it. */
+export interface SharingPatch {
+  enabled?: boolean | null;
+  /** `''` clears the default for good: the older `cloud.default` is not read for it any more. */
+  defaultSite?: string | null;
+  autoShare?: 'manual' | 'auto' | null;
+  /** By site name: a site's keys (each `null` removes it), or `null` to forget the site's entry. */
+  sites?: Record<string, { [K in keyof SiteSettings]?: SiteSettings[K] | null } | null>;
+  /**
+   * `null` removes the older `share.endpoint`: only when the person removes the site that key alone names, which
+   * has no other key to remove.
+   */
+  legacyEndpoint?: null;
+}
+
+/**
+ * Changes `sharing` in the saved file, the keys a person's change to sharing is written to. The older keys it
+ * replaced (`share`, `cloud.default`, `cloud.publish`, `remotes.<name>.agentMayPublish`) stay as they are: they are
+ * only read (`sharingOf`), and the new keys win over them.
+ */
+export function saveSharingSettings(patch: SharingPatch): void {
+  const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
+  const sharing: Record<string, unknown> = isObject(saved.sharing) ? { ...saved.sharing } : {};
+  for (const key of ['enabled', 'defaultSite', 'autoShare'] as const) {
+    const value = patch[key];
+    if (value === null) delete sharing[key];
+    else if (value !== undefined) sharing[key] = value;
+  }
+  if (patch.sites) {
+    const sites: Record<string, unknown> = isObject(sharing.sites) ? { ...sharing.sites } : {};
+    for (const [name, change] of Object.entries(patch.sites)) {
+      if (change === null) {
+        delete sites[name];
+        continue;
+      }
+      const site: Record<string, unknown> = isObject(sites[name]) ? { ...(sites[name] as Record<string, unknown>) } : {};
+      for (const [key, value] of Object.entries(change)) {
+        if (value === null) delete site[key];
+        else if (value !== undefined) site[key] = value;
+      }
+      if (Object.keys(site).length) sites[name] = site;
+      else delete sites[name];
+    }
+    if (Object.keys(sites).length) sharing.sites = sites;
+    else delete sharing.sites;
+  }
+  const next: Record<string, unknown> = { ...saved, sharing };
+  if (!Object.keys(sharing).length) delete next.sharing;
+  if (patch.legacyEndpoint === null && isObject(saved.share)) {
+    const share: Record<string, unknown> = { ...saved.share };
+    delete share.endpoint;
+    if (Object.keys(share).length) next.share = share;
+    else delete next.share;
+  }
+  writeJson(files.settings(), next);
+}
+
 /** Merges `patch` into the saved file (only what the person set is kept there). */
-export function saveSettings(patch: Partial<OpenArtifactSettings>): void {
-  const saved = readJson<Partial<OpenArtifactSettings> | null>(files.settings(), {}) ?? {};
+export function saveSettings(patch: Partial<OpenArtifactsSettings>): void {
+  const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
   writeJson(files.settings(), { ...saved, ...patch });
 }
 
@@ -154,7 +229,7 @@ export function savedSettings(): Record<string, unknown> {
  */
 export function projectLayers(workspace: string): ProjectLayers {
   const info = projectOf(workspace);
-  const file = info.configDir ? join(info.configDir, PROJECT_SETTINGS_FILE) : null;
+  const file = info.configFile;
   const raw = file ? readJson<unknown>(file, null) : undefined;
   const fromFile = projectSettingsOf(raw);
   const same = projectMatcher(info.project);

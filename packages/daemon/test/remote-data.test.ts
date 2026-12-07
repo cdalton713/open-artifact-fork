@@ -14,7 +14,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import type { DaemonState, ShellBoot } from '@open-artifact/protocol';
+import type { DaemonState, ShellBoot } from '@openartifactsai/protocol';
 import type { UserRecord } from '../../host/src/core/types.ts';
 import type { RunningHost } from '../../host/src/node/host.ts';
 import { api, readDaemon } from '../src/client.ts';
@@ -25,12 +25,12 @@ import { call, startRealHost, type Answer, type RealHost } from './real-host.ts'
 import { writeTestConnectors } from '../../../test-artifacts/test-connectors.mjs';
 
 const repo = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-const bonusFile = join(tempDir('open-artifact-sales-bonus-'), 'bonus');
+const bonusFile = join(tempDir('open-artifacts-sales-bonus-'), 'bonus');
 writeFileSync(bonusFile, '0');
 process.env.SALES_MCP_BONUS_FILE = bonusFile;
-process.env.OPEN_ARTIFACT_CONNECTORS = (writeTestConnectors as (state: string) => string)(tempDir('open-artifact-connectors-'));
-process.env.OPEN_ARTIFACT_LINK_RETRY_MS = '100';
-process.env.OPEN_ARTIFACT_LINK_RESCAN_MS = '0';
+process.env.OPEN_ARTIFACTS_CONNECTORS = (writeTestConnectors as (state: string) => string)(tempDir('open-artifacts-connectors-'));
+process.env.OPEN_ARTIFACTS_LINK_RETRY_MS = '100';
+process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS = '0';
 
 let real: RealHost;
 let host: RunningHost;
@@ -45,7 +45,7 @@ let dash = '';
 let adaPage = '';
 let bobPage = '';
 
-const shellDir = tempDir('open-artifact-shell-');
+const shellDir = tempDir('open-artifacts-shell-');
 
 async function bootDaemon(): Promise<void> {
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home') });
@@ -85,7 +85,7 @@ async function page<T>(pageUrl: string, route: string, body?: unknown): Promise<
 }
 
 async function pageOf(cookie: string, id: string): Promise<string> {
-  const answer = await asPerson(cookie, 'GET', `/api/open-artifact.artifacts.boot?id=${id}`);
+  const answer = await asPerson(cookie, 'GET', `/api/open-artifacts.artifacts.boot?id=${id}`);
   assert.equal(answer.status, 200, answer.body);
   return (JSON.parse(answer.body) as ShellBoot).pageUrl!;
 }
@@ -119,7 +119,7 @@ test('the person links the daemon and publishes the dashboard; only the confirma
   assert.equal(done.status, 'done');
   await waitFor(() => host.link.presence.online(ada.id));
 
-  const root = join(tempDir('open-artifact-dash-'), 'sales-and-signups');
+  const root = join(tempDir('open-artifacts-dash-'), 'sales-and-signups');
   cpSync(join(repo, 'test-artifacts', 'data', 'sales-and-signups'), root, { recursive: true });
   rmSync(join(root, 'db', 'data'), { recursive: true, force: true });
   dash = daemon.store.create({ root, type: 'data', title: 'Sales and signups' }).id;
@@ -159,7 +159,7 @@ test('the person links the daemon and publishes the dashboard; only the confirma
 });
 
 test('a viewer’s page reads the saved rows', async () => {
-  const shared = await asPerson(adaCookie, 'POST', '/api/open-artifact.artifact.share', { id: dash, members: { 'email:bob@example.com': 'viewer' } });
+  const shared = await asPerson(adaCookie, 'POST', '/api/open-artifacts.artifact.share', { id: dash, members: { 'email:bob@example.com': 'viewer' } });
   assert.equal(shared.status, 200, shared.body);
   adaPage = await pageOf(adaCookie, dash);
   bobPage = await pageOf(bobCookie, dash);

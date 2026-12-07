@@ -44,7 +44,7 @@ import {
   type ImageElement,
   type XmlAttribute,
   type XmlElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 /** The pen a drawing is drawn with: `ink` on light paper, `chalk` on dark. */
 export type DrawnPen = 'ink' | 'chalk';

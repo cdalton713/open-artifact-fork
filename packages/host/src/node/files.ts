@@ -16,9 +16,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { serverWrittenPath, type LinkFile, type LinkWrite, type LinkWriteResult } from '@open-artifact/protocol';
+import { serverWrittenPath, type LinkFile, type LinkWrite, type LinkWriteResult } from '@openartifactsai/protocol';
 // The archive rules alone, not the type server's entry: this module is also bundled into a Worker (the Cloudflare room).
-import { archiveEntries, archiveKeeps, importFileLimit } from '@open-artifact/type-server/archive';
+import { archiveEntries, archiveKeeps, importFileLimit } from '@openartifactsai/type-server/archive';
 import { httpError } from '../core/http.ts';
 import type { ArtifactFiles } from '../core/link/services.ts';
 

@@ -3,7 +3,7 @@ import { Popover } from '../kit/popover.tsx';
 import { useRovingToolbar } from '../kit/roving-toolbar.ts';
 import { Icon, LeadingIcon } from '../kit/icon.tsx';
 import { Button } from '../kit/button.tsx';
-import type { BorderStyle } from '@open-artifact/sheets-core';
+import type { BorderStyle } from '@openartifactsai/sheets-core';
 import type { CustomIcon, IconName, IconSizeChoice } from '../kit/icon.tsx';
 import type { MenuPopupProps } from '../kit/menu.tsx';
 import type { PopoverPopupProps } from '../kit/popover.tsx';

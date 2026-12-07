@@ -10,8 +10,8 @@
  */
 
 import { create } from 'zustand';
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import {
   areDraftDocsEqual,
   draftHasPage,
@@ -26,8 +26,8 @@ import {
   remixHeads,
   type RemixDraftHead,
   type UnknownRecord,
-} from '@open-artifact/data-core';
-import type { SyncWrite } from '@open-artifact/live-store';
+} from '@openartifactsai/data-core';
+import type { SyncWrite } from '@openartifactsai/live-store';
 import { useAgentActivity } from '../platform/agent-activity.ts';
 import { maybeSession } from '../services/session.ts';
 import { useDocument } from '../state/document.ts';

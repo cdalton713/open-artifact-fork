@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { sceneStickPx } from '@open-artifact/motion-core';
+import { sceneStickPx } from '@openartifactsai/motion-core';
 import { snapToSpeedStop, speedStops } from '../src/recut/bounds.ts';
 import { voiceLinesPastScenes } from '../src/recut/voice-fit.ts';
 

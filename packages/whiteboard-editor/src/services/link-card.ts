@@ -17,8 +17,8 @@
  *   window gets focus back.
  */
 
-import { isElementLocked, type ElementId } from '@open-artifact/whiteboard-core';
-import { writeClipboardText } from '@open-artifact/editor-kit';
+import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { writeClipboardText } from '@openartifactsai/editor-kit';
 import { useAreaPick } from '../collab/area-pick.ts';
 import { boardLinkElement, boardLinkTarget, elementPageUrl, openBoardLink } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';

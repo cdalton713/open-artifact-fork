@@ -1,9 +1,9 @@
 // End-to-end test of a published Data dashboard's live data on the cloud host (`packages/host`), in Chrome.
 //
 // The real host on a free port (its app origin on `localhost`, each artifact on its own `*.content.localhost` origin)
-// and a real daemon (`open-artifact daemon run`, its own home and port) with the fake sales connector
+// and a real daemon (`open-artifacts daemon run`, its own home and port) with the fake sales connector
 // (`test-artifacts/test-connectors.mjs`). The owner signs in, links the daemon (approving the code in Chrome) and
-// publishes the `sales-and-signups` dashboard with `open-artifact publish <folder>`. Run without a terminal, that
+// publishes the `sales-and-signups` dashboard with `open-artifacts publish <folder>`. Run without a terminal, that
 // publishes the page without its rows and says so; the owner then publishes its data (the Share panel's "Publish its
 // data", here its route): the daemon runs the live queries on this computer and pushes the answers as saved rows.
 //
@@ -27,7 +27,7 @@ import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 
 const T = { timeout: 240000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'data', 'sales-and-signups');
 
 function skip() {
@@ -142,15 +142,15 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     const daemonPort = await freePort();
     const env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: daemonHome,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_HARNESS: 'cli',
-      OPEN_ARTIFACT_SESSION: 'e2e-data',
-      OPEN_ARTIFACT_CONNECTORS: writeTestConnectors(path.join(daemonHome, 'connectors')),
+      OPEN_ARTIFACTS_HOME: daemonHome,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HARNESS: 'cli',
+      OPEN_ARTIFACTS_SESSION: 'e2e-data',
+      OPEN_ARTIFACTS_CONNECTORS: writeTestConnectors(path.join(daemonHome, 'connectors')),
       SALES_MCP_BONUS_FILE: bonus,
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR']) delete env[name];
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(daemonPort)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -189,7 +189,7 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     //    its rows, and the command says how to add them. The owner then publishes its data, as the Share panel does.
     const folder = path.join(workspace, 'sales-and-signups');
     fs.cpSync(SAMPLE, folder, { recursive: true, filter: src => !/[\\/](_agent|history|data)([\\/]|$)/.test(src.slice(SAMPLE.length)) });
-    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifact://type/data' })]);
+    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifacts://type/data' })]);
     assert.equal(adopted.code, 0, adopted.stdout + adopted.stderr);
     const id = /art_[0-9a-z]+/.exec(JSON.parse(adopted.stdout).url)?.[0];
     assert.ok(id, adopted.stdout);
@@ -201,7 +201,7 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     await sleep(1000);
     assert.equal(fs.existsSync(path.join(folder, 'db', 'data', 'live.json')), false, 'rows were taken without the owner’s word');
     const daemonState = JSON.parse(fs.readFileSync(path.join(daemonHome, 'daemon.json'), 'utf8'));
-    const confirmed = await fetch(`${daemonState.url}/api/open-artifact.artifacts.data`, {
+    const confirmed = await fetch(`${daemonState.url}/api/open-artifacts.artifacts.data`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${daemonState.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, publish: true }),

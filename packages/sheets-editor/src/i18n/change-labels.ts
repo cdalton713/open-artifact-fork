@@ -1,5 +1,5 @@
 import type { NumberFormatChoice } from '../format/number-format-choices.ts';
-import type { Color, HorizontalAlignment, NumberFormat, Underline, VerticalAlignment, Wrap } from '@open-artifact/sheets-core';
+import type { Color, HorizontalAlignment, NumberFormat, Underline, VerticalAlignment, Wrap } from '@openartifactsai/sheets-core';
 import type {
   DropdownClearedCellsOffer,
   DropdownOptionDeletedOffer,

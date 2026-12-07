@@ -11,7 +11,7 @@ import {
   type Parameters,
   type QuerySource,
   type SqlQuoteMode,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { stableStringify } from '../data/util.ts';
 import { ONLY_QUERY_ARGS_MESSAGE, notValidJsonMessage, nothingSetsMessage } from './words.ts';
 

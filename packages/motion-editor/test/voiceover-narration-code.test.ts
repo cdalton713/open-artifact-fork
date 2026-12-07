@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FilmModule } from '@open-artifact/motion-core';
+import type { FilmModule } from '@openartifactsai/motion-core';
 import {
   findNarrationCode,
   hasNarrationCode,

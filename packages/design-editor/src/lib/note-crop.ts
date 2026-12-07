@@ -6,7 +6,7 @@
  * rectangle in the note's own (unrotated) space.
  */
 
-import { cleanCrop, MAX_CROP_ZOOM, UNCROPPED, type NoteCrop } from '@open-artifact/design-core';
+import { cleanCrop, MAX_CROP_ZOOM, UNCROPPED, type NoteCrop } from '@openartifactsai/design-core';
 
 /** A number as CSS percent, at most 4 places. */
 function percent(value: number): string {

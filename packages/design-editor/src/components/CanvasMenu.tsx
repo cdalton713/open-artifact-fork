@@ -5,8 +5,8 @@
 
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useMemo, type ReactElement } from 'react';
-import { cn } from '@open-artifact/ui';
-import { boardsOnPage, notesOnPage, unlockedObjects } from '@open-artifact/design-core';
+import { cn } from '@openartifactsai/ui';
+import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import {
@@ -30,9 +30,9 @@ import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
 import { StackingItems } from './StackingItems.tsx';
-import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@open-artifact/editor-kit/react';
+import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
-import { resolveElement } from '@open-artifact/dc';
+import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { describeElement } from '../lib/outline.ts';
 

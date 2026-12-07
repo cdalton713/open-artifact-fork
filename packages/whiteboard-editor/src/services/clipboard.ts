@@ -53,7 +53,7 @@ import {
   type BoardElement,
   type ElementId,
   type ShapeElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
 import { modKey } from '../lib/tools.ts';

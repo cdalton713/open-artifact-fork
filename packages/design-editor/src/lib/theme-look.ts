@@ -1,5 +1,5 @@
-import { attributeValue, setStyle, styleMap, type Splice, type TemplateModel } from '@open-artifact/dc';
-import { parseHex } from '@open-artifact/design-system-core';
+import { attributeValue, setStyle, styleMap, type Splice, type TemplateModel } from '@openartifactsai/dc';
+import { parseHex } from '@openartifactsai/design-system-core';
 
 export interface ThemeLook {
   id: string;

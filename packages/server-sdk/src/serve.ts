@@ -1,8 +1,8 @@
 /**
  * `serve()`: the skeleton of a type server. One process per type, started by
- * the daemon through `entry.start` (or by hand). It listens on `OPEN_ARTIFACT_PORT` (or
- * a free port), prints the {@link ReadyLine}, answers the daemon's `/__open-artifact/*`
- * routes behind `Bearer OPEN_ARTIFACT_SECRET`, and hands every request under
+ * the daemon through `entry.start` (or by hand). It listens on `OPEN_ARTIFACTS_PORT` (or
+ * a free port), prints the {@link ReadyLine}, answers the daemon's `/__open-artifacts/*`
+ * routes behind `Bearer OPEN_ARTIFACTS_SECRET`, and hands every request under
  * `/<kind>/<token>/` to that artifact's {@link Site}.
  *
  * A type plugs in with `mountSite(root, context)`, which returns a
@@ -18,12 +18,15 @@ import { hostname } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { threadId } from 'node:worker_threads';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import {
-  OPEN_ARTIFACT_PROTOCOL,
-  OpenArtifactError,
+  OPEN_ARTIFACTS_PROTOCOL,
+  OpenArtifactsError,
   TYPE_SERVER_ROUTES,
+  adoptLegacyRequest,
+  currentActionName,
   errorBody,
+  withLegacyMarker,
   type ArtifactTypeManifest,
   type CloseRequest,
   type ManifestHostHints,
@@ -37,14 +40,14 @@ import {
   type TypeServerHealth,
   type WakeRequestItem,
   type WakeThread,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { TypeApi } from './daemon.ts';
 import { LanNetwork, type SiteNetwork } from './lan.ts';
 import { acceptWebSocket, type WebSocketConnection } from './ws.ts';
 import { sendArchive } from './zip.ts';
 
 /** Protocol version this SDK speaks. */
-export const PROTOCOL = OPEN_ARTIFACT_PROTOCOL;
+export const PROTOCOL = OPEN_ARTIFACTS_PROTOCOL;
 
 /** File a mounted artifact's folder gets, naming the server that serves it. */
 export const STATE_FILE = '.artifact-server.json';
@@ -71,9 +74,9 @@ export interface SiteShare {
   readonly listening?: boolean;
   /** Restores the saved sharing state after mounting; `open` is whether to open listeners right away. */
   start?(open: boolean): unknown;
-  /** `GET /__open-artifact/share?id=`: the sharing state. */
+  /** `GET /__open-artifacts/share?id=`: the sharing state. */
   shareView?(): ShareView | Promise<ShareView>;
-  /** `POST /__open-artifact/share`: changes sharing; answers the new state. */
+  /** `POST /__open-artifacts/share`: changes sharing; answers the new state. */
   share?(action: Omit<ShareRequest, 'id'> & Record<string, unknown>): ShareView | Promise<ShareView>;
   /** The share links: `linkRole(token)` is truthy when `/s/<token>` is one of this site's links. */
   sharing?: { linkRole?(token: string): unknown };
@@ -161,7 +164,7 @@ export interface ArtifactRef {
   site: Site;
 }
 
-/** A named operation the agent can call (`POST /__open-artifact/actions/<name>`). */
+/** A named operation the agent can call (`POST /__open-artifacts/actions/<name>`). */
 export interface ServerAction {
   /** Shown in the action list: one line, what it does. */
   title?: string;
@@ -169,14 +172,14 @@ export interface ServerAction {
   description?: string;
   /** `read`: changes nothing. `write` (the default): changes the artifact. */
   effect?: 'read' | 'write';
-  /** Left out of `GET /__open-artifact/actions` (reserved `open-artifact.*` actions). */
+  /** Left out of `GET /__open-artifacts/actions` (reserved `open-artifacts.*` actions). */
   hidden?: boolean;
   /** JSON schema of `args`, for the list. */
   schema?: unknown;
   /**
    * A long action: the call answers `{task, pending: true}` at once, the
    * action runs on, and its answer (or error) goes to the daemon through
-   * `open-artifact.type.task`, which hands it to the calling session. Without a daemon
+   * `open-artifacts.type.task`, which hands it to the calling session. Without a daemon
    * it runs like any other action.
    */
   long?: boolean;
@@ -192,7 +195,7 @@ export interface ActionTask {
   progress(fraction: number): void;
 }
 
-/** One entry of `GET /__open-artifact/actions`. */
+/** One entry of `GET /__open-artifacts/actions`. */
 export interface ActionInfo {
   name: string;
   title: string;
@@ -221,7 +224,7 @@ export interface ServerStateRecord {
   kind: string;
   startedAt: string;
   /** Artifact id. */
-  openArtifact: string;
+  openArtifacts: string;
 }
 
 // ---- helpers ---------------------------------------------------------------------------------------------------------
@@ -243,7 +246,7 @@ function readJsonBody(req: IncomingMessage, limit = 8 << 20): Promise<Record<str
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
-        reject(new OpenArtifactError('too_large', 'The request body is too large.', { status: 413 }));
+        reject(new OpenArtifactsError('too_large', 'The request body is too large.', { status: 413 }));
         req.destroy();
       } else chunks.push(chunk);
     });
@@ -253,9 +256,9 @@ function readJsonBody(req: IncomingMessage, limit = 8 << 20): Promise<Record<str
       try {
         const value = JSON.parse(text) as unknown;
         if (value && typeof value === 'object' && !Array.isArray(value)) resolvePromise(value as Record<string, unknown>);
-        else reject(new OpenArtifactError('invalid_argument', 'The body is not a JSON object.', { status: 400 }));
+        else reject(new OpenArtifactsError('invalid_argument', 'The body is not a JSON object.', { status: 400 }));
       } catch {
-        reject(new OpenArtifactError('invalid_argument', 'The body is not JSON.', { status: 400 }));
+        reject(new OpenArtifactsError('invalid_argument', 'The body is not JSON.', { status: 400 }));
       }
     });
     req.on('error', reject);
@@ -365,31 +368,31 @@ export interface TypeLibrary {
   /** What the artifact holds. */
   readInfo?(target: string): unknown;
   /**
-   * `open-artifact.db.read`: the whole store, a collection or a document. `options`
+   * `open-artifacts.db.read`: the whole store, a collection or a document. `options`
    * (`query`, `limit`, `cursor`) as the agent gave them; see DbStore.readDb.
    */
   readDb?(root: string, path?: string, options?: { query?: unknown; limit?: unknown; cursor?: unknown }): unknown;
-  /** `open-artifact.db.write`: a batch of writes; `requireIfMatch` as DbStore.writeDb takes it. */
+  /** `open-artifacts.db.write`: a batch of writes; `requireIfMatch` as DbStore.writeDb takes it. */
   writeDb?(root: string, writes: unknown[], options?: { requireIfMatch?: boolean }): unknown;
-  /** `open-artifact.comments.read`: open threads (`all`: resolved too). */
+  /** `open-artifacts.comments.read`: open threads (`all`: resolved too). */
   commentThreads?(root: string, all: boolean): unknown;
-  /** `open-artifact.comments.reply`. */
+  /** `open-artifacts.comments.reply`. */
   replyComment?(root: string, threadId: string, text: string, resolve: boolean): unknown;
-  /** `open-artifact.comments.resolve`. */
+  /** `open-artifacts.comments.resolve`. */
   resolveComment?(root: string, threadId: string, reopen: boolean): unknown;
 }
 
 const stringArg = (args: Record<string, unknown>, name: string): string => {
   const value = args[name];
-  if (typeof value !== 'string' || !value) throw new OpenArtifactError('invalid_argument', `args.${name} must be a non-empty string.`, { status: 400 });
+  if (typeof value !== 'string' || !value) throw new OpenArtifactsError('invalid_argument', `args.${name} must be a non-empty string.`, { status: 400 });
   return value;
 };
 
 /**
  * The agent's operations on an artifact through a type library: `check`,
- * `upload` and `info` for the agent's `call`, and the reserved `open-artifact.db.*` and
- * `open-artifact.comments.*` the ArtifactData and ArtifactComments tools use. `config`
- * is the type's `open-artifact` block (`style`, `projectDir`).
+ * `upload` and `info` for the agent's `call`, and the reserved `open-artifacts.db.*` and
+ * `open-artifacts.comments.*` the ArtifactData and ArtifactComments tools use. `config`
+ * is the type's `open-artifacts` block (`style`, `projectDir`).
  */
 export function libraryActions(lib: TypeLibrary, config: ManifestHostHints = {}): Record<string, ServerAction> {
   const style = config.style ?? 'root';
@@ -405,7 +408,7 @@ export function libraryActions(lib: TypeLibrary, config: ManifestHostHints = {})
       title: 'Add a file (args.file: an absolute path; name, group)',
       run: async ({ root }, args) => {
         const file = args.file;
-        if (typeof file !== 'string' || !isAbsolute(file)) throw new OpenArtifactError('invalid_argument', 'upload: args.file is an absolute path.', { status: 400 });
+        if (typeof file !== 'string' || !isAbsolute(file)) throw new OpenArtifactsError('invalid_argument', 'upload: args.file is an absolute path.', { status: 400 });
         const name = typeof args.name === 'string' && args.name ? args.name : basename(file);
         if (style === 'project') return { upload: await upload(target(root), new Uint8Array(readFileSync(file)), name, args.group) };
         return { upload: await upload(target(root), file, name) };
@@ -419,28 +422,28 @@ export function libraryActions(lib: TypeLibrary, config: ManifestHostHints = {})
   if (typeof lib.readDb === 'function' && typeof lib.writeDb === 'function') {
     const readDb = lib.readDb.bind(lib);
     const writeDb = lib.writeDb.bind(lib);
-    actions['open-artifact.db.read'] = {
+    actions['open-artifacts.db.read'] = {
       hidden: true,
       run: ({ root }, args) => readDb(root, typeof args.path === 'string' && args.path ? args.path : undefined, { query: args.query, limit: args.limit, cursor: args.cursor }),
     };
-    actions['open-artifact.db.write'] = {
+    actions['open-artifacts.db.write'] = {
       hidden: true,
       run: async ({ root }, args) => ({ writes: await writeDb(root, Array.isArray(args.writes) ? args.writes : [], { requireIfMatch: args.require_if_match === true }) }),
     };
   }
   if (typeof lib.commentThreads === 'function') {
     const threads = lib.commentThreads.bind(lib);
-    actions['open-artifact.comments.read'] = { hidden: true, run: async ({ root }, args) => ({ threads: await threads(root, !!args.all) }) };
+    actions['open-artifacts.comments.read'] = { hidden: true, run: async ({ root }, args) => ({ threads: await threads(root, !!args.all) }) };
     if (typeof lib.replyComment === 'function') {
       const reply = lib.replyComment.bind(lib);
-      actions['open-artifact.comments.reply'] = {
+      actions['open-artifacts.comments.reply'] = {
         hidden: true,
         run: async ({ root }, args) => ({ thread: await reply(root, stringArg(args, 'thread_id'), stringArg(args, 'text'), !!args.resolve) }),
       };
     }
     if (typeof lib.resolveComment === 'function') {
       const resolveComment = lib.resolveComment.bind(lib);
-      actions['open-artifact.comments.resolve'] = {
+      actions['open-artifacts.comments.resolve'] = {
         hidden: true,
         run: async ({ root }, args) => ({ thread: await resolveComment(root, stringArg(args, 'thread_id'), !!args.reopen) }),
       };
@@ -449,8 +452,8 @@ export function libraryActions(lib: TypeLibrary, config: ManifestHostHints = {})
   return actions;
 }
 
-/** The type's `artifact-type.json`, read from `dir` (default `OPEN_ARTIFACT_TYPE_DIR`); `{}` when there is none. */
-export function typeManifest(dir: string | undefined = process.env.OPEN_ARTIFACT_TYPE_DIR): ArtifactTypeManifest {
+/** The type's `artifact-type.json`, read from `dir` (default `OPEN_ARTIFACTS_TYPE_DIR`); `{}` when there is none. */
+export function typeManifest(dir: string | undefined = process.env.OPEN_ARTIFACTS_TYPE_DIR): ArtifactTypeManifest {
   if (!dir) return {};
   try {
     const value = JSON.parse(readFileSync(join(dir, 'artifact-type.json'), 'utf8')) as unknown;
@@ -466,21 +469,21 @@ export function typeManifest(dir: string | undefined = process.env.OPEN_ARTIFACT
 export interface TypeServerOptions {
   /** Mounts one artifact folder; returns its site. */
   mountSite(root: string, context: SiteContext): Site | Promise<Site>;
-  /** Named actions (`POST /__open-artifact/actions/<name>`). */
+  /** Named actions (`POST /__open-artifacts/actions/<name>`). */
   actions?: Record<string, ServerAction>;
-  /** `GET /__open-artifact/summary?id=`. */
+  /** `GET /__open-artifacts/summary?id=`. */
   summary?(artifact: { id: string; root: string }): SummaryResult | Promise<SummaryResult>;
-  /** Type id (default `OPEN_ARTIFACT_TYPE`, else `type`). */
+  /** Type id (default `OPEN_ARTIFACTS_TYPE`, else `type`). */
   type?: string;
-  /** Version reported by `/__open-artifact/health` (default `0`). */
+  /** Version reported by `/__open-artifacts/health` (default `0`). */
   version?: string;
-  /** Port to listen on (default `OPEN_ARTIFACT_PORT`, else any free one). */
+  /** Port to listen on (default `OPEN_ARTIFACTS_PORT`, else any free one). */
   port?: number;
   /** Address to listen on (default `127.0.0.1`). */
   host?: string;
-  /** Bearer secret of `/__open-artifact/*` (default `OPEN_ARTIFACT_SECRET`); `null` turns the check off. */
+  /** Bearer secret of `/__open-artifacts/*` (default `OPEN_ARTIFACTS_SECRET`); `null` turns the check off. */
   secret?: string | null;
-  /** Idle time after which unused sites unmount and the process exits, ms (default `OPEN_ARTIFACT_SERVER_IDLE_MS`, else 15 min; 0: never). */
+  /** Idle time after which unused sites unmount and the process exits, ms (default `OPEN_ARTIFACTS_SERVER_IDLE_MS`, else 15 min; 0: never). */
   idleMs?: number;
   /** Called when the whole server has been idle for `idleMs` (default: close and exit). */
   onIdle?: () => void;
@@ -496,7 +499,7 @@ export interface TypeServerOptions {
    */
   contentHosts?: boolean;
   /**
-   * Answers `GET|HEAD /__open-artifact/archive?id=`: the open artifact's folder as a zip, in the shape and with the
+   * Answers `GET|HEAD /__open-artifacts/archive?id=`: the open artifact's folder as a zip, in the shape and with the
    * path rules of the type server's (`zip.ts`, `sendArchive`). frame-host turns it on.
    */
   archive?: boolean;
@@ -511,11 +514,11 @@ interface Mounted extends ArtifactRef {
   lastUsed: number;
 }
 
-/** A type server built on the SDK: the `/__open-artifact/*` routes plus routing to each artifact's site. */
+/** A type server built on the SDK: the `/__open-artifacts/*` routes plus routing to each artifact's site. */
 export class TypeServer {
   /** Type id. */
   readonly type: string;
-  /** Version reported by `/__open-artifact/health`. */
+  /** Version reported by `/__open-artifacts/health`. */
   readonly version: string;
   /** The Type API client. */
   readonly daemon: TypeApi;
@@ -542,12 +545,12 @@ export class TypeServer {
   constructor(options: TypeServerOptions) {
     if (typeof options?.mountSite !== 'function') throw new TypeError('serve() needs mountSite(root, context).');
     this.options = options;
-    this.type = options.type ?? process.env.OPEN_ARTIFACT_TYPE ?? 'type';
+    this.type = options.type ?? process.env.OPEN_ARTIFACTS_TYPE ?? 'type';
     this.version = options.version ?? '0';
-    this.secret = options.secret !== undefined ? options.secret : process.env.OPEN_ARTIFACT_SECRET || null;
+    this.secret = options.secret !== undefined ? options.secret : process.env.OPEN_ARTIFACTS_SECRET || null;
     this.daemon = options.daemon ?? new TypeApi();
     this.log = options.log ?? ((line) => process.stderr.write(`[${new Date().toISOString()}] ${line}\n`));
-    this.idleMs = options.idleMs ?? Number(process.env.OPEN_ARTIFACT_SERVER_IDLE_MS ?? 15 * 60_000);
+    this.idleMs = options.idleMs ?? Number(process.env.OPEN_ARTIFACTS_SERVER_IDLE_MS ?? 15 * 60_000);
     this.server = this.makeServer();
     this.lan = new LanNetwork({
       port: () => this.port,
@@ -581,7 +584,7 @@ export class TypeServer {
 
   /** Listens on the configured port, or any free one when it is taken. */
   async listen(): Promise<this> {
-    const want = this.options.port ?? Number(process.env.OPEN_ARTIFACT_PORT || 0);
+    const want = this.options.port ?? Number(process.env.OPEN_ARTIFACTS_PORT || 0);
     const host = this.options.host ?? '127.0.0.1';
     try {
       this.port = await listenOn(this.server, want, host);
@@ -598,7 +601,8 @@ export class TypeServer {
 
   /** The line the daemon waits for, with the protocol version and type for logs. */
   readyLine(): ReadyLine & { protocol: number; type: string } {
-    return { openArtifact: 'ready', url: `${this.origin}/`, protocol: PROTOCOL, type: this.type };
+    // Both markers: a daemon from before the rename may start this server and waits for `openArtifact: 'ready'`.
+    return withLegacyMarker({ openArtifacts: 'ready', url: `${this.origin}/`, protocol: PROTOCOL, type: this.type });
   }
 
   /** Prints the ready line to `out` (default stdout). */
@@ -656,9 +660,9 @@ export class TypeServer {
   /** Mounts an artifact (or finds it mounted); idempotent. */
   async open(request: Partial<OpenRequest>): Promise<ArtifactRef & { page: string }> {
     const { id, root, title } = request;
-    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new OpenArtifactError('invalid_argument', 'open needs an artifact id.', { status: 400 });
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new OpenArtifactsError('invalid_argument', 'open needs an artifact id.', { status: 400 });
     if (typeof root !== 'string' || !isAbsolute(root)) {
-      throw new OpenArtifactError('invalid_argument', 'open needs the artifact root (an absolute path).', { status: 400 });
+      throw new OpenArtifactsError('invalid_argument', 'open needs the artifact root (an absolute path).', { status: 400 });
     }
     const have = this.byId.get(id);
     const identity = request.workspaceDirectory;
@@ -678,7 +682,7 @@ export class TypeServer {
   }
 
   private async mount(id: string, root: string, title: string | undefined, workspace?: WorkspaceDirectory): Promise<Mounted> {
-    if (!existsSync(root)) throw new OpenArtifactError('not_found', `The folder ${root} is gone.`, { status: 404 });
+    if (!existsSync(root)) throw new OpenArtifactsError('not_found', `The folder ${root} is gone.`, { status: 404 });
     const logPath = join(root, LOG_FILE);
     const log = (line: string): void => {
       try {
@@ -701,7 +705,7 @@ export class TypeServer {
     }
     const wake = async (body: Parameters<TypeApi['wake']>[1]): Promise<TypeApiWakeResult> => {
       const out = await this.daemon.wake(id, body);
-      if (out.status === 'failed') throw new OpenArtifactError('daemon_failed', 'The agent could not be reached.');
+      if (out.status === 'failed') throw new OpenArtifactsError('daemon_failed', 'The agent could not be reached.');
       return out;
     };
     const site = await this.options.mountSite(root, {
@@ -717,13 +721,13 @@ export class TypeServer {
       ...(agentWakesIdle === false ? { agentWakesIdle } : {}),
       contentOrigin: this.options.contentHosts && CONTENT_HOST.test(`${id}.frame.localhost:${this.port}`) ? `http://${id}.frame.localhost:${this.port}` : null,
       open: async () => {
-        throw new OpenArtifactError('unsupported', 'Opening another folder from a page is not supported here.');
+        throw new OpenArtifactsError('unsupported', 'Opening another folder from a page is not supported here.');
       },
     });
     const other = this.byPage.get(site.page);
     if (other) {
       site.close();
-      throw new OpenArtifactError('conflict', `${other.root} is already open at ${site.page}.`, { status: 409 });
+      throw new OpenArtifactsError('conflict', `${other.root} is already open at ${site.page}.`, { status: 409 });
     }
     const entry: Mounted = { id, root, title: title ?? '', site, page: site.page, workspace, streams: 0, lastUsed: Date.now() };
     this.byId.set(id, entry);
@@ -743,14 +747,14 @@ export class TypeServer {
         root,
         kind: site.page.split('/')[1] ?? '',
         startedAt: new Date().toISOString(),
-        openArtifact: id,
+        openArtifacts: id,
       };
       writeFileSync(join(root, STATE_FILE), `${JSON.stringify(record, null, 2)}\n`);
     } catch {
       // Tools looking for this server will not find it; the page still works.
     }
     this.log(`mounted ${id} at ${site.page}`);
-    log(`serving ${root} at ${this.origin}${site.page} (open-artifact type server ${this.type})`);
+    log(`serving ${root} at ${this.origin}${site.page} (open-artifacts type server ${this.type})`);
     return entry;
   }
 
@@ -798,7 +802,7 @@ export class TypeServer {
 
   private requireAuthorized(entry: Mounted): void {
     if (entry.workspace && entry.workspace.resolve(entry.root) !== entry.root) {
-      throw new OpenArtifactError('not_granted', 'The authorized artifact directory changed.', { status: 403 });
+      throw new OpenArtifactsError('not_granted', 'The authorized artifact directory changed.', { status: 403 });
     }
   }
 
@@ -838,8 +842,10 @@ export class TypeServer {
       await site.content(req, res);
       return;
     }
+    // A daemon from before the rename asks `/__open-artifact/*`: the same routes.
+    adoptLegacyRequest(req);
     const url = new URL(req.url ?? '/', 'http://local');
-    if (url.pathname.startsWith('/__open-artifact/')) return this.openArtifactRoute(req, res, url);
+    if (url.pathname.startsWith('/__open-artifacts/')) return this.openArtifactsRoute(req, res, url);
     return this.siteRequest(req, res, url);
   }
 
@@ -869,21 +875,21 @@ export class TypeServer {
   }
 
   /** The daemon's routes: from this computer, with the secret, never from a page. */
-  private async openArtifactRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  private async openArtifactsRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const granted =
       isLoopback(req.socket.remoteAddress) &&
       (!this.secret || req.headers.authorization === `Bearer ${this.secret}`) &&
       req.headers.origin === undefined;
     if (!granted) {
       req.resume();
-      return sendJson(res, 401, { code: 'unauthorized', message: "The /__open-artifact/* routes are the Open Artifact daemon's." });
+      return sendJson(res, 401, { code: 'unauthorized', message: "The /__open-artifacts/* routes are the Open Artifacts daemon's." });
     }
     const path = url.pathname;
     if (path === TYPE_SERVER_ROUTES.archive && this.options.archive) {
       const entry = this.byId.get(url.searchParams.get('id') ?? '');
       if (!entry) {
         req.resume();
-        return sendJson(res, 404, { code: 'not_found', message: `${url.searchParams.get('id')} is not open here.`, fix: 'Open it first (/__open-artifact/open).' });
+        return sendJson(res, 404, { code: 'not_found', message: `${url.searchParams.get('id')} is not open here.`, fix: 'Open it first (/__open-artifacts/open).' });
       }
       this.requireAuthorized(entry);
       entry.lastUsed = Date.now();
@@ -893,15 +899,16 @@ export class TypeServer {
     const body = get ? {} : await readJsonBody(req);
     const artifact = (id: unknown): Mounted => {
       const entry = this.byId.get(String(id ?? ''));
-      if (!entry) throw new OpenArtifactError('not_found', `${String(id)} is not open here.`, { status: 404, fix: 'Open it first (/__open-artifact/open).' });
+      if (!entry) throw new OpenArtifactsError('not_found', `${String(id)} is not open here.`, { status: 404, fix: 'Open it first (/__open-artifacts/open).' });
       this.requireAuthorized(entry);
       entry.lastUsed = Date.now();
       return entry;
     };
 
     if (path === TYPE_SERVER_ROUTES.health) {
-      const health: TypeServerHealth = { openArtifact: 1, type: this.type, version: this.version, open: this.byId.size };
-      return sendJson(res, 200, health);
+      const health: TypeServerHealth = { openArtifacts: 1, type: this.type, version: this.version, open: this.byId.size };
+      // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+      return sendJson(res, 200, withLegacyMarker(health));
     }
     if (path === TYPE_SERVER_ROUTES.open && !get) {
       const entry = await this.open(body as Partial<OpenRequest>);
@@ -917,7 +924,7 @@ export class TypeServer {
       const entry = artifact(get ? url.searchParams.get('id') : body.id);
       const share = entry.site.share;
       if (!share || typeof share.shareView !== 'function' || typeof share.share !== 'function') {
-        throw new OpenArtifactError('unsupported', `${this.type} pages cannot be shared.`, { status: 409 });
+        throw new OpenArtifactsError('unsupported', `${this.type} pages cannot be shared.`, { status: 409 });
       }
       if (get) return sendJson(res, 200, await share.shareView());
       const { id: _id, ...action } = body;
@@ -937,9 +944,10 @@ export class TypeServer {
       return sendJson(res, 200, { actions });
     }
     if (path.startsWith(TYPE_SERVER_ROUTES.actions) && !get) {
-      const name = decodeURIComponent(path.slice(TYPE_SERVER_ROUTES.actions.length));
+      // A daemon from before the rename calls the reserved actions by their older names (`open-artifact.db.read`).
+      const name = currentActionName(decodeURIComponent(path.slice(TYPE_SERVER_ROUTES.actions.length)));
       const action = Object.hasOwn(this.options.actions ?? {}, name) ? this.options.actions![name] : undefined;
-      if (!action) throw new OpenArtifactError('unknown_action', `${this.type} has no action ${name}.`, { status: 404 });
+      if (!action) throw new OpenArtifactsError('unknown_action', `${this.type} has no action ${name}.`, { status: 404 });
       const entry = artifact(body.id);
       const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? (body.args as Record<string, unknown>) : {};
       const ref = { id: entry.id, root: entry.root, title: entry.title, site: entry.site };
@@ -954,7 +962,7 @@ export class TypeServer {
     return sendJson(res, 404, { code: 'not_found', message: `No route ${path}.` });
   }
 
-  /** Starts a long action and answers with its task; the end goes to the daemon (`open-artifact.type.task`). */
+  /** Starts a long action and answers with its task; the end goes to the daemon (`open-artifacts.type.task`). */
   private runLong(name: string, action: ServerAction, ref: ArtifactRef, args: Record<string, unknown>): { task: string; pending: true; note: string } {
     const task = `task_${randomBytes(8).toString('hex')}`;
     const report = (body: Parameters<TypeApi['task']>[1]): Promise<void> =>

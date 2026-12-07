@@ -10,7 +10,7 @@
  * other change.
  */
 
-import type { HistoryCapability } from '@open-artifact/runtime';
+import type { HistoryCapability } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 /** What an editor tells history. `P` is its loaded preview of one version. */

@@ -1,11 +1,11 @@
 /*
- * Open Artifact UI theme.
+ * Open Artifacts UI theme.
  *
  * Tailwind CSS v4 with a small set of semantic color tokens. Components use
  * the semantic names (`bg-surface`, `text-fg-muted`, `border-line`…) only,
  * so light and dark themes are just two sets of variable values.
  *
- * Apps import this file once: `@import "@open-artifact/ui/styles.css";`.
+ * Apps import this file once: `@import "@openartifactsai/ui/styles.css";`.
  */
 @import "tailwindcss";
 @import "./theme.css";
@@ -16,64 +16,64 @@
 /* Light theme (default). */
 :root {
   color-scheme: light;
-  --open-artifact-canvas: #f2f2f0;
-  --open-artifact-surface: #ffffff;
-  --open-artifact-surface-2: #f7f7f5;
-  --open-artifact-hover: rgb(0 0 0 / 0.05);
-  --open-artifact-line: rgb(0 0 0 / 0.1);
-  --open-artifact-line-strong: rgb(0 0 0 / 0.2);
-  --open-artifact-fg: #1c1c1a;
-  --open-artifact-fg-muted: #5c5c57;
-  --open-artifact-fg-subtle: #8a8a84;
-  --open-artifact-accent: #2563eb;
-  --open-artifact-accent-fg: #ffffff;
-  --open-artifact-accent-soft: rgb(37 99 235 / 0.12);
-  --open-artifact-danger: #c2410c;
-  --open-artifact-warning: #b45309;
-  --open-artifact-success: #15803d;
-  --open-artifact-select: #2563eb;
+  --open-artifacts-canvas: #f2f2f0;
+  --open-artifacts-surface: #ffffff;
+  --open-artifacts-surface-2: #f7f7f5;
+  --open-artifacts-hover: rgb(0 0 0 / 0.05);
+  --open-artifacts-line: rgb(0 0 0 / 0.1);
+  --open-artifacts-line-strong: rgb(0 0 0 / 0.2);
+  --open-artifacts-fg: #1c1c1a;
+  --open-artifacts-fg-muted: #5c5c57;
+  --open-artifacts-fg-subtle: #8a8a84;
+  --open-artifacts-accent: #2563eb;
+  --open-artifacts-accent-fg: #ffffff;
+  --open-artifacts-accent-soft: rgb(37 99 235 / 0.12);
+  --open-artifacts-danger: #c2410c;
+  --open-artifacts-warning: #b45309;
+  --open-artifacts-success: #15803d;
+  --open-artifacts-select: #2563eb;
 }
 
 /* Dark theme: follows the system unless a page pins `data-theme`. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --open-artifact-canvas: #1a1a19;
-    --open-artifact-surface: #242423;
-    --open-artifact-surface-2: #2c2c2a;
-    --open-artifact-hover: rgb(255 255 255 / 0.07);
-    --open-artifact-line: rgb(255 255 255 / 0.1);
-    --open-artifact-line-strong: rgb(255 255 255 / 0.2);
-    --open-artifact-fg: #ededeb;
-    --open-artifact-fg-muted: #a8a8a3;
-    --open-artifact-fg-subtle: #7c7c77;
-    --open-artifact-accent: #60a5fa;
-    --open-artifact-accent-fg: #0b1220;
-    --open-artifact-accent-soft: rgb(96 165 250 / 0.16);
-    --open-artifact-danger: #fb923c;
-    --open-artifact-warning: #fbbf24;
-    --open-artifact-success: #4ade80;
-    --open-artifact-select: #60a5fa;
+    --open-artifacts-canvas: #1a1a19;
+    --open-artifacts-surface: #242423;
+    --open-artifacts-surface-2: #2c2c2a;
+    --open-artifacts-hover: rgb(255 255 255 / 0.07);
+    --open-artifacts-line: rgb(255 255 255 / 0.1);
+    --open-artifacts-line-strong: rgb(255 255 255 / 0.2);
+    --open-artifacts-fg: #ededeb;
+    --open-artifacts-fg-muted: #a8a8a3;
+    --open-artifacts-fg-subtle: #7c7c77;
+    --open-artifacts-accent: #60a5fa;
+    --open-artifacts-accent-fg: #0b1220;
+    --open-artifacts-accent-soft: rgb(96 165 250 / 0.16);
+    --open-artifacts-danger: #fb923c;
+    --open-artifacts-warning: #fbbf24;
+    --open-artifacts-success: #4ade80;
+    --open-artifacts-select: #60a5fa;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --open-artifact-canvas: #1a1a19;
-  --open-artifact-surface: #242423;
-  --open-artifact-surface-2: #2c2c2a;
-  --open-artifact-hover: rgb(255 255 255 / 0.07);
-  --open-artifact-line: rgb(255 255 255 / 0.1);
-  --open-artifact-line-strong: rgb(255 255 255 / 0.2);
-  --open-artifact-fg: #ededeb;
-  --open-artifact-fg-muted: #a8a8a3;
-  --open-artifact-fg-subtle: #7c7c77;
-  --open-artifact-accent: #60a5fa;
-  --open-artifact-accent-fg: #0b1220;
-  --open-artifact-accent-soft: rgb(96 165 250 / 0.16);
-  --open-artifact-danger: #fb923c;
-  --open-artifact-warning: #fbbf24;
-  --open-artifact-success: #4ade80;
-  --open-artifact-select: #60a5fa;
+  --open-artifacts-canvas: #1a1a19;
+  --open-artifacts-surface: #242423;
+  --open-artifacts-surface-2: #2c2c2a;
+  --open-artifacts-hover: rgb(255 255 255 / 0.07);
+  --open-artifacts-line: rgb(255 255 255 / 0.1);
+  --open-artifacts-line-strong: rgb(255 255 255 / 0.2);
+  --open-artifacts-fg: #ededeb;
+  --open-artifacts-fg-muted: #a8a8a3;
+  --open-artifacts-fg-subtle: #7c7c77;
+  --open-artifacts-accent: #60a5fa;
+  --open-artifacts-accent-fg: #0b1220;
+  --open-artifacts-accent-soft: rgb(96 165 250 / 0.16);
+  --open-artifacts-danger: #fb923c;
+  --open-artifacts-warning: #fbbf24;
+  --open-artifacts-success: #4ade80;
+  --open-artifacts-select: #60a5fa;
 }
 
 @layer base {
@@ -84,8 +84,8 @@
   }
   body {
     margin: 0;
-    background: var(--open-artifact-canvas);
-    color: var(--open-artifact-fg);
+    background: var(--open-artifacts-canvas);
+    color: var(--open-artifacts-fg);
     font-family: var(--font-sans);
     font-size: 13px;
     -webkit-font-smoothing: antialiased;

@@ -1,5 +1,5 @@
 // An agent puts a picture on a whiteboard through the daemon's tools, the way the board's skill tells it to: a real
-// daemon (`open-artifact daemon run`, from source) runs the built whiteboard, and every step is a tool call.
+// daemon (`open-artifacts daemon run`, from source) runs the built whiteboard, and every step is a tool call.
 //
 //  (a) `publish` with `file_path` and `asset` (no `files`) is refused with `invalid_argument`: the `fix` names the
 //      `upload` call, and nothing lands in the board's folder.
@@ -13,12 +13,12 @@ import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
-import { api, readDaemon } from '@open-artifact/harness-kit';
+import { api, readDaemon } from '@openartifactsai/harness-kit';
 import { until } from './lib/http.mjs';
 import { repoRoot, target, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const skip = fs.existsSync(path.join(target, 'whiteboard', 'scripts', 'cli.mjs')) ? false : 'not built (npm run build): whiteboard';
 
 function freePort() {
@@ -77,13 +77,13 @@ describe('an agent uploads a picture to a whiteboard through the daemon', { skip
     const env = {
       ...process.env,
       HOME: path.join(root, 'user-home'),
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_BUILTIN_TYPES: target,
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: target,
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
     };
-    for (const name of ['OPEN_ARTIFACT_USER_TYPES', 'OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_USER_TYPES', 'OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY']) delete env[name];
     fs.mkdirSync(env.HOME);
     ctx.log = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(ctx.port)], { env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -95,7 +95,7 @@ describe('an agent uploads a picture to a whiteboard through the daemon', { skip
     ctx.state = await readDaemon(ctx.home);
     ctx.caller = { harness: 'e2e', session: 'upload-1', workspace: ctx.workspace };
 
-    const board = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Picture board', folder: 'board', open: 'never' });
+    const board = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Picture board', folder: 'board', open: 'never' });
     assert.equal(board.error, undefined, JSON.stringify(board.error));
     ctx.board = board;
     const meta = await tool('ArtifactData', { action: 'update', url: board.url, path: 'board/meta', data: { title: 'Picture board' } });

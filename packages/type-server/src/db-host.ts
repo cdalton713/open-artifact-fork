@@ -1,7 +1,7 @@
 /**
  * The document store and comment threads of a db-backed type (the
  * Whiteboard): the page routes (`_api/db/*`, `_api/comments*`), the reserved
- * agent actions (`open-artifact.db.*`, `open-artifact.comments.*`) and the watcher that turns edits
+ * agent actions (`open-artifacts.db.*`, `open-artifacts.comments.*`) and the watcher that turns edits
  * made on disk into page events.
  *
  * Storage is server-sdk's: documents are JSON files at
@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import {
   DB_LIMITS,
   type CommentAuthor,
@@ -39,7 +39,7 @@ import {
   type DbWrite,
   type JsonRecord,
   type Role,
-} from '@open-artifact/runtime/capabilities';
+} from '@openartifactsai/runtime/capabilities';
 import {
   API,
   type CommentCreateRequest,
@@ -57,10 +57,10 @@ import {
   type DbWriteRequest,
   type DbWriteResponse,
   type ServerEvents,
-} from '@open-artifact/runtime/http-api';
-import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type CommentLock, type MessageReaction, type Thread } from '@open-artifact/server-sdk/comments';
-import type { WakeSender } from '@open-artifact/protocol';
-import { DB_DIR, DbStore, docPathsOf, docSha256, splitPath } from '@open-artifact/server-sdk/db';
+} from '@openartifactsai/runtime/http-api';
+import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type CommentLock, type MessageReaction, type Thread } from '@openartifactsai/server-sdk/comments';
+import type { WakeSender } from '@openartifactsai/protocol';
+import { DB_DIR, DbStore, docPathsOf, docSha256, splitPath } from '@openartifactsai/server-sdk/db';
 import { clearAsking, countEdits, resetEdits } from './agent.ts';
 import { HttpError, readJson, sendJson } from './http.ts';
 
@@ -787,18 +787,18 @@ export class DbHost {
   /* ---- the agent's reserved actions -------------------------------------- */
 
   /**
-   * Runs `open-artifact.db.read|write` and `open-artifact.comments.read|reply|resolve` (what the
+   * Runs `open-artifacts.db.read|write` and `open-artifacts.comments.read|reply|resolve` (what the
    * daemon's ArtifactData and ArtifactComments tools call). Writes are
    * reported to every open page as the agent's.
    */
   async runReserved(name: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!this.documents && name.startsWith('open-artifact.db.')) throw new HttpError(404, 'unknown_action', `No action ${name}: this type keeps no document store.`);
+    if (!this.documents && name.startsWith('open-artifacts.db.')) throw new HttpError(404, 'unknown_action', `No action ${name}: this type keeps no document store.`);
     switch (name) {
-      case 'open-artifact.db.read':
+      case 'open-artifacts.db.read':
         resetEdits(this.root);
         clearAsking(this.root);
         return guarded(() => this.db.readDb(typeof args.path === 'string' && args.path ? args.path : undefined, { query: args.query, limit: args.limit, cursor: args.cursor }));
-      case 'open-artifact.db.write': {
+      case 'open-artifacts.db.write': {
         const writes = Array.isArray(args.writes) ? args.writes : [];
         const problem = this.options.writesProblem?.(writes, (path) => {
           try {
@@ -830,18 +830,18 @@ export class DbHost {
         }
         return { writes: results };
       }
-      case 'open-artifact.comments.read':
+      case 'open-artifacts.comments.read':
         return {
           threads: this.comments.threads({ all: !!args.all }).map((thread, index) => agentView(thread, index + 1)),
           // A thread without `agent` was not sent to the agent: the daemon keeps the agent's replies off it.
           sent_tracked: true,
         };
-      case 'open-artifact.comments.reply': {
+      case 'open-artifacts.comments.reply': {
         const { thread } = await this.writeComment(() => this.comments.addMessage(args.thread_id, { ...AGENT_AUTHOR }, args.text, { resolve: !!args.resolve }));
         this.commentsChanged();
         return { thread: agentView(thread) };
       }
-      case 'open-artifact.comments.resolve': {
+      case 'open-artifacts.comments.resolve': {
         const thread = await this.writeComment(() => this.comments.setResolved(args.thread_id, !args.reopen, { ...AGENT_AUTHOR }));
         this.commentsChanged();
         return { thread: agentView(thread) };

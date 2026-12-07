@@ -15,9 +15,9 @@ description: >-
 
 A page artifact is a folder, `<root>`, whose `index.html` is the page: a whole HTML document, written by you. Files
 next to it (`app.js`, `style.css`, `images/logo.svg`) are served beside it, by relative URL. Nothing else is needed:
-no build step, no framework, no template. Open Artifact injects its runtime first in the page's `<head>`, so the page
-finds `window.openArtifact` ready when its own scripts run (`window.claude` is the same object, for a page written for
-claude.ai).
+no build step, no framework, no template. Open Artifacts injects its runtime first in the page's `<head>`, so the page
+finds `window.openArtifacts` ready when its own scripts run (`window.claude` is the same object, for a page written for
+claude.ai, and so is `window.openArtifact`, the name before the rename).
 
 Say "your page" to the person (or the word they use: tool, game, widget), and refer to it by its title, never by ids
 or folders.
@@ -27,7 +27,7 @@ or folders.
 1. **Create it**, declaring what the page will use:
 
    ```json
-   Artifact {"action": "publish", "type_url": "open-artifact://type/page", "title": "Team lunch poll",
+   Artifact {"action": "publish", "type_url": "open-artifacts://type/page", "title": "Team lunch poll",
              "capabilities": {"db": true}, "open": "after_first_write"}
    ```
 
@@ -48,7 +48,9 @@ or folders.
 
    The answer's `image` is the path of a PNG. `width` (320 to 3840, default 1440), `height` (240 to 2160, default
    900) and `scheme` (`light`, the default, or `dark`) are all optional: one narrow picture and one in the other
-   scheme catch most of what goes wrong (clipped text, a sideways scroll, a colour that vanishes). The snapshot only
+   scheme catch most of what goes wrong (clipped text, a sideways scroll, a colour that vanishes). With the picture
+   come `outline`, the page's landmarks in that view (place, size, type style, words), and `problems`, what a person
+   would see is wrong: script errors, sideways scrolling, text cut off by its box. Fix every problem it lists. The snapshot only
    reads: a page that writes when it loads shows that write refused in the picture, and nothing is stored. A page
    that has not drawn within 8 seconds is pictured with its "did not start" card. It needs Chrome, Chromium or Edge
    on this computer (`unsupported` otherwise: then ask the person to look).
@@ -94,7 +96,7 @@ In the page, ask for each one with `use`, and handle `null` (not declared, or no
 ```html
 <script>
   (async () => {
-    const db = await window.openArtifact.use('db');
+    const db = await window.openArtifacts.use('db');
     if (!db) return showOffline();
     const votes = db.collection('votes');
     votes.onSnapshot((snap) => render(snap.docs.map((d) => d.data())));
@@ -138,7 +140,7 @@ What each capability does here, and what does not work on this computer, is in
   from the page; do not edit it by hand while the page is open.
 - `<root>/_blobs/`: files people upload through `assets`.
 - `<root>/comments.json`: comment threads (`comments`); answer them with `ArtifactComments`.
-- `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifact:
+- `.artifact.json`, names starting with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts:
   never write them yourself.
 
 ## Rules for the page
@@ -146,15 +148,15 @@ What each capability does here, and what does not work on this computer, is in
 - One self-contained document. Inline your CSS and scripts, or put them in files beside it. Scripts and fonts from a
   CDN may not load: the page runs on its own origin, a site that hosts it loads them only from the CDNs its operator
   allows, and the person may be offline.
-- The page can replace itself: `(await window.openArtifact.use('artifact')).publish(html)` writes a new `index.html`, as long
+- The page can replace itself: `(await window.openArtifacts.use('artifact')).publish(html)` writes a new `index.html`, as long
   as nobody changed the page since this view loaded it (otherwise it is refused with `conflict`). Every open view then
   reloads, this one too. `publish({"notes.txt": "…"})` writes other files and leaves the view running.
-- `openArtifact` is a taken global name: a top-level `const`, `let`, `class` or `function openArtifact` in a classic script is a SyntaxError.
+- `openArtifacts` is a taken global name: a top-level `const`, `let`, `class` or `function openArtifacts` in a classic script is a SyntaxError.
 - Keep state that must last or be shared in `db`, not in `localStorage` (which stays in one browser, and can be
   empty or refuse). `localStorage` is for one reader's conveniences (a remembered tab, a draft): wrap it in
   `try`/`catch`, and let the page work without it.
 - Pages on this computer are private to the person until they share them. A page can go to a site (Node or Cloudflare) the person
-  publishes it to (`open-artifact publish`, the Share panel): there each viewer gets the level their role gives, and
+  publishes it to (`open-artifacts publish`, the Share panel): there each viewer gets the level their role gives, and
   `db` rules decide who writes what. A site that does not run pages refuses it with `unsupported`: say so.
 - Never make a page that impersonates a real person or organization, or one that collects passwords or payment
   details.

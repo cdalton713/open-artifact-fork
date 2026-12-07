@@ -3,7 +3,7 @@
  * viewer has had in sight is only written down, so its dot stays until the page is opened again; another window's
  * reads come in as it writes them.
  */
-import type { CommentThread } from '@open-artifact/runtime';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { docComments, myName } from './store.ts';
 import { freshReads, lookedAtTab, mergeReads, newestUnread, parseReads, type Reads, readThread, tabHasNews, trimReads, unreadSince } from './unread.ts';

@@ -14,7 +14,7 @@ import {
   type Film,
   type RetypedLine,
   type StoodRetypedSites,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 
 /** What the watcher reads of the film: its code and the retyped lines. */
 export interface WatchedFilm {

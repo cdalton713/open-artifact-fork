@@ -5,7 +5,7 @@
  * one undo step each.
  */
 
-import { noteFontSize, type CanvasNote, type NoteSize } from '@open-artifact/design-core';
+import { noteFontSize, type CanvasNote, type NoteSize } from '@openartifactsai/design-core';
 
 /** Keys to write on a note; `undefined` removes one. */
 export type NotePatch = Partial<Record<keyof CanvasNote, unknown>>;

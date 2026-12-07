@@ -104,8 +104,8 @@ export function createFind<M>(adapter: FindAdapter<M>): UseBoundStore<StoreApi<F
 /* -------------------------------------------------------------------------- */
 
 /** Highlight names: every match, and the one shown. */
-export const FIND_HIGHLIGHT = 'open-artifact-find';
-export const FIND_HIGHLIGHT_CURRENT = 'open-artifact-find-current';
+export const FIND_HIGHLIGHT = 'open-artifacts-find';
+export const FIND_HIGHLIGHT_CURRENT = 'open-artifacts-find-current';
 
 type HighlightRegistry = Map<string, unknown>;
 type HighlightCtor = new (...ranges: Range[]) => unknown;
@@ -124,9 +124,9 @@ function registry(win: Window | null | undefined): { highlights: HighlightRegist
 const HIGHLIGHT_CSS = `::highlight(${FIND_HIGHLIGHT}){background-color:rgb(250 204 21 / .45);color:inherit}::highlight(${FIND_HIGHLIGHT_CURRENT}){background-color:rgb(249 115 22 / .75);color:inherit}`;
 
 function installStyles(doc: Document): void {
-  if (doc.getElementById('open-artifact-find-styles')) return;
+  if (doc.getElementById('open-artifacts-find-styles')) return;
   const style = doc.createElement('style');
-  style.id = 'open-artifact-find-styles';
+  style.id = 'open-artifacts-find-styles';
   style.textContent = HIGHLIGHT_CSS;
   (doc.head ?? doc.documentElement).appendChild(style);
 }

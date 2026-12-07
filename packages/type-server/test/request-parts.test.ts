@@ -44,7 +44,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Thread } from '@open-artifact/server-sdk/comments';
+import type { Thread } from '@openartifactsai/server-sdk/comments';
 import { threadRequestText, threadUserText } from '../src/db-host.ts';
 import { createTypeServer, pending, type TypeServer } from '../src/index.ts';
 
@@ -103,7 +103,7 @@ describe('_api/comments/send with the person’s words and selection', () => {
   const line = { kind: 'line', label: 'The ferry leaves at nine.', count: 1, items: [{ id: 'b1', kind: 'block' }], text: 'The ferry leaves at nine.' };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-thread-parts-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-thread-parts-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><title>Whiteboard</title>');
@@ -149,7 +149,7 @@ describe('_api/comments/send with the person’s words and selection', () => {
     const { thread } = (await (await post('_api/comments/create', { input: { anchor: '{}', label: '@Agent', text: '@Agent Add a map', to: ['agent'] } })).json()) as {
       thread: { id: string };
     };
-    const replied = await fetch(new URL('/__open-artifact/actions/open-artifact.comments.reply', page), {
+    const replied = await fetch(new URL('/__open-artifacts/actions/open-artifacts.comments.reply', page), {
       method: 'POST',
       headers: { authorization: 'Bearer test-secret', 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'x', root, args: { thread_id: thread.id, text: 'Added' } }),

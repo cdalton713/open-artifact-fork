@@ -1,7 +1,7 @@
 import type { FrameDatabase } from './page-db.ts';
 import type { FrameServices } from './page-services.ts';
 import type { FrameComments } from './page-comments.ts';
-import type { SampleFunction } from '@open-artifact/protocol/sample';
+import type { SampleFunction } from '@openartifactsai/protocol/sample';
 
 /** Namespaces the page host can supply. Each viewer's grants determine availability. */
 export interface PageCapabilities extends FrameServices {

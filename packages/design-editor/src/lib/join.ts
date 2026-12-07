@@ -3,7 +3,7 @@
  * where kept-in-place layers centre, and what the editor says.
  */
 
-import { isLockedObject, type Canvas, type Rect } from '@open-artifact/design-core';
+import { isLockedObject, type Canvas, type Rect } from '@openartifactsai/design-core';
 
 /** What a loose object is called in messages. */
 export type JoinNoun = 'image' | 'note' | 'piece';

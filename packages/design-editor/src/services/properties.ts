@@ -5,11 +5,11 @@
  * and their conversions are `lib/style-clipboard.ts`.
  */
 
-import { attributeValue, elementPath, parseStyle, serializeStyle, styleMap, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { attributeValue, elementPath, parseStyle, serializeStyle, styleMap, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import { DEFAULT_PAGE_COLOR, pageFillDeclarations, pageFillEdits, pageFillFromCopy, pageFillSplices, readPageFill, rootElementOf, safePageFillValue, type PageFill, type PageFillOptions } from '../lib/page-fill.ts';
 import { announce } from './announce.ts';
-import { noteCssValue, type CanvasNote } from '@open-artifact/design-core';
-import { toast } from '@open-artifact/ui';
+import { noteCssValue, type CanvasNote } from '@openartifactsai/design-core';
+import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { selectionParts } from '../lib/selection.ts';

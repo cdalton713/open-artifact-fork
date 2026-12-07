@@ -22,8 +22,8 @@ import {
   Type,
   Ungroup,
 } from 'lucide-react';
-import { isTextual, nodeAt, rotationOf, samePath, type NodePath, type TableNode } from '@open-artifact/slides-core';
-import { MenuItem, MenuSeparator, toast } from '@open-artifact/ui';
+import { isTextual, nodeAt, rotationOf, samePath, type NodePath, type TableNode } from '@openartifactsai/slides-core';
+import { MenuItem, MenuSeparator, toast } from '@openartifactsai/ui';
 import { useView } from '../../state/view.ts';
 import { tableTarget, type TableTarget } from '../../lib/table-target.ts';
 import type { TableChange } from '../../lib/cell-reentry.ts';
@@ -57,7 +57,7 @@ import {
 import { SlideMenuItems } from '../SlideMenu.tsx';
 import { useStageGesture } from './store.ts';
 import { startScale } from '../../services/scale.ts';
-import { MOD } from '@open-artifact/editor-kit';
+import { MOD } from '@openartifactsai/editor-kit';
 
 
 /** Runs the browser's copy / cut so the document clipboard handlers write the payload. */

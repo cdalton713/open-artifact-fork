@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { RotateCcw, Shapes } from 'lucide-react';
-import { Button, Menu, MenuItem } from '@open-artifact/ui';
-import { FILM_SHAPES, FILM_SHAPE_IDS } from '@open-artifact/motion-core';
+import { Button, Menu, MenuItem } from '@openartifactsai/ui';
+import { FILM_SHAPES, FILM_SHAPE_IDS } from '@openartifactsai/motion-core';
 import { askShapeOrRatio, shapesToOffer } from '../ratios/offer.ts';
 import { restart } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';

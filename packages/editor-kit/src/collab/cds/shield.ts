@@ -14,7 +14,7 @@
  * click would fire twice. The runtime's own mouseup handlers only finish drags it started, and the mousedown that
  * would start one is shielded.
  *
- * Open Artifact: one shield per window, installed when the editor kit's views load (before an editor's own listeners);
+ * Open Artifacts: one shield per window, installed when the editor kit's views load (before an editor's own listeners);
  * every comments layer's shadow host joins it (`addHost`, layer.tsx).
  */
 

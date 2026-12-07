@@ -1,4 +1,4 @@
-import { MAX_FILM_SECONDS } from '@open-artifact/motion-core';
+import { MAX_FILM_SECONDS } from '@openartifactsai/motion-core';
 
 const seconds = (value: number): string => String(Math.round(value * 10) / 10);
 

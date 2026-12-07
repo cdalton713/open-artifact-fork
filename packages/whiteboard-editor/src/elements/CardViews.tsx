@@ -22,7 +22,7 @@ import {
   Shapes,
   type LucideIcon,
 } from 'lucide-react';
-import { IconButton } from '@open-artifact/ui';
+import { IconButton } from '@openartifactsai/ui';
 import {
   LINK_CARD_SIZE,
   TABLE_CELL_PADDING,
@@ -52,7 +52,7 @@ import {
   type TableCellPaint,
   type TableElement,
   type TimerElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors, tableHeadWeight, tableTintDividers, type TableCellDividers } from '../export/look.ts';
 import { announce } from '../services/announce.ts';
 import { TABLE_EDITOR_HINT, flushTableCell, pasteTableCells, typeTableCell } from '../services/table-edits.ts';

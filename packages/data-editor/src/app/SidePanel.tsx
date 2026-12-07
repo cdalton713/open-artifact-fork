@@ -8,15 +8,15 @@
 
 import { X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
-import type { DashboardFile, Dataset } from '@open-artifact/data-core';
-import { IconButton, isComposingKey } from '@open-artifact/ui';
+import type { DashboardFile, Dataset } from '@openartifactsai/data-core';
+import { IconButton, isComposingKey } from '@openartifactsai/ui';
 import { DesignPanel } from '../design/DesignPanel.tsx';
 import { HistoryPanel } from '../history/HistoryPanel.tsx';
 import type { PageSnapshot } from '../page/runtime.ts';
 import { SourcesPanel, type SourcesUsage } from '../sources/SourcesPanel.tsx';
 import { useDatasets } from '../state/datasets.ts';
 import { useShownContent } from '../state/shown.ts';
-import { dragCover, type DragCover } from '@open-artifact/ui/drag-cover';
+import { dragCover, type DragCover } from '@openartifactsai/ui/drag-cover';
 import {
   clampPanelWidth,
   closePanel,

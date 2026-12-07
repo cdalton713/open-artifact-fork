@@ -1,4 +1,4 @@
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { errorInfo } from '../src/errors.ts';
 import type { SettingsValues } from '../src/settings.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
@@ -124,7 +124,19 @@ describe('the look and the language in the artifact views', () => {
     const refused = await app.chrome.evaluate<string>(`desktop.settings.set('theme', 'sepia').then(() => 'kept', (e) => 'refused')`);
     assert.equal(refused, 'refused');
     await app.chrome.evaluate<import('../src/contracts').SettingsSnapshot>(`desktop.settings.set('theme', 'light')`);
-    assert.deepEqual(JSON.parse(readFileSync(settingsFile(), 'utf8')) as SettingsValues, {
+    // The version the agent apps' notice was last decided for is written when the first list is read (on Windows that
+    // read can end after the steps above: waited for).
+    const savedNow = () => {
+      try {
+        return JSON.parse(readFileSync(settingsFile(), 'utf8')) as SettingsValues;
+      } catch {
+        return null;
+      }
+    };
+    await until(() => savedNow()?.agentsNoticeVersion, 30_000);
+    const { agentsNoticeVersion, ...saved } = present(savedNow());
+    assert.ok(agentsNoticeVersion === undefined || /^\d+\.\d+\.\d+/.test(agentsNoticeVersion), agentsNoticeVersion);
+    assert.deepEqual(saved, {
       sidebarCollapsed: false,
       theme: 'light',
       locale: 'en',

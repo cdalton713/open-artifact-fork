@@ -26,7 +26,7 @@ import {
   type BoardElement,
   type ElementId,
   type StickerElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { FACE_STICKER_GLYPH, FACE_STICKER_SIZE, createVote, voteSpotOn } from '../lib/votes.ts';
 import { addedMessage, announce } from '../services/announce.ts';

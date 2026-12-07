@@ -13,7 +13,7 @@
  * the plain drawing, or the painting they showed before the drawing changed.
  */
 
-import { decodeSvgDataUrl, imageDrawingLook, unknownSvgParts, type BoardElement, type ColorScheme, type ElementId } from '@open-artifact/whiteboard-core';
+import { decodeSvgDataUrl, imageDrawingLook, unknownSvgParts, type BoardElement, type ColorScheme, type ElementId } from '@openartifactsai/whiteboard-core';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SETTLE_MS, lookPaintKey, lookPaintSize, type RasterLook } from '../lib/drawing-looks.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

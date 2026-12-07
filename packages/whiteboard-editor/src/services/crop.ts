@@ -4,7 +4,7 @@
  * mode. Crops write as they go, so leaving without cancelling keeps them.
  */
 
-import type { ElementId, ImageCrop } from '@open-artifact/whiteboard-core';
+import type { ElementId, ImageCrop } from '@openartifactsai/whiteboard-core';
 import { writeImageCrop } from '../selection/transform.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';

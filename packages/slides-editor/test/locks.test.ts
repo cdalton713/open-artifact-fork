@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { compileSlide, type Slide } from '@open-artifact/slides-core';
+import { compileSlide, type Slide } from '@openartifactsai/slides-core';
 import {
   ALL_LOCKED_REFUSAL,
   allLocked,

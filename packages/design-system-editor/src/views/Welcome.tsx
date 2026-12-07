@@ -1,6 +1,6 @@
 import { Code2, FolderUp, Layers, PenLine, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Button, IconButton, cn, toast } from '@open-artifact/ui';
+import { Button, IconButton, cn, toast } from '@openartifactsai/ui';
 import { isDirty, useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
@@ -85,7 +85,10 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
           setDropping(!readOnly && !busy);
         }
       }}
-      onDragLeave={() => setDropping(false)}
+      onDragLeave={(event) => {
+        // Moving onto a heading, a field or a button is not leaving the page.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+      }}
       onDrop={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();

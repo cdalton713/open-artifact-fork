@@ -1,4 +1,4 @@
-import type { CellCondition, ColumnId, SortDirection, ValueContents } from '@open-artifact/sheets-core';
+import type { CellCondition, ColumnId, SortDirection, ValueContents } from '@openartifactsai/sheets-core';
 import type { ColumnHolds, TableHolds, WordsReadAsFilter } from '../state/initial-state.ts';
 import type { SortKeyOfColumn } from '../state/event-reducer.ts';
 import type { SignsOfNumbers } from '../model/workbook.ts';

@@ -14,12 +14,12 @@ approves an action. Leave out anything already settled. Ask at most three questi
    empty page counts as an answer too: a view context `form` (or an import request's format) of `visual-analysis`,
    `scroll-story` or `visual-short` means ask the story question instead, and `dashboard`, the format left as it was,
    means leave this question out.
-2. **Where the numbers come from.** If a connector fits (a server in their open-artifact `connectors.json`, explored
+2. **Where the numbers come from.** If a connector fits (a server in their open-artifacts `connectors.json`, explored
    with your session's own tools for the same service), use it, say which, and don't search. Ask only if several fit
    equally, as a pick-any question listing only those, with no file, paste or sample option. Files they imported or
    gave you are the answer: leave this question out.
 3. **How it should look.** The options are Use the standard look, Clay, Ocean and Meadow. If the person has
-   design-system artifacts (`Artifact {action: "list", type: "design-system"}` under a host, `open-artifact list`
+   design-system artifacts (`Artifact {action: "list", type: "design-system"}` under a host, `open-artifacts list`
    standalone; check silently), the one they changed last goes first, under its title, and replaces Meadow. Leave this
    question out if the request says how it should look or names a design system.
 
@@ -27,7 +27,7 @@ approves an action. Leave out anything already settled. Ask at most three questi
 a number), never a finding you haven't seen.
 
 **If you ask, no connector fits and no data was given**, say in one line that this works best on live numbers, and
-that they can add the server that holds them to their open-artifact `connectors.json` or carry on with a file or
+that they can add the server that holds them to their open-artifacts `connectors.json` or carry on with a file or
 sample data, unless they asked for sample data, mean to type the numbers in on the page themselves, or you can look the numbers up.
 
 ## After the answers

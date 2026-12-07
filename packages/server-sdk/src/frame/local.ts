@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import type { Site, SiteContext, StreamResponse } from '../serve.ts';
 import { FrameCore, colorOf, pageDeclaration, storedFile } from './core.ts';
 import { readDeclaration, type Declaration } from './declaration.ts';
-import { FRAME_MCP_ROUTES, FRAME_SAMPLE_ROUTES } from '@open-artifact/protocol';
+import { FRAME_MCP_ROUTES, FRAME_SAMPLE_ROUTES } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { TypeApi } from '../daemon.ts';
 import type { FrameEnv, FrameFile, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
@@ -34,33 +34,34 @@ import { FrameError, LINK_GUARD, staysInside } from './files.ts';
 import type { FrameEvent, FrameSession } from './wire.ts';
 
 /**
- * Where the browser scripts and the shell page are: `$OPEN_ARTIFACT_FRAME_CLIENT_DIR`,
+ * Where the browser scripts and the shell page are: `$OPEN_ARTIFACTS_FRAME_CLIENT_DIR`,
  * else `client/` beside this module (src/frame/client from source, or
  * dist/daemon/frame-host/client beside the bundle).
  */
-export const CLIENT_DIR = process.env.OPEN_ARTIFACT_FRAME_CLIENT_DIR || join(dirname(fileURLToPath(import.meta.url)), 'client');
+export const CLIENT_DIR = process.env.OPEN_ARTIFACTS_FRAME_CLIENT_DIR || join(dirname(fileURLToPath(import.meta.url)), 'client');
 
 /** What {@link mountFrameSite} takes: serve()'s context, plus the type folder. */
 export interface FrameSiteContext extends SiteContext {
-  /** The type folder (default `OPEN_ARTIFACT_TYPE_DIR`, else the working directory). */
+  /** The type folder (default `OPEN_ARTIFACTS_TYPE_DIR`, else the working directory). */
   typeDir?: string;
   /**
-   * Page mode, for a page type (`openArtifact.style: "page"`): the page is the artifact's own `index.html`, in its root,
+   * Page mode, for a page type (`openArtifacts.style: "page"`): the page is the artifact's own `index.html`, in its root,
    * which it may replace (`artifact.publish(html)`), and its capabilities are the ones `.artifact.json` declares (the
    * agent's `capabilities`), never the page's own `// artifact.json` block.
    */
   page?: boolean;
   /**
    * Sent on every response of the page's own origin (its index.html, its files, the type's `artifact-type/`
-   * files): frame-host gives a restricted type's pages `installedTypeCsp` (`OPEN_ARTIFACT_TYPE_RESTRICTED=1`),
-   * which keeps them to their own origin and the manifest's `openArtifact.network`. Absent: no policy.
+   * files): frame-host gives a restricted type's pages `installedTypeCsp` (`OPEN_ARTIFACTS_TYPE_RESTRICTED=1`),
+   * which keeps them to their own origin and the manifest's `openArtifacts.network`. Absent: no policy.
    */
   contentSecurityPolicy?: string | null;
   /** The same origin grant used to construct the restricted page's policy. */
   allowedNetworkOrigins?: readonly string[];
   /**
    * The type's root is not trusted (installed, or a project not trusted yet): the inner shell frames the page with
-   * `RESTRICTED_FRAME_SANDBOX` (no popups, no top navigation). Absent: no sandbox, as before.
+   * `RESTRICTED_FRAME_SANDBOX` (no popups, no top navigation) and opens no link to another site for it. Absent: no
+   * sandbox, as before.
    */
   restricted?: boolean;
 }
@@ -227,7 +228,7 @@ function scriptFromSource(file: string): string {
  */
 export function sampleScriptFromSource(clientFile: string, protocolFile: string): string {
   const exports = /^export (?=(?:async function|const|function|let|class) )/gm;
-  const imports = /^import\s*\{[^}]*\}\s*from\s*'(?:@open-artifact\/protocol\/sample|\.\/sample-images\.ts)';?[ \t]*$/gm;
+  const imports = /^import\s*\{[^}]*\}\s*from\s*'(?:@openartifactsai\/protocol\/sample|\.\/sample-images\.ts)';?[ \t]*$/gm;
   const protocol = scriptFromSource(protocolFile).replace(exports, '');
   // The image preparation sample.ts imports (client/sample-images.ts, beside it): joined after the protocol's part.
   const images = scriptFromSource(join(dirname(clientFile), 'sample-images.ts')).replace(imports, '').replace(exports, '');
@@ -237,7 +238,7 @@ export function sampleScriptFromSource(clientFile: string, protocolFile: string)
 
 /** Where the protocol's sample.ts is, from source. */
 function protocolSampleFile(): string {
-  return fileURLToPath(import.meta.resolve('@open-artifact/protocol/sample'));
+  return fileURLToPath(import.meta.resolve('@openartifactsai/protocol/sample'));
 }
 
 /** The client folder: the built scripts, or, from source, the .ts with its types stripped. */
@@ -252,7 +253,7 @@ function localClientFile(name: string): FrameFile | null {
     const body = Buffer.from(sampleScriptFromSource(join(CLIENT_DIR, 'sample.ts'), protocolSampleFile()), 'utf8');
     return { size: body.length, mtimeMs: null, body };
   }
-  if (name === 'runtime.js' || name === 'shell.js' || name === 'imports.js' || name === 'mcp.js' || name === 'mcp-shell.js') {
+  if (name === 'runtime.js' || name === 'page.js' || name === 'review.js' || name === 'translate.js' || name === 'shell.js' || name === 'imports.js' || name === 'mcp.js' || name === 'mcp-shell.js') {
     const built = join(CLIENT_DIR, name);
     try {
       if (statSync(built).isFile()) return storedFile(built);
@@ -366,12 +367,14 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
       };
     },
     restricted: options.restricted,
+    // A restricted type here is somebody else's (installed, or a project not trusted yet).
+    outsideLinks: !options.restricted,
     contentSecurityPolicy: options.contentSecurityPolicy,
     allowedNetworkOrigins: options.allowedNetworkOrigins,
     page,
     guard: LINK_GUARD,
     imports: ctx.workspace,
-    debug: () => !!process.env.OPEN_ARTIFACT_FRAME_DEBUG,
+    debug: () => !!process.env.OPEN_ARTIFACTS_FRAME_DEBUG,
     daemon: ctx.daemon,
     sample: daemonSample(ctx.daemon),
     mcp: daemonMcp(ctx.daemon),
@@ -383,7 +386,7 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
 
 /** Mounts one artifact folder. Throws when the type folder carries no declaration or the server has no content hosts. */
 export async function mountFrameSite(root: string, ctx: FrameSiteContext): Promise<FrameSite> {
-  const typeDir = resolve(ctx.typeDir ?? process.env.OPEN_ARTIFACT_TYPE_DIR ?? process.cwd());
+  const typeDir = resolve(ctx.typeDir ?? process.env.OPEN_ARTIFACTS_TYPE_DIR ?? process.cwd());
   const page = ctx.page === true;
   const type = localTypeSource(typeDir);
   const declaration = page ? pageDeclaration(resolve(root)) : type.declaration();

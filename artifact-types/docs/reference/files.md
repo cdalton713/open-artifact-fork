@@ -2,7 +2,7 @@
 
 ## Importing a file
 
-`open-artifact import <root> <file> [--name n]` answers `{ok, format, tabs, bytes, images, notes, created?}`:
+`open-artifacts import <root> <file> [--name n]` answers `{ok, format, tabs, bytes, images, notes, created?}`:
 `tabs` are the tabs it made (`id`, `name`), `images` how many pictures came along, `created` the new doc when the
 folder held none. In a folder that holds no doc it makes one, named (unless `--name` says) by a markdown
 file's front-matter `title`, else the file's first heading, else the title the file carries, else the file's
@@ -31,7 +31,7 @@ elsewhere in the doc.
 
 ## Exporting
 
-`open-artifact export <root> [--format markdown|docx|pdf|html] [--tab t] [--paper a4|letter] [--out file]`:
+`open-artifacts export <root> [--format markdown|docx|pdf|html] [--tab t] [--paper a4|letter] [--out file]`:
 
 - **Markdown** (the default): the doc on stdout, each tab under a `<!-- tab: name -->` line when there are
   several, chips as their words (a date, `@name`, the option's name, a tab link as a link), a pending section as
@@ -42,8 +42,8 @@ elsewhere in the doc.
   paper defaults to this computer's region. Pictures go in; links inside the doc jump to their heading or tab.
 - `notes` (`{code, what, count}` each) counts what stayed out, such as unwritten `pending` sections: tell the
   person.
-- A PDF is printed by the Chrome on this computer (or Chromium, Edge, Brave; `OPEN_ARTIFACT_CHROME` names another
+- A PDF is printed by the Chrome on this computer (or Chromium, Edge, Brave; `OPEN_ARTIFACTS_CHROME` names another
   program). With none it stops with `no_chrome`: export `html` and print that from any browser. Word needs nothing.
   A PDF Chrome is still printing after two minutes stops with `too_slow`: export one tab at a time (`--tab`).
 - An export is a copy: it does not change with the doc. For someone off the local network, send an export (or
-  `open-artifact archive <root>`, the whole folder to open again with `open`).
+  `open-artifacts archive <root>`, the whole folder to open again with `open`).

@@ -76,7 +76,7 @@ describe('the workspace a new DSH session joins', () => {
     assert.equal(workspaceFor(workspaces, '/Users/me/code/app')?.id, 'w2');
     // A sibling folder with the same prefix is not inside.
     assert.equal(workspaceFor(workspaces, '/Users/me/code/app-two/artifacts/deck')?.id, 'w1');
-    assert.equal(workspaceFor(workspaces, '/Users/me/OpenArtifact/Inbox/deck')?.id, 'w1');
+    assert.equal(workspaceFor(workspaces, '/Users/me/OpenArtifacts/Inbox/deck')?.id, 'w1');
     assert.equal(workspaceFor(workspaces, '')?.id, 'w1');
     assert.equal(workspaceFor([], '/Users/me/code/app'), undefined);
   });

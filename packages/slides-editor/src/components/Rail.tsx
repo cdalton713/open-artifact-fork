@@ -8,7 +8,7 @@
 
 import { memo, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlertTriangle, EyeOff, MessageCircle } from 'lucide-react';
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useCommentCounts, useOrder, usePeersBySlide } from '../state/outline.ts';
 import { useView } from '../state/view.ts';
@@ -128,7 +128,7 @@ export function Rail(): ReactNode {
         ref={scroller}
         role="listbox"
         aria-multiselectable
-        data-open-artifact-thumbs
+        data-open-artifacts-thumbs
         className="flex min-h-0 flex-1 flex-col items-end overflow-y-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {order.map((id, index) => (

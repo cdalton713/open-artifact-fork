@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
-import type { Dataset, DatasetRun, LoadResult } from '@open-artifact/data-core';
+import type { Dataset, DatasetRun, LoadResult } from '@openartifactsai/data-core';
 import { isFlakyLoad } from '../src/data/retry.ts';
 import { connectionFixAriaLabel, connectionFixLabel, connectorSetupRequest, getConnectionFixAction } from '../src/data/fixes.ts';
 import { fetchDataFileText, loadDatasetFile, resolveStoredFileUrl } from '../src/data/files.ts';

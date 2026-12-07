@@ -22,7 +22,7 @@
  * browser's.
  */
 
-import { attributeValue, parseStyle, styleMap, type BoxSides, type HtmlElement, type StylePatch } from '@open-artifact/dc';
+import { attributeValue, parseStyle, styleMap, type BoxSides, type HtmlElement, type StylePatch } from '@openartifactsai/dc';
 
 export type BorderAlignment = 'inside' | 'center' | 'outside';
 

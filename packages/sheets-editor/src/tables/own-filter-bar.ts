@@ -1,4 +1,4 @@
-import type { ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import {
   drawnOwnFiltersOfSheet,
   rowsOutOfViewByOwnFiltersOn,

@@ -1,4 +1,4 @@
-import type { ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import { cellValueOf } from '../../model/cell-values.ts';
 import { areaOfReference } from '../../model/reference-areas.ts';
 import { referencesWithNamedRangesExpanded } from '../references.ts';

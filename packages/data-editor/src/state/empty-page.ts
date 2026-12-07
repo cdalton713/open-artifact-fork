@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEFAULT_DASHBOARD_FORM, type ImportedFileKind } from '@open-artifact/data-core';
+import { DEFAULT_DASHBOARD_FORM, type ImportedFileKind } from '@openartifactsai/data-core';
 
 /** A file picked on the empty page: being stored, stored (with its upload's url), or not stored. */
 export interface PickedImport {

@@ -18,7 +18,7 @@ export class PlaceMemory {
     }
   }
 
-  /** The fragment last reported for `artifact` (`open-artifact://artifact/<id>`), or `null`. */
+  /** The fragment last reported for `artifact` (`open-artifacts://artifact/<id>`), or `null`. */
   get(artifact) {
     return this.places[artifact] ?? null;
   }

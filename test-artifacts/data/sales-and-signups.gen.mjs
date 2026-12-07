@@ -17,7 +17,7 @@ if (!existsSync(cli)) {
 }
 
 const state = path.join(here, '..', '.home', 'data-cli');
-const env = { ...process.env, OPEN_ARTIFACT_CONNECTORS: writeTestConnectors(state), OPEN_ARTIFACT_TYPE_SERVER_HOME: state };
+const env = { ...process.env, OPEN_ARTIFACTS_CONNECTORS: writeTestConnectors(state), OPEN_ARTIFACTS_TYPE_SERVER_HOME: state };
 for (const name of ['db', '_blobs']) rmSync(path.join(root, name), { recursive: true, force: true });
 execFileSync(process.execPath, [load, cli, root], { env });
 execFileSync(process.execPath, [cli, 'check', root], { env, stdio: 'inherit' });

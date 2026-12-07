@@ -19,10 +19,10 @@ export interface Offset {
 }
 
 /** Asks the stage to bring the selected element (or the caret) into view: sent after a keyboard selection. */
-export const REVEAL_FOCUS_EVENT = 'open-artifact-slides:reveal-focus';
+export const REVEAL_FOCUS_EVENT = 'open-artifacts-slides:reveal-focus';
 
 /** Sent just before a zoom step, so the stage can keep in view what was in view. */
-export const ZOOM_STEP_EVENT = 'open-artifact-slides:zoom-step';
+export const ZOOM_STEP_EVENT = 'open-artifacts-slides:zoom-step';
 
 /** `box` shrunk by `inset` on each side. */
 export function insetBox(box: Box, inset: Partial<Box>): Box {

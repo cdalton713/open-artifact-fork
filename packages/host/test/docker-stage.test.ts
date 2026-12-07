@@ -3,7 +3,7 @@
  * imports the host runs, from `packages/host/src/node/main.ts` through every workspace package they reach (static
  * `import`/`export … from`, and `import('…')` of a literal), and checks each package reached is in that list, so a new
  * import cannot leave the image unable to start. Type-only imports are erased when Node strips the types, so they are
- * not followed. `@open-artifact/host-plugin` is listed in any case: a site's plugins import it from the host.
+ * not followed. `@openartifactsai/host-plugin` is listed in any case: a site's plugins import it from the host.
  */
 
 import assert from 'node:assert/strict';

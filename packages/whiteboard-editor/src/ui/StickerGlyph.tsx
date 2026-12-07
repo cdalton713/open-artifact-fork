@@ -13,7 +13,7 @@
  */
 
 import { useState } from 'react';
-import { FACE_STICKER_ART, iconStickerOf, isEmojiStickerArt, STICKER_EMOJI } from '@open-artifact/whiteboard-core';
+import { FACE_STICKER_ART, iconStickerOf, isEmojiStickerArt, STICKER_EMOJI } from '@openartifactsai/whiteboard-core';
 import { notoEmojiArt } from '../lib/noto-emoji.ts';
 import { avatarColor, avatarInk, hashString, initialsOf } from '../lib/avatar.ts';
 import { stickerIconComponent } from '../lib/sticker-icons.ts';

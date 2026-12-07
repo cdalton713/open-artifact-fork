@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { PageView } from '../view/page-view.ts';
 import type { WhyNoChartCodeFromAgent } from './agent-edits.ts';
 import type { ChartAddedOutcome } from './new-charts.ts';

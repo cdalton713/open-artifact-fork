@@ -1,4 +1,4 @@
-import { DRUM_NAMES, FX_NAMES, PATCH_NAMES, bandInstrument, isBandTrack, isQuietBandNote, type PlaySeconds, type ScoreEvent, type ScoreEventKind } from '@open-artifact/motion-core';
+import { DRUM_NAMES, FX_NAMES, PATCH_NAMES, bandInstrument, isBandTrack, isQuietBandNote, type PlaySeconds, type ScoreEvent, type ScoreEventKind } from '@openartifactsai/motion-core';
 import type { NarrationReport, PlayedScore } from '../protocol.ts';
 import type { ScoreReport } from './types.ts';
 

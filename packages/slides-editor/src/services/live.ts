@@ -21,11 +21,11 @@
  * pans, a pointer is down or someone types.
  *
  * Only thumbnails rendered with `virtual` take part (rail, grid, canvas
- * tiles); their view is the nearest element marked `data-open-artifact-thumbs`. A view
+ * tiles); their view is the nearest element marked `data-open-artifacts-thumbs`. A view
  * that draws slides itself (the canvas engine) takes part as a snapshot
  * source: its slides get snapshots too, the ones it shows first.
  *
- * `?open_artifact_live=all` turns this off: every thumbnail is live, as before (for
+ * `?open_artifacts_live=all` turns this off: every thumbnail is live, as before (for
  * comparing in benchmarks, and as a way out).
  *
  * Unlike the Design editor (whose snapshots come from artboard iframes), no
@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand';
-import { SLIDE_WIDTH } from '@open-artifact/slides-core';
+import { SLIDE_WIDTH } from '@openartifactsai/slides-core';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { railWanted, useView } from '../state/view.ts';
 import { lookKey, snapshotKey, wantedLive, captureOrder, type PlacedThumb, type Rect } from './live-plan.ts';
@@ -59,10 +59,10 @@ const CONCURRENCY = 2;
 /** Snapshot pixels per slide px (a 1920-wide slide gives a 480-wide image). */
 export const SNAPSHOT_SCALE = 0.25;
 
-/** `?open_artifact_live=all`: every thumbnail live, no snapshots. */
+/** `?open_artifacts_live=all`: every thumbnail live, no snapshots. */
 export const liveAll = (() => {
   try {
-    return new URLSearchParams(location.search).get('open_artifact_live') === 'all';
+    return new URLSearchParams(location.search).get('open_artifacts_live') === 'all';
   } catch {
     return false;
   }
@@ -113,7 +113,7 @@ let dragging: readonly string[] = [];
  * Returns the function that takes it out.
  */
 export function registerThumb(el: HTMLElement, id: string): () => void {
-  thumbs.set(el, { id, view: el.parentElement?.closest<HTMLElement>('[data-open-artifact-thumbs]') ?? null });
+  thumbs.set(el, { id, view: el.parentElement?.closest<HTMLElement>('[data-open-artifacts-thumbs]') ?? null });
   engine().changed();
   return () => {
     thumbs.delete(el);
@@ -395,7 +395,7 @@ function start(): Engine {
 
   const onScroll = (event: Event): void => {
     const target = event.target;
-    if (target instanceof Element && target.hasAttribute('data-open-artifact-thumbs')) moved();
+    if (target instanceof Element && target.hasAttribute('data-open-artifacts-thumbs')) moved();
   };
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });
   window.addEventListener('resize', moved);
@@ -426,7 +426,7 @@ function start(): Engine {
   });
 
   // For benchmarks and debugging (e2e/bench/slides.mjs).
-  (globalThis as { __openArtifactLive?: unknown }).__openArtifactLive = () => {
+  (globalThis as { __openArtifactsLive?: unknown }).__openArtifactsLive = () => {
     const ids = registeredIds();
     const pending = due();
     return {

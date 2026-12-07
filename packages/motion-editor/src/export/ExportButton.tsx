@@ -1,6 +1,6 @@
 /** The toolbar's Export button, with the dialog it opens. */
 
-import { ToolButton } from '@open-artifact/editor-kit/react';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { Download } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useFilm } from '../stores/film.ts';

@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ColorScheme } from '@open-artifact/whiteboard-core';
+import type { ColorScheme } from '@openartifactsai/whiteboard-core';
 
 function currentScheme(): ColorScheme {
   if (typeof document === 'undefined') return 'light';

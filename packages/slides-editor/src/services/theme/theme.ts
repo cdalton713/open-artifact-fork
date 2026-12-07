@@ -7,8 +7,8 @@
  * model is involved.
  */
 
-import { DS_DIR, faceKey, formatFamilies, LIMITS, familyList, type DeckFace, type Slide } from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
+import { DS_DIR, faceKey, formatFamilies, LIMITS, familyList, type DeckFace, type Slide } from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
 import { deckOrder, useDeck } from '../../state/deck.ts';
 import { GOOGLE_FONTS, WEB_SAFE_FONTS, googleFace, googleFont, webSafeFont, type Generic } from '../../lib/fonts.ts';
 import { useDesignSystems, type InstalledSystem } from '../design-systems.ts';

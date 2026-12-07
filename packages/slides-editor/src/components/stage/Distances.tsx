@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Rect } from '@open-artifact/slides-core';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Rect } from '@openartifactsai/slides-core';
 import { useView } from '../../state/view.ts';
 import { measureGaps, measureTargets, type Gap } from '../../lib/distances.ts';
 import { elementOf, measure, unionRect } from './geometry.ts';
@@ -70,7 +70,7 @@ export function Distances({ ctx }: { ctx: StageContext }): ReactNode {
   const point = (axis: Gap['axis'], along: number, across: number): { x: number; y: number } =>
     axis === 'x' ? { x: along * s, y: across * s } : { x: across * s, y: along * s };
   return (
-    <div className="absolute inset-0" data-open-artifact-distances aria-hidden="true">
+    <div className="absolute inset-0" data-open-artifacts-distances aria-hidden="true">
       <svg className="absolute inset-0 size-full overflow-visible">
         {gaps.map((gap, i) => {
           const a = point(gap.axis, gap.from, gap.at);
@@ -89,7 +89,7 @@ export function Distances({ ctx }: { ctx: StageContext }): ReactNode {
         return (
           <span
             key={i}
-            data-open-artifact-distance={gap.value}
+            data-open-artifacts-distance={gap.value}
             className="absolute whitespace-nowrap rounded bg-danger px-1 text-[11px] leading-4 tabular-nums text-white"
             style={{ left: at.x, top: at.y, transform: gap.axis === 'x' ? 'translate(-50%, 5px)' : 'translate(5px, -50%)' }}
           >

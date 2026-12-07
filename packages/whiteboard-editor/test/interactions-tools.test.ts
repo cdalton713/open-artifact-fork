@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArrowElement, BoardElement, TextElement } from '@open-artifact/whiteboard-core';
+import type { ArrowElement, BoardElement, TextElement } from '@openartifactsai/whiteboard-core';
 import '../src/tools/index.ts';
 import { toolPress } from '../src/tools/gesture.ts';
 import type { ToolName } from '../src/lib/tools.ts';

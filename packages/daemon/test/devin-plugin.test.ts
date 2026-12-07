@@ -1,6 +1,6 @@
 /**
  * The Devin plugin (`plugins/devin`): its manifest, MCP server and hooks agree with the `devin` harness profile, and
- * `open-artifact hook … --harness devin` reads Devin's hook input (no folder in it: `DEVIN_PROJECT_DIR` names the
+ * `open-artifacts hook … --harness devin` reads Devin's hook input (no folder in it: `DEVIN_PROJECT_DIR` names the
  * project) and answers in Devin's shape, which is Claude Code's.
  */
 
@@ -15,22 +15,22 @@ import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { harnessProfile } from '../src/harness-profiles.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const PLUGIN = resolve(import.meta.dirname, '..', '..', '..', 'plugins', 'devin');
 const json = (file: string): Record<string, unknown> => JSON.parse(readFileSync(resolve(PLUGIN, file), 'utf8')) as Record<string, unknown>;
 
 let daemon: Daemon;
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
 });
 after(() => daemon.close());
 
-/** Runs `open-artifact hook <event> --harness devin` the way Devin does: Devin's input on stdin, its variables set. */
+/** Runs `open-artifacts hook <event> --harness devin` the way Devin does: Devin's input on stdin, its variables set. */
 function hook(event: string, input: object, env: Record<string, string>): Promise<{ code: number | null; stdout: string }> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [BIN, 'hook', event, '--harness', 'devin'], {
       cwd: env.PLUGIN_ROOT,
-      env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, ...env },
+      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, ...env },
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     let stdout = '';
@@ -43,14 +43,14 @@ function hook(event: string, input: object, env: Record<string, string>): Promis
 
 test('the plugin is an Agent Plugins folder for local Devin, and its MCP server is the profile\'s', () => {
   const manifest = json('plugin.json');
-  assert.equal(manifest.name, 'open-artifact');
+  assert.equal(manifest.name, 'open-artifacts');
   assert.deepEqual(manifest.platforms, ['local'], 'a cloud session runs on a VM the person\'s pages cannot reach');
   assert.equal(manifest.mcpServers, '.mcp.json');
-  const server = (json('.mcp.json').mcpServers as Record<string, { type: string; command: string; args: string[] }>)['open-artifact']!;
+  const server = (json('.mcp.json').mcpServers as Record<string, { type: string; command: string; args: string[] }>)['open-artifacts']!;
   const profile = harnessProfile('devin');
   assert.equal(server.type, 'stdio');
   assert.equal(server.command, profile.mcp?.command);
-  assert.deepEqual(server.args, ['${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs', 'mcp', '--harness', 'devin']);
+  assert.deepEqual(server.args, ['${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs', 'mcp', '--harness', 'devin']);
   assert.equal(profile.hookDialect, 'claude-code');
   assert.equal(profile.policy?.artifacts, 'workspace');
 });
@@ -62,14 +62,14 @@ test('hooks.json is the whole hooks object, one command per event, each naming t
     assert.equal(groups.length, 1, event);
     const [command] = groups[0]!.hooks;
     assert.equal(command!.type, 'command');
-    assert.equal(command!.command, `node "\${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs" hook ${event} --harness devin`);
+    assert.equal(command!.command, `node "\${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs" hook ${event} --harness devin`);
     assert.ok(command!.timeout >= 10, event);
   }
 });
 
 test('hook --harness devin: the session from session_id, its folder from DEVIN_PROJECT_DIR, the messages as context', async () => {
-  const project = tempDir('open-artifact-devin-ws-');
-  const root = tempDir('open-artifact-devin-plugin-');
+  const project = tempDir('open-artifacts-devin-ws-');
+  const root = tempDir('open-artifacts-devin-plugin-');
   const env = { PLUGIN_ROOT: root, DEVIN_PLUGIN_ROOT: root, DEVIN_PROJECT_DIR: project };
   const ref = { harness: 'devin', session: 'devin-s1', workspace: project };
   const key = sessionKeyOf(ref)!;
@@ -97,7 +97,7 @@ test('hook --harness devin: the session from session_id, its folder from DEVIN_P
 });
 
 test('hook --harness devin without DEVIN_PROJECT_DIR, run in the plugin folder: no folder rather than the plugin\'s', async () => {
-  const root = tempDir('open-artifact-devin-plugin-');
+  const root = tempDir('open-artifacts-devin-plugin-');
   const done = await hook('SessionStart', { hook_event_name: 'SessionStart', session_id: 'devin-s2', source: 'startup' }, { PLUGIN_ROOT: root, DEVIN_PROJECT_DIR: '' });
   assert.equal(done.code, 0);
   assert.equal(daemon.harnesses.workspaceOf({ harness: 'devin', session: 'devin-s2', workspace: null }), null);

@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "open-artifact": {
+      "source": {
+        "source": "directory",
+        "path": "<OTHER>"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "open-artifact@open-artifact": true
+  }
+}

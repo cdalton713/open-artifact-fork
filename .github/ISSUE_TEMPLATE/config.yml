@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
-    url: https://github.com/JimLiu/open-artifact/tree/main/docs
+    url: https://github.com/openartifactsai/open-artifacts/tree/main/docs
     about: Guides for people and agents, in English and Simplified Chinese.

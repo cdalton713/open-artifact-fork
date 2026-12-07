@@ -2,11 +2,11 @@
  * A silent MP4 from frames the caller draws: the video encoder of the
  * Motion exports (codec choice, bitrate, the set-ups tried in turn), with
  * no film and no sound. Other editors load it on its own
- * (`@open-artifact/motion-export/frames`) to turn something they paint
+ * (`@openartifactsai/motion-export/frames`) to turn something they paint
  * into a short video.
  */
 
-import { EXPORT_SETTINGS } from '@open-artifact/motion-core';
+import { EXPORT_SETTINGS } from '@openartifactsai/motion-core';
 import { chooseVideoBitrate } from './plan.ts';
 import type { ExportDimensions, ExportFrame, ExportProgress, HeldFrames } from './types.ts';
 import { newEncoderMemory } from './video/attempts.ts';

@@ -1,4 +1,4 @@
-import type { CellContents, Edit, Entry, NumberFormatKind, Paragraph } from '@open-artifact/sheets-core';
+import type { CellContents, Edit, Entry, NumberFormatKind, Paragraph } from '@openartifactsai/sheets-core';
 import { TEXT_PREFIX_QUOTE, parseBooleanText, stripTextPrefixQuote } from '../model/cell-text.ts';
 import { formatNumberWithSigns, normalizeNoBreakSpaces, parsePlainNumber, stripGroupSeparators } from '../format/number-signs.ts';
 import { dateToSerial } from '../model/date-serials.ts';

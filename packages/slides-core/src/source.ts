@@ -10,7 +10,7 @@
  *    rules (the sheet, the slide's inline styles, `!important`,
  *    specificity, inheritance, `var()`, `em`/`rem`/`calc()`, `box-sizing`,
  *    the tag defaults) and writes the slide out as flat inline HTML. Each
- *    element carries `data-open-artifact-src`, its place in the source file, so the
+ *    element carries `data-open-artifacts-src`, its place in the source file, so the
  *    compiled nodes know where they came from.
  * 2. {@link compileSlide} reads that flat HTML as usual (with `source`).
  *
@@ -33,7 +33,7 @@ import {
   type HtmlAttribute,
   type HtmlElement,
   type HtmlNode,
-} from '@open-artifact/dc/html';
+} from '@openartifactsai/dc/html';
 import { compileSlide, misreadComments, type CompileResult, type Diagnostic } from './compile.ts';
 import { formatNumber } from './css/color.ts';
 import { compareSpecificity, matchesSelector, type MatchElement } from './css/selectors.ts';
@@ -461,7 +461,7 @@ export interface SourceReadOptions {
 
 /** What {@link readSourceSlide} returns: the compiled slide plus the flat HTML it read. */
 export interface SourceRead extends CompileResult {
-  /** The slide as flat inline HTML, `data-open-artifact-src` marks included. */
+  /** The slide as flat inline HTML, `data-open-artifacts-src` marks included. */
   flat: string;
 }
 

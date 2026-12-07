@@ -6,8 +6,8 @@
  */
 
 import { create } from 'zustand';
-import { attributeValue, elementPath, type HtmlElement } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { attributeValue, elementPath, type HtmlElement } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { isElementLocked } from '../lib/locks.ts';
 import { loneShapeOf } from '../lib/lone-shape.ts';
 import type { Address } from '../lib/ops.ts';

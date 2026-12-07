@@ -34,7 +34,7 @@ or sky running out to the edges.
 The page draws `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, plus a `<desc>` or
 `<title>` holding plain text. Give each attribute once, and keep to geometry, `fill`, `stroke`, `stroke-width`,
 `fill-opacity`, `stroke-linecap`, `stroke-linejoin` and `stroke-dasharray`. Any of these keeps the whole picture from
-showing: the page puts a grey box or an empty frame in its place without saying why, and `open-artifact check` names
+showing: the page puts a grey box or an empty frame in its place without saying why, and `open-artifacts check` names
 the problem.
 
 - a `<text>` with words in it (names belong in `text` elements beside the picture), or an `<image>`, `<use>`,

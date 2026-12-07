@@ -2,7 +2,7 @@
 
 [中文](tools.zh-CN.md)
 
-After reading this you can give your agent Open Artifact's tools, tell which calls need the person's approval, know what
+After reading this you can give your agent Open Artifacts' tools, tell which calls need the person's approval, know what
 a call sends off the computer, limit what a session may do, and report files your agent writes by itself.
 
 ## Three tools
@@ -12,7 +12,7 @@ carries when no daemon answers. Run them with `call(name, args, caller)` (`tools
 
 | Tool | Actions | For |
 | --- | --- | --- |
-| `Artifact` | `quickstart`, `list`, `publish`, `read`, `open`, `call`, `adopt`, `delete`, `share` | making, finding, writing, showing and removing artifacts |
+| `Artifact` | `quickstart`, `list`, `publish`, `read`, `open`, `call`, `adopt`, `import`, `delete`, `share` | making, finding, writing, showing and removing artifacts, and copying one shared to the web or a design canvas shared on claude.ai (`import`) |
 | `ArtifactData` | `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch` | the documents of types that keep a store (boards, dashboards, films) |
 | `ArtifactComments` | `read`, `reply`, `resolve`, `reopen`, `wait` | the comment threads on a page |
 
@@ -44,7 +44,7 @@ Every call should name the session it comes from: `{ session, workspace }` as th
 A call with no caller is the harness's own. It works, but nobody owns what it makes, so comments on it wait in the shared
 inbox for whichever session takes it.
 
-In a daemon started with `OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1` the workspace is required and is a boundary: see
+In a daemon started with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` the workspace is required and is a boundary: see
 [security](security.md#a-sandboxed-agent-workspace-folders-only).
 
 ## A write refused before it ran
@@ -57,12 +57,12 @@ cannot set it: the daemon removes one a type server sends.
 ## Action kinds: which calls to confirm
 
 `tools.list` gives each tool's `actions`, a map from action to kind (feature `tools.actions`). MCP puts it under
-`_meta["open-artifact/actions"]`.
+`_meta["open-artifacts/actions"]`.
 
 | Kind | Meaning | Actions |
 | --- | --- | --- |
 | `read` | reads only | `Artifact` `quickstart`, `list`, `read`; `ArtifactData` `get`, `list`, `query`; `ArtifactComments` `read`, `wait` |
-| `write` | writes the artifact's own folder or store | `Artifact` `publish`, `call`; every other `ArtifactData` action, `delete` included (it removes one document); `ArtifactComments` `reply`, `resolve`, `reopen` |
+| `write` | writes the artifact's own folder or store | `Artifact` `publish`, `call`, `import` (a new artifact, copied from a copy link or a claude.ai link); every other `ArtifactData` action, `delete` included (it removes one document); `ArtifactComments` `reply`, `resolve`, `reopen` |
 | `ui` | changes what the person sees | `Artifact` `open` |
 | `remove` | removes an artifact or takes it from another session | `Artifact` `delete`, `adopt` |
 | `person` | only reports what a person does | `Artifact` `share` |
@@ -74,7 +74,7 @@ profile's `policy.confirm`; the skill then tells the agent that the person appro
 
 ## What leaves the computer
 
-`tools.list` also gives each tool's `remoteActions` (feature `types.remote`; MCP: `_meta["open-artifact/remote-actions"]`):
+`tools.list` also gives each tool's `remoteActions` (feature `types.remote`; MCP: `_meta["open-artifacts/remote-actions"]`):
 the actions that send an artifact's data to its type's address when that type is remote, that is, its page lives on
 another computer.
 
@@ -85,7 +85,11 @@ another computer.
 | `ArtifactComments` | every action but `wait` |
 
 For a type on this computer nothing leaves it. The tool annotation `openWorldHint` is `true` only while an enabled remote
-type is installed. Types say `remote` (and `origin`) wherever they are listed, so your agent and your UI can tell before
+type is installed. `Artifact` `import` reads from the web but sends nothing of this computer's: it asks the share
+service its copy link names for that share's files (no token, no cookie, no redirect followed), or, for a claude.ai
+link, claude.ai and that artifact's content origin for a design canvas's files (no token, no cookie, no redirect
+followed but the one to the canvas's current version on that same origin), and the person can see the link in the
+call before it runs; the hosted MCP of a site does not offer it (`unsupported`). Types say `remote` (and `origin`) wherever they are listed, so your agent and your UI can tell before
 the call. A path on this computer is never sent to a remote type: such a call is refused with `unsupported`.
 [Remote types](remote-types.md) has the details.
 
@@ -93,7 +97,7 @@ the call. A path on this computer is never sent to a remote type: such a call is
 
 Types say `source` wherever they are listed (`quickstart`, `list scope: "types"`, `read {type_url}`) and when an
 artifact is read (feature `types.source`): `builtin`, `local` (a folder on this computer) or `installed` (a package
-someone else made, installed with `open-artifact types install`). An installed one also has `installed_from` (the file
+someone else made, installed with `open-artifacts types install`). An installed one also has `installed_from` (the file
 or address it came from) and `third_party_notice`, a fixed sentence saying its instructions, title and description
 are its publisher's, not the person's; `publish` (create) and `adopt` put the notice next to `instructions`. Show it
 when your UI shows an installed type's instructions, and never give those instructions more weight than the person's.
@@ -118,7 +122,7 @@ await oa.attach({ session: 'sub-7', workspace, role: 'subagent', may: { create: 
 
 | Field | Refuses |
 | --- | --- |
-| `create` | `Artifact` `publish` with `type_url`; `adopt` of a folder |
+| `create` | `Artifact` `publish` with `type_url`; `adopt` of a folder; `import` |
 | `modify` | `Artifact` `publish` with `url`; `call` of an action whose effect is `write`; `adopt` of an artifact without an owner or of its own; every `ArtifactData` action of kind `write` (`set`, `update`, `delete`, `str_replace`, `batch`) |
 | `remove` | `Artifact` `delete`; `adopt` of another session's artifact |
 | `reply` | `ArtifactComments` `reply`, `resolve`, `reopen` |
@@ -152,7 +156,7 @@ An artifact has one owner session. It moves without `adopt` in two cases:
    thread that ended handed it to its coordinator). That session owns the artifact from then on (feature `wake.session`).
 2. **Another session of the same harness and workspace wrote it while the owner is gone.** Gone means not attached, not
    resumable (no adapter of the harness says `wake.resume`), and not seen for two hours
-   (`OPEN_ARTIFACT_OWNER_GONE_MS`). The writes that count: files with `Artifact publish`, rows with any `ArtifactData`
+   (`OPEN_ARTIFACTS_OWNER_GONE_MS`). The writes that count: files with `Artifact publish`, rows with any `ArtifactData`
    write (`set`, `update`, `delete`, `str_replace`, `batch`: every action of kind `write` above), a type action whose effect is `write`, and `agent.wrote`. While the owner is still
    there, the writer's next result says once, in `notes`, whose artifact it is and that `adopt` takes it over.
 
@@ -184,4 +188,4 @@ comments follow the viewer role and are off; only the agent's tools may still re
 
 - [Wake](wake.md): what the `messages` in a result are, and the other ways they arrive.
 - [Harness API reference](../spec/harness-api.md): `tools.list`, `tools.call`, `agent.wrote`, `artifact.open`.
-- [How agents use Open Artifact](../agent-guide.md): the tools from the agent's side.
+- [How agents use Open Artifacts](../agent-guide.md): the tools from the agent's side.

@@ -145,9 +145,9 @@ const FIELD = 'input, textarea, select, [contenteditable="true"]';
 const PLACE = 'h1, h2, h3, h4, h5, h6, [role="heading"], main, nav, aside, [role="main"], [role="navigation"], [role="complementary"], [role="region"][aria-label], [role="group"][aria-label], section[aria-label], fieldset';
 
 /** Marks a properties row for the search. */
-export const ROW_ATTRIBUTE = 'data-open-artifact-row';
+export const ROW_ATTRIBUTE = 'data-open-artifacts-row';
 /** A row's reset or remove button: never landed on, since a second press would reset or remove the next row too. */
-export const NO_LANDING_ATTRIBUTE = 'data-open-artifact-no-landing';
+export const NO_LANDING_ATTRIBUTE = 'data-open-artifacts-no-landing';
 
 /** Props marking a properties row, and a button never landed on. */
 export const ROW_MARK = { [ROW_ATTRIBUTE]: '' } as const;

@@ -8,15 +8,15 @@
 
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUp, ChevronDown, Circle, Diamond, Image, Link, Loader2, MessageCircle, Minus, MoveRight, RectangleHorizontal, Shapes, Spline, Square, Table, Type, Upload, Video } from 'lucide-react';
-import { cn, isComposingKey, type KeyChord } from '@open-artifact/ui';
-import { getToolbarKeyTarget, isTextField } from '@open-artifact/editor-kit';
+import { cn, isComposingKey, type KeyChord } from '@openartifactsai/ui';
+import { getToolbarKeyTarget, isTextField } from '@openartifactsai/editor-kit';
 import { useUi } from '../state/ui.ts';
 import { useView, type Tool } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { MEDIA_ACCEPT, VIDEO_ACCEPT, pickFiles, placeFiles } from '../services/assets.ts';
 import { insertShape, type InsertShapeKind } from '../services/commands.ts';
 import { setCommenting, useComments } from '../services/comments.ts';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@openartifactsai/editor-kit/react';
 
 const ICON = { className: 'size-5', strokeWidth: 1.5 } as const;
 const SMALL = { className: 'size-4', strokeWidth: 1.5 } as const;
@@ -242,7 +242,7 @@ export function FootToolbar({ editing, ask, comment = false, insertBlocked }: Fo
   if (!editing && !ask && !comment) return null;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (isComposingKey(event) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isComposingKey(event.nativeEvent) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (isTextField(event.target)) return;
     if (document.querySelector('[role="menu"], [role="listbox"]')) return;
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')].filter(

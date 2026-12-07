@@ -3,8 +3,8 @@
  *
  * Three places, in order of precedence:
  *
- *   1. the person's own file, `<open-artifact home>/harnesses/<name>.json` without `source` or with `source: "user"`
- *      (`open-artifact harness add`): it replaces the shipped profile;
+ *   1. the person's own file, `<open-artifacts home>/harnesses/<name>.json` without `source` or with `source: "user"`
+ *      (`open-artifacts harness add`): it replaces the shipped profile;
  *   2. what the harness's adapter reported in `hello` (`profile`), saved to the same path with `source: "adapter"`: it
  *      is laid over the shipped profile, and never overwrites a file of the person's;
  *   3. the profile shipped with the daemon (`harnesses/` beside `src/`).
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   HARNESS_NAME,
   MODEL_EFFORTS,
-  OpenArtifactError,
+  OpenArtifactsError,
   PROFILE_RULES_MAX,
   TOOL_SCHEMAS,
   type ActionKind,
@@ -36,16 +36,16 @@ import {
   type HookDialect,
   type SessionMay,
   type SessionWorkspaceName,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { codexThreadWorkspace } from './codex.ts';
 import { files, readJson, writeJson } from './paths.ts';
 
 /**
- * The profiles shipped with the daemon: `$OPEN_ARTIFACT_HARNESS_PROFILES`, else
+ * The profiles shipped with the daemon: `$OPEN_ARTIFACTS_HARNESS_PROFILES`, else
  * `harnesses/` beside `src/`.
  */
 export function shippedProfilesDir(): string {
-  return process.env.OPEN_ARTIFACT_HARNESS_PROFILES || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'harnesses');
+  return process.env.OPEN_ARTIFACTS_HARNESS_PROFILES || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'harnesses');
 }
 
 /** The profile of a harness nobody described: a plain MCP client. */
@@ -611,9 +611,9 @@ export function saveAdapterProfile(name: string, raw: unknown): { saved: boolean
   return { saved: true, dropped };
 }
 
-// ---- the person's profiles (`open-artifact harness …`) -------------------------------------------------------------
+// ---- the person's profiles (`open-artifacts harness …`) -------------------------------------------------------------
 
-/** One profile as `open-artifact harness list` shows it. */
+/** One profile as `open-artifacts harness list` shows it. */
 export interface ProfileListing {
   name: string;
   title: string;
@@ -655,41 +655,41 @@ export function listProfiles(): ProfileListing[] {
 }
 
 /**
- * Adds the person's own profile (`open-artifact harness add`): `raw` must be an object with a harness `name`. It is
+ * Adds the person's own profile (`open-artifacts harness add`): `raw` must be an object with a harness `name`. It is
  * saved with `source: "user"` and replaces the shipped and the adapter-reported profile. Returns its file.
  */
 export function addUserProfile(raw: unknown): { name: string; file: string; replaced: HarnessProfileSource | null } {
-  if (!isObject(raw)) throw new OpenArtifactError('invalid_argument', 'A profile is a JSON object.');
+  if (!isObject(raw)) throw new OpenArtifactsError('invalid_argument', 'A profile is a JSON object.');
   const name = raw.name;
   if (typeof name !== 'string' || !HARNESS_NAME.test(name)) {
-    throw new OpenArtifactError('invalid_argument', 'The profile needs a harness name ("name": letters, digits, ".", "_" or "-").');
+    throw new OpenArtifactsError('invalid_argument', 'The profile needs a harness name ("name": letters, digits, ".", "_" or "-").');
   }
   if (raw.rules !== undefined && (typeof raw.rules !== 'string' || raw.rules.length > PROFILE_RULES_MAX)) {
-    throw new OpenArtifactError('invalid_argument', `"rules" is text of at most ${PROFILE_RULES_MAX} characters.`);
+    throw new OpenArtifactsError('invalid_argument', `"rules" is text of at most ${PROFILE_RULES_MAX} characters.`);
   }
   if (raw.nudge !== undefined && !validNudge(raw.nudge)) {
-    throw new OpenArtifactError('invalid_argument', '"nudge" is { command, args }: a program (or a list to try) and its arguments, with ${session} and ${text}.');
+    throw new OpenArtifactsError('invalid_argument', '"nudge" is { command, args }: a program (or a list to try) and its arguments, with ${session} and ${text}.');
   }
   if (raw.start !== undefined && !validStart(raw.start)) {
-    throw new OpenArtifactError(
+    throw new OpenArtifactsError(
       'invalid_argument',
       '"start" is { command, args }: a program (or a list to try) and its arguments, one of them ${text} by itself; ${model} (with "models": [{ id, label }]) and ${title} only in an optional group; "session" is the dotted path of the new session\'s id in the JSON printed.',
     );
   }
   if (raw.generate !== undefined && !validGenerate(raw.generate)) {
-    throw new OpenArtifactError(
+    throw new OpenArtifactsError(
       'invalid_argument',
       '"generate" is { command, args, input, output, isolation }: a program (or a list to try), its arguments with ${system} and ${prompt} (${model} and ${effort} only in an optional group), input stdin or arg, a known output, and isolation no-tools or read-only.',
     );
   }
   if (raw.markers !== undefined && !stringList(raw.markers, ENV_NAME)) {
-    throw new OpenArtifactError('invalid_argument', '"markers" is a list of environment variable names.');
+    throw new OpenArtifactsError('invalid_argument', '"markers" is a list of environment variable names.');
   }
   if (raw.hookDialect !== undefined && !validHookDialect(raw.hookDialect)) {
-    throw new OpenArtifactError('invalid_argument', '"hookDialect" is claude-code, cursor, copilot, antigravity, grok, or { events, answer }.');
+    throw new OpenArtifactsError('invalid_argument', '"hookDialect" is claude-code, cursor, copilot, antigravity, grok, or { events, answer }.');
   }
   if (raw.sessionWorkspace !== undefined && !(typeof raw.sessionWorkspace === 'string' && Object.hasOwn(SESSION_WORKSPACES, raw.sessionWorkspace))) {
-    throw new OpenArtifactError('invalid_argument', `"sessionWorkspace" is one of: ${Object.keys(SESSION_WORKSPACES).join(', ')}.`);
+    throw new OpenArtifactsError('invalid_argument', `"sessionWorkspace" is one of: ${Object.keys(SESSION_WORKSPACES).join(', ')}.`);
   }
   const file = homeProfileFile(name);
   const existing = readProfile(file);
@@ -699,18 +699,18 @@ export function addUserProfile(raw: unknown): { name: string; file: string; repl
 }
 
 /**
- * Removes a profile from `<home>/harnesses/` (`open-artifact harness remove`); the shipped one, if any, is in effect
+ * Removes a profile from `<home>/harnesses/` (`open-artifacts harness remove`); the shipped one, if any, is in effect
  * again. A shipped profile itself is never removed.
  */
 export function removeProfile(name: string): { file: string; source: HarnessProfileSource } {
-  if (!HARNESS_NAME.test(name)) throw new OpenArtifactError('invalid_argument', `Not a harness name: ${name}`);
+  if (!HARNESS_NAME.test(name)) throw new OpenArtifactsError('invalid_argument', `Not a harness name: ${name}`);
   const file = homeProfileFile(name);
   const existing = readProfile(file);
   if (!existing) {
     const shipped = readProfile(join(shippedProfilesDir(), `${name}.json`));
-    throw new OpenArtifactError(
+    throw new OpenArtifactsError(
       'not_found',
-      shipped ? `${name} has only the profile shipped with Open Artifact, which is not removed.` : `No profile for ${name} in ${files.harnesses()}.`,
+      shipped ? `${name} has only the profile shipped with Open Artifacts, which is not removed.` : `No profile for ${name} in ${files.harnesses()}.`,
     );
   }
   rmSync(file, { force: true });

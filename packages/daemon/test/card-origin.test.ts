@@ -113,7 +113,7 @@ function click(view: ReturnType<typeof boot>, id: string): void {
   (button.onclick as (this: unknown) => void).call(button);
 }
 
-const ARTIFACT = { url: 'open-artifact://artifact/art_1', title: 'Notes', view_url: 'http://127.0.0.1:7000/a/art_1', type: 'docs' };
+const ARTIFACT = { url: 'open-artifacts://artifact/art_1', title: 'Notes', view_url: 'http://127.0.0.1:7000/a/art_1', type: 'docs' };
 const result = { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: ARTIFACT } };
 
 describe('the ChatGPT card and the MCP App view', () => {
@@ -126,7 +126,7 @@ describe('the ChatGPT card and the MCP App view', () => {
   });
 
   it('the view answers its host frame, whatever its origin, and no other window', () => {
-    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACT_VERSION__', JSON.stringify('0.0.0-test')));
+    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACTS_VERSION__', JSON.stringify('0.0.0-test')));
     const before = view.posted.length;
     view.emit({}, 'https://evil.example', { jsonrpc: '2.0', id: 4, method: 'ping' });
     assert.equal(view.posted.length, before);
@@ -137,11 +137,11 @@ describe('the ChatGPT card and the MCP App view', () => {
   });
 
   it('the view frames the library page full-bleed when ShowArtifact returns no artifact url', () => {
-    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACT_VERSION__', JSON.stringify('0.0.0-test')));
+    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACTS_VERSION__', JSON.stringify('0.0.0-test')));
     view.emit(view.parent, 'null', {
       jsonrpc: '2.0',
       method: 'ui/notifications/tool-result',
-      params: { structuredContent: { kind: 'library', title: 'Open Artifact', view_url: 'http://127.0.0.1:7000/' } },
+      params: { structuredContent: { kind: 'library', title: 'Open Artifacts', view_url: 'http://127.0.0.1:7000/' } },
     });
     assert.equal(view.classes.get('library'), true);
     assert.equal(view.elements.get('send')?.hidden, true);
@@ -151,7 +151,7 @@ describe('the ChatGPT card and the MCP App view', () => {
   // 2026-12-03: after the Shell switched artifacts or closed to the home page in its frame, the bar, Open in browser and
   // Send comments still named the first artifact (#118).
   it('the view follows the artifact the Shell in its frame says it shows, without loading the frame again', () => {
-    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACT_VERSION__', JSON.stringify('0.0.0-test')));
+    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACTS_VERSION__', JSON.stringify('0.0.0-test')));
     view.emit(view.parent, 'null', result);
     const page = view.elements.get('page')!;
     let loads = 1;
@@ -161,7 +161,7 @@ describe('the ChatGPT card and the MCP App view', () => {
       set(name, val);
     };
     const frame = page.contentWindow;
-    const hello = (id: string, title: string) => ({ openArtifact: 'shell_hello', version: '1', protocol: 1, artifact: `open-artifact://artifact/${id}`, id, title, type: 'slides' });
+    const hello = (id: string, title: string) => ({ openArtifacts: 'shell_hello', version: '1', protocol: 1, artifact: `open-artifacts://artifact/${id}`, id, title, type: 'slides' });
     // Only from the frame and the page's origin.
     view.emit(frame, 'https://evil.example', hello('art_2', 'Elsewhere'));
     view.emit({}, 'http://127.0.0.1:7000', hello('art_2', 'Elsewhere'));
@@ -174,7 +174,7 @@ describe('the ChatGPT card and the MCP App view', () => {
     click(view, 'send');
     const sent = view.posted.at(-1)!.message as { method?: string; params?: { content: { text: string }[] } };
     assert.equal(sent.method, 'ui/message');
-    assert.match(sent.params!.content[0]!.text, /open-artifact:\/\/artifact\/art_2/);
+    assert.match(sent.params!.content[0]!.text, /open-artifacts:\/\/artifact\/art_2/);
     click(view, 'open');
     assert.equal(JSON.stringify((view.posted.at(-1)!.message as { params?: unknown }).params), JSON.stringify({ url: 'http://127.0.0.1:7000/a/art_2' }));
     // An id that is not an artifact's changes nothing.
@@ -182,13 +182,13 @@ describe('the ChatGPT card and the MCP App view', () => {
     assert.equal(view.elements.get('title')!.textContent, 'Deck');
 
     // Closed to the home page: the card makes it its library and answers it as one.
-    view.emit(frame, 'http://127.0.0.1:7000', { openArtifact: 'home_hello' });
+    view.emit(frame, 'http://127.0.0.1:7000', { openArtifacts: 'home_hello' });
     assert.equal(view.classes.get('library'), true);
     assert.equal(loads, 1);
     const answer = view.toFrame.at(-1)!;
-    assert.deepEqual([(answer.message as { openArtifact?: string }).openArtifact, answer.origin], ['host_hello', 'http://127.0.0.1:7000']);
+    assert.deepEqual([(answer.message as { openArtifacts?: string }).openArtifacts, answer.origin], ['host_hello', 'http://127.0.0.1:7000']);
     // Opening the first artifact again loads it (the frame is no longer at its address), with a Library button back.
-    view.emit(frame, 'http://127.0.0.1:7000', { openArtifact: 'open_artifact', id: 'art_1', title: 'Notes', type: 'docs' });
+    view.emit(frame, 'http://127.0.0.1:7000', { openArtifacts: 'open_artifact', id: 'art_1', title: 'Notes', type: 'docs' });
     assert.equal(loads, 2);
     assert.equal(view.attrs.get('page')!.get('src'), 'http://127.0.0.1:7000/a/art_1');
     assert.equal(view.classes.get('library'), false);
@@ -198,17 +198,17 @@ describe('the ChatGPT card and the MCP App view', () => {
   });
 
   it('the view in a sidebar shows the artifact the library page opened in its frame, with a Library button back', () => {
-    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACT_VERSION__', JSON.stringify('0.0.0-test')));
-    const library = 'http://127.0.0.1:7000/_open-artifact/home/library/';
-    view.emit(view.parent, 'null', { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { kind: 'library', title: 'Open Artifact', view_url: library } } });
+    const view = boot(VIEW_HTML.replaceAll('__OPEN_ARTIFACTS_VERSION__', JSON.stringify('0.0.0-test')));
+    const library = 'http://127.0.0.1:7000/_open-artifacts/home/library/';
+    view.emit(view.parent, 'null', { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { kind: 'library', title: 'Open Artifacts', view_url: library } } });
     const frame = view.elements.get('page')!.contentWindow;
     // The page took no host_hello (another app's adapter declared its hosts), so a card navigated the frame itself.
-    view.emit(frame, 'http://127.0.0.1:7000', { openArtifact: 'shell_hello', version: '1', protocol: 1, artifact: 'open-artifact://artifact/art_3', id: 'art_3', title: 'Board', type: 'whiteboard' });
+    view.emit(frame, 'http://127.0.0.1:7000', { openArtifacts: 'shell_hello', version: '1', protocol: 1, artifact: 'open-artifacts://artifact/art_3', id: 'art_3', title: 'Board', type: 'whiteboard' });
     assert.equal(view.classes.get('library'), false);
     assert.equal(view.elements.get('title')!.textContent, 'Board');
     assert.equal(view.elements.get('back')!.hidden, false);
     // The Shell closed to the home page: back to the library, bar hidden.
-    view.emit(frame, 'http://127.0.0.1:7000', { openArtifact: 'home_hello' });
+    view.emit(frame, 'http://127.0.0.1:7000', { openArtifacts: 'home_hello' });
     assert.equal(view.classes.get('library'), true);
     assert.equal(view.attrs.get('page')!.get('src'), library, 'the frame loaded again');
   });

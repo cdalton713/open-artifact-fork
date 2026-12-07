@@ -7,7 +7,7 @@ import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { ActThatMayLoseFormulas, LossOfFormulasToTell, PageEvent } from '../state/event-reducer.ts';
 import type { SortedArea } from '../tables/sort-changed-results.ts';
 import type { CellArea } from '../selection/model.ts';
-import type { CellContents, ColumnId, Edit, EditKind, SheetId } from '@open-artifact/sheets-core';
+import type { CellContents, ColumnId, Edit, EditKind, SheetId } from '@openartifactsai/sheets-core';
 /** A cell whose formula reads #REF! after a sort, with its row's offset in the sorted area. */
 interface FormulaBrokenBySort {
   cellId: CellId;

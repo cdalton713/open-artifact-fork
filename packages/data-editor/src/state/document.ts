@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import { EMPTY_DASHBOARD_CONTENT, type DashboardContent, type UnknownRecord } from '@open-artifact/data-core';
+import { EMPTY_DASHBOARD_CONTENT, type DashboardContent, type UnknownRecord } from '@openartifactsai/data-core';
 
 export type DocumentStatus = 'connecting' | 'ready' | 'offline' | 'unavailable';
 

@@ -1,5 +1,5 @@
-import { storedJson } from '@open-artifact/editor-kit';
-import { SLIDE_FRAGMENT } from '@open-artifact/protocol';
+import { storedJson } from '@openartifactsai/editor-kit';
+import { SLIDE_FRAGMENT } from '@openartifactsai/protocol';
 import { linkedSlide, onlySuffix, readSlideLink, type OnlyPlace } from '../lib/slide-link.ts';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
@@ -21,7 +21,7 @@ export function slideFromHash(hash: string = location.hash): string | null {
 }
 
 function positionStore(storage: () => Storage) {
-  return storedJson<string>(`open-artifact-slides:position:${session().artifact.id}`, value => typeof value === 'string' ? value : null, storage);
+  return storedJson<string>(`open-artifacts-slides:position:${session().artifact.id}`, value => typeof value === 'string' ? value : null, storage);
 }
 
 /** Explicit links win over the last slide seen in this tab or artifact. */

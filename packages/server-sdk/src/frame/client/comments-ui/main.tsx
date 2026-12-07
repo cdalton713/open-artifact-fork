@@ -1,6 +1,6 @@
 /**
  * The frame shell's comment views: the editor kit's pins, composer, thread
- * card and list (`@open-artifact/editor-kit/react`), the same as every
+ * card and list (`@openartifactsai/editor-kit/react`), the same as every
  * editor's, drawn over a frame-host page. Built into `client/comments.js`
  * and `comments.css` (vite.frame.config.ts); the shell (shell.ts, a plain
  * script) loads it first and calls {@link mount}.
@@ -21,9 +21,9 @@
 import './styles.css';
 import { StrictMode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsController, type PinPlace } from '@open-artifact/editor-kit';
-import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge } from '@open-artifact/editor-kit/react';
-import type { CommentsCapability, CommentThread } from '@open-artifact/runtime';
+import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
+import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 
 /** A thread as the shell holds it (the page's shape). */
 export interface PageThread {
@@ -445,8 +445,8 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
 
 declare global {
   interface Window {
-    __openArtifactFrameComments?: { mount: typeof mount };
+    __openArtifactsFrameComments?: { mount: typeof mount };
   }
 }
 
-window.__openArtifactFrameComments = { mount };
+window.__openArtifactsFrameComments = { mount };

@@ -15,12 +15,12 @@
  *   its top-left corner.
  *
  * Flattening, pressure, ribbons and stroke paths run in WebAssembly
- * (`crates/open-artifact-wb-geom/src/ink.rs`); this module encodes the arguments and
+ * (`crates/open-artifacts-wb-geom/src/ink.rs`); this module encodes the arguments and
  * decodes the results. The pen helpers that edit the caller's point array
  * in place while drawing stay in TypeScript.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { decodePoints, encodeCommands, encodePoints, kindCode, utf16 } from './geom-codec.ts';
 import { MAX_STROKE_POINTS, type ShapeKind } from './schema.ts';
 import { strokeWidestFactor, strokeWidthFactors } from './stroke-widths.ts';

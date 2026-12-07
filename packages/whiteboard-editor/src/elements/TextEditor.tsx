@@ -36,7 +36,7 @@ import {
   truncateMarkdownText,
   type ElementId,
   type TextProfile,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { notify } from '../services/announce.ts';
 import { updateElements, useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';

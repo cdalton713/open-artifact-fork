@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { getAttribute, parseTemplate, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { getAttribute, parseTemplate, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import { climbInsert, insertedText, insertMoves, markedText, type InsertSpot } from '../src/lib/insert-climb.ts';
 
 /** A stand-in for the browser: a p holds no block, a link holds no link. */

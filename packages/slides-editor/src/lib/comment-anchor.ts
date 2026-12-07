@@ -3,8 +3,8 @@
  * stores: what the thread list shows and what the agent is handed.
  */
 
-import { contextId, nodeAt, nodeLabel, resolveContextId, runsText, samePath, type ListItem, type NodePath, type Slide, type SlideNode } from '@open-artifact/slides-core';
-import type { JsonRecord } from '@open-artifact/runtime';
+import { contextId, nodeAt, nodeLabel, resolveContextId, runsText, samePath, type ListItem, type NodePath, type Slide, type SlideNode } from '@openartifactsai/slides-core';
+import type { JsonRecord } from '@openartifactsai/runtime';
 
 /** Where a thread sits. */
 export interface SlideAnchor {
@@ -66,8 +66,8 @@ export function readAnchor(text: string): SlideAnchor {
 }
 
 /**
- * The part a rendered element marks: its `data-open-artifact-item` (`"2"`) or
- * `data-open-artifact-cell` (`"1:3"`) attribute; undefined when neither reads.
+ * The part a rendered element marks: its `data-open-artifacts-item` (`"2"`) or
+ * `data-open-artifacts-cell` (`"1:3"`) attribute; undefined when neither reads.
  */
 export function partFromMarks(item: string | null, cell: string | null): AnchorPart | undefined {
   if (item !== null && /^\d{1,4}$/.test(item)) return { item: Number(item) };

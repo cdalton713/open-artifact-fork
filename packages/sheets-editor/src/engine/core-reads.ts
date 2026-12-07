@@ -54,7 +54,7 @@ import type {
   XlsxFileAnswer,
   CellChangedFromItsDefault,
   DefaultValueAndLimitsAnswer,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { someEntryHasDefaultValue, type KindOfPattern } from '../model/cell-format.ts';
 import { areaRefBetween, cellRefOf, readWorkbook, applyWorkbookChanges, createWorkbookAccessor, NO_CELLS_CHANGED_FROM_DEFAULTS } from '../model/workbook.ts';
 import type {

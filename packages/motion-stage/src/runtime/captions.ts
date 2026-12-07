@@ -1,4 +1,4 @@
-import type { FilmSeconds, NarrationLine, PlaySeconds } from '@open-artifact/motion-core';
+import type { FilmSeconds, NarrationLine, PlaySeconds } from '@openartifactsai/motion-core';
 import type { NarrationLimits, PlayedNarrationLine } from '../protocol.ts';
 
 export interface ReadNarration {

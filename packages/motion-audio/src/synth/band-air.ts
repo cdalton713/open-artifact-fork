@@ -3,7 +3,7 @@
  * each made of layers that drift on slow level curves: weather, water, places, creatures, a mains hum.
  */
 
-import type { BandAirName } from '@open-artifact/motion-core';
+import type { BandAirName } from '@openartifactsai/motion-core';
 import { Biquad, Oscillator, midiHz } from './dsp.ts';
 
 /** Seconds one bed loops over. */

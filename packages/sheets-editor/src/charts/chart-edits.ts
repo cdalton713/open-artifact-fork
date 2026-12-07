@@ -1,6 +1,6 @@
 import { CHART_ROWS_INPUT } from './chart-kind-fit.ts';
 export { CHART_ROWS_INPUT };
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import { areaOfHeld } from './cells-held.ts';
 import { placeChartForArea, DEFAULT_CHART_SIZE, roomForChartIn } from './placement.ts';
 import { layoutOfView } from '../grid/layout.ts';

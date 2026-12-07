@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { CircleAlert, Clapperboard, LoaderCircle } from 'lucide-react';
-import { Button } from '@open-artifact/ui';
+import { Button } from '@openartifactsai/ui';
 import { askFixError } from '../agent/requests.ts';
 import { useFilm, type StageProblem } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';

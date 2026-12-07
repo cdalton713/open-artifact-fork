@@ -5,6 +5,8 @@
  * A mark goes once that is said, once the text is restored, and after an hour. Pure: the storage is passed in.
  */
 
+import { adoptLegacyStorage } from '@openartifactsai/runtime';
+
 /** The part of `Storage` the marks use. */
 export interface MarkStore {
   readonly length: number;
@@ -14,7 +16,7 @@ export interface MarkStore {
   removeItem(key: string): void;
 }
 
-const PREFIX = 'open-artifact.docs.left-unsaved.';
+const PREFIX = 'open-artifacts.docs.left-unsaved.';
 
 /** A mark older than this is let go unread. */
 export const LEFT_UNSAVED_MAX_AGE_MS = 60 * 60 * 1000;
@@ -61,10 +63,12 @@ export function wasLeft(store: MarkStore | null, doc: string, tab: string, now: 
   }
 }
 
-/** The page's session storage, when it has one it may use. */
+/** The page's session storage, when it has one it may use (a mark an older version left is moved to its new key). */
 export function sessionMarks(): MarkStore | null {
   try {
-    return globalThis.sessionStorage ?? null;
+    const store = globalThis.sessionStorage ?? null;
+    adoptLegacyStorage(store);
+    return store;
   } catch {
     return null;
   }

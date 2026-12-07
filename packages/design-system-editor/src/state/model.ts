@@ -21,7 +21,7 @@ import {
   type SystemIndex,
   type TileSize,
   type TokenNote,
-} from '@open-artifact/design-system-core';
+} from '@openartifactsai/design-system-core';
 import { fileMap, useFiles, type FilesState } from './files.ts';
 
 /** Everything the views read. */

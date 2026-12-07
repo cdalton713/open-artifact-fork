@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { DocSessionResponse } from '@open-artifact/runtime/doc-api';
+import type { DocSessionResponse } from '@openartifactsai/runtime/doc-api';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 
 type Json = Record<string, unknown>;
@@ -28,7 +28,7 @@ describe('docs: suggestions at a past rev', () => {
     return (await response.json()) as T;
   };
   const action = async (name: string, args: Json): Promise<Json> => {
-    const response = await fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+    const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, root, args }),
@@ -43,7 +43,7 @@ describe('docs: suggestions at a past rev', () => {
   let revs: number[] = [];
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-docs-suggestions-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-docs-suggestions-'));
     root = join(dir, 'Notes');
     server = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0, downloadsDir: join(dir, 'downloads') });
     await server.listen();

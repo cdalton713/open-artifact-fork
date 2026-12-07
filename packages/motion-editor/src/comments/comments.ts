@@ -7,8 +7,8 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
-import { createComments, openMessageCount } from '@open-artifact/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { createComments, openMessageCount } from '@openartifactsai/editor-kit';
 import {
   ANCHOR_ROOT,
   decodeAnimationAnchor,
@@ -17,7 +17,7 @@ import {
   makeRangeCommentAnchor,
   playSeconds,
   type AnchorClock,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { pause, seekTo } from '../engine/actions.ts';
 import { maybeSession } from '../host/session.ts';
 import { onShellCommand, setShellReport } from '../host/shell.ts';

@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { ChevronDown, Info } from 'lucide-react';
-import { Button, Dialog, IconButton, Menu, MenuCheckboxItem, MenuLabel, toast } from '@open-artifact/ui';
-import type { DashboardUpdateSetting } from '@open-artifact/data-core';
+import { Button, Dialog, IconButton, Menu, MenuCheckboxItem, MenuLabel, toast } from '@openartifactsai/ui';
+import type { DashboardUpdateSetting } from '@openartifactsai/data-core';
 import { joinSentences } from '../data/util.ts';
 import { useDocument } from '../state/document.ts';
 import { SETTING_NOT_SAVED_MESSAGE, getUpdatesChoices, updatesLabel } from './refresh.ts';

@@ -6,10 +6,10 @@
  * what is waiting; the Shell is told the save state.
  */
 
-import type { ChromeCommand, ChromeReport } from '@open-artifact/runtime';
-import { localStorageCache, LiveWriteError, type LiveSnapshot, type SyncChangeEvent, type SyncTransport } from '@open-artifact/live-store';
-import { toast } from '@open-artifact/ui';
-import type { UnknownRecord } from '@open-artifact/data-core';
+import type { ChromeCommand, ChromeReport } from '@openartifactsai/runtime';
+import { localStorageCache, LiveWriteError, type LiveSnapshot, type SyncChangeEvent, type SyncTransport } from '@openartifactsai/live-store';
+import { toast } from '@openartifactsai/ui';
+import type { UnknownRecord } from '@openartifactsai/data-core';
 import { noteLoadRetry } from '../app/load-retry.ts';
 import { recordDocumentEdit } from '../platform/edit-count.ts';
 import { session } from '../services/session.ts';
@@ -19,8 +19,8 @@ import type { DataDocuments } from './codec.ts';
 import { leaveHolds, onLeaveHoldsChange } from './leave.ts';
 import { createDataLiveDocument, createDocumentViewer, LIVE_SYNC_UNAVAILABLE, type DataLiveDocument, type WriteFileOptions } from './live-document.ts';
 
-export { DELETE_FIELD } from '@open-artifact/data-core';
-export { LiveWriteError } from '@open-artifact/live-store';
+export { DELETE_FIELD } from '@openartifactsai/data-core';
+export { LiveWriteError } from '@openartifactsai/live-store';
 export type { DataDocuments } from './codec.ts';
 export { createDataLiveCodec, dataCollections, ownCollection, refuseDataDocument } from './codec.ts';
 export {

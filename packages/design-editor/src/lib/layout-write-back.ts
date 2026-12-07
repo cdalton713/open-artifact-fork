@@ -8,7 +8,7 @@
  * plan (`groupPlan`) decides what box a new group gets.
  */
 
-import type { StylePatch } from '@open-artifact/dc';
+import type { StylePatch } from '@openartifactsai/dc';
 
 /** An element measured before the change: its box in the new container, and what it computes. */
 export interface MeasuredElement {

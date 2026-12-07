@@ -1,4 +1,4 @@
-import type { Harness } from '@open-artifact/harness-kit';
+import type { Harness } from '@openartifactsai/harness-kit';
 import { objectOf } from '../src/errors.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
@@ -68,9 +68,9 @@ describe('acceptance: the app beside an agent app', () => {
   const docText = (view: TestPage) => view.inFrame<string>(inDocs, `document.querySelector('.doc-text')?.innerText ?? ''`);
   /** An agent's new doc, owned by its session, with some words in it. */
   const agentDoc = async (title: string, words: string) => {
-    const made = objectOf(await tool({ action: 'publish', type_url: 'open-artifact://type/docs', title, open: 'never' }));
-    assert.ok(typeof made.url === 'string' && made.url.startsWith('open-artifact://artifact/'), js(made).slice(0, 300));
-    const id = made.url.slice('open-artifact://artifact/'.length);
+    const made = objectOf(await tool({ action: 'publish', type_url: 'open-artifacts://type/docs', title, open: 'never' }));
+    assert.ok(typeof made.url === 'string' && made.url.startsWith('open-artifacts://artifact/'), js(made).slice(0, 300));
+    const id = made.url.slice('open-artifacts://artifact/'.length);
     const created = objectOf(
       await tool({ action: 'call', url: made.url, name: 'create', args: { call: { name: title, doc: { markdown: `# ${title}\n\n${words}` } } } }),
     );

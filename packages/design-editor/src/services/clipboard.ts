@@ -20,11 +20,11 @@ import {
   VOID_ELEMENTS,
   type HtmlElement,
   type TemplateModel,
-} from '@open-artifact/dc';
-import { addNoteCopies, isLockedObject, noteFontSize, notesOnPage, withoutLock } from '@open-artifact/design-core';
+} from '@openartifactsai/dc';
+import { addNoteCopies, isLockedObject, noteFontSize, notesOnPage, withoutLock } from '@openartifactsai/design-core';
 import { create } from 'zustand';
 import { clipboardData, joinedPayload, payloadFromHtml, remapBoardReferences, type ClipboardPayload, type ElementsPayload, type MixedPayload, type ObjectsPayload } from '../lib/clipboard-data.ts';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { placeImages } from './images.ts';
 import { placeVideos } from './videos.ts';
 import { looksLikeVideo, VIDEO_MESSAGES } from '../lib/video-files.ts';
@@ -42,7 +42,7 @@ import { boardApi, frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
 import { liveElementOf, standaloneHtml } from './capture.ts';
 import { carriedCss, dependsOnArtboard, helmetFor, renderedMarkup } from './carry.ts';
-import { isTextField, writeClipboard, writeClipboardText } from '@open-artifact/editor-kit';
+import { isTextField, writeClipboard, writeClipboardText } from '@openartifactsai/editor-kit';
 import { refuseIfLocked, refuseLocked } from './locks.ts';
 import { noteTextOf, staggeredSpot, textNoteSize } from '../lib/notes.ts';
 import { announce } from './announce.ts';

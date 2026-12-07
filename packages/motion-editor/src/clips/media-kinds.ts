@@ -1,6 +1,6 @@
 /** What kind of file was picked, by its type or else its name; and the film's videos kept on another computer. Pure. */
 
-import { ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@open-artifact/motion-core';
+import { ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@openartifactsai/motion-core';
 
 const PHOTO_EXTENSIONS = /\.(png|jpe?g|webp|gif|avif|svg|heic|heif)$/i;
 

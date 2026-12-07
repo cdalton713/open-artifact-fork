@@ -6,39 +6,16 @@
  * Everything a publisher wrote (a name, a description, the SKILL.md) is drawn as text, never as HTML or Markdown.
  */
 
-import { SITE_TYPE_ROUTES, SITE_TYPE_VISIBILITIES, type HomeBoot, type LinkSiteType, type SiteTypeDetail, type SiteTypesResult, type SiteTypeVisibility } from '@open-artifact/protocol';
+import { siteTypeOf } from '@openartifactsai/library-page/settings';
+import { SITE_TYPE_ROUTES, type HomeBoot, type LinkSiteType, type SiteTypeDetail, type SiteTypesResult, type SiteTypeVisibility } from '@openartifactsai/protocol';
 import { answerOf, ApiError } from './api.ts';
 
 export type { SiteTypeDetail, SiteTypesResult };
 
 const str = (value: unknown): value is string => typeof value === 'string';
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter(str) : []);
 
-/** One listed type, or null when it is malformed. */
-export function siteTypeOf(value: unknown): LinkSiteType | null {
-  if (!value || typeof value !== 'object') return null;
-  const v = value as Record<string, unknown>;
-  if (!str(v.id) || !str(v.uid) || !str(v.name) || !str(v.version)) return null;
-  const visibility = (SITE_TYPE_VISIBILITIES as readonly unknown[]).includes(v.visibility) ? (v.visibility as SiteTypeVisibility) : 'private';
-  const publisher = v.publisher && typeof v.publisher === 'object' ? (v.publisher as Record<string, unknown>) : {};
-  return {
-    id: v.id,
-    uid: v.uid,
-    name: v.name,
-    version: v.version,
-    description: str(v.description) ? v.description : '',
-    visibility,
-    publisher: { id: str(publisher.id) ? publisher.id : '', name: str(publisher.name) ? publisher.name : null },
-    mine: v.mine === true,
-    unpublished: v.unpublished === true,
-    sha256: str(v.sha256) ? v.sha256 : '',
-    bytes: typeof v.bytes === 'number' ? v.bytes : 0,
-    capabilities: strings(v.capabilities),
-    network: strings(v.network),
-    createdAt: str(v.createdAt) ? v.createdAt : '',
-    updatedAt: str(v.updatedAt) ? v.updatedAt : '',
-  };
-}
+// One listed type is read as the settings view reads a connected site's: one reader, shared.
+export { siteTypeOf };
 
 /** A type page's detail, or null when it is malformed. */
 export function siteTypeDetailOf(value: unknown): SiteTypeDetail | null {
@@ -57,7 +34,7 @@ export function typePageOf(boot: unknown): HomeBoot['typePage'] {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-const route = (name: string): string => `/api/open-artifact.${name}`;
+const route = (name: string): string => `/api/open-artifacts.${name}`;
 
 async function call<T>(doFetch: FetchLike, path: string, init: RequestInit): Promise<T> {
   let response: Response;

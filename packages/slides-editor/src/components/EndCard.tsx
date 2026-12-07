@@ -7,8 +7,8 @@
 import { Fragment, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { AppWindow, ArrowDownToLine, Check, ChevronDown, History, Maximize, Play, Rewind, SlidersHorizontal, SquareArrowOutUpRight } from 'lucide-react';
-import { ZOOM_PRESETS } from '@open-artifact/canvas-engine/camera';
-import { cn, swallowFollowUpClicks } from '@open-artifact/ui';
+import { ZOOM_PRESETS } from '@openartifactsai/canvas-engine/camera';
+import { cn, swallowFollowUpClicks } from '@openartifactsai/ui';
 import { zoomStep } from '../keyboard.ts';
 import { playableSlides } from '../services/present.ts';
 import { deckHasNotes, fullscreenAvailable, startShow } from '../services/show.ts';
@@ -19,7 +19,7 @@ import { maxStageScale, stageScale, useView } from '../state/view.ts';
 import { redo, undo } from '../services/commands.ts';
 import { slideHistory } from '../services/history.ts';
 import { retryNow } from '../services/sync.ts';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuCheckboxItem, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, SHIFT, Tip, TipButton, useShellDraw } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuCheckboxItem, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, SHIFT, Tip, TipButton, useShellDraw } from '@openartifactsai/editor-kit/react';
 import { session } from '../services/session.ts';
 import { exportFormats, hasSlidesToExport, requestExport, useExportUi } from '../services/shell.ts';
 
@@ -234,7 +234,7 @@ export function EndCard({ onStage }: EndCardProps): ReactNode {
   // In a Shell its Share panel's Export tab lists the formats and its bar shows the save state.
   const shellSaved = useShellDraw(session().shell, 'saved');
   return (
-    <Card data-open-artifact-end-row="" className="h-9 px-1">
+    <Card data-open-artifacts-end-row="" className="h-9 px-1">
       {!session().shell && historyAvailable ? <Tip label="Version history">
         <ChromeButton square aria-label="Version history" onClick={() => slideHistory.toggle(true)}><History {...ICON} /></ChromeButton>
       </Tip> : null}

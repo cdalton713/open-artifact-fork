@@ -8,8 +8,8 @@
  */
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { installRightDragPan } from '@open-artifact/editor-kit';
-import { COMMENT_CURSOR } from '@open-artifact/editor-kit/react';
+import { installRightDragPan } from '@openartifactsai/editor-kit';
+import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';

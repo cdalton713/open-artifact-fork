@@ -1,4 +1,4 @@
-import type { Color, FormatOfACondition } from '@open-artifact/sheets-core';
+import type { Color, FormatOfACondition } from '@openartifactsai/sheets-core';
 import type { CellFontStyle, PaintPair } from '../../grid/cell-drawing.tsx';
 import type { RuleDescription, RuleEffect, RuleEntry } from '../../messages/conditional-format.ts';
 import { cellFontStyle, fillPaintStyle, textPaintStyle } from '../../grid/cell-drawing.tsx';

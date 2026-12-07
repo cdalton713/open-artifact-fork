@@ -3,7 +3,7 @@
  *
  * A browser opens at most six HTTP/1.1 connections to one host. Every Shell
  * and home page used to hold its own `EventSource` on
- * `/api/open-artifact.events`, so six open pages (easy in a harness that keeps
+ * `/api/open-artifacts.events`, so six open pages (easy in a harness that keeps
  * artifact tabs and panels around) took every connection, and any other
  * request to the daemon, the Share panel's for one, waited forever.
  *
@@ -59,7 +59,7 @@ export interface SharedStream {
  * holding it) when the last one goes.
  */
 export function createSharedStream(url: string, env: SharedStreamEnv): SharedStream {
-  const name = `open-artifact.events ${url}`;
+  const name = `open-artifacts.events ${url}`;
   const listeners = new Set<(data: string) => void>();
   let channel: ChannelLike | null = null;
   let abort: AbortController | null = null;

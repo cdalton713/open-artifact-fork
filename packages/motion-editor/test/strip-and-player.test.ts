@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { StageFilm } from '@open-artifact/motion-stage';
+import type { StageFilm } from '@openartifactsai/motion-stage';
 import { coverTimes, hashText, sceneStillRevision, stillFitsFilm, stillRevisions, uniformPixels } from '../src/engine/still-revisions.ts';
 import { wrappedTabTarget } from '../src/keyboard/tab-wrap.ts';
 import { letterKeysDescription } from '../src/keyboard/words.ts';

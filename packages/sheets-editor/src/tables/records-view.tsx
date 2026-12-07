@@ -22,7 +22,7 @@ import { filterByColumnLabel } from './filter-messages.ts';
 import { ResizeHandle } from '../kit/resize-handle.tsx';
 import { MAX_COLUMN_WIDTH } from '../model/line-sizes.ts';
 import { referenceTintStyle } from '../grid/cell-drawing.tsx';
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type { PaneRect } from '../grid/geometry.ts';
 import type { RecordColumn, RecordsOfTable } from './sort.ts';

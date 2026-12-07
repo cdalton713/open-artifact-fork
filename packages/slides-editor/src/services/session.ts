@@ -1,12 +1,12 @@
 /**
- * The page's connection to its host: installs `window.openartifact` (unless
+ * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves the capabilities the editor uses.
  */
 
-import type { AgentCapability, ArtifactCapability, AssetsCapability, CommentsCapability, DownloadsCapability, RoomCapability, ShellConnection, Viewer } from '@open-artifact/runtime';
-import { connectHost, sessionSlot } from '@open-artifact/editor-kit';
+import type { AgentCapability, ArtifactCapability, AssetsCapability, CommentsCapability, DownloadsCapability, RoomCapability, ShellConnection, Viewer } from '@openartifactsai/runtime';
+import { connectHost, sessionSlot } from '@openartifactsai/editor-kit';
 
-export { artifactPath, projectPath } from '@open-artifact/editor-kit';
+export { artifactPath, projectPath } from '@openartifactsai/editor-kit';
 
 /** Everything the editor talks to. Missing capabilities are `null`. */
 export interface Session {
@@ -18,7 +18,7 @@ export interface Session {
   comments: CommentsCapability | null;
   viewer: Viewer;
   canEdit: boolean;
-  /** The Open Artifact Shell framing this page, if any. */
+  /** The Open Artifacts Shell framing this page, if any. */
   shell: ShellConnection | null;
 }
 

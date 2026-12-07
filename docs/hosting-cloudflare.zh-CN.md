@@ -2,9 +2,10 @@
 
 [English](hosting-cloudflare.md)
 
-**做完以后**，你会有一个运行在 Cloudflare 上的 Open Artifact 站点：应用在
-`https://open-artifact.<your-subdomain>.workers.dev`，每个作品在 `https://art-….example.com`，不需要自己维护服务器。
-你的 Agent 发布到这里；别人登录后打开分享给自己的作品。
+**做完以后**，你会有一个运行在 Cloudflare 上的 Open Artifacts 站点：应用在
+`https://open-artifacts.<your-subdomain>.workers.dev`，每个作品在 `https://art-….example.com`，不需要自己维护服务器。
+你的 Agent 发布到这里；别人登录后打开分享给自己的作品。想用 GitHub Actions 而不是在自己的电脑上部署，见
+[用 GitHub Actions 部署](#用-github-actions-部署)。
 
 **开始之前**你需要：
 
@@ -38,11 +39,33 @@ Shell）是 Worker 的 assets。
 版本）、Cloudflare Access、Workers Free、费用、删除，以及应用用 Custom Domain 的单 zone 布局（[只有一个域名](#只有一个域名)，
 只在 `wrangler dev` 下运行过）。
 
+## 用 GitHub Actions 部署
+
+这个项目把下面的步骤自动化了：
+[open-artifacts-cloudflare-deploy](https://github.com/openartifactsai/open-artifacts-cloudflare-deploy)，一个模板仓库，
+它的 workflow 调用 [deploy kit](https://github.com/openartifactsai/open-artifacts-deploy-kit)。你的仓库里放一个
+`deployment.yaml`（版本 tag、域名、设置）；它的 Deploy workflow 构建这个版本，并用 Pulumi 创建同样的布局：D1 数据库、
+Worker、通配 DNS 记录和路由、cron 触发器。
+
+1. 创建一个 [Pulumi Cloud](https://app.pulumi.com/signup) 账号，用来保存部署状态，免费套餐就够了。
+2. 在模板仓库上点 **Use this template**，创建你的仓库。可以选私有（private）仓库。
+3. 在 `deployment.yaml` 里把 `domains.content` 设成你那个没有别的用途的 zone。应用默认留在 `workers.dev`；也可以把
+   `domains.app` 设成同一账号另一个 zone 上的主机名，它会成为一个 Custom Domain。
+4. 添加仓库的 Variables（Cloudflare 账号 ID、Pulumi stack 名）和 Secrets（一个 Cloudflare API 令牌、一个 Pulumi
+   Cloud 令牌、`OA_SIGNING_KEYS`、`OA_OWNER_KEY`，以及可选的 `OA_AUTH`）。
+5. 运行 *Actions > Deploy*，勾选 **initialize_stack**。
+
+细节和令牌需要的权限见模板的 README。和手工步骤的区别：
+
+- 改动之前，计划检查会拒绝一切删除或替换；数据库和 Worker 受保护。每次部署后跑一次冒烟测试。
+- 它只创建：apex 下面已经有记录的 zone、同名的 Worker 或数据库都会被拒绝，所以它不会接管按本指南手工部署的站点。
+- 不支持[只有一个域名](#只有一个域名)。
+
 ## 布局
 
 | | 地址 | 怎么到达 |
 | --- | --- | --- |
-| 应用源 | `https://open-artifact.<your-subdomain>.workers.dev` | Worker 自己的 `workers.dev` 地址。 |
+| 应用源 | `https://open-artifacts.<your-subdomain>.workers.dev` | Worker 自己的 `workers.dev` 地址。 |
 | 内容源 | `https://{id}.example.com` | 一条把 `*.example.com/*` 交给 Worker 的通配**路由**，加一条开启代理的通配 DNS 记录。 |
 
 为什么这样布局：两个源必须属于不同的可注册域名（[hosting.zh-CN.md](hosting.zh-CN.md#两个源)），而大多数人只有一个域名。
@@ -59,7 +82,7 @@ Shell）是 Worker 的 assets。
 在代码仓库的根目录：
 
 ```bash
-git clone https://github.com/JimLiu/open-artifact.git && cd open-artifact
+git clone https://github.com/openartifactsai/open-artifacts.git && cd open-artifacts
 ```
 
 ```bash
@@ -126,13 +149,13 @@ Token**，从 **Edit Cloudflare Workers** 模板开始），存在权限 600 的
 先问：这会在账号上创建资源。
 
 ```bash
-./node_modules/.bin/wrangler d1 create open-artifact
+./node_modules/.bin/wrangler d1 create open-artifacts
 ```
 
-**预期：** 一条成功消息，和一段带新 `database_id` 的配置片段。2026-11-22 看到：片段里的绑定名是 `open_artifact`。
+**预期：** 一条成功消息，和一段带新 `database_id` 的配置片段。2026-11-22 看到：片段里的绑定名是 `open_artifacts`。
 **Worker 要的绑定名是 `DB`。** 只把 `database_id` 抄到下一步，不要粘贴整段片段。
 
-名字也要对上：第 4 步里的 `database_name` 必须是这里创建时用的名字（`open-artifact`），本指南后面的 `d1` 命令（`d1 export`、
+名字也要对上：第 4 步里的 `database_name` 必须是这里创建时用的名字（`open-artifacts`），本指南后面的 `d1` 命令（`d1 export`、
 `d1 delete`）也用这个名字指代数据库。如果你换了名字，三处都要改。
 
 **检查：**
@@ -141,7 +164,7 @@ Token**，从 **Edit Cloudflare Workers** 模板开始），存在权限 600 的
 ./node_modules/.bin/wrangler d1 list
 ```
 
-列出 `open-artifact`。
+列出 `open-artifacts`。
 
 在这里没有运行（需要账号）。
 
@@ -158,14 +181,14 @@ cp wrangler.jsonc wrangler.local.jsonc
 
 ```jsonc
 {
-  "name": "open-artifact",
+  "name": "open-artifacts",
   "account_id": "<account-id>",
   // ... main、compatibility_date、flags、assets、durable_objects、migrations、triggers：不变 ...
-  "d1_databases": [{ "binding": "DB", "database_name": "open-artifact", "database_id": "<database-id>" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "open-artifacts", "database_id": "<database-id>" }],
   "workers_dev": true,
   "routes": [{ "pattern": "*.example.com/*", "zone_name": "example.com" }],
   "vars": {
-    "OA_APP_ORIGIN": "https://open-artifact.<your-subdomain>.workers.dev",
+    "OA_APP_ORIGIN": "https://open-artifacts.<your-subdomain>.workers.dev",
     "OA_CONTENT_ORIGIN": "https://{id}.example.com"
   }
 }
@@ -173,9 +196,11 @@ cp wrangler.jsonc wrangler.local.jsonc
 
 你现在可能还不知道 `<your-subdomain>`：第一次部署后才会显示（第 6 步）。先留着占位符。
 
-其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_PUBLIC_ACCESS`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
+其他设置（`OA_SIGNUP`、`OA_OWNERS`、`OA_ACCOUNT_LINKING`、`OA_PUBLIC_ACCESS`、`OA_GUESTS`、`OA_SHARE_PEOPLE`、`OA_LINK_MAX_ROLE`、`OA_TRASH_DAYS`……）放在 `vars` 里，含义和
 Node 版相同（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#先决定)）。`OA_AUTH` 里有客户端密钥：把它设成 secret
-（第 7 步），不要放在 `vars` 里。Cloudflare 上不接受 `OA_ALLOW_HTTP`。
+（第 7 步），不要放在 `vars` 里。`OA_AUTH=[]`（只通过插件登录）不需要 `OA_OWNER_KEY`，但 `OA_PLUGINS` 里要有一个提供
+`auth.signIn` 或 `auth.authenticate` 的插件：没有的话，每个请求都回答 `Open Artifacts is not configured: OA_AUTH: …`
+（[hosting.zh-CN.md](hosting.zh-CN.md#角色和分享)）。Cloudflare 上不接受 `OA_ALLOW_HTTP`。
 
 **检查：**
 
@@ -193,7 +218,7 @@ Total Upload: 12321.77 KiB / gzip: 3886.45 KiB
 Your Worker has access to the following bindings:
 env.ROOMS (ArtifactObject)                                        Durable Object
 env.HUB (SiteHubObject)                                           Durable Object
-env.DB (open-artifact)                                            D1 Database
+env.DB (open-artifacts)                                            D1 Database
 env.ASSETS                                                        Assets
 env.OA_APP_ORIGIN ("http://localhost:8787")                       Environment Variable
 env.OA_CONTENT_ORIGIN ("http://{id}.content.localhost:8787")      Environment Variable
@@ -203,7 +228,7 @@ env.OA_CONTENT_ORIGIN ("http://{id}.content.localhost:8787")      Environment Va
 
 只有一个附加模块（`sheets.wasm`），绑定名是 `env.DB`。什么都不会上传。
 
-**失败时：** JSON 错误会指出是哪一行；看到 `env.open_artifact` 而不是 `env.DB`，说明粘贴了第 3 步的片段。
+**失败时：** JSON 错误会指出是哪一行；看到 `env.open_artifacts` 而不是 `env.DB`，说明粘贴了第 3 步的片段。
 
 ### 5. 确认 zone 没有别的用途
 
@@ -220,20 +245,20 @@ env.OA_CONTENT_ORIGIN ("http://{id}.content.localhost:8787")      Environment Va
 ```
 
 **预期：** 上传（大约 12 MiB，和 dry run 说的一样；2026-11-22 看到启动耗时 43 ms）、绑定列表、路由 `*.example.com/*`，以及 Worker 的地址
-`https://open-artifact.<your-subdomain>.workers.dev`。Durable Object 的类由这次部署里的 `v1` 迁移创建。记下这个地址。
+`https://open-artifacts.<your-subdomain>.workers.dev`。Durable Object 的类由这次部署里的 `v1` 迁移创建。记下这个地址。
 
 为什么要部署两次：`workers.dev` 地址要第一次部署后才知道，而 secret（下一步）只能在 Worker 存在之后设置（两点都是
-2026-11-22 看到的）。secret 设好（第 7 步）之前，Worker 对每个请求（包括 `/__open-artifact/health`）都回 500，并说明
+2026-11-22 看到的）。secret 设好（第 7 步）之前，Worker 对每个请求（包括 `/__open-artifacts/health`）都回 500，并说明
 缺的第一样东西。一个 secret 都没有时（在这里用 `wrangler dev` 运行过）：
 
 ```
-Open Artifact is not configured: OA_SIGNING_KEYS: is required: one or more random secrets of at least 32 characters, comma-separated (the first signs).
+Open Artifacts is not configured: OA_SIGNING_KEYS: is required: one or more random secrets of at least 32 characters, comma-separated (the first signs).
 ```
 
 有签名密钥、没有 owner key 时：
 
 ```
-Open Artifact is not configured: OA_OWNER_KEY: is required while the owner-key sign-in is on (OA_AUTH lists owner-key, the default): a Worker cannot print a generated key. Set a random secret of at least 24 characters with `wrangler secret put OA_OWNER_KEY` (locally: in .dev.vars).
+Open Artifacts is not configured: OA_OWNER_KEY: is required while the owner-key sign-in is on (OA_AUTH lists owner-key, the default): a Worker cannot print a generated key. Set a random secret of at least 24 characters with `wrangler secret put OA_OWNER_KEY` (locally: in .dev.vars).
 ```
 
 现在把真实地址填进 `wrangler.local.jsonc` 的 `OA_APP_ORIGIN`。
@@ -243,23 +268,23 @@ Open Artifact is not configured: OA_OWNER_KEY: is required while the owner-key s
 把它们生成到只有你能读的文件里，再用管道传进去。不会打印任何东西。
 
 ```bash
-umask 077 && mkdir -p ~/.config/open-artifact
+umask 077 && mkdir -p ~/.config/open-artifacts
 ```
 
 ```bash
-openssl rand -base64 48 | tr -d '\n' > ~/.config/open-artifact/signing-key.txt
+openssl rand -base64 48 | tr -d '\n' > ~/.config/open-artifacts/signing-key.txt
 ```
 
 ```bash
-openssl rand -base64 32 | tr -d '\n=+/' > ~/.config/open-artifact/owner-key.txt
+openssl rand -base64 32 | tr -d '\n=+/' > ~/.config/open-artifacts/owner-key.txt
 ```
 
 ```bash
-./node_modules/.bin/wrangler secret put OA_SIGNING_KEYS -c wrangler.local.jsonc < ~/.config/open-artifact/signing-key.txt
+./node_modules/.bin/wrangler secret put OA_SIGNING_KEYS -c wrangler.local.jsonc < ~/.config/open-artifacts/signing-key.txt
 ```
 
 ```bash
-./node_modules/.bin/wrangler secret put OA_OWNER_KEY -c wrangler.local.jsonc < ~/.config/open-artifact/owner-key.txt
+./node_modules/.bin/wrangler secret put OA_OWNER_KEY -c wrangler.local.jsonc < ~/.config/open-artifacts/owner-key.txt
 ```
 
 **检查：**
@@ -303,35 +328,35 @@ dig +short anything.example.com
 **检查：**
 
 ```bash
-curl -s https://open-artifact.<your-subdomain>.workers.dev/__open-artifact/health
+curl -s https://open-artifacts.<your-subdomain>.workers.dev/__open-artifacts/health
 ```
 
-**预期：** `{"openArtifact":1,"version":"0.16.1"}`。另外：
+**预期：** `{"openArtifacts":1,"version":"0.16.1"}`。另外：
 
 | 请求 | 应答 |
 | --- | --- |
-| `https://open-artifact.<your-subdomain>.workers.dev/` | 303，跳到 `/auth/sign-in?return_to=%2F` |
-| 不是作品的名字，比如 `https://www.example.com/` 或 `https://art-test.example.com/`（`test` 不是作品 id） | 421，`www.example.com is not this site's app host nor an artifact's: Open Artifact does not answer it.` |
+| `https://open-artifacts.<your-subdomain>.workers.dev/` | 303，跳到 `/auth/sign-in?return_to=%2F` |
+| 不是作品的名字，比如 `https://www.example.com/` 或 `https://art-test.example.com/`（`test` 不是作品 id） | 421，`www.example.com is not this site's app host nor an artifact's: Open Artifacts does not answer it.` |
 | 格式正确、但后面没有作品的名字，`https://art-0000000000.example.com/` | 404，`Not found.` |
-| 以上任何名字上的 `/__open-artifact/health` | 200 |
+| 以上任何名字上的 `/__open-artifacts/health` | 200 |
 
 表里的应答是在这里用 `wrangler dev` 看到的（应用 `http://localhost:8797`，作品 `http://{id}.content.localhost:8797`：
 `www.localhost:8797` 和 `art-test.content.localhost:8797` 回 421，`art-0000000000.content.localhost:8797` 回 404）。
 2026-11-22 的部署上看到了 health 和 303；对其他名字回 421 是之后才加的，没有在 Cloudflare 上看到过。目录库的表在第一个
 请求时创建，没有单独的迁移步骤。
 
-**失败时：** 500 加 `Open Artifact is not configured: …` 会指出是哪个设置。内容主机名解析不了：回到第 8 步。内容主机名
+**失败时：** 500 加 `Open Artifacts is not configured: …` 会指出是哪个设置。内容主机名解析不了：回到第 8 步。内容主机名
 证书报错：名字在 zone 下面不止一级。
 
 ### 10. 用 owner 身份登录
 
-由人打开 `https://open-artifact.<your-subdomain>.workers.dev/auth/sign-in`，输入 `owner-key.txt` 里的 owner key（或者打开
+由人打开 `https://open-artifacts.<your-subdomain>.workers.dev/auth/sign-in`，输入 `owner-key.txt` 里的 owner key（或者打开
 同一个地址，末尾加上 `#key=<owner key>`）。用它登录的人就是站点管理员。
 
 **站点的日志。** Worker 不写日志文件。`./node_modules/.bin/wrangler tail -c wrangler.local.jsonc` 在运行期间实时显示每个
 请求和 Worker 记下的内容（出错的插件、配置错误）；控制台里 Worker 的 **Logs** 也有同样的内容。**没有运行过：** 这里和
 2026-11-22 都没用过。审计日志（谁做了什么，以及每条 `plugin.failed`）在目录库里：已登录的站点管理员在
-`/api/open-artifact.admin.audit` 读取（[plugins.zh-CN.md](plugins.zh-CN.md#查看正在运行什么)）。
+`/api/open-artifacts.admin.audit` 读取（[plugins.zh-CN.md](plugins.zh-CN.md#查看正在运行什么)）。
 
 ### 11. 连接你的电脑
 
@@ -341,11 +366,11 @@ curl -s https://open-artifact.<your-subdomain>.workers.dev/__open-artifact/healt
 电脑。
 
 **发布由人来做。** Agent 不能替人完成这一步。在 Agent 的会话里（Claude Code、Codex、Antigravity，或任何设置了会话变量的
-Agent 应用）运行 `open-artifact publish` 和 `remote add` 会停下，比如：
+Agent 应用）运行 `open-artifacts publish` 和 `remote add` 会停下，比如：
 
 ```
-open-artifact: Publishing an artifact to a site is the person's decision, and this command runs inside an agent session (claude-code: CLAUDECODE is set), so it was not done.
-Ask the person to publish it from the artifact’s Share panel, or to run `open-artifact publish art_0mwrnigw79b6e26beae1fac85 --remote work` in their own terminal.
+open-artifacts: Publishing an artifact to a site is the person's decision, and this command runs inside an agent session (claude-code: CLAUDECODE is set), so it was not done.
+Ask the person to publish it from the artifact’s Share panel, or to run `open-artifacts publish art_0mwrnigw79b6e26beae1fac85 --remote work` in their own terminal.
 ```
 
 （在这里运行过）。这个人可以允许 Agent 发布到某一个站点（`agentMayPublish`，见
@@ -353,7 +378,7 @@ Ask the person to publish it from the artifact’s Share panel, or to run `open-
 `publish`，仪表盘上去时**不带数据行**，因为它要问的那个问题需要有人回答：
 
 ```
-Its live data was not published: the page there shows no figures until the person publishes the data, from the dashboard's Share panel ("Publish its data") or with `open-artifact publish art_…` in their own terminal, which asks.
+Its live data was not published: the page there shows no figures until the person publishes the data, from the dashboard's Share panel ("Publish its data") or with `open-artifacts publish art_…` in their own terminal, which asks.
 ```
 
 ## 只有一个域名
@@ -389,7 +414,7 @@ Custom Domain 可以指向同一个主机名，这时 “Routes … take precede
 再加上第 8 步的 `AAAA * 100::` 记录。应用的地址在第一次部署前就知道，所以部署之后没有占位符要替换；其他步骤不变。
 
 这个 zone 的其他名字也会到达 Worker，这种模式下它回答 421（`www.example.com … is not this site's app host nor an
-artifact's`）。`/_open-artifact/` 下的静态文件在任何经路由的名字上都会返回（它们是公开的）。想在这个 zone 上保留别的服务，
+artifact's`）。`/_open-artifacts/` 下的静态文件在任何经路由的名字上都会返回（它们是公开的）。想在这个 zone 上保留别的服务，
 给它自己的 DNS 记录，并在后台（**Workers Routes**）为那个主机名加一条不指向任何 Worker 的路由：这样的路由会把这些请求从
 通配路由里拿走。
 
@@ -399,10 +424,10 @@ artifact's`）。`/_open-artifact/` 下的静态文件在任何经路由的名�
 | 请求 | 回答 |
 | --- | --- |
 | `app.oa.localhost/` | 303 到 `/auth/sign-in?return_to=%2F`，带 `Cross-Origin-Resource-Policy: same-origin` 和 `Origin-Agent-Cluster: ?1` |
-| `app.oa.localhost/api/open-artifact.auth.me`，`oa_session` 发了两次 | 200，未登录，10 行删除副本的 `Set-Cookie` |
-| `art-….oa.localhost/_open-artifact/support.js` | 200，`Origin-Agent-Cluster: ?1` |
+| `app.oa.localhost/api/open-artifacts.auth.me`，`oa_session` 发了两次 | 200，未登录，10 行删除副本的 `Set-Cookie` |
+| `art-….oa.localhost/_open-artifacts/support.js` | 200，`Origin-Agent-Cluster: ?1` |
 | `www.oa.localhost/` | 421 |
-| `www.oa.localhost/__open-artifact/health` | 200 |
+| `www.oa.localhost/__open-artifacts/health` | 200 |
 
 **检查**，部署之后：
 
@@ -412,7 +437,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://www.example.com/
 
 **预期：** `421`（如果 `www` 上没有别的服务）。
 
-**如果失败：** 500 `Open Artifact is not configured: OA_CONTENT_ORIGIN: must be a different site … With only one domain,
+**如果失败：** 500 `Open Artifacts is not configured: OA_CONTENT_ORIGIN: must be a different site … With only one domain,
 OA_CONTENT_SAME_SITE=true allows it …` 说明 `vars` 里少了这个变量。`app.example.com` 上出现 421，说明 `OA_APP_ORIGIN`
 和它不完全一致。应用上出现证书错误：Custom Domain 没有加上（`wrangler deploy` 会按 `routes` 加上它）。
 
@@ -425,7 +450,7 @@ Worker 回答 421。这样每个名字都要一条不指定 Worker 的路由，�
 ```jsonc
 "routes": [{ "pattern": "*-oa.example.com/*", "zone_name": "example.com" }],
 "vars": {
-  "OA_APP_ORIGIN": "https://open-artifact.<your-subdomain>.workers.dev",
+  "OA_APP_ORIGIN": "https://open-artifacts.<your-subdomain>.workers.dev",
   "OA_CONTENT_ORIGIN": "https://{id}-oa.example.com"
 }
 ```
@@ -451,11 +476,11 @@ Worker 回答 421。这样每个名字都要一条不指定 Worker 的路由，�
 
 ## Cloudflare 上的 Link 令牌
 
-Worker 旁边没有能操作目录库的命令行，所以 `open-artifact-host link-token` 在这里是应用源上的一个 API，给已登录的站点
+Worker 旁边没有能操作目录库的命令行，所以 `open-artifacts-host link-token` 在这里是应用源上的一个 API，给已登录的站点
 管理员用。登录后在站点页面的浏览器控制台里：
 
 ```js
-await (await fetch('/api/open-artifact.admin.link-tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'ada@example.com', label: 'Ada laptop' }) })).json();
+await (await fetch('/api/open-artifacts.admin.link-tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'ada@example.com', label: 'Ada laptop' }) })).json();
 ```
 
 **预期**（在这里用 `wrangler dev` 运行过，略去令牌）：
@@ -464,11 +489,11 @@ await (await fetch('/api/open-artifact.admin.link-tokens', { method: 'POST', hea
 {"id":"agt_SUJBbO8G2k5wMbl-zfD1Dw","user":"ada@example.com","remote":"http://localhost:8787","token":"<shown once>"}
 ```
 
-把 `remote` 作为 `OPEN_ARTIFACT_REMOTE`、`token` 作为 `OPEN_ARTIFACT_REMOTE_TOKEN` 交给那台电脑
+把 `remote` 作为 `OPEN_ARTIFACTS_REMOTE`、`token` 作为 `OPEN_ARTIFACTS_REMOTE_TOKEN` 交给那台电脑
 （[预设](connecting-agents.zh-CN.md#提前配置电脑)）。撤销：
 
 ```js
-await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'agt_…' }) })).json();
+await (await fetch('/api/open-artifacts.admin.link-tokens.revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'agt_…' }) })).json();
 ```
 
 **预期：** `{"revoked":"agt_…"}`（在这里运行过）。没有登录会话时 API 回 401
@@ -477,13 +502,13 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 ## 登录方式和 Cloudflare Access
 
 登录方式和 Node 版一样（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#登录方式)），回调地址在应用源上：OIDC 服务填
-`https://open-artifact.<your-subdomain>.workers.dev/auth/oidc:<id>/callback`，GitHub 填 `.../auth/github/callback`。`OA_AUTH` 里有客户端密钥，用
+`https://open-artifacts.<your-subdomain>.workers.dev/auth/oidc:<id>/callback`，GitHub 填 `.../auth/github/callback`。`OA_AUTH` 里有客户端密钥，用
 `wrangler secret put OA_AUTH` 设置。
 
 **Cloudflare Access** 也可以负责登录：在 `OA_AUTH` 里写
 `{"kind":"cloudflare-access","teamDomain":"https://<team>.cloudflareaccess.com","aud":"<application AUD tag>"}`。站点在
 每个请求上检查 `Cf-Access-Jwt-Assertion`（签名、签发者、受众、过期时间）。程序用自己的令牌调用的路径必须**绕过** Access：
-`/api/open-artifact.link.*`、`/mcp`、`/.well-known/oauth-*`、`/oauth/token`、`/oauth/register`、`/oauth/revoke`；内容
+`/api/open-artifacts.link.*`、`/mcp`、`/.well-known/oauth-*`、`/oauth/token`、`/oauth/register`、`/oauth/revoke`；内容
 主机名不需要 Access 应用。完整的表格和两种布局见 `deploy/cloudflare/README.md`（“Cloudflare Access” 一节，英文）。
 **没有运行过**，在这里和 2026-11-22 都没有：只跑过令牌校验的单元测试。
 
@@ -494,11 +519,39 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 - **Workers Paid，每月最低 5 美元**，是实际可用的套餐：包含 1000 万次请求和 3000 万 CPU 毫秒。Workers Free 每个请求只允许
   10 毫秒 CPU，打开和导入作品经常会超过。
 - **Durable Objects：** 按对象在内存里的时间计费。一个作品的对象在它最后一个页面关闭大约一分钟后离开内存
-  （`OA_ROOM_IDLE_CLOSE_MS`，默认 60000）。**什么会让 room 保持唤醒：** 只有打开着这个作品的标签页，没有别的。唯一的轮询：发布的类型的作品有页面打开时，它的对象每 30 秒从 D1
+  （`OA_ROOM_IDLE_CLOSE_MS`，默认 60000）。**什么会让 room 保持唤醒：** 只有打开着这个作品的标签页，没有别的；而且大多数标签页连这也做不到：页面的 WebSocket
+  可以休眠，所有页面都空闲时，对象大约 10 秒后就离开内存，页面保持连接期间不按时长计费（见[打开的页面和权限变化](#打开的页面和权限变化)）。唯一的轮询：发布的类型的作品有页面打开时，它的对象每 30 秒从 D1
   读一次这个类型的目录行（见[发布的类型](#发布的类型)），每次一个 D1 查询。
   **什么会让站点中枢保持唤醒：** 任何打开着的 Shell 标签页，以及每台连接着的电脑（中枢为它保持事件流）。一台一直开着并
   连接着的电脑，会让中枢一直留在内存里。
 - **D1：** 按读写的行数计费。本地计数：首页 3 次查询，作品列表 10 次查询，和列表长短无关。
+
+## 打开的页面和权限变化
+
+**对象休眠时页面保持连接。** 页面的事件连接是一个 WebSocket，对象用 Cloudflare 的 WebSocket Hibernation API 接受它。
+大约 10 秒没有动静，平台可以把对象移出内存，同时保持这些 socket 打开；下一次写入、请求或权限变化会把它重新启动。每个
+socket 带一个小附件（哪个页面、谁的会话、什么角色、在线状态），所以对象能用同样的身份重新接管每个 socket，并在发出任何
+内容之前先对照目录库核对。之后页面看到的是：新连接开始时的那几条消息（agent 的状态、谁在这里，数据库还会有一条
+`resync`），然后照常收到变化。超过 8 KiB 的在线状态不会跨休眠保留（页面下一次变化时会重新发送）。
+休眠之后，文档页面的下一次写入会先换一个新的写入会话；休眠之前接受或拒绝的修改，在服务器上不能再撤回。地址超过 4 KiB
+的页面打不开它的连接（414）。
+
+下面这些仍会像以前一样让对象留在内存里：打开着的事件流（WebSocket 用不了时的后备方式）、打开着的电子表格（它的时钟每
+分钟走一次），以及发布的类型的作品（它每 30 秒检查一次自己的类型）。
+
+**权限变化几秒内到达打开的页面。** 分享、链接或授权变化时（作品的，或作品库文件夹的；文件夹的变化会波及其中所有东西，不管有多少作品；
+移动或删除文件夹、把作品移到别的文件夹也算），Worker 只调用一次站点中枢就返回。中枢记着哪些 room
+有页面打开，在自己的存储里放一个队列；它的 alarm 每次刷新 40 个 room，同时最多 8 个。刷新会关闭每个权限或角色变了的
+连接；仍有权限的页面会用新角色重新连接。没有回应的 room 会在 1、2、4、8 秒之后再试，之后每 15 秒一次，大约一分钟后放弃并记日志；
+超过 10 秒没有回应的 room 按没有回应算。如果连中枢本身都调不通，Worker 会在一秒后再试一次，
+然后记一条警告，写明涉及多少个作品。
+
+不管队列怎样，有两道检查始终成立：页面的每次写入都会对照目录库重新检查（结果最多缓存 2 秒），所以被移除权限的人在那之后
+无法写入；运行中的 room 如果 30 秒内没有重新读过作品的权限，会在处理下一个请求之前读一次，并关闭失去权限的连接。第二道
+检查只在有请求到达 room 时才运行，而且只看得到作品分享设置的变化或它被移进废纸篓：插件的 `authz.role` 收回的角色，只有
+刷新才会发现，和以前一样。
+
+不需要配置：不增加绑定、cron 触发器或迁移。中枢的表在第一次用到时在它自己的存储里建好。
 
 ## 限制
 
@@ -525,7 +578,7 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 - **`OA_PAGE_NETWORK`**（`vars` 里的一项）：`self`（默认），页面只能访问自己的源；`https`，还能访问任意 https 源。其他值会
   让站点报配置错误，并写出这个变量名。
 - **`OA_PAGE_CDN_ORIGINS`**（`vars` 里的一项）：用逗号分隔的 https 源，页面只能从这些源加载脚本、样式表和字体（CDN），
-  不能做别的，和 Node 一样（见 [Page 作品](hosting.zh-CN.md#page-作品)）。带路径、通配符或 http 会让站点报配置错误，并写出
+  不能做别的，和 Node 一样（见 [Page 作品](hosting.zh-CN.md#页面类作品)）。带路径、通配符或 http 会让站点报配置错误，并写出
   这个变量名。
 - **`OA_SAMPLE`** 和 **`OA_SAMPLE_ENDPOINTS`**（`vars` 里的项）：页面的 `sample` 和编辑器里用模型的功能用看的人自己的 key，
   和 Node 一样（`viewer-key`，默认，或 `off`；endpoint 列表只能是 https 源）。见
@@ -533,7 +586,7 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 - **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面。`link.hello` 不带 `features.pages`，发布页面会以
   `unsupported` 被拒绝，页面主机会像不认识的名字一样得到 421。
 - **不支持页面的快照地址**：站点会拒绝（403），和 Node 站点一样。请改为分享页面。
-- 框架自己的脚本作为 Worker 静态资源存在 `/_open-artifact/frame/<hash>/`，每次构建都换新路径。对象在每个 isolate 里从那里
+- 框架自己的脚本作为 Worker 静态资源存在 `/_open-artifacts/frame/<hash>/`，每次构建都换新路径。对象在每个 isolate 里从那里
   读一次，再自己提供给页面，不缓存，和 Node 站点一样。
 - 打开的页面和它的对象之间有一条 WebSocket，对象用 `accept()` 接受它（不休眠），所以页面开着时对象一直在内存里，和作品的
   任何一个打开的标签页一样（见[费用](#费用)）；最后一个关掉后大约一分钟对象关闭（`OA_ROOM_IDLE_CLOSE_MS`）。
@@ -545,7 +598,7 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 
 ## 发布的类型
 
-站点保存人们发布给它的类型（`open-artifact types publish`，见[发布到网站](custom-types.zh-CN.md#发布到网站)），并运行用这些类型做的
+站点保存人们发布给它的类型（`open-artifacts types publish`，见[发布到网站](custom-types.zh-CN.md#发布到网站)），并运行用这些类型做的
 作品，和 Node 站点一样（见[发布的类型](hosting.zh-CN.md#发布的类型)）：对包做同样的检查（一个文件夹、普通文件、单个文件和文件数
 的上限、字面量声明、没有 `entry`、不是页面类型），id 归谁的规则相同，作品通过 Link 导入或上传进来时的拒绝也相同
 （`type_missing`、`type_mismatch`，已下架类型的新作品是 `not_granted`）。导出、复制、回收站和标题（清单里的 `titleFrom`）和
@@ -561,10 +614,10 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
   部分。D1 Time Travel 和目录库的其余部分一起恢复它们。
 - **每个包 16 MiB**（`.oatype` 文件）。更大的包会以 `too_large`（413）被拒绝，消息写明这个上限，并说明 Node 站点能收更大的，
   而且在整个请求体读进来之前就拒绝。包里面的上限和 Node 站点一样：最多 2000 个文件，单个文件 16 MiB，解开后共 64 MiB。
-- **类型的页面、类型标签页和站点 MCP**，在站点运行页面时才有（`OA_CONTENT_SAME_SITE=true` 时从来没有，那时站点不保存发布的
+- **类型的页面、设置 → 类型和站点 MCP**，在站点运行页面时才有（`OA_CONTENT_SAME_SITE=true` 时从来没有，那时站点不保存发布的
   类型）：和 Node 站点一样（见[网站上类型的页面](custom-types.zh-CN.md#网站上类型的页面)），每个类型在 `/t/<id>` 有自己的页面（发布者、
-  当作文字显示的 SKILL.md、安装命令，以及谁能看到它，发布者或站点管理员可以在这里改），主页有类型标签页，应用 API 有站点类型的
-  路由（`/api/open-artifact.types`、`.type`、`.types.package`、`.types.update`、`.types.unpublish`）。谁能看到一个类型，规则和
+  当作文字显示的 SKILL.md、安装命令，以及谁能看到它，发布者或站点管理员可以在这里改），首页的设置里有类型，应用 API 有站点类型的
+  路由（`/api/open-artifacts.types`、`.type`、`.types.package`、`.types.update`、`.types.unpublish`）。谁能看到一个类型，规则和
   Node 站点相同：`private` 对别人的回答和不存在的 id 一样，`site` 列给每个成员，`link` 给任何有地址的人看（站点允许公开访问时，
   未登录也可以，但名字是邮箱地址的发布者不显示名字）；未登录时，其余情况都会被送去登录。站点 MCP 列出这个人可以列出的发布的
   类型（附上它们的文字来自发布者的提示），用它们做作品，并拒绝已下架的类型。新作品的文件夹由它的对象建立：`.artifact.json`
@@ -572,7 +625,7 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 - **SKILL.md 保存在哪里。** 在 `type_skills` 表里（`uid`、`version`、`skill`），和包的表一样在第一次用到时建立：清单的 `skill`
   指定的文件（否则是 `SKILL.md`），最多 256 KiB，和把这个版本标记为完整的写入在同一批里，并随版本的行一起删除。类型的页面和
   MCP 新建作品只读这一行，从不读包。这张表出现之前保存的版本，第一次查看（或 MCP 新建）时从包里读一次，然后保存下来。
-- **下载要花多少。** 包的路由（`GET /api/open-artifact.types.package?id=`，也就是没有这个站点远端的电脑上
+- **下载要花多少。** 包的路由（`GET /api/open-artifacts.types.package?id=`，也就是没有这个站点远端的电脑上
   `types install https://<站点>/t/<id>` 取的地址，以及未登录的人对 `link` 类型可以取的地址）以流的方式发出包：`HEAD` 只用头信息
   那一行回答（大小，不读任何块）；`GET` 在发送响应体的同时每次 D1 查询读 4 块（3 MiB），边发边算哈希，最后一块要等 sha256 和
   目录里的一致才发出，所以行对不上的包会以错误结束，而不是发出一个完整但错误的文件。长度作为 `Content-Length` 发出（一个
@@ -593,7 +646,7 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
   拒绝。没有作品在用的类型被取消发布时会被删除：还打开着它的对象会关闭它（页面的连接断开），之后它的任何东西都打不开，它在
   D1 里的行被删除。
 - **类型能做什么**：服务器上什么都不运行。它的页面在每个人的页面主机上的沙箱框架里运行，Content-Security-Policy 来自清单里的
-  `openArtifact.network` 列表（`OA_PAGE_NETWORK` 不会放宽它）。
+  `openArtifacts.network` 列表（`OA_PAGE_NETWORK` 不会放宽它）。
 - **CPU 和内存，在本地用 Node 测的（不是在 Cloudflare 上）：** 一个由 16 个不可压缩文件组成的 16 MiB 包，检查大约用 10 毫秒
   CPU；保存（每个文件解压一次做检查，再分 6 批、每批 4 行写入 D1）大约 50 毫秒，多用大约 16 MiB 内存；整个读回（对象第一次复制、
   Link 的 `types.archive`）大约 30 毫秒，峰值大约 53 MiB；对象第一次复制大约 40 毫秒。一个解开后有 64 MiB 的小包，保存用了大约 190 毫秒。这远在 Workers Paid（默认 30 秒
@@ -604,13 +657,13 @@ await (await fetch('/api/open-artifact.admin.link-tokens.revoke', { method: 'POS
 
 **这里只在 `wrangler dev` 下运行过**（`e2e/cloudflare-types.test.mjs`，用合成的类型 `e2e/fixtures/site-type/team-poll`）：从电脑
 发布一个类型，发布它的一个作品，由所有者和一个用 viewer 链接加入的人打开；1.1.0 版到达两个打开着的页面，旧版本的行离开 D1；
-在作品还在用时取消发布它；然后是第二个类型的页面，分别给它的发布者、按每种可见范围给第二个账号、给未登录的人看；类型标签页；
+在作品还在用时取消发布它；然后是第二个类型的页面，分别给它的发布者、按每种可见范围给第二个账号、给未登录的人看；设置 → 类型（从 `/#types` 打开）；
 它 4 MiB 的包带着长度以流的方式发出（`HEAD` 和 `GET`）；站点 MCP 列出它并附上提示，用它做出能打开的作品，拒绝已下架的类型；
 以及从没有远端的第二个主目录 `types install <站点>/t/<id>`。没有部署过。
 
 ## 这里不支持的
 
-- `open-artifact-host` 命令：`link-token` 由上面的管理 API 代替；备份用 D1 Time Travel 加上每个作品的导出。
+- `open-artifacts-host` 命令：`link-token` 由上面的管理 API 代替；备份用 D1 Time Travel 加上每个作品的导出。
 - 构建之后新加的内置类型：它们是构建进去的；要加一个就重新构建并部署。个人自己的类型则发布到运行中的站点（见[发布的类型](#发布的类型)）。
 - 在站点上生成图片和 PDF：和所有站点一样，在各人自己的电脑上生成。
 - 仪表盘的实时连接器：它的数字来自所有者的电脑，截至最后一次刷新（默认每 6 小时），并且要所有者确认数据可以发布之后才有。
@@ -627,12 +680,12 @@ git pull && npm ci && npm run build && cd deploy/cloudflare && npm ci && npm run
 ./node_modules/.bin/wrangler deploy -c wrangler.local.jsonc
 ```
 
-目录库在部署后的第一个请求时迁移。只改了代码的部署可以用 `wrangler rollback` 撤回。升级和回滚都没有运行过，在这里和 2026-11-22 的部署上都没有。
+目录库在部署后的第一个请求时迁移。部署会重启每个对象，所以打开的页面会重连一次，和每次部署一样。只改了代码的部署可以用 `wrangler rollback` 撤回。升级和回滚都没有运行过，在这里和 2026-11-22 的部署上都没有。
 
 ## 导出和备份
 
 - 目录库：D1 Time Travel 可以恢复到最近 30 天（Paid）或 7 天（Free）里的任意一分钟。想自己留一份：
-  `./node_modules/.bin/wrangler d1 export open-artifact --remote --output=catalog.sql -c wrangler.local.jsonc`。
+  `./node_modules/.bin/wrangler d1 export open-artifacts --remote --output=catalog.sql -c wrangler.local.jsonc`。
   没有运行过，在这里和 2026-11-22 的部署上都没有。
 - 作品：没有覆盖整个账号的 Durable Object 存储导出。每个作品的所有者在 Shell 里下载它（导出里的“整个文件夹（.zip）”）；
   连接着的电脑上的工作副本就是一份完整副本。恢复时在首页上传那个 zip，或者重新发布。
@@ -646,10 +699,10 @@ git pull && npm ci && npm run build && cd deploy/cloudflare && npm ci && npm run
 ```
 
 ```bash
-./node_modules/.bin/wrangler d1 delete open-artifact
+./node_modules/.bin/wrangler d1 delete open-artifacts
 ```
 
-然后由人删掉 zone 上的 `AAAA *` 记录，你再删掉 `~/.config/open-artifact/` 里的密钥文件。
+然后由人删掉 zone 上的 `AAAA *` 记录，你再删掉 `~/.config/open-artifacts/` 里的密钥文件。
 
 ## 先在本地试一下
 
@@ -671,16 +724,16 @@ PORT=8797 PERSIST_TO=/tmp/oa-cf-state npm run dev -- --ip 127.0.0.1
 想把 secret 放在 `.dev.vars` 以外的地方，给一个同样是 `NAME=value` 行的文件：
 
 ```bash
-PORT=8797 PERSIST_TO=/tmp/oa-cf-state npm run dev -- --ip 127.0.0.1 --env-file ~/.config/open-artifact/dev.env
+PORT=8797 PERSIST_TO=/tmp/oa-cf-state npm run dev -- --ip 127.0.0.1 --env-file ~/.config/open-artifacts/dev.env
 ```
 
 **预期：** `Using secrets defined in …/dev.env`（或 `.dev.vars`）、绑定列表，然后是
 `[wrangler:info] Ready on http://127.0.0.1:8797`（两种写法都在这里运行过）。
-`curl -s http://localhost:8797/__open-artifact/health` 回 `{"openArtifact":1,"version":"0.16.1"}`；在
+`curl -s http://localhost:8797/__open-artifacts/health` 回 `{"openArtifacts":1,"version":"0.16.1"}`；在
 `http://localhost:8797/auth/sign-in` 用 owner key 登录。作品在 `http://{id}.content.localhost:8797`。用 Ctrl-C 停止；删掉
 `PERSIST_TO` 指向的文件夹就能从头开始。
 
-**失败时：** 每个请求（包括 health）都回 500 `Open Artifact is not configured: OA_SIGNING_KEYS: is required …`，说明
+**失败时：** 每个请求（包括 health）都回 500 `Open Artifacts is not configured: OA_SIGNING_KEYS: is required …`，说明
 wrangler 没读到 secret：`deploy/cloudflare` 里没有 `.dev.vars`，或者 `--env-file` 路径写错了。用 `curl` 带一个不可能是
 名字的 Host（`-H 'Host: a b'`）会得到 `wrangler dev` 自己回的 500 `Internal Server Error`，请求根本到不了 Worker；在
 Cloudflare 上这种请求到不了 Worker，在 Node 上会得到 400。

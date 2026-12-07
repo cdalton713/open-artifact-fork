@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applySplices, parseTemplate } from '@open-artifact/dc';
+import { applySplices, parseTemplate } from '@openartifactsai/dc';
 import { cssBlocks, pageFillDeclarations, pageFillEdits, pageFillFromCopy, pageFillSplices, readPageFill, rootElementOf, safePageFillValue, type PageFillEdit } from '../src/lib/page-fill.ts';
 
 const write = (template: string, edits: PageFillEdit[]): string | null => {

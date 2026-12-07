@@ -10,11 +10,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { createPortal, flushSync } from 'react-dom';
-import { announce, isApplePlatform, writeClipboardText } from '@open-artifact/editor-kit';
-import { LinkCard, LinkDetailsCard, LINK_COPIED_MESSAGE, LINK_COPY_FAILED_MESSAGE, toast } from '@open-artifact/ui';
-import { canOpenLink, screenBox, type ScreenBox } from '@open-artifact/ui/link-card';
+import { announce, isApplePlatform, writeClipboardText } from '@openartifactsai/editor-kit';
+import { LinkCard, LinkDetailsCard, LINK_COPIED_MESSAGE, LINK_COPY_FAILED_MESSAGE, toast } from '@openartifactsai/ui';
+import { canOpenLink, screenBox, type ScreenBox } from '@openartifactsai/ui/link-card';
 import { describeElementSelection, type ElementSelection } from '../page/selection.ts';
 import { createCardMover } from './cards.ts';
 import type { PageDraft } from './draft.ts';

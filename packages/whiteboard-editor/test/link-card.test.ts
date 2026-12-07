@@ -71,7 +71,7 @@ describe('the card address', () => {
 
   it('keeps credentials out and shows other addresses whole', () => {
     assert.equal(linkAddressParts('https://user:secret@example.org/a').full, 'https://example.org/a');
-    assert.deepEqual(linkAddressParts('open-artifact://artifact/art_1'), { host: 'open-artifact://artifact/art_1', path: '', full: 'open-artifact://artifact/art_1' });
+    assert.deepEqual(linkAddressParts('open-artifacts://artifact/art_1'), { host: 'open-artifacts://artifact/art_1', path: '', full: 'open-artifacts://artifact/art_1' });
   });
 
   it('cuts long addresses and shows control characters', () => {

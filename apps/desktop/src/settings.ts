@@ -1,12 +1,13 @@
 import { errorInfo } from './errors.ts';
 import type { Log } from './types.ts';
 /**
- * The app's own settings: one JSON file in Electron's `userData` folder (`settings.json`), not in the Open Artifact
+ * The app's own settings: one JSON file in Electron's `userData` folder (`settings.json`), not in the Open Artifacts
  * home (they are this app's, not the library's). What the window remembers between runs: whether the sidebar is
  * collapsed, the look (`theme`: `system`, `light` or `dark`), the language (`locale`: `system`, `en` or `zh-CN`) and
  * where new artifacts go (`artifactsFolder`: an absolute folder, or empty for the library's own default), and desktop
- * update preferences (`appAutoCheck`: true, `appAutoDownload`: false; separate from the runtime's policy). A
- * file that is missing or does not parse is the defaults, and a value it holds that is not one of a setting's choices
+ * update preferences (`appAutoCheck`: true, `appAutoDownload`: false; separate from the runtime's policy), and the
+ * version of this app the agent apps' plugin notice was last decided for (`agentsNoticeVersion`: shown once per new
+ * version). A file that is missing or does not parse is the defaults, and a value it holds that is not one of a setting's choices
  * is that setting's default; a write that fails is logged and the setting lasts the run.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,7 @@ export interface SettingsValues {
   autoPublishAsked: boolean;
   appAutoCheck: boolean;
   appAutoDownload: boolean;
+  agentsNoticeVersion: string;
 }
 export const DEFAULTS: Readonly<SettingsValues> = Object.freeze({
   sidebarCollapsed: false,
@@ -29,6 +31,7 @@ export const DEFAULTS: Readonly<SettingsValues> = Object.freeze({
   autoPublishAsked: false,
   appAutoCheck: true,
   appAutoDownload: false,
+  agentsNoticeVersion: '',
 });
 
 /** The values a setting may take (a setting not listed takes any value of its default's type). */
@@ -43,6 +46,8 @@ export function validSetting<K extends string>(name: K, value: unknown): value i
   // Empty (the library's default) or an absolute folder, written as it is meant.
   if (name === 'artifactsFolder')
     return value === '' || (typeof value === 'string' && value.length <= 1024 && isAbsolute(value) && normalize(value) === value && !value.includes('\0'));
+  // The version of this app the agent apps' notice was last decided for (empty: never).
+  if (name === 'agentsNoticeVersion') return typeof value === 'string' && (value === '' || /^\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,40}$/.test(value));
   return !(name in CHOICES) || (CHOICES[name as keyof typeof CHOICES] as readonly unknown[]).includes(value);
 }
 

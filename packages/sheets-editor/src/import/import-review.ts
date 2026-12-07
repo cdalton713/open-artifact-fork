@@ -34,7 +34,7 @@ import type {
 } from '../state/initial-state.ts';
 import type { PageTransition } from '../state/transitions.ts';
 import type { ImportChangeByHand, ImportDestinationPick } from '../state/event-reducer.ts';
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 /** The plan as far as it is known: the agent's so far while it writes, else the plan shown. */
 export interface ImportPlanAsFarAsKnown extends ImportPlanSoFar {
   isAwaited: boolean;

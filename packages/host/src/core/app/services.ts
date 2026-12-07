@@ -25,13 +25,21 @@ export interface AppServices {
   pageFor(artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<{ url: string; pageUrl: string }>;
   /** After a sharing change: drops the page connections whose holder's role moved. */
   refreshAccess(artifactId: string): Promise<void>;
+  /**
+   * After one change of access to many artifacts at once (an artifact's sharing reaching many, a folder's sharing, a
+   * folder moved or deleted, an artifact filed elsewhere): has every open page of them re-checked, without one platform
+   * call per artifact in the request (Cloudflare queues them in the hub; Node re-checks only those with a page open).
+   * Answers once the re-checks are on their way, not done; it does not throw (a failure is logged, and the platform's
+   * rooms re-check on their own soon after). Absent: {@link refreshAccess} for each, a few at a time.
+   */
+  refreshAccessMany?(artifactIds: string[]): Promise<void>;
   /** A known type's title, or null when the type is not installed. */
   typeInfo(type: string): { title: string } | null;
   /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */
   archive(artifactId: string, method: 'GET' | 'HEAD'): Promise<Response>;
   /**
    * Unpacks an uploaded archive into the new artifact's folder; answers its type and a title. Refuses (with an
-   * `OpenArtifactError` or the type server's `HttpError`) anything that is not an artifact archive.
+   * `OpenArtifactsError` or the type server's `HttpError`) anything that is not an artifact archive.
    */
   importArchive(artifactId: string, bytes: Uint8Array): Promise<{ type: string; title: string }>;
   /** The built Shell's `index.html`, with the boot placeholder in it. */
@@ -44,7 +52,7 @@ export interface AppServices {
    */
   connected(artifactId: string): PrincipalRef[] | Promise<PrincipalRef[]>;
   /**
-   * A file of the built Shell or home page under `/_open-artifact/…` (hashed assets cached for a year,
+   * A file of the built Shell or home page under `/_open-artifacts/…` (hashed assets cached for a year,
    * `index.html` never), or null when there is no such file.
    */
   uiFile(pathname: string, request: Request): Promise<Response | null>;
@@ -66,7 +74,7 @@ export interface AppServices {
    */
   linkOnline?(userId: string): boolean | Promise<boolean>;
   /**
-   * Every plugin of the site's list, running or not (`GET /api/open-artifact.admin.plugins`). Left out: the site
+   * Every plugin of the site's list, running or not (`GET /api/open-artifacts.admin.plugins`). Left out: the site
    * has no plugin list.
    */
   pluginDescriptions?(): PluginDescription[];

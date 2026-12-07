@@ -4,7 +4,7 @@
  * syntax (holes, components, structure tags).
  */
 
-import { escapeAttribute, escapeText, parseHtml, RAW_TEXT_ELEMENTS, VOID_ELEMENTS, type HtmlNode } from '@open-artifact/dc';
+import { escapeAttribute, escapeText, parseHtml, RAW_TEXT_ELEMENTS, VOID_ELEMENTS, type HtmlNode } from '@openartifactsai/dc';
 
 /** Removed with their content. */
 const DROPPED = new Set([

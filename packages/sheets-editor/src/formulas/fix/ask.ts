@@ -1,4 +1,4 @@
-import type { DecimalSignName, Reference } from '@open-artifact/sheets-core';
+import type { DecimalSignName, Reference } from '@openartifactsai/sheets-core';
 import { textNamesARange } from '../../model/reference-areas.ts';
 import { cellKeyOf, errorCodeOfCell, explainCellError } from '../error-tells.ts';
 import { findFormulaFault } from '../typed-faults.ts';

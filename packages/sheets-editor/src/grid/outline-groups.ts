@@ -1,4 +1,4 @@
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import { sheetOfView, layoutOfView, findSheetById, clampScrollOfView, keepScrollAnchoredAcrossChange } from './layout.ts';
 import { withOwnCollapsing, groupsNotInsideCollapsed, collapsedIndexRuns, clipIndexRuns } from './line-runs.ts';
 import {

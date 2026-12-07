@@ -1,4 +1,4 @@
-import type { DefaultsRefusal as RefusalOfDefaults } from '@open-artifact/sheets-core';
+import type { DefaultsRefusal as RefusalOfDefaults } from '@openartifactsai/sheets-core';
 import { translateMessage } from '../i18n/messages.ts';
 /** The limits of a cell an entry was refused for, written in the cell's number format. */
 export interface WrittenValueLimits {

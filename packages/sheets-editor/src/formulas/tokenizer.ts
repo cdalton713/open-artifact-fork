@@ -1,4 +1,4 @@
-import type { DecimalSignName, Reference, StoredFormula } from '@open-artifact/sheets-core';
+import type { DecimalSignName, Reference, StoredFormula } from '@openartifactsai/sheets-core';
 import { arrayColumnSeparator, formulaArgumentSeparator } from '../format/number-signs.ts';
 export type FormulaTokenKind =
   | 'text'

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import type { CommentsCapability, CommentThread, Peer } from '@open-artifact/runtime';
+import type { CommentsCapability, CommentThread, Peer } from '@openartifactsai/runtime';
 import { createComments, type CommentsAdapter } from '../src/index.ts';
 import {
   AGENT_KEY,
@@ -236,7 +236,7 @@ describe('the controller and whom a message names', () => {
       },
     };
     const user = { me: async () => ({ id: 'me-id', name: 'Me' }) };
-    (globalThis as { window?: unknown }).window = { openartifact: { use: async (name: string) => (name === 'room' ? room : name === 'user' ? user : null) } };
+    (globalThis as { window?: unknown }).window = { openartifacts: { use: async (name: string) => (name === 'room' ? room : name === 'user' ? user : null) } };
     const comments = createComments(adapter());
     const first = { id: 'm', author: { id: 'x', name: 'Ana', kind: 'person' }, at: '', text: 'hi', to: ['Zed', AGENT_KEY] };
     await comments.start(fakeCapability([thread('t', [first] as never)]).capability);
@@ -265,7 +265,7 @@ describe('the controller and whom a message names', () => {
       peers: async () => [{ id: 'p2', name: 'Pat', kind: 'person' }],
       onPeers: () => () => {},
     };
-    (globalThis as { window?: unknown }).window = { openartifact: { use: async (name: string) => (name === 'room' ? room : null) } };
+    (globalThis as { window?: unknown }).window = { openartifacts: { use: async (name: string) => (name === 'room' ? room : null) } };
     const comments = createComments(adapter());
     await comments.start(fakeCapability().capability);
     comments.followPeople();

@@ -14,7 +14,7 @@
  * without conflicts; the order list lives in one small document.
  */
 
-import type { DocumentMap, DocumentValue } from '@open-artifact/live-store/engine';
+import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
 import { persistedElementOf } from './derived.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';

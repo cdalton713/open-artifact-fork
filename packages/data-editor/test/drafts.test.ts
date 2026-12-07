@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EMPTY_DASHBOARD_CONTENT, type DashboardContent, type DraftDocs, type RemixDraftHead, type UnknownRecord } from '@open-artifact/data-core';
+import { EMPTY_DASHBOARD_CONTENT, type DashboardContent, type DraftDocs, type RemixDraftHead, type UnknownRecord } from '@openartifactsai/data-core';
 import { DRAFT_OVERDUE_MS, contentHash, deriveDraftView, isDraftBarShown, isDraftWorkingShown, nextDraftAt, type DraftFlowInputs } from '../src/drafts/draft-state.ts';
 import { EDIT_OFF, EDIT_ON, changedElsewhere, editUnavailableReason, reduceEditState, type EditState } from '../src/drafts/edit-state.ts';
 import { editKeyOf } from '../src/drafts/keys.ts';

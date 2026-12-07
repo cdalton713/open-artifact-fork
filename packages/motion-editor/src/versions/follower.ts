@@ -3,8 +3,8 @@
  * shown. Each is a stage of its own with no sound, loading the view's documents as the main player would.
  */
 
-import { decodeFilm, playSeconds, type PlaySeconds } from '@open-artifact/motion-core';
-import type { StageFilm, StageMeta } from '@open-artifact/motion-stage';
+import { decodeFilm, playSeconds, type PlaySeconds } from '@openartifactsai/motion-core';
+import type { StageFilm, StageMeta } from '@openartifactsai/motion-stage';
 import runtime from 'virtual:motion-stage-runtime';
 import { applyFilmRecords } from '../engine/applied-film.ts';
 import { filmStageFaces } from '../engine/film-faces.ts';

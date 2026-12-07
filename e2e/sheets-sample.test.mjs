@@ -119,13 +119,13 @@ describe('a built-in editor asks a model (Sheets, sample)', { skip: skip() }, ()
     const tmp = tmpDir('sheets-sample');
     const workspace = path.join(tmp, 'workspace');
     fs.mkdirSync(workspace, { recursive: true });
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete process.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete process.env[name];
     Object.assign(process.env, {
       HOME: path.join(tmp, 'user-home'),
-      OPEN_ARTIFACT_HOME: path.join(tmp, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: path.join(tmp, 'types'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
-      OPEN_ARTIFACT_BROWSER: 'none',
+      OPEN_ARTIFACTS_HOME: path.join(tmp, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
     });
     const { startFakeModel } = await import('../packages/model-gateway/testing/fake-model.ts');
     ctx.fake = await startFakeModel();
@@ -140,12 +140,12 @@ describe('a built-in editor asks a model (Sheets, sample)', { skip: skip() }, ()
       return libraryEvent(event);
     };
     const caller = { harness: 'dsh', session: 'e2e-sheets-sample', workspace };
-    const made = await ctx.daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/sheets', title: 'Budget', open: 'never' }, caller);
+    const made = await ctx.daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/sheets', title: 'Budget', open: 'never' }, caller);
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     ctx.id = ctx.daemon.store.require(made.url).id;
     ctx.root = ctx.daemon.store.require(ctx.id).root;
     const { dir } = install(typePath(TYPE), TYPE);
-    ctx.cli = cli(dir, { OPEN_ARTIFACT_USER: 'E2E' });
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_USER: 'E2E' });
     const rows = [['Item', 'Cost'], ['Rent', 1200], ['Food', 300], ['Total', '=SUM(B2:B3)']];
     const out = await ctx.cli.json(['update', ctx.root, JSON.stringify({ kind: 'applyEdits', base: 1, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows }] })]);
     assert.ok(out.revision >= 2, JSON.stringify(out));
@@ -237,7 +237,7 @@ describe('a built-in editor asks a model (Sheets, sample)', { skip: skip() }, ()
     await shots(page, '04-applied.png');
 
     // Allowed for this artifact now: what the editor reads before a background ask says so.
-    const state = await (await fetch(`${ctx.daemon.origin}/api/open-artifact.type.sample.state?id=${ctx.id}`, { headers: { authorization: `Bearer ${ctx.daemon.typeToken(TYPE)}` } })).json();
+    const state = await (await fetch(`${ctx.daemon.origin}/api/open-artifacts.type.sample.state?id=${ctx.id}`, { headers: { authorization: `Bearer ${ctx.daemon.typeToken(TYPE)}` } })).json();
     assert.deepEqual(state, { state: 'granted' });
   });
 });

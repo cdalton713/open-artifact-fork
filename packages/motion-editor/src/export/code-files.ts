@@ -4,9 +4,9 @@
  * the engine builds the one on show, with a person's records applied, but every asset is carried as bytes.
  */
 
-import { HAND_TITLES_MODULE, RETOUCHED_MODULE, SCENES_MODULE, filmModule, exportedRetouchedText, withRefacedSceneFonts, type Film } from '@open-artifact/motion-core';
-import { buildSourceZip, standaloneFile, type ExportedFile, type FilmFacts, type SourceFont, type SourceZip } from '@open-artifact/motion-export';
-import type { StageAsset, StageFilm } from '@open-artifact/motion-stage';
+import { HAND_TITLES_MODULE, RETOUCHED_MODULE, SCENES_MODULE, filmModule, exportedRetouchedText, withRefacedSceneFonts, type Film } from '@openartifactsai/motion-core';
+import { buildSourceZip, standaloneFile, type ExportedFile, type FilmFacts, type SourceFont, type SourceZip } from '@openartifactsai/motion-export';
+import type { StageAsset, StageFilm } from '@openartifactsai/motion-stage';
 // Load the scripts with the editor so an open tab can still export after a rebuild replaces its assets.
 import audioScript from 'virtual:motion-standalone-audio';
 import playerScript from 'virtual:motion-stage-player';

@@ -4,11 +4,11 @@
   "agentName": "Codex",
   "level": "L2",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "mcp": {
     "command": "node",
     "args": [
-      "${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
       "mcp",
       "--harness",
       "codex"
@@ -27,7 +27,7 @@
   "sessionWorkspace": "codex-rollout",
   "nudge": {
     "command": [
-      "${env:OPEN_ARTIFACT_CODEX_BIN}",
+      "${env:OPEN_ARTIFACTS_CODEX_BIN}",
       "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
       "codex"
     ],
@@ -41,7 +41,7 @@
   },
   "generate": {
     "command": [
-      "${env:OPEN_ARTIFACT_CODEX_BIN}",
+      "${env:OPEN_ARTIFACTS_CODEX_BIN}",
       "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
       "codex"
     ],
@@ -88,7 +88,7 @@
     "tools": "mcp",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     }
   },

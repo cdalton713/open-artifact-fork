@@ -13,8 +13,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { announce, isApplePlatform, writeClipboardText } from '@open-artifact/editor-kit';
-import { isComposingKey, LinkDetailsCard, LINK_COPIED_MESSAGE, LINK_COPY_FAILED_MESSAGE, tabbableElements, toast } from '@open-artifact/ui';
+import { announce, isApplePlatform, writeClipboardText } from '@openartifactsai/editor-kit';
+import { isComposingKey, LinkDetailsCard, LINK_COPIED_MESSAGE, LINK_COPY_FAILED_MESSAGE, tabbableElements, toast } from '@openartifactsai/ui';
 import {
   LINK_CARD_COOLDOWN_MS,
   LINK_CARD_HIDE_MS,
@@ -24,7 +24,7 @@ import {
   linkClickAction,
   pressIsClick,
   type ScreenBox,
-} from '@open-artifact/ui/link-card';
+} from '@openartifactsai/ui/link-card';
 import { rectOf } from '../edit/geometry.ts';
 import { mergeLineRects } from '../edit/layer.ts';
 import { TAB_LIKE_SELECTOR } from '../edit/pieces.ts';

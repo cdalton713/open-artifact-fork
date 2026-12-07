@@ -1,4 +1,4 @@
-import type { DecimalSignName, Edit, EditOf, SheetId, TextPasted, TextThatNoCellShows } from '@open-artifact/sheets-core';
+import type { DecimalSignName, Edit, EditOf, SheetId, TextPasted, TextThatNoCellShows } from '@openartifactsai/sheets-core';
 import {
   textMatchesFind,
   MAX_FIND_SHOWN_CHARACTERS,

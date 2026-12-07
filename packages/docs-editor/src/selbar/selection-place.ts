@@ -2,7 +2,7 @@
  * What a link to the selection names: the block the selection starts in and the selected words, by the ids of their
  * first and last characters; the paragraph the cursor is in, with nothing selected; the first cell, for cells.
  */
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { Selection } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';

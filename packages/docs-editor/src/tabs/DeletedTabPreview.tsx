@@ -2,8 +2,8 @@
  * "Deleted tab": a deleted tab's content as it was deleted, read-only, in a bordered frame, with Restore. Opened from a
  * row of "Deleted tabs"; it reads the tab from the server (`read project`, payload `{kind: 'deleted', id}`).
  */
-import { type DiskDoc, type DocState, docFromDisk } from '@open-artifact/docs-core';
-import { Button, Dialog } from '@open-artifact/ui';
+import { type DiskDoc, type DocState, docFromDisk } from '@openartifactsai/docs-core';
+import { Button, Dialog } from '@openartifactsai/ui';
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
 import { VersionText } from '../history/VersionText.tsx';

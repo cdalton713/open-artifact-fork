@@ -4,11 +4,11 @@
  */
 
 import { useEffect, useState } from 'react';
-import { TIMELINE_SETTINGS } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
 import { useStripForm } from './strip-fit.ts';
 
-const STORAGE_KEY = 'open-artifact.motion.strip-height';
+const STORAGE_KEY = 'open-artifacts.motion.strip-height';
 /** The pictures' height when the person has not chosen one. */
 export const STRIP_DEFAULT_PX = 44;
 /** The default when the cards show only names: a thin band of pictures. */

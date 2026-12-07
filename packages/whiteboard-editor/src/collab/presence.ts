@@ -7,8 +7,8 @@
  * so every key shares one throttled sender.
  */
 
-import { followViewArea } from '@open-artifact/whiteboard-core';
-import type { Peer } from '@open-artifact/runtime';
+import { followViewArea } from '@openartifactsai/whiteboard-core';
+import type { Peer } from '@openartifactsai/runtime';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { maybeSession } from '../services/session.ts';
 import { useCamera } from '../state/camera.ts';

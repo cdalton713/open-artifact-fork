@@ -2,7 +2,7 @@ import { areaOfReference } from '../model/reference-areas.ts';
 import { mightFormulaSpill } from './agent-answer-checks.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';
-import type { CellContents, SheetId } from '@open-artifact/sheets-core';
+import type { CellContents, SheetId } from '@openartifactsai/sheets-core';
 import type { ReferenceOnSheet } from './references.ts';
 import { referencesWithNamedRangesExpanded } from './references.ts';
 /** The cells of a sheet that hang on the formulas followed: by column, the rows they are in, and those a formula could spill from. */

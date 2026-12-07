@@ -26,7 +26,7 @@ A birth with a second tab, the first one named, a link to the second, and a drop
 
 ## On a doc that exists
 
-`open-artifact batch <root> <call>` takes the same members, as a list (or `{"batch": [...]}`): here a parent tab and
+`open-artifacts batch <root> <call>` takes the same members, as a list (or `{"batch": [...]}`): here a parent tab and
 one nested under it.
 
 ```json
@@ -47,14 +47,14 @@ one nested under it.
 - A new tab goes after the last one, with an empty body, so tabs made in reading order need no `order`; `create
   node` with `parent` (the tab) and `markdown` (and `blocks` for chips) gives it its first content. Link to a tab
   with a `mention` chip, `ref: "file/<tab id>"`, or with a link on words, `[words](#<tab id>)`.
-- `open-artifact delete <root> '{"ref": {"object": "file", "id": "<tab>"}}'` removes a tab; links and
+- `open-artifacts delete <root> '{"ref": {"object": "file", "id": "<tab>"}}'` removes a tab; links and
   mention chips to it then lead nowhere, so mend them. It takes the tab (its `file`), never its body as a `node` (`tab_body`), and the last tab
   stays (`last_tab`): to start a tab over, replace what it holds. When open comment threads hang on the tab the
   delete is refused (`anchors_affected`, naming the threads): resolve or move them, or send `"payload":
   {"allowDetach": true}` to delete it anyway.
-- A deleted tab comes back with its name, body, history, comments and the subtabs deleted with it. `open-artifact
+- A deleted tab comes back with its name, body, history, comments and the subtabs deleted with it. `open-artifacts
   batch <root> '[{"verb": "read", "ref": {"object": "project", "id": "<doc id>"}, "payload": {"kind": "deleted"}}]'`
-  lists them; `open-artifact batch <root> '[{"verb": "create", "object": "file", "payload": {"undelete": "<tab id>"}}]'`
+  lists them; `open-artifacts batch <root> '[{"verb": "create", "object": "file", "payload": {"undelete": "<tab id>"}}]'`
   restores one at its old place (`returnedTo`), or after the last tab when that place is gone. When that is refused
   (`unreadable` and the like), `{"copyOf": "<tab id>"}` in place of `undelete` adds its words as a new last tab with
   the same name, without its comments or history; the deleted tab stays in the list.
@@ -86,7 +86,7 @@ in `read <root>` (or `$lid:p`).
 
 - `create enum` adds one: `{"name", "options": [{"name"}, …]}`. `read <root>`'s `enums` lists each with its `id`
   and its options' names.
-- `{"verb": "read", "ref": {"object": "enum", "id": "<list id>"}}` (in a batch, or as `open-artifact read <root>
+- `{"verb": "read", "ref": {"object": "enum", "id": "<list id>"}}` (in a batch, or as `open-artifacts read <root>
   '<that ref as {"ref": …}>'`) gives a list whole: each option's `name`, `order`, `disabled` and `color`.
 - `{"verb": "update", "ref": {"object": "enum", "id": "<list id>"}, "payload": {"kind": "value", "value": {"name",
   "options"}}}` writes it whole. A dropdown chip names its option by position, so leave each option where it is:

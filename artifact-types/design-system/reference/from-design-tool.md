@@ -181,8 +181,8 @@ guidance in your own words, never pasted whole.
    waiting, to show them (on a re-sync, what changed) — other
    people authored the file that code came from. Finish with the cover (`cover.md` beside this file). Then
    write everything into the target's `project/` as SKILL.md says (files,
-   the index LAST, then `open-artifact check` and, with no page open, `open-artifact generate`),
-   and give the link (`open-artifact open`). Two sentences: what came
+   the index LAST, then `open-artifacts check` and, with no page open, `open-artifacts generate`),
+   and give the link (`open-artifacts open`). Two sentences: what came
    from the design file, what didn't.
 10. **The rest (first sync, components still unbuilt).** They take a
     while, so with the link shown ask ONCE whether to continue with all

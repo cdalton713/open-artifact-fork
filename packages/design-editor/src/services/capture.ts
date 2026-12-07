@@ -12,9 +12,9 @@
  * load them itself.
  */
 
-import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementOutline, elementSvg, needsBrowserPaint, outlineReach, rasterize, SVG_NS } from '@open-artifact/export-kit';
-import { canWriteClipboard, writeClipboard } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementOutline, elementSvg, needsBrowserPaint, outlineReach, rasterize, SVG_NS } from '@openartifactsai/export-kit';
+import { canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { useView, type ElementSelection } from '../state/view.ts';
 import { frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
@@ -25,7 +25,7 @@ const TID_ATTRIBUTE = 'data-dc-tpl';
 const MAX_HTML = 8 * 1024 * 1024;
 
 /** Drawing a whole artboard and its standalone HTML live in export-kit (the Data editor's PDF uses them too). */
-export { captureLimits, pageImage, standaloneHtml } from '@open-artifact/export-kit';
+export { captureLimits, pageImage, standaloneHtml } from '@openartifactsai/export-kit';
 
 /** True when exactly one element or one artboard is selected. */
 export function canCaptureSelection(): boolean {

@@ -3,27 +3,27 @@ import assert from 'node:assert/strict';
 import { existsSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import type { SessionRef, WakePayload } from '@open-artifact/protocol';
+import type { SessionRef, WakePayload } from '@openartifactsai/protocol';
 import { Inbox } from '../src/inbox.ts';
 import { ArtifactStore, sessionKeyOf } from '../src/store.ts';
 import { UNOWNED_KEY, WakeRouter, type LiveDelivery } from '../src/wake.ts';
 
-const owner: SessionRef = { harness: 'dsh', session: 's1', workspace: tempDir('open-artifact-ws-') };
+const owner: SessionRef = { harness: 'dsh', session: 's1', workspace: tempDir('open-artifacts-ws-') };
 
 test('store: create, get, list, update, remove and restore', () => {
   const store = new ArtifactStore();
   const changes: string[] = [];
   store.on('changed', (change) => changes.push(`${change.id}${change.removed ? ':removed' : ''}`));
-  const root = join(tempDir('open-artifact-root-'), 'one');
+  const root = join(tempDir('open-artifacts-root-'), 'one');
   const record = store.create({ root, type: 'design', owner, title: 'One' });
   assert.match(record.id, /^art_[0-9a-z]+$/);
   assert.ok(existsSync(join(root, '.artifact.json')), 'writes the folder marker');
   assert.equal(store.get(record.id)?.title, 'One');
   assert.equal(store.byRoot(root)?.id, record.id);
-  assert.equal(store.require(`open-artifact://artifact/${record.id}`).id, record.id);
+  assert.equal(store.require(`open-artifacts://artifact/${record.id}`).id, record.id);
   assert.throws(() => store.require('art_missing'), { code: 'not_found' });
 
-  const second = store.create({ root: join(tempDir('open-artifact-root-'), 'two'), type: 'design', title: 'Two' });
+  const second = store.create({ root: join(tempDir('open-artifacts-root-'), 'two'), type: 'design', title: 'Two' });
   store.update(record.id, { pinnedAt: new Date().toISOString() });
   assert.deepEqual(
     store.list().map((r) => r.id),
@@ -38,15 +38,15 @@ test('store: create, get, list, update, remove and restore', () => {
   assert.ok(changes.includes(`${record.id}:removed`));
 });
 
-test('store: an artifact folder is never the Open Artifact home, inside it, or around it (also through a link)', () => {
+test('store: an artifact folder is never the Open Artifacts home, inside it, or around it (also through a link)', () => {
   const store = new ArtifactStore();
   for (const root of [TEST_HOME, join(TEST_HOME, 'artifacts', 'x'), join(TEST_HOME, 'usage'), dirname(TEST_HOME)]) {
     assert.throws(() => store.create({ root, type: 'page', title: 'No' }), { code: 'invalid_argument' }, root);
   }
-  const link = join(tempDir('open-artifact-link-'), 'to-home');
+  const link = join(tempDir('open-artifacts-link-'), 'to-home');
   symlinkSync(TEST_HOME, link);
   assert.throws(() => store.create({ root: join(link, 'page'), type: 'page', title: 'No' }), { code: 'invalid_argument' });
-  const fine = store.create({ root: join(tempDir('open-artifact-root-'), 'ok'), type: 'page', title: 'Yes' });
+  const fine = store.create({ root: join(tempDir('open-artifacts-root-'), 'ok'), type: 'page', title: 'Yes' });
   assert.throws(() => store.update(fine.id, { root: join(TEST_HOME, 'moved') }), { code: 'invalid_argument' }, 'nor moved there');
   assert.equal(existsSync(join(TEST_HOME, 'artifacts', 'x')), false, 'nothing made there');
 });
@@ -84,7 +84,7 @@ test('wake: items in the merge window go out as one delivery', async () => {
       return 'delivered';
     },
   });
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 'w'), type: 'design', owner, title: 'Wake' });
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 'w'), type: 'design', owner, title: 'Wake' });
   const results = await held(
     Promise.all([
       wake.queue(record.id, { thread: { id: 't1', messages: [{ from: 'user', text: 'Make it blue', at: new Date().toISOString() }] } }),
@@ -115,18 +115,18 @@ test('wake: an inbox wake nudges its session; a live one does not', async () => 
     return { store, wake };
   };
   const idle = make({ deliver: async () => null });
-  const queued = idle.store.create({ root: join(tempDir('open-artifact-root-'), 'n'), type: 'design', owner, title: 'Nudged' });
+  const queued = idle.store.create({ root: join(tempDir('open-artifacts-root-'), 'n'), type: 'design', owner, title: 'Nudged' });
   assert.equal((await held(idle.wake.ask(queued.id, 'Shorter, please'))).via, 'inbox');
   assert.equal(nudged.length, 1);
   assert.deepEqual(nudged[0]!.target, owner);
   assert.match(nudged[0]!.artifact, new RegExp(queued.id));
 
-  const orphan = idle.store.create({ root: join(tempDir('open-artifact-root-'), 'o'), type: 'design', title: 'Orphan' });
+  const orphan = idle.store.create({ root: join(tempDir('open-artifacts-root-'), 'o'), type: 'design', title: 'Orphan' });
   await held(idle.wake.ask(orphan.id, 'Anyone?'));
   assert.equal(nudged.length, 1, 'no owner, nobody to nudge');
 
   const live = make({ deliver: async () => 'delivered' });
-  const shown = live.store.create({ root: join(tempDir('open-artifact-root-'), 'l'), type: 'design', owner, title: 'Live' });
+  const shown = live.store.create({ root: join(tempDir('open-artifacts-root-'), 'l'), type: 'design', owner, title: 'Live' });
   assert.equal((await held(live.wake.ask(shown.id, 'Hi'))).via, 'live');
   assert.equal(nudged.length, 1, 'delivered live, no nudge');
 });
@@ -147,7 +147,7 @@ test('wake: a session already nudged is not nudged again until it takes its inbo
   });
   const key = sessionKeyOf(owner)!;
   inbox.take(key);
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 'q'), type: 'design', owner, title: 'Queued' });
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 'q'), type: 'design', owner, title: 'Queued' });
   await held(wake.ask(record.id, 'One'));
   await held(wake.ask(record.id, 'Two'));
   assert.equal(nudges, 1, 'the first nudge’s turn takes both');
@@ -160,14 +160,14 @@ test('wake: a session already nudged is not nudged again until it takes its inbo
 
 test('wake: with nobody live it waits in the owner inbox, or the unowned one', async () => {
   const { store, inbox, wake } = router({ deliver: async () => null });
-  const owned = store.create({ root: join(tempDir('open-artifact-root-'), 'a'), type: 'design', owner, title: 'Owned' });
+  const owned = store.create({ root: join(tempDir('open-artifacts-root-'), 'a'), type: 'design', owner, title: 'Owned' });
   assert.equal((await held(wake.ask(owned.id, 'Hello'))).via, 'inbox');
   const waiting = inbox.peek(sessionKeyOf(owner)!);
   assert.equal(waiting.length, 1);
   assert.equal(waiting[0]?.artifactId, owned.id);
   assert.match(waiting[0]!.text, /Hello/);
 
-  const orphan = store.create({ root: join(tempDir('open-artifact-root-'), 'b'), type: 'design', title: 'Orphan' });
+  const orphan = store.create({ root: join(tempDir('open-artifacts-root-'), 'b'), type: 'design', title: 'Orphan' });
   assert.equal((await held(wake.ask(orphan.id, 'Anyone?'))).via, 'inbox');
   assert.ok(inbox.peek(UNOWNED_KEY).some((m) => m.artifactId === orphan.id));
 });

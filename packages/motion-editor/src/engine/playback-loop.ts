@@ -4,8 +4,8 @@
  * one render. At the end the film loops or stops ("ended").
  */
 
-import { playSeconds, type PlaySeconds } from '@open-artifact/motion-core';
-import type { FilmSoundPlayer } from '@open-artifact/motion-audio';
+import { playSeconds, type PlaySeconds } from '@openartifactsai/motion-core';
+import type { FilmSoundPlayer } from '@openartifactsai/motion-audio';
 import { canSendRender, createRenderGate, markHeld, markPresented, markSent, resetGate } from './render-gate.ts';
 import type { StageController } from './stage-controller.ts';
 

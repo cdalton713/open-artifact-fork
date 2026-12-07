@@ -5,8 +5,8 @@
 
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { EmptyState, toast } from '@open-artifact/ui';
-import { COMMENT_CURSOR } from '@open-artifact/editor-kit/react';
+import { EmptyState, toast } from '@openartifactsai/ui';
+import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { useFiles } from './state/files.ts';
 import { useModel } from './state/model.ts';
 import { useView, type SectionId } from './state/view.ts';

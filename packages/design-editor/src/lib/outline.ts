@@ -4,7 +4,7 @@
  * its label, a short text preview or its id/class/tag.
  */
 
-import { attributeValue, elementChildren, elementPath, styleMap, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { attributeValue, elementChildren, elementPath, styleMap, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import type { Address, BoardOp } from './ops.ts';
 import { loneShapeName, loneShapeOf } from './lone-shape.ts';
 

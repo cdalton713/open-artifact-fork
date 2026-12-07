@@ -7,7 +7,7 @@
  * trackpad's two-finger scroll zooms too. A pinch zooms either way.
  */
 
-const KEY = 'open-artifact-canvas-wheel-zoom';
+const KEY = 'open-artifacts-canvas-wheel-zoom';
 
 const listeners = new Set<() => void>();
 

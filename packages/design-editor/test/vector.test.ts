@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CanvasNote } from '@open-artifact/design-core';
+import type { CanvasNote } from '@openartifactsai/design-core';
 import { bezierPathData, dragNode, editableNodes, notePatchForNodes, readNodes, relativeNodes, removeNode, sampleBezier, splitSegment, toggleSmooth } from '../src/lib/bezier.ts';
 import { clampInsets, dragCrop, formatInset, MIN_CROP, parseInset } from '../src/lib/crop.ts';
 

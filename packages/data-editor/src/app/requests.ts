@@ -4,7 +4,7 @@
  * the request with where it came from, as data.
  */
 
-import type { Dataset } from '@open-artifact/data-core';
+import type { Dataset } from '@openartifactsai/data-core';
 import { sendPageRequest } from '../drafts/request.ts';
 import { ASK_REQUESTS, describeCodeFailure, describeSourceFailures, sourceFailureQuestion } from './request-words.ts';
 

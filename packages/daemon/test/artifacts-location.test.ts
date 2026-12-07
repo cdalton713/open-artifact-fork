@@ -1,13 +1,13 @@
 /**
  * Where a session's new artifacts go: the project of a workspace, a project's settings and the person's own for it,
- * the folder under the Open Artifact folder, and what `Artifact` does with all of it.
+ * the folder under the Open Artifacts folder, and what `Artifact` does with all of it.
  */
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { PROJECT_SETTINGS_FILE, artifactIdOf, type ArtifactRecord, type ArtifactView, type DaemonState, type ToolCallResult } from '@open-artifact/protocol';
+import { PROJECT_SETTINGS_FILE, artifactIdOf, type ArtifactRecord, type ArtifactView, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
@@ -16,8 +16,8 @@ import { HOME_PROJECT_MARKER, homeProjectDir, projectOf } from '../src/project.t
 import { artifactsPlacement, projectSettingsOf } from '../src/settings.ts';
 import { slugify } from '../src/store.ts';
 
-/** The Open Artifact folder of this test process (helpers.ts). */
-const HOME_WS = process.env.OPEN_ARTIFACT_HOME_WORKSPACE!;
+/** The Open Artifacts folder of this test process (helpers.ts). */
+const HOME_WS = process.env.OPEN_ARTIFACTS_HOME_WORKSPACE!;
 
 /** A folder that looks like the top of a Git checkout. */
 function repo(prefix = 'oa-repo-'): string {
@@ -53,8 +53,8 @@ describe('projectOf', () => {
     const top = repo();
     const inner = join(top, 'packages', 'app');
     mkdirSync(inner, { recursive: true });
-    assert.deepEqual(projectOf(top), { project: top, dir: top, configDir: null, gitRoot: top });
-    assert.deepEqual(projectOf(inner), { project: top, dir: top, configDir: null, gitRoot: top });
+    assert.deepEqual(projectOf(top), { project: top, dir: top, configDir: null, configFile: null, gitRoot: top });
+    assert.deepEqual(projectOf(inner), { project: top, dir: top, configDir: null, configFile: null, gitRoot: top });
   });
 
   test('the nearest settings file up to the top of the checkout makes its folder the project', () => {
@@ -75,14 +75,14 @@ describe('projectOf', () => {
     const inner = join(parent, 'notes');
     mkdirSync(inner);
     projectFile(parent, { artifactsLocation: 'workspace' });
-    assert.deepEqual(projectOf(inner), { project: inner, dir: inner, configDir: null, gitRoot: null });
+    assert.deepEqual(projectOf(inner), { project: inner, dir: inner, configDir: null, configFile: null, gitRoot: null });
     assert.equal(projectOf(parent).configDir, parent);
   });
 
   test('a worktree is the project of its main working tree; its own settings file is the one read', () => {
     const main = repo();
     const wt = worktree(main);
-    assert.deepEqual(projectOf(wt), { project: main, dir: wt, configDir: null, gitRoot: wt });
+    assert.deepEqual(projectOf(wt), { project: main, dir: wt, configDir: null, configFile: null, gitRoot: wt });
     mkdirSync(join(wt, 'pkg'));
     projectFile(join(wt, 'pkg'), {});
     const info = projectOf(join(wt, 'pkg'));
@@ -93,21 +93,21 @@ describe('projectOf', () => {
   test('a .git file with no commondir (a submodule) is its own project', () => {
     const dir = tempDir('oa-submodule-');
     writeFileSync(join(dir, '.git'), 'gitdir: ../.git/modules/sub\n');
-    assert.deepEqual(projectOf(dir), { project: dir, dir, configDir: null, gitRoot: dir });
+    assert.deepEqual(projectOf(dir), { project: dir, dir, configDir: null, configFile: null, gitRoot: dir });
   });
 
   test("the person's own settings file is never a project's", () => {
     const top = repo();
-    const before = process.env.OPEN_ARTIFACT_HOME;
-    process.env.OPEN_ARTIFACT_HOME = join(top, '.agents', 'open-artifact');
+    const before = process.env.OPEN_ARTIFACTS_HOME;
+    process.env.OPEN_ARTIFACTS_HOME = join(top, '.agents', 'open-artifacts');
     try {
-      mkdirSync(process.env.OPEN_ARTIFACT_HOME, { recursive: true });
+      mkdirSync(process.env.OPEN_ARTIFACTS_HOME, { recursive: true });
       writeFileSync(files.settings(), JSON.stringify({ artifactsLocation: 'workspace' }));
       assert.equal(projectOf(top).configDir, null);
       assert.deepEqual(artifactsPlacement(top).layers.project, {});
       assert.equal(artifactsPlacement(top).locationSource, 'user');
     } finally {
-      process.env.OPEN_ARTIFACT_HOME = before;
+      process.env.OPEN_ARTIFACTS_HOME = before;
     }
   });
 });
@@ -230,7 +230,7 @@ describe('Artifact publish', () => {
   let state: DaemonState;
 
   before(async () => {
-    daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+    daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
     state = (await readDaemon())!;
   });
   after(() => daemon.close());
@@ -240,14 +240,14 @@ describe('Artifact publish', () => {
     return api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: args, caller: { harness, session, workspace } });
   }
   async function make(title: string, workspace: string | null, harness = 'mcp', more: Record<string, unknown> = {}, session = 's1'): Promise<ToolCallResult & { root: string; id: string }> {
-    const made = await artifact({ action: 'publish', type_url: 'open-artifact://type/design', title, open: 'never', ...more }, workspace, harness, session);
+    const made = await artifact({ action: 'publish', type_url: 'open-artifacts://type/design', title, open: 'never', ...more }, workspace, harness, session);
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     return { ...made, root: String(made.root), id: artifactIdOf(String(made.url))! };
   }
   const record = (id: string): ArtifactRecord => JSON.parse(readFileSync(join(files.artifacts(), `${id}.json`), 'utf8')) as ArtifactRecord;
   const notes = (result: ToolCallResult): string => ((result.notes as string[] | undefined) ?? []).join('\n');
 
-  test('with nothing set, a session of an app without a profile makes it under the Open Artifact folder, by project', async () => {
+  test('with nothing set, a session of an app without a profile makes it under the Open Artifacts folder, by project', async () => {
     const top = repo('shop-');
     const made = await make('Launch plan', join(top));
     assert.equal(made.root, join(HOME_WS, slugify(basename(top)), 'launch-plan'));
@@ -283,7 +283,7 @@ describe('Artifact publish', () => {
     assert.equal(existsSync(join(top, 'artifacts', '.gitignore')), false);
     const atHome = await make('Deck', top, 'dsh', { location: 'home' });
     assert.equal(atHome.root, join(HOME_WS, slugify(basename(top)), 'deck'));
-    const bad = await artifact({ action: 'publish', type_url: 'open-artifact://type/design', title: 'x', location: 'desktop' }, top);
+    const bad = await artifact({ action: 'publish', type_url: 'open-artifacts://type/design', title: 'x', location: 'desktop' }, top);
     assert.equal(bad.error?.code, 'invalid_argument');
     // folder still wins, as given.
     assert.equal((await make('Deck', top, 'dsh', { folder: 'exact/place', location: 'home' })).root, join(top, 'exact', 'place'));
@@ -321,7 +321,7 @@ describe('Artifact publish', () => {
     assert.equal((await make('Mock', inner)).root, join(inner, 'made', 'mock'));
   });
 
-  test('no working folder: the artifacts folder of the Open Artifact folder', async () => {
+  test('no working folder: the artifacts folder of the Open Artifacts folder', async () => {
     const made = await make('Loose', null);
     assert.equal(made.root, join(HOME_WS, 'artifacts', 'loose'));
     assert.equal(record(made.id).project, undefined);

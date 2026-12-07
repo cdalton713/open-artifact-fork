@@ -4,7 +4,7 @@
   "agentName": "ChatGPT",
   "level": "L1",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "wake": [
     "inbox"
   ],

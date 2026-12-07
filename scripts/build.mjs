@@ -2,7 +2,7 @@
 /**
  * Builds everything the type server serves into `dist/server/`:
  *
- *   dist/server/cli.mjs                 the `open-artifact-type-server` CLI and type server (one file, Node ≥ 22)
+ *   dist/server/cli.mjs                 the `open-artifacts-type-server` CLI and type server (one file, Node ≥ 22)
  *   dist/server/motion-tools.html       the page the CLI's `stills` draws a motion artifact's stills in (headless Chromium)
  *   dist/server/support.js              the board runtime loaded by every artboard
  *   dist/server/editors/<type>/         each editor page (Vite)
@@ -93,8 +93,8 @@ async function buildCli() {
     logLevel: 'warning',
   });
   await chmod(outfile, 0o755);
-  // The workbook engine, read from beside the bundle (`@open-artifact/wasm-sheets/node`).
-  await cp(join(ROOT, 'packages/wasm-sheets/generated/open_artifact_sheets_bg.wasm'), join(OUT, 'sheets.wasm'));
+  // The workbook engine, read from beside the bundle (`@openartifactsai/wasm-sheets/node`).
+  await cp(join(ROOT, 'packages/wasm-sheets/generated/open_artifacts_sheets_bg.wasm'), join(OUT, 'sheets.wasm'));
   // The page `stills` loads a motion artifact into in a headless Chromium: the stage runtime and its driver, in one file.
   const { buildToolsPage } = await import('../packages/motion-stage/src/build.ts');
   const { STILLS_TOOLS_PAGE } = await import('../packages/motion-stage/src/stills.ts');
@@ -154,8 +154,9 @@ async function buildShell() {
 
 /**
  * frame-host: the bin as one Node ESM file, and next to it client/ with the
- * scripts it serves (runtime.js in each page, sample.js loaded by a page's
- * first use("sample"), mcp.js by its first use("mcp"), shell.js in the inner
+ * scripts it serves (runtime.js and page.js in each page, review.js and
+ * translate.js loaded by page.js when the shell first asks for them, sample.js
+ * loaded by a page's first use("sample"), mcp.js by its first use("mcp"), shell.js in the inner
  * shell and mcp-shell.js by the inner shell's first connector call)
  * built from packages/server-sdk/src/frame/client/ as plain classic scripts,
  * and the inner shell's comment views (comments.js, comments.css: Vite).
@@ -178,7 +179,7 @@ async function buildFrame() {
     logLevel: 'warning',
   });
   await chmod(join(out, 'frame-host.mjs'), 0o755);
-  for (const name of ['runtime', 'shell', 'imports', 'sample', 'mcp', 'mcp-shell']) {
+  for (const name of ['runtime', 'page', 'review', 'translate', 'shell', 'imports', 'sample', 'mcp', 'mcp-shell']) {
     await esbuild({
       entryPoints: [join(src, `src/frame/client/${name}.ts`)],
       outfile: join(out, 'client', `${name}.js`),

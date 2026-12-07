@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ConfigError } from '@open-artifact/host';
+import { ConfigError } from '@openartifactsai/host';
 import { isLocalHostName, parseCloudflareConfig, parseRoomTimings, stringVars } from '../src/config.ts';
 
 const BASE = {
@@ -91,4 +91,17 @@ test("OA_SAMPLE and OA_SAMPLE_ENDPOINTS are the core's: viewer-key by default, o
   assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_SAMPLE_ENDPOINTS: 'https://api.example.com/' }).sample, { mode: 'viewer-key', endpoints: ['https://api.example.com'] });
   refused({ ...BASE, OA_SAMPLE: 'server' }, 'OA_SAMPLE');
   refused({ ...BASE, OA_SAMPLE_ENDPOINTS: 'http://models.example.com' }, 'OA_SAMPLE_ENDPOINTS');
+});
+
+test("OA_GUESTS is the core's: on by default, off by a vars entry, refused when it is not a yes or no", () => {
+  assert.equal(parseCloudflareConfig(BASE).guests, true);
+  assert.equal(parseCloudflareConfig({ ...BASE, OA_GUESTS: 'false' }).guests, false);
+  refused({ ...BASE, OA_GUESTS: 'sometimes' }, 'OA_GUESTS');
+});
+
+test("OA_SHARE_PEOPLE is the core's: every kind by default, fewer by a vars entry, refused for an unknown word", () => {
+  assert.deepEqual(parseCloudflareConfig(BASE).sharePeople, ['email', 'domain', 'group']);
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_SHARE_PEOPLE: 'email' }).sharePeople, ['email']);
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_SHARE_PEOPLE: 'none' }).sharePeople, []);
+  refused({ ...BASE, OA_SHARE_PEOPLE: 'email,friends' }, 'OA_SHARE_PEOPLE');
 });

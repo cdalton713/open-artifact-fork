@@ -4,9 +4,9 @@
  * since, unless there is no room for it now; then it says so and the step stays to try again.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import type { DocumentValue } from '@open-artifact/live-store';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import type { DocumentValue } from '@openartifactsai/live-store';
+import { toast } from '@openartifactsai/ui';
 import {
   ASSETS_COLLECTION,
   FILM_SCRIPT_PATH,
@@ -23,7 +23,7 @@ import {
   videoSceneAsset,
   type RemovedVideoScene,
   type VideoSceneFilm,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { pushUndo, type UndoDeclined } from '../engine/undo.ts';
 import { filmSource, writeFilmDocuments, type FilmDocuments } from '../host/live-film.ts';
 import { agentName, useWorking } from '../stores/working.ts';

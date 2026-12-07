@@ -1,4 +1,4 @@
-import type { IdRun, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { IdRun, RowId, SheetId } from '@openartifactsai/sheets-core';
 import { allRangesOf, withoutOtherRanges } from '../selection/several-ranges.ts';
 import {
   selectedArea,

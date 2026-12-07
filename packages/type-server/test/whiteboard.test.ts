@@ -11,9 +11,9 @@ import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createLocalProvider } from '@open-artifact/runtime';
-import type { DbChangeEvent, RoomMessage } from '@open-artifact/runtime/capabilities';
-import { docSha256 } from '@open-artifact/server-sdk/db';
+import { createLocalProvider } from '@openartifactsai/runtime';
+import type { DbChangeEvent, RoomMessage } from '@openartifactsai/runtime/capabilities';
+import { docSha256 } from '@openartifactsai/server-sdk/db';
 import { createTypeServer, detectType, main, pending, type TypeServer } from '../src/index.ts';
 
 /** Resolves once `ready()` holds, polling. */
@@ -107,14 +107,14 @@ describe('whiteboard type server', () => {
     ((await (await fetch(new URL(`_api/db/get?path=${encodeURIComponent(path)}`, page))).json()) as { data: unknown }).data;
   /** Runs a daemon action. */
   const action = (name: string, args: Record<string, unknown>, at = root): Promise<Response> =>
-    fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+    fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'x', root: at, args }),
     });
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-whiteboard-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-whiteboard-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><title>Whiteboard</title>');
@@ -310,14 +310,14 @@ describe('whiteboard type server', () => {
   it('answers the ArtifactData and ArtifactComments actions, and pages hear about them', async () => {
     const events = await openEvents(page, 'p');
     try {
-      const all = (await (await action('open-artifact.db.read', {})).json()) as { root: string; documents: { path: string }[] };
+      const all = (await (await action('open-artifacts.db.read', {})).json()) as { root: string; documents: { path: string }[] };
       assert.equal(all.root, 'db');
       assert.ok(all.documents.some((d) => d.path === 'board/meta'));
-      const meta = (await (await action('open-artifact.db.read', { path: 'board/meta' })).json()) as { exists: boolean; data: { title: string } };
+      const meta = (await (await action('open-artifacts.db.read', { path: 'board/meta' })).json()) as { exists: boolean; data: { title: string } };
       assert.equal(meta.exists, true);
       assert.equal(meta.data.title, 'Retro');
 
-      const wrote = await action('open-artifact.db.write', {
+      const wrote = await action('open-artifacts.db.write', {
         writes: [
           { op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'Agent', color: 'blue' } },
           { op: 'update', path: 'elements/a1', data: { color: { __delete__: true } } },
@@ -325,24 +325,24 @@ describe('whiteboard type server', () => {
       });
       assert.equal(wrote.status, 400, 'one batch names a document once');
       const ok = (await (
-        await action('open-artifact.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'Agent', color: 'blue' } }] })
+        await action('open-artifacts.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'Agent', color: 'blue' } }] })
       ).json()) as { writes: { op: string; path: string; created?: boolean }[] };
       assert.deepEqual(ok.writes.map((w) => [w.op, w.path, w.created]), [['set', 'elements/a1', true]]);
       const heard = (await events.next((name) => name === 'db')).data as DbEvent;
       assert.deepEqual({ changes: heard.changes, author: heard.author }, { changes: { 'elements/a1': { type: 'note', x: 0, y: 0, text: 'Agent', color: 'blue' } }, author: 'agent' });
 
       // A set over an existing document without if_match is refused when the daemon asks; a stale one conflicts.
-      const unguarded = await action('open-artifact.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'X' } }], require_if_match: true });
+      const unguarded = await action('open-artifacts.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'X' } }], require_if_match: true });
       assert.equal(unguarded.status, 400);
       assert.match(((await unguarded.json()) as { fix: string }).fix, /if_match/);
-      const stale = await action('open-artifact.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'X' }, if_match: '0'.repeat(64) }] });
+      const stale = await action('open-artifacts.db.write', { writes: [{ op: 'set', path: 'elements/a1', data: { type: 'note', x: 0, y: 0, text: 'X' }, if_match: '0'.repeat(64) }] });
       assert.equal(stale.status, 409);
       const conflict = (await stale.json()) as { code: string; current: Record<string, { data: { text: string } }> };
       assert.equal(conflict.code, 'conflict');
       assert.equal(conflict.current['elements/a1']!.data.text, 'Agent');
-      const a1 = (await (await action('open-artifact.db.read', { path: 'elements/a1' })).json()) as { sha256: string };
+      const a1 = (await (await action('open-artifacts.db.read', { path: 'elements/a1' })).json()) as { sha256: string };
       assert.match(a1.sha256, /^[0-9a-f]{64}$/);
-      await action('open-artifact.db.write', { writes: [{ op: 'update', path: 'elements/a1', data: { color: { __delete__: true } }, if_match: a1.sha256 }] });
+      await action('open-artifacts.db.write', { writes: [{ op: 'update', path: 'elements/a1', data: { color: { __delete__: true } }, if_match: a1.sha256 }] });
       assert.deepEqual(((await events.next((name) => name === 'db')).data as DbEvent).changes, { 'elements/a1': { type: 'note', x: 0, y: 0, text: 'Agent' } });
       assert.deepEqual(await get('elements/a1'), { type: 'note', x: 0, y: 0, text: 'Agent' });
 
@@ -352,20 +352,20 @@ describe('whiteboard type server', () => {
 
       const made = ((await (await post('_api/comments/create', { input: { anchor: '{}', label: 'The board', text: 'Add a title' } })).json()) as { thread: PageThread })
         .thread;
-      const read = (await (await action('open-artifact.comments.read', {})).json()) as { threads: { id: string; n: number; where: string; messages: { from: string }[] }[] };
+      const read = (await (await action('open-artifacts.comments.read', {})).json()) as { threads: { id: string; n: number; where: string; messages: { from: string }[] }[] };
       assert.deepEqual(read.threads.map((t) => [t.id, t.n, t.where]), [[made.id, 1, 'The board']]);
       assert.equal(read.threads[0]!.messages[0]!.from, 'user');
 
-      const reply = (await (await action('open-artifact.comments.reply', { thread_id: made.id, text: 'Done', resolve: true })).json()) as { thread: { status: string } };
+      const reply = (await (await action('open-artifacts.comments.reply', { thread_id: made.id, text: 'Done', resolve: true })).json()) as { thread: { status: string } };
       assert.equal(reply.thread.status, 'resolved');
       const threads = (await events.next((name, data) => name === 'comments' && (data as PageThread[])[0]?.messages.length === 2)).data as PageThread[];
       assert.deepEqual(threads[0]!.messages[1]!.author.kind, 'agent');
-      assert.equal(((await (await action('open-artifact.comments.read', {})).json()) as { threads: unknown[] }).threads.length, 0);
-      assert.equal(((await (await action('open-artifact.comments.read', { all: true })).json()) as { threads: unknown[] }).threads.length, 1);
+      assert.equal(((await (await action('open-artifacts.comments.read', {})).json()) as { threads: unknown[] }).threads.length, 0);
+      assert.equal(((await (await action('open-artifacts.comments.read', { all: true })).json()) as { threads: unknown[] }).threads.length, 1);
 
-      const reopened = (await (await action('open-artifact.comments.resolve', { thread_id: made.id, reopen: true })).json()) as { thread: { status: string } };
+      const reopened = (await (await action('open-artifacts.comments.resolve', { thread_id: made.id, reopen: true })).json()) as { thread: { status: string } };
       assert.equal(reopened.thread.status, 'open');
-      assert.equal((await action('open-artifact.comments.nope', {})).status, 404);
+      assert.equal((await action('open-artifacts.comments.nope', {})).status, 404);
     } finally {
       await events.close();
     }
@@ -375,12 +375,12 @@ describe('whiteboard type server', () => {
     const other = join(dir, 'Closed board');
     await mkdir(join(other, 'db', 'board'), { recursive: true });
     await writeFile(join(other, 'db', 'board', 'meta.json'), JSON.stringify({ v: 1, title: 'Closed', order: [] }));
-    const res = await action('open-artifact.db.write', { writes: [{ op: 'set', path: 'elements/z', data: { type: 'note', x: 0, y: 0, text: 'z' } }] }, other);
+    const res = await action('open-artifacts.db.write', { writes: [{ op: 'set', path: 'elements/z', data: { type: 'note', x: 0, y: 0, text: 'z' } }] }, other);
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(await readFile(join(other, 'db', 'elements', 'z.json'), 'utf8')), { type: 'note', x: 0, y: 0, text: 'z' });
     const notBoard = join(dir, 'plain');
     await mkdir(notBoard, { recursive: true });
-    const refused = await action('open-artifact.db.read', {}, notBoard);
+    const refused = await action('open-artifacts.db.read', {}, notBoard);
     assert.equal(refused.status, 404);
     assert.equal(((await refused.json()) as { code: string }).code, 'unknown_action');
   });
@@ -423,7 +423,7 @@ describe('whiteboard type server', () => {
       { op: 'update', path: 'board/meta', data: { order: ['d1', 't1', 'tb'] } },
       { op: 'set', path: 'board/claim-c1234567', data: { x: 0, y: 0, w: 300, h: 200 } },
     ];
-    assert.equal((await action('open-artifact.db.write', { writes }, board)).status, 200);
+    assert.equal((await action('open-artifacts.db.write', { writes }, board)).status, 200);
     type Check = { check: { problems: number; findings: { file: string; level: string; message: string }[] } };
     const claimed = (await (await action('check', {}, board)).json()) as Check;
     assert.deepEqual(
@@ -433,13 +433,13 @@ describe('whiteboard type server', () => {
     );
 
     // Ending the claim with {} is accepted and leaves the board clean.
-    assert.equal((await action('open-artifact.db.write', { writes: [{ op: 'set', path: 'board/claim-c1234567', data: {} }] }, board)).status, 200);
+    assert.equal((await action('open-artifacts.db.write', { writes: [{ op: 'set', path: 'board/claim-c1234567', data: {} }] }, board)).status, 200);
     assert.deepEqual(JSON.parse(await readFile(join(board, 'db', 'board', 'claim-c1234567.json'), 'utf8')), {});
     const ended = (await (await action('check', {}, board)).json()) as Check;
     assert.deepEqual(ended.check.findings, []);
     assert.equal(ended.check.problems, 0);
 
-    await action('open-artifact.db.write', { writes: [{ op: 'update', path: 'elements/d1', data: { style: 'oil' } }] }, board);
+    await action('open-artifacts.db.write', { writes: [{ op: 'update', path: 'elements/d1', data: { style: 'oil' } }] }, board);
     const styled = (await (await action('check', {}, board)).json()) as Check;
     assert.equal(styled.check.problems, 1);
     assert.match(styled.check.findings[0]!.message, /watercolor, comic/);

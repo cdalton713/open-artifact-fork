@@ -11,7 +11,7 @@
  * clear of the chrome and of the find bar.
  */
 
-import { orderElementsForReading, type ElementId } from '@open-artifact/whiteboard-core';
+import { orderElementsForReading, type ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard } from '../lib/camera.ts';
 import { elementDomId } from '../elements/item.tsx';
 import { revealBox, revealElements } from '../services/navigation.ts';

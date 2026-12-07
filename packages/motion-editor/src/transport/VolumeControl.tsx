@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Volume2, VolumeOff } from 'lucide-react';
-import { SliderInput, type SliderLook } from '@open-artifact/ui';
-import { ToolButton } from '@open-artifact/editor-kit/react';
+import { SliderInput, type SliderLook } from '@openartifactsai/ui';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { setVolume, toggleMuted } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { usePopupSide } from './placement.ts';

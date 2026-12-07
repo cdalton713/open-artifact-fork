@@ -15,7 +15,7 @@ import {
   type ToolCallResult,
   type TypeCheckResult,
   type TypesResponse,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
@@ -27,7 +27,7 @@ import { files } from '../src/paths.ts';
  */
 
 const R = LIBRARY_ROUTES;
-const project = tempDir('open-artifact-untrusted-project-');
+const project = tempDir('open-artifacts-untrusted-project-');
 const caller = { harness: 'dsh', session: 'untrusted-1', workspace: project };
 const NETWORK = ['https://api.example.com'];
 
@@ -49,7 +49,7 @@ function call(method: string, port: number, path: string, o: { headers?: Record<
 }
 
 async function tool(name: string, args: Record<string, unknown>): Promise<ToolCallResult> {
-  const r = await call('POST', daemon.port, '/api/open-artifact.tools.call', { headers: token(), body: { name, arguments: args, caller } });
+  const r = await call('POST', daemon.port, '/api/open-artifacts.tools.call', { headers: token(), body: { name, arguments: args, caller } });
   assert.equal(r.status, 200, r.text);
   return JSON.parse(r.text) as ToolCallResult;
 }
@@ -59,7 +59,7 @@ const listed = async (id: string): Promise<Record<string, any>> =>
 
 /** Opens the artifact (no browser): the port of the frame-host serving it, and its page's path there. */
 async function framePage(url: string): Promise<{ port: number; path: string }> {
-  const r = await call('POST', daemon.port, `/api/open-artifact.${R.open}`, { headers: token(), body: { id: artifactIdOf(url), host: false } });
+  const r = await call('POST', daemon.port, `/api/open-artifacts.${R.open}`, { headers: token(), body: { id: artifactIdOf(url), host: false } });
   assert.equal(r.status, 200, r.text);
   const page = new URL(String((JSON.parse(r.text) as { page: string }).page));
   return { port: Number(page.port), path: page.pathname };
@@ -67,15 +67,15 @@ async function framePage(url: string): Promise<{ port: number; path: string }> {
 
 before(async () => {
   writeFileSync(files.settings(), JSON.stringify({ homeWorkspace: project }));
-  const shellDir = tempDir('open-artifact-shell-');
-  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACT_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
+  const shellDir = tempDir('open-artifacts-shell-');
+  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACTS_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home') });
   state = (await readDaemon())!;
   // A frame type (the data template) and a static type, both in the project's folder.
   await api(state, R.typesNew, { id: 'pf', scope: 'project', project, workspace: project, template: 'data' });
   const dir = join(project, '.agents', 'artifact-types', 'ps');
   mkdirSync(dir, { recursive: true });
-  const manifest = { slug: 'ps', uid: '7c1a3e52-9d0b-4f6e-8a21-3b5c7d9e0f12', name: 'Plain', title: 'Plain', description: 'A plain page.', artifactTitle: 'Untitled plain', version: '1.0.0', skill: 'SKILL.md', intents: ['ps'], openArtifact: { network: NETWORK } };
+  const manifest = { slug: 'ps', uid: '7c1a3e52-9d0b-4f6e-8a21-3b5c7d9e0f12', name: 'Plain', title: 'Plain', description: 'A plain page.', artifactTitle: 'Untitled plain', version: '1.0.0', skill: 'SKILL.md', intents: ['ps'], openArtifacts: { network: NETWORK } };
   writeFileSync(join(dir, 'artifact-type.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(dir, 'index.html'), '<!doctype html><title>plain</title><p>plain</p>\n');
   writeFileSync(join(dir, 'SKILL.md'), '---\nname: ps\ndescription: A plain page.\n---\n\n# Plain\n\nWrite index.html.\n');
@@ -97,7 +97,7 @@ describe('a type of a project not trusted yet', () => {
     assert.equal(pf.source, 'local');
     assert.equal(pf.trusted, false);
     assert.equal(pf.notice, UNTRUSTED_PROJECT_NOTICE);
-    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/pf', title: 'Untrusted frame' });
+    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/pf', title: 'Untrusted frame' });
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     frameUrl = String(made.url);
     assert.equal(made.source, 'local');
@@ -107,7 +107,7 @@ describe('a type of a project not trusted yet', () => {
     assert.doesNotMatch(String(made.instructions), /"scripts\/\.\.\." means|as written works too/);
     const read = await tool('Artifact', { action: 'read', url: frameUrl });
     assert.equal(read.third_party_notice, `${UNTRUSTED_PROJECT_NOTICE} ${PAGE_CONTENT_NOTICE}`);
-    const made2 = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/ps', title: 'Untrusted static' });
+    const made2 = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/ps', title: 'Untrusted static' });
     staticUrl = String(made2.url);
     assert.equal(made2.third_party_notice, UNTRUSTED_PROJECT_NOTICE);
   });
@@ -135,14 +135,14 @@ describe('a type of a project not trusted yet', () => {
     const sp = await call('GET', daemon.port, '/', { headers: { Host: `${artifactIdOf(staticUrl)}.frame.localhost:${daemon.port}` } });
     assert.equal(sp.status, 200);
     assert.equal(sp.headers['content-security-policy'], installedTypeCsp(NETWORK));
-    const boot = JSON.parse((await call('GET', daemon.port, `/api/open-artifact.${R.boot}?id=${artifactIdOf(staticUrl)}`, { headers: token() })).text) as { sandbox?: string };
+    const boot = JSON.parse((await call('GET', daemon.port, `/api/open-artifacts.${R.boot}?id=${artifactIdOf(staticUrl)}`, { headers: token() })).text) as { sandbox?: string };
     assert.equal(boot.sandbox, RESTRICTED_FRAME_SANDBOX);
     const shell = await call('GET', daemon.port, `/a/${artifactIdOf(staticUrl)}`);
     assert.equal(shell.headers['content-security-policy'], `frame-src http://*.frame.localhost:${daemon.port}`);
   });
 
   test("a static page's address never serves a link to a file outside the type's or the artifact's folder", async () => {
-    const outside = tempDir('open-artifact-outside-');
+    const outside = tempDir('open-artifacts-outside-');
     writeFileSync(join(outside, 'secret.txt'), 'outside-secret');
     symlinkSync(join(outside, 'secret.txt'), join(project, '.agents', 'artifact-types', 'ps', 'leak.txt'));
     const root = String((await tool('Artifact', { action: 'read', url: staticUrl })).root);
@@ -175,7 +175,7 @@ describe('a type of a project not trusted yet', () => {
     const pf = await listed('pf');
     assert.equal(pf.trusted, true);
     assert.equal(pf.notice, undefined);
-    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/pf', title: 'Trusted frame' });
+    const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/pf', title: 'Trusted frame' });
     assert.equal(made.third_party_notice, undefined);
     assert.doesNotMatch(String(made.instructions), /Do not run any of its files/);
     assert.equal((await tool('Artifact', { action: 'read', url: frameUrl })).third_party_notice, undefined);
@@ -190,7 +190,7 @@ describe('a type of a project not trusted yet', () => {
 
     const sp = await call('GET', daemon.port, '/', { headers: { Host: `${artifactIdOf(staticUrl)}.frame.localhost:${daemon.port}` } });
     assert.equal(sp.headers['content-security-policy'], undefined);
-    const boot = JSON.parse((await call('GET', daemon.port, `/api/open-artifact.${R.boot}?id=${artifactIdOf(staticUrl)}`, { headers: token() })).text) as { sandbox?: string };
+    const boot = JSON.parse((await call('GET', daemon.port, `/api/open-artifacts.${R.boot}?id=${artifactIdOf(staticUrl)}`, { headers: token() })).text) as { sandbox?: string };
     assert.equal(boot.sandbox, undefined);
     assert.equal((await call('GET', daemon.port, `/a/${artifactIdOf(staticUrl)}`)).headers['content-security-policy'], undefined);
     const check = await api<TypeCheckResult>(state, R.typesCheck, { id: 'pf', workspace: project });

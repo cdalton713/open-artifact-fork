@@ -65,7 +65,7 @@ as an upload:
    that is their call: wait for it.
 2. Keep only real pictures: png, jpg, gif, webp or avif, 25 MB at most (`images.md`). A file of another
    type, an HTML page, or one that will not open as a picture: drop it and choose another.
-3. `open-artifact upload <root> <file>…` (with the Artifact tool, `call` `upload`) prints each file's
+3. `open-artifacts upload <root> <file>…` (with the Artifact tool, `call` `upload`) prints each file's
    `/_blob/<id>`: write that url VERBATIM in `<img src>`. Upload the photos right after you choose them,
    all in one call, then write the slides.
 

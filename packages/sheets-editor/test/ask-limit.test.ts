@@ -6,12 +6,12 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ASK_TEXT_BYTES, ASK_TOO_LONG, askTooLong } from '@open-artifact/editor-kit';
+import { ASK_TEXT_BYTES, ASK_TOO_LONG, askTooLong } from '@openartifactsai/editor-kit';
 import { cleanAskWords, MAX_ASK_WORDS_LENGTH, tooLongNoteOf } from '../src/agent/ask-words.ts';
 import { agentRequestOf, MAX_REQUEST_TEXT } from '../src/host/agent-request.ts';
 import { askWordsOfKind, makeThisChartKindPrompt, mostAskedUnitsWithKind } from '../src/charts/chart-words.ts';
 import { chartEditRequest, newChartRequest } from '../src/charts/chart-code-ask.ts';
-import { STOCK_CHART_PROGRAMS, STOCK_KINDS } from '@open-artifact/sheets-core/stock-charts';
+import { STOCK_CHART_PROGRAMS, STOCK_KINDS } from '@openartifactsai/sheets-core/stock-charts';
 
 const ASCII_AT_LIMIT = 'a'.repeat(ASK_TEXT_BYTES);
 // 2666 characters of three bytes, and two of one: 8000 bytes.

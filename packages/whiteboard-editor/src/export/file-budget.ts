@@ -7,7 +7,7 @@
  * canvas.
  */
 
-import { MAX_RASTER_DATA_URL_CHARS } from '@open-artifact/whiteboard-core';
+import { MAX_RASTER_DATA_URL_CHARS } from '@openartifactsai/whiteboard-core';
 
 /** Hosts cap a single download at 16 MB; the file keeps 64 KB of headroom. */
 export const BOARD_FILE_BYTE_BUDGET = 16 * 1024 * 1024 - 64 * 1024;

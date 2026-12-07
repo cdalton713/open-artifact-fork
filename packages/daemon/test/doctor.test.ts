@@ -1,5 +1,5 @@
 /**
- * `open-artifact doctor` (`doctor.ts`, `doctor-checks.ts`, design 12): a healthy setup passes, a broken one fails with
+ * `open-artifacts doctor` (`doctor.ts`, `doctor-checks.ts`, design 12): a healthy setup passes, a broken one fails with
  * one line of what to do and a non-zero exit, and checks are a list another module extends.
  */
 
@@ -17,12 +17,12 @@ import { DOCTOR_CHECKS } from '../src/doctor-checks.ts';
 import { files } from '../src/paths.ts';
 import { makeRuntime } from './runtime-fixtures.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 let daemon: Daemon;
 let client: HarnessClient;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   client = new HarnessClient({ harness: 'docapp', autoStart: false, daemon: { home: TEST_HOME } });
   await client.connect();
   await client.attach({ session: 'doc-1', workspace: TEST_HOME });
@@ -36,7 +36,7 @@ after(() => {
 /** The CLI, without blocking this process (the daemon answers from here). */
 function cli(args: string[]): Promise<{ status: number | null; stdout: string }> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME } });
+    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME } });
     let stdout = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
     child.on('close', (status) => done({ status, stdout }));
@@ -62,7 +62,7 @@ test('a healthy setup: no failures, and the harness asked about is connected', a
 test('a broken setup fails with what to do, and the command exits non-zero', async () => {
   writeFileSync(files.settings(), '{ not json');
   chmodSync(files.daemon(), 0o644);
-  const gone = makeRuntime(tempDir('open-artifact-gone-'), '3.0.0');
+  const gone = makeRuntime(tempDir('open-artifacts-gone-'), '3.0.0');
   writeFileSync(join(TEST_HOME, 'runtimes.json'), JSON.stringify({ runtimes: [{ dir: gone, version: '3.0.0', harness: 'oldapp' }] }));
   rmSync(gone, { recursive: true });
   try {
@@ -102,25 +102,25 @@ test('checks are a list: another module adds its own, and a check that throws is
 
 test('every command a fix line names is one the CLI has (its USAGE lists it)', () => {
   const source = (name: string): string => readFileSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), 'utf8');
-  const usage = /const USAGE = `([\s\S]*?)`;/.exec(source('bin/open-artifact.ts'))![1]!;
+  const usage = /const USAGE = `([\s\S]*?)`;/.exec(source('bin/open-artifacts.ts'))![1]!;
   const withSubcommands = new Set(['daemon', 'harness', 'runtime', 'remote', 'skill']);
   const named = new Set<string>();
   for (const file of ['doctor.ts', 'doctor-checks.ts', 'doctor-conformance.ts', 'doctor-location.ts', 'doctor-remote.ts']) {
     for (const [line] of source(file).matchAll(/fix:[^\n]*/g)) {
-      for (const [, command, sub] of line.matchAll(/open-artifact ([a-z]+)(?: ([a-z]+))?/g)) named.add(withSubcommands.has(command!) && sub ? `${command} ${sub}` : command!);
+      for (const [, command, sub] of line.matchAll(/open-artifacts ([a-z]+)(?: ([a-z]+))?/g)) named.add(withSubcommands.has(command!) && sub ? `${command} ${sub}` : command!);
     }
   }
   assert.ok(named.has('daemon stop') && named.has('runtime update'), [...named].join(', '));
   for (const command of named) {
     const [word, sub] = command.split(' ');
-    const lines = usage.split('\n').filter((l) => l.startsWith(`open-artifact ${word} `) || l === `open-artifact ${word}`);
-    assert.ok(lines.length, `open-artifact ${word} is not in USAGE`);
-    if (sub) assert.ok(lines.some((l) => new RegExp(`\\b${sub}\\b`).test(l)), `open-artifact ${command} is not in USAGE`);
+    const lines = usage.split('\n').filter((l) => l.startsWith(`open-artifacts ${word} `) || l === `open-artifacts ${word}`);
+    assert.ok(lines.length, `open-artifacts ${word} is not in USAGE`);
+    if (sub) assert.ok(lines.some((l) => new RegExp(`\\b${sub}\\b`).test(l)), `open-artifacts ${command} is not in USAGE`);
   }
   assert.ok(!source('doctor-conformance.ts').includes('daemon logs'));
 });
 
-test('open-artifact --version and -v print the runtime version, as the single-file executable does', async () => {
+test('open-artifacts --version and -v print the runtime version, as the single-file executable does', async () => {
   const { version } = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { version: string };
   for (const flag of ['--version', '-v']) {
     const shown = await cli([flag]);

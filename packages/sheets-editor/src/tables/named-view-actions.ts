@@ -1,4 +1,4 @@
-import type { NamedView } from '@open-artifact/sheets-core';
+import type { NamedView } from '@openartifactsai/sheets-core';
 import {
   refreshStaleOwnFilters,
   ownFilterByKey,

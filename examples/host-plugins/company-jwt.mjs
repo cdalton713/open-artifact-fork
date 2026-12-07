@@ -7,7 +7,7 @@
  * for .corp.example). The token's `department` claim picks the role; a department missing from `departments` may not
  * sign in at all.
  */
-import { verifyJwt } from '@open-artifact/host-plugin';
+import { verifyJwt } from '@openartifactsai/host-plugin';
 
 const RANK = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 const departmentOf = (principal) => {

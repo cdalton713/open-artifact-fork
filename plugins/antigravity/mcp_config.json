@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "open-artifact": {
+    "open-artifacts": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs", "mcp", "--harness", "antigravity"]
+      "args": ["${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "mcp", "--harness", "antigravity"]
     }
   }
 }

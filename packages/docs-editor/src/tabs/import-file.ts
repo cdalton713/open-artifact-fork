@@ -1,6 +1,6 @@
 /** A Markdown, text, Word or PDF file as a new tab: the file picker (or a drop), the upload, and the toast that follows it. */
-import type { DocImportNote } from '@open-artifact/runtime/doc-api';
-import { toast } from '@open-artifact/ui';
+import type { DocImportNote } from '@openartifactsai/runtime/doc-api';
+import { toast } from '@openartifactsai/ui';
 import { session } from '../app/session.ts';
 import { showTab } from '../app/start.ts';
 

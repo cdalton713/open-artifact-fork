@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BLUEPRINT_CUT_FILL, decodeSvgDataUrl, DRAWING_LOOK_TONES, DRAWING_STYLES, seededLookRandom, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@open-artifact/whiteboard-core';
+import { BLUEPRINT_CUT_FILL, decodeSvgDataUrl, DRAWING_LOOK_TONES, DRAWING_STYLES, seededLookRandom, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
 import { applyLookToDrawnSvg, applyPenToDrawnSvg, drawnImageSrc, drawnImageSrcForPen } from '../src/export/drawn-svg.ts';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SCALE_RANGE, lookPaintKey, lookPaintKeySource, lookPaintSize, MAX_LOOK_PX } from '../src/lib/drawing-looks.ts';
 import { canvasReadsBackFaithfully, grownOutline, outlineArea, pointInOutline, roughOutline, type ProbeContext } from '../src/lib/look-raster.ts';

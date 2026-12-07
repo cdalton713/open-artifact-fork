@@ -1,6 +1,6 @@
 /**
  * Artifact cards: `on('artifact')` reports each artifact a session created, changed or removed, and the host keeps one
- * card per artifact in that session's chat — the stable `open-artifact://` link is the key, since the page address
+ * card per artifact in that session's chat — the stable `open-artifacts://` link is the key, since the page address
  * changes with the daemon's port.
  */
 

@@ -1,11 +1,11 @@
 /**
- * Binds the agent-work follower (`createFollower` in `@open-artifact/editor-kit`) to the editor: the agent's
+ * Binds the agent-work follower (`createFollower` in `@openartifactsai/editor-kit`) to the editor: the agent's
  * busy status, canvas.json changes from elsewhere, the camera, the page, and
  * the viewer's touches on the canvas. `useFollow` is what the chip renders.
  */
 
-import { boardsOnPage, notesOnPage, type Rect } from '@open-artifact/design-core';
-import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@open-artifact/editor-kit';
+import { boardsOnPage, notesOnPage, type Rect } from '@openartifactsai/design-core';
+import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
 import { useSyncExternalStore } from 'react';
 import { noteBounds } from '../lib/notes.ts';
 import { useDocument } from '../state/document.ts';

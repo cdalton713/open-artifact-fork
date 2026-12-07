@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseTemplate } from '@open-artifact/dc';
+import { parseTemplate } from '@openartifactsai/dc';
 import { componentName, instanceWordsMessage, instanceWordsSource } from '../src/lib/text-edit.ts';
 
 const instance = (html: string) => parseTemplate(html).elements.find((element) => element.tag === 'x-import')!;

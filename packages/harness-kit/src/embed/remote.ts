@@ -12,7 +12,7 @@
  * No Node imports: an app may also run this in its renderer.
  */
 
-import type { RemotePagePolicy } from '@open-artifact/protocol';
+import type { RemotePagePolicy } from '@openartifactsai/protocol';
 
 export type { RemotePagePolicy };
 

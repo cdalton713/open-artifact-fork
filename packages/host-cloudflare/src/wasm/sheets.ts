@@ -1,5 +1,5 @@
 /**
- * The Sheets engine on Workers: what `@open-artifact/wasm-sheets/node` is in Node, for the bundle (`deploy/cloudflare`
+ * The Sheets engine on Workers: what `@openartifactsai/wasm-sheets/node` is in Node, for the bundle (`deploy/cloudflare`
  * aliases that specifier here).
  *
  * Node reads the module's bytes from disk and compiles them; workerd refuses to compile WebAssembly from bytes at run
@@ -7,7 +7,7 @@
  * `.wasm` import to workerd, which compiles it when the Worker is uploaded and hands over a `WebAssembly.Module`.
  */
 import { instantiateSheetsEngine, type SheetsEngine } from '../../../wasm-sheets/src/index.ts';
-import compiled from '../../../wasm-sheets/generated/open_artifact_sheets_bg.wasm';
+import compiled from '../../../wasm-sheets/generated/open_artifacts_sheets_bg.wasm';
 
 export type { EngineSession, PackedCellBlock, SheetsEngine } from '../../../wasm-sheets/src/index.ts';
 

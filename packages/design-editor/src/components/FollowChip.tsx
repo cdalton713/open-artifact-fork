@@ -8,8 +8,8 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Eye, X } from 'lucide-react';
 import { useAgent } from '../services/agent.ts';
 import { dismissAgentWork, showAgentWork, stopFollowingAgent, useFollow } from '../services/follow.ts';
-import type { FollowState, Heading } from '@open-artifact/editor-kit';
-import { Card, ChromeButton, ChromeDivider, Tip } from '@open-artifact/editor-kit/react';
+import type { FollowState, Heading } from '@openartifactsai/editor-kit';
+import { Card, ChromeButton, ChromeDivider, Tip } from '@openartifactsai/editor-kit/react';
 
 const ARROWS: Record<Heading, typeof ArrowUp> = { n: ArrowUp, e: ArrowRight, s: ArrowDown, w: ArrowLeft };
 const WHERE: Record<Heading, string> = { n: 'above', e: 'to the right', s: 'below', w: 'to the left' };

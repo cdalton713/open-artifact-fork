@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { isFlatSlideHtml, parseDeckIndex, serializeSlide, type DeckIndex, type Slide, type SlideNode, type TextNode } from '@open-artifact/slides-core';
+import { isFlatSlideHtml, parseDeckIndex, serializeSlide, type DeckIndex, type Slide, type SlideNode, type TextNode } from '@openartifactsai/slides-core';
 import { configureDeck, deckOrder, isDirty, saveBatch, useDeck, type SentBatch } from '../src/state/deck.ts';
 
 /* Deleting a slide and taking the delete back, around the save that removes its file. */

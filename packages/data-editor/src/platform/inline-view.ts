@@ -5,9 +5,9 @@
  * that later sets its own link keeps it.
  */
 
-import { INLINE_VIEW_FRAGMENT } from '@open-artifact/protocol';
-import { ArtifactError, type DbCapability } from '@open-artifact/runtime';
-import type { RoleAbilities } from '@open-artifact/editor-kit';
+import { INLINE_VIEW_FRAGMENT } from '@openartifactsai/protocol';
+import { ArtifactError, type DbCapability } from '@openartifactsai/runtime';
+import type { RoleAbilities } from '@openartifactsai/editor-kit';
 
 export const INLINE_READ_ONLY_MESSAGE = 'This embedded dashboard is view-only.';
 

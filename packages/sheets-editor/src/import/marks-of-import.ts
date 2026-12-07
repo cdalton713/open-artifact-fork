@@ -1,4 +1,4 @@
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { MarksOfImport, MarksOfImportToCome, PageState, StateWhenImportMarked } from '../state/initial-state.ts';
 import type { PageEvent } from '../state/event-reducer.ts';
 import type { WorkbookReads } from '../model/workbook.ts';

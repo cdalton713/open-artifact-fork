@@ -7,9 +7,9 @@
  */
 
 import { useMemo } from 'react';
-import { isLockedObject, setObjectLocks, type Canvas } from '@open-artifact/design-core';
-import { resolveElement, type HtmlElement } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { isLockedObject, setObjectLocks, type Canvas } from '@openartifactsai/design-core';
+import { resolveElement, type HtmlElement } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { deleteLockReason, isElementLocked, isLockable, LOCKED_MESSAGE, LOCKED_REASON, nextLockState, UNLOCKABLE_MESSAGE } from '../lib/locks.ts';
 import type { Address } from '../lib/ops.ts';
 import { useDocument, type BoardDoc } from '../state/document.ts';

@@ -4,16 +4,16 @@
 
 This page lists every method, notification, event, feature and error of the Harness API, protocol 1. The TypeScript
 types are in `packages/protocol/src/harness.ts` (`AdapterToDaemon`, `DaemonToAdapter`, `HarnessEvent`). For what to do
-with them, start at [Integrating Open Artifact](../integrating.md).
+with them, start at [Integrating Open Artifacts](../integrating.md).
 
 ## Transport
 
 | | |
 | --- | --- |
-| WebSocket | `ws://127.0.0.1:<port>/__harness`, subprotocol `open-artifact-harness` |
+| WebSocket | `ws://127.0.0.1:<port>/__harness`, subprotocol `open-artifacts-harness` |
 | Messages | JSON-RPC 2.0; both sides send requests |
 | Port and token | `<home>/daemon.json` (`port`, `token`, `pid`, `version`) |
-| stdio | `open-artifact harness --stdio --harness <name>`: the same methods as JSON lines ([other languages](../integrating/non-node.md)) |
+| stdio | `open-artifacts harness --stdio --harness <name>`: the same methods as JSON lines ([other languages](../integrating/non-node.md)) |
 | HTTP polling | [below](#http-polling) |
 
 The first request must be `hello`. Anything else before it is refused `unauthorized`.
@@ -29,6 +29,19 @@ feature by name before using it; never compare daemon versions. Ignore fields an
 
 From 0.14.0, every release whose Harness API, Shell or wake messages, kit, shipped profiles or stdio framing changed has
 an `### Integrators` section in [CHANGELOG.md](../../CHANGELOG.md) saying what changed for you.
+
+### Names from before the rename
+
+Up to 0.22 the product was Open Artifact, and its names had no `s`. Use the names on this page. The daemon still
+answers an adapter built on 0.22: the subprotocol `open-artifact-harness`, the routes `/api/open-artifact.*` and
+`/__open-artifact/health` (which answers `openArtifact: 1` beside `openArtifacts: 1`), the headers `X-Open-Artifact-*`,
+and links `open-artifact://artifact/<id>` and `open-artifact://type/<id>` in tool arguments (answers give
+`open-artifacts://`). An adapter that asked for `open-artifact-harness` only, or attached at
+`/api/open-artifact.session.attach`, gets wakes whose `source.kind` is `open-artifact.event`; every other adapter gets
+`open-artifacts.event`. A connection by `open-artifact-harness` is also sent every `open-artifacts://` link as
+`open-artifact://`, the scheme a 0.22 kit's `owns()` knows. The kit asks for both subprotocols, the new one first; it
+still finds a 0.22 daemon that is running (by `/__open-artifact/health`) and calls its Library API at
+`/api/open-artifact.*`, so `ensureDaemon` replaces it with a newer runtime as it does any older daemon.
 
 ## Features
 
@@ -94,7 +107,7 @@ Result: `{ protocol, daemon, connection, features }`.
 | `sessions` | `{ start?: boolean, models?: boolean }` | `start`: you take `session.start`: your app can start a new session whose first turn gets a message ([below](#sessionstart)). `models`: you also answer `session.models`: the models such a session can run on, for the person to pick one ([below](#sessionmodels)); it says nothing without `start` |
 
 `library` changes nothing the daemon or the Shell does: the daemon checks the value, records it, writes it in its log
-and in `GET /api/open-artifact.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
+and in `GET /api/open-artifacts.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
 Artifact events, the home page and `embedLibrary` work the same with any value or none. Leave it out when your app has
 no place that lists artifacts; there is no separate value for that.
 
@@ -121,7 +134,7 @@ no place that lists artifacts; there is no separate value for that.
 | `view.context` | `url`, `session?`, `workspace?` | `{ at, context, changed }`; owner session only |
 | `runtime.status` | — | `RuntimeStatus` |
 | `runtime.update` | `version?` | `{ installed, pending, message }` |
-| `view.open` | `url` (`open-artifact://artifact/<id>`, or this daemon's `http://<host>:<port>/a/<id>`) | `{ url, view_url, title?, view?, embed_url?, remote? }`: what `host.open` carries, without `session` |
+| `view.open` | `url` (`open-artifacts://artifact/<id>`, or this daemon's `http://<host>:<port>/a/<id>`) | `{ url, view_url, title?, view?, embed_url?, remote? }`: what `host.open` carries, without `session` |
 
 `session.status` (and `session.attach`'s `status`) is what the person sees: while a session is `running`, the pages of
 the artifacts its turn works on say its agent is working (the Shell's top bar, the library's badge, and the page
@@ -261,14 +274,14 @@ Any other error is `upstream_error`. An adapter without `caps.mcp` answers `meth
 
 Start a new session of your app, sent only to a WebSocket adapter whose `hello` caps declare `sessions: { start: true }`
 (an adapter that polls is never asked). It is only ever sent because the person picked your app ("New session") in the
-page of an artifact no session owns (`POST /api/open-artifact.artifacts.start`, [below](#other-http-routes-an-adapter-uses));
+page of an artifact no session owns (`POST /api/open-artifacts.artifacts.start`, [below](#other-http-routes-an-adapter-uses));
 an agent's call of that route is refused. Declaring it is what gets your app offered there, also while none of its
 sessions is attached. A walk-through is in [wake](../integrating/wake.md#starting-a-new-session).
 
 | Param | |
 | --- | --- |
 | `text` | what the new session's first turn gets: what the person asked for, then how to take the artifact over (`Artifact {action: "adopt", url}`). Give it to the agent as it is |
-| `artifact` | the artifact the session is started for: `{ id, url, title, type, root }` (`url` is `open-artifact://artifact/<id>`, `root` its folder) |
+| `artifact` | the artifact the session is started for: `{ id, url, title, type, root }` (`url` is `open-artifacts://artifact/<id>`, `root` its folder) |
 | `model?` | the model the person picked: an `id` from your `session.models` answer ([below](#sessionmodels)). Only sent when your caps declare `sessions.models`; left out, the session runs on your app's default |
 | `effort?` | the reasoning effort the person picked: the `id` of one of that model's `efforts`. Only ever sent with `model` |
 
@@ -289,7 +302,7 @@ or an effort your app does not offer now (`{ started: false }` or an error) inst
 
 The models a new session of your app can run on, sent only to an adapter that takes `session.start` and whose caps
 also declare `sessions: { start: true, models: true }`. The daemon asks each time the person is about to pick your app
-for an artifact (`GET /api/open-artifact.harnesses.models`, [below](#other-http-routes-an-adapter-uses)); the params are
+for an artifact (`GET /api/open-artifacts.harnesses.models`, [below](#other-http-routes-an-adapter-uses)); the params are
 `{}`. Answer within `SESSION_MODELS_TIMEOUT_MS` (10 000 ms):
 
 ```json
@@ -327,6 +340,7 @@ Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([abov
 | `type` | Fields | When |
 | --- | --- | --- |
 | `artifacts/changed` | `id`, `author?`, `paths?`, `removed?` | an artifact was created, written or removed |
+| `folders/changed` | — | a library folder was made, renamed, pinned, moved or deleted: read `folders` again (an artifact filed in another folder comes as `artifacts/changed`) |
 | `types/changed` | — | types were installed, removed or changed |
 | `harness/changed` | — | adapters or sessions changed |
 | `wake/state` | `artifactId`, `via`, `status?` | how a wake went; `via: "taken"` when the owner session took its waiting wakes from the inbox |
@@ -347,7 +361,7 @@ A failure is a JSON-RPC error whose `data` is `{ code, message, fix? }`. `fix` i
 
 Decide by `data.code`, not by the JSON-RPC code.
 
-The WebSocket and the stdio bridge answer with the same numbers (`rpcErrorCode` in `@open-artifact/protocol`); HTTP
+The WebSocket and the stdio bridge answer with the same numbers (`rpcErrorCode` in `@openartifactsai/protocol`); HTTP
 polling answers with an HTTP status and the same `{ code, message, fix? }` body.
 
 | `data.code` | Meaning |
@@ -371,7 +385,7 @@ polling answers with an HTTP status and the same `{ code, message, fix? }` body.
 | `type_mismatch` | the artifact was made with another type of the same id (its `typeUid` differs): not opened or written |
 | `server_failed` | a type server or remote type failed |
 | `unavailable` | the service needed is not there right now |
-| `newer_release` | the artifact was written by a newer Open Artifact; update first |
+| `newer_release` | the artifact was written by a newer Open Artifacts; update first |
 | `redirected` | a link host answered with a redirect; nothing was sent on |
 | `download_failed`, `integrity_failed`, `bad_archive` | a runtime update or type package could not be fetched, did not match its integrity, or did not unpack safely (also an archive to import that is not one) |
 | `connect_failed`, `disconnected`, `timeout` | a connection could not be made, closed, or took too long; from the kit also: the app stopped the daemon (`harness.daemon.stop()`) and has not started it again |
@@ -384,16 +398,16 @@ error.
 ## HTTP polling
 
 For an adapter that cannot keep a WebSocket. Every route is `POST` with `Authorization: Bearer <token>` and
-`X-Open-Artifact-Harness: <name>`; the body is JSON.
+`X-Open-Artifacts-Harness: <name>`; the body is JSON.
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `/api/open-artifact.session.attach` | attach params, `agentName?` | `{ key, inbox }` |
-| `/api/open-artifact.session.wait` | `session`, `workspace`, `timeoutMs?` (default 25 s, 1 s to 60 s) | `{ messages }`, `[]` after the timeout |
-| `/api/open-artifact.session.status` | `session`, `workspace`, `status` | `{ ok }` |
-| `/api/open-artifact.session.detach` | `session`, `workspace` | `{ ok }` |
-| `/api/open-artifact.tools` | — | `{ tools }` |
-| `/api/open-artifact.tools.call` | `name`, `arguments`, `caller?` | the tool's result |
+| `/api/open-artifacts.session.attach` | attach params, `agentName?` | `{ key, inbox }` |
+| `/api/open-artifacts.session.wait` | `session`, `workspace`, `timeoutMs?` (default 25 s, 1 s to 60 s) | `{ messages }`, `[]` after the timeout |
+| `/api/open-artifacts.session.status` | `session`, `workspace`, `status` | `{ ok }` |
+| `/api/open-artifacts.session.detach` | `session`, `workspace` | `{ ok }` |
+| `/api/open-artifacts.tools` | — | `{ tools }` |
+| `/api/open-artifacts.tools.call` | `name`, `arguments`, `caller?` | the tool's result |
 
 One `session.wait` at a time per session; a new one ends the old with `[]`. A polling adapter not seen for 20 seconds
 counts as disconnected, and its wakes go to the inbox. Polling adapters get no events and no `host.open`, `shell.event`
@@ -403,8 +417,161 @@ or `wake.deliver`: their wakes arrive as `session.wait` messages.
 
 | Route | |
 | --- | --- |
-| `GET /__open-artifact/health` | the daemon is up |
-| `GET /api/open-artifact.harnesses` | adapters, their caps, the sessions (token). Also `starters`, left out when there are none: the apps the daemon can start a session of itself now, by the `start` command of their profile ([profile](profile.md#start)), each `{ id: "profile:<harness>", harness, title, models }` (`models`: it lists models to pick from). An app with a connected adapter that declares `caps.sessions.start` (not a polling one) is not among them: its adapter is asked. Then each agent of an app that hosts several that the daemon can start through that app's command line: `{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<App> · <agent's name>", models: true }`, `host` being `paseo` (the providers that Paseo's running daemon has enabled and available, `paseo provider ls --json`) or `orca` (`orca agent installed --json`, while Orca runs). What a host lists is kept a minute; when none is kept yet the route waits up to 1.5 seconds for it, and agents listed later show on the next call. The daemon finds `paseo` and `orca` on `PATH` or where the apps install them; `OPEN_ARTIFACT_PASEO` and `OPEN_ARTIFACT_ORCA` name another path, or `off` to leave the app out. And `recent`, left out when there are none: the sessions that are not attached but that the daemon can still start a turn in, each `{ key, harness, harnessTitle?, session, workspace, title?, seenAt }`: ones it heard from in the last 24 hours (a hook, a tool call) of an app whose profile has a `nudge` that can run now ([profile](profile.md#nudge)), the latest first, at most 5 an app. The person can hand an artifact no session owns to one of them: `POST /api/open-artifact.artifacts.assign` `{ id, session: key }`, which also takes the key of a session that is online; the daemon runs the nudge first, with how to take the artifact over as its message, and makes the session the owner only when the command succeeds (502 `unavailable` otherwise, and nothing changes). An artifact that has an owner is refused (`conflict`) unless `move: true` is sent, which moves it: what still waited with the session it leaves follows it |
-| `GET /api/open-artifact.harnesses.models?adapter=<id>` | the models a new session of the app of adapter connection `adapter` (`adapters[].id` of `harnesses`) can run on: your `session.models` answer, cut down as [above](#sessionmodels), `{ models, default? }`. `{ models: [] }` for an adapter that does not declare `caps.sessions.start` and `caps.sessions.models`, is not connected, or did not answer. With `adapter=profile:<harness>` (a `starters[].id`): the models the running app lists when that profile's `start` has `modelsFrom`, else its `models`, each `{ id, label }`, with no efforts and no `default`. With `adapter=host:<host>:<agent>`: the models that host lists for that agent (`paseo provider models --json -- <provider>`, each with its thinking options as efforts; `orca agent models --agent=<agent> --json`, each with its efforts, and the model Orca marks as its default as `default`), kept a minute; none for an agent that takes no model at launch. From the Shell or the command line only (`not_granted`, 403, from another origin); `invalid_argument` without `adapter`, and for a `POST` (405) |
-| `POST /api/open-artifact.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails |
-| `GET /api/open-artifact.embed` | the declared host origins (`hosts`) and `embed.origins` |
+| `GET /__open-artifacts/health` | the daemon is up |
+| `GET /api/open-artifacts.harnesses` | adapters, their caps, the sessions (token). Also `starters`, left out when there are none: the apps the daemon can start a session of itself now, by the `start` command of their profile ([profile](profile.md#start)), each `{ id: "profile:<harness>", harness, title, models }` (`models`: it lists models to pick from). An app with a connected adapter that declares `caps.sessions.start` (not a polling one) is not among them: its adapter is asked. Then each agent of an app that hosts several that the daemon can start through that app's command line: `{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<App> · <agent's name>", models: true }`, `host` being `paseo` (the providers that Paseo's running daemon has enabled and available, `paseo provider ls --json`) or `orca` (`orca agent installed --json`, while Orca runs). What a host lists is kept a minute; when none is kept yet the route waits up to 1.5 seconds for it, and agents listed later show on the next call. The daemon finds `paseo` and `orca` on `PATH` or where the apps install them; `OPEN_ARTIFACTS_PASEO` and `OPEN_ARTIFACTS_ORCA` name another path, or `off` to leave the app out. And `recent`, left out when there are none: the sessions that are not attached but that the daemon can still start a turn in, each `{ key, harness, harnessTitle?, session, workspace, title?, seenAt }`: ones it heard from in the last 24 hours (a hook, a tool call) of an app whose profile has a `nudge` that can run now ([profile](profile.md#nudge)), the latest first, at most 5 an app. The person can hand an artifact no session owns to one of them: `POST /api/open-artifacts.artifacts.assign` `{ id, session: key }`, which also takes the key of a session that is online; the daemon runs the nudge first, with how to take the artifact over as its message, and makes the session the owner only when the command succeeds (502 `unavailable` otherwise, and nothing changes). An artifact that has an owner is refused (`conflict`) unless `move: true` is sent, which moves it: what still waited with the session it leaves follows it |
+| `GET /api/open-artifacts.harnesses.models?adapter=<id>` | the models a new session of the app of adapter connection `adapter` (`adapters[].id` of `harnesses`) can run on: your `session.models` answer, cut down as [above](#sessionmodels), `{ models, default? }`. `{ models: [] }` for an adapter that does not declare `caps.sessions.start` and `caps.sessions.models`, is not connected, or did not answer. With `adapter=profile:<harness>` (a `starters[].id`): the models the running app lists when that profile's `start` has `modelsFrom`, else its `models`, each `{ id, label }`, with no efforts and no `default`. With `adapter=host:<host>:<agent>`: the models that host lists for that agent (`paseo provider models --json -- <provider>`, each with its thinking options as efforts; `orca agent models --agent=<agent> --json`, each with its efforts, and the model Orca marks as its default as `default`), kept a minute; none for an agent that takes no model at launch. From the Shell or the command line only (`not_granted`, 403, from another origin); `invalid_argument` without `adapter`, and for a `POST` (405) |
+| `POST /api/open-artifacts.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails |
+| `GET /api/open-artifacts.embed` | the declared host origins (`hosts`) and `embed.origins` |
+
+## Library folders
+
+The person organizes the library into folders on the library page ([guide](../library.md)). A library folder is not a
+folder on disk: an artifact's files stay where they are (`ArtifactView.root`), the folders are kept in `folders.json` in
+the Open Artifacts home, and each artifact's record names the folder it is filed in. The routes below are the Library
+API's, called with `Authorization: Bearer <token>` (`daemon.json`), like the routes above. `GET /api/open-artifacts.folders`
+is a `GET`; the others are `POST`s with a JSON body (a `GET` of one of them is refused with 405 `invalid_argument`). A
+folder id is `fld_` and 10 to 40 lowercase letters and digits.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `GET /api/open-artifacts.folders` | | `{ folders, limits }`: every folder as a `FolderView`, and the limits `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
+| `POST /api/open-artifacts.folders.create` | `{ name, parentId?, description?, source?, follow?, artifacts? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
+| `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`: how many moved up a level |
+| `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
+| `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`: the artifacts of the folder's source in no folder, newest first, each `{ id, title, type, updatedAt, source }` |
+| `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`: those passed over are not suggested again |
+
+A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home,
+source?, follow, suggested?, shares?, sharedBy?, ended? }`. `parentId` is `null` at the top level. `path` is the folders
+it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every write of the folder; give it
+back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change you have not seen. `can`
+lists what can be done with it: `add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename`, and `share`
+when sharing is on and some site takes folders. On this computer:
+
+- `description` is plain text of at most 2,000 characters (`folder_description_invalid`); an empty one clears it.
+- `home` is an artifact directly in the folder, or `null` (`folder_home_invalid` for any other).
+- `source` is `{ kind: "project", project }` (a folder on disk) or `{ kind: "session", harness, session }`. Its
+  artifacts in no folder are `suggested` (a count; `folders.suggestions` lists them). `folders.create` with a `source`
+  and no `artifacts` files the source's artifacts that are in no folder yet; `artifacts` (ids or URLs) are filed in the
+  new folder, and one that is not there makes nothing (`not_found`).
+- `follow` is `suggest` (the default), `auto` (a new artifact of the source, made through the `Artifact` tool and in no
+  folder, is filed in the oldest folder that follows its source with `auto`, an `audit:` line) or `off`. `auto` is
+  refused (`not_granted`) to a caller that sends `X-Open-Artifacts-Agent`.
+- `shared` is true when a share of the folder, or of a folder above it, takes it. `shares` (by site) are the folder's
+  own shares: `{ id, url, endpoint, sync, auto, allow_copy, updated_at, members, folders?, excluded?, behind?, behindBy?,
+  unsent? }`. `sharedBy` lists the nearest share above it on each site, `{ site, id, name }`. `ended` (by site) says a
+  share that ended without this computer stopping it (`revoked`, `removed`, `gone`).
+
+#### Sharing a folder
+
+These routes share a folder of this computer's library to a site, with everything in it (`packages/daemon/src/folder-shares.ts`).
+They are gated as `shares.*`: from the command line or the daemon's own pages only (another origin is `403 not_granted`),
+and every one but the two `GET`s is refused (`403 not_granted`) to a caller that sends `X-Open-Artifacts-Agent`. Each
+change is an `audit:` line.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `GET folders.share.facts?id=&site=[&sync=]` | | `FolderShareFacts`: the way (`sync`), what is `reused`, what is uploaded (`uploads`) or published (`publishes`), the subfolders, what is `skipped`, the share places it takes, `can_share` with the `refusal` |
+| `GET folders.share.status?id=[&fresh=1]` | | `FolderShareStatus`: `{ folder, progress, live? }`; `fresh=1` reads each share from its site again |
+| `POST folders.share` | `{ id, site?, sync?, allow_copy?, auto?, update?, access?, role? }` | `FolderShareStatus` once the send is done |
+| `POST folders.share.settings` | `{ id, site, auto?, allow_copy?, sharing? }` | `FolderShareStatus`; `sharing` is a live site's access, members and links |
+| `POST folders.share.stop` | `{ id, site }` | `FolderShareStatus` |
+| `POST folders.share.exclude` | `{ id, site, exclude?, include? }` | `FolderShareStatus`; what is left out goes with the next send |
+
+To a share service the folder goes as snapshots: each artifact not there yet is uploaded with `visibility: "folder"`
+(no page of its own), then the tree (`POST /folders` or `PUT /folders/<id>/items`; [share service](share-service.md#shared-folders)).
+To a live site it goes as `link.folders` (a `LinkFolderPut` keyed by the folder's id), its artifacts not live there
+published first; `remove` names those an earlier send filed there that are in the folder no longer, and the site moves
+them to the top level of the person's library there. A site that takes neither is refused with `folders_unsupported` (400). The progress of a send comes on
+the library event stream as `{ type: "folders/progress", id, site, progress }`.
+
+With a share's `auto` on, what the person changes (a name, description, home page, an artifact moved in or out, a new
+revision) is sent by itself about 30 seconds later; nothing new is uploaded but what a `follow: auto` source filed and
+what the person moved in with `publish: true`. What an agent changes is never sent. An artifact in the trash leaves
+every share at once, and `artifacts.restore` puts it back in each.
+
+#### Moves and deletes of shared folders
+
+A `folders.move` that makes the item join or leave a shared folder (`folderMoveShares`) is refused with 409
+`move_preview_required` and a `preview` (`FolderMovePreview`: `gains`, `loses`, `from`, `to`, `sites` with `leaves` for
+those it leaves, and `digest`) beside `code` and `message`, until the request carries the preview's `digest` as
+`confirm`; a `confirm` that is no longer the preview's is `move_preview_stale` with the preview as it is now. Such a
+move is refused from another origin. Confirmed, what leaves a share is taken off its site at once, and what joins one is
+sent now with `publish: true`, else it waits, not sent. A move from a caller that sends `X-Open-Artifacts-Agent` is not
+previewed and sends nothing. `folders.delete` of a folder that is shared, or holds one that is, is refused with 409
+`folder_shared`.
+
+- A name is trimmed; it cannot be empty, hold a control, invisible or line-separating character (a paste's usual
+  leftovers), or have more than 200 code points. Two folders may have the same name.
+- `folders.delete` without `contents` deletes an empty folder only (`folder_not_empty` otherwise). With `contents: "up"`
+  what it holds, folders and artifacts, moves to its parent (or the top level) first. No artifact is ever deleted by it.
+- `folders.move` with `from` is refused (`moved_elsewhere`) when the item is not in that folder now (`null` for the top
+  level). Moving something to where it is already is done, not an error. A folder cannot move into itself or into a
+  folder in it.
+- `ArtifactView.folderId` (of `artifacts`, `artifact` and what the routes above answer) is the folder an artifact is filed
+  in, or `null`; a folder that is gone reads as `null`. `artifacts.create` takes `folderId` to file the new artifact
+  there; a folder that is not there is `not_found` and nothing is made. A duplicate is filed where the original is.
+  Filing an artifact moves none of its files.
+
+Refusals are errors with the usual body `{ code, message }`:
+
+| `code` | HTTP | When |
+| --- | --- | --- |
+| `folder_name_invalid` | 400 | the name is empty, holds a character it cannot, or is too long |
+| `not_found` | 404 | the folder, the artifact, the target or the parent is not there |
+| `folder_limit` | 409 | the library holds 1,000 folders |
+| `folder_full` | 409 | the target (or the parent) holds 1,000 folders |
+| `folder_depth_limit` | 409 | the folder, with what is in it, would be deeper than 8 levels |
+| `folder_cycle` | 409 | a folder moved into itself or into a folder in it |
+| `folder_closed` | 409 | the target does not take it (its `can` lacks `add_artifact` or `add_child`) |
+| `folder_not_empty` | 409 | `folders.delete` of a folder that holds something, without `contents: "up"` |
+| `folder_stale` | 409 | the `etag` given is not the folder's now |
+| `moved_elsewhere` | 409 | the `from` given is not where the item is now |
+| `folder_description_invalid` | 400 | the description is longer than 2,000 characters or not text |
+| `folder_home_invalid` | 400 | the home page is not an artifact directly in the folder |
+| `folder_shared` | 409 | `folders.delete` of a folder that is shared, or holds a shared folder |
+| `move_preview_required`, `move_preview_stale` | 409 | a move into or out of a shared folder, not confirmed (with `preview`) |
+| `folders_unsupported` | 400 | `folders.share` to a site that takes no folders |
+
+`folders/changed` ([events](#events)) says folders changed (their records, suggestions or shares), so you read `folders`
+again.
+
+### On a site
+
+A site (`packages/host`, [its README](../../packages/host/README.md#library-folders)) answers the same route names as its
+Library API, for the signed-in person, with the session cookie in place of the daemon's token, and with more in the same
+shapes. This computer's daemon never sends or asks for any of it.
+
+- A `FolderView` also has `role` (`owner`, `editor`, `commenter` or `viewer`: `owner` for the person's own folders and for
+  a site admin; for anyone else the highest role a share or an opened link of the folder, or of a folder it is in, gives)
+  and, for a folder in someone else's tree, `owner` (`{ id, name }`). `shared` is true when the folder is shared by itself,
+  by a share or by an open link while its general access is `link`. `can` follows the role: for `owner` all of `add_artifact`,
+  `add_child`, `delete`, `delete_keeps`, `move`, `rename` and `share`; for `editor` `add_artifact` and `add_child`; for the
+  others nothing. A folder's `path` stops at the highest folder the person can see. Pinning is the person's own, whatever
+  their role.
+- `ArtifactView.role` includes what the folder an artifact is in gives, and `ArtifactView.folderId` is the folder only
+  when the person has a role on it, else `null` (an artifact shared with them by itself is at their top level).
+- `folders.move` takes `confirm`. A move that changes who can open what is moved (it joins or leaves shared folders) is
+  refused with 409 `move_preview_required` until the request carries the `digest` of the preview as `confirm`; the
+  error's body has the preview at its top level beside `code` and `message`: `{ code, message, preview: { gains: { people, link },
+  loses: { people, link }, from, to, digest } }`. `gains` and `loses` count the people (a person, an address, a domain or a
+  group each) and say whether an open link reaches it through the folders it joins or leaves; `from` and `to` are the names
+  of the folder it is in now and the one it goes to (`null`: the top level); `digest` changes when any of that does. A
+  `confirm` that is not the preview's now is 409 `move_preview_stale` with the new `preview`. A move that changes nobody's
+  access needs no `confirm`. Only an artifact's owner moves it (403 `not_granted` otherwise), into a folder whose `can` has
+  `add_artifact`; a folder moves only inside its owner's tree (`folder_closed` otherwise).
+- `GET folder.share?id=` and `POST folder.share` read and change a folder's sharing. The `POST` body is
+  `{ id, access?, members?, links?, reset? }`: `access` is `restricted` or `link`; `members` maps a member id (as an
+  artifact's `artifact.share`: `user:<id>`, `email:<address>`, `domain:<name>`, `group:<provider>:<name>`) to `editor`, `commenter`, `viewer` or `null`
+  (remove); `links` maps a role to on or off; `reset` lists roles whose link gets a new address. It is checked whole before
+  any of it applies, and answers the new view. The view is `{ id, name, links, cloud, inherited }`: `links` and `cloud`
+  as an artifact's `ShareView` (`cloud` has `url` (the folder's page, `/f/<id>`), `access`, `owner`, `members` and
+  `canManage`, and no `settings`), and `inherited`, the shared folders above, nearest first and only those the reader has a
+  role on, each `{ id, name, access, members }`; on a site that leaves a kind of people out (`OA_SHARE_PEOPLE`), also
+  `people`, the kinds it lets a folder be shared with by name, read as `ShellCloud.people` (absent: every kind; a member
+  of another kind gives nothing and is shown without access). Only the folder's owner or a site admin signed in as a
+  person changes it (403 `not_granted`, also for adding a member of a kind the site has turned off); `guests`,
+  `settings` and `lan` are refused as 400 (`invalid_argument`, `unsupported`).
+- A person with no role on a folder gets 404 `not_found` from every folder route. `folders/changed` goes only to signed-in
+  people's event streams.

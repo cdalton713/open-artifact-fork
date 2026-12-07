@@ -13,8 +13,8 @@
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { isComposingKey } from '@open-artifact/ui';
-import type { CommentThread } from '@open-artifact/runtime';
+import { isComposingKey } from '@openartifactsai/ui';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, CheckboxMark, cn, Icon, MENU_ITEM, Menu, MenuPopup, panelClass, panelVars, RobotGlyph, Tooltip, useCdsRoot, type MenuItemSpec } from './cds/cds.tsx';
 import { Actions, Comment, CommentCard, DeleteConfirm, MoreMenu, ResolveAction, useLayerMenu } from './cds/comment-card.tsx';
 import { CommentsLayer } from './cds/layer.tsx';

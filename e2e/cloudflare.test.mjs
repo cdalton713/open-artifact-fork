@@ -15,19 +15,15 @@
 // Skipped (with the reason) when deploy/cloudflare has no node_modules (`cd deploy/cloudflare && npm install`), with
 // E2E_BROWSER=0, without Chrome, or before `npm run build`.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
-import { buildWorkers } from './lib/cloudflare.mjs';
+import { buildWorkers, freePort, startWrangler, wranglerMissing } from './lib/cloudflare.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 240000 };
-const DEPLOY = path.join(repoRoot, 'deploy', 'cloudflare');
-const WRANGLER = path.join(DEPLOY, 'node_modules', '.bin', 'wrangler');
 
 /** The artifacts seeded, one per type: id → [type, sample folder, text the drawn page shows]. */
 const SAMPLES = {
@@ -41,22 +37,12 @@ const SAMPLES = {
 };
 
 function skip() {
-  if (!fs.existsSync(WRANGLER)) return 'deploy/cloudflare has no node_modules (cd deploy/cloudflare && npm install)';
+  const missing = wranglerMissing();
+  if (missing) return missing;
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
   const built = ['dist/server/editors/whiteboard/index.html', 'dist/server/shell/index.html', 'dist/server/support.js'];
-  const missing = built.filter(f => !fs.existsSync(path.join(repoRoot, f)));
-  return missing.length ? `the editors are not built (npm run build): no ${missing.join(', ')}` : false;
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
+  const absent = built.filter(f => !fs.existsSync(path.join(repoRoot, f)));
+  return absent.length ? `the editors are not built (npm run build): no ${absent.join(', ')}` : false;
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -90,7 +76,6 @@ describe('cloudflare: rooms under wrangler dev', { skip: skip() }, () => {
   let port;
   let state;
   let wrangler = null;
-  let log = '';
   let browser = null;
   const app = () => `http://localhost:${port}`;
   const content = id => `http://${id}.localhost:${port}`;
@@ -103,38 +88,16 @@ describe('cloudflare: rooms under wrangler dev', { skip: skip() }, () => {
   };
   const stats = id => json(id, 'stats');
 
+  // startWrangler (lib/cloudflare.mjs) starts it again when another suite's wrangler took one of its inner ports
+  // while both started, and stops waiting as soon as it exits.
   async function start() {
-    log = '';
-    wrangler = spawn(WRANGLER, ['dev', '--config', 'wrangler.rooms.jsonc', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', state, '--log-level', 'log', '--show-interactive-dev-session=false'], {
-      cwd: DEPLOY,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
-    });
-    wrangler.stdout.on('data', d => (log += d));
-    wrangler.stderr.on('data', d => (log += d));
-    const up = await until(async () => {
-      try {
-        return (await fetch(`${app()}/`)).status === 404;
-      } catch {
-        return false;
-      }
-    }, 60000, 250);
-    assert.ok(up, `wrangler dev did not start:\n${log.slice(-2000)}`);
+    wrangler = await startWrangler({ port, state, config: 'wrangler.rooms.jsonc', ready: async origin => (await fetch(`${origin}/`)).status === 404, timeout: 60000 });
   }
 
   async function stop() {
-    if (!wrangler) return;
     const child = wrangler;
     wrangler = null;
-    const exited = new Promise(r => child.once('exit', r));
-    try {
-      process.kill(-child.pid, 'SIGTERM');
-    } catch {}
-    await Promise.race([exited, sleep(5000)]);
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {}
+    await child?.stop();
   }
 
   before(async () => {

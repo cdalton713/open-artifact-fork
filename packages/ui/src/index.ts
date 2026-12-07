@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/ui`: the editors' shared UI kit.
+ * `@openartifactsai/ui`: the editors' shared UI kit.
  *
  * Unstyled, accessible primitives from Base UI, styled with Tailwind CSS
  * against the semantic tokens in `styles.css`; icons come from lucide.

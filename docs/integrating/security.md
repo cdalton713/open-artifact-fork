@@ -2,7 +2,7 @@
 
 [中文](security.zh-CN.md)
 
-After reading this you know what Open Artifact protects, what it leaves to your app, and the mistakes that would let a
+After reading this you know what Open Artifacts protects, what it leaves to your app, and the mistakes that would let a
 web page or another person speak for the owner.
 
 ## What runs where
@@ -48,7 +48,7 @@ When your caps declare `mcp`, a page can call the servers your app is connected 
   `readOnlyHint: true` then runs; any other call opens a confirmation that shows the tool and its arguments (and a
   warning when you mark it `destructiveHint`), unless the person chose to remember it (this tool, or all declared
   tools). A `watchTool` poll never asks: a call that would need the person fails instead. Where no Shell shows the
-  page, the call waits on a link to answer in Open Artifact.
+  page, the call waits on a link to answer in Open Artifacts.
 - **What the daemon keeps:** the declaration check, the permissions (`grants.json`, artifact tier only, "Stop allowing"
   in the Shell's panel), the counts (connector and tool, never arguments or results), the 120-second limit and the
   page's cache. A connector's answer goes to the page as data; nothing in it reaches your agent.
@@ -81,7 +81,7 @@ no.
 4. **Allow exactly the listed origins.** Never all of loopback: other programs serve it too. A host that keeps its own
    navigation allowlist admits a remote type's origin only after the person agrees (`embed.remote: 'ask'`, the
    default), only for that view, or never (`deny`). `allow` is for a host whose pane is already a general browser with
-   no allowlist; choosing it is that host's decision, and `open-artifact doctor` shows it.
+   no allowlist; choosing it is that host's decision, and `open-artifacts doctor` shows it.
 5. **Never host the Shell on `file://`.** Its origin is `null` and cannot be declared.
 6. **Confirm by kind.** Use the tools' action kinds for approval prompts (`remove` and `person` at least), not a list of
    names that goes stale.
@@ -96,7 +96,7 @@ no.
   instructions".
 - Page context (`view.context`) starts with a line saying it is data from the page. Only the owner session may read it.
 - An adapter cannot set the profile fields that run commands or point at files: `nudge`, `mcp`, `skillsDir`,
-  `sessionWorkspace` come only from a profile that ships with Open Artifact or that the person added.
+  `sessionWorkspace` come only from a profile that ships with Open Artifacts or that the person added.
 - A nudge runs without a shell, its arguments filled in as separate words. On Windows only an `.exe` runs.
 - A remote type never gets a path on this computer, a secret, or a followed redirect, and its answers are size-capped.
 - Runtime updates are refused unless their sha512 matches the registry's integrity digest.
@@ -104,7 +104,7 @@ no.
 ### A sandboxed agent: workspace folders only
 
 The daemon runs as the person, so an agent that may only see its workspace could otherwise reach other files through
-it. An app that sandboxes its agents starts the daemon with `OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1` (`startDaemon`'s
+it. An app that sandboxes its agents starts the daemon with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` (`startDaemon`'s
 `workspaceFoldersOnly`). Then:
 
 - **Every call needs a workspace.** A caller without one is refused (`not_granted`). New artifacts go under it, and a
@@ -129,7 +129,7 @@ predictable temporary name is never written through.
 
 ### Type packages
 
-A type package (`.oatype`, `types install`) and an artifact archive (`open-artifact import`) may come from anyone:
+A type package (`.oatype`, `types install`) and an artifact archive (`open-artifacts import`) may come from anyone:
 
 - **Unpacking.** The zip is read whole before anything is written: one top folder, plain files only (no symbolic link,
   device or FIFO by its Unix mode), no absolute path, `..`, backslash, NUL or control character, no two names that
@@ -145,9 +145,9 @@ A type package (`.oatype`, `types install`) and an artifact archive (`open-artif
   below until the project is trusted. The note an agent gets with such a type's instructions tells it not to run any
   of the type's files (its `scripts/` included) with node or a shell, and never names a script to run.
 - **The page.** Restrictions follow trust: a type of an untrusted root (installed, or a project not trusted yet) is
-  served by frame-host (told by `OPEN_ARTIFACT_TYPE_RESTRICTED=1`) or as files by the daemon with a
+  served by frame-host (told by `OPEN_ARTIFACTS_TYPE_RESTRICTED=1`) or as files by the daemon with a
   Content-Security-Policy on its page documents and files: its own origin, `data:`, `blob:` and the `https://` origins
-  of `openArtifact.network`. Its frame is sandboxed (`allow-scripts allow-same-origin allow-forms allow-modals
+  of `openArtifacts.network`. Its frame is sandboxed (`allow-scripts allow-same-origin allow-forms allow-modals
   allow-downloads`): frame-host's outer page sets that on the inner frame, and the Shell on a static page's frame, the
   Shell's own document then sending `frame-src http://*.frame.localhost:<port>`. Trusted types are unchanged, and
   trusting a project restarts its running frame-host without any of it. Measured in Chrome with a page trying each
@@ -166,10 +166,26 @@ A type package (`.oatype`, `types install`) and an artifact archive (`open-artif
 - **Fetching.** `types install <url>` takes `https://` (plain `http://` only to loopback), sends no cookies or
   credentials and refuses an address with a user or password, follows at most five redirects and only to the same
   scheme, stops at the size cap while reading and after a timeout. The sha256 of the bytes and their source are
-  recorded in `<home>/types.json`; the home page installs exactly the bytes it previewed.
+  recorded in `<home>/types.json`; the home page installs exactly the bytes it previewed. A copy from a copy link
+  (`Artifact import`, `open-artifacts import <copy link>`) takes the same schemes, follows no redirect at all, sends
+  nothing but the requests (no token, no cookie), reads files only from the content origin the share service names,
+  checks each file's size and sha256 against the share's manifest, and writes nothing unless every file arrived; the
+  copy then goes through an archive import's checks. A copy of a design canvas shared on claude.ai (the same two ways
+  in, with its link) reads the page `https://claude.ai/artifact/<id>` without cookies (unless the link is the content
+  origin itself) and takes the content origin its `<html>` names (`data-frame-uuid`, `data-frame-uchost`) only when it
+  is exactly `https://<that uuid>.frame.claudeusercontent.com`: anything else is refused, and nothing is read from it.
+  On that origin it follows one redirect, `/_f/current/` to `/_f/<ver>/` on the same origin, and no other; reads the
+  version's `_files.json`, its `project/` files and the uploads they name (`/_blob/<id>`) from that origin alone, six
+  at a time; and checks each file's size and sha256 when the listing gives them. It is `https` only (plain `http` only on
+  loopback, for tests), sends no token or cookie, keeps to a copy link's limits and time limits (`too_large`,
+  `timeout`), takes no browser check claude.ai asks for (`download_failed`), writes nothing on any failure, and goes
+  through the same archive import checks.
 - **Who may ask.** `types.preview`, `types.sites`, `types.install`, `types.update`, `types.uninstall` and
   `artifacts.import` are refused from any page origin (an artifact's, a type server's, another site's) and for a
   cross-site request, with the token or without; install, update and uninstall are refused inside an agent session too.
+  An agent may make a copy from a copy link or a claude.ai link (`Artifact import`, which needs `create`): it reads
+  a share or a canvas shared publicly on claude.ai and shares nothing, and the daemon log has an `audit:` line naming
+  the link and who asked.
   `types.sites` (the types on the connected sites, for the home page) is a read, always with the `third_party_notice`.
 - **The words.** An installed type's `SKILL.md`, title and description reach the agent with `source: "installed"` and
   a fixed `third_party_notice`: they are the publisher's and cannot widen the task. A project type not trusted yet gets

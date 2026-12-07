@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import type { ShellBoot } from '@open-artifact/protocol';
+import type { ShellBoot } from '@openartifactsai/protocol';
 import { daemonServed, modelsServed } from '../src/lib/models-backend.ts';
 import { connectorsServed } from '../src/shell/mcp-connectors.ts';
 import { loadUsage, loadUsageModels, loadUsagePanel } from '../src/shell/usage-actions.ts';
@@ -68,6 +68,6 @@ describe('a Shell with no daemon behind it', () => {
     requested.length = 0;
     useShell.getState().setBoot({ ...standalone, typeServer: undefined } as ShellBoot);
     await loadUsage();
-    assert.ok(requested.some((url) => url.includes('open-artifact.usage.summary')), requested.join(', '));
+    assert.ok(requested.some((url) => url.includes('open-artifacts.usage.summary')), requested.join(', '));
   });
 });

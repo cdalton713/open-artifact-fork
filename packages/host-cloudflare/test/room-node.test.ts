@@ -69,7 +69,7 @@ function machineState(name: string, top: boolean): boolean {
 /** The editors from `dist/server`, as the assets binding serves them. */
 const assets = {
   async fetch(request: Request): Promise<Response> {
-    const path = decodeURIComponent(new URL(request.url).pathname.replace(/^\/_open-artifact\//, ''));
+    const path = decodeURIComponent(new URL(request.url).pathname.replace(/^\/_open-artifacts\//, ''));
     const file = join(editors, path);
     if (!file.startsWith(editors) || !existsSync(file) || statSync(file).isDirectory()) return new Response(null, { status: 404 });
     return new Response(readFileSync(file));
@@ -151,7 +151,7 @@ function makeRoom(storage = testStorage(), name?: string, ws = fakePair(), extra
 }
 
 function page(id: string, path: string, init: RequestInit & { headers?: Record<string, string> } = {}): Request {
-  return new Request(`http://${id}.content.test/${path}`, { ...init, headers: { 'x-open-artifact-artifact': id, ...(init.headers ?? {}) } });
+  return new Request(`http://${id}.content.test/${path}`, { ...init, headers: { 'x-open-artifacts-artifact': id, ...(init.headers ?? {}) } });
 }
 
 /** Reads an event stream until `match` shows up in it (or the time is up). */

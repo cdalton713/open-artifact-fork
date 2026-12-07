@@ -1,9 +1,9 @@
 /**
  * Size caps on what a remote type (one on another computer, `typeLocation(type).remote`) answers to
- * `/__open-artifact/archive`, for the daemon's `archiveAnswer` / `archiveBytes`. A type on this computer is not capped.
+ * `/__open-artifacts/archive`, for the daemon's `archiveAnswer` / `archiveBytes`. A type on this computer is not capped.
  *
  * - The zip Link publishes is held in memory whole: {@link REMOTE_ARCHIVE_MAX}, 128 MiB. A cloud host takes an import
- *   body of at most 100 MiB (`LINK_MAX_BODY_BYTES` in `@open-artifact/host`), so any zip the host would take fits, and a
+ *   body of at most 100 MiB (`LINK_MAX_BODY_BYTES` in `@openartifactsai/host`), so any zip the host would take fits, and a
  *   zip between the two still reaches the host, which answers its own `too_large`; past 128 MiB the other computer is
  *   only filling this one's memory.
  * - A refused answer's body is parsed for `{ code, message }`: {@link REMOTE_ERROR_MAX}, 64 KiB, far more than any
@@ -12,7 +12,7 @@
  * Past a cap the read stops (the rest is never downloaded) and `server_failed` names the address that answered.
  */
 
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import type { TypeInfo } from './types.ts';
 
 /** The most of a remote type's zip the daemon holds in memory: 128 MiB. */
@@ -64,8 +64,8 @@ export async function readCapped(answer: Response, max: number): Promise<Uint8Ar
   return out;
 }
 
-const tooLarge = (type: Pick<TypeInfo, 'id' | 'entry'>, answer: Response, max: number, what: string): OpenArtifactError =>
-  new OpenArtifactError('server_failed', `${type.id}: ${answerAddress(type, answer)} answered ${what} of more than ${size(max)}; answers from a type on another computer are capped there.`);
+const tooLarge = (type: Pick<TypeInfo, 'id' | 'entry'>, answer: Response, max: number, what: string): OpenArtifactsError =>
+  new OpenArtifactsError('server_failed', `${type.id}: ${answerAddress(type, answer)} answered ${what} of more than ${size(max)}; answers from a type on another computer are capped there.`);
 
 /** A remote type's zip, refused past `max`. */
 export async function remoteArchiveBytes(type: Pick<TypeInfo, 'id' | 'entry'>, answer: Response, max = REMOTE_ARCHIVE_MAX): Promise<Uint8Array> {

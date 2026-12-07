@@ -8,7 +8,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { TypeApiWakeResult } from '@open-artifact/protocol';
+import type { TypeApiWakeResult } from '@openartifactsai/protocol';
 import { normalizeRequest, sendToAgent } from '../src/agent.ts';
 
 function daemonAnswering(answer: TypeApiWakeResult): Parameters<typeof sendToAgent>[0]['daemon'] {
@@ -16,7 +16,7 @@ function daemonAnswering(answer: TypeApiWakeResult): Parameters<typeof sendToAge
 }
 
 test('sendToAgent passes drafted on, and only with delivered', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'open-artifact-drafted-'));
+  const root = mkdtempSync(join(tmpdir(), 'open-artifacts-drafted-'));
   const request = () => normalizeRequest({ text: 'Warmer', title: 'Colors' }, 'send');
   // The request's id comes back with every answer (its own test: agent-requests.test.ts); here, the rest.
   const send = async (answer: TypeApiWakeResult) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { ShellConnection } from '@open-artifact/runtime';
+import type { ShellConnection } from '@openartifactsai/runtime';
 import { canWriteClipboard, clipboardRefused, writeClipboard, writeClipboardText } from '../src/clipboard.ts';
 
 const refusal = (): Error => Object.assign(new Error('Write permission denied.'), { name: 'NotAllowedError' });

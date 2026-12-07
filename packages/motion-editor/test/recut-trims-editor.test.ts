@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildClock, filmSeconds, parseRecutRecord, partRecut, serializeRecutRecord, setRecutScene, splitScenes, type SceneEntry } from '@open-artifact/motion-core';
+import { buildClock, filmSeconds, parseRecutRecord, partRecut, serializeRecutRecord, setRecutScene, splitScenes, type SceneEntry } from '@openartifactsai/motion-core';
 import { recutParts, splitLengths, splitRejoined } from '../src/recut/lapsed.ts';
 import { cardsEndingOnMarks, dropPlace, shareAcross, listPlaceAfterMove, startsAfterMove } from '../src/timeline/timeline-math.ts';
 import { textParts } from '../src/reading/film-text.ts';

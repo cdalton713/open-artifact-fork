@@ -10,7 +10,7 @@
  * picked by hand.
  */
 
-import { lineSpanText, listMarkMeasureSample, textLinesWithHang, zeroDigits, type TextAlign } from '@open-artifact/whiteboard-core';
+import { lineSpanText, listMarkMeasureSample, textLinesWithHang, zeroDigits, type TextAlign } from '@openartifactsai/whiteboard-core';
 import { ellipsizeLine, isRightToLeftText, rasterSpanFont, wrapRichText, type SpanFontStyle, type SpanKind, type WrappedLine } from './text-layout.ts';
 
 /** How a text is set and colored. */

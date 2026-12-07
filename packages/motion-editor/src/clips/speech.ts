@@ -1,6 +1,6 @@
 /** Hearing where the speech is in a converted part's sound, on this computer, to time typed words to it. */
 
-import { SPEECH_LISTEN_MS, findSpeechSpans, type SpeechSpan } from '@open-artifact/motion-core';
+import { SPEECH_LISTEN_MS, findSpeechSpans, type SpeechSpan } from '@openartifactsai/motion-core';
 
 /** Rate the sound is read at: enough for speech, little to hold. */
 const LISTEN_RATE = 16_000;

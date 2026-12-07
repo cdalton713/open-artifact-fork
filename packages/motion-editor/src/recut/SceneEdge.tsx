@@ -1,7 +1,7 @@
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react';
 import { create } from 'zustand';
-import { SCENE_DURATION_STEP, SCENE_SETTINGS, sceneStickPx } from '@open-artifact/motion-core';
-import { cn } from '@open-artifact/ui';
+import { SCENE_DURATION_STEP, SCENE_SETTINGS, sceneStickPx } from '@openartifactsai/motion-core';
+import { cn } from '@openartifactsai/ui';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';
 import type { LaneContext } from '../timeline/lanes.ts';

@@ -1,5 +1,5 @@
-// An empty Design canvas while its owner session runs a turn, on a real daemon (`open-artifact daemon run`, from
-// source, a temporary OPEN_ARTIFACT_HOME on a free port) with the built Design type, in the Shell, in Chrome.
+// An empty Design canvas while its owner session runs a turn, on a real daemon (`open-artifacts daemon run`, from
+// source, a temporary OPEN_ARTIFACTS_HOME on a free port) with the built Design type, in the Shell, in Chrome.
 //
 // 2026-11-30 (#70): the Shell's top bar said "<Agent> is working…" from the start of the turn, while the empty canvas
 // kept asking the person to add an artboard or ask their agent until the agent's first write: pages heard the agent
@@ -28,13 +28,13 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const AGENT = 'Turner';
 const IDLE_PROMPT = 'Press B and drag to add an artboard';
@@ -105,13 +105,13 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
     for (const type of ['design', 'page']) fs.cpSync(typePath(type), path.join(builtin, type), { recursive: true });
     const env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: user,
-      OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: user,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete env[name];
     const port = await freePort();
     assert.notEqual(port, 4800);
     ctx.daemonOut = '';
@@ -141,7 +141,7 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
   });
 
   it('(e) a turn about something else leaves the canvas be, (a) one that reads it shows the agent at work, (b) and the canvas asks for an artboard once it ends', T, async () => {
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/design', title: 'Turn canvas', open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/design', title: 'Turn canvas', open: 'never' });
     const opened = await call({ action: 'open', url: made.url });
     const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });
     try {
@@ -170,7 +170,7 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
 
   it('(c) a Page reads the agent status only once it asks, (d) and eight asks at once leave one read every ten seconds', T, async () => {
     await ctx.host.status(caller(), 'running');
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/page', title: 'Activity page', open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Activity page', open: 'never' });
     await call({ action: 'publish', url: made.url, files: { 'index.html': ACTIVITY_PAGE } });
     const opened = await call({ action: 'open', url: made.url });
     const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });

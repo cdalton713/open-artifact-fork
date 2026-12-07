@@ -5,8 +5,8 @@
 
 import { Bot, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { componentProps, type ComponentInfo, type PropInfo } from '@open-artifact/design-system-core';
-import { Button, CommitInput, Popover, Segmented, SelectInput, SwitchInput, TextInput } from '@open-artifact/ui';
+import { componentProps, type ComponentInfo, type PropInfo } from '@openartifactsai/design-system-core';
+import { Button, CommitInput, Popover, Segmented, SelectInput, SwitchInput, TextInput } from '@openartifactsai/ui';
 import { controlFor, initialProps, type PropControl } from '../lib/live-props.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { useFiles } from '../state/files.ts';

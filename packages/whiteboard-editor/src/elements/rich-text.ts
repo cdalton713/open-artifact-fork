@@ -43,7 +43,7 @@ import {
   type NoteBlock,
   type TextProfile,
   type TextTransform,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { storedLinkOf } from './links.ts';
 
 /* ------------------------------------------------------------------------ */

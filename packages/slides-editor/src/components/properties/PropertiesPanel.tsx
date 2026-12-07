@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { isTextual, setTransition, TRANSITIONS, type SlideNode, type Transition } from '@open-artifact/slides-core';
+import { isTextual, setTransition, TRANSITIONS, type SlideNode, type Transition } from '@openartifactsai/slides-core';
 import { Note, Row, Section, Segmented, SelectInput } from './kit.tsx';
 import { ThemePanel } from '../ThemePanel.tsx';
 import { useSelectedNodes } from '../../state/selection.ts';
@@ -27,13 +27,13 @@ import { TextSection } from './TextSection.tsx';
 import type { Target } from './shared.tsx';
 import { landAfterRowPress } from '../../lib/focus-landing.ts';
 import { holdHandle, isHandlePress, moveHandle, PANEL_PRESS_DELAY, pressedWidth, type HandlePointer } from '../../lib/panel-width.ts';
-import { dragCover, type DragCover } from '@open-artifact/ui/drag-cover';
+import { dragCover, type DragCover } from '@openartifactsai/ui/drag-cover';
 
 /* -------------------------------------------------------------------------- */
 /* Width                                                                       */
 /* -------------------------------------------------------------------------- */
 
-const WIDTH_KEY = 'open-artifact-slides:properties-width';
+const WIDTH_KEY = 'open-artifacts-slides:properties-width';
 const DEFAULT_WIDTH = 304;
 const MIN_WIDTH = 285;
 
@@ -190,7 +190,7 @@ const MAGIC_MOVE_NOTE =
 /* Tab                                                                         */
 /* -------------------------------------------------------------------------- */
 
-const TAB_KEY = 'open-artifact-slides:properties-tab';
+const TAB_KEY = 'open-artifacts-slides:properties-tab';
 
 type PanelTab = 'properties' | 'theme';
 
@@ -240,7 +240,7 @@ export function PropertiesPanel(): ReactNode {
 
   return (
     <aside
-      data-open-artifact-properties
+      data-open-artifacts-properties
       aria-label="Properties"
       style={{ width }}
       className="relative flex h-full shrink-0 flex-col border-l border-chrome-sep bg-chrome text-chrome-fg"

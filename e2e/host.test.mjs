@@ -14,10 +14,10 @@
 // The app answers only on its own host: a stray name under the content domain (`login.content.localhost`), the bare
 // content domain and the listener's address get a 421 with no cookie, also for the owner-key form's POST.
 //
-// Then the agent's computer: a real daemon (`open-artifact daemon run`, its own home and port) is linked to the host
-// with `open-artifact remote add`, the owner approving the code in Chrome. A local whiteboard folder is published with
-// `open-artifact publish <folder>`. On the cloud page the owner comments with "Send to <agent>" on, and the comment
-// reaches the agent's session (`open-artifact wait`). A file written in the local folder shows on the open cloud page:
+// Then the agent's computer: a real daemon (`open-artifacts daemon run`, its own home and port) is linked to the host
+// with `open-artifacts remote add`, the owner approving the code in Chrome. A local whiteboard folder is published with
+// `open-artifacts publish <folder>`. On the cloud page the owner comments with "Send to <agent>" on, and the comment
+// reaches the agent's session (`open-artifacts wait`). A file written in the local folder shows on the open cloud page:
 // the daemon's folder watcher pushes it (`link.files`), the host's type server sees an outside change in the artifact's
 // folder and tells the open page over its event stream, and the page draws it with no reload.
 //
@@ -33,7 +33,7 @@ import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 const TITLE = 'Whiteboard element test';
 
@@ -174,7 +174,7 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     const OWNER = /#key=(\S+)$/.exec(ctx.signIn)[1];
     assert.equal((await requestWithHost(`${listener}/auth/sign-in`, `localhost:${port}`)).status, 200, 'the app host');
     for (const host of [`login.content.localhost:${port}`, `content.localhost:${port}`, `127.0.0.1:${port}`, `localhost.:${port}`]) {
-      for (const route of ['/', '/auth/sign-in', '/api/open-artifact.auth.me', '/mcp']) {
+      for (const route of ['/', '/auth/sign-in', '/api/open-artifacts.auth.me', '/mcp']) {
         const answer = await requestWithHost(`${listener}${route}`, host);
         assert.equal(answer.status, 421, `${host}${route}`);
         assert.equal(answer.headers['set-cookie'], undefined, `${host}${route}`);
@@ -188,7 +188,7 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     // A malformed Host is a 400, not a 500; the health check answers on any name; a well-formed name of an artifact
     // that does not exist is a content host (not 421): its page session is 404.
     assert.equal((await requestWithHost(`${listener}/`, `www.127.0.0.1:${port}`)).status, 400);
-    assert.equal((await requestWithHost(`${listener}/__open-artifact/health`, `login.content.localhost:${port}`)).status, 200);
+    assert.equal((await requestWithHost(`${listener}/__open-artifacts/health`, `login.content.localhost:${port}`)).status, 200);
     assert.equal((await requestWithHost(`${listener}/_api/session`, `art-0000000000000000.content.localhost:${port}`)).status, 404);
   });
 
@@ -205,7 +205,7 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     assert.ok(await page.waitFor(`location.href === ${JSON.stringify(`${app}/`)} && document.body.innerText.includes(${JSON.stringify(TITLE)})`, 20000), `the home page does not list the artifact: ${await page.evaluate('location.href + "\\n" + document.body.innerText.slice(0, 500)')}`);
 
     // 3. Open it from the home page: the Shell frames the page on the artifact's content origin.
-    await clickOn(page, `[...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/a/${id}')`, 'the artifact on the home page');
+    await clickOn(page, `document.querySelector('[data-artifact="${id}"] .oa-card')`, 'the artifact on the home page');
     assert.ok(await page.waitFor(`location.pathname === '/a/${id}'`, 15000));
     assert.ok(await page.waitFor("location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0", 30000), 'the framed page did not draw');
     const frames = await page.evaluateAll('location.origin');
@@ -261,13 +261,13 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
 
   it('a linked daemon publishes a local folder; a comment sent on the cloud page reaches the agent, a local write shows on it', T, async () => {
     const { owner, app } = ctx;
-    // The agent's computer: its own Open Artifact home and port, no browser opening, no idle exit, and no periodic
+    // The agent's computer: its own Open Artifacts home and port, no browser opening, no idle exit, and no periodic
     // rescan of published folders (so a push below can only come from the folder watcher).
     const home = tmpDir('daemon-home');
     const workspace = tmpDir('agent');
     const daemonPort = await freePort();
-    const env = { ...process.env, OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', OPEN_ARTIFACT_LINK_RESCAN_MS: '0', OPEN_ARTIFACT_HARNESS: 'cli', OPEN_ARTIFACT_SESSION: 'e2e-agent' };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR']) delete env[name];
+    const env = { ...process.env, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0', OPEN_ARTIFACTS_LINK_RESCAN_MS: '0', OPEN_ARTIFACTS_HARNESS: 'cli', OPEN_ARTIFACTS_SESSION: 'e2e-agent' };
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR']) delete env[name];
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(daemonPort)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -309,7 +309,7 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     fs.cpSync(SAMPLE, folder, { recursive: true, filter: src => !/[\\/](_agent|history)([\\/]|$)/.test(src.slice(SAMPLE.length)) });
     const meta = path.join(folder, 'db', 'board', 'meta.json');
     fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), title: 'Linked board' }));
-    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifact://type/whiteboard' })]);
+    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifacts://type/whiteboard' })]);
     assert.equal(adopted.code, 0, adopted.stdout + adopted.stderr);
     const id = /art_[0-9a-z]+/.exec(JSON.parse(adopted.stdout).url)?.[0];
     assert.ok(id, adopted.stdout);
@@ -331,13 +331,13 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     await page.type('Make the title bigger, please');
     // The box starts off; on, the comment is sent to the agent as it is posted.
     assert.equal(await inFrameLayer(page, `(${SEND_BOX})?.getAttribute('aria-checked')`), 'false');
-    await clickInFrame(page, SEND_BOX, 'Send to Open Artifact daemon');
+    await clickInFrame(page, SEND_BOX, 'Send to Open Artifacts daemon');
     assert.equal(await inFrameLayer(page, `(${SEND_BOX})?.getAttribute('aria-checked')`), 'true');
     await clickInFrame(page, "layer.querySelector('[data-comment-card] button[data-cds-part=send]:not(:disabled)')", 'Send');
     const waited = await cli(['wait', '--timeout', '30000']);
     assert.equal(waited.code, 0, waited.stdout + waited.stderr);
     assert.match(waited.stdout, /Make the title bigger, please/);
-    assert.match(waited.stdout, new RegExp(`open-artifact://artifact/${id}`));
+    assert.match(waited.stdout, new RegExp(`open-artifacts://artifact/${id}`));
 
     // 5. A file written in the local folder shows on the open cloud page (pushed by the daemon, seen by the host's
     // type server as an outside change, sent to the page over its event stream): no reload.

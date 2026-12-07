@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DashboardFile, Parameters, UnknownRecord } from '@open-artifact/data-core';
+import type { DashboardFile, Parameters, UnknownRecord } from '@openartifactsai/data-core';
 import {
   DASHBOARD_ENTRY_FILENAME,
   USER_CHECK_DOCUMENT,
   USER_PAGE_DOCUMENT,
   USER_RUNS_DOCUMENT,
   areDashboardFilesEqual,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { useAgentActivity, type AgentActivity } from '../platform/agent-activity.ts';
 import { getCurrentViewer } from '../platform/viewer.ts';
 import { LiveWriteError, liveDocument, writeOwnDocument } from '../sync/index.ts';

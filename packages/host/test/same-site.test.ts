@@ -165,7 +165,7 @@ describe('writes started by a sibling host', () => {
   });
 
   it('the same write from the app origin itself goes through (the control)', async () => {
-    const response = await app.fetch('/api/open-artifact.artifacts.update', { cookie, headers: { 'sec-fetch-site': 'same-origin' }, body: { id: boardId, title: 'Renamed' } });
+    const response = await app.fetch('/api/open-artifacts.artifacts.update', { cookie, headers: { 'sec-fetch-site': 'same-origin' }, body: { id: boardId, title: 'Renamed' } });
     assert.equal(response.status, 200);
     assert.equal((await app.catalog.getArtifact(boardId))?.title, 'Renamed');
   });
@@ -265,22 +265,22 @@ describe('a cookie of the app sent twice', () => {
       const victim = await app.person(`Victim ${order}`);
       const attacker = await app.person(`Mallory ${order}`);
       const pair = order === 'the person\'s first' ? [victim.cookie, attacker.cookie] : [attacker.cookie, victim.cookie];
-      const response = await app.fetch('/api/open-artifact.auth.me', { cookie: `theme=dark; ${pair.join('; ')}` });
+      const response = await app.fetch('/api/open-artifacts.auth.me', { cookie: `theme=dark; ${pair.join('; ')}` });
       assert.equal(response.status, 200);
       assert.equal(await me(response), 'anonymous');
       for (const cookie of [victim.cookie, attacker.cookie]) assert.equal(await app.catalog.findSession(cookie.split('=')[1]!), undefined);
       const clears = response.headers.getSetCookie();
       assert.ok(clears.includes('oa_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax'), clears.join('\n'));
       assert.ok(clears.includes('oa_session=; Max-Age=0; Domain=oa.localhost; Path=/; HttpOnly; SameSite=Lax'), clears.join('\n'));
-      assert.ok(clears.some((line) => line.includes('Domain=oa.localhost; Path=/api/open-artifact.auth.me;')), clears.join('\n'));
+      assert.ok(clears.some((line) => line.includes('Domain=oa.localhost; Path=/api/open-artifacts.auth.me;')), clears.join('\n'));
       assert.ok(clears.every((line) => line.startsWith('oa_session=;')), 'theme is not ours and is left alone');
       const audit = (await app.catalog.listAudit()).find((entry) => entry.action === DUPLICATE_COOKIE_ACTION && JSON.stringify(entry.detail).includes('auth.me'));
       assert.ok(audit);
-      assert.deepEqual(audit.detail, { names: ['oa_session'], path: '/api/open-artifact.auth.me' });
+      assert.deepEqual(audit.detail, { names: ['oa_session'], path: '/api/open-artifacts.auth.me' });
       assert.equal(JSON.stringify(audit).includes(victim.cookie.split('=')[1]!), false, 'no value is written down');
       // Signing in again works: one cookie, the person's.
       const again = await app.person(`Victim again ${order}`);
-      assert.equal(await me(await app.fetch('/api/open-artifact.auth.me', { cookie: again.cookie })), 'user');
+      assert.equal(await me(await app.fetch('/api/open-artifacts.auth.me', { cookie: again.cookie })), 'user');
     });
   }
 
@@ -300,7 +300,7 @@ describe('a cookie of the app sent twice', () => {
 
   it('a cookie of the app sent once, or someone else\'s sent twice, is left alone', async () => {
     const eve = await app.person('Eve');
-    const response = await app.fetch('/api/open-artifact.auth.me', { cookie: `pref=1; pref=2; ${eve.cookie}` });
+    const response = await app.fetch('/api/open-artifacts.auth.me', { cookie: `pref=1; pref=2; ${eve.cookie}` });
     assert.equal(await me(response), 'user');
     assert.deepEqual(response.headers.getSetCookie(), []);
   });
@@ -329,7 +329,7 @@ test('app answers carry CORP same-origin and Origin-Agent-Cluster; the Shell pag
   try {
     const ada = await app.person('Ada');
     const board = await app.artifact(ada.user);
-    const api = await app.fetch(`/api/open-artifact.artifact?id=${board.id}`, { cookie: ada.cookie });
+    const api = await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: ada.cookie });
     assert.equal(api.headers.get('cross-origin-resource-policy'), 'same-origin');
     assert.equal(api.headers.get('origin-agent-cluster'), '?1');
     assert.equal(api.headers.get('cross-origin-opener-policy'), null);
@@ -349,7 +349,7 @@ test('app answers carry CORP same-origin and Origin-Agent-Cluster; the Shell pag
 });
 
 test('the Node host in same-site mode answers the app only on its own host: another name of the domain gets 421', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-same-site-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-same-site-'));
   await mkdir(join(dir, 'assets', 'editors'), { recursive: true });
   const config = parseConfig({ ...SAME_SITE_ENV, OA_SIGNING_KEYS: KEY, OA_OWNER_KEY: 'o'.repeat(30) });
   const env = parseNodeEnv({ OA_DATA_DIR: join(dir, 'data'), OA_PORT: '0', OA_BIND: '127.0.0.1', OA_ASSETS_DIR: join(dir, 'assets') });
@@ -373,7 +373,7 @@ test('the Node host in same-site mode answers the app only on its own host: anot
     assert.equal(www.status, 421);
     assert.match(www.body, /www\.oa\.localhost:4900 is not this site's app host nor an artifact's/);
     assert.equal((await as('127.0.0.1:4900', '/')).status, 421);
-    assert.equal((await as('www.oa.localhost:4900', '/__open-artifact/health')).status, 200);
+    assert.equal((await as('www.oa.localhost:4900', '/__open-artifacts/health')).status, 200);
     assert.notEqual((await as('art-0000000000.oa.localhost:4900', '/')).status, 421);
   } finally {
     await host.stop();
@@ -387,7 +387,7 @@ test('the Node host sends Origin-Agent-Cluster on app and content hosts over htt
     ['http://localhost:4900', 'http://{id}.content.localhost:4900', '?1'],
     ['http://nas.lan:4900', 'http://{id}.oa-content.lan:4900', undefined],
   ] as const) {
-    const dir = await mkdtemp(join(tmpdir(), 'open-artifact-oac-'));
+    const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-oac-'));
     await mkdir(join(dir, 'assets', 'editors'), { recursive: true });
     const config = parseConfig({ OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: content, OA_SIGNING_KEYS: KEY, OA_OWNER_KEY: 'o'.repeat(30) });
     const env = parseNodeEnv({ OA_DATA_DIR: join(dir, 'data'), OA_PORT: '0', OA_BIND: '127.0.0.1', OA_ASSETS_DIR: join(dir, 'assets') });

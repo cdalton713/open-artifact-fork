@@ -39,9 +39,9 @@
  * commit (`data-wb-committed`) lets it reach the board.
  */
 
-import { FOLD_OWNS_ESCAPE } from '@open-artifact/editor-kit';
-import { shortcutLetter, isComposingKey } from '@open-artifact/ui/keys';
-import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@open-artifact/whiteboard-core';
+import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
+import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
+import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';

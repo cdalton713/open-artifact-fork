@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { normalizeTokens } from '@open-artifact/design-system-core';
+import { normalizeTokens } from '@openartifactsai/design-system-core';
 import { matchSystemStyle, systemFromTokens, systemStyleDeclarations } from '../src/services/design-systems.ts';
 
 const TOKENS = {

@@ -30,7 +30,7 @@ let shim: Side;
 let unmount: () => void;
 
 before(() => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'open-artifact-fs-diff-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'open-artifacts-fs-diff-')));
   real = { name: 'real', fs: realFs, promises: realFs.promises, root: dir };
   unmount = mount('/vol', testStorage());
   shim = { name: 'shim', fs: shimFs, promises: shimPromises as unknown as FsPromises, root: '/vol' };

@@ -7,15 +7,15 @@
 
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { startFakeModel, type FakeModelServer } from '@open-artifact/model-gateway/testing';
-import type { ShellToPage } from '@open-artifact/protocol';
-import type { CapabilityProvider } from '@open-artifact/runtime';
+import { startFakeModel, type FakeModelServer } from '@openartifactsai/model-gateway/testing';
+import type { ShellToPage } from '@openartifactsai/protocol';
+import type { CapabilityProvider } from '@openartifactsai/runtime';
 import { models, onSiteModelEvent, setSiteModels, siteModelsLoaded } from '../src/lib/models-backend.ts';
 import { cloudProvider } from '../src/shell/cloud-provider.ts';
 import { editorSample, onSampleCall } from '../src/shell/site-sample.ts';
 import { useShell } from '../src/shell/store.ts';
 
-type Ev = { openArtifact: 'sample_ev'; id: string; ev: { t: string; [k: string]: unknown } };
+type Ev = { openArtifacts: 'sample_ev'; id: string; ev: { t: string; [k: string]: unknown } };
 
 /** Collects what a call posts back until its end (`done`, `error` or `result`). */
 function collect(): { post: (message: ShellToPage) => void; end: Promise<Ev[]> } {
@@ -73,7 +73,7 @@ describe('sample handed to the Shell on a site', () => {
     onSampleCall({ id: 'c1', method: 'sample', args: ['Say hi', 'default', {}] }, call.post);
     const events = await call.end;
     stop();
-    assert.ok(events.every((e) => e.openArtifact === 'sample_ev' && e.id === 'c1'));
+    assert.ok(events.every((e) => e.openArtifacts === 'sample_ev' && e.id === 'c1'));
     assert.ok(events.some((e) => e.ev.t === 'delta'));
     assert.equal(events.at(-1)!.ev.t, 'done', JSON.stringify(events.at(-1)));
     assert.equal(events.at(-1)!.ev.text, 'Hi from the fake');

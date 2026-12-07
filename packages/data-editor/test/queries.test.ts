@@ -9,7 +9,7 @@ import {
   type McpToolResult,
   type PollClock,
   type ToolCaller,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { createMcpToolClient } from '../src/data/mcp.ts';
 import {
   MIN_LOADER_CALL_INTERVAL_MS,

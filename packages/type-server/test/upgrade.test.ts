@@ -192,7 +192,7 @@ describe('upgrade', () => {
     const base = await mkdtemp(join(tmpdir(), 'oa-upgrade-'));
     const assets = join(base, 'assets');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<script>window.boot = /*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     const root = await film(join(base, 'film'), OLD_SCENES);
     const secret = 'test-secret';
     const server = createTypeServer({ assetsDir: assets, secret, idleMs: 0, downloadsDir: join(base, 'downloads') });
@@ -200,7 +200,7 @@ describe('upgrade', () => {
       await server.listen();
       const { url } = await server.open({ root, type: 'motion', title: 'Fox' });
       const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-        const res = await fetch(new URL('/__open-artifact/actions/upgrade', url), {
+        const res = await fetch(new URL('/__open-artifacts/actions/upgrade', url), {
           method: 'POST',
           headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
           body: JSON.stringify({ root, args }),

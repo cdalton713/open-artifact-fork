@@ -8,8 +8,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { DiskDoc } from '@open-artifact/docs-core';
-import type { DocSessionResponse, DocVersionResponse } from '@open-artifact/runtime/doc-api';
+import type { DiskDoc } from '@openartifactsai/docs-core';
+import type { DocSessionResponse, DocVersionResponse } from '@openartifactsai/runtime/doc-api';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 
 type Json = Record<string, unknown>;
@@ -30,7 +30,7 @@ describe('docs: the tab as first saved', () => {
     return (await response.json()) as T;
   };
   const action = async (name: string, args: Json): Promise<Json> => {
-    const response = await fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+    const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, root, args }),
@@ -41,7 +41,7 @@ describe('docs: the tab as first saved', () => {
     action('update', { call: { ref: { object: 'node', id: tab }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: { as: 'markdown', from: { kind: 'inline', content: words } } }] } } });
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-docs-first-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-docs-first-'));
     root = join(dir, 'Blank');
     server = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0, downloadsDir: join(dir, 'downloads') });
     await server.listen();
@@ -83,7 +83,7 @@ describe('docs: the tab as first saved', () => {
     const born = join(dir, 'Born');
     const opened = await server.open({ root: born, type: 'docs', title: 'Born' });
     const call = async (name: string, args: Json): Promise<Json> => {
-      const response = await fetch(new URL(`/__open-artifact/actions/${name}`, opened.url), {
+      const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, opened.url), {
         method: 'POST',
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         body: JSON.stringify({ id: opened.id, root: born, args }),

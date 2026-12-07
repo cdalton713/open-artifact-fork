@@ -1,4 +1,4 @@
-import type { Color, Hue } from '@open-artifact/sheets-core';
+import type { Color, Hue } from '@openartifactsai/sheets-core';
 import type { DropdownPreset } from '../i18n/chip-labels.ts';
 import { DROPDOWN_CHIP_SHADE } from './dropdown-colors.ts';
 import { NO_COLOR } from '../model/colors.ts';

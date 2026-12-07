@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { TypeApi } from '@open-artifact/server-sdk';
+import type { TypeApi } from '@openartifactsai/server-sdk';
 import { ASKING_MAX_MS, agentStatus, clearAsking, enqueue, forgetPresence, isAsking, markAsking, markTaken, pending } from '../src/agent.ts';
 
 test("agent status: the daemon's name for the agent, and whether an idle one is woken", async () => {

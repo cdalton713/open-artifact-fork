@@ -3,7 +3,7 @@
  * artboard.
  */
 
-import { attributeValue, parseDcDocument, parseTemplate, SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText } from '@open-artifact/dc';
+import { attributeValue, parseDcDocument, parseTemplate, SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText } from '@openartifactsai/dc';
 
 /** URLs the frame document needs. */
 export interface FrameUrls {

@@ -11,7 +11,7 @@ import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { createTypeServer, type HostedSocket, type TypeApiLike, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 import type { TypeName } from '../src/types.ts';
 
@@ -169,7 +169,7 @@ const VIEWER: Viewer = { id: 'user:vic', name: 'Vic', role: 'viewer' };
 const hostOf = (id: string): string => `${id.replace('_', '-')}.content.test`;
 
 async function startHost(extra: Partial<TypeServerHosting> = {}, daemon: TypeApiLike | null = null): Promise<Host> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-seams-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-seams-'));
   const assets = join(dir, 'assets');
   for (const type of ['whiteboard', 'design', 'docs']) {
     await mkdir(join(assets, 'editors', type), { recursive: true });
@@ -234,13 +234,13 @@ describe('internal: the handshake routes in process', () => {
 
   it('answers without a listener, a loopback address or the secret, and serves pages without `listen()`', async () => {
     assert.equal(host.server.url, '');
-    const health = await host.internal('GET', '/__open-artifact/health');
+    const health = await host.internal('GET', '/__open-artifacts/health');
     assert.equal(health.status, 200);
     assert.equal((JSON.parse(health.body) as { open: number }).open, 0);
-    const opened = await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+    const opened = await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
     assert.equal(opened.status, 200, opened.body);
     assert.equal((JSON.parse(opened.body) as { id: string }).id, 'art_a');
-    const listed = JSON.parse((await host.internal('GET', '/__open-artifact/list')).body) as { artifacts: { id: string; url: string }[] };
+    const listed = JSON.parse((await host.internal('GET', '/__open-artifacts/list')).body) as { artifacts: { id: string; url: string }[] };
     assert.deepEqual(listed.artifacts.map((a) => a.id), ['art_a']);
     // The page and its API, by the host's token, through `handle`.
     assert.equal((await host.at('art_a', 'GET', '/whiteboard/v1.owner-art_a/')).status, 200);
@@ -250,12 +250,12 @@ describe('internal: the handshake routes in process', () => {
     assert.deepEqual((JSON.parse(session.body) as { viewer: Viewer }).viewer, { id: 'owner', name: 'Ada', role: 'owner' });
   });
 
-  it('answers only `/__open-artifact/*`, and `handle` never answers those', async () => {
+  it('answers only `/__open-artifacts/*`, and `handle` never answers those', async () => {
     assert.equal((await host.internal('GET', '/whiteboard/v1.owner-art_a/_api/session')).status, 404);
     assert.equal((await host.internal('GET', '/')).status, 404);
     // Through the content host the handshake routes are not there, secret or not.
     const viaHandle = (headers: Record<string, string>): Promise<Answer> =>
-      call(host.port, 'GET', '/whiteboard/../__open-artifact/health', { host: hostOf('art_a'), ...headers });
+      call(host.port, 'GET', '/whiteboard/../__open-artifacts/health', { host: hostOf('art_a'), ...headers });
     assert.notEqual((await viaHandle({})).status, 200);
     assert.notEqual((await viaHandle({ authorization: 'Bearer unused-secret' })).status, 200);
   });
@@ -265,7 +265,7 @@ describe('connect: a WebSocket the host accepted', () => {
   let host: Host;
   before(async () => {
     host = await startHost();
-    await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+    await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
   });
   after(() => host.close());
 
@@ -339,10 +339,10 @@ describe('connect: a WebSocket the host accepted', () => {
 describe("watch: 'events' (one writer: no timer only to notice changes)", () => {
   /** Opens a whiteboard and a design, connects a page to each, and waits for things to settle. */
   async function scene(host: Host): Promise<{ board: FakeSocket; design: FakeSocket }> {
-    await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+    await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
     await mkdir(join(host.root('art_d'), 'project'), { recursive: true });
     await writeFile(join(host.root('art_d'), 'project', 'index.html'), '<!doctype html><title>Poster</title>');
-    const opened = await host.internal('POST', '/__open-artifact/open', openBody('art_d', 'design', host.root('art_d')));
+    const opened = await host.internal('POST', '/__open-artifacts/open', openBody('art_d', 'design', host.root('art_d')));
     assert.equal(opened.status, 200, opened.body);
     const board = await host.connect('art_a', 'v1.owner-art_a', 'b1');
     const design = await host.connect('art_d', 'v1.owner-art_d', 'd1');
@@ -393,7 +393,7 @@ describe("watch: 'events' (one writer: no timer only to notice changes)", () => 
   it('takes word from the host that the agent changed, starting no timer', async () => {
     const host = await startHost({ watch: 'events' });
     try {
-      await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+      await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
       const page = await host.connect('art_a', 'v1.owner-art_a', 'p1');
       const first = await page.socket.next((event) => event === 'agent', 0);
       assert.equal((first.data as { available: boolean }).available, false);
@@ -415,7 +415,7 @@ describe("watch: 'events' (one writer: no timer only to notice changes)", () => 
     } as unknown as TypeApiLike;
     const host = await startHost({ watch: 'events' }, daemon);
     try {
-      await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+      await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
       const page = await host.connect('art_a', 'v1.owner-art_a', 'p1');
       const first = await page.socket.next((event) => event === 'agent', 0);
       assert.deepEqual(first.data, { available: true, busy: true, name: 'Codex' }, 'busy before anything is written');
@@ -439,7 +439,7 @@ describe('closing an idle artifact (hosting.idleCloseMs)', () => {
     live.clear();
     const host = await startHost({ idleCloseMs: 300 });
     try {
-      await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+      await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
       const page = await host.connect('art_a', 'v1.owner-art_a', 'w1');
       // With a page open it stays, past the idle time.
       await sleep(500);
@@ -453,7 +453,7 @@ describe('closing an idle artifact (hosting.idleCloseMs)', () => {
       assert.deepEqual(answers.map((a) => a.status), Array(20).fill(200));
       assert.ok(await until(() => host.idleClosed.length === 1, 3000), 'it never closed');
       assert.deepEqual(host.idleClosed, [{ id: 'art_a', stillOpen: 0 }]);
-      assert.equal((JSON.parse((await host.internal('GET', '/__open-artifact/health')).body) as { open: number }).open, 0);
+      assert.equal((JSON.parse((await host.internal('GET', '/__open-artifacts/health')).body) as { open: number }).open, 0);
       for (let i = 0; i < 20; i++) {
         assert.equal((JSON.parse(await readFile(join(host.root('art_a'), 'db', 'elements', `n${i}.json`), 'utf8')) as { text: string }).text, `n${i}`);
       }
@@ -474,10 +474,10 @@ describe('closing an idle artifact (hosting.idleCloseMs)', () => {
   it('is off unless the host asks for it', async () => {
     const host = await startHost();
     try {
-      await host.internal('POST', '/__open-artifact/open', openBody('art_a', 'whiteboard', host.root('art_a')));
+      await host.internal('POST', '/__open-artifacts/open', openBody('art_a', 'whiteboard', host.root('art_a')));
       await sleep(400);
       assert.deepEqual(host.idleClosed, []);
-      assert.equal((JSON.parse((await host.internal('GET', '/__open-artifact/health')).body) as { open: number }).open, 1);
+      assert.equal((JSON.parse((await host.internal('GET', '/__open-artifacts/health')).body) as { open: number }).open, 1);
     } finally {
       await host.close();
     }
@@ -488,7 +488,7 @@ describe('a host without PDF import (hosting.pdfImport: false)', () => {
   it('refuses a PDF in words a person can act on, and still imports other files', async () => {
     const host = await startHost({ pdfImport: false });
     try {
-      const opened = await host.internal('POST', '/__open-artifact/open', openBody('art_c', 'docs', host.root('art_c')));
+      const opened = await host.internal('POST', '/__open-artifacts/open', openBody('art_c', 'docs', host.root('art_c')));
       assert.equal(opened.status, 200, opened.body);
       const pdf = new TextEncoder().encode('%PDF-1.4\n%âã\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n');
       for (const name of ['Report.pdf', 'no-extension']) {
@@ -527,7 +527,7 @@ describe('anonymous presence isolation', () => {
         },
       });
       try {
-        const opened = await hostWithRoot.internal('POST', '/__open-artifact/open', openBody('art_d', 'whiteboard', realRoot));
+        const opened = await hostWithRoot.internal('POST', '/__open-artifacts/open', openBody('art_d', 'whiteboard', realRoot));
         assert.equal(opened.status, 200, opened.body);
 
         const ownerPost = await hostWithRoot.at('art_d', 'POST', '/whiteboard/v1.owner-art_d/_api/presence', { client: 'c-owner', patch: { cursor: { x: 1, y: 2 } } });

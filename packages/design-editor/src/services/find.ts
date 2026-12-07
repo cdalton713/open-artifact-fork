@@ -1,13 +1,13 @@
 /**
  * Find in the design (⌘F; Enter or F3 next, ⇧Enter or ⇧F3 previous; ⌘G
  * stays Group): the pure matching is lib/find.ts, the store and the
- * highlighting are `@open-artifact/editor-kit`. Each match shows its page,
+ * highlighting are `@openartifactsai/editor-kit`. Each match shows its page,
  * selects its element or note and brings it into view; the matched words
  * are highlighted in live artboards and in note text with the CSS Custom
  * Highlight API where the browser has it. There is no replace.
  */
 
-import { clearFindHighlights, createFind, highlightText } from '@open-artifact/editor-kit';
+import { clearFindHighlights, createFind, highlightText } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { findMatches, firstMatchFrom, type FindMatch } from '../lib/find.ts';
@@ -15,7 +15,7 @@ import { templateOf } from './agent.ts';
 import { frameOf } from './frames.ts';
 import { fitRect, visibleRect, zoomToBoards } from './viewport.ts';
 import { noteBounds } from '../lib/notes.ts';
-import { intersects } from '@open-artifact/design-core';
+import { intersects } from '@openartifactsai/design-core';
 import { announce } from './announce.ts';
 import { exitPrototype } from './prototype.ts';
 
@@ -61,7 +61,7 @@ function reveal(match: FindMatch, index: number, count: number): void {
   announce(`${index + 1} of ${count}: ${match.text}`);
 }
 
-/** The find bar's state (`createFind`, `@open-artifact/editor-kit`). */
+/** The find bar's state (`createFind`, `@openartifactsai/editor-kit`). */
 export const useFind = createFind<FindMatch>({
   search,
   start: (matches) => firstMatchFrom(matches, pageIds(), useView.getState().page),
@@ -124,5 +124,5 @@ export function highlightMatches(query: string, current: FindMatch | undefined):
 /** Opens the find bar, or focuses it again. */
 export function openFind(): void {
   useView.getState().setFindOpen(true);
-  window.dispatchEvent(new Event('open-artifact-design:focus-find'));
+  window.dispatchEvent(new Event('open-artifacts-design:focus-find'));
 }

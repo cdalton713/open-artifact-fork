@@ -4,7 +4,7 @@
  * would open, without a model call, and records the answer as the dialog does (a tier with the source chosen).
  */
 
-import type { GrantAskEvent, SamplePermissionState } from '@open-artifact/protocol';
+import type { GrantAskEvent, SamplePermissionState } from '@openartifactsai/protocol';
 import { errorText } from '../lib/api.ts';
 import { models as modelRoutes, modelsServed } from '../lib/models-backend.ts';
 import { t } from '../lib/i18n.ts';

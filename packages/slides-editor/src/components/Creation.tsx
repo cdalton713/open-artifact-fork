@@ -8,8 +8,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useAgent } from '../services/agent.ts';
 import { usePlanned, useCreation } from '../services/creation.ts';

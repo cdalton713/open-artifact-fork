@@ -3,7 +3,7 @@
  * at, how big a painting gets, and the cache key that names one.
  */
 
-import type { ColorScheme, DrawingLook } from '@open-artifact/whiteboard-core';
+import type { ColorScheme, DrawingLook } from '@openartifactsai/whiteboard-core';
 
 /** Looks that are painted as pixels. */
 export type RasterLook = 'marker' | 'watercolor' | 'paper';

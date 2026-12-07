@@ -14,13 +14,13 @@
  * menu has the entry.
  */
 
-import { toast } from '@open-artifact/ui';
-import { boardFromHistoryFiles, boardHistoryPaths, restoreElementsFrom, type Board, type ElementId } from '@open-artifact/whiteboard-core';
-import type { HistoryCapability } from '@open-artifact/runtime';
+import { toast } from '@openartifactsai/ui';
+import { boardFromHistoryFiles, boardHistoryPaths, restoreElementsFrom, type Board, type ElementId } from '@openartifactsai/whiteboard-core';
+import type { HistoryCapability } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { changeBoard } from '../state/board.ts';
 import { maybeSession } from './session.ts';
-import { readVersionFiles, wireVersionHistory } from '@open-artifact/editor-kit';
+import { readVersionFiles, wireVersionHistory } from '@openartifactsai/editor-kit';
 import { onShellCommand, setShellReport } from './shell.ts';
 
 /** A version loaded for preview. */

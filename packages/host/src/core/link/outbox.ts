@@ -13,7 +13,7 @@
  * {@link linkEventOf} turns a row into the {@link LinkEvent} the `link.events` stream sends.
  */
 
-import { DATA_REFRESH_EVENT, wakeItemsOf, type ArtifactRequest, type ArtifactRole, type LinkEvent, type TypeApiPresence, type TypeApiWakeRequest, type WakeRequestItem, type WakeSender, type WakeThread } from '@open-artifact/protocol';
+import { DATA_REFRESH_EVENT, wakeItemsOf, type ArtifactRequest, type ArtifactRole, type LinkEvent, type TypeApiPresence, type TypeApiWakeRequest, type WakeRequestItem, type WakeSender, type WakeThread } from '@openartifactsai/protocol';
 import { httpError } from '../http.ts';
 import type { Catalog } from '../catalog/catalog.ts';
 import type { HostEvents } from '../events.ts';

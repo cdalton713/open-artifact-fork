@@ -13,7 +13,7 @@ version on show: read ratios.md in full and apply what it says to that version's
   be neither renamed nor removed; if asked, answer in one line that it can't, and leave it.
 - **Every later version** has an id made of `v` and six random digits (`v482913`). An id is never used twice: the page's
   records of hand edits for a removed version may still be stored, and an old id would revive them. Before choosing ids,
-  `list` both `versions` and `version-edits` (`open-artifact read-db <root> versions`) and avoid any id that a name
+  `list` both `versions` and `version-edits` (`open-artifacts read-db <root> versions`) and avoid any id that a name
   there starts with (the part before its first dot). After that, for every new id, `get`
   `version-modules/<id>.scenes.json`; a not-found answer there is what you want (nothing stored under it), and does not
   mean the url is wrong. - `versions/<id>` is the version's record, `{"v":1,"name":"Told by the dog","n":2}`. The strip
@@ -38,7 +38,7 @@ a page record in `modules/` as rules about `version-edits/<id>.<record>`.
 
 `list` the small `versions` collection to see which versions exist. A version is made once
 `version-modules/<id>.scenes.json` exists; not found means not yet. To load one version whole, `query`
-`version-modules` with a `where` on `of` equal to its id (standalone: `open-artifact read-db <root> version-modules`,
+`version-modules` with a `where` on `of` equal to its id (standalone: `open-artifacts read-db <root> version-modules`,
 keeping the names that begin `<id>.`). If the query is turned down, page through `list` on `version-modules` with
 `cursor` until you are past that id, since documents come sorted by id.
 

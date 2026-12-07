@@ -1,5 +1,5 @@
 /** Making and changing the doc's dropdown lists. The server tells other pages; this page keeps its own copy. */
-import type { DocEnum, DocEnumOption, DocJsonObject } from '@open-artifact/runtime/doc-api';
+import type { DocEnum, DocEnumOption, DocJsonObject } from '@openartifactsai/runtime/doc-api';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { type DropdownTemplate, enumNamed } from './dropdown-model.ts';

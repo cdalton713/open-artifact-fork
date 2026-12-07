@@ -15,9 +15,9 @@
  */
 
 import { create } from 'zustand';
-import { agentResultMessage } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { createIdeaStore, watchSavedIdea, type Idea, type SyncTransport } from '@open-artifact/whiteboard-core';
+import { agentResultMessage } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { createIdeaStore, watchSavedIdea, type Idea, type SyncTransport } from '@openartifactsai/whiteboard-core';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeElements, useBoard } from '../state/board.ts';

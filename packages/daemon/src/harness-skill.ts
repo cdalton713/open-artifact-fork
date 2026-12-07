@@ -1,7 +1,7 @@
 /**
  * `skill.get` and `commands.list`: the skill rendered for a harness, and one command entry per installed type.
  *
- * The skill is `@open-artifact/protocol`'s template (`skill.ts`, whose default rendering is `SKILL.md`), filled in from
+ * The skill is `@openartifactsai/protocol`'s template (`skill.ts`, whose default rendering is `SKILL.md`), filled in from
  * the harness's profile and its adapter's `caps`: its command, its agent's name, how its agent calls the tools, how it
  * shows pages, its rules and what it asks the person first. `quickstart`'s `steps` come from the same options
  * ({@link harnessSkillOptions}), so the skill and `quickstart` say the same thing.
@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   SKILL_ARGUMENT_HINT,
   SKILL_COMMAND,
   SKILL_COMMAND_NAME,
@@ -30,7 +30,7 @@ import {
   type SkillParams,
   type SkillResult,
   type TypeSummary,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { harnessProfile } from './harness-profiles.ts';
 import { scriptRunner, shellWord } from './paths.ts';
 import { typeLocation, type ListedType } from './types.ts';
@@ -63,19 +63,19 @@ const MAX_TEMPLATES = 8;
 const MAX_PROMPT = 1000;
 
 /**
- * The command line this runtime answers to: the skill's launcher (`<skill>/scripts/open-artifact.mjs`, which says who
- * calls) when this runtime is a skill's vendored daemon or a checkout's source, else `open-artifact` on the PATH.
+ * The command line this runtime answers to: the skill's launcher (`<skill>/scripts/open-artifacts.mjs`, which says who
+ * calls) when this runtime is a skill's vendored daemon or a checkout's source, else `open-artifacts` on the PATH.
  */
 export function runtimeCli(script = process.argv[1] ?? ''): string {
   const bin = resolve(script);
   const candidates = [
-    // <skill>/vendor/open-artifact.mjs → <skill>/scripts/open-artifact.mjs
-    join(dirname(dirname(bin)), 'scripts', 'open-artifact.mjs'),
-    // <repo>/packages/daemon/src/bin/open-artifact.ts → <repo>/skills/open-artifact/scripts/open-artifact.mjs
-    join(dirname(bin), '..', '..', '..', '..', 'skills', 'open-artifact', 'scripts', 'open-artifact.mjs'),
+    // <skill>/vendor/open-artifacts.mjs → <skill>/scripts/open-artifacts.mjs
+    join(dirname(dirname(bin)), 'scripts', 'open-artifacts.mjs'),
+    // <repo>/packages/daemon/src/bin/open-artifacts.ts → <repo>/skills/open-artifacts/scripts/open-artifacts.mjs
+    join(dirname(bin), '..', '..', '..', '..', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs'),
   ];
-  const launcher = /open-artifact\.(m?js|ts)$/.test(bin) ? candidates.map((file) => resolve(file)).find((file) => existsSync(file)) : undefined;
-  if (!launcher) return 'open-artifact';
+  const launcher = /open-artifacts\.(m?js|ts)$/.test(bin) ? candidates.map((file) => resolve(file)).find((file) => existsSync(file)) : undefined;
+  if (!launcher) return 'open-artifacts';
   return `${scriptRunner()} ${shellWord(launcher)}`;
 }
 
@@ -84,11 +84,11 @@ export function capsOf(profile: HarnessProfile, caps?: AdapterCaps): AdapterCaps
   return { ...(profile.caps ?? {}), ...(caps ?? {}) };
 }
 
-/** The command a harness's skill answers to: the one asked for, else the harness's first, else `open-artifact`. */
+/** The command a harness's skill answers to: the one asked for, else the harness's first, else `open-artifacts`. */
 export function commandOf(profile: HarnessProfile, caps: AdapterCaps, asked?: unknown): string {
   if (asked !== undefined && asked !== null && asked !== '') {
     if (typeof asked !== 'string' || !SKILL_COMMAND_NAME.test(asked)) {
-      throw new OpenArtifactError('invalid_argument', 'command: a command name, lowercase letters, digits, - and _ (at most 32), without the slash.');
+      throw new OpenArtifactsError('invalid_argument', 'command: a command name, lowercase letters, digits, - and _ (at most 32), without the slash.');
     }
     return asked;
   }
@@ -162,7 +162,7 @@ export function etagOf(parts: unknown): string {
 /** `skill.get`: the skill for this harness, the installed types after it. */
 export function skillFor(params: Partial<SkillParams>, context: SkillCallContext): SkillResult {
   const form = params.form ?? 'full';
-  if (form !== 'full' && form !== 'entry') throw new OpenArtifactError('invalid_argument', 'form: "entry" or "full".');
+  if (form !== 'full' && form !== 'entry') throw new OpenArtifactsError('invalid_argument', 'form: "entry" or "full".');
   const options: SkillOptions = { ...harnessSkillOptions(context.harness, context.caps, params), cli: context.cli ?? runtimeCli() };
   const catalog = catalogOf(context);
   const body = `${renderSkillBody(options, form)}\n\n${skillTypesSection(catalog ? catalog.types.map((t) => ({ id: t.id, title: t.title, description: t.description })) : null)}`;
@@ -217,5 +217,5 @@ export function commandsFor(params: { command?: unknown; locale?: unknown }, con
 export async function handleSkillCall(method: (typeof SKILL_METHODS)[number], params: Record<string, unknown>, context: SkillCallContext): Promise<unknown> {
   if (method === 'skill.get') return skillFor(params as Partial<SkillParams>, context);
   if (method === 'commands.list') return commandsFor(params, context);
-  throw new OpenArtifactError('method_not_found', `${String(method)} is not available in this version of the daemon.`);
+  throw new OpenArtifactsError('method_not_found', `${String(method)} is not available in this version of the daemon.`);
 }

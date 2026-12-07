@@ -16,7 +16,7 @@ import {
   type SlideNode,
   type StyleContext,
   type StylePatch,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 
 /** The element kind of a node, for the property table. */
 export function elementKindOf(node: SlideNode | null): ElementKind {

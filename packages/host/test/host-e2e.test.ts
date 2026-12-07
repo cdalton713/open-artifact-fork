@@ -19,9 +19,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
-import type { ArtifactView, ShareView, ShellBoot } from '@open-artifact/protocol';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
-import { archiveEntries, writeZip } from '@open-artifact/type-server';
+import type { ArtifactView, ShareView, ShellBoot } from '@openartifactsai/protocol';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { HOME_BOOT_PLACEHOLDER, SHELL_BOOT_PLACEHOLDER } from '../src/core/app/pages.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
@@ -132,13 +132,13 @@ describe('host end to end (P1)', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-e2e-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-e2e-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard', 'assets'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head><script src="./assets/index-Ab12Cd34.js"></script></head><body></body></html>');
     await writeFile(join(assets, 'editors', 'whiteboard', 'assets', 'index-Ab12Cd34.js'), '/* editor */');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
 
     let uiDir = BUILT_UI;
@@ -199,7 +199,7 @@ describe('host end to end (P1)', () => {
     await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
       chunks.push(chunk);
     });
-    const imported = await at('POST', '/api/open-artifact.artifacts.import', owner, new Uint8Array(Buffer.concat(chunks)), { 'content-type': 'application/zip' });
+    const imported = await at('POST', '/api/open-artifacts.artifacts.import', owner, new Uint8Array(Buffer.concat(chunks)), { 'content-type': 'application/zip' });
     assert.equal(imported.status, 201, imported.body);
     const view = json<ArtifactView>(imported);
     assert.equal(view.type, 'whiteboard');
@@ -207,9 +207,9 @@ describe('host end to end (P1)', () => {
     // The title is where the type keeps it (its manifest's `titleFrom`), not the zip's folder name.
     assert.equal(view.title, 'Whiteboard element test');
     const id = view.id;
-    assert.ok(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifact.artifacts', owner)).artifacts.some((a) => a.id === id));
+    assert.ok(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifacts.artifacts', owner)).artifacts.some((a) => a.id === id));
     // A round trip: the download is a zip of the same folder.
-    const zip = await at('GET', `/api/open-artifact.artifact.archive?id=${id}`, owner);
+    const zip = await at('GET', `/api/open-artifacts.artifact.archive?id=${id}`, owner);
     assert.equal(zip.status, 200);
     assert.equal(zip.headers['content-type'], 'application/zip');
 
@@ -219,7 +219,7 @@ describe('host end to end (P1)', () => {
     assert.ok(!shell.body.includes(SHELL_BOOT_PLACEHOLDER));
     assert.ok(shell.body.includes(id));
     assert.match(String(shell.headers['content-security-policy']), new RegExp(`frame-src http://${id.replace('_', '-')}\\.content\\.localhost:${port}`));
-    const boot = json<ShellBoot>(await at('GET', `/api/open-artifact.artifacts.boot?id=${id}`, owner));
+    const boot = json<ShellBoot>(await at('GET', `/api/open-artifacts.artifacts.boot?id=${id}`, owner));
     assert.equal(boot.cloud?.role, 'owner');
 
     // 4. The framed page answers; its session says owner.
@@ -238,7 +238,7 @@ describe('host end to end (P1)', () => {
     const bobUser = await host.catalog.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
     const bob = `oa_session=${(await host.catalog.createSession({ userId: bobUser.id, ttlMs: 3600_000 })).token}`;
     assert.equal((await at('GET', `/a/${id}`, bob)).status, 403);
-    let shared = await at('POST', '/api/open-artifact.artifact.share', owner, { id, access: 'link', members: { 'email:bob@example.com': 'editor' }, links: { commenter: true } });
+    let shared = await at('POST', '/api/open-artifacts.artifact.share', owner, { id, access: 'link', members: { 'email:bob@example.com': 'editor' }, links: { commenter: true } });
     assert.equal(shared.status, 200, shared.body);
     const shareView = json<ShareView>(shared);
     assert.equal(shareView.cloud?.members[0]?.id, `user:${bobUser.id}`);
@@ -247,10 +247,10 @@ describe('host end to end (P1)', () => {
 
     // 6. Bob opens it as an editor and writes.
     assert.equal((await at('GET', `/a/${id}`, bob)).status, 200);
-    const bobBoot = json<ShellBoot>(await at('GET', `/api/open-artifact.artifacts.boot?id=${id}`, bob));
+    const bobBoot = json<ShellBoot>(await at('GET', `/api/open-artifacts.artifacts.boot?id=${id}`, bob));
     assert.equal(bobBoot.cloud?.role, 'editor');
     assert.deepEqual(await abilities(bobBoot.pageUrl!), { role: 'editor', comment: true, edit: true });
-    assert.equal(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifact.artifacts', bob)).artifacts.find((a) => a.id === id)?.role, 'editor');
+    assert.equal(json<{ artifacts: ArtifactView[] }>(await at('GET', '/api/open-artifacts.artifacts', bob)).artifacts.find((a) => a.id === id)?.role, 'editor');
 
     // 7. A link guest joins as a commenter: may comment, may not edit.
     const linkPath = new URL(linkUrl).pathname;
@@ -261,7 +261,7 @@ describe('host end to end (P1)', () => {
     const gus = cookieOf(joined);
     assert.match(gus, /^oa_guest_art-/);
     assert.equal((await at('GET', `/a/${id}`, gus)).status, 200);
-    const gusBoot = json<ShellBoot>(await at('GET', `/api/open-artifact.artifacts.boot?id=${id}`, gus));
+    const gusBoot = json<ShellBoot>(await at('GET', `/api/open-artifacts.artifacts.boot?id=${id}`, gus));
     assert.equal(gusBoot.cloud?.role, 'commenter');
     assert.equal(gusBoot.cloud?.user, null);
     assert.deepEqual(await abilities(gusBoot.pageUrl!), { role: 'commenter', comment: true, edit: false });
@@ -272,27 +272,27 @@ describe('host end to end (P1)', () => {
     const gusWs = await socketTo(port, events(gusBoot.pageUrl!), app);
     const ownerWs = await socketTo(port, events(boot.pageUrl!), app);
     for (const ws of [bobWs, gusWs, ownerWs]) assert.equal(ws.status, 101);
-    shared = await at('POST', '/api/open-artifact.artifact.share', owner, { id, members: { [`user:${bobUser.id}`]: 'viewer' } });
+    shared = await at('POST', '/api/open-artifacts.artifact.share', owner, { id, members: { [`user:${bobUser.id}`]: 'viewer' } });
     assert.equal(shared.status, 200);
     assert.equal(await settled(bobWs.closed!, 2000), true, "Bob's page dropped");
     assert.equal(await settled(gusWs.closed!), false);
     assert.equal(await settled(ownerWs.closed!, 50), false);
     assert.deepEqual(await abilities(bobBoot.pageUrl!), { role: 'viewer', comment: false, edit: false });
-    assert.equal(json<ShellBoot>(await at('GET', `/api/open-artifact.artifacts.boot?id=${id}`, bob)).cloud?.role, 'viewer');
+    assert.equal(json<ShellBoot>(await at('GET', `/api/open-artifacts.artifacts.boot?id=${id}`, bob)).cloud?.role, 'viewer');
 
     // 9. Resetting the commenter link puts the guest out.
-    shared = await at('POST', '/api/open-artifact.artifact.share', owner, { id, reset: 'commenter' });
+    shared = await at('POST', '/api/open-artifacts.artifact.share', owner, { id, reset: 'commenter' });
     assert.equal(shared.status, 200);
     assert.equal(await settled(gusWs.closed!, 2000), true, "the guest's page dropped");
     assert.equal(await settled(ownerWs.closed!, 50), false);
     assert.notEqual((await call(port, 'GET', `${gusBoot.pageUrl!}_api/session`)).status, 200);
-    assert.equal((await at('GET', `/api/open-artifact.artifact?id=${id}`, gus)).status, 401);
+    assert.equal((await at('GET', `/api/open-artifacts.artifact?id=${id}`, gus)).status, 401);
     assert.equal((await at('GET', linkPath)).status, 404);
 
     // 10. Trashing it puts everyone out.
     const bobWs2 = await socketTo(port, events(bobBoot.pageUrl!), app);
     assert.equal(bobWs2.status, 101);
-    const trashed = await at('POST', '/api/open-artifact.artifacts.delete', owner, { id });
+    const trashed = await at('POST', '/api/open-artifacts.artifacts.delete', owner, { id });
     assert.equal(trashed.status, 200);
     assert.equal(await settled(bobWs2.closed!, 2000), true, "Bob's page dropped");
     assert.equal(await settled(ownerWs.closed!, 2000), true, "the owner's page dropped");
@@ -304,7 +304,7 @@ describe('host end to end (P1)', () => {
     assert.match(ownerPage.body, /In your trash/);
     assert.match(ownerPage.body, /href="\/#trash"/);
     // The owner can bring it back.
-    assert.equal((await at('POST', '/api/open-artifact.artifacts.restore', owner, { id })).status, 200);
+    assert.equal((await at('POST', '/api/open-artifacts.artifacts.restore', owner, { id })).status, 200);
     assert.equal((await at('GET', `/a/${id}`, owner)).status, 200);
   });
 });

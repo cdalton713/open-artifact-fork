@@ -9,7 +9,7 @@ import type { EditRefusedOnPage, PageState, UndoOffer } from '../state/initial-s
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CellPosition } from '../selection/model.ts';
 import type { PageTransition } from '../state/transitions.ts';
-import type { Edit, TextPasted } from '@open-artifact/sheets-core';
+import type { Edit, TextPasted } from '@openartifactsai/sheets-core';
 /** The first and last cell of a run of cells down a column. */
 export type RunOfCells = [first: CellId, last: CellId];
 /** Whether a run of cells may go on over the cell between two of its cells. */

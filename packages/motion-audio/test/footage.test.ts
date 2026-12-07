@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
-import type { ClipSoundUse } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { ClipSoundUse } from '@openartifactsai/motion-core';
 import { FOOTAGE_DUCK_DB, lowerOf, placeFootage, samplesOf, useWithin } from '../src/clips/footage.ts';
 import type { BufferMaker } from '../src/clips/footage.ts';
 import { footageGain, loadFootage } from '../src/clips/load.ts';

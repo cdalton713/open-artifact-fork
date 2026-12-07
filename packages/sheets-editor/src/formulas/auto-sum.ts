@@ -1,4 +1,4 @@
-import type { CellPoint, ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { CellPoint, ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { ReferenceOnSheet } from './references.ts';
 import { holdsOneNumber, isYearCell, isSumWithFormulaCell, figuresOfSelection, insertFigureFormula } from '../selection/figures.ts';
 import { selectedArea, selectionAreaAndKind, activeAnchorCell } from '../selection/model.ts';

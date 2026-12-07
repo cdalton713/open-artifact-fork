@@ -11,7 +11,7 @@
  * shell-command route.
  */
 import { randomUUID } from 'node:crypto';
-import type { ShellEventParams } from '@open-artifact/protocol';
+import type { ShellEventParams } from '@openartifactsai/protocol';
 import type { HostOpenRequest } from '../shared/routes.ts';
 
 /** How long a browser half has to show an artifact. */

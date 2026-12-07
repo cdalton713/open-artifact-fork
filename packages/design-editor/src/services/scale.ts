@@ -6,8 +6,8 @@
  */
 
 import { create } from 'zustand';
-import { attributeValue, elementChildren, elementPath, hasDynamicStyle, styleMap, type HtmlElement } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { attributeValue, elementChildren, elementPath, hasDynamicStyle, styleMap, type HtmlElement } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import type { Address } from '../lib/ops.ts';
 import { pinnedStyle, scaleLengths, scaleStyle } from '../lib/scale.ts';
 import { useDocument } from '../state/document.ts';

@@ -4,7 +4,7 @@
  * may play over. Pure.
  */
 
-import { RECUT_MODULE, playSeconds, recutEntrancesText, type FilmModule, type PlaySeconds } from '@open-artifact/motion-core';
+import { RECUT_MODULE, playSeconds, recutEntrancesText, type FilmModule, type PlaySeconds } from '@openartifactsai/motion-core';
 
 /**
  * How a check ended: the least share of its length the scene may play over (0 any, 1 none); `long`, a scene too long

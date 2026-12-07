@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { noteCssValue } from '@open-artifact/design-core';
+import { noteCssValue } from '@openartifactsai/design-core';
 import {
   borderStyleFor,
   copyBoardStyle,

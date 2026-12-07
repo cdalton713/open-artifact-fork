@@ -1,9 +1,9 @@
 /**
  * Frame Runtime of frame-host. Loaded first in an original page's <head>, on
- * the page's own origin. It defines `window.openArtifact` (and `window.claude`, the
- * same object): `use(name)` and the granted capabilities. Every call is a `__frame_cap` postMessage to the inner
+ * the page's own origin. It defines `window.openArtifacts` (and `window.claude` and the older `window.openArtifact`,
+ * the same object): `use(name)` and the granted capabilities. Every call is a `__frame_cap` postMessage to the inner
  * shell (the parent frame, whose origin the server wrote into
- * `window.__OPEN_ARTIFACT_FRAME`); the shell carries it to the local backend and
+ * `window.__OPEN_ARTIFACTS_FRAME`); the shell carries it to the local backend and
  * answers. Nothing here talks to the network by itself.
  *
  * Follows the frame runtime where a page can tell: the call envelope
@@ -29,31 +29,38 @@ import type {
 } from '../page-db.ts';
 import type { FrameBoot, Peer } from '../wire.ts';
 import type { FramePageRuntime, PageCapabilities, PageNamespace } from '../page-api.ts';
-import type { SampleFunction, SampleLimits } from '@open-artifact/protocol/sample';
+import type { SampleFunction, SampleLimits } from '@openartifactsai/protocol/sample';
 import type { SampleHost, SampleModule } from './sample.ts';
 import type { McpPageHost, McpPageModule } from './mcp.ts';
 
 (() => {
   'use strict';
-  const w = window as Window & { __OPEN_ARTIFACT_FRAME?: FrameBoot; openArtifact?: FramePageRuntime & { __openArtifactFrame?: boolean } };
+  const w = window as Window & {
+    __OPEN_ARTIFACTS_FRAME?: FrameBoot;
+    /** What init said that the page module (client/page.ts) uses: it may start after init came. */
+    __openArtifactsShellInit?: { hostKeys: unknown; hostVisible: unknown };
+    openArtifacts?: FramePageRuntime & { __openArtifactsFrame?: boolean };
+  };
   function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object';
   }
-  if (w.openArtifact && w.openArtifact.__openArtifactFrame) return;
+  if (w.openArtifacts && w.openArtifacts.__openArtifactsFrame) return;
 
-  const boot: Partial<FrameBoot> = w.__OPEN_ARTIFACT_FRAME || {};
+  const boot: Partial<FrameBoot> = w.__OPEN_ARTIFACTS_FRAME || {};
   const SHELL = boot.shellOrigin || '';
   const parentWin = window.parent;
   const framed = !!SHELL && !!parentWin && parentWin !== window;
   const INIT_TIMEOUT_MS = 10_000;
+  /** While the document is still parsing (and nothing waits on a capability), the wait for the shell starts over, up to this far into the page's life. */
+  const INIT_PARSING_LIMIT_MS = 35_000;
   const WANT_TIMEOUT_MS = 10_000;
   const ACKED_MS = 900_000;
   const BUDGET_MAX_MS = 600_000;
   const REWIRED_MESSAGE = 'may not have run: the artifact was updated before this call was answered';
   /** The page side of `sample` (client/sample.ts), on this page's origin. */
-  const SAMPLE_SRC = '/_runtime/open-artifact-sample.js';
+  const SAMPLE_SRC = '/_runtime/open-artifacts-sample.js';
   const SAMPLE_LOAD_MS = 15_000;
-  const MCP_SRC = '/_runtime/open-artifact-mcp.js';
+  const MCP_SRC = '/_runtime/open-artifacts-mcp.js';
   /** The protocol's SAMPLE_MAX_QUEUED_BEFORE_START (a plain script: no values imported; a test holds them equal). */
   const SAMPLE_MAX_EARLY = 6;
   const grants: string[] = Array.isArray(boot.grants) ? boot.grants.slice() : [];
@@ -136,6 +143,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     initDone = true;
     if (packet) {
       if (typeof packet.brokerGen === 'number') brokerGen = packet.brokerGen;
+      w.__openArtifactsShellInit = { hostKeys: packet.hostKeys, hostVisible: packet.hostVisible };
       const grants = new Set<string>();
       if (isRecord(packet.capabilities)) {
         for (const [name, grant] of Object.entries(packet.capabilities)) {
@@ -187,7 +195,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         reject: (reason: unknown) => {
           const e = isRecord(reason) ? reason : undefined;
           if (p.timer) clearTimeout(p.timer);
-          if (boot.debug) post({ __open_artifact_console: true, level: 'warn', text: `${cap}.${method} → ${(e && e.code) || 'error'}: ${(e && e.message) || ''}` });
+          if (boot.debug) post({ __open_artifacts_console: true, level: 'warn', text: `${cap}.${method} → ${(e && e.code) || 'error'}: ${(e && e.message) || ''}` });
           reject(frameError(e && e.code, e && e.message, e, errorName));
         },
         timer: null,
@@ -200,9 +208,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       if (cap === 'assets') msg.holds = true;
       const activation = cap === 'comments' || ACTIVATED[`${cap}.${method}`] === true;
       try {
-        if (transfer && transfer.length) parentWin.postMessage(msg, { targetOrigin: SHELL, transfer });
-        else if (activation) parentWin.postMessage(msg, { targetOrigin: SHELL, includeUserActivation: true } as WindowPostMessageOptions);
-        else parentWin.postMessage(msg, SHELL);
+        const options: WindowPostMessageOptions & { includeUserActivation?: boolean } = { targetOrigin: SHELL };
+        if (transfer && transfer.length) options.transfer = transfer;
+        if (activation) options.includeUserActivation = true;
+        parentWin.postMessage(msg, options);
       } catch (e) {
         pending.delete(id);
         p.reject({ code: 'invalid_argument', message: String((e as Error)?.message || e) });
@@ -267,7 +276,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       return;
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
-    if (d.__open_artifact_comments === true) onCommentsEvent(d);
+    if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
   
@@ -306,6 +315,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     const tick = (): void => {
       if (initDone) return;
       post({ __frame_connect: true, contract: boot.contract, key: boot.key });
+      if (document.readyState === 'loading' && !initWaiters.length && performance.now() < INIT_PARSING_LIMIT_MS) tries = 0;
       if (++tries * 400 < INIT_TIMEOUT_MS) setTimeout(tick, 400);
       else finishInit(null);
     };
@@ -677,7 +687,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        if (typeof o.request === 'string') post({ __open_artifact_export_done: true, request: o.request });
+        if (typeof o.request === 'string') post({ __open_artifacts_export_done: true, request: o.request });
         return Promise.resolve({ status: 'saved' });
       } catch (e) {
         return Promise.reject(frameError('unavailable', String((e as Error)?.message || e)));
@@ -838,7 +848,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   // ---- comments ------------------------------------------------------------------------------------------------------
   // Here: the composer, cards and list are the inner shell's; the page talks to them through `comments.*` calls and
-  // `__open_artifact_comments` events rather than a side channel.
+  // `__open_artifacts_comments` events rather than a side channel.
 
   function cssPath(start: Element | null): string {
     const parts: string[] = [];
@@ -924,7 +934,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       for (const t of shellThreads) map[t.id] = fallbackPoint(t.anchor);
       if (fallbackDraft) map.composer = fallbackPoint(fallbackDraft);
     }
-    post({ __open_artifact_comments_placed: true, map });
+    post({ __open_artifacts_comments_placed: true, map });
   }
   /** A report soon: after the current task (a microtask), or on the next frame (scroll, resize, DOM changes). */
   function queuePlaced(frame = false): void {
@@ -961,22 +971,20 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   async function answerCommentSend(ticket: string, payload: PageCommentSend): Promise<void> {
     let reply: string | undefined;
-    let handoffNote: string | undefined;
     for (const listener of [...sendListeners]) {
       if (!sendListeners.has(listener)) continue;
       try {
         const result = await listener(payload);
         if (result?.handled === true) {
-          post({ __open_artifact_comments_sent: true, ticket, handled: true, reply: commentResponseText(result.reply, 500) });
+          post({ __open_artifacts_comments_sent: true, ticket, handled: true, reply: commentResponseText(result.reply, 500) });
           return;
         }
         reply ??= commentResponseText(result?.reply, 500);
-        handoffNote ??= commentResponseText(result?.handoffNote, 2000);
       } catch {
         // Other listeners and the person's original send can still proceed.
       }
     }
-    post({ __open_artifact_comments_sent: true, ticket, handled: false, reply, handoffNote });
+    post({ __open_artifacts_comments_sent: true, ticket, handled: false, reply });
   }
   let fallbackOn = false;
   /** The editor kit's comment cursor (COMMENT_CURSOR in editor-kit's CommentViews.tsx), spelled out: this script imports nothing. */
@@ -1092,7 +1100,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       // The person sent a comment to the agent from the shell: a page that handles it itself says so (and, while its
       // listeners work, that it is on it, so the shell waits).
       if (typeof d.ticket !== 'string' || !isRecord(d.payload)) return;
-      if (sendListeners.size) post({ __open_artifact_comments_sent: true, ticket: d.ticket, pending: true });
+      if (sendListeners.size) post({ __open_artifacts_comments_sent: true, ticket: d.ticket, pending: true });
       void answerCommentSend(d.ticket, d.payload);
     }
   }
@@ -1112,7 +1120,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   /** A pin dropped at a viewport point: the page's `move` callback names the anchor there (within two seconds). */
   async function answerMove(cb: FrameAnchorCallbacks | null, d: Record<string, unknown>): Promise<void> {
-    const refuse = (): void => post({ __open_artifact_comments_moved: true, n: d.n, refused: true });
+    const refuse = (): void => post({ __open_artifacts_comments_moved: true, n: d.n, refused: true });
     if (!cb || typeof cb.move !== 'function' || typeof d.x !== 'number' || !Number.isFinite(d.x) || typeof d.y !== 'number' || !Number.isFinite(d.y)) return refuse();
     try {
       const answer = await Promise.race([
@@ -1121,7 +1129,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       ]);
       if (!answer || typeof answer !== 'object' || typeof answer.anchor !== 'string') return refuse();
       post({
-        __open_artifact_comments_moved: true,
+        __open_artifacts_comments_moved: true,
         n: d.n,
         anchor: answer.anchor,
         ...(typeof answer.label === 'string' ? { label: answer.label } : {}),
@@ -1240,7 +1248,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (sampleModule) return Promise.resolve(sampleModule);
     if (sampleLoading) return sampleLoading;
     sampleLoading = new Promise((resolve) => {
-      const slot = '__openArtifactSample';
+      const slot = '__openArtifactsSample';
       let over = false;
       const done = (): void => {
         if (over) return;
@@ -1297,7 +1305,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       },
     );
   };
-  /** `openArtifact.sample` and what `use("sample")` resolves with: a function, with `json` and `limits` on it. */
+  /** `openArtifacts.sample` and what `use("sample")` resolves with: a function, with `json` and `limits` on it. */
   const sample = Object.freeze(
     Object.assign(sampleCall(false), {
       json: sampleCall(true),
@@ -1334,7 +1342,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (mcpModule) return Promise.resolve(mcpModule);
     if (mcpLoading) return mcpLoading;
     mcpLoading = new Promise((resolve) => {
-      const slot = '__openArtifactMcp';
+      const slot = '__openArtifactsMcp';
       let over = false;
       const done = (): void => {
         if (over) return;
@@ -1373,7 +1381,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       },
       () => 'unavailable' as const,
     );
-  /** `openArtifact.mcp`, there from the start: each method waits for client/mcp.ts the first time. */
+  /** `openArtifacts.mcp`, there from the start: each method waits for client/mcp.ts the first time. */
   const mcp: Record<string, unknown> = Object.freeze({
     callTool: viaMcp('callTool'),
     listTools: viaMcp('listTools'),
@@ -1407,7 +1415,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     },
   });
 
-  // ---- stubs, use(), window.openArtifact -----------------------------------------------------------------------------------
+  // ---- stubs, use(), window.openArtifacts -----------------------------------------------------------------------------------
 
   /**
    * `mcp` where this host serves no connectors (a hosted site): the shape of {@link mcp}, every call answering the
@@ -1431,7 +1439,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
           try {
             (handler as McpMethod)({ type: 'error', error });
           } catch (e) {
-            console.error('openArtifact.mcp.watchTool handler threw:', e);
+            console.error('openArtifacts.mcp.watchTool handler threw:', e);
           }
         });
         return () => {
@@ -1464,7 +1472,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     );
   }
 
-  // Here: no hot updates; `openArtifact.hot` is the inert shape a page can feature-test.
+  // Here: no hot updates; `openArtifacts.hot` is the inert shape a page can feature-test.
   const hot = Object.freeze({ data: undefined, from: null, gen: 0, signal: undefined, snapshot() {}, ready() {}, accept() {}, restart() {} });
   const namespaces = { db, artifact: self, assets, downloads, user, permissions, room, comments, network } satisfies Omit<PageCapabilities, 'self' | 'hot' | 'sample'>;
   const mounted: Record<string, object> = Object.create(null);
@@ -1523,31 +1531,36 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         if (got.capWants && got.usable.includes(key)) return want(key);
         return null;
       });
-      if (boot.debug) slot.then((ns) => ns || post({ __open_artifact_console: true, level: 'warn', text: `use(${name}) → null` }));
+      if (boot.debug) slot.then((ns) => ns || post({ __open_artifacts_console: true, level: 'warn', text: `use(${name}) → null` }));
       slots.set(key, slot);
     }
     return slot;
   }
 
-  const openArtifact: Record<string, unknown> = { __openArtifactFrame: true, contract: boot.contract, use };
+  const openArtifacts: Record<string, unknown> = { __openArtifactsFrame: true, contract: boot.contract, use };
   // Here: the declared capabilities are also direct properties from the start (the original pages read
   
   for (const g of grants) {
     const ns = namespaceOf(g);
-    if (ns) openArtifact[g] = ns;
+    if (ns) openArtifacts[g] = ns;
   }
-  if (grants.indexOf('artifact') >= 0) openArtifact.self = namespaceOf('artifact');
-  openArtifact.hot = hot;
-  for (const s of stubs) openArtifact[s] = namespaceOf(s);
-  Object.defineProperty(window, 'openArtifact', { value: Object.freeze(openArtifact), configurable: false, writable: false, enumerable: false });
+  if (grants.indexOf('artifact') >= 0) openArtifacts.self = namespaceOf('artifact');
+  openArtifacts.hot = hot;
+  for (const s of stubs) openArtifacts[s] = namespaceOf(s);
+  Object.defineProperty(window, 'openArtifacts', { value: Object.freeze(openArtifacts), configurable: false, writable: false, enumerable: false });
   // `window.claude`: the same frozen object, for pages written against that name. Not writable, but configurable, so a
   // classic script's top-level `const claude = window.claude` (or a `let`/`function`/`class claude`) still runs; a page
   // that redefines it changes only its own realm. A page that defined its own `window.claude` before this script keeps it.
   if (!Object.prototype.hasOwnProperty.call(window, 'claude')) {
-    Object.defineProperty(window, 'claude', { value: w.openArtifact, configurable: true, writable: false, enumerable: false });
+    Object.defineProperty(window, 'claude', { value: w.openArtifacts, configurable: true, writable: false, enumerable: false });
+  }
+  // `window.openArtifact`: the name before the rename, kept as the same object so pages written then still run.
+  // Configurable as `claude` is, so a new page may declare its own `openArtifact`.
+  if (!Object.prototype.hasOwnProperty.call(window, 'openArtifact')) {
+    Object.defineProperty(window, 'openArtifact', { value: w.openArtifacts, configurable: true, writable: false, enumerable: false });
   }
 
-  // OPEN_ARTIFACT_FRAME_DEBUG: the page's errors and warnings also go to the inner shell's console (a page on its own origin is
+  // OPEN_ARTIFACTS_FRAME_DEBUG: the page's errors and warnings also go to the inner shell's console (a page on its own origin is
   // often out of reach of a developer tool attached to the top frame).
   if (boot.debug && framed) {
     const relay = (level: string, args: ArrayLike<unknown>): void => {
@@ -1563,7 +1576,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         })
         .join(' ')
         .slice(0, 4000);
-      post({ __open_artifact_console: true, level, text });
+      post({ __open_artifacts_console: true, level, text });
     };
     for (const level of ['error', 'warn'] as const) {
       const orig = console[level];

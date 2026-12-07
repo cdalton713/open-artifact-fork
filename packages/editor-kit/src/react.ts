@@ -1,8 +1,8 @@
 /**
- * `@open-artifact/editor-kit/react`: the views editors share. Every one is
- * driven by a controller from the pure entry (`@open-artifact/editor-kit`)
+ * `@openartifactsai/editor-kit/react`: the views editors share. Every one is
+ * driven by a controller from the pure entry (`@openartifactsai/editor-kit`)
  * plus props for what differs per editor. Include
- * `@open-artifact/editor-kit/styles.css` so Tailwind sees their classes.
+ * `@openartifactsai/editor-kit/styles.css` so Tailwind sees their classes.
  */
 export * from './collab/CommentViews.tsx';
 export * from './collab/CommentList.tsx';

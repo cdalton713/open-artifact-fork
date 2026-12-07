@@ -5,10 +5,10 @@
  * (`seq`); playing ends a reading under way (`stop`).
  */
 
-import { findLayer, hitTestLayers, isLayerOnAt, type LayerHitTest } from '@open-artifact/motion-stage/layers';
-import type { LayerRow, LayersReport, StageToHost } from '@open-artifact/motion-stage/protocol';
-import { toast } from '@open-artifact/ui';
-import { EMPTY_LAYER_MOTION_CHOICE, playSeconds, serializeRetouchedRecord } from '@open-artifact/motion-core';
+import { findLayer, hitTestLayers, isLayerOnAt, type LayerHitTest } from '@openartifactsai/motion-stage/layers';
+import type { LayerRow, LayersReport, StageToHost } from '@openartifactsai/motion-stage/protocol';
+import { toast } from '@openartifactsai/ui';
+import { EMPTY_LAYER_MOTION_CHOICE, playSeconds, serializeRetouchedRecord } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import { seekTo } from '../engine/actions.ts';
 import { useFilm, selectDuration, selectParts, selectSceneReports } from '../stores/film.ts';

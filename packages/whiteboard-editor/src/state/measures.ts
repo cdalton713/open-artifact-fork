@@ -9,7 +9,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId, ElementMeasure, ElementMeasures } from '@open-artifact/whiteboard-core';
+import type { ElementId, ElementMeasure, ElementMeasures } from '@openartifactsai/whiteboard-core';
 
 interface MeasuresState {
   measures: ElementMeasures;

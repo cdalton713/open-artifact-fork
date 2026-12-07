@@ -1,5 +1,5 @@
-import { RETOUCH_PROPERTIES } from '@open-artifact/motion-core';
-import type { FilmSeconds, RetouchProperty } from '@open-artifact/motion-core';
+import { RETOUCH_PROPERTIES } from '@openartifactsai/motion-core';
+import type { FilmSeconds, RetouchProperty } from '@openartifactsai/motion-core';
 import type { AskedLook, LayerLook } from '../../protocol.ts';
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { PAINT, PAINT_KEYS, SHAPE, fills, isArtWords, isPart, isWords, paints, showsPaint } from '../layers/parts.ts';

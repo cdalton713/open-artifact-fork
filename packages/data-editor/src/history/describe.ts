@@ -14,7 +14,7 @@ import {
   getCollectionPath,
   getDocumentId,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 
 export const VERSIONS_LABEL = 'Versions';
 export const NO_VERSIONS_TITLE = 'No versions yet';

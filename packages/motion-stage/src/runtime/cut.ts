@@ -1,4 +1,4 @@
-import type { FilmSeconds } from '@open-artifact/motion-core';
+import type { FilmSeconds } from '@openartifactsai/motion-core';
 import type { Chapter } from '../protocol.ts';
 import type { Cut } from './film.ts';
 import type { Kit } from './kit/index.ts';

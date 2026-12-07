@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { MCP_ACTIONS_META, TOOL_ACTION_KINDS, type DaemonState, type HarnessProfile, type ToolCallResult } from '@open-artifact/protocol';
+import { MCP_ACTIONS_META, TOOL_ACTION_KINDS, type DaemonState, type HarnessProfile, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { homeProfileFile } from '../src/harness-profiles.ts';
@@ -14,8 +14,8 @@ import type { ListedType } from '../src/types.ts';
 let daemon: Daemon;
 let state: DaemonState;
 let typeServer: Server;
-const workspace = tempDir('open-artifact-perm-ws-');
-const elsewhere = tempDir('open-artifact-perm-other-');
+const workspace = tempDir('open-artifacts-perm-ws-');
+const elsewhere = tempDir('open-artifacts-perm-other-');
 
 /** A profile of the person's own (`<home>/harnesses/<name>.json`). */
 function profile(name: string, fields: Partial<HarnessProfile>): void {
@@ -35,23 +35,23 @@ function stampServer(): Promise<number> {
         res.end(JSON.stringify(body));
       };
       const body = raw ? (JSON.parse(raw) as { args?: Record<string, unknown> }) : {};
-      if (req.method === 'GET' && req.url === '/__open-artifact/actions') {
+      if (req.method === 'GET' && req.url === '/__open-artifacts/actions') {
         return send(200, { actions: [{ name: 'look', title: 'Look', effect: 'read' }, { name: 'poke', title: 'Poke', effect: 'write' }, { name: 'check', title: 'Check' }] });
       }
-      const name = req.url?.slice('/__open-artifact/actions/'.length);
+      const name = req.url?.slice('/__open-artifacts/actions/'.length);
       switch (name) {
         case 'look':
         case 'poke':
         case 'check':
           return send(200, { done: name });
-        case 'open-artifact.comments.read':
+        case 'open-artifacts.comments.read':
           return send(200, { threads: [{ id: 't1', status: 'open', agent: { status: 'sent' }, messages: [{ from: 'user', text: 'Hi' }] }], sent_tracked: true });
-        case 'open-artifact.comments.reply':
-        case 'open-artifact.comments.resolve':
+        case 'open-artifacts.comments.reply':
+        case 'open-artifacts.comments.resolve':
           return send(200, { thread: { id: (body.args as { thread_id?: string })?.thread_id } });
-        case 'open-artifact.db.read':
+        case 'open-artifacts.db.read':
           return send(200, { collection: 'c', docs: [], total: 0 });
-        case 'open-artifact.db.write':
+        case 'open-artifacts.db.write':
           return send(200, { writes: ((body.args as { writes?: Array<{ op: string; path: string }> })?.writes ?? []).map((w) => ({ op: w.op, path: w.path, sha256: 'c'.repeat(64) })) });
         default:
           return send(404, { code: 'unknown_action', message: 'No such action.' });
@@ -63,7 +63,7 @@ function stampServer(): Promise<number> {
 
 before(async () => {
   const port = await stampServer();
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, 'stamp');
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, 'stamp');
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, 'artifact-type.json'),
@@ -77,7 +77,7 @@ before(async () => {
   });
   profile('session-app', { policy: { reuse: 'session' } });
   profile('none-app', { policy: { reuse: 'none' } });
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -98,7 +98,7 @@ function tool(who: Who, name: string, args: Record<string, unknown>): Promise<To
 }
 
 async function make(who: Who, type: string, title: string): Promise<string> {
-  const made = await tool(who, 'Artifact', { action: 'publish', type_url: `open-artifact://type/${type}`, title, open: 'never' });
+  const made = await tool(who, 'Artifact', { action: 'publish', type_url: `open-artifacts://type/${type}`, title, open: 'never' });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   return String(made.url);
 }
@@ -113,7 +113,7 @@ const refused = (result: ToolCallResult, words: RegExp): void => {
 test('permissions: role defaults come from policy.roles, an explicit may wins', async () => {
   const sub: Who = { harness: 'perm-app', session: 'sub-1', workspace };
   attach(sub, { role: 'subagent' });
-  refused(await tool(sub, 'Artifact', { action: 'publish', type_url: 'open-artifact://type/stamp', title: 'Nope' }), /A subagent session may not create artifacts/);
+  refused(await tool(sub, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/stamp', title: 'Nope' }), /A subagent session may not create artifacts/);
   // Reads are never refused.
   assert.equal((await tool(sub, 'Artifact', { action: 'list' })).error, undefined);
   assert.equal((await tool(sub, 'Artifact', { action: 'quickstart', intent: 'stamp' })).error, undefined);
@@ -162,7 +162,7 @@ test('permissions: remove covers delete and adopting another session\'s artifact
   attach(reviewer, { role: 'reviewer' });
   const folder = join(workspace, 'loose-stamp');
   mkdirSync(folder, { recursive: true });
-  refused(await tool(reviewer, 'Artifact', { action: 'adopt', folder, type_url: 'open-artifact://type/stamp' }), /A reviewer session may not create artifacts/);
+  refused(await tool(reviewer, 'Artifact', { action: 'adopt', folder, type_url: 'open-artifacts://type/stamp' }), /A reviewer session may not create artifacts/);
   assert.equal((await tool(owner, 'Artifact', { action: 'delete', url })).error, undefined, 'the owner may delete');
 });
 
@@ -183,7 +183,7 @@ test('quickstart: type skips matching and answers steps, rules and replaces for 
   const quick = await tool(who, 'Artifact', { action: 'quickstart', type: 'stamp', intent: 'zzqx nothing matches this' });
   assert.equal((quick.recommended as { id: string }).id, 'stamp');
   assert.deepEqual(quick.alternatives, []);
-  assert.deepEqual(quick.create, { action: 'publish', type_url: 'open-artifact://type/stamp', title: '<name>', open: 'after_first_write' });
+  assert.deepEqual(quick.create, { action: 'publish', type_url: 'open-artifacts://type/stamp', title: '<name>', open: 'after_first_write' });
   const steps = String(quick.steps);
   assert.ok(steps.includes('**Create it** with the `create` call'));
   assert.ok(steps.includes('"Send to Perm"'));
@@ -250,7 +250,7 @@ test('action kinds: tools.list and MCP tools/list carry them; type actions carry
   assert.equal((artifact._meta as Record<string, Record<string, string>>)[MCP_ACTIONS_META]!.delete, 'remove');
 
   const who: Who = { harness: 'perm-app', session: 'kinds-1', workspace };
-  const made = await tool(who, 'Artifact', { action: 'publish', type_url: 'open-artifact://type/stamp', title: 'Kinds' });
+  const made = await tool(who, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/stamp', title: 'Kinds' });
   assert.deepEqual(
     (made.actions as Array<{ name: string; effect: string }>).map((a) => [a.name, a.effect]),
     [['look', 'read'], ['poke', 'write'], ['check', 'write']],

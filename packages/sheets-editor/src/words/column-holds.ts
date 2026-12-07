@@ -1,4 +1,4 @@
-import type { KindOfAColumn, ValueContents } from '@open-artifact/sheets-core';
+import type { KindOfAColumn, ValueContents } from '@openartifactsai/sheets-core';
 import type { ColumnHolds } from '../state/initial-state.ts';
 export function isPeopleColumn(column: ColumnHolds): boolean {
   let isPeople = peopleColumnCache.get(column) ?? column.values.some(({ userIds }) => userIds.length > 0);

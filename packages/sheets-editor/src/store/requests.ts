@@ -1,5 +1,5 @@
-import type { Json, JsonObject } from '@open-artifact/runtime/sheet-api';
-import type { EngineRecordedEdit } from '@open-artifact/sheets-core';
+import type { Json, JsonObject } from '@openartifactsai/runtime/sheet-api';
+import type { EngineRecordedEdit } from '@openartifactsai/sheets-core';
 import { isRecord, isUint32 } from './json.ts';
 import { limitRefusalKind, type LimitRefusalKind } from '../model/refusals.ts';
 import type { StoreCall, StoreOutcome } from './sheet-stream.ts';

@@ -4,8 +4,8 @@
  * retrying by themselves.
  */
 
-import type { ChromeReport } from '@open-artifact/runtime';
-import type { ProjectSaveState } from '@open-artifact/editor-kit';
+import type { ChromeReport } from '@openartifactsai/runtime';
+import type { ProjectSaveState } from '@openartifactsai/editor-kit';
 
 /** The Shell's save badge for a deck's save state. */
 export function shellSaved(save: ProjectSaveState): NonNullable<ChromeReport['saved']> {

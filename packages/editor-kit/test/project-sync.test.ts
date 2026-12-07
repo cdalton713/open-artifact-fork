@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ArtifactError, type FilesChangedEvent, type PublishBatch, type PublishResult } from '@open-artifact/runtime';
+import { ArtifactError, type FilesChangedEvent, type PublishBatch, type PublishResult } from '@openartifactsai/runtime';
 import { createProjectSync, readProject, type ProjectSaveState } from '../src/project-sync.ts';
 
 const settle = async (): Promise<void> => {

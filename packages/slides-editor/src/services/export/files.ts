@@ -8,7 +8,7 @@
  * up to that 200 MB.
  */
 
-import { browserDownload } from '@open-artifact/editor-kit';
+import { browserDownload } from '@openartifactsai/editor-kit';
 
 /** Largest file the downloads capability takes. */
 export const CAPABILITY_LIMIT = 16 * 1024 * 1024;

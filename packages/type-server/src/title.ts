@@ -6,7 +6,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseTitleFrom, titleInJson, valueAtPointer } from '@open-artifact/protocol';
+import { parseTitleFrom, titleInJson, valueAtPointer } from '@openartifactsai/protocol';
 import { contentDirOf, TYPES, type TypeName } from './types.ts';
 
 /**

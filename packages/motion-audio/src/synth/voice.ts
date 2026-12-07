@@ -1,6 +1,6 @@
-import { filmSeconds } from '@open-artifact/motion-core';
-import type { FilmSeconds, ScoreEvent } from '@open-artifact/motion-core';
-import { isBandTrack } from '@open-artifact/motion-core';
+import { filmSeconds } from '@openartifactsai/motion-core';
+import type { FilmSeconds, ScoreEvent } from '@openartifactsai/motion-core';
+import { isBandTrack } from '@openartifactsai/motion-core';
 import { resolveBandPatch } from './band.ts';
 import { resolvePatch } from './presets.ts';
 import type { ResolvedPatch } from './presets.ts';

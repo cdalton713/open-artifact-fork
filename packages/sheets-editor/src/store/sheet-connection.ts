@@ -16,7 +16,7 @@ import { faultWord, errorKindOf, type ErrorKind } from '../model/refusals.ts';
 import { openWorkbookOnWorker, asSameThreadWorkbook, type OpenedWorkbook } from '../engine/worker-workbook.ts';
 import type { SheetsUtilities } from '../engine/wasm-bindings.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
-import type { EditOfAnother } from '@open-artifact/sheets-core';
+import type { EditOfAnother } from '@openartifactsai/sheets-core';
 import type { AgentActivity } from '../agent/activity.ts';
 import type { LoadOutcome, SaveOutcome } from './requests.ts';
 import { newIdCode, readLocales } from '../engine/core-reads.ts';

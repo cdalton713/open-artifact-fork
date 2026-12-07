@@ -1,4 +1,4 @@
-import type { DecimalSignName, SheetId } from '@open-artifact/sheets-core';
+import type { DecimalSignName, SheetId } from '@openartifactsai/sheets-core';
 import { lastAtOrBefore } from '../model/line-ids.ts';
 import { usersOfCell, cellValueOf } from '../model/cell-values.ts';
 import { profileOfUser } from '../chips/people-list.ts';

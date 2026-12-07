@@ -1,4 +1,4 @@
-import type { ListLine } from '@open-artifact/sheets-core';
+import type { ListLine } from '@openartifactsai/sheets-core';
 import { levelInList } from '../model/cell-values.ts';
 import { isFormulaText } from '../chips/dropdown-pane-edits.ts';
 import { hasRoomForText } from '../grid/cell-metrics.ts';

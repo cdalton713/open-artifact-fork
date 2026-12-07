@@ -4,15 +4,15 @@
  * picture. Each change is one labelled undo step.
  */
 
-import { toast } from '@open-artifact/ui';
-import { cleanNoteCss, noteCssValue, type CanvasNote } from '@open-artifact/design-core';
+import { toast } from '@openartifactsai/ui';
+import { cleanNoteCss, noteCssValue, type CanvasNote } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useVideo } from '../state/video.ts';
 import { session } from './session.ts';
 import { announce } from './announce.ts';
 import { rememberPictureSize } from './picture-sizes.ts';
 import { captureCover, CoverNotStored, preparationMessage, uploadVideo, VideoRefused, type UploadedVideo } from './videos.ts';
-import { ShrinkCancelled, shrinkFailureMessage } from '@open-artifact/editor-kit/video-shrink';
+import { ShrinkCancelled, shrinkFailureMessage } from '@openartifactsai/editor-kit/video-shrink';
 import { looksLikeVideo, uploadRefusal, videoRefusalMessage } from '../lib/video-files.ts';
 import { heightForVideo, MEDIA_MESSAGES, MEDIA_UNDO, videoSettingPatch, type VideoToggle } from '../lib/video-settings.ts';
 

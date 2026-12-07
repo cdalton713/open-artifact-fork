@@ -22,7 +22,7 @@ var monitoring = {};
 
   (async () => {
     const status = document.getElementById('status');
-    const oa = window.openArtifact;
+    const oa = window.openArtifacts;
     const db = await oa.use('db');
     const user = await oa.use('user');
     if (!db) {

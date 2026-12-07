@@ -3,7 +3,7 @@
  * while the comment was being written would leave the thread loose from the start, so it is not posted: the person is
  * told what went, and keeps the words they wrote.
  */
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type DocAnchor, anchorRanges } from './anchor.ts';
 import { rangeOfBlock, rangeOfIds } from './anchor-map.ts';

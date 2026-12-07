@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DatasetRun, OkRun } from '@open-artifact/data-core';
+import type { DatasetRun, OkRun } from '@openartifactsai/data-core';
 import { rootPageState, runSourceState, strongestMarkState } from '../src/page/source-state.ts';
 
 const AT = Date.UTC(2026, 0, 1);

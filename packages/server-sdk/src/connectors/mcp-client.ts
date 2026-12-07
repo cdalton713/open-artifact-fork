@@ -12,8 +12,8 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { PendingCalls, readSse, type SseEvent } from '@open-artifact/protocol';
-import type { JsonRecord, McpContent, McpErrorCode, McpToolInfo, McpToolResult } from '@open-artifact/runtime/capabilities';
+import { PendingCalls, readSse, type SseEvent } from '@openartifactsai/protocol';
+import type { JsonRecord, McpContent, McpErrorCode, McpToolInfo, McpToolResult } from '@openartifactsai/runtime/capabilities';
 import { hasExited, stopChild } from '../child.ts';
 
 /** How long one request may take by default, and at most, ms (the editor runtime's `mcp` says the same numbers). */
@@ -73,7 +73,7 @@ export interface McpClientInfo {
   version: string;
 }
 
-const DEFAULT_CLIENT_INFO: McpClientInfo = { name: 'open-artifact', version: '0.1.0' };
+const DEFAULT_CLIENT_INFO: McpClientInfo = { name: 'open-artifacts', version: '0.1.0' };
 
 type JsonRpcId = number | string;
 

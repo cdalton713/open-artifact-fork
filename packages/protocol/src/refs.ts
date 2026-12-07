@@ -5,8 +5,10 @@
  * adapters, the Shell and pages can all share them.
  */
 
+import { currentArtifactsUrl } from './legacy-wire.ts';
+
 /** Protocol version spoken by daemons, adapters and type servers. */
-export const OPEN_ARTIFACT_PROTOCOL = 1;
+export const OPEN_ARTIFACTS_PROTOCOL = 1;
 
 /** An artifact id: `art_` + base36 time + random hex. */
 export const ARTIFACT_ID = /^art_[0-9a-z]{10,40}$/;
@@ -17,34 +19,37 @@ export const TYPE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 /** A harness name, as an adapter says it in `hello`. */
 export const HARNESS_NAME = /^[a-z0-9][a-z0-9._-]{0,40}$/i;
 
-/** `open-artifact://artifact/<id>`: how agents and tools name an artifact. */
-export type ArtifactUrl = `open-artifact://artifact/${string}`;
+/** `open-artifacts://artifact/<id>`: how agents and tools name an artifact. */
+export type ArtifactUrl = `open-artifacts://artifact/${string}`;
 
-/** `open-artifact://type/<id>`: how agents and tools name a type. */
-export type TypeUrl = `open-artifact://type/${string}`;
+/** `open-artifacts://type/<id>`: how agents and tools name a type. */
+export type TypeUrl = `open-artifacts://type/${string}`;
 
 /** The URL of an artifact id. */
 export function artifactUrl(id: string): ArtifactUrl {
-  return `open-artifact://artifact/${id}`;
+  return `open-artifacts://artifact/${id}`;
 }
 
 /** The URL of a type id. */
 export function typeUrl(id: string): TypeUrl {
-  return `open-artifact://type/${id}`;
+  return `open-artifacts://type/${id}`;
 }
 
-/** `open-artifact://artifact/<id>` or a bare id → the id, or `null` when it is neither. */
+/**
+ * `open-artifacts://artifact/<id>` or a bare id → the id, or `null` when it is neither. An older
+ * `open-artifact://artifact/<id>` (written before the rename, in notes, prompts and links) names the same artifact.
+ */
 export function artifactIdOf(urlOrId: unknown): string | null {
   if (typeof urlOrId !== 'string') return null;
-  const match = /^open-artifact:\/\/artifact\/([^/?#]+)/.exec(urlOrId.trim());
+  const match = /^open-artifacts:\/\/artifact\/([^/?#]+)/.exec(currentArtifactsUrl(urlOrId.trim()));
   const id = match ? match[1]! : urlOrId.trim();
   return ARTIFACT_ID.test(id) ? id : null;
 }
 
-/** `open-artifact://type/<id>` or a bare id → the id, or `null` when it is neither. */
+/** `open-artifacts://type/<id>` (or an older `open-artifact://type/<id>`) or a bare id → the id, or `null` when it is neither. */
 export function typeIdOf(url: unknown): string | null {
   if (typeof url !== 'string') return null;
-  const match = /^open-artifact:\/\/type\/([^/?#]+)/.exec(url.trim());
+  const match = /^open-artifacts:\/\/type\/([^/?#]+)/.exec(currentArtifactsUrl(url.trim()));
   if (match) return match[1]!;
   return TYPE_ID.test(url.trim()) ? url.trim() : null;
 }

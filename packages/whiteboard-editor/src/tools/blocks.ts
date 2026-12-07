@@ -18,7 +18,7 @@ import {
   type BoardElement,
   type Box,
   type ElementId,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { addedMessage, announce } from '../services/announce.ts';
 import { editContent } from '../services/actions.ts';

@@ -8,12 +8,12 @@
  * hit testing and arrow end clipping.
  *
  * The outlines, their flattening and insets, and the path data are computed
- * in WebAssembly (`crates/open-artifact-wb-geom/src/shape_paths.rs`); this module
+ * in WebAssembly (`crates/open-artifacts-wb-geom/src/shape_paths.rs`); this module
  * encodes the arguments and decodes the results. Only one-line definitions
  * stay in TypeScript.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { decodeCommands, decodePoints, encodeCommands, kindCode, sideCode, utf16 } from './geom-codec.ts';
 import type { ShapeElement, ShapeKind, ArrowSide } from './schema.ts';
 

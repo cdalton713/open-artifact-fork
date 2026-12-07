@@ -4,9 +4,9 @@
  * while nothing else has changed them since.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import type { DocumentValue } from '@open-artifact/live-store';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import type { DocumentValue } from '@openartifactsai/live-store';
+import { toast } from '@openartifactsai/ui';
 import {
   MODULES_COLLECTION,
   RECUT_MODULE,
@@ -19,7 +19,7 @@ import {
   trimClipScene,
   type ClipSceneTexts,
   type ClipSplitBlock,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { pushUndo, type UndoDeclined } from '../engine/undo.ts';
 import { filmSource, writeFilmDocuments, type FilmDocuments } from '../host/live-film.ts';
 import { toastOnce } from '../player/toasts.ts';

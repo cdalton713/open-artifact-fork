@@ -1,5 +1,5 @@
 /** The line at the foot of the page after a decision ("Suggestion accepted"), with Undo while it can be taken back. */
-import { ChromeButton } from '@open-artifact/editor-kit/react';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { formatChord } from '../selbar/chords.ts';
 import { undoLastDecision } from './decide.ts';
@@ -22,7 +22,7 @@ export function DecisionNotice(): ReactNode {
 
   if (!notice) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex justify-center px-4" data-suggest-notice="">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+var(--doc-foot,0px))] z-40 flex justify-center px-4" data-suggest-notice="">
       <div
         className="pointer-events-auto flex min-h-10 max-w-full items-center gap-3 rounded-[12px] bg-tip py-1.5 pl-4 pr-1.5 text-[13px] leading-5 text-tip-fg shadow-chrome"
         onMouseEnter={() => setHeld(true)}

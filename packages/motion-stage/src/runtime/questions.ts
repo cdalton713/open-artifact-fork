@@ -1,4 +1,4 @@
-import type { FilmSeconds, PlaySeconds, RetouchedRecord } from '@open-artifact/motion-core';
+import type { FilmSeconds, PlaySeconds, RetouchedRecord } from '@openartifactsai/motion-core';
 import type { AskedLook, HostToStage, LayerLook, LayersReport } from '../protocol.ts';
 import { filmTime } from './determinism.ts';
 import { film } from './film.ts';

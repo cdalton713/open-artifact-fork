@@ -1,5 +1,5 @@
 /**
- * `open-artifact harness --stdio` (`stdio-bridge.ts`, design 11): JSON-RPC 2.0 lines on stdin/stdout.
+ * `open-artifacts harness --stdio` (`stdio-bridge.ts`, design 11): JSON-RPC 2.0 lines on stdin/stdout.
  *
  * In process against the kit's fake daemon: the daemon's calls reach the host and its answers go back, events only
  * after `subscribe`, and the framing errors. End to end: the command starts a real daemon, says hello without the
@@ -15,13 +15,13 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { readDaemon, readRuntimesFile } from '@open-artifact/harness-kit';
-import { RPC_ERRORS, rpcErrorCode } from '@open-artifact/protocol';
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { readDaemon, readRuntimesFile } from '@openartifactsai/harness-kit';
+import { RPC_ERRORS, rpcErrorCode } from '@openartifactsai/protocol';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 import { runStdioBridge } from '../src/stdio-bridge.ts';
 import { makeRuntime } from './runtime-fixtures.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 type Message = { jsonrpc: '2.0'; id?: string | number | null; method?: string; params?: any; result?: any; error?: any };
 
@@ -61,7 +61,7 @@ function lines(stream: NodeJS.ReadableStream, onLine: (line: string) => void): v
 }
 
 test('in process: the daemon\'s calls reach the host, events follow subscribe, framing errors are answered', async () => {
-  const home = tempDir('open-artifact-fake-home-');
+  const home = tempDir('open-artifacts-fake-home-');
   // A newer fake than this build, so the bridge never tries to replace it.
   const fake = await startFakeDaemon({ home, version: '999.0.0', features: ['hello.runtime', 'runtime.update'] });
   const input = new PassThrough();
@@ -69,7 +69,7 @@ test('in process: the daemon\'s calls reach the host, events follow subscribe, f
   const logs: string[] = [];
   const h = host((line) => input.write(line));
   lines(output, h.take);
-  const running = runStdioBridge({ harness: 'testhost', input, output, log: (line) => logs.push(line), daemon: { home, env: { ...process.env, OPEN_ARTIFACT_HOME: home } } });
+  const running = runStdioBridge({ harness: 'testhost', input, output, log: (line) => logs.push(line), daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
 
   assert.equal((await h.call('tools.list')).error.data.code, 'unauthorized');
   h.raw('not json\n');
@@ -107,7 +107,7 @@ test('in process: the daemon\'s calls reach the host, events follow subscribe, f
   assert.deepEqual(await delivered, { delivered: true });
 
   // The host declared no `open`: host.open is not forwarded (the kit answers methodNotFound), and the host sees nothing.
-  await assert.rejects(fake.open({ url: 'open-artifact://artifact/a1' }), /No handler for host.open/);
+  await assert.rejects(fake.open({ url: 'open-artifacts://artifact/a1' }), /No handler for host.open/);
   assert.ok(!h.seen.some((m) => m.method === 'host.open'));
   // Nor `sessions.start`: session.start is not forwarded either.
   await assert.rejects(fake.startSession(), /No handler for session.start/);
@@ -123,13 +123,13 @@ test('in process: the daemon\'s calls reach the host, events follow subscribe, f
 });
 
 test('in process: session.start reaches a host whose caps say sessions.start, and its answer goes back', async () => {
-  const home = tempDir('open-artifact-fake-home-');
+  const home = tempDir('open-artifacts-fake-home-');
   const fake = await startFakeDaemon({ home, version: '999.0.0' });
   const input = new PassThrough();
   const output = new PassThrough();
   const h = host((line) => input.write(line));
   lines(output, h.take);
-  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACT_HOME: home } } });
+  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
 
   const hello = await h.call('hello', { caps: { sessions: { start: true } } });
   assert.ok(hello.result.features.includes('session.start'));
@@ -137,7 +137,7 @@ test('in process: session.start reaches a host whose caps say sessions.start, an
   const started = fake.startSession({ text: 'Make a deck', artifact: { id: 'a9', title: 'Deck' } });
   const ask = await h.find((m) => m.method === 'session.start');
   assert.equal(ask.params.text, 'Make a deck');
-  assert.equal(ask.params.artifact.url, 'open-artifact://artifact/a9');
+  assert.equal(ask.params.artifact.url, 'open-artifacts://artifact/a9');
   assert.equal(ask.params.artifact.title, 'Deck');
   h.answer(ask.id as string, { started: true, session: 's-new' });
   assert.deepEqual(await started, { started: true, session: 's-new' });
@@ -151,13 +151,13 @@ test('in process: session.start reaches a host whose caps say sessions.start, an
 });
 
 test('in process: session.models reaches a host whose caps say sessions.start and sessions.models, and session.start carries the pick', async () => {
-  const home = tempDir('open-artifact-fake-home-');
+  const home = tempDir('open-artifacts-fake-home-');
   const fake = await startFakeDaemon({ home, version: '999.0.0' });
   const input = new PassThrough();
   const output = new PassThrough();
   const h = host((line) => input.write(line));
   lines(output, h.take);
-  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACT_HOME: home } } });
+  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
 
   const hello = await h.call('hello', { caps: { sessions: { start: true, models: true } } });
   assert.ok(hello.result.features.includes('session.models'));
@@ -182,13 +182,13 @@ test('in process: session.models reaches a host whose caps say sessions.start an
 });
 
 test('in process: session.models is not forwarded to a host that says sessions.models without sessions.start', async () => {
-  const home = tempDir('open-artifact-fake-home-');
+  const home = tempDir('open-artifacts-fake-home-');
   const fake = await startFakeDaemon({ home, version: '999.0.0' });
   const input = new PassThrough();
   const output = new PassThrough();
   const h = host((line) => input.write(line));
   lines(output, h.take);
-  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACT_HOME: home } } });
+  const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
 
   await h.call('hello', { caps: { sessions: { models: true } } });
   await assert.rejects(fake.sessionModels(), /No handler for session.models/);
@@ -201,8 +201,8 @@ test('in process: session.models is not forwarded to a host that says sessions.m
 });
 
 test('end to end: starts the daemon, registers the host runtime, reconnects and re-attaches after the daemon goes away', async (t) => {
-  const runtimeDir = makeRuntime(tempDir('open-artifact-host-runtime-'), '0.0.1');
-  const child: ChildProcess = spawn(process.execPath, [BIN, 'harness', '--stdio', '--harness', 'stdiohost'], { env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const runtimeDir = makeRuntime(tempDir('open-artifacts-host-runtime-'), '0.0.1');
+  const child: ChildProcess = spawn(process.execPath, [BIN, 'harness', '--stdio', '--harness', 'stdiohost'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr!.on('data', (chunk) => (stderr += chunk));
   const h = host((line) => child.stdin!.write(line));

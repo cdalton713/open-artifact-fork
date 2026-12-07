@@ -1,4 +1,4 @@
-import { buildVideoViewContext, playSeconds, type VideoViewContext, type VideoViewMode } from '@open-artifact/motion-core';
+import { buildVideoViewContext, playSeconds, type VideoViewContext, type VideoViewMode } from '@openartifactsai/motion-core';
 
 export interface ViewInputs {
   panel: string | null;

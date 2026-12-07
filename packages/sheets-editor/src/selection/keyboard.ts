@@ -1,5 +1,5 @@
 import type { GridLayout, LayoutView } from '../grid/layout.ts';
-import type { SharedCellFormat } from '@open-artifact/sheets-core';
+import type { SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { AxesToShow, CellPosition, SelectionKind, SelectionToRead } from './model.ts';

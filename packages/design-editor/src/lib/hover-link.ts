@@ -3,7 +3,7 @@
  * is hovered: the address of the nearest `<a href>` at or above it.
  */
 
-import { attributeValue, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { attributeValue, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 
 /** The address of the link `tid` is in, or `null`. */
 export function linkAround(model: TemplateModel, tid: number): string | null {

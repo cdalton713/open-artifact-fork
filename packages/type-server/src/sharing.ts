@@ -29,11 +29,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
-import { OpenArtifactError, type ShareRequest, type ShareRole, type ShareView } from '@open-artifact/protocol';
-import { SHARING_FILE, WorkspaceDirectory, readSharingState } from '@open-artifact/protocol/workspace-files';
-import type { Role, Viewer } from '@open-artifact/runtime/capabilities';
-import { ASK_AGENT_ROUTES, isOwnerOnlyRoute, roleMay, type RoleOptions } from '@open-artifact/runtime/roles';
-import { LanNetwork, isTailnet, lanAddresses } from '@open-artifact/server-sdk/lan';
+import { OpenArtifactsError, type ShareRequest, type ShareRole, type ShareView } from '@openartifactsai/protocol';
+import { SHARING_FILE, WorkspaceDirectory, readSharingState } from '@openartifactsai/protocol/workspace-files';
+import type { Role, Viewer } from '@openartifactsai/runtime/capabilities';
+import { ASK_AGENT_ROUTES, isOwnerOnlyRoute, roleMay, type RoleOptions } from '@openartifactsai/runtime/roles';
+import { LanNetwork, isTailnet, lanAddresses } from '@openartifactsai/server-sdk/lan';
 import { HttpError, isFramedNavigation, readBody, send, sendFrameDenied } from './http.ts';
 
 export { SHARING_FILE };
@@ -169,7 +169,7 @@ export class SharingFile {
     try {
       this.files.resolve(SHARING_FILE);
     } catch (error) {
-      if (error instanceof OpenArtifactError && error.code === 'not_granted') throw new HttpError(403, error.code, error.message);
+      if (error instanceof OpenArtifactsError && error.code === 'not_granted') throw new HttpError(403, error.code, error.message);
       throw error;
     }
   }
@@ -264,7 +264,7 @@ export class SharingFile {
 /* What a role may do                                                         */
 /* -------------------------------------------------------------------------- */
 
-/** The role table lives in `@open-artifact/runtime/roles` (a cloud host decides with it too); re-exported here. */
+/** The role table lives in `@openartifactsai/runtime/roles` (a cloud host decides with it too); re-exported here. */
 export { roleMay, type RoleOptions };
 
 /** Throws `not_writer` (403) when the role may not make this call. */
@@ -284,7 +284,7 @@ export function assertRoleMay(viewer: Viewer, route: string, method: string, opt
 /* The server side                                                            */
 /* -------------------------------------------------------------------------- */
 
-/** What sharing needs of an open artifact (the server's `OpenArtifact`). */
+/** What sharing needs of an open artifact (the server's `OpenArtifacts`). */
 export interface ShareTarget {
   readonly id: string;
   readonly root: string;

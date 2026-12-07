@@ -1,4 +1,4 @@
-import type { DecimalSignName, SheetId } from '@open-artifact/sheets-core';
+import type { DecimalSignName, SheetId } from '@openartifactsai/sheets-core';
 import type { CellPosition } from '../selection/model.ts';
 import type { FormulaToken, StoredFormulaToken } from './tokenizer.ts';
 import { tokenizeFormulaText, upperCaseAsciiLetters, isSignToken } from './tokenizer.ts';

@@ -8,7 +8,7 @@
  * reading order: the interactive ones when the design has any, else all.
  */
 
-import { boardsOnPage, notesOnPage, pageOf, type BoardEntry, type Canvas } from '@open-artifact/design-core';
+import { boardsOnPage, notesOnPage, pageOf, type BoardEntry, type Canvas } from '@openartifactsai/design-core';
 import type { DesignAnchor } from './comment-anchors.ts';
 
 /** One page's screens. */

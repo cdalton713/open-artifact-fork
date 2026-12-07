@@ -1,6 +1,6 @@
 /**
- * The Python host (`main.py`) against a real daemon in a temporary `OPEN_ARTIFACT_HOME`, through
- * `open-artifact harness --stdio`: it says hello, attaches its session, lists the tools, makes an artifact with
+ * The Python host (`main.py`) against a real daemon in a temporary `OPEN_ARTIFACTS_HOME`, through
+ * `open-artifacts harness --stdio`: it says hello, attaches its session, lists the tools, makes an artifact with
  * quickstart and publish (answering the `host.open` that comes while publish waits), keeps its session when the
  * daemon goes away and comes back (`bridge.state`, `bridge.reattached`), and answers the page's request
  * (`wake.deliver`) as a turn from the owner.
@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { api, readDaemon } from '@open-artifact/harness-kit';
+import { api, readDaemon } from '@openartifactsai/harness-kit';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
@@ -106,9 +106,9 @@ describe('the Python host against a real daemon', { skip: skip ?? false }, () =>
   /** Bundles the daemon from source, as examples/harness-node does, and sets up a home with one type. */
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'oa-harness-stdio-'));
-    bin = join(dir, 'open-artifact.mjs');
+    bin = join(dir, 'open-artifacts.mjs');
     buildSync({
-      entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifact.ts')],
+      entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifacts.ts')],
       outfile: bin,
       bundle: true,
       platform: 'node',
@@ -127,14 +127,14 @@ describe('the Python host against a real daemon', { skip: skip ?? false }, () =>
     mkdirSync(join(dir, 'work'));
     env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: join(dir, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: join(dir, 'types'),
-      OPEN_ARTIFACT_BUILTIN_TYPES: join(dir, 'builtin'),
-      OPEN_ARTIFACT_DAEMON_BIN: bin,
-      OPEN_ARTIFACT_PORT: '0',
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WAKE_MERGE_MS: '20',
+      OPEN_ARTIFACTS_HOME: join(dir, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: join(dir, 'types'),
+      OPEN_ARTIFACTS_BUILTIN_TYPES: join(dir, 'builtin'),
+      OPEN_ARTIFACTS_DAEMON_BIN: bin,
+      OPEN_ARTIFACTS_PORT: '0',
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
       PYTHONDONTWRITEBYTECODE: '1',
     };
   });
@@ -184,7 +184,7 @@ describe('the Python host against a real daemon', { skip: skip ?? false }, () =>
 
     const ready = await Promise.race([lineOf('ready'), died]);
     const url = ready.slice('ready '.length);
-    assert.match(url, /^open-artifact:\/\/artifact\//);
+    assert.match(url, /^open-artifacts:\/\/artifact\//);
     assert.match(await lineOf('state'), /^state connected/);
     assert.match(await lineOf('connected'), /^connected protocol=1 daemon=/);
     assert.match(await lineOf('attached'), /^attached py-1 inbox=0/);
@@ -194,11 +194,11 @@ describe('the Python host against a real daemon', { skip: skip ?? false }, () =>
 
     // The daemon goes away: the bridge says so, starts it again, attaches the session again and says that too.
     const mark = lines.length;
-    const old = await readDaemon(env.OPEN_ARTIFACT_HOME);
+    const old = await readDaemon(env.OPEN_ARTIFACTS_HOME);
     process.kill(old.pid, 'SIGTERM');
     await Promise.race([lineOf('state disconnected', 15_000, mark), died]);
     assert.match(await Promise.race([lineOf('reattached', 45_000, mark), died]), /^reattached py-1 inbox=0/);
-    const state = await readDaemon(env.OPEN_ARTIFACT_HOME);
+    const state = await readDaemon(env.OPEN_ARTIFACTS_HOME);
     assert.notEqual(state.pid, old.pid, 'a new daemon');
 
     // The page's "Ask": the daemon wakes the owner session, live through the bridge.

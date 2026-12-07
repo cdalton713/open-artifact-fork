@@ -7,7 +7,7 @@
  * Pure: unit-tested without a DOM.
  */
 
-import type { ElementType } from '@open-artifact/whiteboard-core';
+import type { ElementType } from '@openartifactsai/whiteboard-core';
 
 /** The gerund of the leading verb of a request, by verb. */
 export const ASK_VERB_GERUNDS: Readonly<Record<string, string>> = {

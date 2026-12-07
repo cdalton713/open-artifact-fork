@@ -1,15 +1,15 @@
-import type { Harness, OpenRequest } from '@open-artifact/harness-kit';
+import type { Harness, OpenRequest } from '@openartifactsai/harness-kit';
 import type { IpcMainInvokeEvent } from 'electron';
 import type { BlockedRequest, DesktopIpc, DesktopQuestion, DesktopState, LibraryChange, PageCommand, SettingsSnapshot } from './contracts.ts';
 import { errorInfo, objectOf } from './errors.ts';
 import { ipcHandlers } from './ipc.ts';
 import type { MenuType } from './menu.ts';
 /**
- * Open Artifact Desktop: one window with a sidebar, a tab bar and the home page (the window's own React page,
+ * Open Artifacts Desktop: one window with a sidebar, a tab bar and the home page (the window's own React page,
  * renderer/), and one `WebContentsView` per artifact.
  *
- * The app is a host with no agent: it connects with `createHarness({ harness: 'open-artifact-desktop' })`, attaches no
- * session and registers no `wake`. It carries its own runtime (`resources/runtime`, the `@open-artifact/cli` folder)
+ * The app is a host with no agent: it connects with `createHarness({ harness: 'open-artifacts-desktop' })`, attaches no
+ * session and registers no `wake`. It carries its own runtime (`resources/runtime`, the `@openartifactsai/cli` folder)
  * and the kit starts the daemon with this app's executable and ELECTRON_RUN_AS_NODE=1, detached, so the daemon outlives
  * the app (other agent apps share it) and no Node.js needs to be installed. The daemon's token stays in this process:
  * the home page's library calls come here over the preload's bridge and are answered with it (`library.ts`).
@@ -29,16 +29,20 @@ import type { MenuType } from './menu.ts';
  *
  * One app runs per profile (Electron's single-instance lock, on its userData folder): a second start hands its
  * arguments to it and exits 0; the one running comes to the front and opens what they ask (`--open`, links).
- * `open-artifact://artifact/<id>` links (`links.ts`) come from the start's arguments, macOS's `open-url` and a second
- * start; the app never registers itself for the scheme.
+ * `open-artifacts://artifact/<id>` links (`links.ts`; `open-artifact://`, of before the rename, too) come from the
+ * start's arguments, macOS's `open-url` and a second start; the app never registers itself for the scheme.
  *
- *   electron . --home <dir> --port <n> [--open <artifact id>]… [open-artifact://artifact/<id>]…
+ * What an app updated from before the rename (0.19.x) left under the old names (Electron's folder, the keychain item of
+ * its sign-ins, the partitions, the install folder of "install as app") is taken over at start (`legacy.ts`).
+ *
+ *   electron . --home <dir> --port <n> [--open <artifact id>]… [open-artifacts://artifact/<id>]…
  *              [--test-mode --devtools-port <n> [--locale en|zh] [--theme light|dark] [--thumbnails] [--offline]]
  */
-import { createHarness, readDaemon, runtimeInfo } from '@open-artifact/harness-kit';
-import { thumbnailStamp } from '@open-artifact/library-page/library';
-import { LIBRARY_ROUTES } from '@open-artifact/protocol';
+import { createHarness, readDaemon, runtimeInfo } from '@openartifactsai/harness-kit';
+import { thumbnailStamp } from '@openartifactsai/library-page/library';
+import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
@@ -49,21 +53,42 @@ import { daemonHostGone, daemonHostLive } from './daemon-host.ts';
 import { desktopPage, rendererUrl } from './development.ts';
 import { Downloads } from './downloads.ts';
 import { libraryDefaultFolder, newArtifactFolder } from './folders.ts';
-import { TabHistory } from './history.ts';
+import { TabHistory, folderOfEntry, homeEntry, tabOfEntry } from './history.ts';
 import { macosOps } from './installed-apps-macos.ts';
 import { installDirOf, InstalledApps } from './installed-apps.ts';
-import { createArg, idArg, libraryClient, patchArg } from './library.ts';
+import { adoptLegacyPartitions, adoptLegacyUserData, legacyInstallDirOf, useSafeStorageName } from './legacy.ts';
+import {
+  createArg,
+  etagArg,
+  folderCreateArg,
+  folderDeleteArg,
+  folderIdArg,
+  folderNameArg,
+  folderPatchArg,
+  idArg,
+  libraryClient,
+  linkArg,
+  folderRouteArg,
+  moveOptionsArg,
+  moveSubjectArg,
+  patchArg,
+  placeArg,
+  settingsCallArg,
+  settingsRouteArg,
+} from './library.ts';
 import { linkedArtifact, opensOf } from './links.ts';
 import { blockedWhileOverlay, describeMenu, menuTemplate, templateCommands } from './menu.ts';
 import { moveArtifact } from './move.ts';
 import { openExternal as openExternalLink } from './external.ts';
 import { OriginAllowlist } from './navigation.ts';
+import { AgentApps, agentsEnv, noticeDue } from './agent-apps.ts';
 import { Notice } from './notice.ts';
 import { blockOffline } from './offline.ts';
 import { bundleOfExecutable, daemonEnv, daemonOnDefaultPort, resolveProfile } from './profile.ts';
 import { RuntimeUpdates } from './runtime.ts';
 import { Servers } from './servers.ts';
 import { Service } from './service.ts';
+import { squirrelCommand, squirrelEvent } from './squirrel.ts';
 import { CHOICES, chromiumLang, Settings, validSetting } from './settings.ts';
 import { HOME_TAB, PARTITION, SERVER_PARTITION, SITE_TAB, Tabs, unsavedOf } from './tabs.ts';
 import { CAPTURE_PARTITION, Photographer, registerThumbnailScheme, serveThumbnails } from './thumbnails.ts';
@@ -82,7 +107,23 @@ const JPEG_MAX = 4 << 20;
 
 const log = (line: string) => console.log(`[desktop] ${line}`);
 
-// ---- the profile, before anything else ----
+// ---- the Windows installer's events, before anything else: answered, then the app quits (squirrel.ts) ----
+
+const installerEvent = squirrelEvent(process.argv.slice(1));
+if (installerEvent) {
+  const command = squirrelCommand(installerEvent, process.execPath);
+  if (command) {
+    await new Promise<void>((done) => {
+      const child = spawn(command.program, command.args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => done());
+      child.on('close', () => done());
+    });
+  }
+  app.exit(0);
+  process.exit(0);
+}
+
+// ---- the profile ----
 
 const profile = resolveProfile({ argv: process.argv.slice(1), env: process.env, packaged: app.isPackaged });
 if (profile.problems.length) {
@@ -96,13 +137,33 @@ if (profile.paths) {
   app.setPath('sessionData', profile.paths.sessionData);
   app.setAppLogsPath(profile.paths.logs);
   app.setPath('crashDumps', profile.paths.crashDumps);
+} else {
+  // The person's run: Electron's default folder, `~/Library/Application Support/Open Artifacts`, worked out here (asking
+  // Electron would make it) and set, so that nothing follows the app's name to another one (`useSafeStorageName`
+  // below may name the app as before until it is ready). The folder of before the rename is renamed to it first
+  // (`legacy.ts`), before the lock, the settings or a session opens it.
+  const choice = adoptLegacyUserData(join(app.getPath('appData'), app.name));
+  if (choice.outcome !== 'new') log(`Electron's folder: ${choice.outcome} ${choice.userData}${choice.detail ? ` (${choice.detail})` : ''}`);
+  mkdirSync(choice.userData, { recursive: true });
+  app.setPath('userData', choice.userData);
+  app.setPath('sessionData', choice.userData);
 }
 // One app per profile: Electron's lock is its userData folder's (`<home>/desktop/user-data` for a development or test
 // run, and a shared development run's, so two homes never meet). A second start hands its arguments to the one running and leaves.
+// An app of before the rename that still runs in its own folder (`legacy-running`) holds this lock: the start goes to it.
 if (!app.requestSingleInstanceLock({ argv: process.argv.slice(1) })) {
   console.log('[desktop] another instance runs for this profile: its arguments were handed to it');
   app.exit(0);
   process.exit(0);
+}
+// The sessions' data of before the rename: the partitions' folders take the new names, and the keychain item the
+// cookies were encrypted with stays the one they were made with (`legacy.ts`). Before ready, before any session opens.
+{
+  const sessionData = app.getPath('sessionData');
+  const partitions = adoptLegacyPartitions(sessionData);
+  for (const line of partitions.moved) log(`partition renamed: ${line}`);
+  for (const line of partitions.failed) log(`partition not renamed: ${line}`);
+  useSafeStorageName(app, sessionData, log);
 }
 
 // ---- what asks to open an artifact: the start's arguments, macOS's open-url, a second start ----
@@ -118,7 +179,7 @@ function takeArgs(argv: readonly string[], from: string) {
   for (const link of refused) log(`link refused (${from}): ${link.slice(0, 200)}`);
   for (const ref of refs) receive(ref, from);
 }
-/** A link from macOS (`open-url`), or test mode's command: `open-artifact://artifact/<id>` only. */
+/** A link from macOS (`open-url`), or test mode's command: `open-artifacts://artifact/<id>` only. */
 function takeLink(url: unknown, from = 'open-url') {
   const id = linkedArtifact(url);
   if (!id) {
@@ -209,7 +270,7 @@ function settingsView(): SettingsSnapshot {
     /** Where new artifacts go: the folder chosen here (empty: the library's own default, `libraryFolder`). */
     artifactsFolder: settings.get('artifactsFolder'),
     libraryFolder: libraryDefaultFolder(profile.home, { workspace: profile.workspace }),
-    /** The profile folder (the Open Artifact home) and the versions, for the Advanced section. */
+    /** The profile folder (the Open Artifacts home) and the versions, for the Advanced section. */
     home: profile.home,
     versions: { app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, runtime: carriedVersion },
   };
@@ -248,11 +309,21 @@ async function start() {
   if (profile.testMode && process.platform === 'darwin') app.dock?.hide();
   // A development run shows the app's icon in the Dock, not Electron's (a packaged app carries its own .icns).
   else if (!profile.packaged && process.platform === 'darwin') app.dock?.setIcon(join(here, 'icon.png'));
+  // Elsewhere About is a panel of Electron's (Help ▸ About), which shows only what it is given: the macOS one reads the
+  // package's Info.plist.
+  if (process.platform !== 'darwin') {
+    app.setAboutPanelOptions({
+      applicationName: 'Open Artifacts',
+      applicationVersion: app.getVersion(),
+      credits: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
+      iconPath: join(here, 'icon.png'),
+    });
+  }
   // The look of every page (the window's, the views', their frames'): a test run's switch, else the setting.
   nativeTheme.themeSource = themeSource();
 
   const info = runtimeInfo(runtimeDir);
-  if (!info?.version) throw new Error(`No Open Artifact runtime in ${runtimeDir}: run npm run build in apps/desktop.`);
+  if (!info?.version) throw new Error(`No Open Artifacts runtime in ${runtimeDir}: run npm run build in apps/desktop.`);
   carriedVersion = info.version;
 
   // A daemon already runs for this home: a development or test run must not connect to one on 4800.
@@ -291,11 +362,12 @@ async function start() {
     height: 820,
     minWidth: 720,
     minHeight: 480,
-    title: 'Open Artifact',
+    title: 'Open Artifacts',
     show: !profile.testMode,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
+    // The title bar's and the taskbar's icon on Windows and Linux (Electron's own otherwise); macOS takes the package's.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { icon: join(here, 'icon.png') }),
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       sandbox: true,
@@ -310,7 +382,12 @@ async function start() {
   window.webContents.on('will-navigate', (event, url) => {
     if (!development || !page.matches(url)) event.preventDefault();
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // A new window is never opened. The page's own links out (`target="_blank"`: a share's Open, a site's sign-in page,
+  // the release notes) take the one external-link exit, which refuses what is not http(s).
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
   // The thumbnail scheme before the page: a page knows only the schemes its session handled when it loaded.
   let harness: Harness;
@@ -326,7 +403,7 @@ async function start() {
   await window.loadURL(page.url);
 
   const allowlist = new OriginAllowlist();
-  const t = wordsFor(locale);
+  const t = wordsFor(locale, process.platform);
   // The "saved" notice over the views, and the downloads that end in it.
   let downloads: Downloads;
   const notice = new Notice({
@@ -351,7 +428,7 @@ async function start() {
   /** The daemon's `host.open` with no session: an agent's open handed to this app ("open agents' artifacts here"). */
   let showOpen: (request: OpenRequest) => Promise<boolean> = async () => false;
   harness = await createHarness({
-    harness: 'open-artifact-desktop',
+    harness: 'open-artifacts-desktop',
     // The runtime this app carries; updates are offered, never installed without the person (a later stage). A shared
     // development run (`--shared-home`) names none: the person's daemon is used as it runs (never replaced by this
     // checkout's), one is started from the runtimes their agents' apps registered, and this checkout's runtime, which
@@ -361,7 +438,7 @@ async function start() {
     daemon: {
       env: daemonEnv(process.env, profile), timeoutMs: 60_000,
       // A development run uses this checkout even when another compatible runtime has a higher version.
-      ...(development && !profile.sharedHome ? { bin: join(runtimeDir, 'scripts', 'open-artifact.mjs') } : {}),
+      ...(development && !profile.sharedHome ? { bin: join(runtimeDir, 'scripts', 'open-artifacts.mjs') } : {}),
     },
     // Views of its own (`view.open` gives a ticket only to `embed: 'view'`); a remote type's page is not shown yet.
     embed: { origins: [], mode: 'view', remote: 'deny' },
@@ -404,7 +481,7 @@ async function start() {
       return { running: view.running, carried: view.carried, available: view.available };
     },
     // Test mode's --offline asks nowhere, as nothing else of the app reaches past this computer then.
-    sources: profile.offline ? null : releaseNotesSources(process.env.OPEN_ARTIFACT_RELEASE_NOTES),
+    sources: profile.offline ? null : releaseNotesSources(process.env.OPEN_ARTIFACTS_RELEASE_NOTES),
   });
 
   /** The daemon's origin and the page origins it lists; refused when a development build reached a daemon on 4800. */
@@ -428,6 +505,10 @@ async function start() {
 
   const history = new TabHistory(HOME_TAB);
   let travelling = false;
+  /** The library folder the home tab shows (null: the top level), as its page says: part of the home tab's entries. */
+  let homeFolder: string | null = null;
+  /** A tab's entry in back and forward: the home tab's with its folder. */
+  const entryOf = (tab: string) => (tab === HOME_TAB ? homeEntry(HOME_TAB, homeFolder) : tab);
   let tabs: Tabs;
   /** The menu bar's types (File ▸ New) and what it was last built for; it is built once the commands are there. */
   let menuTypes: MenuType[] = [];
@@ -453,8 +534,8 @@ async function start() {
     if (window.isDestroyed()) return;
     // Back and forward follow every tab the person goes to, and forget the ones that closed.
     const open = new Set([HOME_TAB, ...tabs.tabs.keys()]);
-    for (const id of new Set(history.entries)) if (!open.has(id)) history.remove(id, HOME_TAB);
-    if (!travelling) history.visit(tabs.current);
+    for (const entry of new Set(history.entries)) if (!open.has(tabOfEntry(entry))) history.remove(entry, HOME_TAB);
+    if (!travelling) history.visit(entryOf(tabs.current));
     window.webContents.send('desktop:state', snapshot());
     notice.raise();
     refreshMenu();
@@ -473,7 +554,7 @@ async function start() {
     },
     // The Shell's own close asks as the bar's close does.
     requestClose: (id: string) => requestClose(id),
-    // A folder moved or renamed outside Open Artifact: the daemon's `folderMissing`.
+    // A folder moved or renamed outside Open Artifacts: the daemon's `folderMissing`.
     folderGone: async (id) => {
       try {
         const record = await library.record(id);
@@ -625,11 +706,17 @@ async function start() {
   });
   const travel = (to: string | null) => {
     if (to === null) return false;
+    const tab = tabOfEntry(to);
     travelling = true;
     try {
-      tabs.select(to);
+      tabs.select(tab);
     } finally {
       travelling = false;
+    }
+    // An entry of the home tab: its page goes to the folder it showed then (or the top level).
+    if (tab === HOME_TAB) {
+      homeFolder = folderOfEntry(to);
+      if (!window.isDestroyed()) window.webContents.send('desktop:command', { name: 'open-folder', arg: { id: homeFolder } } satisfies PageCommand);
     }
     send();
     return true;
@@ -668,8 +755,35 @@ async function start() {
       );
     return id;
   };
+  /** To the window's page: the library changed (its list, its types or its folders), or the connection did. */
   const libraryEvent = (event: LibraryChange) => {
     if (!window.isDestroyed()) window.webContents.send('desktop:library', event);
+  };
+  /**
+   * Where a folder's sends stand: the daemon sends `folders/progress` to its Library event stream only, so this process
+   * reads that stream while connected and passes each one to the page. A stream that ends is read again after a pause.
+   */
+  let progress: AbortController | null = null;
+  const watchFolderProgress = () => {
+    progress?.abort();
+    const controller = new AbortController();
+    progress = controller;
+    const run = async () => {
+      while (!controller.signal.aborted) {
+        try {
+          await library.folderProgress((event) => libraryEvent(event), controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          log(`folder progress: ${errorInfo(error).message}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    };
+    void run();
+  };
+  const stopFolderProgress = () => {
+    progress?.abort();
+    progress = null;
   };
 
   // ---- the servers (sites) this computer is connected to: the daemon's settings, read and changed here ----
@@ -715,6 +829,10 @@ async function start() {
     } else if (event.type === 'types/changed') {
       libraryEvent({ type: event.type });
       void refreshTypes();
+    } else if (event.type === 'folders/changed') {
+      // A folder made, renamed, pinned, moved or deleted: the page reads the folders again (the sidebar's pinned ones
+      // are the page's store's).
+      libraryEvent({ type: event.type });
     } else if (event.type === 'runtime/update') {
       log(`runtime/update ${JSON.stringify({ current: event.current, available: event.available, installed: event.installed })}`);
       runtime.event();
@@ -728,6 +846,7 @@ async function start() {
         if (!ok) return;
         tabs.setConnected(true);
         libraryEvent({ type: 'connected' });
+        watchFolderProgress();
         void refreshTypes();
         servers.start();
       });
@@ -735,6 +854,7 @@ async function start() {
     } else {
       tabs.setConnected(false, { stopped: state === 'stopped' });
       libraryEvent({ type: 'disconnected' });
+      stopFolderProgress();
       servers.stop();
       void servers.refresh();
       void runtime.refresh();
@@ -789,6 +909,19 @@ async function start() {
   });
   handle('desktop:overlay', (on) => {
     tabs.setOverlay(on === true);
+    return true;
+  });
+  // The library folder the home tab's page shows: an entry of back and forward (opening a folder, its path's links).
+  handle('desktop:home-folder', (id) => {
+    let folder: string | null;
+    try {
+      folder = placeArg(id);
+    } catch {
+      return false;
+    }
+    if (folder === homeFolder) return true;
+    homeFolder = folder;
+    send();
     return true;
   });
   // The look and the language: the look applies at once (every view follows `nativeTheme`), the language when the app
@@ -956,7 +1089,10 @@ async function start() {
     return out;
   });
   answer('library:restore', (trash) => library.restore(trash));
+  // A copy of an artifact shared to the web, where the daemon puts new ones; the page opens it as a card opens one.
+  answer('library:import-link', (url) => library.importLink(linkArg(url)));
   answer('library:create', async (request) => {
+    // `folderId`: the library folder the page shows, which the new artifact is filed in (its files go where they would).
     const asked = createArg(request);
     // Under the folder chosen in Settings, named as the daemon would name it; else where the daemon puts new ones.
     const base = settings.get('artifactsFolder');
@@ -979,6 +1115,19 @@ async function start() {
     clipboard.writeText(text);
     return true;
   });
+  // The library's folders: every argument checked here (ids, names, the fields of a change), the daemon's refusals
+  // passed on with their codes, which the page says in its own words.
+  answer('library:folders', () => library.folders.list());
+  answer('library:folders.create', (name, parentId, options) => library.folders.create(folderNameArg(name), placeArg(parentId), folderCreateArg(options)));
+  answer('library:folders.update', (id, patch, etag) => library.folders.update(folderIdArg(id), folderPatchArg(patch), etagArg(etag)));
+  answer('library:folders.delete', (id, options) => library.folders.remove(folderIdArg(id), folderDeleteArg(options)));
+  answer('library:folders.move', (what, to, from, options) =>
+    library.folders.move(moveSubjectArg(what), placeArg(to), from === undefined ? undefined : placeArg(from), moveOptionsArg(options)),
+  );
+  // A folder's suggestions and sharing: only `FOLDER_ROUTES`, with the daemon's token.
+  answer('library:folders.call', (route, init) => library.folderCall(folderRouteArg(route), settingsCallArg(init)));
+  // The home page's settings view: only its table's routes, never the runtime's update (this app's own to run).
+  answer('library:settings', (route, init) => library.settings(settingsRouteArg(route), settingsCallArg(init)));
 
   // ---- the commands: what the menu bar, the cards' and the sidebar's menus run, each by name ----
 
@@ -1024,6 +1173,19 @@ async function start() {
     });
     return picked.canceled ? null : (picked.filePaths[0] ?? null);
   };
+  /**
+   * Folders the person picks, several at once, with the system's dialog; in test mode no dialog is shown: every path the
+   * test gave beforehand (`test.pickNext`) is picked.
+   */
+  const pickMany = async (title: string) => {
+    if (profile.testMode) {
+      const given = picks.splice(0);
+      log(`choose folders (test mode: ${given.length ? `the test's ${given.join(', ')}` : 'no dialog'})`);
+      return given;
+    }
+    const picked = await dialog.showOpenDialog(window, { title, properties: ['openDirectory', 'createDirectory', 'multiSelections'] });
+    return picked.canceled ? [] : picked.filePaths;
+  };
   /** Waits (up to `ms`) until the tab of `id` has nothing unsaved; false when it still has. */
   const savedNow = async (id: string, ms = 10_000) => {
     const deadline = Date.now() + ms;
@@ -1059,6 +1221,48 @@ async function start() {
     return { id: made.id };
   };
 
+  // ---- Agent plugins (the window's page of that name): the carried `agents`, each argument checked against its list ----
+  const agents = new AgentApps({
+    runtimeDir,
+    profile,
+    // Test mode: the engine looks at no Applications folder, no system command-line folder and no login shell of this
+    // computer's, only what the test gives it (`OPEN_ARTIFACTS_AGENTS_*`) and the throwaway HOME.
+    env: agentsEnv(process.env, profile.testMode),
+    pick: (purpose) => pick(undefined, { title: t(purpose === 'project' ? 'agents.pickProject' : 'agents.pickGlobal') }),
+    pickMany: () => pickMany(t('agents.pickProjects')),
+    reveal: (path) => system.reveal(path),
+    // The clipboard is the person's: test mode only logs what would go there.
+    copy: (text) => {
+      log(`agents: copy ${text.length} characters${profile.testMode ? ` (test mode: not copied): ${JSON.stringify(text.slice(0, 400))}` : ''}`);
+      if (!profile.testMode) clipboard.writeText(text);
+      return true;
+    },
+    openExternal,
+    log,
+    onChange: (view) => {
+      if (!window.isDestroyed()) window.webContents.send('desktop:agents', view);
+    },
+  });
+  handle('desktop:agents', async (refresh) => (refresh === true ? agents.open() : agents.view()));
+  answer('desktop:agents-do', (request) => agents.do(request));
+  window.on('focus', () => agents.focused());
+  /**
+   * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
+   * new name here, says so once (the notice's button opens the Agent plugins page). Nothing is installed by itself.
+   */
+  const agentsNotice = async () => {
+    await agents.refresh();
+    if (!agents.report || agents.closed) return;
+    const version = app.getVersion();
+    const count = noticeDue(settings.get('agentsNoticeVersion'), version, agents.report);
+    settings.set('agentsNoticeVersion', version);
+    if (!count) return;
+    await notice.say({
+      message: t(count === 1 ? 'agents.notice.one' : 'agents.notice.many', { count: String(count) }),
+      action: { label: t('agents.notice.open'), run: () => toPage('agents') },
+    });
+  };
+
   const commands = {
     'open-url': undefined as ((url?: unknown) => boolean) | undefined,
     about: () => {
@@ -1067,9 +1271,12 @@ async function start() {
       return true;
     },
     settings: () => (toPage('settings'), true),
+    agents: () => (toPage('agents'), true),
     // "Install as app" of an artifact (the one named, else the one in front): the window's dialog asks the rest.
     'install-app': (arg: unknown) => (toPage('install-app', { id: artifactArg(arg) }), true),
     'new-dialog': () => (toPage('new-dialog'), true),
+    // "Import from Link…": the home page's own dialog, on the home tab.
+    'import-link': () => (toPage('import-link'), true),
     'open-folder': async (arg: unknown) => {
       const folder = await pick(arg, { title: t('menu.openFolder') });
       if (!folder) return null;
@@ -1163,7 +1370,7 @@ async function start() {
     'next-tab': () => travel(tabs.neighbour(1)),
     logs: () => service.openLogs(),
     'check-updates': () => {
-      toPage('settings');
+      toPage('settings', { section: 'service' });
       if (!appUpdates.view().unavailable) void appUpdates.check();
       return true;
     },
@@ -1183,7 +1390,7 @@ async function start() {
   };
   /** Commands that need an artifact in front, and those that need the daemon. */
   const NEEDS_ARTIFACT = new Set(['reveal', 'move', 'close-tab', 'reload', 'install-app']);
-  const NEEDS_DAEMON = new Set(['new-dialog', 'open-folder', 'import', 'reveal', 'move', 'relocate', 'doctor']);
+  const NEEDS_DAEMON = new Set(['new-dialog', 'import-link', 'open-folder', 'import', 'reveal', 'move', 'relocate', 'doctor']);
   const enabled = (name: string) => {
     if (tabs.overlay && blockedWhileOverlay(name)) return false;
     if (NEEDS_ARTIFACT.has(name) && !currentArtifact()) return false;
@@ -1208,7 +1415,7 @@ async function start() {
     const key = JSON.stringify([currentArtifact() !== null, harness.connected, tabs.overlay, menuTypes.map((type) => [type.id, type.title])]);
     if (!force && key === menuKey) return;
     menuKey = key;
-    const template = menuTemplate({ t, types: menuTypes, run: fromMenu, enabled, appName: 'Open Artifact' });
+    const template = menuTemplate({ t, types: menuTypes, run: fromMenu, enabled, appName: 'Open Artifacts' });
     for (const name of templateCommands(template)) if (!name.startsWith('new:') && !Object.hasOwn(commands, name)) log(`menu: no command ${name}`);
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
@@ -1228,11 +1435,14 @@ async function start() {
   // (`InstallAppDialog.tsx`, from a card's menu, a sidebar row's, a tab's, or File → Install as App…) asks the state
   // when it opens and makes these calls. ----
   const installDir = installDirOf(homedir());
+  // The install folder of before the rename: the apps installed there stay there, and are managed there (`legacy.ts`).
+  const legacyInstallDirs = [legacyInstallDirOf(installDir)];
   /** Test mode: a step an install, uninstall or rebuild waits at until the test lets it go (`test.appsHold`). */
   let appsHold: { step: string; released: Promise<void>; release(): void } | null = null;
   const installedApps = new InstalledApps({
     home: profile.home,
     installDir,
+    legacyDirs: legacyInstallDirs,
     template: {
       bundlePath: app.isPackaged ? (bundleOfExecutable(process.execPath) ?? '') : '',
       executable: process.execPath,
@@ -1244,6 +1454,7 @@ async function start() {
     // The Trash is the Finder's (`shell.trashItem`); test mode never calls it (`macosOps` removes the test's own package).
     ops: macosOps({
       installDir,
+      legacyInstallDirs,
       iconsDir: join(process.resourcesPath ?? appRoot, 'app-icons'),
       testMode: profile.testMode,
       log,
@@ -1404,7 +1615,7 @@ async function start() {
   // else is left to itself.
   if (harness.connected) {
     const host = await daemonHostLive(profile.home, harness).catch(() => null);
-    if (host && daemonHostGone(host, installDir)) {
+    if (host && daemonHostGone(host, [installDir, ...legacyInstallDirs])) {
       log(`daemon ${host.pid} runs from files that are gone (${host.paths.join(', ')}): restarted`);
       await service.restart().catch((error: unknown) => log(`daemon restart: ${errorInfo(error).message ?? error}`));
     }
@@ -1415,9 +1626,11 @@ async function start() {
   void runtime.refresh();
   // The page asked before the connection was there: now it can list the library.
   if (harness.connected) libraryEvent({ type: 'connected' });
+  if (harness.connected) watchFolderProgress();
   if (harness.connected) void refreshTypes();
   if (harness.connected) servers.start();
   appUpdates.start();
+  void agentsNotice().catch((error: unknown) => log(`agents: notice: ${errorInfo(error).message ?? error}`));
 
   window.on('closed', () => app.quit());
   app.on('before-quit', (event) => {
@@ -1428,8 +1641,10 @@ async function start() {
       return;
     }
     quitAllowed = true;
+    stopFolderProgress();
     service.close();
     runtime.close();
+    agents.close();
     appUpdates.close();
     photographer.closeAll();
     notice.close();

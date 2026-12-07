@@ -1,4 +1,4 @@
-import type { ColumnPoint, DecimalSignName, ErrorValue, RowPoint, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnPoint, DecimalSignName, ErrorValue, RowPoint, SheetId } from '@openartifactsai/sheets-core';
 import type { ReferenceOnSheet } from '../references.ts';
 import { findFormulaReferences, referencesWithNamedRangesExpanded } from '../references.ts';
 import { errorCellsOfSheet, isErrorsOfferBlocked, errorsOfferShown } from './errors-offer.ts';

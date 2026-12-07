@@ -5,7 +5,7 @@
  * one is refused.
  */
 
-import { shrinkFailureMessage } from '@open-artifact/editor-kit/video-shrink';
+import { shrinkFailureMessage } from '@openartifactsai/editor-kit/video-shrink';
 
 /** Videos one drop or paste adds. */
 export const VIDEOS_PER_DROP = 4;

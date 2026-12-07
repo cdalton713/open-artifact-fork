@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DiskDoc, DocState } from '@open-artifact/docs-core';
-import type { DocCallAnswer, DocFrame, DocSessionResponse, DocTabFrame, DocTabResponse } from '@open-artifact/runtime/doc-api';
-import { createTypeServer, type TypeServer } from '@open-artifact/type-server';
+import type { DiskDoc, DocState } from '@openartifactsai/docs-core';
+import type { DocCallAnswer, DocFrame, DocSessionResponse, DocTabFrame, DocTabResponse } from '@openartifactsai/runtime/doc-api';
+import { createTypeServer, type TypeServer } from '@openartifactsai/type-server';
 import { type DocTransport, type ShadowCause, TabSync } from '../src/sync/tab-sync.ts';
 import type { TabWal } from '../src/sync/wal.ts';
 
@@ -60,7 +60,7 @@ const SECRET = 'test-secret';
 
 /** `more` is the markdown of tabs after the first. */
 export async function startDocServer(markdown: string, more: string[] = []): Promise<DocServer> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-docs-editor-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-docs-editor-'));
   const root = join(dir, 'Notes');
   const server: TypeServer = createTypeServer({ assetsDir: join(dir, 'assets'), secret: SECRET, idleMs: 0, downloadsDir: join(dir, 'downloads') });
   await server.listen();
@@ -73,7 +73,7 @@ export async function startDocServer(markdown: string, more: string[] = []): Pro
     return (await response.json()) as T;
   };
   const action = async (name: string, args: Json): Promise<Json> => {
-    const response = await fetch(new URL(`/__open-artifact/actions/${name}`, base), {
+    const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, base), {
       method: 'POST',
       headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id: opened.id, root, args }),

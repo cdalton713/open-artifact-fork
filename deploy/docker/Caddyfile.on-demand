@@ -1,4 +1,4 @@
-# Caddy in front of the Open Artifact host, certificates by HTTP-01, for people who cannot (or would rather not) give
+# Caddy in front of the Open Artifacts host, certificates by HTTP-01, for people who cannot (or would rather not) give
 # Caddy access to their DNS. The app host gets its certificate at start; each content host ({id}.CONTENT_DOMAIN) gets
 # one the first time it is visited ("on-demand TLS"), and only after the host says the name is a live artifact's
 # (GET /tls-ask on the host's internal port, which is not reachable from outside).

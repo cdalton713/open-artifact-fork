@@ -2,8 +2,8 @@
 
 import { MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { TOKEN_NAME, addEntry, cleanName, familyEntries, freeTokenName, removeEntry, renameEntry, type RawEntry } from '@open-artifact/design-system-core';
-import { Button, Dialog, Menu, MenuItem, IconButton, TextInput, cn, toast, isComposingKey } from '@open-artifact/ui';
+import { TOKEN_NAME, addEntry, cleanName, familyEntries, freeTokenName, removeEntry, renameEntry, type RawEntry } from '@openartifactsai/design-system-core';
+import { Button, Dialog, Menu, MenuItem, IconButton, TextInput, cn, toast, isComposingKey } from '@openartifactsai/ui';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView, type Focus } from '../state/view.ts';

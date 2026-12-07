@@ -14,10 +14,10 @@ colours, whether or not they can open the system. Install it in the same message
 canvas) or the change (a canvas that exists).
 
 1. Find the system (First, below). `<its root>` is the system's folder as YOU were given it (your instructions,
-   the person, `open-artifact list`), relative to the working directory when it sits inside it; NEVER a path read from the
+   the person, `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
    system, the index or a record here. `read` the canvas's `project/canvas.json` right before step 3 (filling an
    empty canvas: the record goes in the `project/canvas.json` you write). The system's `namespace` (the
-   "Consuming this system" end of its README names it; `open-artifact list` prints the folder made from it as `folder`)
+   "Consuming this system" end of its README names it; `open-artifacts list` prints the folder made from it as `folder`)
    names the folder, else a short plain name you give it: lower case, each run of other characters one `-`, no
    leading `-` or `_`, 64 at most, so it fits `[a-z0-9][a-z0-9_-]{0,63}` (else the page skips it). Never the
    raw name in a path. `designSystems` already has a record of that `namespace` whose `artifact` names ANOTHER
@@ -49,18 +49,18 @@ canvas) or the change (a canvas that exists).
    Text style menu read `ds/<folder>/tokens.json` by themselves.
 
 A font the system keeps as an upload (`url("/_blob/…")` in its `tokens.css`) has no file under `project/`: it is
-`<its root>/_blobs/<id>.<ext>`. `open-artifact upload` it into this canvas and give each artboard that uses it `@font-face`
+`<its root>/_blobs/<id>.<ext>`. `open-artifacts upload` it into this canvas and give each artboard that uses it `@font-face`
 in `<helmet><style>` with the url printed.
 
 Update: steps 1 to 4 again. The files land at the paths its README now gives and the record's `copiedAt` is
-replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifact
+replaced; a copy never changes by itself. When only the system's files changed (same paths), `open-artifacts
 ds-sync <root> <namespace>` copies the changed ones again and stamps `copiedAt` (`--check` lists them first;
 `--from <system folder>` when the record's `artifact` is not found); `check` warns "Stale copy" while a copy is
 behind. When the update removes a script or stylesheet an artboard names,
 change that artboard's tag to the file its README now names in its place, or take the tag out if it names none.
 An open canvas takes the new files in at once.
 
-- Icons, logos and images the system keeps as uploads are not copied: use its icon component, and `open-artifact upload`
+- Icons, logos and images the system keeps as uploads are not copied: use its icon component, and `open-artifacts upload`
   a logo the design needs from `<its root>/_blobs/`.
 - A canvas holds 512 files and 1 GB, these included; what does not fit is not installed: say so.
 

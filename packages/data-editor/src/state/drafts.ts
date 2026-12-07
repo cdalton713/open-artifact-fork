@@ -11,7 +11,7 @@
  */
 
 import { create } from 'zustand';
-import type { DbCapability, DbDocument, JsonRecord } from '@open-artifact/runtime';
+import type { DbCapability, DbDocument, JsonRecord } from '@openartifactsai/runtime';
 import {
   DASH_PARAMS_PATH,
   DRAFT_COLLECTIONS,
@@ -35,7 +35,7 @@ import {
   type DraftDocs,
   type DraftHead,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
 
 export interface DraftsState {

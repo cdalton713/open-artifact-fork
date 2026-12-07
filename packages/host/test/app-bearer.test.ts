@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { LINK_API_PREFIX, LINK_ROUTES } from '@open-artifact/protocol';
+import { LINK_API_PREFIX, LINK_ROUTES } from '@openartifactsai/protocol';
 import { appRouter, takesAgentToken, type AppCtx } from '../src/core/app/index.ts';
 import type { Router } from '../src/core/http.ts';
 import { linkApiRoutes } from '../src/core/link/routes.ts';
@@ -74,7 +74,7 @@ describe('agent tokens on the app origin', () => {
   it('the router lists the browser routes this rule is about', () => {
     const patterns = new Set(router.routes().map((r) => r.pattern));
     for (const name of ['artifacts', 'artifact', 'artifacts.boot', 'artifacts.update', 'artifact.share', 'artifacts.import', 'artifacts.ask', 'artifact.archive', 'events', 'artifacts.delete', 'artifacts.restore', 'auth.me', 'auth.tokens']) {
-      assert.ok(patterns.has(`/api/open-artifact.${name}`), name);
+      assert.ok(patterns.has(`/api/open-artifacts.${name}`), name);
     }
     assert.ok(patterns.has(`${LINK_API_PREFIX}${LINK_ROUTES.hello}`));
     // `/mcp` and OAuth are not app routes: the host sends them elsewhere before the app handler.
@@ -111,7 +111,7 @@ describe('agent tokens on the app origin', () => {
     const linkOnly = (await app.catalog.issueAgentToken({ userId: bob, label: 'Laptop', scopes: ['link'], accessTtlMs: 3600_000 })).accessToken;
     const mcpOnly = (await app.catalog.issueAgentToken({ userId: bob, label: 'MCP', scopes: [...MCP_SCOPES], accessTtlMs: 3600_000 })).accessToken;
     const messageOf = async (bearer: string): Promise<string> => {
-      const response = await app.fetch('/api/open-artifact.artifacts', { headers: { authorization: `Bearer ${bearer}` } });
+      const response = await app.fetch('/api/open-artifacts.artifacts', { headers: { authorization: `Bearer ${bearer}` } });
       assert.equal(response.status, 401);
       return ((await response.json()) as { message: string }).message;
     };
@@ -123,9 +123,9 @@ describe('agent tokens on the app origin', () => {
   });
 
   it('a lower-case scheme is a Bearer token too; a Basic login (a proxy in front) is not ours and is ignored', async () => {
-    const lower = await app.fetch(`/api/open-artifact.artifact?id=${boardId}`, { headers: { authorization: `bearer ${token}` }, cookie });
+    const lower = await app.fetch(`/api/open-artifacts.artifact?id=${boardId}`, { headers: { authorization: `bearer ${token}` }, cookie });
     assert.equal(lower.status, 401);
-    const basic = await app.fetch(`/api/open-artifact.artifact?id=${boardId}`, { headers: { authorization: 'Basic dXNlcjpwYXNz' }, cookie });
+    const basic = await app.fetch(`/api/open-artifacts.artifact?id=${boardId}`, { headers: { authorization: 'Basic dXNlcjpwYXNz' }, cookie });
     assert.equal(basic.status, 200);
     assert.equal(((await basic.json()) as { role: string }).role, 'owner');
   });
@@ -137,7 +137,7 @@ describe('agent tokens on the app origin', () => {
     const refused = await app.fetch(`${LINK_API_PREFIX}${LINK_ROUTES.hello}`, { headers: { authorization: `Bearer ${mcpOnly}` } });
     assert.equal(refused.status, 403);
     // And an MCP-only token cannot rename through the Library either.
-    const rename = await app.fetch('/api/open-artifact.artifacts.update', { headers: { authorization: `Bearer ${mcpOnly}` }, body: { id: boardId, title: 'Nope' } });
+    const rename = await app.fetch('/api/open-artifacts.artifacts.update', { headers: { authorization: `Bearer ${mcpOnly}` }, body: { id: boardId, title: 'Nope' } });
     assert.equal(rename.status, 401);
   });
 });

@@ -1,8 +1,10 @@
 /**
  * Mounts the library page (page.ts says what it is): the shared `ArtifactsPage` on the daemon's Library API, its look
- * (light or dark, from the app that frames it or the system), its words (Chinese or English, from the browser), and
- * the runtime's update offer (the home page's, RuntimeUpdate.tsx).
+ * (light or dark, from the app that frames it or the system), its words (Chinese or English, from the browser), the
+ * runtime's update offer (the home page's, RuntimeUpdate.tsx), and the settings view on the daemon's settings routes,
+ * kept in step with the address.
  */
+import '../../lib/legacy-storage.ts';
 import {
   ArtifactsPage,
   createPageStore,
@@ -16,13 +18,14 @@ import {
   UPDATE_CSS,
   zh,
   type PageEnv,
-} from '@open-artifact/library-page';
-import type { HomeToHost } from '@open-artifact/protocol';
-import { StrictMode, useSyncExternalStore } from 'react';
+} from '@openartifactsai/library-page';
+import { withLegacyEnvelope, type HomeToHost } from '@openartifactsai/protocol';
+import { StrictMode, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { hostsForHellos } from '../../lib/host-origins.ts';
 import { locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
 import {
+  adoptRuntimeStatus,
   closeRuntimeUpdate,
   laterRuntimeUpdate,
   loadRuntimeStatus,
@@ -30,7 +33,7 @@ import {
   startRuntimeUpdate,
   useRuntimeUpdate,
 } from '../components/RuntimeUpdate.tsx';
-import { appOf, daemonApi, libraryHost, runtimeUpdates, type LibraryHostApp } from './page.ts';
+import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncFolderHash, syncSettingsHash, type LibraryHostApp } from './page.ts';
 import { TOKEN_CSS } from './tokens.ts';
 
 const chinese = locale === 'zh-CN';
@@ -44,9 +47,13 @@ document.documentElement.lang = chinese ? 'zh-CN' : 'en';
 /** The app that frames the page, and the listeners of its changes (the theme it says). */
 let app: LibraryHostApp | null = null;
 const appListeners = new Set<() => void>();
+/** What the list depends on of the app: which artifacts it asked for, and whose sessions are its. */
+const listingOf = (of: LibraryHostApp | null) => JSON.stringify([of?.harness ?? '', of?.library ?? null]);
 const setApp = (next: LibraryHostApp | null) => {
+  const before = listingOf(app);
   app = next;
   for (const listener of appListeners) listener();
+  if (listingOf(next) !== before) void store.getState().reload();
 };
 
 let storage: Storage | null = null;
@@ -71,13 +78,15 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-const api = daemonApi();
+const api = daemonApi(undefined, () => app);
+const settings = daemonSettings(undefined, adoptRuntimeStatus);
 const store = createPageStore({
   api,
   t,
   host: libraryHost({
     app: () => app,
-    toApp: (message: HomeToHost, origin: string) => window.parent.postMessage(message, origin),
+    // Both envelope keys: an app on an older harness-kit reads `openArtifact`.
+    toApp: (message: HomeToHost, origin: string) => window.parent.postMessage(withLegacyEnvelope(message), origin),
     navigate: (url) => location.assign(url),
     failed: (message) => store.getState().showToast(message, 'error'),
     copy: copyText,
@@ -88,6 +97,8 @@ const store = createPageStore({
       return chinese ? `未命名${name}` : `Untitled ${name}`;
     },
     typeOf: (id) => store.getState().artifacts.find((a) => a.id === id)?.typeTitle ?? '',
+    // A folder's link: the daemon's own home page at that folder.
+    home: `${location.origin}/`,
   }),
 });
 
@@ -101,10 +112,8 @@ const updates = runtimeUpdates({
   words: (key, params) => homeWords(key as MessageKey, params),
 });
 
-const env: PageEnv = { t, api, sessions: EMPTY_SESSIONS, updates };
-
-// The host protocol: hello to whoever frames the page; the answer counts from an origin a connected adapter declared,
-// or from any while none declared one (as the home page takes it).
+// The host protocol (harness-kit's `embedLibrary`): hello to whoever frames the page; the answer counts from an origin
+// a connected adapter declared, or from any while none declared one.
 const framed = window.parent !== window;
 const helloHosts = hostsForHellos();
 window.addEventListener('message', (event) => {
@@ -112,12 +121,17 @@ window.addEventListener('message', (event) => {
   const next = appOf(event.data, event.origin);
   if (!next) return;
   void helloHosts().then(({ hosts, latest }) => {
-    if (!latest || (hosts?.length && !hosts.includes(event.origin))) return;
+    if (!latest) return;
+    if (hosts?.length && !hosts.includes(event.origin)) {
+      // Taken earlier while no list could be read: it goes, and its library filter with it.
+      if (app?.origin === event.origin) setApp(null);
+      return;
+    }
     setApp(next);
-    window.parent.postMessage({ openArtifact: 'home_ready' } satisfies HomeToHost, event.origin);
+    window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_ready' } satisfies HomeToHost), event.origin);
   });
 });
-if (framed) window.parent.postMessage({ openArtifact: 'home_hello' } satisfies HomeToHost, '*');
+if (framed) window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_hello' } satisfies HomeToHost), '*');
 
 const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 function subscribeTheme(listener: () => void): () => void {
@@ -132,18 +146,34 @@ const readTheme = (): 'light' | 'dark' => app?.theme ?? (dark?.matches ? 'dark' 
 
 function Page() {
   const theme = useSyncExternalStore(subscribeTheme, readTheme, readTheme);
+  const running = useRuntimeUpdate((s) => s.status?.running ?? null);
+  const lastRunning = useRef<string | null>(null);
+  const generation = useRef(0);
+  if (running !== null && lastRunning.current !== running) {
+    if (lastRunning.current !== null) generation.current += 1;
+    lastRunning.current = running;
+  }
+  const env = useMemo<PageEnv>(() => ({ t, api, sessions: EMPTY_SESSIONS, updates, changelog: daemonChangelog(), settings }), [generation.current]);
   document.documentElement.dataset.theme = theme;
   return (
     <EnvProvider env={env}>
       <StoreProvider store={store}>
-        <ArtifactsPage canCreate theme={theme} createButton={false} />
+        <ArtifactsPage canCreate theme={theme} createSession={false} />
       </StoreProvider>
     </EnvProvider>
   );
 }
 
-injectStyles('open-artifact-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
+// Before the first render: an address that names a section (`#settings/types`, `#models`) or a folder
+// (`#folder/<id>`) opens on it.
+syncSettingsHash(store, browserAddress(window));
+syncFolderHash(store, browserAddress(window));
+
+injectStyles('open-artifacts-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
 void loadRuntimeStatus();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void loadRuntimeStatus();
+});
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Page />

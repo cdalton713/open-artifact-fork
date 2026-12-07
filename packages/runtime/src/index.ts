@@ -1,14 +1,14 @@
 /**
- * `@open-artifact/runtime`: the `window.openartifact` page runtime.
+ * `@openartifactsai/runtime`: the `window.openartifacts` page runtime.
  *
  * - `capabilities.ts`: the capability contracts (types and errors).
- * - `client.ts`: installs `window.openartifact` over a provider.
+ * - `client.ts`: installs `window.openartifacts` over a provider.
  * - `local-provider.ts`: the provider backed by the local type server.
  * - `broker.ts`: the provider that brokers calls through the Shell (and `createPageProvider`).
- * - `http-api.ts`: the HTTP contract shared with `@open-artifact/type-server`.
+ * - `http-api.ts`: the HTTP contract shared with `@openartifactsai/type-server`.
  * - `sheet-api.ts`: the `sheet` capability's own routes and frames.
  * - `doc-api.ts`: the Docs type's HTTP contract (the `doc` capability).
- * - `shell.ts`: the page side of the Open Artifact Shell protocol.
+ * - `shell.ts`: the page side of the Open Artifacts Shell protocol.
  * - `untrusted.ts`: fencing untrusted text before it reaches a model.
  * - `sample.ts`: the `sample` capability (asking the person's model) and its transports.
  */

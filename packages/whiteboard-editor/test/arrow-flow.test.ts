@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ARROW_FLOW, arrowFlowDashOffset, type ArrowElement, type BoardElement } from '@open-artifact/whiteboard-core';
+import { ARROW_FLOW, arrowFlowDashOffset, type ArrowElement, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { describeElement } from '../src/elements/describe.ts';
 import { boardPngFilename, exportFrameFor, type ExportFrame } from '../src/export/frame.ts';
 import {

@@ -1,7 +1,7 @@
 /**
  * The editor runtime's `sample` capability: a built-in editor asks the person's model for text, as a page does with
- * `openArtifact.use("sample")`. The function a page gets and the one an editor gets behave alike (the shapes and the
- * checks are `@open-artifact/protocol/sample`'s): `sample(input, options)`, `sample.json(...)`, `sample.limits()`, and
+ * `openArtifacts.use("sample")`. The function a page gets and the one an editor gets behave alike (the shapes and the
+ * checks are `@openartifactsai/protocol/sample`'s): `sample(input, options)`, `sample.json(...)`, `sample.limits()`, and
  * one plain `{code, message, text?}` object for every failure.
  *
  * Underneath, a call travels by a {@link SampleTransport}: straight to the type server (`_api/sample`, an NDJSON
@@ -25,7 +25,7 @@ import {
   sampleInputBytes,
   sampleInputProblem,
   sampleToolsProblem,
-} from '@open-artifact/protocol/sample';
+} from '@openartifactsai/protocol/sample';
 import type {
   SampleError,
   SampleErrorCode,
@@ -40,15 +40,15 @@ import type {
   SampleToolResult,
   SampleToolSpec,
   SampleWireOptions,
-} from '@open-artifact/protocol/sample';
-import { readLines } from '@open-artifact/protocol/stream';
+} from '@openartifactsai/protocol/sample';
+import { readLines } from '@openartifactsai/protocol/stream';
 
 /** Whether the person's grants already cover this artifact's calls: `granted`, `denied`, or `none` (a call would ask). */
 export type SampleGrantState = 'granted' | 'denied' | 'none';
 
 /**
  * The `sample` capability of an editor: the page-facing function (see `SampleFunction` in
- * `@open-artifact/protocol/sample`), plus `state()`, which tells without asking whether a call would open a consent
+ * `@openartifactsai/protocol/sample`), plus `state()`, which tells without asking whether a call would open a consent
  * dialog (so an editor asks in the background only once the person allowed it), and `request()`, which asks.
  */
 export interface SampleCapability extends SampleFunction {
@@ -107,7 +107,7 @@ const bytesOf = (text: string): number => utf8.encode(text).length;
 function note(text: string): void {
   if (noted.has(text)) return;
   noted.add(text);
-  console.warn(`openartifact sample: ${text}`);
+  console.warn(`openartifacts sample: ${text}`);
 }
 
 /** The one failure shape: a plain object. */
@@ -236,7 +236,7 @@ function encodeResult(name: string, value: unknown): Omit<SampleToolResult, 'id'
 
 /** A throw as its result: `Error: <message>`, within the size limit. */
 function thrownResult(name: string, error: unknown): Omit<SampleToolResult, 'id'> {
-  console.warn(`openartifact sample: tool ${name} threw:`, error);
+  console.warn(`openartifacts sample: tool ${name} threw:`, error);
   const message = isRecord(error) && typeof error.message === 'string' ? error.message : String(error);
   let content = `Error: ${message}`;
   while (bytesOf(content) > SAMPLE_MAX_TOOL_RESULT_BYTES) content = content.slice(0, Math.floor(content.length * 0.9));
@@ -320,9 +320,9 @@ export function createSampleFunction(transport: SampleTransport, settings: Sampl
         if (settled || !onText || signal?.aborted) return;
         try {
           const out: unknown = onText(update);
-          if (isRecord(out) && typeof out.then === 'function') (out as unknown as PromiseLike<unknown>).then(undefined, (error: unknown) => console.error('openartifact sample: onText rejected:', error));
+          if (isRecord(out) && typeof out.then === 'function') (out as unknown as PromiseLike<unknown>).then(undefined, (error: unknown) => console.error('openartifacts sample: onText rejected:', error));
         } catch (error) {
-          console.error('openartifact sample: onText threw:', error);
+          console.error('openartifacts sample: onText threw:', error);
         }
       };
       const show = (): void => {

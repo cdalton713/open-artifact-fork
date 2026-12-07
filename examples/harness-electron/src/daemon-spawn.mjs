@@ -7,7 +7,7 @@
  *
  * - `process.argv` in a utility process is `[<Electron Helper>, bin, ...args]`, the shape the daemon reads, so `bin`
  *   is forked as it is, without a wrapper script.
- * - `OPEN_ARTIFACT_NODE_CHILDREN=threads` says explicitly that type servers run in worker threads of the daemon. A daemon
+ * - `OPEN_ARTIFACTS_NODE_CHILDREN=threads` says explicitly that type servers run in worker threads of the daemon. A daemon
  *   in a utility process chooses threads anyway (its executable must not be started as Node); an app with the fuse on
  *   that wants child processes passes `process` instead.
  * - The process is returned so the kit leaves a runtime that ended at once without waiting for its timeout.
@@ -25,9 +25,9 @@ let daemon = null;
 /** `daemon.spawn` for `createHarness`: forks the daemon in a utility process and appends its output to the log file. */
 export function spawnDaemonInUtilityProcess({ bin, args, env, logFile }) {
   const child = utilityProcess.fork(bin, args, {
-    env: { ...env, OPEN_ARTIFACT_NODE_CHILDREN: 'threads' },
+    env: { ...env, OPEN_ARTIFACTS_NODE_CHILDREN: 'threads' },
     stdio: 'pipe',
-    serviceName: 'Open Artifact',
+    serviceName: 'Open Artifacts',
   });
   const log = createWriteStream(logFile, { flags: 'a' });
   child.stdout?.pipe(log);

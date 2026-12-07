@@ -7,8 +7,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { LinkCard, errorToast, toast } from '@open-artifact/ui';
-import { writeClipboardText } from '@open-artifact/editor-kit';
+import { LinkCard, errorToast, toast } from '@openartifactsai/ui';
+import { writeClipboardText } from '@openartifactsai/editor-kit';
 import { activeEditor, LINK_CARD, relinkSelection } from './TextEditor.tsx';
 import { typedLink } from '../lib/link.ts';
 import { maybeSession } from '../services/session.ts';
@@ -96,7 +96,7 @@ export function TextLinkCard(): ReactNode {
         // Focus going nowhere (another window, a control in the card removed) is not leaving the text.
         if (next === null) return;
         if (next instanceof Node && (event.currentTarget.contains(next) || activeEditor()?.contains(next))) return;
-        if (next instanceof Element && next.closest('[data-open-artifact-format-bar]')) return;
+        if (next instanceof Element && next.closest('[data-open-artifacts-format-bar]')) return;
         useView.getState().endTextEdit();
       }}
     >

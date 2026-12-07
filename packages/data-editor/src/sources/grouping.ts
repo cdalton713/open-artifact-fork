@@ -1,7 +1,7 @@
 /** The Sources list: its groups, its rows' statuses and captions, and the trail of sources opened from one another. */
 
-import type { ConnectionFix, Dataset, DatasetRun, GetRun } from '@open-artifact/data-core';
-import { getDatasetQuery } from '@open-artifact/data-core';
+import type { ConnectionFix, Dataset, DatasetRun, GetRun } from '@openartifactsai/data-core';
+import { getDatasetQuery } from '@openartifactsai/data-core';
 import { getConnectionFix, getLastSuccessfulRun, isFailedDatasetRun } from '../data/query-store.ts';
 import { describeLoadFailure, formatTimeAgo, getDatasetStatus, getDatasetUpdatedAt, isJustNow } from '../data/status.ts';
 import { BACK_TO_SOURCES_LABEL, DIDNT_LOAD_LABEL, DIDNT_RUN_LABEL, backToSourceLabel } from './words.ts';

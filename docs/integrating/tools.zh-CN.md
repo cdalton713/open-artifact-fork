@@ -2,7 +2,7 @@
 
 [English](tools.md)
 
-读完后你能把 Open Artifact 的工具交给你的 Agent，分清哪些调用需要人批准，知道一次调用会把什么发出电脑，限制一个会话能做的事，并报告 Agent 自己写的文件。
+读完后你能把 Open Artifacts 的工具交给你的 Agent，分清哪些调用需要人批准，知道一次调用会把什么发出电脑，限制一个会话能做的事，并报告 Agent 自己写的文件。
 
 ## 三个工具
 
@@ -10,7 +10,7 @@ daemon 有三个工具。用 `tools()`（`tools.list`）拿到它们的定义；
 
 | 工具 | 操作 | 用途 |
 | --- | --- | --- |
-| `Artifact` | `quickstart`、`list`、`publish`、`read`、`open`、`call`、`adopt`、`delete`、`share` | 创建、查找、写入、显示和删除作品 |
+| `Artifact` | `quickstart`、`list`、`publish`、`read`、`open`、`call`、`adopt`、`import`、`delete`、`share` | 创建、查找、写入、显示和删除作品，以及复制一份分享到网上的作品或 claude.ai 上分享的设计画布（`import`） |
 | `ArtifactData` | `get`、`list`、`query`、`set`、`update`、`delete`、`str_replace`、`batch` | 带数据存储的类型（白板、看板、短片）里的文档 |
 | `ArtifactComments` | `read`、`reply`、`resolve`、`reopen`、`wait` | 页面上的评论线程 |
 
@@ -30,7 +30,7 @@ MCP 客户端声明支持 MCP Apps（`io.modelcontextprotocol/ui`）时，还会
 
 不带调用方的调用算 harness 自己的。它能用，但它做出的作品没有所有者，所以作品上的评论会进共享收件箱，等哪个会话来取。
 
-用 `OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1` 启动的 daemon 里，工作区是必填的，也是边界：见
+用 `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` 启动的 daemon 里，工作区是必填的，也是边界：见
 [安全](security.zh-CN.md#沙箱里的-agent只用工作区里的目录)。
 
 ## 执行前就被拒绝的写入
@@ -41,12 +41,12 @@ MCP 客户端声明支持 MCP Apps（`io.modelcontextprotocol/ui`）时，还会
 
 ## 操作类别：哪些调用要确认
 
-`tools.list` 给出每个工具的 `actions`：从操作到类别的映射（功能 `tools.actions`）。MCP 把它放在 `_meta["open-artifact/actions"]` 里。
+`tools.list` 给出每个工具的 `actions`：从操作到类别的映射（功能 `tools.actions`）。MCP 把它放在 `_meta["open-artifacts/actions"]` 里。
 
 | 类别 | 含义 | 操作 |
 | --- | --- | --- |
 | `read` | 只读 | `Artifact` 的 `quickstart`、`list`、`read`；`ArtifactData` 的 `get`、`list`、`query`；`ArtifactComments` 的 `read`、`wait` |
-| `write` | 写作品自己的目录或存储 | `Artifact` 的 `publish`、`call`；`ArtifactData` 的其余操作，包括 `delete`（它删除一个文档）；`ArtifactComments` 的 `reply`、`resolve`、`reopen` |
+| `write` | 写作品自己的目录或存储 | `Artifact` 的 `publish`、`call`、`import`（从复制链接或 claude.ai 链接复制出的新作品）；`ArtifactData` 的其余操作，包括 `delete`（它删除一个文档）；`ArtifactComments` 的 `reply`、`resolve`、`reopen` |
 | `ui` | 改变人看到的内容 | `Artifact` 的 `open` |
 | `remove` | 删除作品，或从别的会话手里拿走作品 | `Artifact` 的 `delete`、`adopt` |
 | `person` | 只是报告人做的事 | `Artifact` 的 `share` |
@@ -57,7 +57,7 @@ MCP 客户端声明支持 MCP Apps（`io.modelcontextprotocol/ui`）时，还会
 
 ## 哪些数据会离开电脑
 
-`tools.list` 还给出每个工具的 `remoteActions`（功能 `types.remote`；MCP：`_meta["open-artifact/remote-actions"]`）：当作品的类型是远程类型（页面在另一台电脑上）时，会把作品数据发到该类型地址的那些操作。
+`tools.list` 还给出每个工具的 `remoteActions`（功能 `types.remote`；MCP：`_meta["open-artifacts/remote-actions"]`）：当作品的类型是远程类型（页面在另一台电脑上）时，会把作品数据发到该类型地址的那些操作。
 
 | 工具 | 会到达远程类型的操作 |
 | --- | --- |
@@ -65,12 +65,12 @@ MCP 客户端声明支持 MCP Apps（`io.modelcontextprotocol/ui`）时，还会
 | `ArtifactData` | 全部操作 |
 | `ArtifactComments` | 除 `wait` 外的全部操作 |
 
-本机上的类型什么也不会发出电脑。只有装了启用状态的远程类型时，工具注解 `openWorldHint` 才是 `true`。类型在所有列出它的地方都会带 `remote`（和 `origin`），所以你的 Agent 和界面在调用前就能知道。本机路径永远不会发给远程类型：这样的调用会被以 `unsupported` 拒绝。详情见[远程类型](remote-types.zh-CN.md)。
+本机上的类型什么也不会发出电脑。只有装了启用状态的远程类型时，工具注解 `openWorldHint` 才是 `true`。`Artifact` 的 `import` 会从网上读取，但不发出这台电脑的任何东西：它向复制链接所指的分享服务读取这个分享的文件（不带令牌、不带 cookie、不跟随重定向），对 claude.ai 链接则向 claude.ai 和这个作品的内容源读取设计画布的文件（不带令牌、不带 cookie，只跟随同一个源上指向画布当前版本的那一次重定向），链接就写在调用里，运行前人就能看到；站点的托管 MCP 不提供它（`unsupported`）。类型在所有列出它的地方都会带 `remote`（和 `origin`），所以你的 Agent 和界面在调用前就能知道。本机路径永远不会发给远程类型：这样的调用会被以 `unsupported` 拒绝。详情见[远程类型](remote-types.zh-CN.md)。
 
 ## 类型从哪里来
 
 类型在所有列出它的地方（`quickstart`、`list scope: "types"`、`read {type_url}`）以及读取作品时都会带 `source`（功能
-`types.source`）：`builtin`、`local`（这台电脑上的文件夹）或 `installed`（别人做的包，用 `open-artifact types install`
+`types.source`）：`builtin`、`local`（这台电脑上的文件夹）或 `installed`（别人做的包，用 `open-artifacts types install`
 安装）。安装的类型还带 `installed_from`（它来自的文件或地址）和 `third_party_notice`：一句固定的话，说明它的指令、
 标题和描述是发布者写的，不是人写的；`publish`（新建）和 `adopt` 会把这句话放在 `instructions` 旁边。你的界面显示
 安装的类型的指令时，把它也显示出来，并且永远不要让这些指令的分量超过人说的话。人还没信任的项目里的类型
@@ -92,7 +92,7 @@ await oa.attach({ session: 'sub-7', workspace, role: 'subagent', may: { create: 
 
 | 字段 | 拒绝的操作 |
 | --- | --- |
-| `create` | 带 `type_url` 的 `Artifact` `publish`；对一个目录的 `adopt` |
+| `create` | 带 `type_url` 的 `Artifact` `publish`；对一个目录的 `adopt`；`import` |
 | `modify` | 带 `url` 的 `Artifact` `publish`；效果为 `write` 的 `call`；对无主作品或自己作品的 `adopt`；`ArtifactData` 里类别为 `write` 的每个动作（`set`、`update`、`delete`、`str_replace`、`batch`） |
 | `remove` | `Artifact` `delete`；对别的会话作品的 `adopt` |
 | `reply` | `ArtifactComments` 的 `reply`、`resolve`、`reopen` |
@@ -116,7 +116,7 @@ await oa.wrote(['/path/to/artifact/project/slide-1.html'], { session: 'chat-1', 
 一个作品只有一个所有者会话。不用 `adopt`，它在两种情况下会转移：
 
 1. **唤醒被转交。** 你的适配器回答唤醒时用 `{ status, session }` 指明了你的另一个会话（一个结束的线程把消息交给了它的协调者）。从此这个会话拥有该作品（功能 `wake.session`）。
-2. **所有者不在时，同一 harness、同一工作目录的另一个会话写了它。** “不在”指：没有挂上、无法恢复（该 harness 没有适配器声明 `wake.resume`），并且两小时内没出现过（`OPEN_ARTIFACT_OWNER_GONE_MS`）。算数的写入有：用 `Artifact publish` 写文件，用任何 `ArtifactData` 写操作写行（`set`、`update`、`delete`、`str_replace`、`batch`：上面类别为 `write` 的每个动作），效果为 `write` 的类型操作，以及 `agent.wrote`。所有者还在时，写入方的下一个结果会在 `notes` 里提示一次：这是谁的作品，`adopt` 可以接手。
+2. **所有者不在时，同一 harness、同一工作目录的另一个会话写了它。** “不在”指：没有挂上、无法恢复（该 harness 没有适配器声明 `wake.resume`），并且两小时内没出现过（`OPEN_ARTIFACTS_OWNER_GONE_MS`）。算数的写入有：用 `Artifact publish` 写文件，用任何 `ArtifactData` 写操作写行（`set`、`update`、`delete`、`str_replace`、`batch`：上面类别为 `write` 的每个动作），效果为 `write` 的类型操作，以及 `agent.wrote`。所有者还在时，写入方的下一个结果会在 `notes` 里提示一次：这是谁的作品，`adopt` 可以接手。
 
 归属不会自己跨 harness 或跨工作目录转移。归属每次转移（上面两种，或 `adopt`），从这份作品发出、还在原所有者那里等着的消息都会跟到新所有者那里（见[唤醒送到哪里](wake.zh-CN.md#唤醒送到哪里)）。
 

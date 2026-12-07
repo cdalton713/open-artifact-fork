@@ -1,4 +1,4 @@
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { MenuCommand } from '../search-menu/matching.ts';
 import type { PageView } from '../../view/page-view.ts';
 import type { OwnFilterByCellChosen, SheetChange, SortPaneAsked } from '../../state/event-reducer.ts';

@@ -3,15 +3,15 @@
  * `export` both end up here.
  */
 import path from 'node:path';
-import { committed, type DocFont, type ExportNote, isDocFont, ExportNotes, ExportRefusal, type ExportSource, languageOf, linkAnchors, type Paper } from '@open-artifact/docs-core';
+import { committed, type DocFont, type ExportNote, isDocFont, ExportNotes, ExportRefusal, type ExportSource, languageOf, linkAnchors, type Paper } from '@openartifactsai/docs-core';
 import { readDocBlob } from './blobs.ts';
 import { type DocPerson, exportMarkdown } from './calls.ts';
 import { DOCX_MIME, renderDocx } from './docx.ts';
 import { printHtml, renderPdf } from './print.ts';
 import { type DocStore, StoreError } from './store.ts';
 
-export { ExportRefusal } from '@open-artifact/docs-core';
-export type { ExportNote, Paper } from '@open-artifact/docs-core';
+export { ExportRefusal } from '@openartifactsai/docs-core';
+export type { ExportNote, Paper } from '@openartifactsai/docs-core';
 
 export const EXPORT_FORMATS = ['markdown', 'docx', 'pdf', 'html'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];

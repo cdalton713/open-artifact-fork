@@ -1,16 +1,16 @@
 /**
- * The canvas engine core (`crates/open-artifact-canvas`) compiled to WebAssembly. The bytes are
+ * The canvas engine core (`crates/open-artifacts-canvas`) compiled to WebAssembly. The bytes are
  * embedded (base64), so this works the same in Node and in the editor pages.
  *
  * Loading is asynchronous: the module is compiled with `WebAssembly.compile` (off
  * the main thread's critical path in browsers) and instantiated once. Use
- * `@open-artifact/canvas-engine`, not this package, from editors.
+ * `@openartifactsai/canvas-engine`, not this package, from editors.
  */
 
-import * as glue from '../generated/open_artifact_canvas.js';
+import * as glue from '../generated/open_artifacts_canvas.js';
 import { WASM_BASE64 } from '../generated/bytes.js';
 
-export type { CanvasCore } from '../generated/open_artifact_canvas.js';
+export type { CanvasCore } from '../generated/open_artifacts_canvas.js';
 
 /** The module's exports once loaded. */
 export interface CanvasWasm {

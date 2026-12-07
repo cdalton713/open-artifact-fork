@@ -3,8 +3,8 @@
 //
 //   node e2e/bench/slides.mjs                         500 slides, artifact-types/ (build first)
 //   node e2e/bench/slides.mjs --slides 200
-//   node e2e/bench/slides.mjs --params open_artifact_live=all    extra query parameters for the editor page (the baseline)
-//   node e2e/bench/slides.mjs --params open_artifact_engine=off  the Canvas view drawn with the DOM rather than the canvas engine (S1)
+//   node e2e/bench/slides.mjs --params open_artifacts_live=all    extra query parameters for the editor page (the baseline)
+//   node e2e/bench/slides.mjs --params open_artifacts_engine=off  the Canvas view drawn with the DOM rather than the canvas engine (S1)
 //   node e2e/bench/slides.mjs --shots shots/          screenshots of each view
 //   node e2e/bench/slides.mjs --label baseline --out results.json
 //
@@ -16,7 +16,7 @@
 //   switch    ArrowDown through 40 slides, one every 100 ms
 //   grid      switching to the Grid view (until the tiles on screen show their slides), then scrolling it to the bottom
 //   canvas    switching to the Canvas view, then wheel panning and Ctrl+wheel zooming at "fit all slides"
-//             (drawn by the canvas engine unless open_artifact_engine=off; "shown" then counts textured tiles and live holes)
+//             (drawn by the canvas engine unless open_artifacts_engine=off; "shown" then counts textured tiles and live holes)
 //   smoke     on the canvas: click, Shift-click, a background click, a ⌘-drag marquee (engine only), a right-click menu,
 //             dragging a slide after the next but one, and a double-click into editing; each check passes or says why not
 // Each scroll scenario reports frames per second, the 95th percentile and worst frame interval, frames over 25 ms and
@@ -148,21 +148,21 @@ function makeDeck(root) {
  * Run in the editor page. `t` is performance.now() (ms since navigation).
  */
 const PAINT_STATE = `(() => {
-  const engine = document.querySelector('[data-open-artifact-canvas-engine]');
+  const engine = document.querySelector('[data-open-artifacts-canvas-engine]');
   if (engine) {
-    const e = window.__openArtifactCanvasEngine && window.__openArtifactCanvasEngine();
+    const e = window.__openArtifactsCanvasEngine && window.__openArtifactsCanvasEngine();
     if (!e) return { t: performance.now(), total: 0 };
-    return { t: Math.round(performance.now()), engine: true, total: e.tiles, shown: e.textures, visible: e.visible, visibleShown: e.visibleShown, live: e.live, snapshots: e.textures, holes: e.holes, largeTextures: e.large, zoom: Math.round(e.camera.zoom * 1000) / 1000, gpu: e.engine && { drawCalls: e.engine.drawCalls, textureMB: Math.round(e.engine.textureBytes / 1048576), atlasLayers: e.engine.atlasLayers, wasmMB: Math.round(e.engine.wasmMemory / 1048576) }, slideTrees: document.querySelectorAll('.open-artifact-slide').length };
+    return { t: Math.round(performance.now()), engine: true, total: e.tiles, shown: e.textures, visible: e.visible, visibleShown: e.visibleShown, live: e.live, snapshots: e.textures, holes: e.holes, largeTextures: e.large, zoom: Math.round(e.camera.zoom * 1000) / 1000, gpu: e.engine && { drawCalls: e.engine.drawCalls, textureMB: Math.round(e.engine.textureBytes / 1048576), atlasLayers: e.engine.atlasLayers, wasmMB: Math.round(e.engine.wasmMemory / 1048576) }, slideTrees: document.querySelectorAll('.open-artifacts-slide').length };
   }
-  const root = document.querySelector('[data-open-artifact-thumbs]');
+  const root = document.querySelector('[data-open-artifacts-thumbs]');
   if (!root) return { t: performance.now(), total: 0 };
   const view = root.getBoundingClientRect();
   let total = 0, shown = 0, visible = 0, visibleShown = 0, live = 0, snapshots = 0;
   for (const el of root.querySelectorAll('[data-slide-index]')) {
     total++;
-    const box = el.querySelector('[data-open-artifact-thumb]');
+    const box = el.querySelector('[data-open-artifacts-thumb]');
     let ok = false;
-    if (el.querySelector('.open-artifact-slide')) { live++; ok = true; }
+    if (el.querySelector('.open-artifacts-slide')) { live++; ok = true; }
     const img = box && box.querySelector('img');
     if (img) { snapshots++; if (img.complete && img.naturalWidth > 0) ok = true; }
     if (ok) shown++;
@@ -172,11 +172,11 @@ const PAINT_STATE = `(() => {
       if (ok) visibleShown++;
     }
   }
-  const stage = document.querySelector('[data-open-artifact-mode="edit"]');
-  return { t: Math.round(performance.now()), total, shown, visible, visibleShown, live, snapshots, stage: Boolean(stage), slideTrees: document.querySelectorAll('.open-artifact-slide').length };
+  const stage = document.querySelector('[data-open-artifacts-mode="edit"]');
+  return { t: Math.round(performance.now()), total, shown, visible, visibleShown, live, snapshots, stage: Boolean(stage), slideTrees: document.querySelectorAll('.open-artifacts-slide').length };
 })()`;
 
-const LIVE_STATE = `window.__openArtifactLive ? (({ thumbs, slides, live, snapshots, due, failed, captures, meanCaptureMs, worstCaptureMs, capturingSpanMs }) => ({ t: Math.round(performance.now()), thumbs, slides, live: live.length, snapshots, due, failed, captures, meanCaptureMs, worstCaptureMs, capturingSpanMs }))(window.__openArtifactLive()) : null`;
+const LIVE_STATE = `window.__openArtifactsLive ? (({ thumbs, slides, live, snapshots, due, failed, captures, meanCaptureMs, worstCaptureMs, capturingSpanMs }) => ({ t: Math.round(performance.now()), thumbs, slides, live: live.length, snapshots, due, failed, captures, meanCaptureMs, worstCaptureMs, capturingSpanMs }))(window.__openArtifactsLive()) : null`;
 
 const RECORDER = `(() => {
   const b = (window.__bench = { frames: [], long: [], running: false });
@@ -345,7 +345,7 @@ const AT = indices => `(() => { const at = {}; for (const el of document.querySe
 async function canvasSmoke(page, board) {
   const out = {};
   const pass = (name, ok, detail) => (out[name] = ok ? 'ok' : `FAILED: ${JSON.stringify(detail)}`);
-  const engine = await page.evaluate(`Boolean(document.querySelector('[data-open-artifact-canvas-engine]'))`);
+  const engine = await page.evaluate(`Boolean(document.querySelector('[data-open-artifacts-canvas-engine]'))`);
   await clickOn(page, `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Fit all slides')`);
   await sleep(800);
   for (let i = 0; i < 9; i++) {
@@ -423,7 +423,7 @@ async function main() {
   const { dir } = install(path.join(target, 'slides'), 'slides');
   const home = path.join(tmpDir('bench-state'), 'state');
   const userHome = tmpDir('bench-home');
-  const run = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACT_USER: 'Bench' });
+  const run = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACTS_USER: 'Bench' });
   const root = path.join(tmpDir('bench-root'), 'artifact');
   makeDeck(root);
   const check = await run.run(['check', root]);
@@ -435,7 +435,7 @@ async function main() {
   const result = { label: LABEL, slides: SLIDES, params: PARAMS };
   try {
     const t0 = Date.now();
-    const page = await browser.load(url, { ready: 'document.querySelector("[data-open-artifact-thumbs] [data-slide-index]")', settle: 0, timeout: 120000 });
+    const page = await browser.load(url, { ready: 'document.querySelector("[data-open-artifacts-thumbs] [data-slide-index]")', settle: 0, timeout: 120000 });
     const loaded = Date.now() - t0;
     await page.evaluate(RECORDER);
     await page.cdp('Performance.enable');
@@ -459,18 +459,18 @@ async function main() {
     await shot(page, 'load');
 
     // Rail: wheel from the top to the bottom.
-    const railAt = await centerOf(page, `document.querySelector('[data-open-artifact-thumbs]')`);
-    const railEnd = `(() => { const r = document.querySelector('[data-open-artifact-thumbs]'); return r.scrollTop + r.clientHeight >= r.scrollHeight - 2; })()`;
+    const railAt = await centerOf(page, `document.querySelector('[data-open-artifacts-thumbs]')`);
+    const railEnd = `(() => { const r = document.querySelector('[data-open-artifacts-thumbs]'); return r.scrollTop + r.clientHeight >= r.scrollHeight - 2; })()`;
     result.rail = await scenario(page, async () => ({ wheels: await wheel(page, 1200, { x: railAt.x, y: railAt.y, dy: 100, until: railEnd }) }));
     // Right after the scroll: thumbnails not yet live show their snapshots.
     await shot(page, 'rail-moving');
     const railBottom = await settle(page, { timeout: 30000 });
     result.rail.bottomPaintedMs = railBottom.ms;
-    await page.evaluate(`document.querySelector('[data-open-artifact-thumbs]').scrollTop = 0`);
+    await page.evaluate(`document.querySelector('[data-open-artifacts-thumbs]').scrollTop = 0`);
     await sleep(800);
 
     // Switching slides: click the first thumbnail, then ArrowDown 40 times.
-    await clickOn(page, `document.querySelector('[data-open-artifact-thumbs] [data-slide-index="0"]')`);
+    await clickOn(page, `document.querySelector('[data-open-artifacts-thumbs] [data-slide-index="0"]')`);
     await sleep(500);
     result.switch = await scenario(page, async () => {
       for (let i = 0; i < 40; i++) {
@@ -488,8 +488,8 @@ async function main() {
     result.gridOpen = { paintedMs: grid.ms === null ? null : Date.now() - gridT0, tiles: grid.state?.total };
     await sleep(1000);
     await shot(page, 'grid');
-    const gridAt = await centerOf(page, `document.querySelector('[data-open-artifact-thumbs]')`);
-    await page.evaluate(`document.querySelector('[data-open-artifact-thumbs]').scrollTop = 0`);
+    const gridAt = await centerOf(page, `document.querySelector('[data-open-artifacts-thumbs]')`);
+    await page.evaluate(`document.querySelector('[data-open-artifacts-thumbs]').scrollTop = 0`);
     await sleep(800);
     result.gridScroll = await scenario(page, async () => ({ wheels: await wheel(page, 1500, { x: gridAt.x, y: gridAt.y, dy: 100, until: railEnd }) }));
     result.memoryGrid = await memory(page, browser);
@@ -501,8 +501,8 @@ async function main() {
     result.canvasOpen = { paintedMs: canvas.ms === null ? null : Date.now() - canvasT0, tiles: canvas.state?.total };
     await sleep(1000);
     await shot(page, 'canvas');
-    const board = `(document.querySelector('[data-open-artifact-canvas-engine]') ?? document.querySelector('[data-open-artifact-thumbs]'))`;
-    result.canvasOpen.engine = await page.evaluate(`Boolean(document.querySelector('[data-open-artifact-canvas-engine]'))`);
+    const board = `(document.querySelector('[data-open-artifacts-canvas-engine]') ?? document.querySelector('[data-open-artifacts-thumbs]'))`;
+    result.canvasOpen.engine = await page.evaluate(`Boolean(document.querySelector('[data-open-artifacts-canvas-engine]'))`);
     const canvasAt = await centerOf(page, board);
     result.canvasPan = await scenario(page, () => wheel(page, 120, { x: canvasAt.x, y: canvasAt.y, dx: 24, dy: 12, flip: 30 }));
     result.canvasZoom = await scenario(page, () => wheel(page, 120, { x: canvasAt.x, y: canvasAt.y, dy: -12, ctrl: true, flip: 30 }));

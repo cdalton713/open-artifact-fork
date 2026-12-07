@@ -4,7 +4,7 @@
  * the least share of its length it may be shortened to.
  */
 
-import type { FlashAnalyzer as WasmFlashAnalyzer } from '../generated/open_artifact_motion.js';
+import type { FlashAnalyzer as WasmFlashAnalyzer } from '../generated/open_artifacts_motion.js';
 import { pixelBytes, videoModule, type RgbaPixels } from './module.ts';
 
 /** Frames are sampled this many times a second. */

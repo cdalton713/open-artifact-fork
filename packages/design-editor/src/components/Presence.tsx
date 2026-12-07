@@ -1,20 +1,20 @@
 /**
  * Other people (and the agent) on the design: the shared presence views
- * (`@open-artifact/editor-kit`, PresenceViews.tsx) fed with the design's world boxes: peers'
+ * (`@openartifactsai/editor-kit`, PresenceViews.tsx) fed with the design's world boxes: peers'
  * selected artboards, notes and elements, the artboard each is editing,
  * and the artboards the agent just changed.
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { PeerBoxes, PeerCursors, PresenceAvatars as SharedAvatars, type PeerBox } from '@open-artifact/editor-kit/react';
-import { AGENT_COLOR } from '@open-artifact/editor-kit';
+import { PeerBoxes, PeerCursors, PresenceAvatars as SharedAvatars, type PeerBox } from '@openartifactsai/editor-kit/react';
+import { AGENT_COLOR } from '@openartifactsai/editor-kit';
 import { noteRect } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { liveElementRect } from '../services/comments.ts';
 import { useLiveCamera } from '../services/camera-frame.ts';
 import { usePresence, type DesignPeer } from '../services/presence.ts';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { Tip } from '@openartifactsai/editor-kit/react';
 
 /** Peers' pointers, selections and editing notes on the current page. */
 export function PresenceLayer(): ReactNode {

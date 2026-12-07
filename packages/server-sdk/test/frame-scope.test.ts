@@ -1,8 +1,8 @@
 /**
  * frame-host's bin, started as the daemon starts it: the Content-Security-Policy a restricted type's pages get
- * (`OPEN_ARTIFACT_TYPE_RESTRICTED=1`, for an installed type or one of a project not trusted yet, with the manifest's
- * `openArtifact.network`), none for a trusted type whatever its scope,
- * and the artifact's archive (`/__open-artifact/archive`) through the zip code the type server shares.
+ * (`OPEN_ARTIFACTS_TYPE_RESTRICTED=1`, for an installed type or one of a project not trusted yet, with the manifest's
+ * `openArtifacts.network`), none for a trusted type whatever its scope,
+ * and the artifact's archive (`/__open-artifacts/archive`) through the zip code the type server shares.
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, describe, it } from 'node:test';
-import { installedTypeCsp } from '@open-artifact/protocol';
+import { installedTypeCsp } from '@openartifactsai/protocol';
 import { zipEntries } from '../src/zip.ts';
 
 const BIN = join(import.meta.dirname, '..', 'bin', 'frame-host.ts');
@@ -24,7 +24,7 @@ function writeType(dir: string): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, 'artifact-type.json'),
-    JSON.stringify({ slug: 'scoped', name: 'Scoped', version: '1.0.0', description: 'test', uid: '0b6f0a52-3c1e-4c9e-9a51-6a8f0b0c2d11', openArtifact: { network: NETWORK } }),
+    JSON.stringify({ slug: 'scoped', name: 'Scoped', version: '1.0.0', description: 'test', uid: '0b6f0a52-3c1e-4c9e-9a51-6a8f0b0c2d11', openArtifacts: { network: NETWORK } }),
   );
   writeFileSync(join(dir, 'index.html'), '<!doctype html><script>\n// artifact.json\nvar capabilities = { artifact: {} };\n\n// the page\n</script><p>scoped</p>\n');
 }
@@ -48,10 +48,10 @@ async function post(port: number, path: string, body: unknown): Promise<{ status
 
 /** Starts the bin for `typeDir` with `scope` (restricted or not) and opens the artifact at `root`; its port. */
 async function start(typeDir: string, root: string, scope: string | undefined, restricted: boolean, children: ChildProcess[]): Promise<number> {
-  const env: Record<string, string | undefined> = { ...process.env, OPEN_ARTIFACT_PORT: '0', OPEN_ARTIFACT_TYPE: 'scoped', OPEN_ARTIFACT_SECRET: SECRET, OPEN_ARTIFACT_DAEMON_URL: '', OPEN_ARTIFACT_TYPE_TOKEN: '', OPEN_ARTIFACT_TYPE_DIR: typeDir };
-  if (scope) env.OPEN_ARTIFACT_TYPE_SCOPE = scope;
-  else delete env.OPEN_ARTIFACT_TYPE_SCOPE;
-  env.OPEN_ARTIFACT_TYPE_RESTRICTED = restricted ? '1' : '0';
+  const env: Record<string, string | undefined> = { ...process.env, OPEN_ARTIFACTS_PORT: '0', OPEN_ARTIFACTS_TYPE: 'scoped', OPEN_ARTIFACTS_SECRET: SECRET, OPEN_ARTIFACTS_DAEMON_URL: '', OPEN_ARTIFACTS_TYPE_TOKEN: '', OPEN_ARTIFACTS_TYPE_DIR: typeDir };
+  if (scope) env.OPEN_ARTIFACTS_TYPE_SCOPE = scope;
+  else delete env.OPEN_ARTIFACTS_TYPE_SCOPE;
+  env.OPEN_ARTIFACTS_TYPE_RESTRICTED = restricted ? '1' : '0';
   const child = spawn(process.execPath, ['--no-warnings', BIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const line = await new Promise<string>((resolve, reject) => {
@@ -60,13 +60,13 @@ async function start(typeDir: string, root: string, scope: string | undefined, r
     setTimeout(() => reject(new Error('no ready line')), 10_000).unref();
   });
   const port = Number(new URL((JSON.parse(line) as { url: string }).url).port);
-  const opened = await post(port, '/__open-artifact/open', { id: ID, root, title: 'Scoped' });
+  const opened = await post(port, '/__open-artifacts/open', { id: ID, root, title: 'Scoped' });
   assert.equal(opened.status, 200, JSON.stringify(opened.json));
   return port;
 }
 
 describe('frame-host: an installed type and one of this computer', () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'open-artifact-frame-scope-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-scope-'));
   const typeDir = join(tmp, 'type');
   const root = join(tmp, 'artifact');
   const children: ChildProcess[] = [];
@@ -121,10 +121,10 @@ describe('frame-host: an installed type and one of this computer', () => {
     assert.equal(trusted.headers['content-security-policy'], undefined);
   });
 
-  it('/__open-artifact/archive zips the artifact folder with the export rules, behind the secret', async () => {
-    assert.equal((await get(installed, `/__open-artifact/archive?id=${ID}`)).status, 401);
-    assert.equal((await get(installed, '/__open-artifact/archive?id=art_unknown0001', { authorization: `Bearer ${SECRET}` })).status, 404);
-    const zip = await get(installed, `/__open-artifact/archive?id=${ID}`, { authorization: `Bearer ${SECRET}` });
+  it('/__open-artifacts/archive zips the artifact folder with the export rules, behind the secret', async () => {
+    assert.equal((await get(installed, `/__open-artifacts/archive?id=${ID}`)).status, 401);
+    assert.equal((await get(installed, '/__open-artifacts/archive?id=art_unknown0001', { authorization: `Bearer ${SECRET}` })).status, 404);
+    const zip = await get(installed, `/__open-artifacts/archive?id=${ID}`, { authorization: `Bearer ${SECRET}` });
     assert.equal(zip.status, 200);
     assert.equal(zip.headers['content-type'], 'application/zip');
     assert.match(String(zip.headers['content-disposition']), /attachment; filename="artifact-/);

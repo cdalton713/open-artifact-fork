@@ -1,4 +1,4 @@
-import type { Rect } from '@open-artifact/design-core';
+import type { Rect } from '@openartifactsai/design-core';
 import { toScreen, type Camera } from '../state/view.ts';
 
 export function projectBox(camera: Camera, { x, y, w, h }: Rect) {

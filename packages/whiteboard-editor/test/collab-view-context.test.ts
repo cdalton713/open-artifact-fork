@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement, ContainerElement, NoteElement, ShapeElement, StrokeElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ContainerElement, NoteElement, ShapeElement, StrokeElement } from '@openartifactsai/whiteboard-core';
 import { coveredShare, findBoardIssues, MAX_REPORTED_ISSUES } from '../src/collab/board-issues.ts';
 import { buildViewContext, fitViewContext, jsonBytes, MAX_CONTEXT_LABELS, MAX_CONTEXT_SELECTED, type BoardViewContext, type ViewContextInput } from '../src/collab/view-context.ts';
 

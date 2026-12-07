@@ -9,7 +9,7 @@ import {
   type FilmVersions,
   type FilmView,
   type FilmViewTile,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import type { FilmDocuments } from '../host/live-film.ts';
 
 export const TILE_HEIGHT = 32;

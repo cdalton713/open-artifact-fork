@@ -1,5 +1,5 @@
 /**
- * What `@open-artifact/host-plugin` promises against what the host does, on a real Node host (`startHost`): one
+ * What `@openartifactsai/host-plugin` promises against what the host does, on a real Node host (`startHost`): one
  * plugin records every guard question and every event while the Library, the Link API, remote MCP and the upkeep do
  * each thing the contract names. Then every guarded action must have been asked on each path {@link GUARD_PATHS}
  * lists, every event sent, and each `detail` and payload must have the fields `GuardDetails` / `PluginEventMap`
@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { LINK_API_PREFIX, type LinkDeviceStart, type LinkToken } from '@open-artifact/protocol';
-import { HttpMcpClient, archiveEntries, writeZip } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, type LinkDeviceStart, type LinkToken } from '@openartifactsai/protocol';
+import { HttpMcpClient, archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
 import { GUARD_PATHS } from '../src/core/plugins/hooks.ts';
@@ -40,12 +40,15 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'artifact.import': { type: 'null', bytes: 'number', via: ['library'] },
   'artifact.delete': { permanent: 'boolean' },
   'artifact.export': { format: 'string' },
-  'share.change': { changes: 'object' },
+  'share.change': { changes: 'object', via: ['site', 'link'] },
   'link.connect': { client: 'object' },
   'link.publish': { type: 'string', bytes: 'number', replaces: 'boolean' },
   'type.publish': { id: 'string', uid: 'string', version: 'string', bytes: 'number', visibility: ['private', 'site', 'link'], replaces: 'boolean' },
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
+  'folder.share': { folder: 'object', changes: 'object', via: ['site', 'link'] },
+  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object', via: ['site', 'link'] },
+  'folder.publish': { key: 'string', name: 'string', artifacts: 'array', remove: 'array', replaces: 'boolean', folder: 'object?' },
 };
 
 /** `PluginEventMap`, field by field (nested objects by their own shape). */
@@ -118,12 +121,12 @@ test('every guarded action is asked, and every event sent, on each promised path
     on,
   };
 
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-plugin-coverage-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-plugin-coverage-'));
   const assets = join(dir, 'assets');
   await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
   await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head></head><body></body></html>');
   await mkdir(join(assets, 'shell'), { recursive: true });
-  await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+  await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
   await writeFile(join(assets, 'support.js'), '/* runtime */');
   const uiDir = join(dir, 'ui');
   await mkdir(join(uiDir, 'shell'), { recursive: true });
@@ -146,7 +149,7 @@ test('every guarded action is asked, and every event sent, on each promised path
   let client: HttpMcpClient | undefined;
   try {
     const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json', origin: app, cookie }, body: JSON.stringify(body) });
-    const api = (name: string, body: unknown): Promise<Response> => fetch(`${app}/api/open-artifact.${name}`, json(body));
+    const api = (name: string, body: unknown): Promise<Response> => fetch(`${app}/api/open-artifacts.${name}`, json(body));
     const ok = async (response: Response | Promise<Response>, status = 200): Promise<Response> => {
       const r = await response;
       assert.equal(r.status, status, `${r.url}: ${await r.clone().text()}`);
@@ -154,7 +157,7 @@ test('every guarded action is asked, and every event sent, on each promised path
     };
 
     // Sign-in by the plugin: user.created, user.signed_in.
-    const signIn = await ok(fetch(`${app}/api/open-artifact.auth.me`, { headers: { 'x-test-person': 'ada' } }));
+    const signIn = await ok(fetch(`${app}/api/open-artifacts.auth.me`, { headers: { 'x-test-person': 'ada' } }));
     const cookie = /oa_session=[^;]+/.exec(signIn.headers.get('set-cookie') ?? '')![0];
     assert.ok(cookie, 'signed in');
     await host.catalog.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
@@ -163,12 +166,19 @@ test('every guarded action is asked, and every event sent, on each promised path
     const chunks: Buffer[] = [];
     await writeZip(await archiveEntries(SAMPLE), async (chunk) => void chunks.push(chunk));
     const zip = new Uint8Array(Buffer.concat(chunks));
-    const imported = (await (await ok(fetch(`${app}/api/open-artifact.artifacts.import`, { method: 'POST', headers: { 'content-type': 'application/zip', origin: app, cookie }, body: zip }), 201)).json()) as { id: string };
+    const imported = (await (await ok(fetch(`${app}/api/open-artifacts.artifacts.import`, { method: 'POST', headers: { 'content-type': 'application/zip', origin: app, cookie }, body: zip }), 201)).json()) as { id: string };
     const id = imported.id;
     await ok(api('artifacts.update', { id, title: 'Renamed' })); // artifact.changed
     await ok(api('artifact.share', { id, members: { 'email:bob@example.com': 'editor' } })); // share.change, share.changed, share.invited
     await ok(api('artifacts.ask', { id, text: 'tidy up', label: 'Tidy' })); // agent.ask, agent.requested
-    await ok(fetch(`${app}/api/open-artifact.artifact.archive?id=${id}`, { headers: { cookie } })); // artifact.export
+    await ok(fetch(`${app}/api/open-artifacts.artifact.archive?id=${id}`, { headers: { cookie } })); // artifact.export
+    // A library folder: shared (folder.share), then the artifact moved into it, confirmed (folder.move).
+    const folder = ((await (await ok(api('folders.create', { name: 'Team' }), 201)).json()) as { folder: { id: string } }).folder;
+    await ok(api('folder.share', { id: folder.id, members: { 'email:bob@example.com': 'viewer' } }));
+    const unconfirmed = await api('folders.move', { kind: 'artifact', id, to: folder.id });
+    assert.equal(unconfirmed.status, 409, 'the move changes who can open it');
+    const { preview } = (await unconfirmed.json()) as { preview: { digest: string } };
+    await ok(api('folders.move', { kind: 'artifact', id, to: folder.id, confirm: preview.digest }));
     await ok(api('artifacts.delete', { id })); // artifact.delete (to the trash), artifact.trashed
     await ok(api('artifacts.restore', { id })); // artifact.restored
     await ok(api('artifacts.delete', { id }));
@@ -184,8 +194,18 @@ test('every guarded action is asked, and every event sent, on each promised path
     const linkId = `art_${randomBytes(8).toString('hex')}`;
     await ok(fetch(link('import', `?id=${linkId}`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
     await ok(fetch(link('export', `?id=${linkId}`), { headers: bearer }));
+    // Sharing from the computer (share.change via link, share.changed).
+    await ok(fetch(link('share'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId, access: 'link' }) }));
     await ok(fetch(link('unpublish'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id: linkId }) }));
     await ok(fetch(link('import', `?id=${linkId}&type=whiteboard`), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: zip }), 201);
+    // A library folder put from the computer (folder.publish; its access, folder.share via link; the artifact filed in
+    // it, folder.move via link), put again (replaces), its sharing changed and stopped (folder.share via link).
+    const post = (name: string, body: unknown) => fetch(link(name), { method: 'POST', headers: { ...bearer, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const put = { key: 'fld_computer0001', name: 'Shared', folders: [], items: [{ artifact: linkId, folder: null }], access: { general: 'link', role: 'viewer' } };
+    const putFolder = (await (await ok(post('folders', put), 201)).json()) as { folder: { id: string } };
+    await ok(post('folders', { ...put, name: 'Shared again' }));
+    await ok(post('folder.share', { id: putFolder.folder.id, members: { 'email:bob@example.com': 'viewer' } }));
+    await ok(post('folders.stop', { key: put.key }));
     // A type published to the site (type.publish), then a new version of it (replaces).
     await ok(fetch(link('types.import', '?visibility=site'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: packageOf() as Uint8Array<ArrayBuffer> }), 201);
     await ok(fetch(link('types.import'), { method: 'POST', headers: { ...bearer, 'content-type': 'application/zip' }, body: packageOf({ version: '1.1.0' }) as Uint8Array<ArrayBuffer> }));
@@ -198,9 +218,9 @@ test('every guarded action is asked, and every event sent, on each promised path
     const code = new URL(approved.headers.get('location') ?? 'x:').searchParams.get('code');
     assert.ok(code, `consent approved (${approved.status})`);
     const issued = (await (await ok(fetch(`${app}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: 'e2e', redirect_uri: REDIRECT, code_verifier: verifier }) }))).json()) as { access_token: string };
-    client = new HttpMcpClient('open-artifact', { url: `${app}/mcp`, headers: { authorization: `Bearer ${issued.access_token}` } });
+    client = new HttpMcpClient('open-artifacts', { url: `${app}/mcp`, headers: { authorization: `Bearer ${issued.access_token}` } });
     const textOf = (result: { content: unknown[] }): Record<string, unknown> => JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>;
-    const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Retro' }));
+    const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Retro' }));
     assert.ok(!created.error, JSON.stringify(created));
     assert.ok(!textOf(await client.callTool('Artifact', { action: 'publish', url: created.url, files: { 'notes.md': 'hi' } })).error);
     assert.ok(!textOf(await client.callTool('Artifact', { action: 'delete', url: created.url })).error);
@@ -225,6 +245,15 @@ test('every guarded action is asked, and every event sent, on each promised path
     const vias = (action: string) => new Set(asked.filter((a) => a.action === action).map((a) => a.detail.via));
     assert.deepEqual(vias('artifact.create'), new Set(['import', 'link', 'mcp']), 'artifact.create on the upload, the link publish and MCP');
     assert.deepEqual(vias('artifact.import'), new Set(['library']));
+    assert.deepEqual(vias('share.change'), new Set(['site', 'link']), 'share.change on the Share panel and from the linked computer');
+    assert.deepEqual(vias('folder.share'), new Set(['site', 'link']), 'folder.share on the Share panel and from the linked computer');
+    assert.deepEqual(vias('folder.move'), new Set(['site', 'link']), 'folder.move in the Library and when the computer files an artifact');
+    assert.deepEqual(asked.filter((a) => a.action === 'folder.publish').map((a) => a.detail.replaces), [false, true], 'folder.publish made, then again');
+    assert.deepEqual(
+      asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),
+      ['user', 'agent'],
+      'the person on the site, their linked computer through the Link',
+    );
     assert.deepEqual(new Set(asked.filter((a) => a.action === 'artifact.delete').map((a) => a.detail.permanent)), new Set([false, true]));
     assert.equal(asked.filter((a) => a.action === 'artifact.delete').length, 5, 'trash (twice), purge, unpublish, MCP delete');
     assert.equal(asked.filter((a) => a.action === 'artifact.export').length, 2, 'the archive and the link export');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkDesignProject } from '@open-artifact/design-core';
+import { checkDesignProject } from '@openartifactsai/design-core';
 import { outlineReach, pieceBox, pieceMessage, piecePatch, pieceSource, pieceTitle } from '../src/lib/piece.ts';
 
 describe('a piece made from an element', () => {

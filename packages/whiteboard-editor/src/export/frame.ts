@@ -6,7 +6,7 @@
  * crisp text but never past the longest-edge limit, under a title bar.
  */
 
-import { arrowEndIds, elementsBounds, showsTextPlaceholder, type BoardElement, type Box, type ElementMeasures } from '@open-artifact/whiteboard-core';
+import { arrowEndIds, elementsBounds, showsTextPlaceholder, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { stickerOutlinePadding } from './look.ts';
 
 /** Margin around the board's content, board units. */

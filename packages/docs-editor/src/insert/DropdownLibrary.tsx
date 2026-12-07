@@ -1,6 +1,6 @@
 /** The doc's dropdown lists to choose from, "New dropdown…", and the templates the doc has no list for yet. */
-import type { DocEnum } from '@open-artifact/runtime/doc-api';
-import { cn } from '@open-artifact/ui';
+import type { DocEnum } from '@openartifactsai/runtime/doc-api';
+import { cn } from '@openartifactsai/ui';
 import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type DropdownTemplate, templateRowLabel, unusedTemplates } from './dropdown-model.ts';

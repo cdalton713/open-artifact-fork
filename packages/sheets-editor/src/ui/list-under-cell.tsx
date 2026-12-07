@@ -5,7 +5,7 @@ import { OverflowTooltip } from '../kit/tooltip.tsx';
 import type { TooltipSide } from '../kit/tooltip.tsx';
 import { Icon, LeadingIcon } from '../kit/icon.tsx';
 import * as React from 'react';
-import type { Color } from '@open-artifact/sheets-core';
+import type { Color } from '@openartifactsai/sheets-core';
 import type { PopoverPopupProps } from '../kit/popover.tsx';
 import type { PopupCollisionPadding } from '../shell/bottom-insets.ts';
 import type { ListCardDrawn, ListCardRowLabel, ListCardSwatch } from '../chips/dropdowns.ts';

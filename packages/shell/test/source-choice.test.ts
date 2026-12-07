@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { HarnessCliChoiceView, ModelProviderView, ModelsListResponse } from '@open-artifact/protocol';
+import type { HarnessCliChoiceView, ModelProviderView, ModelsListResponse } from '@openartifactsai/protocol';
 import { choiceEfforts, choiceRequest, choiceSourceName, choiceStart, choosesModel, keySourceModels, sourceChoiceOf } from '../src/lib/source-choice.ts';
 
 const cli = (over: Partial<HarnessCliChoiceView> = {}): HarnessCliChoiceView => ({

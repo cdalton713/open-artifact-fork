@@ -1,12 +1,12 @@
 {
-  "name": "open-artifact",
-  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as folders of files that open in one local page where the person views, edits, comments and exports; comments sent from the page come back to the agent. /open-artifact <type> <what to make>. Needs Node.js 22 or later.",
-  "version": "0.21.2",
+  "name": "open-artifacts",
+  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as folders of files that open in one local page where the person views, edits, comments and exports; comments sent from the page come back to the agent. /open-artifacts <type> <what to make>. Needs Node.js 22 or later.",
+  "version": "0.25.2",
   "author": {
     "name": "Jim Liu 宝玉"
   },
-  "homepage": "https://github.com/JimLiu/open-artifacts",
-  "repository": "https://github.com/JimLiu/open-artifacts",
+  "homepage": "https://github.com/openartifactsai/open-artifacts",
+  "repository": "https://github.com/openartifactsai/open-artifacts",
   "license": "Apache-2.0",
   "keywords": [
     "artifacts",
@@ -28,10 +28,10 @@
   "variables": {
     "type": "object",
     "properties": {
-      "OPEN_ARTIFACT_SERVER": {
+      "OPEN_ARTIFACTS_SERVER": {
         "type": "string",
-        "title": "Open Artifact server",
-        "description": "Optional. The address of an Open Artifact server to publish to instead of keeping artifacts only on this computer, such as https://artifacts.example.com or http://192.168.1.20:4900. Leave empty for local only. Takes effect when the Open Artifact daemon next starts."
+        "title": "Open Artifacts server",
+        "description": "Optional. The address of an Open Artifacts server to publish to instead of keeping artifacts only on this computer, such as https://artifacts.example.com or http://192.168.1.20:4900. Leave empty for local only. Takes effect when the Open Artifacts daemon next starts."
       }
     }
   }

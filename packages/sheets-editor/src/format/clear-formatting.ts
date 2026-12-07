@@ -13,7 +13,7 @@ import type { PageState } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';
 import type { BorderSide, WholeCellFormat } from '../model/cell-format.ts';
 import type { CellArea } from '../selection/model.ts';
-import type { CellFormat, Color, Edit, NumberFormatKind, SharedCellFormat } from '@open-artifact/sheets-core';
+import type { CellFormat, Color, Edit, NumberFormatKind, SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { PageTransition } from '../state/transitions.ts';
 /** A value of one part of a format: a color, a flag, a size or a named choice. */
 export type FormatPartValue = Color | string | number | boolean;

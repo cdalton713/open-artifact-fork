@@ -54,7 +54,7 @@ import {
   type ResizeEdges,
   type RoutePoint,
   type TextResizeFitting,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { create } from 'zustand';
 import { ARROW_ROUTE_MOVED_MESSAGE, addedMessage, announce, turnedMessage } from '../services/announce.ts';
 import { boardElements, editContent, selectedIds, viewerAuthor } from '../services/actions.ts';

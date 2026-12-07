@@ -1,5 +1,5 @@
 /**
- * The Canvas view drawn by the WebGL canvas engine (@open-artifact/canvas-engine;
+ * The Canvas view drawn by the WebGL canvas engine (@openartifactsai/canvas-engine;
  * docs/zh-CN/rust-wasm-core.md §2 and §11, stage S1).
  *
  * The engine draws every slide as a textured rectangle (its snapshot from
@@ -27,14 +27,14 @@
  * Captions, badges, section labels and the "+" stay DOM (CanvasEngineBoard.tsx),
  * moved with the camera by one transform per frame and culled when it settles.
  *
- * `?open_artifact_engine=off` keeps the DOM board; so does a failure to start the engine.
+ * `?open_artifacts_engine=off` keeps the DOM board; so does a failure to start the engine.
  */
 
-import type { CameraState, CanvasEngine, CanvasEvents, CanvasItem, HoleRect, Point } from '@open-artifact/canvas-engine';
-import { installRightDragPan, onWheelZoomsChange, wheelZooms } from '@open-artifact/editor-kit';
-import { parseColor } from '@open-artifact/canvas-engine/protocol';
+import type { CameraState, CanvasEngine, CanvasEvents, CanvasItem, HoleRect, Point } from '@openartifactsai/canvas-engine';
+import { installRightDragPan, onWheelZoomsChange, wheelZooms } from '@openartifactsai/editor-kit';
+import { parseColor } from '@openartifactsai/canvas-engine/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { reconcileSections, sectionGroups, sectionsOf, SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@open-artifact/slides-core';
+import { reconcileSections, sectionGroups, sectionsOf, SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@openartifactsai/slides-core';
 import { deckOrder, useDeck } from '../../state/deck.ts';
 import { useView } from '../../state/view.ts';
 import { canChange, moveSlidesIntoSection, moveSlidesToGap } from '../../services/commands.ts';
@@ -43,10 +43,10 @@ import { pressSlide } from '../useSlideDrag.ts';
 import { useSectionDrag } from './sectionDrag.ts';
 import { canvasLayout, dropGapAt, emptySectionAt, tileAt, tilesIn, TILE_W, type Box, type CanvasLayout } from './canvasLayout.ts';
 
-/** `?open_artifact_engine=off`: the Canvas view stays DOM (for comparing in benchmarks, and as a way out). */
+/** `?open_artifacts_engine=off`: the Canvas view stays DOM (for comparing in benchmarks, and as a way out). */
 export const engineOff = (() => {
   try {
-    return new URLSearchParams(location.search).get('open_artifact_engine') === 'off';
+    return new URLSearchParams(location.search).get('open_artifacts_engine') === 'off';
   } catch {
     return false;
   }
@@ -125,10 +125,10 @@ function themeColors(): Colors {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string): string => engineColor(style.getPropertyValue(name).trim()) ?? fallback;
   return {
-    accent: read('--open-artifact-accent', '#2563eb'),
-    accentSoft: read('--open-artifact-accent-soft', 'rgba(37, 99, 235, 0.12)'),
-    line: read('--open-artifact-line', 'rgba(0, 0, 0, 0.1)'),
-    lineStrong: read('--open-artifact-line-strong', 'rgba(0, 0, 0, 0.2)'),
+    accent: read('--open-artifacts-accent', '#2563eb'),
+    accentSoft: read('--open-artifacts-accent-soft', 'rgba(37, 99, 235, 0.12)'),
+    line: read('--open-artifacts-line', 'rgba(0, 0, 0, 0.1)'),
+    lineStrong: read('--open-artifacts-line-strong', 'rgba(0, 0, 0, 0.2)'),
   };
 }
 
@@ -195,7 +195,7 @@ export class EngineBoard {
 
   /** Starts the engine on `canvas` (inside `surface`, which takes the presses first). Rejects when it cannot run. */
   async start(surface: HTMLElement, canvas: HTMLCanvasElement): Promise<void> {
-    const { CanvasEngine } = await import('@open-artifact/canvas-engine');
+    const { CanvasEngine } = await import('@openartifactsai/canvas-engine');
     if (this.#destroyed) return;
     this.#colors = themeColors();
     const engine = await CanvasEngine.create(canvas, {
@@ -260,7 +260,7 @@ export class EngineBoard {
     this.#sync();
     if (savedCamera) engine.setCamera(savedCamera);
     else this.fit(0);
-    (globalThis as { __openArtifactCanvasEngine?: unknown }).__openArtifactCanvasEngine = () => this.#debug();
+    (globalThis as { __openArtifactsCanvasEngine?: unknown }).__openArtifactsCanvasEngine = () => this.#debug();
   }
 
   /** Stops the engine and lets go of the stores. */
@@ -275,8 +275,8 @@ export class EngineBoard {
       useView.getState().setDropGap(null);
       setDraggedSlides([]);
     }
-    const hooks = globalThis as { __openArtifactCanvasEngine?: unknown };
-    delete hooks.__openArtifactCanvasEngine;
+    const hooks = globalThis as { __openArtifactsCanvasEngine?: unknown };
+    delete hooks.__openArtifactsCanvasEngine;
   }
 
   /* ------------------------------------------------------------------ camera */

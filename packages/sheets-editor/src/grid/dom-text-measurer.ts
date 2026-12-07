@@ -1,4 +1,4 @@
-import type { ListLine } from '@open-artifact/sheets-core';
+import type { ListLine } from '@openartifactsai/sheets-core';
 import type { FontToMeasure, TextToMeasure } from '../state/controller.ts';
 import type { WrappedTextPart } from './wrapped-rows.ts';
 import { cellFontStyle, MONO_FONT_FAMILY } from './cell-drawing.tsx';

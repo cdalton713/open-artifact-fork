@@ -1,4 +1,4 @@
-import type { EditOfAnother, SheetId } from '@open-artifact/sheets-core';
+import type { EditOfAnother, SheetId } from '@openartifactsai/sheets-core';
 import { listCellsChangedBetween } from './changes-by-agent.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { ChangedInTurnOfAgent } from '../state/event-reducer.ts';

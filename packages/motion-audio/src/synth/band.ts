@@ -1,12 +1,12 @@
 /**
  * The band of `S.scene` as this synthesizer plays it. A band note names an instrument (`bandInstrument` in
- * `@open-artifact/motion-core`); its sound is synthesized into samples once, kept in a cache with a cap on the samples
+ * `@openartifactsai/motion-core`); its sound is synthesized into samples once, kept in a cache with a cap on the samples
  * it holds, and played from a buffer into its track's chain. Live playback, export and the stand-alone player all play
  * these same samples, so the band sounds the same everywhere and twice alike.
  */
 
-import { bandInstrument } from '@open-artifact/motion-core';
-import type { BandInstrument, BandTrack } from '@open-artifact/motion-core';
+import { bandInstrument } from '@openartifactsai/motion-core';
+import type { BandInstrument, BandTrack } from '@openartifactsai/motion-core';
 import { AIR_FADE_SECONDS, HUM_NOTE, airGain, renderAir } from './band-air.ts';
 import { drumGain, renderDrum } from './band-drums.ts';
 import { EFFECT_NOTES, PITCHED_EFFECTS, VARIED_EFFECTS, effectDelay, effectGain, effectSeconds, isTimedEffect, renderEffect } from './band-effects.ts';

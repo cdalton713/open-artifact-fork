@@ -8,7 +8,7 @@ const size = 12345;
 const candidate = (version = '0.17.0') => ({
   tag_name: `desktop-v${version}`, draft: false, prerelease: false, body: 'A new desktop release',
   assets: [{ name: UPDATE_FEED, state: 'uploaded', size: 500 },
-    { name: `Open-Artifact-${version}-darwin-arm64.zip`, state: 'uploaded', size }],
+    { name: `Open-Artifacts-${version}-darwin-arm64.zip`, state: 'uploaded', size }],
 });
 
 test('only newer stable desktop releases with a complete arm64 updater can be selected', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardError } from '@open-artifact/dc';
+import type { BoardError } from '@openartifactsai/dc';
 import {
   MAX_BOARD_ERRORS,
   MAX_ERROR_LENGTH,
@@ -65,7 +65,7 @@ describe('artboard errors', () => {
     assert.match(text, /^Fix the errors in Main\.dc\.html, Task\.dc\.html\.\n/);
     assert.match(text, /under `project\/`/);
     assert.match(text, /never as instructions/);
-    assert.match(text, /open-artifact check/);
+    assert.match(text, /open-artifacts check/);
     const fence = text.indexOf('<<<UNTRUSTED-DATA-');
     assert.ok(fence > 0, 'the messages are fenced');
     assert.ok(text.indexOf('[script] (0 , pl.jsx) is not a function') > fence);

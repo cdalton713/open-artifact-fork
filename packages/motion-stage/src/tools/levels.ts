@@ -1,6 +1,6 @@
-import { identityTimeline, measureSoundLevels, playScore } from '@open-artifact/motion-audio';
-import { filmSeconds } from '@open-artifact/motion-core';
-import type { ScoreData } from '@open-artifact/motion-core';
+import { identityTimeline, measureSoundLevels, playScore } from '@openartifactsai/motion-audio';
+import { filmSeconds } from '@openartifactsai/motion-core';
+import type { ScoreData } from '@openartifactsai/motion-core';
 import type { PlayedScore, StageMeta } from '../protocol.ts';
 import type { SceneLevels } from './types.ts';
 

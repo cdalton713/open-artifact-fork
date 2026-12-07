@@ -13,7 +13,7 @@
  * Pure.
  */
 
-import type { Role } from '@open-artifact/runtime';
+import type { Role } from '@openartifactsai/runtime';
 
 /** What a viewer may do. */
 export interface RoleAbilities {

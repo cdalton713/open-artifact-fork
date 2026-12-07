@@ -4,7 +4,7 @@
  * then encodes frames, moving finished bytes out of the module as it goes.
  */
 
-import type { GifEncoder as WasmGifEncoder, GifPaletteBuilder as WasmGifPaletteBuilder } from '../generated/open_artifact_motion.js';
+import type { GifEncoder as WasmGifEncoder, GifPaletteBuilder as WasmGifPaletteBuilder } from '../generated/open_artifacts_motion.js';
 import { videoModule } from './module.ts';
 
 /** One step of a session. */

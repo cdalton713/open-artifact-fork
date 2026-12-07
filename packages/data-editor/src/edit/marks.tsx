@@ -5,7 +5,7 @@
  */
 
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { inflateBox, rectOf, type Box, type Rect } from './geometry.ts';
 import { CARD_GRIP_CLASS, EDIT_PORT_SLACK, cardGripAt, editMarkInset, insetLineRects, mergeLineRects, toLayerBox, type EditMarkLook, type TipSide } from './layer.ts';
 import { DRAG_TO_MOVE } from './labels.ts';

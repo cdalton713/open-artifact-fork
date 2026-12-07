@@ -4,7 +4,7 @@
  * on its own.
  */
 
-import { followViewArea, type Box } from '@open-artifact/whiteboard-core';
+import { followViewArea, type Box } from '@openartifactsai/whiteboard-core';
 import type { CollabPeer } from './peers.ts';
 
 /** How often a leader publishes its serial again (ms), for late joiners. */

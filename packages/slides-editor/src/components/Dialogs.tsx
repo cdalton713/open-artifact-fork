@@ -8,8 +8,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { LAYOUT_IDS, LAYOUT_NAMES, LIMITS, makeLayout, parseVideoUrl, VIDEO_PROVIDER_LABELS, type LayoutId, type VideoProvider } from '@open-artifact/slides-core';
-import { Button, Dialog, NumberInput, Segmented, SwitchInput, cn, isComposingKey } from '@open-artifact/ui';
+import { LAYOUT_IDS, LAYOUT_NAMES, LIMITS, makeLayout, parseVideoUrl, VIDEO_PROVIDER_LABELS, type LayoutId, type VideoProvider } from '@openartifactsai/slides-core';
+import { Button, Dialog, NumberInput, Segmented, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useSelectedNodes } from '../state/selection.ts';
 import { useUi } from '../state/ui.ts';
@@ -21,7 +21,7 @@ import { heldSlideNumbers, type HtmlQuality, type PdfQuality } from '../services
 import { clearedLine, exportWarning, warningSpeech, type WarningPart } from '../services/export/warning.ts';
 import { answerPartialExport, startExport, useExportUi } from '../services/shell.ts';
 import { SlideThumb } from './SlideThumb.tsx';
-import { MOD } from '@open-artifact/editor-kit';
+import { MOD } from '@openartifactsai/editor-kit';
 
 /** All the way to the front or back: ⌥⌘ on the Mac; Ctrl+Alt is AltGr elsewhere, so Ctrl+Shift there. */
 const LAYER_END = MOD === '⌘' ? `⌥${MOD}` : `⇧${MOD}`;

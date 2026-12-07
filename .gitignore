@@ -9,14 +9,15 @@ __pycache__/
 # DSH plugin build output (plugins/dsh/scripts/build.mjs)
 plugins/dsh/lib/
 plugins/dsh/vendor/
+plugins/dsh/scripts/open-artifacts.mjs
 plugins/dsh/scripts/open-artifact.mjs
 plugins/dsh/LICENSE
 plugins/dsh/NOTICE
 plugins/dsh/CHANGELOG.md
 # Rust build output (scripts/build-wasm.mjs)
 /target/
-# The open-artifact skill's vendored daemon (scripts/build-skill.mjs)
-skills/open-artifact/vendor/
+# The open-artifacts skill's vendored daemon (scripts/build-skill.mjs)
+skills/open-artifacts/vendor/
 designs/
 films/
 artifacts/

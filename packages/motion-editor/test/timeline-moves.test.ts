@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { filmSeconds } from '@open-artifact/motion-core';
+import { filmSeconds } from '@openartifactsai/motion-core';
 import { listPlaceAfterMove, playedEntrance, sceneDone } from '../src/timeline/timeline-math.ts';
 import { voiceAlongMove } from '../src/timeline/move-voice.ts';
 import { narrationAts } from '../src/voiceover/narration-code.ts';

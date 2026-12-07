@@ -1,6 +1,6 @@
 /** A dot and a word for the owner session's state, shared by the Shell and the home page. */
 
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { t, type MessageKey } from '../lib/i18n.ts';
 
 /** The owner session's state as the badge draws it. */

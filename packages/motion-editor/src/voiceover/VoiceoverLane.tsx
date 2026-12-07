@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { VoiceoverLine } from '@open-artifact/motion-audio';
-import { cn } from '@open-artifact/ui';
+import type { VoiceoverLine } from '@openartifactsai/motion-audio';
+import { cn } from '@openartifactsai/ui';
 import { useComments } from '../comments/comments.ts';
 import { pause, seekTo } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';

@@ -5,7 +5,7 @@
 
 import { Bot, GitCompare, Loader2, Lock, Redo2, RefreshCw, Send, Undo2, Wrench, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@open-artifact/ui';
+import { Button, Dialog, IconButton, ScrollBody, cn, diffLines, isComposingKey } from '@openartifactsai/ui';
 import { useFiles, type Conflict } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { useView } from '../state/view.ts';
@@ -15,8 +15,8 @@ import { maybeSession } from '../services/session.ts';
 import { systemComments, useComments } from '../services/comments.ts';
 import { changesSinceSync, useHistory, type SyncChange } from '../services/history.ts';
 import { HistoryButton, PeerAvatars } from './Collab.tsx';
-import { MOD } from '@open-artifact/editor-kit';
-import { CommentsButton, useShellDraw } from '@open-artifact/editor-kit/react';
+import { MOD } from '@openartifactsai/editor-kit';
+import { CommentsButton, useShellDraw } from '@openartifactsai/editor-kit/react';
 
 const SAVE_LABEL = {
   saved: 'Saved',

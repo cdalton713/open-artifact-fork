@@ -5,7 +5,7 @@
  * comments, history or saving.
  */
 
-import { slideTitle } from '@open-artifact/slides-core';
+import { slideTitle } from '@openartifactsai/slides-core';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useInlineView } from '../state/inline.ts';
 import { inlineSlides } from '../lib/inline-view.ts';

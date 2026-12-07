@@ -12,8 +12,8 @@ import {
   type PeerColorKeeper,
   type PeerView,
   type PublishedPeerColor,
-} from '@open-artifact/editor-kit';
-import type { Peer } from '@open-artifact/runtime';
+} from '@openartifactsai/editor-kit';
+import type { Peer } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
@@ -26,7 +26,7 @@ import { type DocsPresence, PRESENCE_KEY, type PeerSelection, parseDocsPresence,
 /** Least time between two sends of this page's place, ms. */
 const SEND_MS = 100;
 
-const COLOR_STORAGE_KEY = 'open-artifact.docs.peer-color';
+const COLOR_STORAGE_KEY = 'open-artifacts.docs.peer-color';
 
 export type DocsPeer = PeerView<DocsPresence>;
 

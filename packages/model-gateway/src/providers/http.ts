@@ -1,6 +1,6 @@
 /** What the fetch-based sources share: posting a request, reading an error answer, and the options they take. */
 
-import type { TierModels } from '@open-artifact/protocol';
+import type { TierModels } from '@openartifactsai/protocol';
 import { cancelled, errorMessageOf, failureFromStatus, isRedirect, NO_REDIRECT, REDIRECT_MESSAGE, SampleFailure, toSampleFailure } from '../failure.ts';
 import type { FetchLike, ProviderDescription } from '../types.ts';
 

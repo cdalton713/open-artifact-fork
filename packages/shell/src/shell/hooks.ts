@@ -1,8 +1,9 @@
 /** Derived values the Shell's components share. */
 
-import type { ArtifactRole, ArtifactView, CloudAgentView, ShellCloud } from '@open-artifact/protocol';
+import type { ArtifactRole, ArtifactView, CloudAgentView, ShellCloud } from '@openartifactsai/protocol';
 import { cloudAgentBadge, mayAsk, roleOf } from '../lib/cloud.ts';
 import { t } from '../lib/i18n.ts';
+import { useDetailsHost } from './details-host.ts';
 import { agentNameOf, canOpenSession, isWorking, ownerState, type OwnerState } from './model.ts';
 import { useShell } from './store.ts';
 
@@ -15,7 +16,9 @@ export function useAgentName(): string {
 
 /** The artifact's title: the library's (it follows renames), else the boot's. */
 export function useTitle(): string {
-  return useShell((state) => (state.boot?.type === 'docs' && state.report.title) || state.artifact?.title || state.boot?.title || '');
+  // A type server's own Shell: the title its page last saved (`setDetailsHost`), else the boot's.
+  const kept = useDetailsHost((state) => state.title);
+  return useShell((state) => (state.boot?.type === 'docs' && state.report.title) || state.artifact?.title || kept || state.boot?.title || '');
 }
 
 /** The owner session, as the library reports it. */

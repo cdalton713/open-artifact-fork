@@ -1,4 +1,4 @@
-import type { CellAt, CellBlock, IdRun, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { CellAt, CellBlock, IdRun, RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { LineSpan } from './line-ids.ts';
 import type { WorkbookReads } from './workbook.ts';
 import type { CellSelection } from '../selection/model.ts';

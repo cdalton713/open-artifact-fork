@@ -7,7 +7,14 @@ import { isShellOf, library } from './lib/app.ts';
 import { connectCdp, type Cdp } from './lib/cdp.ts';
 import { APP, alive, cleanEnv, daemonState, freePort, leftovers, makeProfile, RUNTIME, sleep, stopDaemon, until } from './lib/env.ts';
 
-test('root launcher: React/CSS hot updates, guarded Electron restarts, fresh same-version runtime and cleanup', { timeout: 480_000 }, async () => {
+/**
+ * Windows: the daemon the first app starts inherits that app's DevTools socket (Chromium's sockets can be inherited
+ * there, and a child started from Node gets every such handle), so while that daemon runs, the app restarted after a
+ * main-process change cannot listen on the same `--devtools-port` and the test cannot reach it.
+ */
+const SAME_DEVTOOLS_PORT = process.platform === 'win32' ? "the daemon holds the first app's DevTools port, which the restarted app needs" : false;
+
+test('root launcher: React/CSS hot updates, guarded Electron restarts, fresh same-version runtime and cleanup', { timeout: 480_000, skip: SAME_DEVTOOLS_PORT }, async () => {
   const repo = resolve(APP, '../..');
   const profile = makeProfile('oa-desktop-dev-');
   const port = await freePort();
@@ -25,7 +32,7 @@ const root = document.createElement('div'); document.body.append(root); createRo
   const logs: string[] = [];
   const child = spawn(process.execPath, [join(repo, 'scripts/dev-desktop.mjs'), '--home', profile.oaHome, '--port', String(port), '--test-mode', '--devtools-port', String(debug), '--locale', 'en'], {
     cwd: repo,
-    env: cleanEnv(profile, port, { OPEN_ARTIFACT_BUILTIN_TYPES: '/not-this-checkout', OPEN_ARTIFACT_DAEMON_BIN: '/not-this-checkout' }),
+    env: cleanEnv(profile, port, { OPEN_ARTIFACTS_BUILTIN_TYPES: '/not-this-checkout', OPEN_ARTIFACTS_DAEMON_BIN: '/not-this-checkout' }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (data: Buffer) => logs.push(String(data)));
@@ -120,7 +127,7 @@ const root = document.createElement('div'); document.body.append(root); createRo
     rmSync(mainProbe, { force: true });
     rmSync(typeProbe, { force: true });
     // Later plugin and desktop packaging must not carry the runtime fixture the test built.
-    for (const runtime of [join(repo, 'skills/open-artifact'), join(repo, 'plugins/dsh'), RUNTIME])
+    for (const runtime of [join(repo, 'skills/open-artifacts'), join(repo, 'plugins/dsh'), RUNTIME])
       rmSync(join(runtime, 'vendor/artifact-types/docs/reference', basename(typeProbe)), { force: true });
     rmSync(profile.root, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { MAIN_FILM_VIEW, VERSION_SETTINGS, mostVersions, readFilmVersions, type FilmVersions, type FilmView, type FilmShapeId } from '@open-artifact/motion-core';
+import { MAIN_FILM_VIEW, VERSION_SETTINGS, mostVersions, readFilmVersions, type FilmVersions, type FilmView, type FilmShapeId } from '@openartifactsai/motion-core';
 
 export interface VersionsState {
   /** The version and aspect ratio on show. */

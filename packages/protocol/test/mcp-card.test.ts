@@ -47,7 +47,7 @@ function boot(html: string) {
   return { posted, emit, parent, elements };
 }
 
-const ARTIFACT = { url: 'open-artifact://artifact/art_1', title: 'Notes', view_url: 'http://127.0.0.1:7000/a/art_1', type: 'docs' };
+const ARTIFACT = { url: 'open-artifacts://artifact/art_1', title: 'Notes', view_url: 'http://127.0.0.1:7000/a/art_1', type: 'docs' };
 const result = { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: ARTIFACT } };
 
 describe('the artifact card', () => {
@@ -67,7 +67,7 @@ describe('the artifact card', () => {
     card.elements.get('send')?.onclick?.();
     const sent = card.posted.at(-1)!;
     assert.equal(sent.message.method, 'ui/message');
-    assert.match(JSON.stringify(sent.message), /open-artifact:\/\/artifact\/art_1/);
+    assert.match(JSON.stringify(sent.message), /open-artifacts:\/\/artifact\/art_1/);
   });
 
   it('does not let another window answer its requests', async () => {

@@ -81,5 +81,5 @@ seconds at each point of interest, no moment where nothing readable is
 on screen, a cursor that never jumps between beats without a fade,
 captions never over their region, at most one secondary color per
 scene, and every click landing on its target at its click time.
-`open-artifact check` checks the documents, not the picture; stills
+`open-artifacts check` checks the documents, not the picture; stills
 show the picture (look.md).

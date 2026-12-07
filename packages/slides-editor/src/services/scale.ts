@@ -10,9 +10,9 @@
 
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { create } from 'zustand';
-import { nodeAt, rotationOf, type NodePath, type Rect, type Slide } from '@open-artifact/slides-core';
-import { announce } from '@open-artifact/editor-kit';
-import { isComposingKey, toast } from '@open-artifact/ui';
+import { nodeAt, rotationOf, type NodePath, type Rect, type Slide } from '@openartifactsai/slides-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import {
   anchorShift,
   clampScale,
@@ -39,9 +39,9 @@ import { changeSlide, editableEntry, refuse, selectedPaths, selectionLockRefusal
 import { elementOf, hostRect, measure, measureBox } from '../components/stage/geometry.ts';
 
 /** The strip while Scale is on (pointer presses in it leave the scale on). */
-export const SCALE_STRIP_ATTRIBUTE = 'data-open-artifact-scale';
+export const SCALE_STRIP_ATTRIBUTE = 'data-open-artifacts-scale';
 /** A grip that scales (presses on it leave the scale on). */
-export const SCALE_GRIP_ATTRIBUTE = 'data-open-artifact-scale-grip';
+export const SCALE_GRIP_ATTRIBUTE = 'data-open-artifacts-scale-grip';
 
 /** A scale in progress. */
 export interface ScaleSession {
@@ -86,7 +86,7 @@ const selectionKey = (paths: readonly NodePath[]): string => paths.map((p) => p.
 /* -------------------------------------------------------------------------- */
 
 function stageRoot(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-open-artifact-stage] [data-open-artifact-slide]');
+  return document.querySelector<HTMLElement>('[data-open-artifacts-stage] [data-open-artifacts-slide]');
 }
 
 /** Measures the selection as drawn now, or says why it cannot be. */
@@ -216,7 +216,7 @@ function returnFocus(to: Element | null): void {
     // It may no longer take the focus (the stage only does while it holds it).
     if (document.activeElement === to) return;
   }
-  const stage = document.querySelector<HTMLElement>('[data-open-artifact-stage]');
+  const stage = document.querySelector<HTMLElement>('[data-open-artifacts-stage]');
   if (!stage) return;
   if (!stage.hasAttribute('tabindex')) {
     stage.setAttribute('tabindex', '-1');

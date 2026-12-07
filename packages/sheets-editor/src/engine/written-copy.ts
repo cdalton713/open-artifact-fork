@@ -1,4 +1,4 @@
-import type { CellsToCopyAnswer, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { CellsToCopyAnswer, RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { CellArea } from '../selection/model.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { SyncedWorkbook } from '../store/workbook-sync.ts';

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { Braces, CircleHelp, Database, FileText, Loader2, Plug } from 'lucide-react';
-import { Button, Tooltip, cn } from '@open-artifact/ui';
-import type { ConnectionFix, Dataset, DatasetRun, DatasetSource } from '@open-artifact/data-core';
+import { Button, Tooltip, cn } from '@openartifactsai/ui';
+import type { ConnectionFix, Dataset, DatasetRun, DatasetSource } from '@openartifactsai/data-core';
 import { connectionFixAriaLabel, connectionFixLabel } from '../data/fixes.ts';
 import { isRetryableDatasetFailure } from '../data/query-store.ts';
 import {

@@ -24,7 +24,7 @@ import {
   type LoadFailure,
   type McpToolResult,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import type {
   DataShareResponse,
   DataSharedResponse,
@@ -33,7 +33,7 @@ import type {
   SharedCallCode,
   SharedCallRequest,
   SharedConnectorCall,
-} from '@open-artifact/runtime';
+} from '@openartifactsai/runtime';
 import type { McpToolClient } from './mcp.ts';
 import { markFlaky } from './retry.ts';
 

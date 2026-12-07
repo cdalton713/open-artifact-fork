@@ -1,5 +1,5 @@
 /**
- * What a page script reaches through `openartifact.use(name)`: the artifact's store, narrowed to saved rows under
+ * What a page script reaches through `openartifacts.use(name)`: the artifact's store, narrowed to saved rows under
  * `data/` (with `data/users/me` read as the viewer's own folder; a commenter writes only there), who is looking, file
  * downloads, and uploads for those who can edit; in the embedded view, only the store (read) and who is looking. It is a convenience for the
  * author's own code, not a boundary: the page runs in the same window as the host runtime.
@@ -14,13 +14,13 @@ import type {
   DownloadsCapability,
   JsonRecord,
   Viewer,
-} from '@open-artifact/runtime';
-import { getSavedRowsShape, isInViewerFolder, resolveSavedRowsPath, savedRowsPathProblem, type SavedRowsShape } from '@open-artifact/data-core';
-import { saveFile } from '@open-artifact/editor-kit';
+} from '@openartifactsai/runtime';
+import { getSavedRowsShape, isInViewerFolder, resolveSavedRowsPath, savedRowsPathProblem, type SavedRowsShape } from '@openartifactsai/data-core';
+import { saveFile } from '@openartifactsai/editor-kit';
 import { INLINE_READ_ONLY_MESSAGE, isInlineView } from '../platform/inline-view.ts';
 import { maybeSession } from '../services/session.ts';
 
-/** The names `openartifact.use` gives a page script. */
+/** The names `openartifacts.use` gives a page script. */
 export const PAGE_CAPABILITY_NAMES = ['db', 'user', 'downloads', 'assets'] as const;
 export type PageCapabilityName = (typeof PAGE_CAPABILITY_NAMES)[number];
 
@@ -50,7 +50,7 @@ export interface PageCapabilityHost {
   newId?: () => string;
 }
 
-/** `openartifact` inside a page script. */
+/** `openartifacts` inside a page script. */
 export interface PageCapabilities {
   use(name: unknown): Promise<PageDb | { me(): Promise<Viewer> } | DownloadsCapability | AssetsCapability | null>;
 }

@@ -7,7 +7,7 @@
  * saturation, value and alpha are 0–1.
  */
 
-import { contrastRatio, rgbaToHex, toRgba, type Rgba } from '@open-artifact/slides-core';
+import { contrastRatio, rgbaToHex, toRgba, type Rgba } from '@openartifactsai/slides-core';
 
 /** A color in HSV with alpha. */
 export interface Hsva {

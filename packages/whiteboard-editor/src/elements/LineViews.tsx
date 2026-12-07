@@ -37,7 +37,7 @@ import {
   type Box,
   type PlacedArrowLabel,
   type StrokeElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { arrowEndNeighbor, arrowPathData, elementInkColor } from '../export/look.ts';
 import { reportMeasure } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';

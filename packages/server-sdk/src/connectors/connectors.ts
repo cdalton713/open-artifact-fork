@@ -3,8 +3,8 @@
  * the owner's pages call through the `mcp` capability.
  *
  * They are configured in `connectors.json` beside `settings.json`
- * (`$OPEN_ARTIFACT_CONNECTORS`, else `$OPEN_ARTIFACT_HOME/connectors.json`,
- * else `~/.agents/open-artifact/connectors.json`), in the usual
+ * (`$OPEN_ARTIFACTS_CONNECTORS`, else `$OPEN_ARTIFACTS_HOME/connectors.json`,
+ * else `~/.agents/open-artifacts/connectors.json`), in the usual
  * `mcpServers` shape:
  *
  *     { "mcpServers": {
@@ -18,10 +18,11 @@
  * start again after they stop, and are stopped with {@link ConnectorsHost.close}.
  */
 
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { McpServerEntry, McpToolResult } from '@open-artifact/runtime/capabilities';
+import type { McpServerEntry, McpToolResult } from '@openartifactsai/runtime/capabilities';
+import { envOrLegacy } from '../legacy-env.ts';
 import { HttpMcpClient, McpError, StdioMcpClient, type ConnectorToolInfo, type McpClient, type McpClientInfo, type McpRequestControl } from './mcp-client.ts';
 
 /** One connector as {@link ConnectorsHost.listTools} lists it, its tools with their hints. */
@@ -64,10 +65,28 @@ function expandHome(path: string): string {
   return path;
 }
 
+/**
+ * The home before 0.23. A daemon that has not moved it yet uses it (it moves it once to `~/.agents/open-artifacts`
+ * and leaves a link, or keeps it when both are there).
+ */
+const LEGACY_HOME = '~/.agents/open-artifact';
+
+/** The default home, as the daemon finds it without moving anything: the old one while it is a folder, not a link. */
+function defaultHome(): string {
+  try {
+    const old = lstatSync(expandHome(LEGACY_HOME));
+    if (old.isDirectory() && !old.isSymbolicLink()) return LEGACY_HOME;
+  } catch {
+    /* no old home */
+  }
+  return '~/.agents/open-artifacts';
+}
+
 /** Where the connectors are configured. */
 export function connectorsFile(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.OPEN_ARTIFACT_CONNECTORS) return resolve(expandHome(env.OPEN_ARTIFACT_CONNECTORS));
-  return join(resolve(expandHome(env.OPEN_ARTIFACT_HOME || '~/.agents/open-artifact')), 'connectors.json');
+  const named = envOrLegacy(env, 'OPEN_ARTIFACTS_CONNECTORS');
+  if (named) return resolve(expandHome(named));
+  return join(resolve(expandHome(envOrLegacy(env, 'OPEN_ARTIFACTS_HOME') || defaultHome())), 'connectors.json');
 }
 
 /** Replaces `${NAME}` and `${NAME:-default}` with the environment's values. */

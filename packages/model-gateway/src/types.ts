@@ -3,7 +3,7 @@
  * the daemon adds. A source does ONE round; the tool round loop, limits, cache and consent are the gateway's.
  */
 
-import type { ModelEffort, ModelTier, SampleRoundStop, SampleTokenUsage, SampleToolCall, SampleToolSpec, SampleTurn } from '@open-artifact/protocol';
+import type { ModelEffort, ModelTier, SampleRoundStop, SampleTokenUsage, SampleToolCall, SampleToolSpec, SampleTurn } from '@openartifactsai/protocol';
 
 /** What a source can do, asked without spending anything (`limits()` answers from it). */
 export interface ProviderDescription {

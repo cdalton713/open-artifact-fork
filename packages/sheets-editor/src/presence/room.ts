@@ -1,6 +1,6 @@
 import type { PageApi, PageRoom, PeerOfRoom, RoomPeersEvent } from '../host/sheets-host.ts';
-import { CHROME_PEER_KEY, MAX_CHROME_PEERS, type ChromePeer } from '@open-artifact/runtime';
-import type { SheetId } from '@open-artifact/sheets-core';
+import { CHROME_PEER_KEY, MAX_CHROME_PEERS, type ChromePeer } from '@openartifactsai/runtime';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 
 import type { SelectedToldToAgent } from '../state/initial-state.ts';
@@ -8,7 +8,7 @@ import type { SelectionCorners } from './selections.ts';
 import type { PeopleDirectory } from './people.ts';
 import { SHEETS_NEVER_GIVEN_COLORS } from './colors.ts';
 import { isNonNullObject } from '../utils/objects.ts';
-import { createPeerColorKeeper, normalizePeerColor, type PeerColorClaim } from '@open-artifact/editor-kit';
+import { createPeerColorKeeper, normalizePeerColor, type PeerColorClaim } from '@openartifactsai/editor-kit';
 import { reportErrorSoftly } from '../engine/loader.ts';
 import { isViewId } from '../agent/view-context.ts';
 /** A cell of a selection told in presence, where the sheet is told once for both corners. */

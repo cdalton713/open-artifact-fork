@@ -1,5 +1,5 @@
-@import "@open-artifact/ui/styles.css";
-@import "@open-artifact/editor-kit/styles.css";
+@import "@openartifactsai/ui/styles.css";
+@import "@openartifactsai/editor-kit/styles.css";
 @source "./";
 
 /*
@@ -19,7 +19,7 @@
   --color-chrome-sep: var(--chrome-sep);
   --color-chrome-field: var(--chrome-field);
   --color-chrome-accent: #257de0;
-  /* Focus ring of the shared chrome controls (`@open-artifact/editor-kit`). */
+  /* Focus ring of the shared chrome controls (`@openartifactsai/editor-kit`). */
   --color-chrome-focus: var(--color-chrome-accent);
   --color-stage: var(--chrome-stage);
   --color-tip: var(--chrome-tip);
@@ -149,19 +149,19 @@ body {
 }
 
 /* Space held over the stage: the hand shows over everything on it, handles included. */
-[data-open-artifact-pan="ready"],
-[data-open-artifact-pan="ready"] * {
+[data-open-artifacts-pan="ready"],
+[data-open-artifacts-pan="ready"] * {
   cursor: grab !important;
 }
-[data-open-artifact-pan="drag"],
-[data-open-artifact-pan="drag"] * {
+[data-open-artifacts-pan="drag"],
+[data-open-artifacts-pan="drag"] * {
   cursor: grabbing !important;
 }
 
 /* Distances on the stage: the format strip clears out of the way unless it has the focus or an open menu. */
-[data-open-artifact-format-bar][data-measuring]:not(:focus-within):not(:has([aria-expanded="true"])) {
+[data-open-artifacts-format-bar][data-measuring]:not(:focus-within):not(:has([aria-expanded="true"])) {
   opacity: 0;
 }
-[data-open-artifact-format-bar][data-measuring]:not(:focus-within):not(:has([aria-expanded="true"])) * {
+[data-open-artifacts-format-bar][data-measuring]:not(:focus-within):not(:has([aria-expanded="true"])) * {
   pointer-events: none !important;
 }

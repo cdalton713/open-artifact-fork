@@ -4,8 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, docFromDisk } from '@open-artifact/docs-core';
-import type { DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, docFromDisk } from '@openartifactsai/docs-core';
+import type { DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { splitBlock } from 'prosemirror-commands';
 import { history } from 'prosemirror-history';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Dialog, TextInput, isComposingKey } from '@open-artifact/ui';
+import { Button, Dialog, TextInput, isComposingKey } from '@openartifactsai/ui';
 import { t } from '../../lib/i18n.ts';
 import { api } from '../../lib/api.ts';
 import { useBoot } from '../store.ts';

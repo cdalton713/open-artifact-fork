@@ -4,8 +4,8 @@
  * the person's answer is still at work: it is working, and waits on them.
  */
 
-import type { AgentCapability, AgentStatus } from '@open-artifact/runtime';
-import { watchAgentStatus } from '@open-artifact/editor-kit';
+import type { AgentCapability, AgentStatus } from '@openartifactsai/runtime';
+import { watchAgentStatus } from '@openartifactsai/editor-kit';
 import { useWorking } from '../stores/working.ts';
 
 export const WORKING_GRACE_MS = 2000;

@@ -8,18 +8,18 @@
 
 | 方式 | 你需要 | 适用于 |
 | --- | --- | --- |
-| **stdio 桥** | 启动 `open-artifact harness --stdio --harness <name>` | 几乎所有情况：不用令牌，不用 WebSocket，自动重连 |
+| **stdio 桥** | 启动 `open-artifacts harness --stdio --harness <name>` | 几乎所有情况：不用令牌，不用 WebSocket，自动重连 |
 | WebSocket | 一个 WebSocket 客户端；从 `<home>/daemon.json` 读端口和令牌 | 你已经有 WebSocket 栈，不想要子进程 |
 | HTTP 轮询 | 一个 HTTP 客户端 | 你无法保持连接（[Harness API](../spec/harness-api.zh-CN.md#http-轮询)）；没有事件，没有 `host.open` |
 
 三种方式承载同样的方法（[Harness API](../spec/harness-api.zh-CN.md)）。
 
-桥需要电脑上装有 Node 22.18 或更高版本来运行 `open-artifact`，或者使用自带 Node、由你构建并随应用发布的单文件可执行程序（[运行时](runtime.zh-CN.md#单文件可执行程序)）。在可执行程序里，daemon 让 Agent 运行的命令以可执行程序的路径开头，而不是 `node`；`open-artifact doctor` 的 Node.js 那一行会写明这个可执行程序。在 PowerShell 里，这种带引号的路径必须用 `&` 调用，而 daemon 的文本不会加 `&`。这个可执行程序只在 macOS arm64 上构建和测试过。
+桥需要电脑上装有 Node 22.18 或更高版本来运行 `open-artifacts`，或者使用自带 Node、由你构建并随应用发布的单文件可执行程序（[运行时](runtime.zh-CN.md#单文件可执行程序)）。在可执行程序里，daemon 让 Agent 运行的命令以可执行程序的路径开头，而不是 `node`；`open-artifacts doctor` 的 Node.js 那一行会写明这个可执行程序。在 PowerShell 里，这种带引号的路径必须用 `&` 调用，而 daemon 的文本不会加 `&`。这个可执行程序只在 macOS arm64 上构建和测试过。
 
 ## stdio 桥
 
 ```text
-open-artifact harness --stdio --harness my-agent
+open-artifacts harness --stdio --harness my-agent
 ```
 
 没有 daemon 在运行时它会启动一个，用 `daemon.json` 里的令牌替你发 `hello`（令牌从不经过 stdio），daemon 重启后自动重连，并重新挂上你的会话。它的 stdin 结束时它就退出；daemon 继续运行。
@@ -56,7 +56,7 @@ open-artifact harness --stdio --harness my-agent
 import json, subprocess, threading
 
 bridge = subprocess.Popen(
-    ["open-artifact", "harness", "--stdio", "--harness", "my-agent"],
+    ["open-artifacts", "harness", "--stdio", "--harness", "my-agent"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
 pending, next_id = {}, 0
 
@@ -105,7 +105,7 @@ result = call("tools.call", {"name": "Artifact", "arguments": {"action": "quicks
 
 ## 直接用 WebSocket
 
-读 `<home>/daemon.json`（`port`、`token`；只有本人能读这个文件），用子协议 `open-artifact-harness` 连接 `ws://127.0.0.1:<port>/__harness`，然后带 `token` 发 `hello`。其余和 stdio 相同，只是没有 `bridge.*` 通知：重连和重新挂上会话要你自己做。
+读 `<home>/daemon.json`（`port`、`token`；只有本人能读这个文件），用子协议 `open-artifacts-harness` 连接 `ws://127.0.0.1:<port>/__harness`，然后带 `token` 发 `hello`。其余和 stdio 相同，只是没有 `bridge.*` 通知：重连和重新挂上会话要你自己做。
 
 ## 你的 Agent 的工具
 

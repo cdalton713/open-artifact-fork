@@ -3,8 +3,8 @@
  * take them.
  */
 
-import type { TemplateModel } from '@open-artifact/dc';
-import { isLockedObject, type Canvas } from '@open-artifact/design-core';
+import type { TemplateModel } from '@openartifactsai/dc';
+import { isLockedObject, type Canvas } from '@openartifactsai/design-core';
 import { isHiddenLayer } from './outline.ts';
 
 /** What the view is showing, as far as dropping into an artboard goes. */

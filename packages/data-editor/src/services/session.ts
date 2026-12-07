@@ -1,5 +1,5 @@
 /**
- * The page's connection to its host: installs `window.openartifact` (unless
+ * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves every capability the data page uses.
  *
  * Only `db` is required: the page is its document store. Without `mcp` the
@@ -18,8 +18,8 @@ import type {
   RoomCapability,
   ShellConnection,
   Viewer,
-} from '@open-artifact/runtime';
-import { connectHost, sessionSlot, type RoleAbilities } from '@open-artifact/editor-kit';
+} from '@openartifactsai/runtime';
+import { connectHost, sessionSlot, type RoleAbilities } from '@openartifactsai/editor-kit';
 import { inlineAbilities, isInlineView, readOnlyDb } from '../platform/inline-view.ts';
 
 /** Everything the page talks to. Missing capabilities are `null`. */

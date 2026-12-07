@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { MessageCircle, TriangleAlert, X } from 'lucide-react';
-import { Button, IconButton, cn } from '@open-artifact/ui';
-import type { ConnectionFix, Dataset } from '@open-artifact/data-core';
+import { Button, IconButton, cn } from '@openartifactsai/ui';
+import type { ConnectionFix, Dataset } from '@openartifactsai/data-core';
 import { useDismissFocusLanding } from '../app/dismiss-focus.ts';
 import { connectionFixAriaLabel, connectionFixLabel } from './fixes.ts';
 import { ASK_AGENT_TO_LOOK_QUESTION, DIDNT_LOAD_SENTENCE_END, describeFailedSourcesCount, type SourcesFailureNotice } from './status.ts';

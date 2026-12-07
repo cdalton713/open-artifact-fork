@@ -22,7 +22,7 @@ import {
   type RefacedRecord,
   type RetouchedRecord,
   type RetypedRecord,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 
 /** The page's own records (changes made by hand), parsed; `null` where the film has none. */
 export interface FilmRecords {

@@ -17,7 +17,7 @@
  * Pure (no DOM, no stores): unit-tested.
  */
 
-import { COORDINATE_LIMIT, INK_COLOR_NAMES, normalizeElement, normalizeStrokeWidths, type BoardElement, type InkColor } from '@open-artifact/whiteboard-core';
+import { COORDINATE_LIMIT, INK_COLOR_NAMES, normalizeElement, normalizeStrokeWidths, type BoardElement, type InkColor } from '@openartifactsai/whiteboard-core';
 
 /** The room topic live gestures travel on. */
 export const GESTURE_TOPIC = 'gesture';

@@ -1,6 +1,6 @@
 /**
  * Reading a type package (`<id>-<version>.oatype`) before anything of it is kept: the one set of checks behind a local
- * `open-artifact types install` and a site's `types.import`, so both refuse the same packages for the same reasons.
+ * `open-artifacts types install` and a site's `types.import`, so both refuse the same packages for the same reasons.
  *
  * The whole zip is read first (`checkZip`: one top folder, plain files, no `..`, absolute path, backslash, NUL or
  * name given twice by case or Unicode form, the package limits on what it declares), then the entries' paths and kinds
@@ -12,9 +12,10 @@
 
 import { createHash } from 'node:crypto';
 import {
+  adoptLegacyManifest,
   BUILTIN_TYPE_IDS,
   DeclarationError,
-  OpenArtifactError,
+  OpenArtifactsError,
   RESERVED_TYPE_IDS,
   TYPE_ID,
   TYPE_PACKAGE_LIMITS,
@@ -24,7 +25,7 @@ import {
   readStaticDeclaration,
   type ArtifactTypeManifest,
   type TypeCheckProblem,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { checkZip, unpackZipFile, ZipRefusal, type CheckedZipFile } from './zip.ts';
 
 /** A package read and checked: what it is, and its files (not unpacked). */
@@ -43,7 +44,7 @@ export interface CheckedTypePackage {
   declared: boolean;
   /** The capabilities the declaration names. */
   capabilities: string[];
-  /** The https origins `openArtifact.network` lets its pages reach. */
+  /** The https origins `openArtifacts.network` lets its pages reach. */
   network: string[];
   /** The type's instructions (`SKILL.md`, or the manifest's `skill`), or null. */
   skill: { path: string; text: string } | null;
@@ -55,7 +56,7 @@ const listed = (problems: TypeCheckProblem[]): string => problems.map((p) => `  
 
 /**
  * Reads and checks a package's bytes (see the module comment). `source` names it in messages; `as` takes another id;
- * `fix` is the hint a refused id gets (default: install it under another id). Refusals are `OpenArtifactError`s:
+ * `fix` is the hint a refused id gets (default: install it under another id). Refusals are `OpenArtifactsError`s:
  * `too_large`, `bad_archive`, `invalid_argument`.
  */
 export async function checkTypePackage(bytes: Uint8Array, source: string, o: { as?: string | null; idFix?: string } = {}): Promise<CheckedTypePackage> {
@@ -63,7 +64,7 @@ export async function checkTypePackage(bytes: Uint8Array, source: string, o: { a
   try {
     checked = checkZip(bytes, { noun: 'a type package', maxFiles: TYPE_PACKAGE_LIMITS.files, maxBytes: TYPE_PACKAGE_LIMITS.totalBytes, maxFileBytes: TYPE_PACKAGE_LIMITS.fileBytes, folders: true });
   } catch (error) {
-    if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${source}: ${error.message}`);
+    if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${source}: ${error.message}`);
     throw error;
   }
   const paths = checked.files.map((f) => f.path);
@@ -71,32 +72,33 @@ export async function checkTypePackage(bytes: Uint8Array, source: string, o: { a
     { path: `${checked.top}/`, kind: 'dir', size: 0 },
     ...checked.files.map((f) => ({ path: `${checked.top}/${f.path}`, kind: 'file' as const, size: f.entry.size })),
   ]);
-  if (entryProblems.length) throw new OpenArtifactError('bad_archive', `${source} is not a type package that can be installed:\n${listed(entryProblems)}`);
+  if (entryProblems.length) throw new OpenArtifactsError('bad_archive', `${source} is not a type package that can be installed:\n${listed(entryProblems)}`);
   const read = async (path: string): Promise<string | null> => {
     const item = checked.files.find((f) => f.path === path);
     if (!item) return null;
     try {
       return (await unpackZipFile(bytes, item)).toString('utf8');
     } catch (error) {
-      if (error instanceof ZipRefusal) throw new OpenArtifactError('bad_archive', `${source}: ${error.message}`);
+      if (error instanceof ZipRefusal) throw new OpenArtifactsError('bad_archive', `${source}: ${error.message}`);
       throw error;
     }
   };
   const manifestText = await read('artifact-type.json');
-  if (manifestText === null) throw new OpenArtifactError('bad_archive', `${source} has no artifact-type.json in its folder ${checked.top}/.`);
+  if (manifestText === null) throw new OpenArtifactsError('bad_archive', `${source} has no artifact-type.json in its folder ${checked.top}/.`);
   let manifest: ArtifactTypeManifest & Record<string, unknown>;
   try {
     const parsed = JSON.parse(manifestText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a JSON object');
-    manifest = parsed as ArtifactTypeManifest & Record<string, unknown>;
+    // A package made before the rename keeps its hints under `openArtifact`: read as `openArtifacts`.
+    manifest = adoptLegacyManifest(parsed as ArtifactTypeManifest & Record<string, unknown>);
   } catch (error) {
-    throw new OpenArtifactError('bad_archive', `${source}: artifact-type.json does not parse (${(error as Error).message}).`);
+    throw new OpenArtifactsError('bad_archive', `${source}: artifact-type.json does not parse (${(error as Error).message}).`);
   }
   const manifestProblems = manifestPackageProblems(manifest, paths);
-  if (manifestProblems.length) throw new OpenArtifactError('bad_archive', `${source} is not a type package that can be installed:\n${listed(manifestProblems)}`);
+  if (manifestProblems.length) throw new OpenArtifactsError('bad_archive', `${source} is not a type package that can be installed:\n${listed(manifestProblems)}`);
   const id = o.as ?? String(manifest.slug);
   const fix = o.idFix ?? 'Install it under another id with --as <id>.';
-  const refuse = (message: string): OpenArtifactError => new OpenArtifactError('invalid_argument', message, { fix });
+  const refuse = (message: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', message, { fix });
   if (!TYPE_ID.test(id)) throw refuse(`${JSON.stringify(id)} is not a type id: letters, digits, ".", "_" and "-", at most 64.`);
   if (BUILTIN_TYPE_IDS.includes(id)) throw refuse(`${id} is a built-in type's id: an installed type never takes one.`);
   if (RESERVED_TYPE_IDS.includes(id)) throw refuse(`${id} is reserved.`);
@@ -113,7 +115,7 @@ export async function checkTypePackage(bytes: Uint8Array, source: string, o: { a
         declared = true;
       }
     } catch (error) {
-      if (error instanceof DeclarationError) throw new OpenArtifactError('bad_archive', `${source}: the // artifact.json declaration of index.html is not literal data (${error.message}).`);
+      if (error instanceof DeclarationError) throw new OpenArtifactsError('bad_archive', `${source}: the // artifact.json declaration of index.html is not literal data (${error.message}).`);
       throw error;
     }
   }

@@ -3,8 +3,8 @@
  * exporters, importers and store come out as one error with an HTTP status and a code.
  */
 import path from 'node:path';
-import { ExportRefusal } from '@open-artifact/docs-core';
-import type { DocExportFormat, DocImportResponse } from '@open-artifact/runtime/doc-api';
+import { ExportRefusal } from '@openartifactsai/docs-core';
+import type { DocExportFormat, DocImportResponse } from '@openartifactsai/runtime/doc-api';
 import type { DocPerson } from './calls.ts';
 import { exportFile, type ExportFile, type ExportNote, type ExportRequest, isExportFormat, isPaper } from './export.ts';
 import type { DocHost } from './host.ts';

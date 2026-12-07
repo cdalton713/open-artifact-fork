@@ -1,6 +1,6 @@
 /** The words of an Ask field, as the page tells them to the agent (pure). */
 
-import { ASK_TEXT_BYTES, ASK_TOO_LONG } from '@open-artifact/editor-kit';
+import { ASK_TEXT_BYTES, ASK_TOO_LONG } from '@openartifactsai/editor-kit';
 
 /**
  * The most UTF-16 units an Ask field takes as it is typed in. The words are refused when over

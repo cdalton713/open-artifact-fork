@@ -4,9 +4,9 @@
  * leaving the artboard.
  */
 
-import { applySplices, attributeValue, elementChildren, elementSource, parseTemplate, setStyle, styleMap } from '@open-artifact/dc';
-import { isLockedObject, pageOf, type Rect } from '@open-artifact/design-core';
-import { toast } from '@open-artifact/ui';
+import { applySplices, attributeValue, elementChildren, elementSource, parseTemplate, setStyle, styleMap } from '@openartifactsai/dc';
+import { isLockedObject, pageOf, type Rect } from '@openartifactsai/design-core';
+import { toast } from '@openartifactsai/ui';
 import { JOIN_FAILED } from '../lib/join.ts';
 import { withoutLocks } from '../lib/locks.ts';
 import { dirOf, freeBoardName } from '../lib/frame.ts';

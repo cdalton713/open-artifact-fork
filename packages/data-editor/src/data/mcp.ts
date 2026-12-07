@@ -1,4 +1,4 @@
-import type { McpCapability, McpServerEntry } from '@open-artifact/runtime';
+import type { McpCapability, McpServerEntry } from '@openartifactsai/runtime';
 import {
   isPlainObject,
   type CachePolicy,
@@ -6,7 +6,7 @@ import {
   type McpToolResult,
   type ToolCallOptions,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import type { ToolResultCache } from './tool-cache.ts';
 import { stableStringify } from './util.ts';
 

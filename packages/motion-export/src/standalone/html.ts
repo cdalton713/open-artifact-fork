@@ -1,6 +1,6 @@
-import { CODE_SETTINGS, FETCHED_FONTS_MODULE, RECOLORED_MODULE, REFACED_MODULE, RETYPED_MODULE } from '@open-artifact/motion-core';
-import { OFFLINE_DATA_ID, OFFLINE_RUNTIME_ID, offlineDataText } from '@open-artifact/motion-stage';
-import type { StageAsset, StageFilm } from '@open-artifact/motion-stage';
+import { CODE_SETTINGS, FETCHED_FONTS_MODULE, RECOLORED_MODULE, REFACED_MODULE, RETYPED_MODULE } from '@openartifactsai/motion-core';
+import { OFFLINE_DATA_ID, OFFLINE_RUNTIME_ID, offlineDataText } from '@openartifactsai/motion-stage';
+import type { StageAsset, StageFilm } from '@openartifactsai/motion-stage';
 import { BYTES_PER_MEBIBYTE, SourceExportError, wholeMegabytes } from '../errors.ts';
 import { exportFilename } from '../filename.ts';
 import { inScript } from '../raster/document.ts';

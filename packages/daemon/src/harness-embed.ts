@@ -1,7 +1,7 @@
 /**
  * Embedding Shell pages in a harness's own UI.
  *
- * - `embed.origins` (and `GET /api/open-artifact.embed`): where artifact pages are served from, for the host's allow
+ * - `embed.origins` (and `GET /api/open-artifacts.embed`): where artifact pages are served from, for the host's allow
  *   list: the daemon (the Shell), the per-artifact origins of static types (one pattern), local type servers (each
  *   with the pattern of the per-artifact origins on its port) and the
  *   addresses of URL-entry types, which may be anywhere on the web (`remote`). The two layers stay two origins: the
@@ -9,15 +9,15 @@
  *   Subscribed adapters get `embed/origins` when the answer changes.
  * - Top-level views (`caps.open.embed: 'view'`): `host.open` carries a one-time ticket (`view`) and the Shell address
  *   with it (`embed_url`). A Shell loaded with a ticket and no parent frame claims it over a WebSocket to
- *   `/api/open-artifact.view` (or, where no socket opens, `GET` on it, an event stream): the claim gives it a key only
- *   it knows, and from then on what it would have posted to a parent frame goes to `POST /api/open-artifact.view` with
+ *   `/api/open-artifacts.view` (or, where no socket opens, `GET` on it, an event stream): the claim gives it a key only
+ *   it knows, and from then on what it would have posted to a parent frame goes to `POST /api/open-artifacts.view` with
  *   that key, and on to the adapter as `shell.event`; the adapter's `shell.command` comes down the socket. A ticket is used once, belongs to the adapter
  *   connection it was issued to, expires unclaimed after {@link TICKET_MS}, and ends with that connection. Commands
  *   sent before the Shell connects wait (at most {@link MAX_QUEUED}). A Shell that reloads may come back with its key
  *   within {@link GRACE_MS}.
  * - `view.open`: the host asks for a view of one of this daemon's artifacts itself (the person picked it in the host's
  *   own library), with no tool call and no session. The answer is what `host.open` would carry, `session: null`. Only
- *   this daemon's artifacts: `open-artifact://artifact/<id>` or the daemon's own `/a/<id>` address, never another
+ *   this daemon's artifacts: `open-artifacts://artifact/<id>` or the daemon's own `/a/<id>` address, never another
  *   address, so a host cannot be made to frame some other page with a ticket.
  *
  * What the Shell and the host send each other is data: both directions are reduced to the fields of their message
@@ -28,14 +28,16 @@ import { randomBytes } from 'node:crypto';
 import {
   MAX_HOST_DESTINATIONS,
   MAX_HOST_TEXT,
-  OpenArtifactError,
+  OpenArtifactsError,
   VIEW_TICKET_PARAM,
   artifactIdOf,
   artifactUrl,
+  currentArtifactsUrl,
   entryLocation,
   hostToShellOf,
   isLoopbackHost,
   shellToHostOf,
+  withLegacyEnvelope,
   type AdapterToDaemon,
   type EmbedOriginEntry,
   type EmbedOriginsResult,
@@ -47,7 +49,7 @@ import {
   type ShellEventParams,
   type ShellToHost,
   type ViewOpenResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { AdapterConnection } from './harness.ts';
 
 /** `host.open`'s `remote`: the type of a remote artifact and the origins its page comes from. */
@@ -84,7 +86,8 @@ export async function handleEmbedCall(method: (typeof EMBED_METHODS)[number], pa
 /** Sends a Shell message to the adapter whose view it came from (`shell.event`). False without a connection. */
 export function sendShellEvent(conn: AdapterConnection | null, params: ShellEventParams): boolean {
   if (!conn) return false;
-  void conn.call('shell.event', params).catch(() => undefined);
+  // The event under both envelope keys: an adapter on a `harness-kit` from before the rename reads `openArtifact`.
+  void conn.call('shell.event', { ...params, event: withLegacyEnvelope(params.event) }).catch(() => undefined);
   return true;
 }
 
@@ -163,7 +166,7 @@ export function remoteOf(type: { id: string; entry: ResolvedEntry | null | undef
 }
 
 /**
- * The artifact id of an address that is this daemon's: `open-artifact://artifact/<id>` (or a bare id), or
+ * The artifact id of an address that is this daemon's: `open-artifacts://artifact/<id>` (or a bare id), or
  * `http://<host>/a/<id>` where `<host>` is one of `hosts` (the daemon's own `host:port`s) and the path is exactly the
  * Shell's (`/a/<id>`, a trailing slash allowed; no `/page`, no other path). Query and fragment are ignored. `null` for
  * any other address, a cloud address included.
@@ -171,7 +174,8 @@ export function remoteOf(type: { id: string; entry: ResolvedEntry | null | undef
 export function localArtifactIdOf(url: unknown, hosts: Iterable<string>): string | null {
   if (typeof url !== 'string' || !url.trim() || url.length > 4096) return null;
   const text = url.trim();
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(text) || /^open-artifact:/i.test(text)) return artifactIdOf(text);
+  // `currentArtifactsUrl`: an `open-artifact://` address from before the rename is one of ours too.
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text) || /^open-artifacts:/i.test(currentArtifactsUrl(text))) return artifactIdOf(text);
   let at: URL;
   try {
     at = new URL(text);
@@ -289,11 +293,11 @@ export class EmbedViews {
    * `not_found` for an artifact it does not keep.
    */
   open(conn: AdapterConnection, params: Record<string, unknown>): ViewOpenResult {
-    if (!this.artifacts || !this.shellUrl) throw new OpenArtifactError('unavailable', 'The daemon is still starting.');
+    if (!this.artifacts || !this.shellUrl) throw new OpenArtifactsError('unavailable', 'The daemon is still starting.');
     const id = localArtifactIdOf(params.url, this.artifacts.hosts());
-    if (!id) throw new OpenArtifactError('invalid_argument', 'url: one of this daemon\'s artifacts (open-artifact://artifact/<id> or its /a/<id> address).');
+    if (!id) throw new OpenArtifactsError('invalid_argument', 'url: one of this daemon\'s artifacts (open-artifacts://artifact/<id> or its /a/<id> address).');
     const artifact = this.artifacts.artifact(id);
-    if (!artifact) throw new OpenArtifactError('not_found', `No artifact ${id}.`);
+    if (!artifact) throw new OpenArtifactsError('not_found', `No artifact ${id}.`);
     const url = artifactUrl(id);
     return { url, view_url: artifact.view_url, ...(artifact.title ? { title: artifact.title } : {}), ...this.openExtras(conn, null, url) };
   }
@@ -385,7 +389,7 @@ export class EmbedViews {
     this.sweep();
     const view = this.views.get(id);
     const refuse = (): never => {
-      throw new OpenArtifactError('not_found', 'No such view: the ticket was used, expired or belongs to another artifact.', { status: 404 });
+      throw new OpenArtifactsError('not_found', 'No such view: the ticket was used, expired or belongs to another artifact.', { status: 404 });
     };
     if (!view || view.artifactId !== artifactId) return refuse();
     if (view.key === null) {
@@ -415,9 +419,9 @@ export class EmbedViews {
   event(id: string, key: string, raw: unknown): { ok: true } {
     this.sweep();
     const view = this.views.get(String(id));
-    if (!view || !view.key || key !== view.key) throw new OpenArtifactError('not_found', 'No such view.', { status: 404 });
+    if (!view || !view.key || key !== view.key) throw new OpenArtifactsError('not_found', 'No such view.', { status: 404 });
     const event = shellEventOf(raw);
-    if (!event) throw new OpenArtifactError('invalid_argument', 'event: a Shell message to its host.');
+    if (!event) throw new OpenArtifactsError('invalid_argument', 'event: a Shell message to its host.');
     sendShellEvent(view.conn, { view: view.id, session: view.session, event });
     return { ok: true };
   }
@@ -427,9 +431,9 @@ export class EmbedViews {
     this.sweep();
     const view = this.views.get(String(params.view ?? ''));
     // Another connection's view is answered as an unknown one.
-    if (!view || view.conn !== conn) throw new OpenArtifactError('not_found', 'No such view of this connection.');
+    if (!view || view.conn !== conn) throw new OpenArtifactsError('not_found', 'No such view of this connection.');
     const command = hostCommandOf(params.command);
-    if (!command) throw new OpenArtifactError('invalid_argument', 'command: host_hello or goto.');
+    if (!command) throw new OpenArtifactsError('invalid_argument', 'command: host_hello or goto.');
     if (view.sink) view.sink.send(command);
     else {
       view.queue.push(command);

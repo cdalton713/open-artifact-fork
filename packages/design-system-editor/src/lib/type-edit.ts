@@ -5,7 +5,7 @@
  * and system fonts.
  */
 
-import type { RawTokens } from '@open-artifact/design-system-core';
+import type { RawTokens } from '@openartifactsai/design-system-core';
 
 type Json = Record<string, unknown>;
 

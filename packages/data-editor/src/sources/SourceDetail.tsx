@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { BadgeCheck, Pencil, SquareArrowOutUpRight } from 'lucide-react';
-import { IconButton, Tooltip } from '@open-artifact/ui';
-import { getDatasetQuery, getLinkHost, type Dataset, type DatasetRun, type GetRun, type Parameters } from '@open-artifact/data-core';
+import { IconButton, Tooltip } from '@openartifactsai/ui';
+import { getDatasetQuery, getLinkHost, type Dataset, type DatasetRun, type GetRun, type Parameters } from '@openartifactsai/data-core';
 import { getCalculationWaits } from '../data/calculations.ts';
 import { getLastSuccessfulRun, isFailedDatasetRun } from '../data/query-store.ts';
 import { getDatasetNotice } from '../data/status.ts';

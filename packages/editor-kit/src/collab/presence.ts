@@ -10,7 +10,7 @@
  * adapter's `parse` must check and clip them.
  */
 
-import type { ArtifactCapability, Peer, RoomCapability } from '@open-artifact/runtime';
+import type { ArtifactCapability, Peer, RoomCapability } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { Point } from './pins.ts';
 

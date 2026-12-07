@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Catalog, HostEvents, type HostConfig } from '@open-artifact/host';
+import { Catalog, HostEvents, type HostConfig } from '@openartifactsai/host';
 import { d1Driver, ensureMigrated } from '../src/d1.ts';
 import { EVENTS_PATH, ForwardingEvents, HUB_CALL_HEADER, HubClient, LINK_EVENTS_PATH, SiteHub } from '../src/hub.ts';
 import { fakeD1 } from './d1-fake.ts';
@@ -96,7 +96,7 @@ test('a stream that leaves releases its listeners; an idle one is written a hear
   await stream.close();
   const deadline = Date.now() + 2000;
   while (hub.stats().streams !== 0 && Date.now() < deadline) await tick(20);
-  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0 });
+  assert.deepEqual(hub.stats().listeners, { 'artifact-touched': 0, 'artifact-changed': 0, 'access-changed': 0, 'folders-changed': 0, outbox: 0, 'agent-changed': 0, 'request-state': 0 });
   assert.equal(hub.stats().streams, 0);
 });
 

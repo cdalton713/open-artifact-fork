@@ -1,4 +1,4 @@
-import type { DaemonState } from '@open-artifact/protocol';
+import type { DaemonState } from '@openartifactsai/protocol';
 import type { Protocol } from 'devtools-protocol';
 import type { DesktopBridge, DesktopState } from '../../src/contracts.ts';
 import type { LibraryResponses } from '../../src/library.ts';
@@ -37,9 +37,9 @@ interface LaunchOptions {
  * no `node` on PATH and the throwaway profile's environment, and drives it over DevTools.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { connectCdp } from './cdp.ts';
-import { APP, alive, cleanEnv, electronBinary, freePort, sleep, until } from './env.ts';
+import { APP, alive, cleanEnv, electronBinary, freePort, killTree, sleep, until } from './env.ts';
 
 /** The artifact's Shell page in a view: `/a/<id>` on the daemon. */
 export const isShellOf = (id: string) => (info: Protocol.Target.TargetInfo) =>
@@ -47,7 +47,7 @@ export const isShellOf = (id: string) => (info: Protocol.Target.TargetInfo) =>
 
 /**
  * `defaultLocale: false` leaves out the `--locale en` every other launch gets, for a test of the language setting
- * (test mode's `--locale` comes before it). `binary`: the packaged app's executable (`Contents/MacOS/Open Artifact`),
+ * (test mode's `--locale` comes before it). `binary`: the packaged app's executable (`Contents/MacOS/Open Artifacts`),
  * started with no app folder; else Electron with this folder. Either way it gets `--home`, `--port`, `--test-mode` and
  * the throwaway profile's environment: the packaged app is never started without them.
  */
@@ -136,7 +136,9 @@ export async function launchApp(profile: TestProfile, port: number, { args = [],
         await until(() => exited, timeoutMs);
       }
       if (!exited && alive(child.pid)) {
-        child.kill('SIGTERM');
+        // Windows: a signal ends only the app's own process, and its helpers keep running; the whole tree goes there.
+        if (process.platform === 'win32') killTree(child.pid);
+        else child.kill('SIGTERM');
         await until(() => exited, 5000);
       }
       if (!exited && alive(child.pid)) {
@@ -169,7 +171,7 @@ export async function launchApp(profile: TestProfile, port: number, { args = [],
 /** The Library API of the profile's daemon, with its token (as the home page's calls go through the app). */
 export async function library<N extends string>(state: DaemonState | null, name: N, body?: unknown): Promise<RouteResponse<N>> {
   if (!state) throw new Error('no daemon');
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { Authorization: `Bearer ${state.token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -188,6 +190,7 @@ const launchedBundleIds = new Set<string>();
 
 /** The bundle id in the `Info.plist` of the package an executable runs from (`<x>.app/Contents/MacOS/<exe>`). */
 export function bundleIdOfExecutable(binary: string) {
+  if (process.platform !== 'darwin') throw new Error('an app made by "install as app" is a macOS package: its bundle id is read with plutil');
   const plist = join(dirname(dirname(binary)), 'Info.plist');
   return JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' })).CFBundleIdentifier as string;
 }
@@ -201,6 +204,8 @@ export function bundleIdOfExecutable(binary: string) {
  */
 export function forgetLaunchedDefaults() {
   const done: string[] = [];
+  // Only macOS keeps preferences by bundle id (and only there does `launchArtifactApp` start an app).
+  if (process.platform !== 'darwin') return done;
   for (const id of launchedBundleIds) {
     if (!APP_BUNDLE_ID.test(id)) continue;
     try {
@@ -218,14 +223,14 @@ export function forgetLaunchedDefaults() {
 process.on('exit', () => forgetLaunchedDefaults());
 
 /**
- * Starts an app made by "install as app" (`binary`: its `Contents/MacOS/Open Artifact`), the way a test may: its
+ * Starts an app made by "install as app" (`binary`: its `Contents/MacOS/Open Artifacts`), the way a test may: its
  * executable directly, with `--port` (not 4800), `--test-mode`, `--devtools-port` and the throwaway profile's
  * environment (and `--locale en` unless `defaultLocale: false`). Its home is the one its `artifact-app.json` names (the test made that the throwaway one); `--home` is
  * not passed. Drives it over DevTools through `window.artifactApp.test`.
  */
 export async function launchArtifactApp(profile: TestProfile, port: number, { binary, args = [], defaultLocale = true }: LaunchOptions = {}) {
   if (!binary) throw new Error("launchArtifactApp needs the generated app's executable");
-  if (!profile?.oaHome || !profile.root || !binary.startsWith(`${profile.root}/`))
+  if (!profile?.oaHome || !profile.root || !binary.startsWith(`${profile.root}${sep}`))
     throw new Error(`launchArtifactApp starts only an app inside the throwaway profile, not ${binary}`);
   if (!port || port === 4800) throw new Error('launchArtifactApp needs a port that is not 4800');
   // Its preferences are forgotten after the test (`forgetLaunchedDefaults`): only an id of the app's own form.
@@ -317,7 +322,9 @@ export async function launchArtifactApp(profile: TestProfile, port: number, { bi
         await until(() => exited, timeoutMs);
       }
       if (!exited && alive(child.pid)) {
-        child.kill('SIGTERM');
+        // Windows: a signal ends only the app's own process, and its helpers keep running; the whole tree goes there.
+        if (process.platform === 'win32') killTree(child.pid);
+        else child.kill('SIGTERM');
         await until(() => exited, 5000);
       }
       if (!exited && alive(child.pid)) {

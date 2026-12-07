@@ -6,7 +6,7 @@
  * measure, then joins the change's undo step.
  */
 
-import { elementLayoutBox, elementTurn, keepTurnedAnchor, type BoardElement, type Box, type ElementId } from '@open-artifact/whiteboard-core';
+import { elementLayoutBox, elementTurn, keepTurnedAnchor, type BoardElement, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { textAlignOf } from '../export/look.ts';
 import { onLocalChange, useBoard, type ChangeOptions } from '../state/board.ts';

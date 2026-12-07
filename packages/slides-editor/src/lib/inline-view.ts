@@ -3,7 +3,7 @@
  * which slides it pages through and where it stays when the deck changes.
  */
 
-import { INLINE_VIEW_FRAGMENT } from '@open-artifact/protocol';
+import { INLINE_VIEW_FRAGMENT } from '@openartifactsai/protocol';
 
 /** The page is framed by another and was opened at the inline fragment. */
 export function isInlineView(win: { parent: unknown; location: { hash: string } }): boolean {

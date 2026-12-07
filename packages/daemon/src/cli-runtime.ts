@@ -1,5 +1,5 @@
 /**
- * `open-artifact runtime status | update | pin | policy` (design 10.2).
+ * `open-artifacts runtime status | update | pin | policy` (design 10.2).
  *
  *   runtime status [--json] [--check]     the runtimes here, which one starts, the update policy and the last check
  *                                         (`--check` asks the registry now)
@@ -13,14 +13,14 @@
  * runs here. The person's own `runtime update` works under `bundled` (they typed it); only the machine switch refuses it.
  */
 
-import { readDaemon, validRange } from '@open-artifact/harness-kit';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { readDaemon, validRange } from '@openartifactsai/harness-kit';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import type { PersonAct } from './agent-session.ts';
 import { ownRuntime } from './client.ts';
 import { checkForUpdate, effectivePolicy, runtimeStatus, runtimeStatusText, saveRuntimeSettings, updateRuntime } from './runtime.ts';
 
 const POLICY_SOURCE: Record<string, string> = {
-  machine: 'the machine switch: OPEN_ARTIFACT_RUNTIME_UPDATE or the policy file of this computer',
+  machine: 'the machine switch: OPEN_ARTIFACTS_RUNTIME_UPDATE or the policy file of this computer',
   settings: 'your setting in settings.json',
   adapter: 'what the installed hosts said (one that bundles its own runtime abstains)',
   default: 'nothing set',
@@ -47,7 +47,7 @@ const valueOf = (args: string[], name: string): string | undefined => {
   return value;
 };
 
-/** Runs `open-artifact runtime <sub>`. Throws `OpenArtifactError` on a usage error or a failed update. */
+/** Runs `open-artifacts runtime <sub>`. Throws `OpenArtifactsError` on a usage error or a failed update. */
 export async function runtimeCommand(sub: string | undefined, io: RuntimeCommandIo): Promise<void> {
   const { args, out } = io;
   const json = has(args, 'json');
@@ -61,20 +61,20 @@ export async function runtimeCommand(sub: string | undefined, io: RuntimeCommand
     }
     case 'update': {
       const version = valueOf(args, 'version');
-      io.personOnly('runtime-update', `open-artifact runtime update${version ? ` --version ${version}` : ''}`);
+      io.personOnly('runtime-update', `open-artifacts runtime update${version ? ` --version ${version}` : ''}`);
       const result = await updateRuntime({ ...(version ? { version } : {}), own, running });
       return out(json ? result : result.message);
     }
     case 'pin': {
       const clear = has(args, 'clear');
       const range = args[0];
-      if (!clear && !range) throw new OpenArtifactError('invalid_argument', 'runtime pin <range> | --clear (a range like ^0.14 or 0.13.x)');
-      io.personOnly('runtime-pin', `open-artifact runtime pin ${clear ? '--clear' : range}`);
+      if (!clear && !range) throw new OpenArtifactsError('invalid_argument', 'runtime pin <range> | --clear (a range like ^0.14 or 0.13.x)');
+      io.personOnly('runtime-pin', `open-artifacts runtime pin ${clear ? '--clear' : range}`);
       if (clear) {
         saveRuntimeSettings({ pin: null });
         return out(json ? { pin: null } : 'The runtime is not pinned any more: the newest compatible one starts.');
       }
-      if (!validRange(range!)) throw new OpenArtifactError('invalid_argument', `Not a version range: ${range} (try ^0.14, ~0.14.2, 0.14.x or >=0.14 <0.16).`);
+      if (!validRange(range!)) throw new OpenArtifactsError('invalid_argument', `Not a version range: ${range} (try ^0.14, ~0.14.2, 0.14.x or >=0.14 <0.16).`);
       saveRuntimeSettings({ pin: range!.trim() });
       return out(json ? { pin: range!.trim() } : `Pinned the runtime to ${range!.trim()}: only versions in it start or are installed.`);
     }
@@ -84,14 +84,14 @@ export async function runtimeCommand(sub: string | undefined, io: RuntimeCommand
         const policy = effectivePolicy();
         return out(json ? policy : `${policy.update === 'off' ? 'off for this computer' : policy.update} (${policy.source}: ${POLICY_SOURCE[policy.source] ?? policy.source})`);
       }
-      if (!['auto', 'prompt', 'bundled', 'default'].includes(word)) throw new OpenArtifactError('invalid_argument', `runtime policy auto | prompt | bundled | default (not ${word}).`);
-      io.personOnly('runtime-policy', `open-artifact runtime policy ${word}`);
+      if (!['auto', 'prompt', 'bundled', 'default'].includes(word)) throw new OpenArtifactsError('invalid_argument', `runtime policy auto | prompt | bundled | default (not ${word}).`);
+      io.personOnly('runtime-policy', `open-artifacts runtime policy ${word}`);
       saveRuntimeSettings({ update: word === 'default' ? null : (word as 'auto' | 'prompt' | 'bundled') });
       const policy = effectivePolicy();
       const now = `${policy.update === 'off' ? 'off for this computer' : policy.update} (${policy.source})`;
       return out(json ? policy : word === 'default' ? `Removed your update policy; in effect now: ${now}.` : `Set the update policy to ${word}; in effect now: ${now}.`);
     }
     default:
-      throw new OpenArtifactError('invalid_argument', 'runtime status [--json] [--check] | update [--version <x.y.z>] | pin <range> | --clear | policy [auto|prompt|bundled|default]');
+      throw new OpenArtifactsError('invalid_argument', 'runtime status [--json] [--check] | update [--version <x.y.z>] | pin <range> | --clear | policy [auto|prompt|bundled|default]');
   }
 }

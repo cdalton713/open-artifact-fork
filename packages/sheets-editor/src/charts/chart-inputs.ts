@@ -1,4 +1,4 @@
-import type { InputOfAWidget, SheetId } from '@open-artifact/sheets-core';
+import type { InputOfAWidget, SheetId } from '@openartifactsai/sheets-core';
 import type { InputRow, ViewWithInputs, WorkbookReads } from '../model/workbook.ts';
 import type { PlacedTable } from '../tables/finding.ts';
 import { cachedChartOfView } from './placed-views.ts';

@@ -33,8 +33,8 @@ import {
   type SlideNode,
   type StyleMap,
   type StylePatch,
-} from '@open-artifact/slides-core';
-import { ChromeMenu, ChromeMenuItem } from '@open-artifact/editor-kit/react';
+} from '@openartifactsai/slides-core';
+import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { ColorField, ColorRow, useColorGroups } from './ColorField.tsx';
 import { fillKindOf, fillKindOptions, fillPreview, startGradient, type FillKind } from './Fills.tsx';
 import { GradientEditor } from './GradientEditor.tsx';

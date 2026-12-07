@@ -5,7 +5,7 @@
  */
 
 import { ALL_FORMATS, BlobSource, Conversion, Input, canEncodeAudio, canEncodeVideo } from 'mediabunny';
-import { MAX_VIDEO_UPLOAD_BYTES, looksLikeVideoFile, videoEncodePlan, type VideoEncodePlan } from '@open-artifact/motion-core';
+import { MAX_VIDEO_UPLOAD_BYTES, looksLikeVideoFile, videoEncodePlan, type VideoEncodePlan } from '@openartifactsai/motion-core';
 import { createMp4Output, withoutResizableArrayBuffers } from '../video/output.ts';
 import { VideoPartError, type VideoFileFacts, type VideoPart } from './problem.ts';
 

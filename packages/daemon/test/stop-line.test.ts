@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { VERSION, startDaemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
 
-const CLI = resolve(import.meta.dirname, '..', 'src', 'bin', 'open-artifact.ts');
+const CLI = resolve(import.meta.dirname, '..', 'src', 'bin', 'open-artifacts.ts');
 const lines = (file: string): string[] => readFileSync(file, 'utf8').trimEnd().split('\n');
 const stopped = (reason: string): RegExp => new RegExp(`^\\[[^\\]]+\\] daemon ${VERSION.replaceAll('.', '\\.')} stopped \\(${reason}\\)$`);
 
@@ -28,10 +28,10 @@ test('a close with no reason says closed', async () => {
   assert.match(lines(files.daemonLog()).at(-1)!, stopped('closed'));
 });
 
-test('open-artifact daemon run says which signal stopped it', { skip: process.platform === 'win32' ? 'no signals to handle on Windows' : false }, async () => {
-  const home = tempDir('open-artifact-stop-home-');
+test('open-artifacts daemon run says which signal stopped it', { skip: process.platform === 'win32' ? 'no signals to handle on Windows' : false }, async () => {
+  const home = tempDir('open-artifacts-stop-home-');
   assert.notEqual(home, TEST_HOME);
-  const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', '0'], { env: { ...process.env, OPEN_ARTIFACT_HOME: home }, stdio: 'ignore' });
+  const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', '0'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: home }, stdio: 'ignore' });
   const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
   try {
     await until(() => existsSync(join(home, 'daemon.json')), 20000);
@@ -48,9 +48,9 @@ test('open-artifact daemon run says which signal stopped it', { skip: process.pl
 // `daemon.json` not written yet or only just) must not end the process with the files left behind.
 test('a signal that comes while the daemon starts still stops it cleanly', { skip: process.platform === 'win32' ? 'no signals to handle on Windows' : false }, async () => {
   for (let round = 0; round < 5; round++) {
-    const home = tempDir('open-artifact-stop-early-');
+    const home = tempDir('open-artifacts-stop-early-');
     assert.notEqual(home, TEST_HOME);
-    const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', '0'], { env: { ...process.env, OPEN_ARTIFACT_HOME: home }, stdio: 'ignore' });
+    const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', '0'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: home }, stdio: 'ignore' });
     const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
     try {
       const start = Date.now();

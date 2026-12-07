@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { countByType, inRange, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, visibleArtifacts } from '../src/filters.ts';
 import { en, translator, zh } from '../src/i18n.ts';
-import { captureRecipe } from '../src/library/capture.ts';
+import { runInNewContext } from 'node:vm';
+import { areaScript, captureRecipe } from '../src/library/capture.ts';
 import type { PageArtifact } from '../src/library/routes.ts';
 
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
@@ -62,9 +63,9 @@ describe('filters', () => {
   it('narrows by project, wherever the folders are, and searches the project too', () => {
     const shop = '/code/shop';
     const byProject = [
-      item('Plan', { project: shop, root: '/home/me/OpenArtifact/shop/plan' }),
+      item('Plan', { project: shop, root: '/home/me/OpenArtifacts/shop/plan' }),
       item('Board', { project: shop, root: `${shop}/artifacts/board`, openedAt: '2026-11-14T09:00:00.000Z' }),
-      item('Deck', { project: '/code/site', root: '/home/me/OpenArtifact/site/deck', openedAt: '2026-11-14T08:00:00.000Z' }),
+      item('Deck', { project: '/code/site', root: '/home/me/OpenArtifacts/site/deck', openedAt: '2026-11-14T08:00:00.000Z' }),
       item('Note', { openedAt: '2026-11-14T07:00:00.000Z' }),
       item('Old', { project: '', openedAt: '2026-11-14T06:00:00.000Z' }),
     ];
@@ -122,5 +123,27 @@ describe('words', () => {
     assert.ok(en['type.motion'] && zh['type.motion']);
     assert.ok(en['about.motion'] && zh['about.motion']);
     assert.match(captureRecipe('motion').find, /data-video-stage/);
+  });
+
+  it('takes a slide without the editor around it, and a type with no recipe whole', () => {
+    assert.match(captureRecipe('slides').find, /data-open-artifacts-stage/);
+    assert.equal(captureRecipe('docs').find, 'null');
+  });
+
+  it('measures the area a recipe names, in the page or a frame of it, cut to the window', () => {
+    type Rect = { x: number; y: number; width: number; height: number };
+    const doc = (rect: Rect | null, frames: unknown[] = []) => ({
+      querySelector: () => (rect ? { getBoundingClientRect: () => rect } : null),
+      querySelectorAll: () => frames,
+    });
+    const frame = (at: Rect, inner: ReturnType<typeof doc>) => ({ contentDocument: inner, clientLeft: 0, clientTop: 0, getBoundingClientRect: () => at });
+    const script = areaScript("document.querySelector('.slide')");
+    // Through JSON: an object made in the page's context has that context's prototype.
+    const measure = (document: ReturnType<typeof doc>): unknown => JSON.parse(JSON.stringify(runInNewContext(script, { innerWidth: 400, innerHeight: 300, document })));
+    assert.deepEqual(measure(doc({ x: -20, y: 40, width: 500, height: 200 })), { x: 0, y: 40, width: 400, height: 200 });
+    assert.equal(measure(doc({ x: 0, y: 0, width: 50, height: 50 })), null, 'too small to be the artifact yet');
+    assert.equal(measure(doc(null)), null);
+    const host = doc(null, [frame({ x: 0, y: 48, width: 400, height: 252 }, doc({ x: 100, y: 20, width: 200, height: 120 }))]);
+    assert.deepEqual(measure(host), { x: 100, y: 68, width: 200, height: 120 }, 'in the frame, moved by where the frame is');
   });
 });

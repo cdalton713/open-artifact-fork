@@ -29,7 +29,7 @@ import {
   type Filters,
   type SlideNode,
   type Transform,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 import { CommitInput, IconButton, NumberInput, PanelField, Row, Section, SelectInput } from './kit.tsx';
 import { NO_LANDING_MARK, ROW_MARK } from '../../lib/focus-landing.ts';
 import { CssField, commitCss, patchTarget, sharedStyle, targetLocked, type Target } from './shared.tsx';

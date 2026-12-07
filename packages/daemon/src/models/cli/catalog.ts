@@ -7,8 +7,8 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HarnessGenerate, HarnessModelListOutput, ModelCatalogEntry } from '@open-artifact/protocol';
-import { HARNESS_MODEL } from '@open-artifact/model-gateway';
+import type { HarnessGenerate, HarnessModelListOutput, ModelCatalogEntry } from '@openartifactsai/protocol';
+import { HARNESS_MODEL } from '@openartifactsai/model-gateway';
 import { runCli } from './process.ts';
 import { childEnv, cliProgram, stderrTail } from './provider.ts';
 
@@ -167,7 +167,7 @@ export class ModelCatalog {
     if (!list) return { models: [], at, error: 'This command line cannot list its models.' };
     const program = cliProgram(generate, this.#options.home ? { home: this.#options.home } : {});
     if (!program) return { models: [], at, error: 'Its command line was not found on this computer.' };
-    const dir = realpathSync(mkdtempSync(join(this.#options.tmpRoot ?? tmpdir(), 'open-artifact-models-')));
+    const dir = realpathSync(mkdtempSync(join(this.#options.tmpRoot ?? tmpdir(), 'open-artifacts-models-')));
     const chunks: Buffer[] = [];
     try {
       const outcome = await runCli({

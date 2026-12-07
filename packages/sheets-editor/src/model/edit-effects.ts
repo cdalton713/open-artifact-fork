@@ -1,4 +1,4 @@
-import type { CellEdit, Edit, Entry } from '@open-artifact/sheets-core';
+import type { CellEdit, Edit, Entry } from '@openartifactsai/sheets-core';
 import type { CellId } from './workbook.ts';
 import type { CellSelection } from '../selection/model.ts';
 import type { Dragging, PageState } from '../state/initial-state.ts';

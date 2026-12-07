@@ -16,7 +16,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@open-artifact/editor-kit';
+import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
 import { useComments } from '../collab/comments.ts';
 import { followBoxes, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
 import { MIN_ZOOM } from '../lib/camera.ts';

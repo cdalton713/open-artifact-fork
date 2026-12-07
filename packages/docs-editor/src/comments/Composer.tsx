@@ -4,9 +4,9 @@
  * box shows an `@agent` tag in front of the text, which Backspace at the start takes off (and unchecks the box). An
  * `assignBox` takes that checkbox's place while it shows.
  */
-import { ChromeButton, Tip } from '@open-artifact/editor-kit/react';
-import { COMMENT_TEXT_MAX, MOD } from '@open-artifact/editor-kit';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { ChromeButton, Tip } from '@openartifactsai/editor-kit/react';
+import { COMMENT_TEXT_MAX, MOD } from '@openartifactsai/editor-kit';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { ArrowUp, Bot } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type MentionCandidate, insertMention, matchCandidates, mentionQuery } from './mentions.ts';

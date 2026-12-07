@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { duplicateDoc } from './duplicate.ts';
 import path from 'node:path';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { type CallOutcome, type DocPerson, birth, exportMarkdown, rebirth, runCall } from './calls.ts';
 import type { DocHost } from './host.ts';
 import { DocStore, StoreError, docDirOf, isDocFolder } from './store.ts';

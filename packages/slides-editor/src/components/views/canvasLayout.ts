@@ -8,7 +8,7 @@
  * directly.
  */
 
-import type { SectionEntry, SectionGroup } from '@open-artifact/slides-core';
+import type { SectionEntry, SectionGroup } from '@openartifactsai/slides-core';
 
 /** Width of one slide tile. */
 export const TILE_W = 480;

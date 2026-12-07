@@ -1,4 +1,4 @@
-import type { ClipSoundUse, FilmSeconds, LaidRecord, PlaySeconds, RetouchedRecord, ScoreData, ScoreEvent } from '@open-artifact/motion-core';
+import type { ClipSoundUse, FilmSeconds, LaidRecord, PlaySeconds, RetouchedRecord, ScoreData, ScoreEvent } from '@openartifactsai/motion-core';
 import type { AskedLook, LayersReport } from './layers.ts';
 
 export type * from './layers.ts';

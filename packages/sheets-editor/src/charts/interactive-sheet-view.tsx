@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { flushSync } from 'react-dom';
-import type { CellWrittenFromAnInteractive } from '@open-artifact/sheets-core';
+import type { CellWrittenFromAnInteractive } from '@openartifactsai/sheets-core';
 import { Button } from '../kit/button.tsx';
 import { Skeleton } from '../kit/skeleton.tsx';
 import { Toolbar } from '../kit/toolbar.tsx';

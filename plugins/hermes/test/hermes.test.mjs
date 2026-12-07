@@ -1,7 +1,7 @@
 /**
  * The Hermes plugin (plugins/hermes, Python) without Hermes: its cached tool schemas are the daemon's, the shipped
  * profile is the one the plugin says hello with, and in a fake gateway (test/fake_gateway.py) against a real daemon in
- * a temporary OPEN_ARTIFACT_HOME, through `open-artifact harness --stdio`, it registers the three tools and its hooks,
+ * a temporary OPEN_ARTIFACTS_HOME, through `open-artifacts harness --stdio`, it registers the three tools and its hooks,
  * makes an artifact, takes the owner's Ask live as a user turn, and hands a refused one over in the next turn as data.
  * A page's model round (test/sample_cases.py) is checked with Hermes's model call faked, alone and through the real
  * stdio bridge to the kit's fake daemon.
@@ -18,8 +18,8 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { TOOL_DEFINITIONS } from '@open-artifact/protocol';
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { TOOL_DEFINITIONS } from '@openartifactsai/protocol';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const plugin = join(here, '..');
@@ -50,7 +50,7 @@ spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__ini
 m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
 a = m.Adapter(object(), data_dir=sys.argv[2])
 print(json.dumps({"harness": m.HARNESS, "hello": a.bridge._hello}))
-`, plugin, mkdtempSync(join(tmpdir(), 'oa-hermes-hello-'))], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACT_HERMES_AGENT_NAME: '', PYTHONDONTWRITEBYTECODE: '1' } });
+`, plugin, mkdtempSync(join(tmpdir(), 'oa-hermes-hello-'))], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACTS_HERMES_AGENT_NAME: '', PYTHONDONTWRITEBYTECODE: '1' } });
     assert.equal(run.status, 0, run.stderr);
     const { harness, hello } = JSON.parse(run.stdout);
     assert.equal(harness, shipped.name);
@@ -67,9 +67,34 @@ print(json.dumps({"harness": m.HARNESS, "hello": a.bridge._hello}))
     assert.equal(hello.kit.version, version);
   });
 
-  // 2026-11-27: the release's hermes/ folder carries the runtime, but the plugin ran only the `open-artifact` on the
+  it('reads the names from before 0.23: OPEN_ARTIFACT_* variables, and its old data folder while there is no new one', { skip: skip ?? false }, () => {
+    const hermesHome = mkdtempSync(join(tmpdir(), 'oa-hermes-legacy-'));
+    try {
+      const load = () => {
+        const env = { ...process.env, HERMES_HOME: hermesHome, OPEN_ARTIFACT_HERMES_AGENT_NAME: 'Old name', PYTHONDONTWRITEBYTECODE: '1' };
+        for (const key of ['OPEN_ARTIFACTS_HERMES_AGENT_NAME', 'OPEN_ARTIFACTS_HERMES_DATA', 'OPEN_ARTIFACT_HERMES_DATA']) delete env[key];
+        const run = spawnSync('python3', ['-c', `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
+m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
+print(json.dumps({"agent": m.AGENT_NAME, "data": str(m._data_dir())}))
+`, plugin], { encoding: 'utf8', env });
+        assert.equal(run.status, 0, run.stderr);
+        return JSON.parse(run.stdout);
+      };
+      assert.deepEqual(load(), { agent: 'Old name', data: join(hermesHome, 'plugin_data', 'open-artifacts') });
+      mkdirSync(join(hermesHome, 'plugin_data', 'open-artifact'), { recursive: true });
+      assert.equal(load().data, join(hermesHome, 'plugin_data', 'open-artifact'));
+      mkdirSync(join(hermesHome, 'plugin_data', 'open-artifacts'));
+      assert.equal(load().data, join(hermesHome, 'plugin_data', 'open-artifacts'));
+    } finally {
+      rmSync(hermesHome, { recursive: true, force: true });
+    }
+  });
+
+  // 2026-11-27: the release's hermes/ folder carries the runtime, but the plugin ran only the `open-artifacts` on the
   // PATH, so a folder installed as the README says answered every tool call `unavailable`.
-  it('runs the runtime its folder carries, else the one on the PATH, unless OPEN_ARTIFACT_CLI says otherwise', { skip: skip ?? false }, () => {
+  it('runs the runtime its folder carries, else the one on the PATH, unless OPEN_ARTIFACTS_CLI says otherwise', { skip: skip ?? false }, () => {
     const folder = mkdtempSync(join(tmpdir(), 'oa-hermes-cli-'));
     for (const file of ['__init__.py', 'bridge.py', 'plugin.yaml']) writeFileSync(join(folder, file), readFileSync(join(plugin, file)));
     const command = (env) => {
@@ -78,17 +103,17 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
 m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
 print(json.dumps(m.Adapter(object(), data_dir=sys.argv[2]).bridge.command()))
-`, folder, join(folder, 'data')], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACT_CLI: '', PYTHONDONTWRITEBYTECODE: '1', ...env } });
+`, folder, join(folder, 'data')], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACTS_CLI: '', PYTHONDONTWRITEBYTECODE: '1', ...env } });
       assert.equal(run.status, 0, run.stderr);
       return JSON.parse(run.stdout);
     };
     try {
       const tail = ['harness', '--stdio', '--harness', 'hermes'];
       const onPath = command();
-      // On Windows the PATH has npm's open-artifact.cmd.
-      assert.match(onPath[0], process.platform === 'win32' ? /open-artifact(\.cmd)?$/i : /open-artifact$/);
+      // On Windows the PATH has npm's open-artifacts.cmd.
+      assert.match(onPath[0], process.platform === 'win32' ? /open-artifacts(\.cmd)?$/i : /open-artifacts$/);
       assert.deepEqual(onPath.slice(1), tail);
-      const script = join(folder, 'skills', 'open-artifact', 'scripts', 'open-artifact.mjs');
+      const script = join(folder, 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs');
       mkdirSync(dirname(script), { recursive: true });
       writeFileSync(script, '');
       const carried = command();
@@ -96,16 +121,16 @@ print(json.dumps(m.Adapter(object(), data_dir=sys.argv[2]).bridge.command()))
       // The system's own answer on both sides: it also writes out a Windows short name (RUNNER~1), as Python does.
       assert.equal(realpathSync.native(carried[1]), realpathSync.native(script));
       assert.deepEqual(carried.slice(2), tail);
-      const npx = command({ OPEN_ARTIFACT_CLI: 'npx @open-artifact/cli' });
+      const npx = command({ OPEN_ARTIFACTS_CLI: 'npx @openartifactsai/cli' });
       // Windows starts only a program named by its file, so the plugin looks npx up on the PATH (npx.cmd).
       if (process.platform === 'win32') assert.match(npx[0], /npx(\.cmd)?$/i);
       else assert.equal(npx[0], 'npx');
-      assert.deepEqual(npx.slice(1), ['@open-artifact/cli', ...tail]);
+      assert.deepEqual(npx.slice(1), ['@openartifactsai/cli', ...tail]);
       if (process.platform === 'win32') {
         const node = 'C:\\Program Files\\nodejs\\node.exe';
-        const cli = command({ OPEN_ARTIFACT_CLI: `"${node}" C:\\oa\\open-artifact.mjs` });
-        assert.equal(cli[0].toLowerCase(), node.toLowerCase(), 'a backslash in OPEN_ARTIFACT_CLI is a path separator');
-        assert.deepEqual(cli.slice(1), ['C:\\oa\\open-artifact.mjs', ...tail], 'a backslash in OPEN_ARTIFACT_CLI is a path separator');
+        const cli = command({ OPEN_ARTIFACTS_CLI: `"${node}" C:\\oa\\open-artifacts.mjs` });
+        assert.equal(cli[0].toLowerCase(), node.toLowerCase(), 'a backslash in OPEN_ARTIFACTS_CLI is a path separator');
+        assert.deepEqual(cli.slice(1), ['C:\\oa\\open-artifacts.mjs', ...tail], 'a backslash in OPEN_ARTIFACTS_CLI is a path separator');
       }
     } finally {
       rmSync(folder, { recursive: true, force: true });
@@ -117,15 +142,15 @@ describe('the Hermes plugin\'s bridge', { skip: skip ?? false }, () => {
   it('fails only the requests of the process that ended, gives up a write the child does not take, and on Windows ends the bridge below the shell but not the daemon', { timeout: 60_000 }, () => {
     const run = spawnSync('python3', [join(here, 'bridge_cases.py')], { encoding: 'utf8', timeout: 50_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-    assert.deepEqual(run.stdout.trim().split(/\r?\n/), ['stale-exit ok', 'stuck-write ok', ...(process.platform === 'win32' ? ['tree-kill ok'] : [])]);
+    assert.deepEqual(run.stdout.trim().split(/\r?\n/), ['stale-exit ok', 'stuck-write ok', 'legacy-home ok', ...(process.platform === 'win32' ? ['tree-kill ok'] : [])]);
   });
 });
 
-/** The daemon's command line as one file, for `OPEN_ARTIFACT_CLI`. */
+/** The daemon's command line as one file, for `OPEN_ARTIFACTS_CLI`. */
 function buildCli(dir) {
-  const bin = join(dir, 'open-artifact.mjs');
+  const bin = join(dir, 'open-artifacts.mjs');
   buildSync({
-    entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifact.ts')],
+    entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifacts.ts')],
     outfile: bin,
     bundle: true,
     platform: 'node',
@@ -142,7 +167,7 @@ function buildCli(dir) {
 /** The environment without the agent session these tests may run inside (its keys would be taken for the test's). */
 function outerEnv() {
   const outer = { ...process.env };
-  for (const name of Object.keys(outer)) if (/^(HERMES_SESSION_|HERMES_AGENT$|OPEN_ARTIFACT_)/.test(name)) delete outer[name];
+  for (const name of Object.keys(outer)) if (/^(HERMES_SESSION_|HERMES_AGENT$|OPEN_ARTIFACTS_)/.test(name)) delete outer[name];
   return outer;
 }
 
@@ -160,7 +185,7 @@ describe('a page\'s model round in the Hermes plugin', { skip: skip ?? false }, 
     const fake = await startFakeDaemon({ home, version: '999.0.0' });
     const bin = buildCli(dir);
     const child = spawn('python3', [join(here, 'sample_cases.py'), '--serve'], {
-      env: { ...outerEnv(), OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_CLI: `"${process.execPath}" "${bin}"`, OPEN_ARTIFACT_HERMES_DATA: join(dir, 'data'), PYTHONDONTWRITEBYTECODE: '1' },
+      env: { ...outerEnv(), OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_CLI: `"${process.execPath}" "${bin}"`, OPEN_ARTIFACTS_HERMES_DATA: join(dir, 'data'), PYTHONDONTWRITEBYTECODE: '1' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';
@@ -213,16 +238,16 @@ describe('the Hermes plugin in a fake gateway, against a real daemon', { skip: s
     // plugin would take that session for the test's own.
     env = {
       ...outerEnv(),
-      OPEN_ARTIFACT_HOME: join(dir, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: join(dir, 'types'),
-      OPEN_ARTIFACT_BUILTIN_TYPES: join(dir, 'builtin'),
-      OPEN_ARTIFACT_DAEMON_BIN: bin,
-      OPEN_ARTIFACT_PORT: '0',
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WAKE_MERGE_MS: '20',
-      OPEN_ARTIFACT_CLI: `"${process.execPath}" "${bin}"`,
-      OPEN_ARTIFACT_HERMES_DATA: join(dir, 'plugin-data'),
+      OPEN_ARTIFACTS_HOME: join(dir, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: join(dir, 'types'),
+      OPEN_ARTIFACTS_BUILTIN_TYPES: join(dir, 'builtin'),
+      OPEN_ARTIFACTS_DAEMON_BIN: bin,
+      OPEN_ARTIFACTS_PORT: '0',
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
+      OPEN_ARTIFACTS_CLI: `"${process.execPath}" "${bin}"`,
+      OPEN_ARTIFACTS_HERMES_DATA: join(dir, 'plugin-data'),
       OA_TEST_WORK: join(dir, 'work'),
       PYTHONDONTWRITEBYTECODE: '1',
     };

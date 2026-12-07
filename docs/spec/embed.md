@@ -3,7 +3,7 @@
 [中文](embed.zh-CN.md)
 
 This page lists the messages between an artifact's Shell (or the home page) and the app that shows it, and the API of
-`@open-artifact/harness-kit/embed`. The types are in `packages/protocol/src/shell.ts` (`HostToShell`, `ShellToHost`,
+`@openartifactsai/harness-kit/embed`. The types are in `packages/protocol/src/shell.ts` (`HostToShell`, `ShellToHost`,
 `HomeToHost`). For how to use them, read [Showing pages in your UI](../integrating/embedding.md).
 
 ## Channels
@@ -13,8 +13,13 @@ This page lists the messages between an artifact's Shell (or the home page) and 
 | Frame | `window.postMessage` between your page and the Shell's iframe. The Shell sends `shell_hello` to `*`; every later message goes to the host's origin only. |
 | Top-level view | Through the daemon. The Shell, loaded with `?oa_view=<ticket>`, claims the ticket; what it says reaches your adapter as `shell.event`; you answer with `shell.command`. A host whose origin cannot be declared (a `file://` page) may load the ticketed address in its own iframe: that Shell also talks through the daemon, and neither greets nor hears its parent frame. |
 
-Every message is an object with the key `openArtifact` naming it. Host protocol version: `1` (`HOST_PROTOCOL`). Text
+Every message is an object with the key `openArtifacts` naming it. Host protocol version: `1` (`HOST_PROTOCOL`). Text
 fields are cut to 8000 characters (`MAX_HOST_TEXT`).
+
+Before the rename (0.22 and earlier) the key was `openArtifact`. The Shell, the home page and the kit send both keys, and
+read a message that has only `openArtifact` as if it had `openArtifacts`, so a host on an older kit and a newer Shell (or
+the other way round) still understand each other. Write `openArtifacts`; a Shell from before the rename may also send an
+artifact as `open-artifact://artifact/<id>`.
 
 ## Host → Shell
 
@@ -28,7 +33,7 @@ close button. `caps.switcher`: your app lists and switches artifacts itself, so 
 "Switch artifact" (with "All artifacts"). `caps.artifacts` (home page only): a click on an artifact sends `open_artifact` instead of navigating.
 `library` (home page only): list only that harness's artifacts (by the owner session's harness), or that folder's: the
 owner session works in it, the artifact's folder is under it, or the artifact was made for a project the folder is in
-or holds (so an artifact kept in the person's Open Artifact folder is still listed for its project).
+or holds (so an artifact kept in the person's Open Artifacts folder is still listed for its project).
 
 ## Shell → host
 
@@ -72,7 +77,7 @@ declared host, the Shell shows that notice over the top of the page instead.
 
 ## Artifact page → Shell: initial view and saving
 
-The page's `connectShell()` connection from `@open-artifact/runtime` sends `ChromeReport` with
+The page's `connectShell()` connection from `@openartifactsai/runtime` sends `ChromeReport` with
 `report(...)` (chrome protocol 1). These reports are between the artifact page and the Shell, separately from the
 host messages above.
 
@@ -82,13 +87,13 @@ host messages above.
   even if the page never becomes ready.
 - `saved: 'saving'` includes edits waiting for a debounced write. The Shell shows “Saving…” only after 500 ms.
   Use `saved: 'unsaved'` for a failed save, and leave `saved` out when there is no save state to report.
-- `shellArtifactId()` and `ShellConnection.artifactId` read the stable `open_artifact_id` from the framed page's
+- `shellArtifactId()` and `ShellConnection.artifactId` read the stable `open_artifacts_id` from the framed page's
   URL, or return `null` outside the Shell or without an id. Use it to key remembered page state instead of a
   cloud-host page path whose token changes on each reload; it is not an authorization credential.
 
 ## Who is a declared host
 
-The Shell reads `GET /api/open-artifact.embed` (`hosts`: the origins connected adapters declared in
+The Shell reads `GET /api/open-artifacts.embed` (`hosts`: the origins connected adapters declared in
 `caps.open.origins`) and judges the origin that sent `host_hello`:
 
 | Verdict | When | Effect |
@@ -158,8 +163,8 @@ For a page that mounts the Shell's `App` itself to show a read-only snapshot to 
 
 | Field | |
 | --- | --- |
-| `brand?` | `{ label, href, logoUrl? }`: the "home" link at the left (same tab). `logoUrl` absent: the Open Artifact mark. `href` and `logoUrl` must be an `https:`/`http:` URL or a path on this origin, `label` 1–120 characters; otherwise there is no brand |
-| `updatedAt?` | ISO 8601: "Updated 27 minutes ago", the full date and time as its title; a time that does not parse is left out |
+| `brand?` | `{ label, href, logoUrl? }`: the home link at the left, an icon the size of the bar's buttons (same tab). `logoUrl` absent: a house. `label` is its accessible name and tooltip, not shown beside it. `href` and `logoUrl` must be an `https:`/`http:` URL or a path on this origin, `label` 1–120 characters; otherwise there is no link |
+| `updatedAt?` | ISO 8601: "Updated 27 minutes ago" as the first line of the title's menu (not a row: it takes no focus), the full date and time as its title; a time that does not parse is left out |
 
 `setSnapshotActions({ main?, menu? })` sets what the bar offers beyond the boot; called again, it replaces both (a run
 in progress is let go and the button is idle). No effect outside a snapshot view.
@@ -167,11 +172,34 @@ in progress is let go and the button is idle). No effect outside a snapshot view
 | Field | |
 | --- | --- |
 | `main?` | `{ label, icon, run({ progress }) }`, or `null`: the main action. `run` may return a promise; while it runs the button is busy (`aria-busy`, "Working…" or the last `progress(text)`) and a press does nothing; it settles idle, or failed when it throws or rejects (the error's message, else "Didn't work — try again"), and a press runs it again |
-| `menu?` | rows of the "more" menu, in order: `{ label, icon?, href }` (an `<a>` with `target="_blank"` and `rel="noopener noreferrer nofollow"`; an unsafe address drops the row) or `{ label, icon?, run() }`. Empty: no menu |
+| `menu?` | rows of the menu the title opens, in order, under the updated line: `{ label, icon?, href }` (an `<a>` with `target="_blank"` and `rel="noopener noreferrer nofollow"`; an unsafe address drops the row), `{ label, icon?, run() }`, or `{ separator: true }` (kept only between two rows). With no rows and no `updatedAt`, the title is plain text |
 
-Data attributes for tests: `header[data-shell-snapshot]`, `[data-shell-snapshot-brand]`, `[data-shell-title]`,
-`[data-shell-snapshot-readonly]`, `time[data-shell-snapshot-updated]`, `[data-shell-snapshot-main="idle|busy|failed"]`,
-`[data-shell-snapshot-more]`.
+The bar, left to right: the home link, the title, "Read-only" (quiet text, only for screen readers on a narrow bar),
+then the main action at the right. The title is a button with a chevron that opens the menu below it, aligned to its
+start; Escape closes the menu and gives the focus back to the title, and the arrow keys move through the rows.
+
+Data attributes for tests: `header[data-shell-snapshot]`, `a[data-shell-snapshot-brand]`, `[data-shell-title]` (the
+title button, or plain text when there is no menu; its text is the title), `button[data-shell-snapshot-menu]` (the same
+button), `time[data-shell-snapshot-updated]` (in the open menu), `[data-shell-snapshot-readonly]`,
+`[data-shell-snapshot-main="idle|busy|failed"]`.
+
+## Details kept by the page
+
+For a page that mounts the Shell's `App` itself for a type server's boot
+([how](../integrating/embedding.md#edit-details-on-a-type-servers-own-shell)), in
+`packages/shell/src/shell/details-host.ts`. `setDetailsHost(host)` says how the page keeps the artifact's details;
+called again, it replaces what was set, and `null` takes the details card away. No effect on a Shell with a Library.
+
+| Field | |
+| --- | --- |
+| `thumbnail?` | the thumbnail shown at first: an address an `<img>` loads, or `null` for none |
+| `thumbnailPicked?` | that thumbnail was picked in Edit details (Use original is offered) |
+| `rename?(title)` | keeps a new title (trimmed, 1–200 characters). Absent: no title in Edit details. A doc's title is renamed by its page either way, and a rename its page could not save is a failed save too |
+| `pickThumbnail?(picture)` | keeps a picked thumbnail (a 1200×630 JPEG `data:` URL), or with `null` goes back to the page's own; returns `{ thumbnail, thumbnailPicked }`, what shows now. Absent: no thumbnail in Edit details, and no Edit thumbnail in the title menu |
+| `viewPicture?({ width, height, hash? })` | a PNG of the current view at that size (CSS pixels) and place: Use current view. Absent: none |
+
+A callback that throws or rejects is a failed save: Edit details says so and stays open, and nothing it was given is
+shown. With no field but the first two, there is no details card.
 
 ## Remote pages
 

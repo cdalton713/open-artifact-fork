@@ -13,8 +13,8 @@
  * already landed instead of landing it twice). A call that can't reach the server is tried again after a wait that
  * doubles from 250 ms up to 30 s (backoff.ts), or at once when the connection comes back.
  */
-import { type DocState, Refusal, type Session, applyOps, docFromDisk, type DiskDoc, splitId, walk } from '@open-artifact/docs-core';
-import type { DocCallAnswer, DocMember, DocSuggestion, DocTabFrame, DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DocState, Refusal, type Session, applyOps, docFromDisk, type DiskDoc, splitId, walk } from '@openartifactsai/docs-core';
+import type { DocCallAnswer, DocMember, DocSuggestion, DocTabFrame, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { Backoff, BACKOFF_BASE_MS } from './backoff.ts';
 import { type PageDiff, type TopWindow, diffPage, diffTop } from './diff.ts';
 import { type PageNode, docToPage } from './page.ts';

@@ -3,10 +3,10 @@
  * the request's text goes to the clipboard and the person is told to paste it in the chat.
  */
 
-import { agentResultMessage, sendFailure } from '@open-artifact/editor-kit';
-import type { AgentSendResult } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
-import { REQUEST_TOASTS, type VideoAgentRequest } from '@open-artifact/motion-core';
+import { agentResultMessage, sendFailure } from '@openartifactsai/editor-kit';
+import type { AgentSendResult } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
+import { REQUEST_TOASTS, type VideoAgentRequest } from '@openartifactsai/motion-core';
 import { maybeSession } from '../host/session.ts';
 import { useWorking } from '../stores/working.ts';
 import { REQUEST_SUBJECT } from './words.ts';

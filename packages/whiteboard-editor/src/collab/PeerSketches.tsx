@@ -8,7 +8,7 @@
  */
 
 import { memo, useMemo } from 'react';
-import { ARROW_STROKE, type ColorScheme } from '@open-artifact/whiteboard-core';
+import { ARROW_STROKE, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { elementInkColor } from '../export/look.ts';
 import { arrowHeadPath } from '../elements/LineViews.tsx';
 import { useColorScheme } from '../state/theme.ts';

@@ -34,7 +34,7 @@ const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 const TITLE = 'Whiteboard element test';
 const OWNER_KEY = `owner-${randomBytes(12).toString('hex')}`;
 const SIGNING_KEY = randomBytes(32).toString('hex');
-const IMPORT = '/api/open-artifact.artifacts.import';
+const IMPORT = '/api/open-artifacts.artifacts.import';
 /** Problems every page here may have: no favicon on the host. */
 const IGNORE = [/favicon\.ico/];
 const DRAWN = "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0";
@@ -97,7 +97,7 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
         OA_OWNER_KEY: OWNER_KEY,
         OA_DEBUG_STATS: '1',
       },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
   };
   /** A request from Node with the owner's session (its cost is read from the answer). */
@@ -130,7 +130,7 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     const listener = `http://127.0.0.1:${port}`;
     assert.equal((await requestWithHost(`${listener}/auth/sign-in`, `localhost:${port}`)).status, 200, 'the app host');
     for (const host of [`login.content.localhost:${port}`, `content.localhost:${port}`, `127.0.0.1:${port}`]) {
-      for (const route of ['/', '/auth/sign-in', '/api/open-artifact.auth.me', '/mcp']) {
+      for (const route of ['/', '/auth/sign-in', '/api/open-artifacts.auth.me', '/mcp']) {
         const answer = await requestWithHost(`${listener}${route}`, host);
         assert.equal(answer.status, 421, `${host}${route}: ${answer.body.slice(0, 200)}`);
         assert.equal(answer.headers['set-cookie'], undefined, `${host}${route}`);
@@ -140,7 +140,7 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
       assert.equal(signIn.status, 421, `${host}: the owner-key POST`);
       assert.equal(signIn.headers['set-cookie'], undefined);
     }
-    assert.equal((await requestWithHost(`${listener}/__open-artifact/health`, `login.content.localhost:${port}`)).status, 200);
+    assert.equal((await requestWithHost(`${listener}/__open-artifacts/health`, `login.content.localhost:${port}`)).status, 200);
     assert.equal((await requestWithHost(`${listener}/`, `art-0000000000000000.content.localhost:${port}`)).status, 404);
   });
 
@@ -167,10 +167,10 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     const id = (ctx.id = uploaded.body.id);
 
     // 3. The home page lists it with its title, without a reload (the Library stream from the site hub).
-    assert.ok(await page.waitFor(`[...document.querySelectorAll('a')].some(a => a.getAttribute('href') === '/a/${id}' && a.innerText.includes(${JSON.stringify(TITLE)}))`, 20000), `the home page does not list the artifact: ${await page.evaluate('document.body.innerText.slice(0, 500)')}`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-artifact="${id}"]')?.innerText.includes(${JSON.stringify(TITLE)})`, 20000), `the home page does not list the artifact: ${await page.evaluate('document.body.innerText.slice(0, 500)')}`);
 
     // 4. Open it from the home page: the framed page draws on its content origin; its session says owner.
-    await clickOn(page, `[...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/a/${id}')`, 'the artifact on the home page');
+    await clickOn(page, `document.querySelector('[data-artifact="${id}"] .oa-card')`, 'the artifact on the home page');
     assert.ok(await page.waitFor(`location.pathname === '/a/${id}'`, 15000));
     assert.ok(await page.waitFor(DRAWN, 45000), 'the framed page did not draw');
     const frames = await page.evaluateAll('location.origin');
@@ -271,9 +271,9 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     const shellLoad = await asOwner(`/a/${id}`);
     note('GET /a/<id> (Shell page)', d1Cost(shellLoad));
     note('GET / (home)', d1Cost(await asOwner('/')));
-    note('GET /api/open-artifact.artifacts (list)', d1Cost(await asOwner('/api/open-artifact.artifacts')));
-    note('GET /api/open-artifact.artifact?id=', d1Cost(await asOwner(`/api/open-artifact.artifact?id=${id}`)));
-    const room = await (await asOwner(`/__open-artifact/stats?id=${id}`)).json();
+    note('GET /api/open-artifacts.artifacts (list)', d1Cost(await asOwner('/api/open-artifacts.artifacts')));
+    note('GET /api/open-artifacts.artifact?id=', d1Cost(await asOwner(`/api/open-artifacts.artifact?id=${id}`)));
+    const room = await (await asOwner(`/__open-artifacts/stats?id=${id}`)).json();
     note('room storage and D1 (since the object started)', { storage: room.room?.storage, usage: room.room?.usage, d1: room.room?.d1, connections: room.room?.connections });
     note('hub', room.hub);
 
@@ -292,12 +292,12 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     if (guestBack) assert.notEqual(guestBack.role, 'commenter', 'the removed guest is back after the restart');
 
     // How the cost of the home page and the list grows with the number of artifacts.
-    const before = { home: d1Cost(await asOwner('/')), list: d1Cost(await asOwner('/api/open-artifact.artifacts')) };
+    const before = { home: d1Cost(await asOwner('/')), list: d1Cost(await asOwner('/api/open-artifacts.artifacts')) };
     for (let n = 0; n < 10; n++) {
       const res = await asOwner(IMPORT, { method: 'POST', headers: { 'content-type': 'application/zip', origin: app }, body: ctx.zip });
       assert.equal(res.status, 201, await res.text());
     }
-    const afterTen = { home: d1Cost(await asOwner('/')), list: d1Cost(await asOwner('/api/open-artifact.artifacts')) };
+    const afterTen = { home: d1Cost(await asOwner('/')), list: d1Cost(await asOwner('/api/open-artifacts.artifacts')) };
     note('home and list with 1 artifact', before);
     note('home and list with 11 artifacts', afterTen);
 

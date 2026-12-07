@@ -1,4 +1,4 @@
-import type { ColumnId, Edit } from '@open-artifact/sheets-core';
+import type { ColumnId, Edit } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { CellId } from '../model/workbook.ts';
 import type { IfQueued, PageContext, PointerPressedTwice } from '../state/event-reducer.ts';

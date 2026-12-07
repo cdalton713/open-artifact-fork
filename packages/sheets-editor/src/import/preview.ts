@@ -11,7 +11,7 @@ import {
 import { parseBooleanText } from '../model/cell-text.ts';
 import { truncateToCleanText } from './import-basics.ts';
 import { graphemesOf } from '../chips/people-list.ts';
-import type { Color, NumberFormatIn, ReadInput } from '@open-artifact/sheets-core';
+import type { Color, NumberFormatIn, ReadInput } from '@openartifactsai/sheets-core';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { ImportFile, ImportPlanSoFar, ImportPreview, ImportPreviewCell, ImportPreviewColumn, ImportQuestion, ImportQuestionExample } from '../state/initial-state.ts';
 import type { ImportReading } from '../state/event-reducer.ts';

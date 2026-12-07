@@ -1,4 +1,4 @@
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { useUi } from '../stores/ui.ts';
 import { FULLSCREEN_REFUSED } from './words.ts';
 

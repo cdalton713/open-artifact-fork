@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { Pencil, RotateCcw, Timer } from 'lucide-react';
-import { Button, Dialog, MenuItem, ScrubNumberField, TextInput, isComposingKey } from '@open-artifact/ui';
-import { EMPTY_RECUT_RECORD, MAX_SCENE_NAME_CHARS, SCENE_DURATION_STEP, partRecut, type ClockPart } from '@open-artifact/motion-core';
+import { Button, Dialog, MenuItem, ScrubNumberField, TextInput, isComposingKey } from '@openartifactsai/ui';
+import { EMPTY_RECUT_RECORD, MAX_SCENE_NAME_CHARS, SCENE_DURATION_STEP, partRecut, type ClockPart } from '@openartifactsai/motion-core';
 import { pause } from '../engine/actions.ts';
 import { setSceneLength, setSceneName } from '../recut/actions.ts';
 import { roundTenths, scaledSceneLength, sceneLengthBounds } from '../recut/bounds.ts';

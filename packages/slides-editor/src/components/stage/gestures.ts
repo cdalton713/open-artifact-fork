@@ -37,8 +37,8 @@ import {
   type Slide,
   type SlideNode,
   type StylePatch,
-} from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
 import { flushSync } from 'react-dom';
 import { FLOW_ROOT_KEY } from '../../render/SlideView.tsx';
 import { useDeck } from '../../state/deck.ts';
@@ -71,7 +71,7 @@ import { useStageGesture } from './store.ts';
 
 /** What a gesture needs to know about the stage. */
 export interface StageContext {
-  /** The rendered slide (`[data-open-artifact-slide]`). */
+  /** The rendered slide (`[data-open-artifacts-slide]`). */
   root: HTMLElement;
   /** Screen pixels per slide pixel. */
   scale: number;
@@ -100,9 +100,9 @@ export function stageEditable(ctx: StageContext): boolean {
 /** The node path under an event target, or null for the background / flow layer. */
 export function hitPath(target: EventTarget | null, root: HTMLElement): NodePath | null {
   if (!(target instanceof Element) || !root.contains(target)) return null;
-  const el = target.closest('[data-open-artifact-path]');
+  const el = target.closest('[data-open-artifacts-path]');
   if (!el || !root.contains(el)) return null;
-  const key = el.getAttribute('data-open-artifact-path') ?? '';
+  const key = el.getAttribute('data-open-artifacts-path') ?? '';
   if (key === FLOW_ROOT_KEY || key === '') return null;
   return parsePathKey(key);
 }

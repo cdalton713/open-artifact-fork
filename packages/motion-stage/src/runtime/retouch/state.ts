@@ -1,5 +1,5 @@
-import { parseRetouchedRecord } from '@open-artifact/motion-core';
-import type { RetouchedRecord } from '@open-artifact/motion-core';
+import { parseRetouchedRecord } from '@openartifactsai/motion-core';
+import type { RetouchedRecord } from '@openartifactsai/motion-core';
 import { PAINT, PAINT_KEYS, SHAPE } from '../layers/parts.ts';
 import type { Entry, Told } from './entry.ts';
 import { CORNERS, KEYS } from './look.ts';

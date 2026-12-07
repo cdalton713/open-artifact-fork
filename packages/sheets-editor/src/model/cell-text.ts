@@ -1,4 +1,4 @@
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import { parsePlainNumber } from '../format/number-signs.ts';
 export const LONE_SURROGATE_PATTERN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 export const REPLACEMENT_CHARACTER = String.fromCharCode(65533);

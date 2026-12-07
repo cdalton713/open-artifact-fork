@@ -23,8 +23,8 @@ import type {
   TextThatNoCellShows,
   ValueContents,
   ValueOfAFilteredColumn,
-} from '@open-artifact/sheets-core';
-import type { StockKind } from '@open-artifact/sheets-core/stock-charts';
+} from '@openartifactsai/sheets-core';
+import type { StockKind } from '@openartifactsai/sheets-core/stock-charts';
 import type { PeopleListOpen, ProfileOfPerson } from '../chips/people-list.ts';
 import type { CalendarTime } from '../chips/calendar.ts';
 import type { TimeListFocus } from '../editor/time-list.ts';

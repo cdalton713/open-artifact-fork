@@ -1,6 +1,6 @@
 /**
  * The title button and the artifact's menu under it (Switch artifact,
- * Share, Export, AI models, the page's own actions, Pin, Rename, Duplicate, Version
+ * Share, Export, AI models, the page's own actions, Pin, Rename, Edit thumbnail, Duplicate, Version
  * history, Storage, Delete…), or the rename field in its place.
  */
 
@@ -15,11 +15,13 @@ import {
   ExternalLink,
   Folder,
   History,
+  Image,
   LayoutGrid,
   Link,
   List,
   MessageCircle,
   MessageSquare,
+  Lock,
   Pencil,
   Pin,
   PinOff,
@@ -33,7 +35,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ConfirmDialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSubmenu, TextInput, cn, isComposingKey } from '@open-artifact/ui';
+import { ConfirmDialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSubmenu, TextInput, cn, isComposingKey } from '@openartifactsai/ui';
 import { ago, bytesText } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { command, openExternal, reloadPage, runAction } from '../bridge.ts';
@@ -60,6 +62,7 @@ import { panelWords } from '../mcp-connectors.ts';
 import { useHasConnectors } from './ConnectorsSection.tsx';
 
 import { DocCopyDialog } from './DocCopyDialog.tsx';
+import { useDetailsRights } from './ShareDetails.tsx';
 
 /** Icons of the built-in page actions. */
 const ACTION_ICON: Record<string, ReactNode> = {
@@ -72,6 +75,7 @@ const ACTION_ICON: Record<string, ReactNode> = {
   comment_selection: <MessageCircle className="size-3.5" />,
   open_page_list: <List className="size-3.5" />,
   hand_off_code: <Code className="size-3.5" />,
+  lock_doc: <Lock className="size-3.5" />,
 };
 
 /** The title in place, as a field: Enter or leaving it saves, Escape cancels. */
@@ -185,6 +189,7 @@ export function TitleMenu() {
   // The AI models panel: only where a model service answers (not a type server's own Shell, with no daemon behind it).
   const modelsHere = local && modelsServed(boot);
   const canRename = mayEdit(role);
+  const details = useDetailsRights();
   const canPin = local || !!cloudInfo?.user;
   const pageActions = menuActions(report).filter(action => boot.type !== 'docs' || (action.id !== 'rename_doc' && action.id !== 'open_page_list'));
   const hasPage = !!boot.page && !boot.empty && !boot.problem;
@@ -229,17 +234,20 @@ export function TitleMenu() {
     />
   );
 
+  const lockAction = actionOf(report, 'lock_doc');
   if (boot.typeServer && boot.type === 'docs') return <>
     <Menu trigger={<button type="button" aria-label={t('artifactOptions')} className="flex min-w-0 items-center gap-1 px-2">
       <span className="truncate">{title}</span><ChevronDown className="size-3.5" />
     </button>}>
       {report.actions?.some(action => action.id === 'rename_doc') &&
         <MenuItem onSelect={() => runAction('rename_doc')}>{t('rename')}</MenuItem>}
+      {details?.thumbnail && <MenuItem onSelect={() => store.openDetails('thumbnail')}>{t('detailsEditThumbnail')}</MenuItem>}
       {boot.typeServer.role === 'owner' &&
         <MenuItem disabled={report.leaveLosesWork} onSelect={() => setCopying(true)}>{t('duplicate')}</MenuItem>}
       <MenuItem onSelect={() => store.openShare('share')}>{t('share')}</MenuItem>
       {boot.typeServer.role === 'owner' && <MenuItem onSelect={() => store.openShare('export')}>{t('export')}</MenuItem>}
       <MenuItem onSelect={() => command({ cmd: 'history' })}>{t('versionHistory')}</MenuItem>
+      {lockAction && <MenuItem onSelect={() => runAction('lock_doc')}>{actionLabel(lockAction)}</MenuItem>}
     </Menu>
     {copying && <DocCopyDialog title={title} close={() => setCopying(false)} />}
   </>;
@@ -323,6 +331,11 @@ export function TitleMenu() {
         {canRename ? (
           <MenuItem icon={<Pencil className="size-3.5" />} disabled={boot.type === 'docs' && !actionOf(report, 'rename_doc')} onSelect={() => boot.type === 'docs' ? runAction('rename_doc') : store.setRenaming(true)}>
             {t('rename')}
+          </MenuItem>
+        ) : null}
+        {details?.thumbnail ? (
+          <MenuItem icon={<Image className="size-3.5" />} onSelect={() => store.openDetails('thumbnail')}>
+            {t('detailsEditThumbnail')}
           </MenuItem>
         ) : null}
         {local ? (

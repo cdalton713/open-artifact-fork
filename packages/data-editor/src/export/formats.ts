@@ -1,4 +1,4 @@
-import type { ChromeReport } from '@open-artifact/runtime';
+import type { ChromeReport } from '@openartifactsai/runtime';
 
 export type ChromeFormat = NonNullable<ChromeReport['formats']>[number];
 

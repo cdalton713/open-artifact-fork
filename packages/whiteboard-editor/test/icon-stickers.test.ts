@@ -1,11 +1,11 @@
 /**
  * Tests of the icon sticker components. (What each role is offered and the
- * version-history wiring: `@open-artifact/editor-kit`.)
+ * version-history wiring: `@openartifactsai/editor-kit`.)
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ICON_STICKERS } from '@open-artifact/whiteboard-core';
+import { ICON_STICKERS } from '@openartifactsai/whiteboard-core';
 import { stickerIconComponent } from '../src/lib/sticker-icons.ts';
 
 describe('icon stickers', () => {

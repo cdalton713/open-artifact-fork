@@ -3,7 +3,7 @@
  * where dragged flow elements land. Rects are world coordinates.
  */
 
-import { intersects, type Rect } from '@open-artifact/design-core';
+import { intersects, type Rect } from '@openartifactsai/design-core';
 import type { ElementSelection } from '../state/view.ts';
 import type { Address } from './ops.ts';
 

@@ -1,12 +1,12 @@
 # Runtime capabilities of a page
 
-A page reaches Open Artifact through `window.openArtifact`: one frozen, read-only object the runtime defines before
-the page's own scripts run. `window.openArtifact.use(name)` resolves to the capability's namespace,
+A page reaches Open Artifacts through `window.openArtifacts`: one frozen, read-only object the runtime defines before
+the page's own scripts run. `window.openArtifacts.use(name)` resolves to the capability's namespace,
 or to `null` when it is not declared or not available here. A declared capability is also a property from the start
-(`window.openArtifact.db`), but `use()` is the call that works everywhere.
+(`window.openArtifacts.db`), but `use()` is the call that works everywhere.
 
-`window.claude` is the same object, so a page written for claude.ai runs as it is. Write `window.openArtifact` in a
-new page.
+`window.claude` is the same object, so a page written for claude.ai runs as it is, and so is `window.openArtifact`, the
+name before the rename. Write `window.openArtifacts` in a new page.
 
 Declare capabilities with `Artifact` `publish`'s `capabilities` argument (see `SKILL.md`). `artifact` and
 `permissions` are always there; every other one needs declaring.
@@ -14,8 +14,8 @@ Declare capabilities with `Artifact` `publish`'s `capabilities` argument (see `S
 Every call returns a promise. A failed call rejects with an `Error` whose `code` says why (`not_granted`,
 `invalid_argument`, `conflict`, `too_large`, `unavailable`, …) and whose `message` is for people.
 
-`openArtifact` is a taken global name: a top-level `const`, `let`, `class` or `function openArtifact` in a classic script
-is a SyntaxError: call `window.openArtifact.use(…)`, or keep it under another name (`const oa = window.openArtifact`).
+`openArtifacts` is a taken global name: a top-level `const`, `let`, `class` or `function openArtifacts` in a classic script
+is a SyntaxError: call `window.openArtifacts.use(…)`, or keep it under another name (`const oa = window.openArtifacts`).
 `claude` is not taken: `const claude = window.claude` at the top of a classic script works.
 
 The TypeScript declarations are in `capabilities.d.ts` beside this file.
@@ -29,7 +29,7 @@ segments names a document). They are stored as files under `<root>/db/`, shared 
 reads and writes the same documents with `ArtifactData`.
 
 ```js
-const db = await window.openArtifact.use('db');
+const db = await window.openArtifacts.use('db');
 const doc = db.doc('settings/main');
 await doc.set({ theme: 'dark' });            // replace
 await doc.update({ counts: { visits: 1 } }); // merge into an existing document; {"__delete__": true} removes a field
@@ -54,7 +54,7 @@ const stop = notes.onSnapshot((s) => render(s.docs), (err) => console.warn(err.c
 
 ### `network`
 
-After declaring `network`, `await (await window.openArtifact.use('network')).origins()` returns a fresh array of external HTTPS origins granted to the type by its host. The built-in page type returns an empty array. The page's capability declaration cannot grant network access.
+After declaring `network`, `await (await window.openArtifacts.use('network')).origins()` returns a fresh array of external HTTPS origins granted to the type by its host. The built-in page type returns an empty array. The page's capability declaration cannot grant network access.
 
 ### `artifact`: the page itself
 
@@ -64,7 +64,7 @@ Always granted (also as `use('self')`).
 - `publish(html)`: replaces `index.html` with a whole new document. It is refused with `conflict` when the page
   changed since this view loaded it (this view's own `publish` calls do not count). Afterwards every open view
   reloads, this one too. A page may send itself back as `'<!doctype html>\n' + document.documentElement.outerHTML`:
-  the runtime Open Artifact puts in the served `<head>` is left out of the file.
+  the runtime Open Artifacts puts in the served `<head>` is left out of the file.
 - `publish({ 'path': content, … }, { ifMatch })`: writes other files beside the page (text, a `Blob` or bytes;
   `null` deletes). `ifMatch` maps a path to the sha256 it must still have (or `null`: must not exist). The view keeps
   running; other views reload.
@@ -110,16 +110,16 @@ Comment threads are kept in `<root>/comments.json`; the person writes them in th
 - `list()`, `create({ anchor, label, text })`, `reply(threadId, text)`, `resolve(threadId, resolved?)`,
   `delete(threadId, commentId?)`.
 - `sendToAgent(…)`, `canSendToAgent()`: send a thread to the agent.
-- `onSendToAgent(listener)` returns an unsubscribe function. Return `{ handled: true, reply }` to finish the send locally, or `{ reply, handoffNote }` to continue. The first valid reply (500 UTF-8 bytes) and page note (2,000 UTF-8 bytes) are kept on an unhandled send. The note is quoted as page data in the agent's message.
+- `onSendToAgent(listener)` returns an unsubscribe function. Return `{ handled: true, reply }` to finish the send locally, or `{ reply }` to let it continue to the agent. On an unhandled send, the first valid reply (500 UTF-8 bytes) is kept; the agent gets only the person's comment.
 - `openComposer(…)`, `anchorFor(element, event)`, `customAnchors(…)`: let the page place comments itself.
 
 ### `sample`: ask a model to write
 
-The person's own model sources answer: an API key they saved in Open Artifact, or an agent app on this computer. The
+The person's own model sources answer: an API key they saved in Open Artifacts, or an agent app on this computer. The
 page never sees a key, and the person allows each page first (see "Who allows it" below).
 
 ```js
-const sample = await window.openArtifact.use('sample');
+const sample = await window.openArtifacts.use('sample');
 const { text } = await sample('Summarize in one sentence:\n\n' + article, {
   onText: ({ text }) => (out.textContent = text),
   signal: controller.signal,
@@ -163,7 +163,7 @@ const data = await sample.json('Give {"title", "tags"} for this text as JSON:\n\
   does a call over the hourly limit the person set. Before the page side of `sample` has loaded, 6 calls may wait;
   one more rejects `queue_overflow` at once.
 
-Who allows it: the first call of a page opens a dialog in the Open Artifact window where the person picks a source
+Who allows it: the first call of a page opens a dialog in the Open Artifacts window where the person picks a source
 and allows this page, every Page artifact, or every artifact ("Always allow"). While it is open the call waits; a
 refusal rejects `not_granted`. A page allowed by its type or by "Always allow" runs without a dialog, and the window
 says so under its bar with a "Not this page" button. The window's AI mark shows the page's calls and tokens, and its
@@ -171,14 +171,14 @@ AI models panel shows the source, the numbers and the recent calls (a refused on
 total or hourly limit; refusals of the same code in the same minute show as one row with ×N), and lets the person
 change the source or stop allowing the page. A source that reads files while it writes (an agent app's command line
 run read-only) can be allowed for this page only, and the dialog says so.
-Where no Open Artifact window shows the page, the call waits on an "Allow in Open Artifact" link instead.
+Where no Open Artifacts window shows the page, the call waits on an "Allow in Open Artifacts" link instead.
 
 Write the page so it works when the answer is `not_granted`: say that a model is needed, and offer a button that calls
 again (or `permissions.request('sample')`).
 
 ### `mcp`: tools of the person's connectors
 
-A connector is an MCP server the person set up in Open Artifact on this computer (`connectors.json`), or one an agent
+A connector is an MCP server the person set up in Open Artifacts on this computer (`connectors.json`), or one an agent
 app lends while it is connected (`host:<name>`, as `host:github`). The page names every tool it may call:
 
 ```json
@@ -192,7 +192,7 @@ and every call rejects `server_not_connected`. `notes` also names a declared con
 (its calls reject `server_not_found` until the person adds it).
 
 ```js
-const mcp = await window.openArtifact.use('mcp');
+const mcp = await window.openArtifacts.use('mcp');
 const gh = mcp.server('github');
 const issues = await gh.search_issues({ q: 'is:open label:bug' });            // the answer's payload
 const r = await mcp.callTool('github', 'create_issue', { title: 'Typo' });   // the whole answer
@@ -226,7 +226,7 @@ const stop = mcp.watchTool('github', 'search_issues', { q: 'is:open' }, (e) =>
   marked read-only is never cached and never shared.
 - A call runs at most 2 minutes on the connector.
 
-Who allows it: the first `callTool` to a connector opens a dialog in the Open Artifact window that names the page,
+Who allows it: the first `callTool` to a connector opens a dialog in the Open Artifacts window that names the page,
 the connector and the tools it declares, with "Don't allow" focused. The answer counts for this artifact only, never
 for its type or every artifact. Then a read-only tool runs. Any other call asks again, showing the tool and its
 whole arguments with their size (and a warning when the connector says it may delete or overwrite data): "Allow
@@ -236,7 +236,7 @@ next waits behind it. "Don't allow", Escape or a press outside rejects `not_gran
 allow" more calls of that tool reject `not_granted` without asking. An artifact runs 4 connector calls at once, 16 more
 wait, and 3600 run an hour; past them a call rejects `rate_limited` (with `retryAfterMs`). The window's
 "AI models and connectors" panel lists each connector the page may use, with its call counts (never arguments or
-results), and "Stop allowing". Where no Open Artifact window shows the page, the call waits on an "Allow in Open
+results), and "Stop allowing". Where no Open Artifacts window shows the page, the call waits on an "Allow in Open
 Artifact" link instead.
 
 `permissions.state('mcp:<server>')` tells, without asking, whether the person allowed that declared connector:
@@ -263,7 +263,7 @@ What to do with each code (`error.code`; a code you do not know is `upstream_err
 | `capability_disabled` | This view may not call connectors (a picture of the page). | Show the page without the data. |
 | `capability_removed` | This runtime does not have the method. | Work without it. |
 
-On a site (a page published to a self-hosted Open Artifact), connectors are not served: `use('mcp')` still gives the
+On a site (a page published to a self-hosted Open Artifacts), connectors are not served: `use('mcp')` still gives the
 namespace, and every call rejects `server_not_connected`. Write the page so it still works without them.
 
 ### `permissions`
@@ -288,7 +288,7 @@ Write the page so it still works.
 | `tts` | `capability_disabled` |
 | `paste` | `capability_disabled` |
 
-On a site (a page published to a self-hosted Open Artifact), `sample` runs with each viewer's own key, added in the
+On a site (a page published to a self-hosted Open Artifacts), `sample` runs with each viewer's own key, added in the
 same dialog and kept in their browser. A viewer may have none, and a site may turn it off, where every call rejects
 `tools_unavailable`: treat `not_granted` and `tools_unavailable` as outcomes the page shows, not as bugs.
 

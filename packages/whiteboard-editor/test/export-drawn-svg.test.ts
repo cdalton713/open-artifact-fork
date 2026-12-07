@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BOARD_THEME_COLORS, decodeSvgDataUrl, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@open-artifact/whiteboard-core';
+import { BOARD_THEME_COLORS, decodeSvgDataUrl, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
 import { applyPenToDrawnSvg, drawnImagePen, drawnImageSrcForPen, normalizeSvgPaintColor } from '../src/export/drawn-svg.ts';
 
 const SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">';

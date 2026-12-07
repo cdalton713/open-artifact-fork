@@ -5,24 +5,25 @@
  * state, the AI mark, History) are "allowed" here and still hide themselves. Pure, for `node --test`.
  */
 
-import type { ShareCloudView, ShellBoot } from '@open-artifact/protocol';
+import type { ShareCloudView, ShellBoot } from '@openartifactsai/protocol';
 import { mayAsk, mayComment, roleOf } from '../lib/cloud.ts';
 import { snapshotOf } from './snapshot.ts';
 
 /** The bar's controls, each shown (or allowed) or not. */
 export interface BarSlots {
-  /** The mark at the left: the cloud site's brand, the snapshot view's brand link, or none. */
+  /** The mark at the left: the cloud site's brand, the snapshot view's home link (an icon), or none. */
   brand: 'site' | 'snapshot' | null;
-  /** The title: the artifact menu, or plain text (a type server's own Shell, a snapshot). */
-  title: 'menu' | 'text';
+  /**
+   * The title: the artifact menu; the snapshot view's menu (when the snapshot was updated, then the embedding page's
+   * rows); or plain text (a type server's own Shell, a snapshot with nothing to put in a menu).
+   */
+  title: 'menu' | 'snapshot-menu' | 'text';
   /** "Agent is working…", the page's save state, the AI mark. */
   working: boolean;
   saveState: boolean;
   aiBadge: boolean;
   /** The read-only mark always, whatever the page reports (a snapshot); otherwise the save state shows it when the page says so. */
   readOnlyMark: boolean;
-  /** "Updated 27 minutes ago" (a snapshot that says when). */
-  updated: boolean;
   peers: boolean;
   history: boolean;
   share: boolean;
@@ -31,8 +32,8 @@ export interface BarSlots {
   ask: boolean;
   account: boolean;
   close: boolean;
-  /** The snapshot view's main action and "more" menu (drawn when the embedding page set them). */
-  snapshotActions: boolean;
+  /** A snapshot view: its main action at the right (drawn when the embedding page set one). */
+  snapshot: boolean;
   /** The usage notice under the bar. */
   usageNotice: boolean;
   /** The bar is the docs type's shorter one (`h-10`). */
@@ -45,6 +46,8 @@ export interface BarContext {
   hostToolbar: boolean;
   /** The artifact's sharing settings as the share view has them (newer than the boot's). */
   settings?: ShareCloudView['settings'] | undefined;
+  /** The embedding page set rows for the snapshot view's title menu (`setSnapshotActions`). */
+  snapshotRows?: boolean;
 }
 
 /** The bar for a boot. */
@@ -54,12 +57,11 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
   if (snapshot) {
     return {
       brand: snapshot.brand ? 'snapshot' : null,
-      title: 'text',
+      title: snapshot.updatedAt || context.snapshotRows ? 'snapshot-menu' : 'text',
       working: false,
       saveState: false,
       aiBadge: false,
       readOnlyMark: true,
-      updated: !!snapshot.updatedAt,
       peers: false,
       history: false,
       share: false,
@@ -67,7 +69,7 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
       ask: false,
       account: false,
       close: false,
-      snapshotActions: true,
+      snapshot: true,
       usageNotice: false,
       short,
     };
@@ -81,7 +83,6 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
     saveState: true,
     aiBadge: true,
     readOnlyMark: false,
-    updated: false,
     peers: true,
     history: true,
     share: true,
@@ -89,7 +90,7 @@ export function barSlots(boot: Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' |
     ask: !standalone && mayAsk(role, context.settings ?? boot.cloud?.settings),
     account: !!boot.cloud,
     close: !(context.hostToolbar || standalone),
-    snapshotActions: false,
+    snapshot: false,
     usageNotice: true,
     short,
   };

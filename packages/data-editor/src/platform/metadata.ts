@@ -1,4 +1,4 @@
-import type { Dataset } from '@open-artifact/data-core';
+import type { Dataset } from '@openartifactsai/data-core';
 
 /** A dataset patch without a `title` or `description` that would not change them. */
 export function getChangedMetadataPatch<T extends { title?: string; description?: string }>(patch: T, dataset: Pick<Dataset, 'title' | 'description'>): Partial<T> {

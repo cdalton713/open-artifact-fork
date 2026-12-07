@@ -6,11 +6,11 @@ import { isAbsolute, join } from 'node:path';
 
 const temp = process.env.RUNNER_TEMP;
 if (process.platform !== 'darwin' || !temp || !isAbsolute(temp)) throw new Error('Requires macOS and an absolute RUNNER_TEMP');
-const keychain = join(temp, 'open-artifact-signing.keychain-db');
-const previousFile = join(temp, 'open-artifact-keychains-before.json');
-const p12 = join(temp, 'open-artifact-signing.p12');
-const p8 = join(temp, 'open-artifact-notary.p8');
-const probe = join(temp, 'open-artifact-signing-probe');
+const keychain = join(temp, 'open-artifacts-signing.keychain-db');
+const previousFile = join(temp, 'open-artifacts-keychains-before.json');
+const p12 = join(temp, 'open-artifacts-signing.p12');
+const p8 = join(temp, 'open-artifacts-notary.p8');
+const probe = join(temp, 'open-artifacts-signing-probe');
 
 function run(program: string, args: string[]) {
   const result = spawnSync(program, args, { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
@@ -52,7 +52,7 @@ if (process.argv[2] === 'prepare') {
     .trim().split('=')[1]?.replaceAll(':', '');
   if (fingerprint !== sha1) throw new Error('Signing probe certificate differs');
   run(probe, []);
-  const args = ['notarytool', 'store-credentials', 'open-artifact-notary', '--keychain', keychain];
+  const args = ['notarytool', 'store-credentials', 'open-artifacts-notary', '--keychain', keychain];
   if (process.env.OA_NOTARY_API_KEY_BASE64) {
     writeFileSync(p8, Buffer.from(process.env.OA_NOTARY_API_KEY_BASE64, 'base64'), { mode: 0o600 });
     args.push('--key', p8, '--key-id', required('OA_NOTARY_KEY_ID'), '--issuer', required('OA_NOTARY_ISSUER_ID'));
@@ -60,7 +60,7 @@ if (process.argv[2] === 'prepare') {
     args.push('--apple-id', required('OA_NOTARY_APPLE_ID'), '--password', required('OA_NOTARY_APP_PASSWORD'), '--team-id', team);
   }
   run('xcrun', args);
-  run('xcrun', ['notarytool', 'history', '--keychain-profile', 'open-artifact-notary', '--keychain', keychain, '--output-format', 'json']);
+  run('xcrun', ['notarytool', 'history', '--keychain-profile', 'open-artifacts-notary', '--keychain', keychain, '--output-format', 'json']);
   console.log('Developer ID private-key signing, exact fingerprint and Apple notarization access passed.');
 } else if (process.argv[2] === 'cleanup') {
   let failed = false;

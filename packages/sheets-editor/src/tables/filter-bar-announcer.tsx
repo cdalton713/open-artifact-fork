@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import * as React from 'react';
 import { filterMessages, sortMessages, rowsInViewOfAllText } from './filter-messages.ts';
 import { sortedByWords } from './sort-filter-labels.ts';

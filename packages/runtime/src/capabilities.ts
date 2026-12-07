@@ -1,8 +1,8 @@
 /**
- * Capability contracts of the Open Artifact page runtime.
+ * Capability contracts of the Open Artifacts page runtime.
  *
  * A type's page (an editor such as Design or Design System) never talks to its
- * host directly. It asks `window.openartifact.use(name)` for a capability
+ * host directly. It asks `window.openartifacts.use(name)` for a capability
  * namespace and calls the methods below. The host decides which capabilities a
  * given viewer gets: `use()` resolves to `null` when a capability is not
  * available for this view (read-only viewer, no host, unknown name).
@@ -36,7 +36,7 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@open-artifact/protocol';
+import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
 export type { SelectionSnapshot, SelectionSnapshotItem };
@@ -329,7 +329,7 @@ export interface AgentStatus {
 }
 
 /**
- * A place the agent asks the open pages to show (`open-artifact show`): artboards, a page, an area, or a few words
+ * A place the agent asks the open pages to show (`open-artifacts show`): artboards, a page, an area, or a few words
  * inside one artboard. Names and words come from the agent: a page only looks them up.
  */
 export interface AgentView {
@@ -1035,8 +1035,8 @@ export interface CapabilityMap {
 
 export type CapabilityName = keyof CapabilityMap;
 
-/** The object installed at `window.openartifact`. */
-export interface OpenArtifactRuntime {
+/** The object installed at `window.openartifacts`. */
+export interface OpenArtifactsRuntime {
   /** Contract version, see {@link CONTRACT_VERSION}. */
   readonly version: string;
   /**
@@ -1048,6 +1048,6 @@ export interface OpenArtifactRuntime {
 
 declare global {
   interface Window {
-    openartifact?: OpenArtifactRuntime;
+    openartifacts?: OpenArtifactsRuntime;
   }
 }

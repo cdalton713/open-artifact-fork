@@ -1,4 +1,4 @@
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 
 interface InputState {
   observed: boolean;

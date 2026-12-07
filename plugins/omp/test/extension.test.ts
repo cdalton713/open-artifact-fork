@@ -1,7 +1,7 @@
 /**
  * The OMP extension against a fake OMP (the part of its extension API the extension uses, `src/omp.ts`) and the kit's
  * fake daemon: tools, wakes by who sent them, the inbox, the prompt, the skill, the command, session state and
- * writes. The real OMP was checked by hand: OMP 19.2.1 lists the tools, adds the prompt, takes `/open-artifact` and
+ * writes. The real OMP was checked by hand: OMP 19.2.1 lists the tools, adds the prompt, takes `/open-artifacts` and
  * reaches the daemon as the OMP session.
  */
 import assert from 'node:assert/strict';
@@ -10,11 +10,11 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon, type FakeDaemon } from '@open-artifact/harness-kit/testing';
-import { localSkill } from '@open-artifact/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult } from '@open-artifact/protocol';
-import { renderedSkillFile } from '@open-artifact/protocol';
-import { absolutePath, defaultSkillsDir, openArtifact, PROFILE, withPrompt } from '../src/extension.ts';
+import { startFakeDaemon, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
+import { localSkill } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult } from '@openartifactsai/protocol';
+import { renderedSkillFile } from '@openartifactsai/protocol';
+import { absolutePath, defaultSkillsDir, openArtifacts, PROFILE, withPrompt } from '../src/extension.ts';
 import type { OmpAgentEndEvent, OmpCommand, OmpContext, OmpCustomMessage, OmpExtensionAPI, OmpTool } from '../src/omp.ts';
 
 const SESSION = 'omp-session-1';
@@ -99,7 +99,7 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
   const skillsDir = mkdtempSync(join(tmpdir(), 'oa-omp-skills-'));
   cleanup.push(() => rmSync(skillsDir, { recursive: true, force: true }));
   const omp = fakeOmp(cwd);
-  openArtifact({ home: daemon.home, runtime: null, skillsDir, refusalWindowMs: 50 })(omp.api);
+  openArtifacts({ home: daemon.home, runtime: null, skillsDir, refusalWindowMs: 50 })(omp.api);
   cleanup.push(() => omp.emit('session_shutdown', { reason: 'quit' }));
   beforeStart?.(daemon);
   await omp.emit('session_start', { reason: 'startup' });
@@ -110,23 +110,23 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
 const callTool = (omp: ReturnType<typeof fakeOmp>, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   omp.tools.get(name)!.execute('call-1', args, signal, undefined, omp.ctx);
 
-describe('omp-open-artifact', () => {
+describe('omp-open-artifacts', () => {
   it('registers the three tools as essential, with the daemon’s schemas, and the command, before any daemon', () => {
     const omp = fakeOmp(tmpdir());
-    openArtifact({ home: mkdtempSync(join(tmpdir(), 'oa-omp-home-')), runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
+    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-omp-home-')), runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
     assert.deepEqual([...omp.tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
     for (const definition of TOOL_DEFINITIONS) {
       assert.deepEqual(omp.tools.get(definition.name)!.parameters, definition.inputSchema);
       assert.equal(omp.tools.get(definition.name)!.loadMode, 'essential');
     }
-    assert.ok(omp.commands.has('open-artifact'));
+    assert.ok(omp.commands.has('open-artifacts'));
   });
 
   it('does not start a daemon at session start when none runs', async () => {
     const home = mkdtempSync(join(tmpdir(), 'oa-omp-home-'));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     const omp = fakeOmp(tmpdir());
-    openArtifact({ home, runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
+    openArtifacts({ home, runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
     await omp.emit('session_start', { reason: 'startup' });
     await new Promise((done) => setTimeout(done, 100));
     assert.equal(existsSync(join(home, 'daemon.json')), false);
@@ -143,7 +143,7 @@ describe('omp-open-artifact', () => {
     const shipped = JSON.parse(readFileSync(new URL('../../../packages/daemon/harnesses/omp.json', import.meta.url), 'utf8'));
     for (const [key, value] of Object.entries(PROFILE)) assert.deepEqual(shipped[key], value, key);
     assert.equal(shipped.agentName, 'OMP');
-    assert.deepEqual(shipped.caps, { tools: 'native', commands: { names: ['open-artifact'] }, wake: { resume: true } });
+    assert.deepEqual(shipped.caps, { tools: 'native', commands: { names: ['open-artifacts'] }, wake: { resume: true } });
     assert.deepEqual(hello.profile && { ...hello.profile, caps: undefined, agentName: undefined, commands: undefined }, { ...PROFILE, caps: undefined, agentName: undefined, commands: undefined });
     const attach = [...daemon.sessions.values()][0];
     assert.equal(attach.session, SESSION);
@@ -153,14 +153,14 @@ describe('omp-open-artifact', () => {
   });
 
   it('calls a tool for its session and answers the daemon’s result', async () => {
-    const result: ToolCallResult = { url: 'open-artifact://artifact/a1', view_url: 'http://x/a/a1', messages: ['[Artifact comment sent to agent] hi'] };
+    const result: ToolCallResult = { url: 'open-artifacts://artifact/a1', view_url: 'http://x/a/a1', messages: ['[Artifact comment sent to agent] hi'] };
     const { daemon, omp, cwd } = await started({ onToolCall: () => result });
     const answer = await callTool(omp, 'Artifact', { action: 'list' });
     const call = daemon.calls.find((c) => c.method === 'tools.call')!;
     assert.deepEqual(call.params, { name: 'Artifact', arguments: { action: 'list' }, caller: { session: SESSION, workspace: cwd } });
     assert.deepEqual(answer.details, result);
     assert.equal(answer.content.length, 2);
-    assert.match(answer.content[0].text, /"url": "open-artifact:\/\/artifact\/a1"/);
+    assert.match(answer.content[0].text, /"url": "open-artifacts:\/\/artifact\/a1"/);
     assert.equal(answer.content[1].text, '[Artifact comment sent to agent] hi');
   });
 
@@ -210,7 +210,7 @@ describe('omp-open-artifact', () => {
     assert.deepEqual(await daemon.wake({ session: SESSION, text: 'Ana: move the chart', source }), { status: 'resumed' });
     assert.equal(omp.prompts.length, 0);
     const { message, options } = omp.messages[0];
-    assert.equal(message.customType, 'open-artifact');
+    assert.equal(message.customType, 'open-artifacts');
     assert.equal(message.content, 'Ana: move the chart');
     assert.equal(message.display, true);
     assert.deepEqual(options, { triggerTurn: true, deliverAs: 'followUp' });
@@ -279,13 +279,16 @@ describe('omp-open-artifact', () => {
     const { omp } = await started();
     const [answer] = (await omp.emit('before_agent_start', { reason: 'prompt', prompt: 'hi', systemPrompt: ['base'] })) as Array<{ systemPrompt: string[] } | undefined>;
     assert.deepEqual(answer?.systemPrompt.slice(0, 1), ['base']);
-    assert.match(answer?.systemPrompt.at(-1) ?? '', /<open_artifact>[\s\S]*<\/open_artifact>/);
+    assert.match(answer?.systemPrompt.at(-1) ?? '', /<open_artifacts>[\s\S]*<\/open_artifacts>/);
     assert.equal(answer?.systemPrompt.at(-1), AGENT_PROMPT);
 
     // A revived turn carries the block already: it is replaced, never repeated.
-    const [again] = (await omp.emit('before_agent_start', { reason: 'revive', prompt: '', systemPrompt: ['base', '<open_artifact>\nold\n</open_artifact>', 'tail'] })) as Array<{ systemPrompt: string[] } | undefined>;
+    const [again] = (await omp.emit('before_agent_start', { reason: 'revive', prompt: '', systemPrompt: ['base', '<open_artifacts>\nold\n</open_artifacts>', 'tail'] })) as Array<{ systemPrompt: string[] } | undefined>;
     assert.deepEqual(again?.systemPrompt, ['base', 'tail', AGENT_PROMPT]);
     assert.deepEqual(withPrompt(withPrompt(['base'], AGENT_PROMPT), AGENT_PROMPT), ['base', AGENT_PROMPT]);
+    // A turn revived from a session of before the rename carries the block under its older tag: replaced the same way.
+    assert.deepEqual(withPrompt(['base', '<open_artifact>\nold\n</open_artifact>'], AGENT_PROMPT), ['base', AGENT_PROMPT]);
+    assert.deepEqual(withPrompt(['base', '<open_artifact>\nmismatched\n</open_artifacts>'], AGENT_PROMPT), ['base', '<open_artifact>\nmismatched\n</open_artifacts>', AGENT_PROMPT]);
   });
 
   it('says when the agent runs and settles, and keeps a loop stop inside a run as running', async () => {
@@ -309,8 +312,8 @@ describe('omp-open-artifact', () => {
   });
 
   it('ships the skill a fresh install has before any daemon answers', () => {
-    const shipped = readFileSync(new URL('../skills/open-artifact/SKILL.md', import.meta.url), 'utf8');
-    const rendered = renderedSkillFile(localSkill({ command: 'open-artifact', agentName: 'OMP', tools: 'native', opens: 'system' }));
+    const shipped = readFileSync(new URL('../skills/open-artifacts/SKILL.md', import.meta.url), 'utf8');
+    const rendered = renderedSkillFile(localSkill({ command: 'open-artifacts', agentName: 'OMP', tools: 'native', opens: 'system' }));
     // The version and etag move with every release; `scripts/build-skill.mjs` rewrites them. The text is the contract.
     const withoutStamp = (text: string) => text.replace(/^generated-by:.*$/m, '').replace(/^etag:.*$/m, '');
     assert.equal(withoutStamp(shipped), withoutStamp(rendered));
@@ -318,24 +321,24 @@ describe('omp-open-artifact', () => {
 
   it('writes the skill for OMP where its extension packages are scanned', async () => {
     const { omp, skillsDir } = await started();
-    await until(() => existsSync(join(skillsDir, 'open-artifact', 'SKILL.md')), 'the skill');
-    const skill = readFileSync(join(skillsDir, 'open-artifact', 'SKILL.md'), 'utf8');
-    assert.match(skill, /^name: open-artifact$/m);
+    await until(() => existsSync(join(skillsDir, 'open-artifacts', 'SKILL.md')), 'the skill');
+    const skill = readFileSync(join(skillsDir, 'open-artifacts', 'SKILL.md'), 'utf8');
+    assert.match(skill, /^name: open-artifacts$/m);
     assert.match(skill, /Send to OMP/);
-    assert.match(skill, /generated-by: open-artifact/);
+    assert.match(skill, /generated-by: open-artifacts/);
   });
 
-  it('runs /open-artifact as the skill and the request, with the installed types as completions', async () => {
+  it('runs /open-artifacts as the skill and the request, with the installed types as completions', async () => {
     const { daemon, omp } = await started();
     await daemon.waitFor('commands.list');
-    const command = omp.commands.get('open-artifact')!;
+    const command = omp.commands.get('open-artifacts')!;
     await until(() => !!command.getArgumentCompletions?.(''), 'the commands');
     assert.deepEqual(command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }]);
     assert.equal(command.getArgumentCompletions!('zz'), null);
 
     await command.handler(' slides a pitch deck ', omp.ctx);
     const sent = omp.prompts.at(-1)!;
-    assert.match(sent.text, /^# Make an artifact: `\/open-artifact <type> <what to make>`/);
+    assert.match(sent.text, /^# Make an artifact: `\/open-artifacts <type> <what to make>`/);
     assert.match(sent.text, /\n\nslides a pitch deck$/);
     assert.doesNotMatch(sent.text, /^\/skill:/);
     assert.equal(sent.options, undefined);
@@ -356,7 +359,7 @@ describe('defaultSkillsDir', () => {
   it('is the package’s skills folder when installed, and nowhere in a source checkout', () => {
     const root = mkdtempSync(join(tmpdir(), 'oa-omp-layout-'));
     cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-    const installed = join(root, 'node_modules', 'omp-open-artifact');
+    const installed = join(root, 'node_modules', 'omp-open-artifacts');
     mkdirSync(join(installed, 'src'), { recursive: true });
     assert.equal(defaultSkillsDir(pathToFileURL(join(installed, 'src', 'extension.ts')).href), join(installed, 'skills'));
 

@@ -2,11 +2,11 @@
  * The find bar (⌘F): searches the text of every artboard and note, page by
  * page. Enter or F3 goes to the next match, ⇧Enter or ⇧F3 to the previous
  * one, Escape closes. (⌘G is Group in this editor.) There is no replace.
- * The bar itself is `FindBar` of `@open-artifact/editor-kit`.
+ * The bar itself is `FindBar` of `@openartifactsai/editor-kit`.
  */
 
 import { useEffect } from 'react';
-import { FindBar as KitFindBar } from '@open-artifact/editor-kit/react';
+import { FindBar as KitFindBar } from '@openartifactsai/editor-kit/react';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { clearHighlights, highlightMatches, useFind } from '../services/find.ts';
@@ -36,7 +36,7 @@ export function FindBar() {
       label="Find in design"
       closeLabel="Close find"
       // ⌘F while open focuses the field again (F3 elsewhere is keyboard.ts).
-      focusEvent="open-artifact-design:focus-find"
+      focusEvent="open-artifacts-design:focus-find"
       f3
       stopEscape
       className="h-9 pl-2.5 pr-1"

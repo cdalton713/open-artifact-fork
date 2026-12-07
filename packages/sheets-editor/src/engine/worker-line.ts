@@ -1,4 +1,4 @@
-import type { Refused } from '@open-artifact/sheets-core';
+import type { Refused } from '@openartifactsai/sheets-core';
 import { withCellsTaken, type CoreRead } from './core-reads.ts';
 import type { CellsPacked } from './packed-cells.ts';
 import type { MessageToPage } from './workbook-host.ts';

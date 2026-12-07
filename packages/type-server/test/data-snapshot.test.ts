@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIVE_SNAPSHOT_DOC_MAX_BYTES, type McpToolResult, type UnknownRecord } from '@open-artifact/data-core';
+import { LIVE_SNAPSHOT_DOC_MAX_BYTES, type McpToolResult, type UnknownRecord } from '@openartifactsai/data-core';
 import { refreshDataSnapshot, type DataRefreshDeps } from '../src/data.ts';
 
 /** An in-memory store and connector for one dashboard with two live queries and a file. */

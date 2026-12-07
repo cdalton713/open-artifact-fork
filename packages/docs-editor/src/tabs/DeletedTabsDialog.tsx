@@ -4,7 +4,7 @@
  * with its comments and version history, where it was (or last, when the tab it sat under is gone); its subtabs
  * deleted with it come back under it. Editors only (the server says so too).
  */
-import { Button, Dialog, toast } from '@open-artifact/ui';
+import { Button, Dialog, toast } from '@openartifactsai/ui';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { showTab } from '../app/start.ts';

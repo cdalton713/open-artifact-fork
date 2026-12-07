@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { ScrollForLessRoom, SavedPlace } from '../state/initial-state.ts';
 import type { SheetController } from '../state/controller.ts';

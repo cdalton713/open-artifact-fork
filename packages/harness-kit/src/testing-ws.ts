@@ -1,4 +1,4 @@
-// A copy of packages/server-sdk/src/ws.ts (this package depends on @open-artifact/protocol only); test/testing-ws.test.ts keeps the two identical.
+// A copy of packages/server-sdk/src/ws.ts (this package depends on @openartifactsai/protocol only); test/testing-ws.test.ts keeps the two identical.
 
 /**
  * A small WebSocket server side (RFC 6455) on Node built-ins only: text
@@ -35,10 +35,12 @@ export function acceptKey(key: string): string {
 
 /**
  * Accepts an HTTP upgrade as a WebSocket. Answers `protocol` as the
- * subprotocol when the client asked for it. Returns the connection, or `null`
- * after refusing a request that is not a WebSocket handshake.
+ * subprotocol when the client asked for it; with a list, the first one the
+ * client asked for, in the list's order (an older name after the current one).
+ * Returns the connection, or `null` after refusing a request that is not a
+ * WebSocket handshake.
  */
-export function acceptWebSocket(request: IncomingMessage, socket: Duplex, head: Buffer, protocol?: string): WebSocketConnection | null {
+export function acceptWebSocket(request: IncomingMessage, socket: Duplex, head: Buffer, protocol?: string | readonly string[]): WebSocketConnection | null {
   const key = request.headers['sec-websocket-key'];
   if (typeof key !== 'string' || !key.trim() || String(request.headers.upgrade).toLowerCase() !== 'websocket') {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -49,7 +51,8 @@ export function acceptWebSocket(request: IncomingMessage, socket: Duplex, head: 
     .map((p) => p.trim())
     .filter(Boolean);
   const lines = ['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${acceptKey(key)}`];
-  if (protocol && asked.includes(protocol)) lines.push(`Sec-WebSocket-Protocol: ${protocol}`);
+  const chosen = (typeof protocol === 'string' ? [protocol] : (protocol ?? [])).find((p) => asked.includes(p));
+  if (chosen) lines.push(`Sec-WebSocket-Protocol: ${chosen}`);
   socket.write(`${lines.join('\r\n')}\r\n\r\n`);
   return new WebSocketConnection(socket, head);
 }

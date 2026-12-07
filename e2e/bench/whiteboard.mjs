@@ -8,7 +8,7 @@
 //   node e2e/bench/whiteboard.mjs --compare 800,2000       one run per size, as a table
 //
 // A stored board holds at most 800 elements, so the page opens a small stored board (the smoke check's) and then shows
-// the generated one through its benchmark hook (`?open_artifact_bench=1`, packages/whiteboard-editor/src/services/bench.ts): in the
+// the generated one through its benchmark hook (`?open_artifacts_bench=1`, packages/whiteboard-editor/src/services/bench.ts): in the
 // page only, nothing saved. The board mixes sections, shapes and stickies with text, connectors, free text and ink.
 //
 // What it measures (see docs/zh-CN/rust-wasm-core.md §10, W2/W3):
@@ -145,7 +145,7 @@ const SETTLED = t0 => `new Promise(resolve => {
 /* --------------------------------- driving -------------------------------- */
 
 const surfaceBox = page => page.evaluate(`(() => { const r = document.querySelector('[data-testid="board-surface"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
-const wb = (page, call) => page.evaluate(`window.__openArtifactWhiteboard.${call}`);
+const wb = (page, call) => page.evaluate(`window.__openArtifactsWhiteboard.${call}`);
 
 /** Puts the camera so that board point (bx, by) is at the surface's centre, at `zoom`. */
 async function look(page, bx, by, zoom) {
@@ -289,16 +289,16 @@ async function main() {
   const { dir } = install(path.join(target, 'whiteboard'), 'whiteboard');
   const home = path.join(tmpDir('bench-state'), 'state');
   const userHome = tmpDir('bench-home');
-  const run = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACT_USER: 'Bench' });
+  const run = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACTS_USER: 'Bench' });
   const root = path.join(tmpDir('bench-root'), 'board');
   makeStoredBoard(root);
   const opened = await run.json(['open', root, '--type', 'whiteboard', '--json']);
-  const url = `${opened.url}?${['open_artifact_bench=1', PARAMS].filter(Boolean).join('&')}`;
+  const url = `${opened.url}?${['open_artifacts_bench=1', PARAMS].filter(Boolean).join('&')}`;
 
   const browser = await launch();
   const result = { label: LABEL, elements: ELEMENTS, params: PARAMS };
   try {
-    const page = await browser.load(url, { ready: `window.__openArtifactWhiteboard && window.__openArtifactWhiteboard.state().elements > 0`, settle: 500, timeout: 60000 });
+    const page = await browser.load(url, { ready: `window.__openArtifactsWhiteboard && window.__openArtifactsWhiteboard.state().elements > 0`, settle: 500, timeout: 60000 });
     result.smoke = await smoke(page, root);
 
     // The generated board, the whole of it in view.
@@ -311,7 +311,7 @@ async function main() {
     await page.evaluate(RECORDER);
     await page.cdp('Performance.enable');
     await look(page, width / 2, height / 2, fit);
-    const shown = await page.evaluate(`(() => { const t0 = performance.now(); const kept = window.__openArtifactWhiteboard.show(${JSON.stringify(elements)}); return ${SETTLED('t0')}.then(ms => ({ kept, ms: Math.round(ms) })); })()`);
+    const shown = await page.evaluate(`(() => { const t0 = performance.now(); const kept = window.__openArtifactsWhiteboard.show(${JSON.stringify(elements)}); return ${SETTLED('t0')}.then(ms => ({ kept, ms: Math.round(ms) })); })()`);
     await sleep(1500);
     await page.cdp('HeapProfiler.enable').catch(() => {});
     await page.cdp('HeapProfiler.collectGarbage').catch(() => {});

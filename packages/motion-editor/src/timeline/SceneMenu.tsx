@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactElement, type ReactNode } from 'react';
 import { Ellipsis, MessageSquarePlus, Trash2 } from 'lucide-react';
-import { ConfirmDialog, Menu, MenuItem, MenuSeparator } from '@open-artifact/ui';
+import { ConfirmDialog, Menu, MenuItem, MenuSeparator } from '@openartifactsai/ui';
 import { askDeleteScene } from '../agent/requests.ts';
 import { commentOnStretch, filmComments } from '../comments/comments.ts';
 import { useFilm } from '../stores/film.ts';

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { EyeOff } from 'lucide-react';
-import { goneScenes, parseRecutRecord, RECUT_MODULE } from '@open-artifact/motion-core';
+import { goneScenes, parseRecutRecord, RECUT_MODULE } from '@openartifactsai/motion-core';
 import { showScene } from '../recut/actions.ts';
 import * as recutWords from '../recut/words.ts';
 import { readRecord } from '../tweaks/record-documents.ts';

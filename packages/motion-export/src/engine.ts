@@ -1,7 +1,7 @@
-import { EXPORT_SETTINGS, playSeconds } from '@open-artifact/motion-core';
-import type { ExportFormat, ExportProblem } from '@open-artifact/motion-core';
-import { renderFilmAudio } from '@open-artifact/motion-audio';
-import type { FilmSound } from '@open-artifact/motion-audio';
+import { EXPORT_SETTINGS, playSeconds } from '@openartifactsai/motion-core';
+import type { ExportFormat, ExportProblem } from '@openartifactsai/motion-core';
+import { renderFilmAudio } from '@openartifactsai/motion-audio';
+import type { FilmSound } from '@openartifactsai/motion-audio';
 import { ExportCheckError, VideoUnsupportedError, exportAbortError, isAborted } from './errors.ts';
 import { VIDEO_PROBE_FRACTIONS, gifSeconds, probeFrames, probeGif, videoSeconds } from './estimate.ts';
 import { exportFilename } from './filename.ts';

@@ -32,14 +32,14 @@ describe('read-only artifacts (a newer type release wrote them)', () => {
   const role = async (page: string): Promise<string> => ((await (await fetch(new URL('_api/session', page))).json()) as { viewer: { role: string } }).viewer.role;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-read-only-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-read-only-'));
     const assets = join(dir, 'assets');
     for (const type of ['design', 'whiteboard', 'docs']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });
       await writeFile(join(assets, 'editors', type, 'index.html'), `<!doctype html><title>${type}</title>`);
     }
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     server = createTypeServer({ assetsDir: assets, secret: 'test-secret', idleMs: 0, downloadsDir: join(dir, 'downloads'), daemon });
     await server.listen();

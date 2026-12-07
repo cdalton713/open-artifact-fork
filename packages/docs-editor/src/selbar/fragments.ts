@@ -4,7 +4,7 @@
  * heading of the open tab by its words. Words in a block are linked as `#<block id>~<first id>-<last id>`, by the ids
  * of their first and last characters (a slug has no dots, so the two never meet).
  */
-import { pageSlug } from '@open-artifact/docs-core';
+import { pageSlug } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 
 const BLOCK_ID = /^([A-Za-z0-9]{1,16}\.\d{1,8})(?:~(.*))?$/;

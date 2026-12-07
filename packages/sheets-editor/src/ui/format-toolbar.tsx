@@ -4,7 +4,7 @@ import { Toolbar } from '../kit/toolbar.tsx';
 import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
 import * as React from 'react';
-import type { Color, SharedCellFormat } from '@open-artifact/sheets-core';
+import type { Color, SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { IconName } from '../kit/icon.tsx';
 import type { MenuOpenType, MenuPopupProps } from '../kit/menu.tsx';
 import type { PopupPadding } from '../kit/popup-frame.tsx';

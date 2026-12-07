@@ -36,7 +36,7 @@ describe('relative .ts specifiers in declarations', () => {
   it('leaves bare specifiers, .d.ts specifiers, .js specifiers and declare module alone', () => {
     const text = [
       "import type { Server } from 'node:http';",
-      "export * from '@open-artifact/protocol';",
+      "export * from '@openartifactsai/protocol';",
       "import type { A } from './a.d.ts';",
       "import type { B } from './b.js';",
       "declare module 'virtual:motion-stage-runtime' { const s: string; export default s; }",

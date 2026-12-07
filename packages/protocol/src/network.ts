@@ -1,6 +1,6 @@
 /**
  * Which host names plain `http` is allowed for. A cloud host and the daemon's link to it use `https`, except on this
- * computer and on a private network the person trusts (a home or office LAN), where an Open Artifact host often has no
+ * computer and on a private network the person trusts (a home or office LAN), where an Open Artifacts host often has no
  * certificate. Both are decided by the host NAME as written, never by resolving it: a public name that happens to
  * resolve to a private address is still a public name (whoever controls its DNS decides where it points, today and
  * tomorrow: DNS rebinding), so it is refused unless the person overrides the check on purpose (`--insecure-http`,

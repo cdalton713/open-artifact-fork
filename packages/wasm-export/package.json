@@ -1,9 +1,9 @@
 {
-  "name": "@open-artifact/wasm-export",
-  "version": "0.21.2",
+  "name": "@openartifactsai/wasm-export",
+  "version": "0.25.2",
   "private": true,
   "type": "module",
-  "description": "crates/open-artifact-export compiled to WebAssembly (generated/, built by scripts/build-wasm.mjs).",
+  "description": "crates/open-artifacts-export compiled to WebAssembly (generated/, built by scripts/build-wasm.mjs).",
   "exports": {
     ".": "./src/index.ts"
   },

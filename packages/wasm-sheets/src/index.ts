@@ -1,10 +1,10 @@
 /**
- * The Sheets workbook engine (`crates/open-artifact-sheets`). Everything
+ * The Sheets workbook engine (`crates/open-artifacts-sheets`). Everything
  * crosses as JSON text: a request goes in, its answer comes out. Instantiate
  * once with the module's bytes (or a compiled module), then make sessions.
  */
 
-import * as glue from '../generated/open_artifact_sheets.js';
+import * as glue from '../generated/open_artifacts_sheets.js';
 
 /**
  * One block of cells from a packed read: little-endian lists of numbers and the block's texts, which the lists

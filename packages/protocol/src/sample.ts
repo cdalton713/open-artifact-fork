@@ -515,7 +515,7 @@ export interface FrameSampleToolRequest {
 // ---- Type API (frame-host or a type server → daemon) --------------------------------------------------------------
 
 /**
- * `POST /api/open-artifact.type.sample` ({@link TYPE_API_ROUTES}`.sample`). The one streamed Type API route: once the
+ * `POST /api/open-artifacts.type.sample` ({@link TYPE_API_ROUTES}`.sample`). The one streamed Type API route: once the
  * request is understood the answer is HTTP 200, `Content-Type: application/x-ndjson`, one {@link SampleStreamEvent}
  * per line, kept open until `done` or `error`; a failure is an `error` line, not an HTTP status (only the token check
  * answers 401 as every Type API route does). Aborting the request cancels the call, and the provider's request with it.
@@ -534,13 +534,13 @@ export interface TypeApiSampleRequest {
   options: SampleWireOptions;
 }
 
-/** `POST /api/open-artifact.type.sample.tool`: as {@link FrameSampleToolRequest}, with the artifact. Answers `{ok: true}`. */
+/** `POST /api/open-artifacts.type.sample.tool`: as {@link FrameSampleToolRequest}, with the artifact. Answers `{ok: true}`. */
 export interface TypeApiSampleToolRequest extends FrameSampleToolRequest {
   id: string;
 }
 
 /**
- * `GET /api/open-artifact.type.sample.limits?id=&view=&images=1`: the view's {@link SampleLimits} (`images=1` when the
+ * `GET /api/open-artifacts.type.sample.limits?id=&view=&images=1`: the view's {@link SampleLimits} (`images=1` when the
  * page declares images).
  */
 export interface TypeApiSampleLimitsQuery {
@@ -691,8 +691,8 @@ export interface ModelLimitsConfig {
 }
 
 /**
- * `models.json`, beside `settings.json` (`$OPEN_ARTIFACT_MODELS`, else `$OPEN_ARTIFACT_HOME/models.json`, else
- * `~/.agents/open-artifact/models.json`), mode `0600`: it holds keys, so nothing that reads settings reads it, and no
+ * `models.json`, beside `settings.json` (`$OPEN_ARTIFACTS_MODELS`, else `$OPEN_ARTIFACTS_HOME/models.json`, else
+ * `~/.agents/open-artifacts/models.json`), mode `0600`: it holds keys, so nothing that reads settings reads it, and no
  * route answers a key. On a site the same shape lives in the app origin's `localStorage` (no `${ENV}` form there).
  */
 export interface ModelsFile {
@@ -898,7 +898,7 @@ export interface ModelCatalogEntry {
   label?: string;
 }
 
-/** `GET /api/open-artifact.models.catalog?provider=harness:<name>[&refresh=1]`: the models an app's command line takes. */
+/** `GET /api/open-artifacts.models.catalog?provider=harness:<name>[&refresh=1]`: the models an app's command line takes. */
 export interface ModelsCatalogResponse {
   provider: ProviderRef;
   models: ModelCatalogEntry[];
@@ -922,7 +922,7 @@ export type HarnessWay = 'adapter' | 'mcp' | 'cli';
  */
 export type HarnessNoteCode = 'plan' | 'cli-read-only';
 
-/** `GET /api/open-artifact.models.list`. */
+/** `GET /api/open-artifacts.models.list`. */
 export interface ModelsListResponse {
   default: ProviderRef | null;
   providers: ModelProviderView[];
@@ -932,7 +932,7 @@ export interface ModelsListResponse {
 }
 
 /**
- * `POST /api/open-artifact.models.set`: add or change a key source (and optionally make it the default), or change
+ * `POST /api/open-artifacts.models.set`: add or change a key source (and optionally make it the default), or change
  * `limits`. A `provider` whose `apiKey` is absent keeps the key it had.
  */
 export interface ModelsSetRequest {
@@ -944,12 +944,12 @@ export interface ModelsSetRequest {
   harness?: { name: string; choice: HarnessModelChoice };
 }
 
-/** `POST /api/open-artifact.models.remove`: forget a key source. */
+/** `POST /api/open-artifacts.models.remove`: forget a key source. */
 export interface ModelsRemoveRequest {
   name: string;
 }
 
-/** `POST /api/open-artifact.models.test`: send the shortest request to a saved source (`name`) or an unsaved one (`provider`). */
+/** `POST /api/open-artifacts.models.test`: send the shortest request to a saved source (`name`) or an unsaved one (`provider`). */
 export type ModelsTestRequest = { name: string; provider?: undefined } | { provider: ModelProviderConfig; name?: string };
 
 /** {@link ModelsTestRequest}'s answer. */
@@ -965,7 +965,7 @@ export interface ModelsTestResult {
   models?: string[];
 }
 
-/** `GET /api/open-artifact.grants.list[?id=]`: the recorded permissions, and with `id`, the one that governs it. */
+/** `GET /api/open-artifacts.grants.list[?id=]`: the recorded permissions, and with `id`, the one that governs it. */
 export interface GrantsListResponse {
   grants: GrantsFile;
   effective?: { artifactId: string } & SampleGrantLookup;
@@ -980,7 +980,7 @@ export interface GrantsListResponse {
   mcpPending?: McpAskEvent[];
 }
 
-/** `POST /api/open-artifact.grants.answer`: the person answered a {@link GrantAskEvent}. */
+/** `POST /api/open-artifacts.grants.answer`: the person answered a {@link GrantAskEvent}. */
 export interface GrantsAnswerRequest {
   /** The ask's id. */
   ask: string;
@@ -1000,7 +1000,7 @@ export interface GrantsAnswerRequest {
 }
 
 /**
- * `POST /api/open-artifact.grants.revoke`: take a permission back. `scope: 'artifact'` needs `artifactId`, `type` needs
+ * `POST /api/open-artifacts.grants.revoke`: take a permission back. `scope: 'artifact'` needs `artifactId`, `type` needs
  * `typeId`. `deny: true` (artifact only) records "not this page" instead of removing the entry. `provider` (never with
  * `deny`) changes the source instead: the tier's permission is recorded again with that source, replacing what it had
  * (an artifact's own permission keeps its `images`, or gets them with `images: true`; one that had none, or a denial,
@@ -1056,7 +1056,7 @@ export interface ArtifactUsageSummary {
   recent: SampleUsageRecord[];
 }
 
-/** `GET /api/open-artifact.usage.summary[?id=]`: every artifact that used a model, or that one. */
+/** `GET /api/open-artifacts.usage.summary[?id=]`: every artifact that used a model, or that one. */
 export interface UsageSummaryResponse {
   artifacts: ArtifactUsageSummary[];
   /** Connector calls of the same artifacts (with `id`, that one's), per connector and tool (page-mcp.ts). */
@@ -1064,9 +1064,9 @@ export interface UsageSummaryResponse {
 }
 
 /**
- * The person's routes for models, permissions and usage (after `/api/open-artifact.`), also listed in
+ * The person's routes for models, permissions and usage (after `/api/open-artifacts.`), also listed in
  * `LIBRARY_ROUTES`. Each write is refused from another origin and from inside an agent's session (a request with
- * `X-Open-Artifact-Agent`), and writes an `audit:` line; no read answers a key.
+ * `X-Open-Artifacts-Agent`), and writes an `audit:` line; no read answers a key.
  */
 export const SAMPLE_LIBRARY_ROUTES = Object.freeze({
   /** `GET` → {@link ModelsListResponse}. */
@@ -1125,7 +1125,7 @@ export interface GrantAskEvent {
   images: boolean;
   /** The artifact's title. */
   title: string;
-  /** For a page of a third-party type: the line saying it is not one of Open Artifact's own. */
+  /** For a page of a third-party type: the line saying it is not one of Open Artifacts' own. */
   typeNotice?: string;
   choices: GrantChoice[];
   /** The choice to preselect. */

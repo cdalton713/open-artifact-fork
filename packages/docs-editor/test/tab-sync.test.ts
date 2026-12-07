@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, type DocState, docToDisk } from '@open-artifact/docs-core';
-import type { DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, type DocState, docToDisk } from '@openartifactsai/docs-core';
+import type { DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { type PageNode, SUGGEST_INS, docToPage } from '../src/sync/page.ts';
 import type { ShadowCause, TabSync } from '../src/sync/tab-sync.ts';
 import { type DocServer, type Page, type PageOptions, startDocServer, texts } from './harness.ts';

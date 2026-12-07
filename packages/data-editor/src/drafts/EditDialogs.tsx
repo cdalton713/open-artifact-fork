@@ -5,7 +5,7 @@
  */
 
 import { useRef, type ReactNode } from 'react';
-import { Button, Dialog } from '@open-artifact/ui';
+import { Button, Dialog } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { answerEdit, useEditFlow, type EditDialogKind } from './edit-flow.ts';
 import { answerDraft, useDraftFlow } from './flow.ts';

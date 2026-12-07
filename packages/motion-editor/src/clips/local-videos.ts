@@ -3,7 +3,7 @@
  * so the person is told once which ones will not play here, rather than the scenes going quiet.
  */
 
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { filmSource } from '../host/live-film.ts';
 import { localVideoNames } from './media-kinds.ts';
 import * as words from './words.ts';

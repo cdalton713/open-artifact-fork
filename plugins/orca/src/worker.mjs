@@ -1,5 +1,5 @@
 /**
- * The Orca plugin's worker: the Open Artifact adapter for the agents that run in Orca's terminals.
+ * The Orca plugin's worker: the Open Artifacts adapter for the agents that run in Orca's terminals.
  *
  * - **Sessions.** It lists Orca's workspaces and their agents (`workspace.list`, `agents.list`) and follows
  *   `agent.status.changed`, and attaches each agent's session to the daemon under the agent's own harness
@@ -18,7 +18,7 @@
  * Everything outside is passed in (`deps`), so the tests run it against a fake daemon and a fake Orca.
  */
 
-import { HOOKED, NUDGED, OTHER_HARNESS, WOKEN_ELSEWHERE, harnessOf, isLocalWorkspace, sessionStatus, toolLine, wakeLine, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
+import { HOOKED, NUDGED, OTHER_HARNESS, WOKEN_ELSEWHERE, harnessOf, isLocalWorkspace, sessionStatus, toolLine, wakeLine, workspaceHost, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
 import { openTab } from './cli.mjs';
 
 /** The settings when the person has not changed them (`contributes.settings` gives the same defaults). */
@@ -74,7 +74,7 @@ const message = (error) => String(error?.message ?? error ?? 'unknown error');
 
 /**
  * One worker. `deps`: `createHarness`, `readDaemon`, `ensureDaemon`, `api` (the kit's), `runCli(args)` or `null`
- * (Orca's command line, found), `home` (an Open Artifact home, tests), `timing`, `timers`
+ * (Orca's command line, found), `home` (an Open Artifacts home, tests), `timing`, `timers`
  * (`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`), `now`, `reconnect`.
  */
 export function createWorker(orca, deps) {
@@ -84,7 +84,7 @@ export function createWorker(orca, deps) {
   const home = deps.home;
   const log = (line) => {
     try {
-      orca.log(`open-artifact: ${line}`);
+      orca.log(`open-artifacts: ${line}`);
     } catch {
       // logging must not break anything
     }
@@ -465,7 +465,7 @@ export function createWorker(orca, deps) {
       const minutes = Math.round((now() - item.since) / 60_000);
       const who = entry.title || entry.agent || 'an agent';
       try {
-        await call('notifications.show', { title: 'Open Artifact', body: `Messages from an artifact page have waited ${minutes} min for ${who}.` });
+        await call('notifications.show', { title: 'Open Artifacts', body: `Messages from an artifact page have waited ${minutes} min for ${who}.` });
       } catch (error) {
         log(`notifications.show: ${message(error)}`);
       }
@@ -484,7 +484,7 @@ export function createWorker(orca, deps) {
       await call(
         'statusBar.update',
         list.length
-          ? { id: STATUS_ITEM, visible: true, text: list.length === 1 ? '1 message waiting' : `${list.length} messages waiting`, tooltip: 'Open Artifact: messages from artifact pages are waiting for an agent', tone: 'warning' }
+          ? { id: STATUS_ITEM, visible: true, text: list.length === 1 ? '1 message waiting' : `${list.length} messages waiting`, tooltip: 'Open Artifacts: messages from artifact pages are waiting for an agent', tone: 'warning' }
           : { id: STATUS_ITEM, visible: false },
       );
     } catch (error) {
@@ -543,12 +543,24 @@ export function createWorker(orca, deps) {
     }
   }
 
-  /** The artifacts of a workspace (else of every workspace), newest first, for the panel. */
+  /**
+   * The artifacts of a workspace (else of every workspace), newest first, for the panel. A workspace on another
+   * computer (a paired Orca server, an SSH host, WSL) gets `remote` and no artifacts: its agents use the daemon there,
+   * and this computer's would list its own.
+   */
   async function list(input) {
-    const state = await deps.readDaemon(home).catch(() => null);
-    if (!state) return { daemon: false, workspace: null, artifacts: [] };
-    if (!workspaces.size) await sync();
+    if (!workspaces.size) {
+      try {
+        await sync();
+      } catch (error) {
+        log(`sync: ${message(error)}`);
+      }
+    }
     const workspace = (input?.workspaceId && workspaces.get(input.workspaceId)) || (await focusedWorkspace());
+    const state = await deps.readDaemon(home).catch(() => null);
+    const where = workspaceHost(workspace);
+    if (where && where !== 'local') return { daemon: !!state, workspace: { id: workspace.id, name: workspace.name, path: workspace.path }, remote: { kind: where }, artifacts: [] };
+    if (!state) return { daemon: false, workspace: null, artifacts: [] };
     let artifacts = [];
     try {
       artifacts = (await deps.api(state, 'artifacts'))?.artifacts ?? [];

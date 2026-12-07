@@ -8,14 +8,14 @@ import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown, Palette } from 'lucide-react';
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { cn, isComposingKey, useSelectAnnouncement } from '@open-artifact/ui';
+import { cn, isComposingKey, useSelectAnnouncement } from '@openartifactsai/ui';
 import { historyKeyOf, stepLength } from '../lib/field-keys.ts';
 import { DESIGN_ENTRY_WORDS, refusesKey, settleField, stepField, type NumberFieldRule } from '../lib/number-field.ts';
 import { announce } from '../services/announce.ts';
 import { blurEndsCommitted, COMMITTED_ATTRIBUTE, endsCommitted } from '../lib/input-handoff.ts';
 import { isSaveKey } from '../lib/physical-keys.ts';
 import { redo, undo } from '../services/commands.ts';
-import { ChromeMenu, ChromeMenuItem, ChromeMenuLabel, Tip } from '@open-artifact/editor-kit/react';
+import { ChromeMenu, ChromeMenuItem, ChromeMenuLabel, Tip } from '@openartifactsai/editor-kit/react';
 
 /** A design-system color a color field offers (see services/design-systems.ts `useSystemSwatches`). */
 export interface PSwatch {

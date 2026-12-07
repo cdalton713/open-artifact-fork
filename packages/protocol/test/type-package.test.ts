@@ -102,8 +102,8 @@ test('manifestPackageProblems: the required fields, the entry, the network', () 
   assert.deepEqual(manifestCodes({ ...MANIFEST, entry: { url: 'http://127.0.0.1:1/' } }), ['share_entry_url']);
   assert.deepEqual(manifestCodes({ ...MANIFEST, entry: { open: true } }), ['share_entry_outside']);
   assert.deepEqual(manifestCodes({ ...MANIFEST, entry: 3 }), ['share_entry_outside']);
-  assert.deepEqual(manifestCodes({ ...MANIFEST, openArtifact: { network: ['https://api.example.com'] } }), []);
-  assert.deepEqual(manifestCodes({ ...MANIFEST, openArtifact: { network: ['http://api.example.com'] } }), ['share_network']);
+  assert.deepEqual(manifestCodes({ ...MANIFEST, openArtifacts: { network: ['https://api.example.com'] } }), []);
+  assert.deepEqual(manifestCodes({ ...MANIFEST, openArtifacts: { network: ['http://api.example.com'] } }), ['share_network']);
 });
 
 test('networkProblems and isHttpsOrigin: https origins only, no wildcard, path or credentials', () => {
@@ -118,8 +118,8 @@ test('networkProblems and isHttpsOrigin: https origins only, no wildcard, path o
 });
 
 test('networkOrigins: the valid ones, lower case, once', () => {
-  assert.deepEqual(networkOrigins({ openArtifact: { network: ['https://a.example.com', 'https://a.example.com', 'http://b.example.com', 7] } } as unknown as ArtifactTypeManifest), ['https://a.example.com']);
-  assert.deepEqual(networkOrigins({ openArtifact: { network: ['https://A.Example.com'] } } as unknown as ArtifactTypeManifest), ['https://a.example.com']);
+  assert.deepEqual(networkOrigins({ openArtifacts: { network: ['https://a.example.com', 'https://a.example.com', 'http://b.example.com', 7] } } as unknown as ArtifactTypeManifest), ['https://a.example.com']);
+  assert.deepEqual(networkOrigins({ openArtifacts: { network: ['https://A.Example.com'] } } as unknown as ArtifactTypeManifest), ['https://a.example.com']);
   assert.deepEqual(networkOrigins({} as ArtifactTypeManifest), []);
   assert.deepEqual(networkOrigins(null), []);
 });

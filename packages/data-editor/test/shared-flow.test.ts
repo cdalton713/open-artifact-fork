@@ -12,15 +12,15 @@ import {
   type PastDraftHead,
   type SharedDraftHead,
   type UnknownRecord,
-} from '@open-artifact/data-core';
-import type { DbDocument, DbWrite, JsonRecord } from '@open-artifact/runtime';
+} from '@openartifactsai/data-core';
+import type { DbDocument, DbWrite, JsonRecord } from '@openartifactsai/runtime';
 import { describeDraftChanges, listDraftChanges, DRAFT_UNCHANGED_TITLE } from '../src/history/describe.ts';
 
 // The flow's toasts come from the ui package, whose components the test runner can't load: a stub keeps them.
 const stub = new URL('./toast-stub.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@open-artifact/ui') return { url: stub, shortCircuit: true };
+    if (specifier === '@openartifactsai/ui') return { url: stub, shortCircuit: true };
     return next(specifier, context);
   },
 });

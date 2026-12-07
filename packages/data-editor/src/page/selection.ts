@@ -1,5 +1,5 @@
-import type { SourceAddress } from '@open-artifact/data-core';
-import { SOURCE_ATTRIBUTE, getElementSourceIds, readSourceAddress } from '@open-artifact/data-core';
+import type { SourceAddress } from '@openartifactsai/data-core';
+import { SOURCE_ATTRIBUTE, getElementSourceIds, readSourceAddress } from '@openartifactsai/data-core';
 import { isInternalDashboardAttribute } from './parse.ts';
 import { FETCH_PRIORITY_ATTRIBUTE } from './runtime.ts';
 

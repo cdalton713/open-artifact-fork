@@ -1,15 +1,18 @@
 /**
- * The Open Artifact runtime: which ones are on this computer, and how it updates itself (design 10.1, 10.2, 13).
+ * The Open Artifacts runtime: which ones are on this computer, and how it updates itself (design 10.1, 10.2, 13).
  *
- * Runtimes (`@open-artifact/cli` folders) come from three places: a host's own (registered in `hello`'s `runtime`,
+ * Runtimes (`@openartifactsai/cli` folders) come from three places: a host's own (registered in `hello`'s `runtime`,
  * kept in `<home>/runtimes.json`), the shared folder `<home>/runtime/<version>/`, and the command line's own build.
- * Which one starts the daemon is chosen in the kit (`@open-artifact/harness-kit`, `runtimes.ts`): the newest
+ * Which one starts the daemon is chosen in the kit (`@openartifactsai/harness-kit`, `runtimes.ts`): the newest
  * compatible. This module keeps the registry, copies the newest runtime a host brought into the shared folder (so
  * uninstalling that host does not take the machine back to an older daemon), and updates from npm.
  *
- * Updates. Source: the npm package `@open-artifact/cli`, from the registry of the usual npm configuration
- * (`$npm_config_registry`, the `@open-artifact:registry` or `registry` of `~/.npmrc`), overridden by
- * `$OPEN_ARTIFACT_REGISTRY` or `settings.json` `runtime.registry`; plain `http` only for a loopback registry. A check
+ * Updates. Source: the npm package `@openartifactsai/cli`, from the registry of the usual npm configuration
+ * (`$npm_config_registry`, the `@openartifactsai:registry` or `registry` of `~/.npmrc`; the old scope's
+ * `@open-artifact:registry` still counts), overridden by `$OPEN_ARTIFACTS_REGISTRY` or `settings.json`
+ * `runtime.registry`; plain `http` only for a loopback registry. A runtime installed as the last `@open-artifact/cli`
+ * (the 0.23.0 bridge release, so 0.22 runtimes reach the renamed package) runs this same code and updates from
+ * `@openartifactsai/cli` like any other. A check
  * requests the package's metadata (no credentials, no cookies, nothing about the person or their artifacts) and picks
  * the newest version that is no pre-release, not deprecated, within the person's pin, runs on this Node, and speaks the
  * Harness API of every adapter seen lately. An update downloads its tarball, refuses it unless its sha512 matches the
@@ -23,10 +26,10 @@
  * the registry's metadata, fetched over https.
  *
  * Policy (`prompt` by default): the person's `settings.json` `runtime.update` wins over the adapters' `runtime.update`
- * (the most conservative of the registered ones); `$OPEN_ARTIFACT_RUNTIME_UPDATE=off` or a machine policy file with
- * `{"runtimeUpdate": "off"}` switches checks and updates off for the whole computer (`$OPEN_ARTIFACT_MACHINE_POLICY`,
- * else `/Library/Application Support/Open Artifact/policy.json`, `/etc/open-artifact/policy.json`,
- * `%ProgramData%\Open Artifact\policy.json`). `prompt` checks at most once a day and tells subscribed adapters
+ * (the most conservative of the registered ones); `$OPEN_ARTIFACTS_RUNTIME_UPDATE=off` or a machine policy file with
+ * `{"runtimeUpdate": "off"}` switches checks and updates off for the whole computer (`$OPEN_ARTIFACTS_MACHINE_POLICY`,
+ * else `/Library/Application Support/Open Artifacts/policy.json`, `/etc/open-artifacts/policy.json`,
+ * `%ProgramData%\Open Artifacts\policy.json`). `prompt` checks at most once a day and tells subscribed adapters
  * (`runtime/update`); `auto` also downloads; `bundled` never checks.
  */
 
@@ -34,13 +37,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import {
   LEGACY_PROTOCOLS,
+  LEGACY_RUNTIME,
+  RUNTIME_ENTRY,
   compareVersions,
   isPrerelease,
   missingRuntimes,
+  packageProtocols,
   parseVersion,
   protocolRangeOf,
   rangesMeet,
@@ -59,9 +65,9 @@ import {
   type RuntimeCandidate,
   type RuntimeRecord,
   type RuntimesFile,
-} from '@open-artifact/harness-kit';
+} from '@openartifactsai/harness-kit';
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   PROTOCOL_MAX,
   PROTOCOL_MIN,
   type HelloParams,
@@ -72,11 +78,12 @@ import {
   type RuntimeUpdateEvent,
   type RuntimeUpdatePolicy,
   type RuntimeUpdateResult,
-} from '@open-artifact/protocol';
-import { ensureDir, files, openArtifactHome, readJson, writeJson } from './paths.ts';
+} from '@openartifactsai/protocol';
+import { legacyMachinePolicyFile, newOrLegacy } from './legacy.ts';
+import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
 
 /** The npm package a runtime is. */
-export const RUNTIME_PACKAGE = '@open-artifact/cli';
+export const RUNTIME_PACKAGE = '@openartifactsai/cli';
 /** The registry when nothing else names one. */
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
 /** How often a background check may run. */
@@ -92,7 +99,7 @@ const ADAPTER_MEMORY_MS = 90 * 24 * 60 * 60_000;
 const KEEP_SHARED = 3;
 
 /** `<home>/runtime-update.json`: the last check. */
-export const runtimeCheckFile = (): string => join(openArtifactHome(), 'runtime-update.json');
+export const runtimeCheckFile = (): string => join(openArtifactsHome(), 'runtime-update.json');
 
 /** Appends a line to the daemon log (installs and switches are recorded there, design 13). */
 export function runtimeLog(line: string): void {
@@ -139,17 +146,21 @@ export function saveRuntimeSettings(patch: { [K in keyof RuntimeSettings]?: Runt
   writeJson(files.settings(), next);
 }
 
-/** The machine policy file this computer's administrator may place. */
-export function machinePolicyFile(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.OPEN_ARTIFACT_MACHINE_POLICY) return env.OPEN_ARTIFACT_MACHINE_POLICY;
-  if (process.platform === 'darwin') return '/Library/Application Support/Open Artifact/policy.json';
-  if (process.platform === 'win32') return join(env.ProgramData || 'C:\\ProgramData', 'Open Artifact', 'policy.json');
-  return '/etc/open-artifact/policy.json';
+/** The machine policy file this computer's administrator may place (the one placed before 0.23 when only that is there). */
+export function machinePolicyFile(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  if (env.OPEN_ARTIFACTS_MACHINE_POLICY) return env.OPEN_ARTIFACTS_MACHINE_POLICY;
+  const file =
+    platform === 'darwin'
+      ? '/Library/Application Support/Open Artifacts/policy.json'
+      : platform === 'win32'
+        ? win32.join(env.ProgramData || 'C:\\ProgramData', 'Open Artifacts', 'policy.json')
+        : '/etc/open-artifacts/policy.json';
+  return newOrLegacy(file, legacyMachinePolicyFile(env, platform));
 }
 
 /** Whether updates are off for the whole computer, and by what. */
 export function machineOff(env: NodeJS.ProcessEnv = process.env): string | null {
-  if (/^(off|0|false|no|disabled)$/i.test(env.OPEN_ARTIFACT_RUNTIME_UPDATE ?? '')) return 'OPEN_ARTIFACT_RUNTIME_UPDATE';
+  if (/^(off|0|false|no|disabled)$/i.test(env.OPEN_ARTIFACTS_RUNTIME_UPDATE ?? '')) return 'OPEN_ARTIFACTS_RUNTIME_UPDATE';
   const file = machinePolicyFile(env);
   const policy = readJson<{ runtimeUpdate?: unknown } | null>(file, null);
   return policy && /^(off|disabled)$/i.test(String(policy.runtimeUpdate ?? '')) ? file : null;
@@ -157,7 +168,7 @@ export function machineOff(env: NodeJS.ProcessEnv = process.env): string | null 
 
 /** The policies the registered adapters said, by harness (folders that are gone and the daemon's own entry left out). */
 function adapterPolicies(): Map<string, RuntimeUpdatePolicy> {
-  const home = openArtifactHome();
+  const home = openArtifactsHome();
   const missing = new Set(missingRuntimes(home).map((r) => r.dir));
   const out = new Map<string, RuntimeUpdatePolicy>();
   for (const record of readRuntimesFile(home).runtimes) {
@@ -196,12 +207,12 @@ export function bundledHarnesses(): Set<string> {
 }
 
 /** Whether a host may update the runtime over the Harness API: not when the person said `bundled` or the computer is off. */
-export function hostUpdateRefusal(env: NodeJS.ProcessEnv = process.env): OpenArtifactError | null {
+export function hostUpdateRefusal(env: NodeJS.ProcessEnv = process.env): OpenArtifactsError | null {
   const off = machineOff(env);
-  if (off) return new OpenArtifactError('not_granted', `Runtime updates are switched off for this computer (${off}).`, { fix: 'Ask whoever manages this computer.' });
+  if (off) return new OpenArtifactsError('not_granted', `Runtime updates are switched off for this computer (${off}).`, { fix: 'Ask whoever manages this computer.' });
   if (runtimeSettings().update === 'bundled')
-    return new OpenArtifactError('not_granted', 'The person set runtime updates to bundled; a host may not update the runtime.', {
-      fix: 'The person can run `open-artifact runtime update` themselves, or change the setting with `open-artifact runtime policy`.',
+    return new OpenArtifactsError('not_granted', 'The person set runtime updates to bundled; a host may not update the runtime.', {
+      fix: 'The person can run `open-artifacts runtime update` themselves, or change the setting with `open-artifacts runtime policy`.',
     });
   return null;
 }
@@ -225,15 +236,28 @@ function npmrc(file: string): Record<string, string> {
 }
 
 /**
- * The registry updates come from: `$OPEN_ARTIFACT_REGISTRY`, `settings.json` `runtime.registry`, then npm's own
- * configuration (`$npm_config_@open-artifact:registry`, `$npm_config_registry`, then the user `.npmrc`), then
- * {@link DEFAULT_REGISTRY}. Always ends with `/`.
+ * The npm settings that name a registry for the package's scope: `@openartifactsai:registry`, then the one of the
+ * scope runtimes were published under before the rename (`@open-artifact:registry`, {@link LEGACY_RUNTIME}), so a
+ * mirror someone set up for the old scope still serves the updates.
+ */
+const REGISTRY_SCOPES = [RUNTIME_PACKAGE, LEGACY_RUNTIME.packageName].map((name) => `${name.split('/')[0]}:registry`);
+
+/**
+ * The registry updates come from: `$OPEN_ARTIFACTS_REGISTRY`, `settings.json` `runtime.registry`, then npm's own
+ * configuration (`$npm_config_<scope>:registry` for {@link REGISTRY_SCOPES}, `$npm_config_registry`, then the same
+ * keys of the user `.npmrc`), then {@link DEFAULT_REGISTRY}. Always ends with `/`.
  */
 export function registryUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const scope = '@open-artifact:registry';
   const lower = (name: string): string | undefined => env[name] ?? env[name.toUpperCase()];
   const rc = npmrc(env.NPM_CONFIG_USERCONFIG || env.npm_config_userconfig || join(homedir(), '.npmrc'));
-  const named = env.OPEN_ARTIFACT_REGISTRY || runtimeSettings().registry || lower(`npm_config_${scope}`) || lower('npm_config_registry') || rc[scope] || rc.registry || DEFAULT_REGISTRY;
+  const named =
+    env.OPEN_ARTIFACTS_REGISTRY ||
+    runtimeSettings().registry ||
+    REGISTRY_SCOPES.map((scope) => lower(`npm_config_${scope}`)).find(Boolean) ||
+    lower('npm_config_registry') ||
+    REGISTRY_SCOPES.map((scope) => rc[scope]).find(Boolean) ||
+    rc.registry ||
+    DEFAULT_REGISTRY;
   return named.endsWith('/') ? named : `${named}/`;
 }
 
@@ -243,34 +267,34 @@ function checkTransport(address: string): URL {
   try {
     url = new URL(address);
   } catch {
-    throw new OpenArtifactError('invalid_argument', `Not an address: ${address}`);
+    throw new OpenArtifactsError('invalid_argument', `Not an address: ${address}`);
   }
   const loopback = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/i.test(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new OpenArtifactError('not_granted', `Updates come only over https (${url.origin}).`, { fix: 'Use an https registry (OPEN_ARTIFACT_REGISTRY, settings.json runtime.registry).' });
+    throw new OpenArtifactsError('not_granted', `Updates come only over https (${url.origin}).`, { fix: 'Use an https registry (OPEN_ARTIFACTS_REGISTRY, settings.json runtime.registry).' });
   }
-  if (url.username || url.password) throw new OpenArtifactError('not_granted', 'The registry address carries credentials; updates send none.');
+  if (url.username || url.password) throw new OpenArtifactsError('not_granted', 'The registry address carries credentials; updates send none.');
   return url;
 }
 
 /** Reads a response body, at most `limit` bytes; throws when it ends early or is larger. */
 async function readBody(response: Response, limit: number, what: string): Promise<Buffer> {
   const declared = Number(response.headers.get('content-length') ?? NaN);
-  if (Number.isFinite(declared) && declared > limit) throw new OpenArtifactError('too_large', `${what} is ${declared} bytes, more than ${limit}.`);
-  if (!response.body) throw new OpenArtifactError('error', `${what}: no body.`);
+  if (Number.isFinite(declared) && declared > limit) throw new OpenArtifactsError('too_large', `${what} is ${declared} bytes, more than ${limit}.`);
+  if (!response.body) throw new OpenArtifactsError('error', `${what}: no body.`);
   const chunks: Buffer[] = [];
   let size = 0;
   try {
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.byteLength;
-      if (size > limit) throw new OpenArtifactError('too_large', `${what} is more than ${limit} bytes.`);
+      if (size > limit) throw new OpenArtifactsError('too_large', `${what} is more than ${limit} bytes.`);
       chunks.push(Buffer.from(chunk));
     }
   } catch (error) {
-    if (error instanceof OpenArtifactError) throw error;
-    throw new OpenArtifactError('download_failed', `${what} was interrupted: ${(error as Error)?.message ?? error}`);
+    if (error instanceof OpenArtifactsError) throw error;
+    throw new OpenArtifactsError('download_failed', `${what} was interrupted: ${(error as Error)?.message ?? error}`);
   }
-  if (Number.isFinite(declared) && size !== declared) throw new OpenArtifactError('download_failed', `${what} ended after ${size} of ${declared} bytes.`);
+  if (Number.isFinite(declared) && size !== declared) throw new OpenArtifactsError('download_failed', `${what} ended after ${size} of ${declared} bytes.`);
   return Buffer.concat(chunks);
 }
 
@@ -280,17 +304,17 @@ async function get(address: string, accept: string, timeoutMs: number): Promise<
   let response: Response;
   try {
     response = await fetch(address, {
-      headers: { accept, 'user-agent': 'open-artifact-runtime' },
+      headers: { accept, 'user-agent': 'open-artifacts-runtime' },
       redirect: 'follow',
       credentials: 'omit',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    throw new OpenArtifactError('download_failed', `Could not reach ${new URL(address).origin}: ${(error as Error)?.message ?? error}`);
+    throw new OpenArtifactsError('download_failed', `Could not reach ${new URL(address).origin}: ${(error as Error)?.message ?? error}`);
   }
   // A redirect may not take the request off https.
   checkTransport(response.url || address);
-  if (!response.ok) throw new OpenArtifactError(response.status === 404 ? 'not_found' : 'download_failed', `${new URL(address).origin} answered ${response.status}.`);
+  if (!response.ok) throw new OpenArtifactsError(response.status === 404 ? 'not_found' : 'download_failed', `${new URL(address).origin} answered ${response.status}.`);
   return response;
 }
 
@@ -299,7 +323,8 @@ export interface PackageVersion {
   version: string;
   deprecated?: unknown;
   engines?: { node?: string };
-  openArtifact?: { protocols?: unknown };
+  /** The Harness API versions it speaks (`openArtifact.protocols` in versions published before the rename). */
+  openArtifacts?: { protocols?: unknown };
   dist?: { tarball?: string; integrity?: string; shasum?: string; attestations?: { url?: string; provenance?: { predicateType?: string } } };
 }
 
@@ -318,7 +343,7 @@ export async function fetchPackument(registry: string = registryUrl()): Promise<
   try {
     return JSON.parse(body.toString('utf8')) as Packument;
   } catch {
-    throw new OpenArtifactError('download_failed', 'The package metadata is not JSON.');
+    throw new OpenArtifactsError('download_failed', 'The package metadata is not JSON.');
   }
 }
 
@@ -335,17 +360,17 @@ function sha512Of(integrity: unknown): string[] {
 /** Throws unless `data`'s sha512 is one `integrity` names. A version without a sha512 is refused. */
 export function verifyIntegrity(data: Uint8Array, integrity: unknown): void {
   const wanted = sha512Of(integrity);
-  if (!wanted.length) throw new OpenArtifactError('integrity_failed', 'The registry gives no sha512 integrity for this version; it is not installed.');
+  if (!wanted.length) throw new OpenArtifactsError('integrity_failed', 'The registry gives no sha512 integrity for this version; it is not installed.');
   const actual = createHash('sha512').update(data).digest('base64');
   if (!wanted.includes(actual)) {
-    throw new OpenArtifactError('integrity_failed', `The downloaded tarball does not match the registry's integrity (sha512-${actual.slice(0, 16)}…); it is not installed.`);
+    throw new OpenArtifactsError('integrity_failed', `The downloaded tarball does not match the registry's integrity (sha512-${actual.slice(0, 16)}…); it is not installed.`);
   }
 }
 
 /** The protocol ranges an update must speak: this build's and every adapter's seen in the last 90 days. */
 export function requiredProtocols(now = Date.now()): ProtocolRange[] {
   const ranges: ProtocolRange[] = [{ min: PROTOCOL_MIN, max: PROTOCOL_MAX }];
-  for (const entry of Object.values(readRuntimesFile(openArtifactHome()).adapters ?? {})) {
+  for (const entry of Object.values(readRuntimesFile(openArtifactsHome()).adapters ?? {})) {
     const seen = Date.parse(entry.seenAt);
     if (!Number.isFinite(seen) || now - seen <= ADAPTER_MEMORY_MS) ranges.push(entry.protocols);
   }
@@ -360,7 +385,7 @@ export function unusable(manifest: PackageVersion | undefined, options: { pin?: 
   if (options.pin && !satisfies(manifest.version, options.pin)) return `outside the pin ${options.pin}`;
   const node = manifest.engines?.node;
   if (node && validRange(node) && !satisfies(process.versions.node, node)) return `needs Node ${node}`;
-  const protocols = protocolRangeOf(manifest.openArtifact?.protocols) ?? LEGACY_PROTOCOLS;
+  const protocols = packageProtocols(manifest) ?? LEGACY_PROTOCOLS;
   if (!options.required.every((range) => rangesMeet(range, protocols))) return `speaks Harness API ${protocols.min}–${protocols.max}, which an adapter here does not`;
   if (!manifest.dist?.tarball || !sha512Of(manifest.dist.integrity).length) return 'no tarball with a sha512 integrity';
   return null;
@@ -372,7 +397,7 @@ export function chooseVersion(packument: Packument, options: { pin?: string | nu
   if (options.version) {
     const manifest = versions[options.version];
     const why = unusable(manifest, { ...options, pin: null, exact: true });
-    if (why) throw new OpenArtifactError('not_found', `${RUNTIME_PACKAGE}@${options.version} cannot be installed here: ${why}.`);
+    if (why) throw new OpenArtifactsError('not_found', `${RUNTIME_PACKAGE}@${options.version} cannot be installed here: ${why}.`);
     return manifest!;
   }
   let best: PackageVersion | null = null;
@@ -419,13 +444,13 @@ function numeric(block: Buffer, start: number, length: number): number {
     let value = raw[0]! & 0x7f;
     for (let i = 1; i < raw.length; i++) {
       value = value * 256 + raw[i]!;
-      if (value > Number.MAX_SAFE_INTEGER) throw new OpenArtifactError('bad_archive', 'A tar size is too large.');
+      if (value > Number.MAX_SAFE_INTEGER) throw new OpenArtifactsError('bad_archive', 'A tar size is too large.');
     }
     return value;
   }
   const digits = raw.toString('latin1').replace(/[\0 ]+$/g, '').trim();
   if (!digits) return 0;
-  if (!/^[0-7]+$/.test(digits)) throw new OpenArtifactError('bad_archive', `A tar header field is not a number (${JSON.stringify(digits)}).`);
+  if (!/^[0-7]+$/.test(digits)) throw new OpenArtifactsError('bad_archive', `A tar header field is not a number (${JSON.stringify(digits)}).`);
   return parseInt(digits, 8);
 }
 
@@ -437,7 +462,7 @@ function paxRecords(data: Buffer): Record<string, string> {
     const space = data.indexOf(0x20, at);
     if (space < 0) break;
     const length = Number(data.subarray(at, space).toString('latin1'));
-    if (!Number.isInteger(length) || length <= 0 || at + length > data.length) throw new OpenArtifactError('bad_archive', 'A pax header is malformed.');
+    if (!Number.isInteger(length) || length <= 0 || at + length > data.length) throw new OpenArtifactsError('bad_archive', 'A pax header is malformed.');
     const record = data.subarray(space + 1, at + length - 1).toString('utf8');
     const eq = record.indexOf('=');
     if (eq > 0) out[record.slice(0, eq)] = record.slice(eq + 1);
@@ -451,10 +476,10 @@ function paxRecords(data: Buffer): Record<string, string> {
  * letters, `..`, backslashes and NUL. `.` and empty parts are dropped.
  */
 export function safeTarPath(raw: string): string[] {
-  if (raw.includes('\0') || raw.includes('\\')) throw new OpenArtifactError('bad_archive', `The package has an unsafe path: ${JSON.stringify(raw)}.`);
-  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) throw new OpenArtifactError('bad_archive', `The package has an absolute path: ${JSON.stringify(raw)}.`);
+  if (raw.includes('\0') || raw.includes('\\')) throw new OpenArtifactsError('bad_archive', `The package has an unsafe path: ${JSON.stringify(raw)}.`);
+  if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) throw new OpenArtifactsError('bad_archive', `The package has an absolute path: ${JSON.stringify(raw)}.`);
   const parts = raw.split('/').filter((part) => part !== '' && part !== '.');
-  if (parts.includes('..')) throw new OpenArtifactError('bad_archive', `The package has a path that leaves its folder: ${JSON.stringify(raw)}.`);
+  if (parts.includes('..')) throw new OpenArtifactsError('bad_archive', `The package has a path that leaves its folder: ${JSON.stringify(raw)}.`);
   return parts;
 }
 
@@ -468,7 +493,7 @@ export function readTarball(gz: Uint8Array): TarEntry[] {
   try {
     tar = gunzipSync(gz, { maxOutputLength: MAX_UNPACKED });
   } catch (error) {
-    throw new OpenArtifactError('bad_archive', `The package is not a gzip tarball, or unpacks to too much: ${(error as Error)?.message ?? error}`);
+    throw new OpenArtifactsError('bad_archive', `The package is not a gzip tarball, or unpacks to too much: ${(error as Error)?.message ?? error}`);
   }
   const entries: TarEntry[] = [];
   let top: string | null = null;
@@ -485,19 +510,19 @@ export function readTarball(gz: Uint8Array): TarEntry[] {
     }
     let sum = 0;
     for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 0x20 : header[i]!;
-    if (numeric(header, 148, 8) !== sum) throw new OpenArtifactError('bad_archive', 'A tar header has a bad checksum.');
+    if (numeric(header, 148, 8) !== sum) throw new OpenArtifactsError('bad_archive', 'A tar header has a bad checksum.');
     const flag = header[156] === 0 ? '0' : String.fromCharCode(header[156]!);
     const size = paxSize ?? numeric(header, 124, 12);
     const start = offset + 512;
     const end = start + size;
-    if (end > tar.length) throw new OpenArtifactError('bad_archive', 'The tarball ends in the middle of an entry.');
+    if (end > tar.length) throw new OpenArtifactsError('bad_archive', 'The tarball ends in the middle of an entry.');
     const data = tar.subarray(start, end);
     offset = start + Math.ceil(size / 512) * 512;
     if (flag === 'x') {
       const pax = paxRecords(data);
       paxPath = pax.path ?? null;
       paxSize = pax.size !== undefined ? Number(pax.size) : null;
-      if (paxSize !== null && (!Number.isSafeInteger(paxSize) || paxSize < 0)) throw new OpenArtifactError('bad_archive', 'A pax size is malformed.');
+      if (paxSize !== null && (!Number.isSafeInteger(paxSize) || paxSize < 0)) throw new OpenArtifactsError('bad_archive', 'A pax size is malformed.');
       continue;
     }
     if (flag === 'g') continue;
@@ -514,18 +539,18 @@ export function readTarball(gz: Uint8Array): TarEntry[] {
     longName = null;
     if (flag !== '0' && flag !== '7' && flag !== '5') {
       const kind = flag === '1' ? 'a hard link' : flag === '2' ? 'a symbolic link' : `an entry of kind ${JSON.stringify(flag)}`;
-      throw new OpenArtifactError('bad_archive', `The package has ${kind} (${JSON.stringify(raw)}); it is not installed.`);
+      throw new OpenArtifactsError('bad_archive', `The package has ${kind} (${JSON.stringify(raw)}); it is not installed.`);
     }
     const parts = safeTarPath(raw);
     if (!parts.length) continue;
     top ??= parts[0]!;
-    if (parts[0] !== top) throw new OpenArtifactError('bad_archive', `The package has entries outside its folder ${top}/ (${JSON.stringify(raw)}).`);
+    if (parts[0] !== top) throw new OpenArtifactsError('bad_archive', `The package has entries outside its folder ${top}/ (${JSON.stringify(raw)}).`);
     const path = parts.slice(1).join('/');
     if (!path) continue;
     entries.push({ path, type: flag === '5' ? 'dir' : 'file', mode: numeric(header, 100, 8) & 0o777, data: flag === '5' ? Buffer.alloc(0) : Buffer.from(data) });
   }
   // Without its end marker the archive was cut short (an entry may be missing).
-  if (!ended) throw new OpenArtifactError('bad_archive', 'The tarball ends in the middle of an entry, or before its end.');
+  if (!ended) throw new OpenArtifactsError('bad_archive', 'The tarball ends in the middle of an entry, or before its end.');
   return entries;
 }
 
@@ -536,7 +561,7 @@ export function writeEntries(entries: readonly TarEntry[], dest: string): void {
   for (const entry of entries) {
     const target = resolve(root, ...safeTarPath(entry.path));
     const rel = relative(root, target);
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new OpenArtifactError('bad_archive', `The package has a path outside its folder: ${entry.path}.`);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new OpenArtifactsError('bad_archive', `The package has a path outside its folder: ${entry.path}.`);
     if (entry.type === 'dir') {
       mkdirSync(target, { recursive: true, mode: 0o755 });
       continue;
@@ -562,7 +587,7 @@ export interface InstallRecord {
 
 /** Moves a finished staging folder to `<home>/runtime/<version>`; an existing one wins (another process installed it). */
 function publishFolder(staging: string, version: string): string {
-  const target = join(sharedRuntimesOf(openArtifactHome()), version);
+  const target = join(sharedRuntimesOf(openArtifactsHome()), version);
   try {
     renameSync(staging, target);
   } catch (error) {
@@ -574,7 +599,7 @@ function publishFolder(staging: string, version: string): string {
 
 /** A new staging folder in the shared folder (same file system as the target, so the rename is atomic). */
 function stagingFolder(version: string): string {
-  const root = ensureDir(sharedRuntimesOf(openArtifactHome()));
+  const root = ensureDir(sharedRuntimesOf(openArtifactsHome()));
   return join(root, `.staging-${version}-${process.pid}-${randomBytes(4).toString('hex')}`);
 }
 
@@ -585,7 +610,7 @@ function stagingFolder(version: string): string {
  */
 export async function installFromRegistry(manifest: PackageVersion, registry: string): Promise<string> {
   const version = manifest.version;
-  const existing = join(sharedRuntimesOf(openArtifactHome()), version);
+  const existing = join(sharedRuntimesOf(openArtifactsHome()), version);
   if (runtimeInfo(existing)) return existing;
   const tarball = manifest.dist!.tarball!;
   const response = await get(tarball, 'application/octet-stream', 120_000);
@@ -597,9 +622,9 @@ export async function installFromRegistry(manifest: PackageVersion, registry: st
     writeEntries(entries, staging);
     const pkg = readJson<{ name?: unknown; version?: unknown } | null>(join(staging, 'package.json'), null);
     if (pkg?.name !== RUNTIME_PACKAGE || pkg.version !== version) {
-      throw new OpenArtifactError('bad_archive', `The tarball is not ${RUNTIME_PACKAGE}@${version} (its package.json says ${String(pkg?.name)}@${String(pkg?.version)}).`);
+      throw new OpenArtifactsError('bad_archive', `The tarball is not ${RUNTIME_PACKAGE}@${version} (its package.json says ${String(pkg?.name)}@${String(pkg?.version)}).`);
     }
-    if (!runtimeInfo(staging)) throw new OpenArtifactError('bad_archive', 'The tarball has no scripts/open-artifact.mjs.');
+    if (!existsSync(join(staging, RUNTIME_ENTRY))) throw new OpenArtifactsError('bad_archive', `The tarball has no ${RUNTIME_ENTRY.split(sep).join('/')}.`);
     const record: InstallRecord = { version, integrity: String(manifest.dist!.integrity), tarball, registry, installedAt: new Date().toISOString(), attestation: attestationOf(manifest) };
     writeFileSync(join(staging, '.install.json'), `${JSON.stringify(record, null, 2)}\n`);
     const dir = publishFolder(staging, version);
@@ -613,9 +638,9 @@ export async function installFromRegistry(manifest: PackageVersion, registry: st
 
 /** Keeps the newest {@link KEEP_SHARED} shared runtimes and `keep`; removes the rest and stale staging folders. */
 export function pruneShared(keep: readonly string[] = []): string[] {
-  const root = sharedRuntimesOf(openArtifactHome());
+  const root = sharedRuntimesOf(openArtifactsHome());
   const removed: string[] = [];
-  const shared = sharedRuntimes(openArtifactHome());
+  const shared = sharedRuntimes(openArtifactsHome());
   for (const runtime of shared.slice(KEEP_SHARED)) {
     if (keep.includes(runtime.version)) continue;
     rmSync(runtime.dir!, { recursive: true, force: true });
@@ -642,7 +667,7 @@ export function pruneShared(keep: readonly string[] = []): string[] {
 
 /** The newest runtime on this computer (any source), or `null`. */
 function newestLocal(own?: OwnRuntime): string | null {
-  const all = runtimeCandidates(openArtifactHome(), own).map((c) => c.version);
+  const all = runtimeCandidates(openArtifactsHome(), own).map((c) => c.version);
   return all.sort((a, b) => compareVersions(b, a))[0] ?? null;
 }
 
@@ -684,13 +709,13 @@ export async function checkForUpdate(options: { own?: OwnRuntime } = {}): Promis
  */
 export async function updateRuntime(options: { version?: string; own?: OwnRuntime; running?: string | null } = {}): Promise<RuntimeUpdateResult> {
   const off = machineOff();
-  if (off) throw new OpenArtifactError('not_granted', `Runtime updates are switched off for this computer (${off}).`, { fix: 'Ask whoever manages this computer.' });
+  if (off) throw new OpenArtifactsError('not_granted', `Runtime updates are switched off for this computer (${off}).`, { fix: 'Ask whoever manages this computer.' });
   const registry = registryUrl();
   const packument = await fetchPackument(registry);
   const newest = newestLocal(options.own);
   const manifest = chooseVersion(packument, { pin: runtimeSettings().pin ?? null, required: requiredProtocols(), newerThan: newest, ...(options.version ? { version: options.version } : {}) });
   writeJson(runtimeCheckFile(), { at: new Date().toISOString(), available: manifest && (!newest || compareVersions(manifest.version, newest) > 0) ? manifest.version : null, ...(manifest ? { attestation: attestationOf(manifest) } : {}) } satisfies RuntimeCheck);
-  if (!manifest) return { installed: null, pending: false, message: `Open Artifact ${newest ?? ''} is the newest compatible runtime; nothing to update.`.replace('  ', ' ') };
+  if (!manifest) return { installed: null, pending: false, message: `Open Artifacts ${newest ?? ''} is the newest compatible runtime; nothing to update.`.replace('  ', ' ') };
   const dir = await installFromRegistry(manifest, registry);
   pruneShared([manifest.version, ...(options.running ? [options.running] : [])]);
   const pending = !!options.running && compareVersions(manifest.version, options.running) > 0;
@@ -698,8 +723,8 @@ export async function updateRuntime(options: { version?: string; own?: OwnRuntim
     installed: manifest.version,
     pending,
     message: pending
-      ? `Installed Open Artifact ${manifest.version} in ${dir}; the daemon (${options.running}) switches to it once no page is open and no tool call runs.`
-      : `Installed Open Artifact ${manifest.version} in ${dir}; it starts the next time the daemon starts.`,
+      ? `Installed Open Artifacts ${manifest.version} in ${dir}; the daemon (${options.running}) switches to it once no page is open and no tool call runs.`
+      : `Installed Open Artifacts ${manifest.version} in ${dir}; it starts the next time the daemon starts.`,
   };
 }
 
@@ -709,7 +734,7 @@ const sourceOf = (c: RuntimeCandidate): RuntimeSource => ({ source: c.source, di
 
 /** The runtimes, the policy and the last check, as `runtime status` shows them. */
 export function runtimeStatus(options: { running: string | null; own?: OwnRuntime; pending?: string | null }): RuntimeStatus {
-  const home = openArtifactHome();
+  const home = openArtifactsHome();
   const candidates = runtimeCandidates(home, options.own);
   const pin = readRuntimePin(home);
   const selected = rankRuntimes(candidates, { protocols: options.own?.protocols ?? { min: PROTOCOL_MIN, max: PROTOCOL_MAX }, pin })[0] ?? null;
@@ -743,7 +768,7 @@ export function runtimeStatusText(status: RuntimeStatus): string {
   else if (check.error) lines.push(`Last check: ${check.at}, failed: ${check.error}`);
   else if (check.available) {
     const att = check.attestation;
-    lines.push(`Last check: ${check.at}, ${check.available} is available (open-artifact runtime update)`);
+    lines.push(`Last check: ${check.at}, ${check.available} is available (open-artifacts runtime update)`);
     lines.push(`  Provenance attestation: ${att?.present ? `listed by the registry (${att.predicateType ?? 'unknown kind'}), not verified here` : 'none listed'}; the tarball is checked against the registry's sha512 integrity.`);
   } else lines.push(`Last check: ${check.at}, up to date`);
   return lines.join('\n');
@@ -799,7 +824,7 @@ export class RuntimeManager {
   }
 
   private writeFile(mutate: (file: RuntimesFile) => void): void {
-    const home = openArtifactHome();
+    const home = openArtifactsHome();
     const file = readRuntimesFile(home);
     mutate(file);
     writeJson(runtimesFileOf(home), file);
@@ -815,7 +840,7 @@ export class RuntimeManager {
     const runtime = runtimeOfHello(params.runtime);
     if (!runtime) return this.options.log(`runtime: ${harness} said a runtime that is not { dir (absolute), version }; not recorded`);
     const info = runtimeInfo(runtime.dir);
-    if (!info) return this.options.log(`runtime: ${harness}'s runtime ${runtime.dir} has no scripts/open-artifact.mjs; not recorded`);
+    if (!info) return this.options.log(`runtime: ${harness}'s runtime ${runtime.dir} has no ${RUNTIME_ENTRY.split(sep).join('/')}; not recorded`);
     if (info.version && info.version !== runtime.version) return this.options.log(`runtime: ${harness} says ${runtime.version} but ${runtime.dir} is ${info.version}; not recorded`);
     this.register({ ...runtime, harness });
   }
@@ -830,11 +855,13 @@ export class RuntimeManager {
 
   /**
    * Copies a registered runtime into `<home>/runtime/<version>/` when it is newer than every shared one and is a whole
-   * runtime (`vendor/open-artifact.mjs` beside the entry), so the machine keeps it after its host is gone.
+   * runtime (`vendor/open-artifacts.mjs` beside the entry, or the old bundle of a 0.22 runtime), so the machine keeps it
+   * after its host is gone.
    */
   private adopt(record: RuntimeRecord): void {
-    const home = openArtifactHome();
-    if (this.copying || !existsSync(join(record.dir, 'vendor', 'open-artifact.mjs'))) return;
+    const home = openArtifactsHome();
+    const whole = [join('vendor', 'open-artifacts.mjs'), LEGACY_RUNTIME.bundle].some((bundle) => existsSync(join(record.dir, bundle)));
+    if (this.copying || !whole) return;
     if (resolve(record.dir).startsWith(resolve(sharedRuntimesOf(home)) + sep)) return;
     const newest = sharedRuntimes(home)[0]?.version;
     if (newest && compareVersions(record.version, newest) <= 0) return;
@@ -862,13 +889,13 @@ export class RuntimeManager {
 
   /** The protocol ranges a runtime this daemon switches to must speak: those of the adapters connected now. */
   private connectedProtocols(): ProtocolRange[] {
-    const adapters = readRuntimesFile(openArtifactHome()).adapters ?? {};
+    const adapters = readRuntimesFile(openArtifactsHome()).adapters ?? {};
     return this.options.connected().map((name) => adapters[name]?.protocols ?? LEGACY_PROTOCOLS);
   }
 
   /** The newer runtime this daemon would switch to, or `null`. */
   pendingSwitch(): RuntimeCandidate | null {
-    const home = openArtifactHome();
+    const home = openArtifactsHome();
     const required = this.connectedProtocols();
     const usable = runtimeCandidates(home).filter((c) => required.every((range) => rangesMeet(c.protocols, range)));
     const best = rankRuntimes(usable, { protocols: { min: 1, max: Number.MAX_SAFE_INTEGER }, pin: readRuntimePin(home) })[0];
@@ -898,13 +925,13 @@ export class RuntimeManager {
     if (method === 'runtime.status') return this.status();
     if (method === 'runtime.update') {
       const version = typeof raw.version === 'string' && raw.version ? raw.version : undefined;
-      if (version && !parseVersion(version)) throw new OpenArtifactError('invalid_argument', 'runtime.update: version is x.y.z.');
+      if (version && !parseVersion(version)) throw new OpenArtifactsError('invalid_argument', 'runtime.update: version is x.y.z.');
       // A host does not override the person: refused under their `bundled` or when the computer is off.
       const refusal = hostUpdateRefusal();
       if (refusal) throw refusal;
       return this.update(version);
     }
-    throw new OpenArtifactError('method_not_found', `Unknown method ${method}.`);
+    throw new OpenArtifactsError('method_not_found', `Unknown method ${method}.`);
   }
 
   /** Runs a background check when the policy and the once-a-day limit allow, and acts on what it finds. */
@@ -937,7 +964,7 @@ export class RuntimeManager {
     const next = this.pendingSwitch();
     if (!next || !this.options.idle()) return false;
     this.switching = true;
-    const candidates = runtimeCandidates(openArtifactHome(), this.options.own);
+    const candidates = runtimeCandidates(openArtifactsHome(), this.options.own);
     this.options.log(`runtime: switching from ${this.options.version} to ${next.version} (${next.dir ?? next.bin})`);
     this.options.switchTo(next, runtimeEnv(process.env, next, candidates));
     return true;

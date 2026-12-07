@@ -4,7 +4,7 @@
  * the page still renders, empty and read-only, saying why.
  */
 
-import { guardComposingKeys } from '@open-artifact/ui/keys';
+import { guardComposingKeys } from '@openartifactsai/ui/keys';
 import { startSession, type Session } from '../services/session.ts';
 import { startShell } from '../services/shell.ts';
 import { useDocument } from '../state/document.ts';

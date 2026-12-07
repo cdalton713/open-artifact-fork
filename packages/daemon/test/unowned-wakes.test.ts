@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { WAKE_PER_MINUTE, artifactUrl, type ArtifactView, type AssignArtifactResult, type DaemonState, type InboxMessage, type SessionRef } from '@open-artifact/protocol';
+import { WAKE_PER_MINUTE, artifactUrl, type ArtifactView, type AssignArtifactResult, type DaemonState, type InboxMessage, type SessionRef } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -21,11 +21,11 @@ import { UNOWNED_KEY, WakeRouter } from '../src/wake.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const home = tempDir('open-artifact-unowned-ws-');
+const home = tempDir('open-artifacts-unowned-ws-');
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -33,7 +33,7 @@ after(() => daemon.close());
 
 /** A JSON POST from the daemon's own page (same origin), as the home page and the Shell send; or with other headers. */
 async function post<T>(name: string, body: unknown, headers: Record<string, string> = { origin: state.url }): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
@@ -79,7 +79,7 @@ test('rule 1, adopt: the session gets what waited in that call, once; the openin
   const got = texts(adopted.messages);
   assert.equal(got.length, 2, 'both, in the order they were sent');
   for (const text of got) {
-    assert.match(text, /^\[Open Artifact\] The person made .* without an agent, and it is yours now/);
+    assert.match(text, /^\[Open Artifacts\] The person made .* without an agent, and it is yours now/);
     assert.doesNotMatch(text, /call Artifact \{action: "adopt"/, 'it has just adopted it');
   }
   assert.match(got[0]!, /Make it blue/);
@@ -192,7 +192,7 @@ test('rule 2 does not apply to reads, to callers that are no session, or to an a
   assert.equal(daemon.store.require(id).owner, null);
   // The home page's own caller, and a command line with no session id (a person in a terminal).
   for (const caller of [
-    { harness: 'open-artifact-home', session: null, workspace: home },
+    { harness: 'open-artifacts-home', session: null, workspace: home },
     { harness: 'cli', session: null, workspace: home },
   ]) {
     const wrote = await daemon.tools.call('Artifact', { action: 'publish', url: artifactUrl(id), files: { 'a.txt': caller.harness } }, caller);
@@ -240,7 +240,7 @@ test('rule 3: artifacts.assign is the person’s; an agent, another origin, or a
   const ref = session('guard-online');
   const { key } = daemon.harnesses.pollAttach({ harness: ref.harness, session: ref.session!, workspace: ref.workspace! });
   const token = { authorization: `Bearer ${state.token}` };
-  const fromAgent = await post<{ code: string }>('artifacts.assign', { id, session: key }, { ...token, 'x-open-artifact-agent': 'claude-code:abc' });
+  const fromAgent = await post<{ code: string }>('artifacts.assign', { id, session: key }, { ...token, 'x-open-artifacts-agent': 'claude-code:abc' });
   assert.equal(fromAgent.status, 403);
   assert.equal(fromAgent.body.code, 'not_granted');
   const fromPage = await post<{ code: string }>('artifacts.assign', { id, session: key }, { ...token, origin: 'http://art-1.frame.localhost:4800' });
@@ -255,15 +255,15 @@ test('rule 3: artifacts.assign is the person’s; an agent, another origin, or a
   assert.equal(daemon.store.require(id).owner, null, 'none of these changed it');
   // The command line (the token, no agent header) may: it is the person in a terminal.
   const again = daemon.harnesses.pollAttach({ harness: ref.harness, session: ref.session!, workspace: ref.workspace! });
-  const cli = await post<AssignArtifactResult>('artifacts.assign', { id, session: again.key }, { ...token, 'x-open-artifact-client': 'cli' });
+  const cli = await post<AssignArtifactResult>('artifacts.assign', { id, session: again.key }, { ...token, 'x-open-artifacts-client': 'cli' });
   assert.equal(cli.status, 200, JSON.stringify(cli.body));
   daemon.harnesses.pollDetach({ harness: ref.harness, session: ref.session!, workspace: ref.workspace! });
 });
 
 test('the opening line says the original session is gone when an agent made the artifact', async () => {
   const maker = session('maker');
-  const out = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/design', title: 'Orphan', folder: join(home, 'orphan'), open: 'never' }, maker);
-  const id = String(out.url).replace('open-artifact://artifact/', '');
+  const out = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Orphan', folder: join(home, 'orphan'), open: 'never' }, maker);
+  const id = String(out.url).replace('open-artifacts://artifact/', '');
   daemon.store.update(id, { owner: null });
   await ask(id, 'Who is there?');
   const got = texts((await daemon.tools.call('Artifact', { action: 'adopt', url: artifactUrl(id) }, session('heir'))).messages);
@@ -274,8 +274,8 @@ test('the opening line says the original session is gone when an agent made the 
 
 test('the App and the home page do not change an owner: open, edit, comment, and it still goes to the owner session', async () => {
   const owner = session('keeps-it');
-  const out = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/design', title: 'Theirs', folder: join(home, 'theirs'), open: 'never' }, owner);
-  const id = String(out.url).replace('open-artifact://artifact/', '');
+  const out = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Theirs', folder: join(home, 'theirs'), open: 'never' }, owner);
+  const id = String(out.url).replace('open-artifacts://artifact/', '');
   const before = daemon.store.require(id).owner;
   assert.deepEqual(before, owner);
   // Opened from the home page or the App (no host), edited by the person in its folder, commented on and sent.
@@ -294,7 +294,7 @@ test('the App and the home page do not change an owner: open, edit, comment, and
 
 test('handOff: what waited survives a restart (the inbox is on disk), and is handed over once', () => {
   const store = new ArtifactStore();
-  const record = store.create({ root: join(tempDir('open-artifact-restart-'), 'r'), type: 'design', owner: null, title: 'Restart' });
+  const record = store.create({ root: join(tempDir('open-artifacts-restart-'), 'r'), type: 'design', owner: null, title: 'Restart' });
   // Before the restart: wakes in the unowned inbox, written by an inbox that is gone now.
   new Inbox().append(UNOWNED_KEY, { kind: 'wake', text: '[Artifact edit request sent to agent]\nhi', artifactId: record.id, artifact: artifactUrl(record.id) });
   new Inbox().append(UNOWNED_KEY, { kind: 'wake', text: 'other', artifactId: 'art_someoneelse0000' });
@@ -357,7 +357,7 @@ test('many waiting, a write through the tools: the write carries every one, once
   const wrote = await daemon.tools.call('Artifact', { action: 'publish', url: artifactUrl(id), files: { 'index.html': '<h1>Hi</h1>' } }, caller);
   assert.equal(wrote.error, undefined, JSON.stringify(wrote.error));
   eachOnce(words, texts(wrote.messages));
-  for (const text of texts(wrote.messages)) assert.match(text, /^\[Open Artifact\] The person made .* It was sent at \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+  for (const text of texts(wrote.messages)) assert.match(text, /^\[Open Artifacts\] The person made .* It was sent at \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
   assert.equal(unownedOf(id).length, 0);
   assert.equal(daemon.inbox.count(sessionKeyOf(caller)!), 0);
 });
@@ -414,7 +414,7 @@ test('many waiting, the session not online (an adapter saw it write): all wait i
   await new Promise((done) => setTimeout(done, 300));
   const waiting = daemon.inbox.take(key).filter((m) => m.artifactId === id);
   eachOnce(words, waiting.map((m) => m.text));
-  for (const message of waiting) assert.match(message.text, /^\[Open Artifact\] The person made .* it is yours now/);
+  for (const message of waiting) assert.match(message.text, /^\[Open Artifacts\] The person made .* it is yours now/);
   assert.equal(unownedOf(id).length, 0);
 });
 
@@ -422,7 +422,7 @@ test('deliverWaiting: a live delivery that fails leaves each in the inbox once, 
   const store = new ArtifactStore();
   const owner = session('router-owner');
   const key = sessionKeyOf(owner)!;
-  const record = store.create({ root: join(tempDir('open-artifact-many-'), 'r'), type: 'design', owner: null, title: 'Router' });
+  const record = store.create({ root: join(tempDir('open-artifacts-many-'), 'r'), type: 'design', owner: null, title: 'Router' });
   const inbox = new Inbox();
   const sent: string[] = [];
   const nudges: string[] = [];
@@ -477,7 +477,7 @@ test('deliverWaiting: a live delivery that fails leaves each in the inbox once, 
 
 test('handOff: a message with no time says it may be old; a dated one says when it was sent', () => {
   const store = new ArtifactStore();
-  const record = store.create({ root: join(tempDir('open-artifact-old-'), 'r'), type: 'design', owner: null, title: 'Old' });
+  const record = store.create({ root: join(tempDir('open-artifacts-old-'), 'r'), type: 'design', owner: null, title: 'Old' });
   const inbox = new Inbox();
   const file = inbox.fileOf(UNOWNED_KEY);
   const old = { kind: 'wake', text: '[Artifact edit request sent to agent]\nfrom an older daemon', artifactId: record.id, artifact: artifactUrl(record.id) };
@@ -486,8 +486,8 @@ test('handOff: a message with no time says it may be old; a dated one says when 
   const router = new WakeRouter({ store, inbox, live: () => null, viewUrl: () => 'v', log: () => {} });
   const moved = router.handOff(record.id, session('old-owner'), 'adopt');
   assert.equal(moved.length, 2, 'none dropped, however old');
-  assert.match(moved[0]!.text, /^\[Open Artifact\] .*When it was sent is not known: it may be from long ago/);
-  assert.match(moved[1]!.text, /^\[Open Artifact\] .*It was sent at .* UTC, 40 days ago: check that it still stands/);
+  assert.match(moved[0]!.text, /^\[Open Artifacts\] .*When it was sent is not known: it may be from long ago/);
+  assert.match(moved[1]!.text, /^\[Open Artifacts\] .*It was sent at .* UTC, 40 days ago: check that it still stands/);
 });
 
 // ---- a type action that writes (Artifact call) -------------------------------------------------------------------
@@ -515,7 +515,7 @@ test('rule 2: a type action whose effect is write makes the session its owner; a
   assert.equal(sessionKeyOf(daemon.store.require(id).owner!), sessionKeyOf(caller));
   assert.ok(texts(wrote.notes).some((note) => note.includes(id) && /had no owner session, so it is yours now/.test(note)), JSON.stringify(wrote.notes));
   eachOnce(words, texts(wrote.messages));
-  for (const text of texts(wrote.messages)) assert.match(text, /^\[Open Artifact\] The person made .* If you have not, call Artifact \{action: "adopt"/);
+  for (const text of texts(wrote.messages)) assert.match(text, /^\[Open Artifacts\] The person made .* If you have not, call Artifact \{action: "adopt"/);
   assert.equal(unownedOf(id).length, 0);
   const again = await daemon.tools.call('Artifact', { action: 'call', url, name: 'read', args: { call: {} } }, caller);
   assert.equal(again.messages, undefined, 'nothing a second time');

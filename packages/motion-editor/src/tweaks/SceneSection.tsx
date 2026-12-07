@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { EyeOff, RotateCcw } from 'lucide-react';
-import { ChromeButton, ToolButton } from '@open-artifact/editor-kit/react';
-import { announce } from '@open-artifact/editor-kit';
-import { CommitInput, ScrubNumberField, Section, SelectInput, type Option } from '@open-artifact/ui';
-import { numberLimitMessage } from '@open-artifact/ui/number-entry';
+import { ChromeButton, ToolButton } from '@openartifactsai/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
+import { CommitInput, ScrubNumberField, Section, SelectInput, type Option } from '@openartifactsai/ui';
+import { numberLimitMessage } from '@openartifactsai/ui/number-entry';
 import {
   ENTER_CHOICES,
   EMPTY_RECUT_RECORD,
@@ -19,7 +19,7 @@ import {
   type SceneLengthRange,
   type ClockPart,
   type EnterChoice,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { ClipRows } from '../clips/ClipRows.tsx';
 import { TrimRows } from '../recut/TrimRows.tsx';
 import { hideScene, sceneEntrance, setSceneEnter, setSceneLength, setSceneName, setSceneSpeed } from '../recut/actions.ts';

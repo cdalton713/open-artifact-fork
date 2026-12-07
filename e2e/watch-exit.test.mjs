@@ -1,4 +1,4 @@
-// `open-artifact watch` ends when the app that started it is gone (issue #32). A harness runs its monitor through a
+// `open-artifacts watch` ends when the app that started it is gone (issue #32). A harness runs its monitor through a
 // shell (Claude Code: `zsh -c` / `bash -c`, then `node … watch`, stdin the null device), and an app that quits does not
 // always stop it: on Windows a child outlives its parent, and a shell killed outright leaves its child anywhere. Each
 // leftover watch is one more Node.js process.
@@ -7,7 +7,7 @@
 //  (b) The shell is killed outright: watch exits.
 //  (c) The app is killed and its shell stays (as on Windows): watch exits, and so does the shell after it.
 //
-// The app here is a small Node script that starts `sh -c "node open-artifact.ts watch"` the way a monitor does. No
+// The app here is a small Node script that starts `sh -c "node open-artifacts.ts watch"` the way a monitor does. No
 // daemon is needed: watch waits for one. POSIX only (it needs /bin/sh); Windows takes the same path through PowerShell.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,7 @@ import { after, describe, it } from 'node:test';
 import { repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 60000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const skip = process.platform === 'win32' ? 'needs /bin/sh' : false;
 
 const alive = (pid) => {
@@ -52,7 +52,7 @@ setInterval(() => {}, 1000);
 
 describe('watch ends with the app that started it', { skip }, () => {
   const started = [];
-  const env = { ...process.env, OPEN_ARTIFACT_HOME: tmpDir('watch-exit-home-'), CLAUDE_CODE_SESSION_ID: 'watch-exit' };
+  const env = { ...process.env, OPEN_ARTIFACTS_HOME: tmpDir('watch-exit-home-'), CLAUDE_CODE_SESSION_ID: 'watch-exit' };
   after(() => {
     for (const pid of started) if (alive(pid)) process.kill(pid, 'SIGKILL');
   });

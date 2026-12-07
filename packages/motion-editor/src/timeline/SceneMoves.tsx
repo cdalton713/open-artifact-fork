@@ -1,7 +1,7 @@
 import { createElement, type ReactElement } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight } from 'lucide-react';
-import { MenuItem } from '@open-artifact/ui';
-import { TIMELINE_SETTINGS, isVideoSceneId } from '@open-artifact/motion-core';
+import { MenuItem } from '@openartifactsai/ui';
+import { TIMELINE_SETTINGS, isVideoSceneId } from '@openartifactsai/motion-core';
 import { shortcuts } from '../keyboard/registry.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

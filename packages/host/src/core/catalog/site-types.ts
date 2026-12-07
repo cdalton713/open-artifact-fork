@@ -1,5 +1,5 @@
 /**
- * The site's type catalog: artifact types people published to the site (`open-artifact types publish`), one row per
+ * The site's type catalog: artifact types people published to the site (`open-artifacts types publish`), one row per
  * type (its uid) holding its current version. Pure (a {@link SqlDriver} and a clock), so every host keeps the same
  * rules; where a type's files live is the host's business (`SiteTypeFiles`).
  *
@@ -18,7 +18,7 @@
  *   deletes the files. Publishing a delisted type again lists it again.
  */
 
-import { BUILTIN_TYPE_IDS, RESERVED_TYPE_IDS, TYPE_ID, type SiteTypeVisibility, type TypesPublishPolicy } from '@open-artifact/protocol';
+import { BUILTIN_TYPE_IDS, RESERVED_TYPE_IDS, TYPE_ID, type SiteTypeVisibility, type TypesPublishPolicy } from '@openartifactsai/protocol';
 import { httpError } from '../http.ts';
 import type { SiteRole } from '../types.ts';
 import type { SqlDriver } from './driver.ts';
@@ -170,7 +170,7 @@ export class SiteTypes {
   }
 
   /**
-   * What publishing `candidate` as `actor` would do, or the refusal (an `OpenArtifactError`: `invalid_argument`,
+   * What publishing `candidate` as `actor` would do, or the refusal (an `OpenArtifactsError`: `invalid_argument`,
    * `not_granted`, `conflict`). Writes nothing. `builtins` adds ids the host runs itself.
    */
   async plan(candidate: SiteTypeCandidate, actor: SiteTypeActor, builtins: readonly string[] = []): Promise<SiteTypePlan> {

@@ -3,7 +3,7 @@
  *
  * Every route is relative to the artifact's page base (for example
  * `http://127.0.0.1:4720/design/<token>/`). Both the browser provider
- * ({@link ./local-provider.ts}) and the Node server (`@open-artifact/type-server`)
+ * ({@link ./local-provider.ts}) and the Node server (`@openartifactsai/type-server`)
  * import these names and shapes, so the two sides cannot drift apart.
  */
 
@@ -206,7 +206,7 @@ export interface FilesResponse {
 }
 
 /** Header carrying the SHA-256 of a file returned by `GET _api/file`. */
-export const SHA_HEADER = 'x-open-artifact-sha256';
+export const SHA_HEADER = 'x-open-artifacts-sha256';
 
 /** `POST _api/publish` request body. */
 export interface PublishRequest {

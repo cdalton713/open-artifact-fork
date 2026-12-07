@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { breakMargin, flowPages, flowPaper, keepTogetherSpans, MAX_FLOW_PAGES, paginate, pageSlices, PAPER, type Interval, type KeepBlock } from '../src/lib/pagination.ts';
-import { groupLines, type Word } from '@open-artifact/export-kit';
+import { groupLines, type Word } from '@openartifactsai/export-kit';
 import { pageBookmark, pageLinks, pageRuns } from '../src/lib/pdf-text.ts';
 import { assetName, blobRefs, canvasIndexHtml, exportReadme, relativePath, rewriteRefs, standaloneBootstrap, standaloneDocument } from '../src/lib/export-html.ts';
 

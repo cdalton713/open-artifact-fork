@@ -1,5 +1,5 @@
 /** The link box over a link or a selection: a card with the link's address and actions, or the fields to edit it. */
-import { Card, ChromeDivider, ToolButton, TipGroup } from '@open-artifact/editor-kit/react';
+import { Card, ChromeDivider, ToolButton, TipGroup } from '@openartifactsai/editor-kit/react';
 import { ArrowRight, Copy, ExternalLink, Hash, Pencil, Unlink } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef } from 'react';

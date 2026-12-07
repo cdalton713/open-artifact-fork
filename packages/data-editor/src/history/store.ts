@@ -9,9 +9,9 @@
  */
 
 import { create } from 'zustand';
-import { announce, readVersionFiles, wireVersionHistory } from '@open-artifact/editor-kit';
-import type { HistoryCapability, HistoryVersion } from '@open-artifact/runtime';
-import { composeDashboardDocuments, getCollectionPath, parseDashboardContent, type UnknownRecord } from '@open-artifact/data-core';
+import { announce, readVersionFiles, wireVersionHistory } from '@openartifactsai/editor-kit';
+import type { HistoryCapability, HistoryVersion } from '@openartifactsai/runtime';
+import { composeDashboardDocuments, getCollectionPath, parseDashboardContent, type UnknownRecord } from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
 import { setShownVersion } from '../state/shown.ts';

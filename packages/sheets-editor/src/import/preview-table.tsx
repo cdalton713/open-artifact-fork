@@ -29,7 +29,7 @@ import { blockRepeatedEnterOrSpace } from '../ui/repeated-key-guards.ts';
 import { dateShownAsForOrder } from './column-readings.ts';
 import { importCellWasLabel, moreRowsChangeWords, rowsStayWords, importMessages, importRowChangeLabel } from '../messages/import.ts';
 import { DrawnAndSaid } from '../agent/agent-rows.tsx';
-import type { DateOrder } from '@open-artifact/sheets-core';
+import type { DateOrder } from '@openartifactsai/sheets-core';
 import type { IconName } from '../kit/icon.tsx';
 import type { BadgeVariant } from '../kit/badge.tsx';
 import type { ImportTextOnRow } from './csv-file.tsx';

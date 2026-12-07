@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { PROTOCOL_MAX, PROTOCOL_MIN } from '@open-artifact/protocol';
+import { PROTOCOL_MAX, PROTOCOL_MIN } from '@openartifactsai/protocol';
 import { createHarness, ensureDaemon, type DaemonStart } from '../src/index.ts';
 
 /** A daemon that answers health and writes daemon.json naming itself and its argv, then stays until killed. */
@@ -18,8 +18,8 @@ const fakeDaemon = (name: string, version: string): string => `
 import { createServer } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const home = process.env.OPEN_ARTIFACT_HOME;
-const server = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ openArtifact: 1, version: ${JSON.stringify(version)} })); });
+const home = process.env.OPEN_ARTIFACTS_HOME;
+const server = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ openArtifacts: 1, version: ${JSON.stringify(version)} })); });
 server.listen(0, '127.0.0.1', () => {
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, 'daemon.json'), JSON.stringify({ url: 'http://127.0.0.1:' + server.address().port, pid: process.pid, token: 't', version: ${JSON.stringify(version)}, which: ${JSON.stringify(name)}, args: process.argv.slice(2) }));
@@ -46,9 +46,9 @@ function home(): string {
 function shared(at: string, version: string, script: string): string {
   const dir = join(at, 'runtime', version);
   mkdirSync(join(dir, 'scripts'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'open-artifact', version, openArtifact: { protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX } } }));
-  writeFileSync(join(dir, 'scripts', 'open-artifact.mjs'), script);
-  return join(dir, 'scripts', 'open-artifact.mjs');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'open-artifacts', version, openArtifacts: { protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX } } }));
+  writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), script);
+  return join(dir, 'scripts', 'open-artifacts.mjs');
 }
 
 /** The host's start: plain Node here, as utilityProcess.fork would run it; records what it was given. */
@@ -62,8 +62,8 @@ function hostSpawn(seen: DaemonStart[]) {
 }
 
 const cleanEnv = (at: string): NodeJS.ProcessEnv => {
-  const env: NodeJS.ProcessEnv = { ...process.env, OPEN_ARTIFACT_HOME: at };
-  delete env.OPEN_ARTIFACT_DAEMON_BIN;
+  const env: NodeJS.ProcessEnv = { ...process.env, OPEN_ARTIFACTS_HOME: at };
+  delete env.OPEN_ARTIFACTS_DAEMON_BIN;
   return env;
 };
 
@@ -78,7 +78,7 @@ describe('ensureDaemon with the host starting the process (spawn)', () => {
     assert.equal(seen.length, 1);
     assert.equal(seen[0]!.bin, bin);
     assert.deepEqual(seen[0]!.args, ['daemon', 'run']);
-    assert.equal(seen[0]!.env.OPEN_ARTIFACT_HOME, at);
+    assert.equal(seen[0]!.env.OPEN_ARTIFACTS_HOME, at);
     assert.equal(seen[0]!.env.ELECTRON_RUN_AS_NODE, undefined, 'the host runs Node by its own means');
     assert.equal(seen[0]!.logFile, join(at, 'logs', 'daemon.out'));
   });
@@ -159,7 +159,7 @@ describe('ensureDaemon with the host starting the process (spawn)', () => {
       // The stand-in speaks no Harness API: the connection fails, but the host was asked to start it.
       await harness.ready().catch(() => undefined);
       assert.equal(seen.length, 1);
-      assert.equal(seen[0]!.env.OPEN_ARTIFACT_HOME, at);
+      assert.equal(seen[0]!.env.OPEN_ARTIFACTS_HOME, at);
     } finally {
       harness.close();
     }

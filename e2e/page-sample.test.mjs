@@ -2,7 +2,7 @@
 // temporary home), a fake model server that speaks the OpenAI, Anthropic and Gemini streaming protocols, and a page
 // artifact made the way an agent makes one (Artifact publish declaring `sample`, then e2e/fixtures/page-sample/).
 //
-// The whole path runs: the page's `openArtifact.use("sample")`, the inner shell's `/api/frame/sample` stream,
+// The whole path runs: the page's `openArtifacts.use("sample")`, the inner shell's `/api/frame/sample` stream,
 // frame-host, the daemon's Type API, the model gateway, the fake. The person answers the consent dialog in the Shell
 // with the real mouse and keyboard, and adds the model source from the dialog's own form.
 //
@@ -26,8 +26,8 @@ const KEY = 'sk-e2e-0f9d1c3b7a5e4242';
 const OTHER_KEYS = { anthropic: 'sk-ant-e2e-77aa31c9d0', gemini: 'AIza-e2e-5b8c2d4e6f' };
 /** The daemon's consent cooldown in this suite (30 s on a person's computer). */
 const COOLDOWN_MS = 2500;
-const TEXT = 'Open Artifact keeps every artifact as a plain folder on this computer. A page can ask a model to write for it, once the person allows it.';
-const SUMMARY = 'Open Artifact keeps each artifact as a folder, and a page may ask a model once you allow it.';
+const TEXT = 'Open Artifacts keeps every artifact as a plain folder on this computer. A page can ask a model to write for it, once the person allows it.';
+const SUMMARY = 'Open Artifacts keeps each artifact as a folder, and a page may ask a model once you allow it.';
 const shots = screenshots();
 
 function skip() {
@@ -102,7 +102,7 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
 
   /** A page artifact made from the fixture, the way an agent makes one. */
   async function makeArtifact(title) {
-    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title, capabilities: { sample: true }, open: 'never' });
+    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities: { sample: true }, open: 'never' });
     await call('Artifact', { action: 'publish', url: made.url, files: { 'index.html': fs.readFileSync(FIXTURE, 'utf8') } });
     const id = ctx.daemon.store.require(made.url).id;
     return { ...made, id, view: `${ctx.daemon.origin}/a/${id}` };
@@ -177,19 +177,19 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
   }
   /** A Library route of the daemon, from the Shell's own page (as the person's Shell calls it). */
   const shellApi = (page, name, body) =>
-    page.evaluate(`fetch('/api/open-artifact.${name}', ${body === undefined ? '{}' : `{ method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }`}).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }))`);
+    page.evaluate(`fetch('/api/open-artifacts.${name}', ${body === undefined ? '{}' : `{ method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }`}).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }))`);
 
   before(async () => {
     const tmp = tmpDir('page-sample');
     const workspace = path.join(tmp, 'workspace');
     fs.mkdirSync(workspace, { recursive: true });
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete process.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete process.env[name];
     Object.assign(process.env, {
-      OPEN_ARTIFACT_HOME: path.join(tmp, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: path.join(tmp, 'types'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+      OPEN_ARTIFACTS_HOME: path.join(tmp, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
     });
-    ctx.home = process.env.OPEN_ARTIFACT_HOME;
+    ctx.home = process.env.OPEN_ARTIFACTS_HOME;
     const { startFakeModel } = await import('../packages/model-gateway/testing/fake-model.ts');
     ctx.fake = await startFakeModel();
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
@@ -495,7 +495,7 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     await late.close();
   });
 
-  it('the inner shell alone (no Shell open): the call waits on an "Allow in Open Artifact" link to the Shell', T, async () => {
+  it('the inner shell alone (no Shell open): the call waits on an "Allow in Open Artifacts" link to the Shell', T, async () => {
     const lone = await makeArtifact('No Shell here');
     // The address the Shell frames: the inner shell of the artifact's page.
     const shell = await openShell(lone);
@@ -511,7 +511,7 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     const before = asksNow();
     await clickPage(page, '#summarize', 1);
     assert.ok(await page.waitFor("window === window.top && document.querySelector('#sampleAsk')?.getClientRects().length", 15000), 'the link shows');
-    assert.equal(await page.evaluate("document.querySelector('#sampleAsk').textContent.trim()"), 'Allow in Open Artifact');
+    assert.equal(await page.evaluate("document.querySelector('#sampleAsk').textContent.trim()"), 'Allow in Open Artifacts');
     assert.equal(await page.evaluate("document.querySelector('#sampleAsk').href"), `${ctx.daemon.origin}/a/${lone.id}`);
     assert.equal(asksNow(), before + 1, 'the question is out for a Shell that opens');
     await shots(page, '11-inner-shell-ask-link.png');
@@ -533,7 +533,7 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     // What the page's origin and the inner shell's origin can read: their own routes, and the daemon's Library reads.
     const readable = await page.evaluateAll(`(async () => {
       if (window === window.top) return undefined;
-      const urls = [location.origin + '/api/frame/sample/limits?client=x', ...${JSON.stringify(routes)}.map(r => ${JSON.stringify(ctx.daemon.origin)} + '/api/open-artifact.' + r)];
+      const urls = [location.origin + '/api/frame/sample/limits?client=x', ...${JSON.stringify(routes)}.map(r => ${JSON.stringify(ctx.daemon.origin)} + '/api/open-artifacts.' + r)];
       const out = [];
       for (const url of urls) {
         try { const r = await fetch(url, { credentials: 'include' }); out.push(url + ' ' + r.status + ' ' + (await r.text())); } catch (e) { out.push(url + ' refused'); }
@@ -568,7 +568,7 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     }
   });
 
-  it('a request carrying X-Open-Artifact-Agent to a person-only route is refused', T, async () => {
+  it('a request carrying X-Open-Artifacts-Agent to a person-only route is refused', T, async () => {
     const origin = ctx.daemon.origin;
     const person = { Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'content-type': 'application/json' };
     const attempts = [
@@ -579,11 +579,11 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     ];
     const before = ctx.fake.requests.length;
     for (const [name, body] of attempts) {
-      const r = await fetch(`${origin}/api/open-artifact.${name}`, { method: 'POST', headers: { ...person, 'X-Open-Artifact-Agent': 'claude-code' }, body: JSON.stringify(body) });
+      const r = await fetch(`${origin}/api/open-artifacts.${name}`, { method: 'POST', headers: { ...person, 'X-Open-Artifacts-Agent': 'claude-code' }, body: JSON.stringify(body) });
       assert.equal(r.status, 403, `${name}: ${await r.text()}`);
     }
     assert.equal(ctx.fake.requests.length, before, 'models.test spent no request');
-    const list = await (await fetch(`${origin}/api/open-artifact.models.list`)).json();
+    const list = await (await fetch(`${origin}/api/open-artifacts.models.list`)).json();
     assert.equal(list.providers.some(p => p.name === 'agent-made'), false);
   });
 });

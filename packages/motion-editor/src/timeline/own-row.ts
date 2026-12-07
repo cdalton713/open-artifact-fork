@@ -3,9 +3,9 @@
  * undo step; undo puts it back in the row of scenes.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { LAID_MODULE, SCENES_MODULE, parseLaidRecord, sceneModuleName } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { LAID_MODULE, SCENES_MODULE, parseLaidRecord, sceneModuleName } from '@openartifactsai/motion-core';
 import { moduleDocuments, writeStep } from '../clips/edits.ts';
 import { videoSceneFilm } from '../clips/remove-video.ts';
 import { sceneClip } from '../clips/scene-clip.ts';

@@ -1,5 +1,5 @@
 /** Opening and closing the ask prompts, and sending an ask: the agent chip in the text, the `@agent` comment on it. */
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { docClient } from '../app/doc-client.ts';

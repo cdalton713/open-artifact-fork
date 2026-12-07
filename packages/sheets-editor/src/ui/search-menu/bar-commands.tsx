@@ -45,7 +45,7 @@ import { fillPaintStyle } from '../../grid/cell-drawing.tsx';
 import { shownCellColor } from '../../format/cell-colors.ts';
 import { BORDER_EDGE_CHOICES } from '../../format/borders.ts';
 import type { ReactNode } from 'react';
-import type { Color, Shade } from '@open-artifact/sheets-core';
+import type { Color, Shade } from '@openartifactsai/sheets-core';
 import type { IconName } from '../../kit/icon.tsx';
 import type { MenuCommand } from './matching.ts';
 import type { FormatOfSelection } from '../../state/selection-seen.ts';

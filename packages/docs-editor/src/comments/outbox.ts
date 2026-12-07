@@ -4,7 +4,7 @@
  * doubles from 250 ms up to 30 s, and when the doc is next opened. One the server refuses for any other reason is let
  * go, and the person is told.
  */
-import type { CommentCreate } from '@open-artifact/runtime';
+import type { CommentCreate } from '@openartifactsai/runtime';
 import type { sendParts } from './send-parts.ts';
 import { Backoff } from '../sync/backoff.ts';
 import { committed, openStore, settle } from '../sync/idb.ts';

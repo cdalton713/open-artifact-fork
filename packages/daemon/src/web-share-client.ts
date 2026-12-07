@@ -3,16 +3,22 @@
  *
  * Every request carries the device token, when it has one, only to the endpoint's own origin, and never follows a
  * redirect (`refuseRedirect`): an upload address the service hands back is used only when it is on that origin too. A
- * failure is an `OpenArtifactError` with the service's code; the fields some codes add (`types`, `viewers`, `limit`,
+ * failure is an `OpenArtifactsError` with the service's code; the fields some codes add (`types`, `viewers`, `limit`,
  * `missing`…) ride in `current`. A 401 tells the owner of the token ({@link WebShareClientOptions.signedOut}), which
  * forgets it: the person signs in again.
  */
 
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   WEB_SHARE_API_PREFIX,
   WEB_SHARE_SHA256_HEADER,
   isLoopbackHostName,
+  WEB_FOLDERS_PATH,
+  type WebFolder,
+  type WebFolderChanged,
+  type WebFolderCreate,
+  type WebFolderItemsPut,
+  type WebFolderPatch,
   type WebShare,
   type WebShareContentRequest,
   type WebShareCreateRequest,
@@ -24,7 +30,7 @@ import {
   type WebShareMeta,
   type WebSharePatchRequest,
   type WebShareStarted,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { checkHost, refuseRedirect, sleepFor } from './remote.ts';
 
 type Fetch = typeof fetch;
@@ -32,7 +38,7 @@ type Fetch = typeof fetch;
 /** How a redirect from the service is refused (see `refuseRedirect`). */
 const REDIRECT_WORDS = {
   what: 'Requests to the share service',
-  fix: 'If the share service moved, set its new https address: open-artifact config set share.endpoint <https://…>.',
+  fix: 'If the share service moved, set its new https address: open-artifacts config set share.endpoint <https://…>.',
 };
 
 /**
@@ -45,10 +51,10 @@ export function checkShareEndpoint(raw: unknown): string {
   try {
     url = new URL(String(raw ?? '').trim());
   } catch {
-    throw new OpenArtifactError('invalid_argument', `Not a share service address: ${JSON.stringify(raw)}. Give it as https://host.example.com.`);
+    throw new OpenArtifactsError('invalid_argument', `Not a share service address: ${JSON.stringify(raw)}. Give it as https://host.example.com.`);
   }
   if (url.protocol === 'http:' && !isLoopbackHostName(url.hostname)) {
-    throw new OpenArtifactError('invalid_argument', `${url.origin}: the share service must use https (plain http only on this computer: localhost or a loopback address).`, {
+    throw new OpenArtifactsError('invalid_argument', `${url.origin}: the share service must use https (plain http only on this computer: localhost or a loopback address).`, {
       fix: 'Use its https address.',
     });
   }
@@ -97,7 +103,7 @@ function codeOfStatus(status: number): string {
 }
 
 /** The service's failure as an error with its code, its message and its extra fields. */
-async function serviceError(response: Response, what: string): Promise<OpenArtifactError> {
+async function serviceError(response: Response, what: string): Promise<OpenArtifactsError> {
   const body = (await response.json().catch(() => null)) as { error?: Record<string, unknown> } | null;
   const e = body?.error && typeof body.error === 'object' ? body.error : {};
   const code = typeof e.code === 'string' && e.code ? e.code : codeOfStatus(response.status);
@@ -112,12 +118,12 @@ async function serviceError(response: Response, what: string): Promise<OpenArtif
   if (strings(e.missing)) detail.missing = strings(e.missing)!;
   const retry = Number(response.headers.get('retry-after'));
   if (Number.isFinite(retry) && retry >= 0 && response.headers.has('retry-after')) detail.retry_after = retry;
-  return new OpenArtifactError(code, message, { status: response.status, current: detail });
+  return new OpenArtifactsError(code, message, { status: response.status, current: detail });
 }
 
 /** The detail an error from {@link WebShareClient} carries. */
 export function webShareDetail(error: unknown): WebShareErrorDetail {
-  const current = (error as OpenArtifactError | null)?.current;
+  const current = (error as OpenArtifactsError | null)?.current;
   return current && typeof current === 'object' ? (current as WebShareErrorDetail) : {};
 }
 
@@ -142,7 +148,7 @@ export class WebShareClient {
   private url(path: string): URL {
     const url = path.startsWith('/') ? new URL(`${WEB_SHARE_API_PREFIX}${path}`, this.endpoint) : new URL(path);
     if (url.origin !== new URL(this.endpoint).origin) {
-      throw new OpenArtifactError('invalid_request', `The share service gave an address on another host (${url.origin}): nothing was sent there.`);
+      throw new OpenArtifactsError('invalid_request', `The share service gave an address on another host (${url.origin}): nothing was sent there.`);
     }
     return url;
   }
@@ -168,8 +174,8 @@ export class WebShareClient {
         signal,
       });
     } catch (error) {
-      if (init.signal?.aborted) throw new OpenArtifactError('cancelled', 'Stopped.');
-      throw new OpenArtifactError('connect_failed', `${this.endpoint} is not reachable: ${(error as Error)?.message ?? error}`);
+      if (init.signal?.aborted) throw new OpenArtifactsError('cancelled', 'Stopped.');
+      throw new OpenArtifactsError('connect_failed', `${this.endpoint} is not reachable: ${(error as Error)?.message ?? error}`);
     }
     refuseRedirect(response, this.endpoint, REDIRECT_WORDS);
     if (response.status === 401 && token) this.o.signedOut?.();
@@ -254,12 +260,36 @@ export class WebShareClient {
   remove(id: string): Promise<void> {
     return this.done(`/shares/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
+
+  // ---- shared folders (`folder-shares.ts`) ----------------------------------------------------------------------
+
+  createFolder(request: WebFolderCreate): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(WEB_FOLDERS_PATH, { json: request });
+  }
+
+  getFolder(id: string): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`);
+  }
+
+  /** `PATCH`: title, description, home page (`null` clears the description or the home page). */
+  patchFolder(id: string, request: WebFolderPatch): Promise<{ folder: WebFolder }> {
+    return this.json<{ folder: WebFolder }>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`, { method: 'PATCH', json: request });
+  }
+
+  /** `PUT …/items`: the whole tree (subfolders and artifacts), replacing the one there. */
+  putFolderItems(id: string, request: WebFolderItemsPut): Promise<WebFolderChanged> {
+    return this.json<WebFolderChanged>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}/items`, { method: 'PUT', json: request });
+  }
+
+  deleteFolder(id: string): Promise<WebFolderChanged> {
+    return this.json<WebFolderChanged>(`${WEB_FOLDERS_PATH}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
 }
 
 /** The refusal of a call that needs the person signed in. */
-export function notSignedIn(endpoint: string): OpenArtifactError {
-  return new OpenArtifactError('unauthorized', `This computer is not signed in to the share service (${endpoint}).`, {
-    fix: 'The person signs in: open-artifact account login.',
+export function notSignedIn(endpoint: string): OpenArtifactsError {
+  return new OpenArtifactsError('unauthorized', `This computer is not signed in to the share service (${endpoint}).`, {
+    fix: 'The person signs in: open-artifacts account login.',
   });
 }
 
@@ -283,21 +313,21 @@ export async function pollShareDevice(client: WebShareClient, start: WebShareDev
   let interval = Math.max(50, start.interval * 1000);
   for (;;) {
     await sleep(interval, options.signal);
-    if (options.signal?.aborted) throw new OpenArtifactError('cancelled', 'The sign-in was given up.');
-    if (now() > deadline) throw new OpenArtifactError('expired', 'The sign-in code ran out before it was approved. Start again.');
+    if (options.signal?.aborted) throw new OpenArtifactsError('cancelled', 'The sign-in was given up.');
+    if (now() > deadline) throw new OpenArtifactsError('expired', 'The sign-in code ran out before it was approved. Start again.');
     try {
       const token = await client.deviceToken(start.device_code);
-      if (typeof token?.token !== 'string' || !token.token) throw new OpenArtifactError('server_failed', `${client.endpoint} answered the sign-in without a token.`);
+      if (typeof token?.token !== 'string' || !token.token) throw new OpenArtifactsError('server_failed', `${client.endpoint} answered the sign-in without a token.`);
       return token;
     } catch (error) {
-      const code = (error as OpenArtifactError).code;
+      const code = (error as OpenArtifactsError).code;
       if (code === 'authorization_pending' || code === 'connect_failed' || code === 'server_failed') continue;
       if (code === 'rate_limited') {
         interval += 5000;
         continue;
       }
-      if (code === 'expired') throw new OpenArtifactError('expired', 'The sign-in code ran out before it was approved. Start again.', { status: 410 });
-      if (code === 'denied') throw new OpenArtifactError('denied', 'The sign-in was refused in the browser.', { status: 403 });
+      if (code === 'expired') throw new OpenArtifactsError('expired', 'The sign-in code ran out before it was approved. Start again.', { status: 410 });
+      if (code === 'denied') throw new OpenArtifactsError('denied', 'The sign-in was refused in the browser.', { status: 403 });
       throw error;
     }
   }

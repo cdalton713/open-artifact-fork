@@ -14,7 +14,7 @@
  * - the artboard's style rules that apply to the copied elements.
  */
 
-import { escapeAttribute, escapeText, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { escapeAttribute, escapeText, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 
 const TID_ATTRIBUTE = 'data-dc-tpl';
 const SVG_NS = 'http://www.w3.org/2000/svg';

@@ -1,6 +1,6 @@
 /**
  * `stills <dir> --at <t1,t2,…> [--version id] [--ratio w:h] [--scale n] [--out dir] [--rough] [--json]`: PNG stills of a motion artifact, drawn as its export
- * draws them, by a headless Chrome or Chromium (`@open-artifact/motion-stage/stills`). The tools page it drives is
+ * draws them, by a headless Chrome or Chromium (`@openartifactsai/motion-stage/stills`). The tools page it drives is
  * built beside this command (`motion-tools.html`); run from source, it is built on the spot.
  */
 
@@ -8,8 +8,8 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isVersionId, RATIO_NAMES } from '@open-artifact/motion-core';
-import { STILLS_TOOLS_PAGE, StillsError, drawStills, parseStillScale, parseStillTimes, type StillsRequest } from '@open-artifact/motion-stage/stills';
+import { isVersionId, RATIO_NAMES } from '@openartifactsai/motion-core';
+import { STILLS_TOOLS_PAGE, StillsError, drawStills, parseStillScale, parseStillTimes, type StillsRequest } from '@openartifactsai/motion-stage/stills';
 
 export const STILLS_USAGE = 'stills <dir> --at <t1,t2,…> [--version id] [--ratio w:h] [--scale n] [--out dir] [--rough] [--json]';
 
@@ -51,7 +51,7 @@ async function toolsPage(): Promise<string> {
   const beside = join(dirname(fileURLToPath(import.meta.url)), STILLS_TOOLS_PAGE);
   if (existsSync(beside)) return readFile(beside, 'utf8');
   // A specifier the bundler leaves alone: the build (and esbuild with it) exists only in a checkout.
-  const build = '@open-artifact/motion-stage/build';
+  const build = '@openartifactsai/motion-stage/build';
   try {
     const { buildToolsPage } = (await import(build)) as { buildToolsPage(): Promise<string> };
     return await buildToolsPage();

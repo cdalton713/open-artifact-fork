@@ -5,9 +5,9 @@
  */
 
 import { create } from 'zustand';
-import { DASH_LOOK_PATH } from '@open-artifact/data-core';
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { DASH_LOOK_PATH } from '@openartifactsai/data-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { SAVED_LABEL } from '../drafts/words.ts';
 import {
   STYLE_TWEAK_KEYS,

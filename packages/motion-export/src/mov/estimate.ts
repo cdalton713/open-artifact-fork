@@ -1,5 +1,5 @@
-import { createMovWriter } from '@open-artifact/wasm-motion';
-import type { MovWriter } from '@open-artifact/wasm-motion';
+import { createMovWriter } from '@openartifactsai/wasm-motion';
+import type { MovWriter } from '@openartifactsai/wasm-motion';
 import { AUDIO_RENDER_MS_PER_SECOND } from '../estimate.ts';
 import type { ExportSurface } from '../gif/surface.ts';
 import type { MovPlan } from './plan.ts';

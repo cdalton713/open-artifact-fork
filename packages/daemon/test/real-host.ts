@@ -61,7 +61,7 @@ export interface RealHost {
 
 /** Starts the real host on a free port with a temporary data folder; `extra` adds settings (`OA_TYPES_PUBLISH`, …). */
 export async function startRealHost(extra: Record<string, string> = {}): Promise<RealHost> {
-  const hostDir = tempDir('open-artifact-host-');
+  const hostDir = tempDir('open-artifacts-host-');
   const assets = join(hostDir, 'assets');
   for (const type of ['whiteboard', 'docs']) {
     mkdirSync(join(assets, 'editors', type, 'assets'), { recursive: true });
@@ -72,8 +72,8 @@ export async function startRealHost(extra: Record<string, string> = {}): Promise
   const uiDir = join(hostDir, 'ui');
   mkdirSync(join(uiDir, 'shell'), { recursive: true });
   mkdirSync(join(uiDir, 'home'), { recursive: true });
-  writeFileSync(join(uiDir, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
-  writeFileSync(join(uiDir, 'home', 'index.html'), '<!doctype html><script>window.home=/*__OPEN_ARTIFACT_HOME__*/null;</script>');
+  writeFileSync(join(uiDir, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
+  writeFileSync(join(uiDir, 'home', 'index.html'), '<!doctype html><script>window.home=/*__OPEN_ARTIFACTS_HOME__*/null;</script>');
 
   const port = await freePort();
   const app = `http://localhost:${port}`;

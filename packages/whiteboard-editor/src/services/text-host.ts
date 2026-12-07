@@ -33,7 +33,7 @@ import {
   type NoteElement,
   type ShapeElement,
   type TextElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { setTextEditHost } from '../elements/edit.ts';
 import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { useBoard } from '../state/board.ts';

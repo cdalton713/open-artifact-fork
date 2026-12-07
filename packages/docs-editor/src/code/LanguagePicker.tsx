@@ -1,6 +1,6 @@
 /** The code block's language button and its filterable list: auto-detect, plain text and each language. */
-import { ChromePopover } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { ChromePopover } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { Check, ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useId, useMemo, useState } from 'react';
 import { filterLanguages, findLanguage } from './languages.ts';

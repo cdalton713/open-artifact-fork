@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { HistoryListing } from '@open-artifact/runtime/capabilities';
+import type { HistoryListing } from '@openartifactsai/runtime/capabilities';
 import { isTrackedPath } from '../src/history-host.ts';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 import { historyTracksOf } from '../src/types.ts';
@@ -44,7 +44,7 @@ describe('whiteboard db writes on the type server', () => {
   const list = async (page: string): Promise<HistoryListing> => (await (await fetch(new URL('_api/history', page))).json()) as HistoryListing;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-history-docs-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-history-docs-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html>');

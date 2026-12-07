@@ -13,7 +13,7 @@ import {
   type LaidItem,
   type LaidPart,
   type LaidXY,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';

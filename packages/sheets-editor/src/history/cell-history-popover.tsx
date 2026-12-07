@@ -6,7 +6,7 @@ import { Skeleton, SkeletonGroup } from '../kit/skeleton.tsx';
 import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
 import * as React from 'react';
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import {
   formatTimeOfDay,
   dayOfVersion,

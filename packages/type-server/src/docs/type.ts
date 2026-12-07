@@ -5,9 +5,9 @@
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { type DiskDoc, docFromDisk, shapeProblems } from '@open-artifact/docs-core';
+import { type DiskDoc, docFromDisk, shapeProblems } from '@openartifactsai/docs-core';
 import type { CheckFinding } from '../types.ts';
-import { DOC_DIR, DOC_FORMAT, MANIFEST_FILE, type Manifest, TABS_DIR, scaffoldDoc } from './store.ts';
+import { DOC_DIR, DOC_FORMAT, MANIFEST_FILE, type Manifest, TABS_DIR, isDocFormat, scaffoldDoc } from './store.ts';
 
 export const DOC_MARKER = MANIFEST_FILE;
 
@@ -54,7 +54,7 @@ export function checkDoc(files: ReadonlyMap<string, string>): CheckFinding[] {
   } catch (error) {
     return [{ file: MANIFEST_FILE, level: 'error', message: `${MANIFEST_FILE} is not JSON: ${(error as Error).message}` }];
   }
-  if (!isRecord(manifest) || manifest.format !== DOC_FORMAT || !isRecord(manifest.tabs)) {
+  if (!isRecord(manifest) || !isDocFormat(manifest.format) || !isRecord(manifest.tabs)) {
     return [{ file: MANIFEST_FILE, level: 'error', message: `${MANIFEST_FILE} is not a docs manifest (format "${DOC_FORMAT}", tabs).` }];
   }
   const tabs = Object.entries(manifest.tabs);

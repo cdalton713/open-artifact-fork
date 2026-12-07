@@ -1,4 +1,4 @@
-import type { ColumnId, Edit, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, Edit, RowId, SheetId } from '@openartifactsai/sheets-core';
 import { shownRowRunsBetween } from '../model/cell-blocks.ts';
 import { selectedArea, selectionOfArea, selectionAreaAndKind } from '../selection/model.ts';
 import { withNoEffects } from '../state/transitions.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { DEFAULT_ANTHROPIC_MODELS, DEFAULT_MODEL_BASE_URLS, type GrantAskEvent, type GrantChoice, type ModelsListResponse, type ShellBoot } from '@open-artifact/protocol';
+import { DEFAULT_ANTHROPIC_MODELS, DEFAULT_MODEL_BASE_URLS, type GrantAskEvent, type GrantChoice, type ModelsListResponse, type ShellBoot } from '@openartifactsai/protocol';
 import { createLibraryApi, parseLibraryEvent, type FetchLike } from '../src/lib/api.ts';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
 import {
@@ -272,16 +272,16 @@ describe('the add-a-model-source form', () => {
   it('saves with models.set, then reads back only what models.list shows', async () => {
     const view = { name: 'work', kind: 'openai', label: 'Work', baseUrl: 'https://api.openai.com/v1', host: 'api.openai.com', hasKey: true, keyHint: '1234', models: { default: 'gpt-5' }, allowModels: [] };
     const list: ModelsListResponse = { default: null, providers: [view as ModelsListResponse['providers'][number]], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
-    const { fetch, calls } = fakeFetch({ '/api/open-artifact.models.set': { body: {} }, '/api/open-artifact.models.list': { body: list } });
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const api = createLibraryApi({ fetch });
     const draft: SourceDraft = { ...emptyDraft('openai'), name: 'Work', apiKey: 'sk-abcdefgh1234', models: { default: 'gpt-5', quick: '', complex: '' } };
     const saved = await saveSource(api, draft, []);
     assert.equal(saved.key, 'work');
     assert.equal(savedKeyText(saved.view!), '••••1234');
-    assert.equal(calls[0]!.url, '/api/open-artifact.models.set');
+    assert.equal(calls[0]!.url, '/api/open-artifacts.models.set');
     assert.equal(calls[0]!.init?.method, 'POST');
     assert.equal(JSON.parse(String(calls[0]!.init?.body)).provider.apiKey, 'sk-abcdefgh1234');
-    assert.equal(calls[1]!.url, '/api/open-artifact.models.list');
+    assert.equal(calls[1]!.url, '/api/open-artifacts.models.list');
     assert.equal(String(calls[1]!.init?.body ?? '').includes('sk-'), false);
   });
 
@@ -305,7 +305,7 @@ describe('the add-a-model-source form', () => {
     assert.equal(draftOfView({ ...view, label: '', baseUrl: '' }).baseUrl, DEFAULT_MODEL_BASE_URLS.openai);
 
     const list: ModelsListResponse = { default: null, providers: [{ ...view, label: 'Team OpenAI' }], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
-    const { fetch, calls } = fakeFetch({ '/api/open-artifact.models.set': { body: {} }, '/api/open-artifact.models.list': { body: list } });
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const saved = await saveSource(createLibraryApi({ fetch }), renamed, ['work'], view);
     assert.equal(saved.key, 'work');
     assert.equal(saved.view?.label, 'Team OpenAI');
@@ -360,7 +360,7 @@ describe('permissions.request("sample"): the dialog without a call', () => {
 describe('the sample routes and events', () => {
   it('reads and writes the eight routes', async () => {
     const routes = ['models.list', 'models.set', 'models.remove', 'models.test', 'grants.list', 'grants.answer', 'grants.revoke', 'usage.summary'];
-    const { fetch, calls } = fakeFetch(Object.fromEntries(routes.map((r) => [`/api/open-artifact.${r}`, { body: { ok: true, message: 'ok', providers: [], artifacts: [], grants: {} } }])));
+    const { fetch, calls } = fakeFetch(Object.fromEntries(routes.map((r) => [`/api/open-artifacts.${r}`, { body: { ok: true, message: 'ok', providers: [], artifacts: [], grants: {} } }])));
     const api = createLibraryApi({ fetch });
     await api.modelsList();
     await api.modelsSet({ limits: { perArtifactPerHour: 10 } });
@@ -371,14 +371,14 @@ describe('the sample routes and events', () => {
     await api.grantsRevoke({ scope: 'type', typeId: 'sheets' });
     await api.usageSummary();
     assert.deepEqual(calls.map((c) => [c.url, c.init?.method ?? 'GET']), [
-      ['/api/open-artifact.models.list', 'GET'],
-      ['/api/open-artifact.models.set', 'POST'],
-      ['/api/open-artifact.models.remove', 'POST'],
-      ['/api/open-artifact.models.test', 'POST'],
-      ['/api/open-artifact.grants.list?id=art_1', 'GET'],
-      ['/api/open-artifact.grants.answer', 'POST'],
-      ['/api/open-artifact.grants.revoke', 'POST'],
-      ['/api/open-artifact.usage.summary', 'GET'],
+      ['/api/open-artifacts.models.list', 'GET'],
+      ['/api/open-artifacts.models.set', 'POST'],
+      ['/api/open-artifacts.models.remove', 'POST'],
+      ['/api/open-artifacts.models.test', 'POST'],
+      ['/api/open-artifacts.grants.list?id=art_1', 'GET'],
+      ['/api/open-artifacts.grants.answer', 'POST'],
+      ['/api/open-artifacts.grants.revoke', 'POST'],
+      ['/api/open-artifacts.usage.summary', 'GET'],
     ]);
     assert.deepEqual(JSON.parse(String(calls[2]!.init?.body)), { name: 'work' });
   });

@@ -1,21 +1,21 @@
 /**
  * Live presence on the design: the Design adapter of the shared presence
- * controller (`@open-artifact/editor-kit`, presence.ts). This page publishes one `design` key
+ * controller (`@openartifactsai/editor-kit`, presence.ts). This page publishes one `design` key
  * (merged with the `viewContext` key `services/agent.ts` publishes): its
  * page, selection and the artboard it edits, plus the pointer the shared
  * controller adds. Peers' values are checked and clipped in
  * {@link parseDesignPresence}.
  */
 
-import { useCapability } from '@open-artifact/runtime';
-import { PRESENCE_LIST_MAX, createPresence, peerValue, type PeerView } from '@open-artifact/editor-kit';
+import { useCapability } from '@openartifactsai/runtime';
+import { PRESENCE_LIST_MAX, createPresence, peerValue, type PeerView } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
 import { toWorld, useView } from '../state/view.ts';
 import { liveCamera } from './engine.ts';
 import { projectPath, session } from './session.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
 
-export { AGENT_COLOR, AGENT_SHOWN_MS, PEER_COLORS, peerColor, peerViews } from '@open-artifact/editor-kit';
+export { AGENT_COLOR, AGENT_SHOWN_MS, PEER_COLORS, peerColor, peerViews } from '@openartifactsai/editor-kit';
 
 /** What a page publishes under `design` (besides `cursor`). */
 export interface DesignPresence {

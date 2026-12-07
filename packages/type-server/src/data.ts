@@ -1,6 +1,6 @@
 /**
  * The Data type as the server sees it: a db-backed type whose content is the
- * documents under `db/` (see `@open-artifact/data-core`).
+ * documents under `db/` (see `@openartifactsai/data-core`).
  *
  * ```
  * db/dash/meta.json          {title, lang}                 the marker
@@ -37,9 +37,9 @@ import {
   type LiveSnapshotStatus,
   type McpToolResult,
   type UnknownRecord,
-} from '@open-artifact/data-core';
-import type { DataRefreshResult } from '@open-artifact/protocol';
-import { DOC_MAX_BYTES, mergePatch, splitPath } from '@open-artifact/server-sdk/db';
+} from '@openartifactsai/data-core';
+import type { DataRefreshResult } from '@openartifactsai/protocol';
+import { DOC_MAX_BYTES, mergePatch, splitPath } from '@openartifactsai/server-sdk/db';
 import type { CheckFinding, WriteRefusal } from './types.ts';
 
 /** The marker file, relative to the content folder (`db/`). */
@@ -145,7 +145,7 @@ const toolErrorText = (result: McpToolResult): string => {
 };
 
 /**
- * Takes the dashboard's live-data snapshot on this computer (the daemon's `open-artifact.data.refresh`): runs each
+ * Takes the dashboard's live-data snapshot on this computer (the daemon's `open-artifacts.data.refresh`): runs each
  * live query not kept local (`"snapshot": false`) at the stored filters through the owner's connectors, and keeps each
  * answer as its own document under `data/live/answers/` (see data-core's `live-snapshot.ts`). Each query is written
  * on its own, so one that fails, or whose answer is over the document limit, fails by name and keeps its last

@@ -1,6 +1,6 @@
 /** After an edit retires one option, a toast says so and offers to bring it back. */
-import type { DocEnum } from '@open-artifact/runtime/doc-api';
-import { toast } from '@open-artifact/ui';
+import type { DocEnum } from '@openartifactsai/runtime/doc-api';
+import { toast } from '@openartifactsai/ui';
 import { getDocs } from '../app/store.ts';
 import { saveDropdown } from './dropdown-calls.ts';
 import { retiredByEdit, toastOptionName } from './dropdown-model.ts';

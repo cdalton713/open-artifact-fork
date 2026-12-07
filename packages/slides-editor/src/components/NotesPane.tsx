@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { LIMITS, setNotes } from '@open-artifact/slides-core';
-import { isComposingKey } from '@open-artifact/ui';
+import { LIMITS, setNotes } from '@openartifactsai/slides-core';
+import { isComposingKey } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { changeSlide, editableEntry } from '../services/commands.ts';
 

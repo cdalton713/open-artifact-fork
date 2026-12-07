@@ -18,7 +18,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AGENT_AUTHOR, CommentStore, TEXT_MAX, agentView, type Thread } from '@open-artifact/server-sdk/comments';
+import { AGENT_AUTHOR, CommentStore, TEXT_MAX, agentView, type Thread } from '@openartifactsai/server-sdk/comments';
 import { CommentTargetError, docCommentTarget } from './docs/comment-target.ts';
 import { detectType } from './server.ts';
 import { TYPES } from './types.ts';
@@ -46,7 +46,7 @@ async function commentsRoot(dir: string | undefined): Promise<{ root: string; ty
 }
 
 /** The command line that runs this CLI with the given arguments, for hints. */
-const hint = (...args: string[]): string => `open-artifact-type-server ${args.map((a) => (/^[\w./<>@:-]+$/.test(a) ? a : JSON.stringify(a))).join(' ')}`;
+const hint = (...args: string[]): string => `open-artifacts-type-server ${args.map((a) => (/^[\w./<>@:-]+$/.test(a) ? a : JSON.stringify(a))).join(' ')}`;
 
 /** Where a thread is, for people: its label, and the slide or file when the location names one. */
 function whereOf(thread: Thread): string {

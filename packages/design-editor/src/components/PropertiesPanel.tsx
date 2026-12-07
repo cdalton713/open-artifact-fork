@@ -60,11 +60,11 @@ import {
   type PropSpec,
   type StylePatch,
   type TemplateModel,
-} from '@open-artifact/dc';
-import { cleanNoteCss, isLockedObject, noteCssValue, NOTE_COLORS, type BoardEntry, type CanvasNote, type NoteSize } from '@open-artifact/design-core';
+} from '@openartifactsai/dc';
+import { cleanNoteCss, isLockedObject, noteCssValue, NOTE_COLORS, type BoardEntry, type CanvasNote, type NoteSize } from '@openartifactsai/design-core';
 import { LOCK_ATTRIBUTE, LOCKED_REASON } from '../lib/locks.ts';
 import { useLockedWhy } from '../services/locks.ts';
-import { GradientEditor, SliderInput, SwitchInput, cn, isComposingKey, toast, type SliderLook } from '@open-artifact/ui';
+import { GradientEditor, SliderInput, SwitchInput, cn, isComposingKey, toast, type SliderLook } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
@@ -82,8 +82,8 @@ import { isPathNote, NOTE_PALETTE, noteStroke } from '../lib/notes.ts';
 import { NOTE_SIZE_PRESETS } from '../lib/note-style.ts';
 import { noteRect } from '../lib/scene.ts';
 import { describeElement, detailOf, selectorOf } from '../lib/outline.ts';
-import { MOD } from '@open-artifact/editor-kit';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { MOD } from '@openartifactsai/editor-kit';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { GuideInspector } from './LayoutGuides.tsx';
 import { Outline } from './Outline.tsx';
 import { isFontAvailable } from '../lib/fonts.ts';

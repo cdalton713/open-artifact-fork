@@ -3,9 +3,9 @@
  * get to fit, which plate it is drawn on, and which scene and second of it the film shows. Pure.
  */
 
-import { contrastRatio, readableInk, sceneKeyOrIndex } from '@open-artifact/motion-core';
+import { contrastRatio, readableInk, sceneKeyOrIndex } from '@openartifactsai/motion-core';
 
-export { titleBox, titleEdge } from '@open-artifact/motion-core';
+export { titleBox, titleEdge } from '@openartifactsai/motion-core';
 
 /** Each step down a title takes while its words are too tall for the frame. */
 export const FIT_STEP = 0.92;

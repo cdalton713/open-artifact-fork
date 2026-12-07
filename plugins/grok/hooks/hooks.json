@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs", "hook", "SessionStart", "--harness", "grok"],
+            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "hook", "SessionStart", "--harness", "grok"],
             "timeout": 30
           }
         ]
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs", "hook", "PostToolUse", "--harness", "grok"],
+            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "hook", "PostToolUse", "--harness", "grok"],
             "timeout": 30
           }
         ]
@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs", "hook", "Stop", "--harness", "grok"],
+            "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "hook", "Stop", "--harness", "grok"],
             "timeout": 30
           }
         ]

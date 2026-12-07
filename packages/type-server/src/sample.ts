@@ -2,16 +2,16 @@
  * The editor's `sample` routes (`_api/sample`, `_api/sample/tool`, `_api/sample/limits`, `_api/sample/state`): what a
  * built-in editor's `use("sample")` calls, relayed to the daemon's Type API as `runtime: 'editor'`.
  *
- * The checks and the relay are frame-host's own (`@open-artifact/server-sdk/frame/sample-relay`), so a call is held to
+ * The checks and the relay are frame-host's own (`@openartifactsai/server-sdk/frame/sample-relay`), so a call is held to
  * the same limits whether a page or an editor makes it. Editors send no images. The routes are the owner's, on this
  * computer: the server refuses them to guests and when a cloud host embeds it.
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { OpenArtifactError, type SampleError, type SampleLimits, type TypeApiSampleRequest } from '@open-artifact/protocol';
-import type { TypeApi } from '@open-artifact/server-sdk/daemon';
-import { SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleLine } from '@open-artifact/server-sdk/frame/sample-relay';
-import { API } from '@open-artifact/runtime/http-api';
+import { OpenArtifactsError, type SampleError, type SampleLimits, type TypeApiSampleRequest } from '@openartifactsai/protocol';
+import type { TypeApi } from '@openartifactsai/server-sdk/daemon';
+import { SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleLine } from '@openartifactsai/server-sdk/frame/sample-relay';
+import { API } from '@openartifactsai/runtime/http-api';
 import { HttpError, readJson, sendJson } from './http.ts';
 
 /** What of the Type API client the routes use. */
@@ -34,9 +34,9 @@ export function sampleApiOf(daemon: unknown): SampleApi | null {
 
 /** A thrown Type API failure as a sample failure: an older daemon has no such route. */
 function failureOf(error: unknown): SampleError {
-  const code = error instanceof OpenArtifactError ? error.code : (error as { code?: unknown } | null)?.code;
+  const code = error instanceof OpenArtifactsError ? error.code : (error as { code?: unknown } | null)?.code;
   const message = (error as Error)?.message ?? String(error);
-  if (code === 'not_found') return sampleError('capability_removed', `This computer's Open Artifact does not serve sample to editors (${message}).`);
+  if (code === 'not_found') return sampleError('capability_removed', `This computer's Open Artifacts does not serve sample to editors (${message}).`);
   return sampleError('upstream_error', message);
 }
 

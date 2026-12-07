@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDcDocument, parseTemplate } from '@open-artifact/dc';
+import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
 import { applyOp, replayOps, type BoardOp } from '../src/lib/ops.ts';
 import { useDocument } from '../src/state/document.ts';
 import { freeBoardName, frameDocument, newBoardSource } from '../src/lib/frame.ts';

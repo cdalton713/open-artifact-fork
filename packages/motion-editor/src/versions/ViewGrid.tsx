@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { Ellipsis, Minus, Plus } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { isComposingKey, Menu, MenuItem, MenuSeparator } from '@open-artifact/ui';
-import { sameFilmView, shapeIdOfSize, type FilmView } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { isComposingKey, Menu, MenuItem, MenuSeparator } from '@openartifactsai/ui';
+import { sameFilmView, shapeIdOfSize, type FilmView } from '@openartifactsai/motion-core';
 import { filmSource, storedFilmDocuments } from '../host/live-film.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

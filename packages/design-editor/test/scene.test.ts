@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardEntry, CanvasNote } from '@open-artifact/design-core';
+import type { BoardEntry, CanvasNote } from '@openartifactsai/design-core';
 import { boardItem, boardItemId, fromEngineCamera, itemTarget, noteItem, noteItemId, noteRect, smallSnapshot, snapshotScale, toEngineCamera } from '../src/lib/scene.ts';
 
 const entry: BoardEntry = { x: 100, y: 50, w: 1280, h: 800 } as BoardEntry;

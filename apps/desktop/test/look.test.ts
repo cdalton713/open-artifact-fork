@@ -1,4 +1,4 @@
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { replyValue } from './lib/assertions.ts';
 import type { Page as TestPage } from './lib/cdp.ts';
@@ -67,7 +67,7 @@ describe('language, look and thumbnails', () => {
     assert.equal(look.theme, 'dark');
     assert.equal(look.platform, process.platform);
     assert.equal(look.lang, 'zh-CN');
-    assert.deepEqual(look.nav, ['新建', '搜索', '作品库']);
+    assert.deepEqual(look.nav, ['新建', '搜索', '作品库', 'Agent 插件']);
     assert.equal(look.home, '作品库');
     assert.equal(look.bg, 'rgb(28, 28, 30)');
     assert.equal(look.pageTheme, 'dark');

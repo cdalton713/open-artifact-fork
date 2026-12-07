@@ -3,8 +3,8 @@
  * changes a person typed, and where the lane may move a line to.
  */
 
-import type { VoiceoverLine } from '@open-artifact/motion-audio';
-import type { FilmSeconds, PlaySeconds, VoiceoverChange } from '@open-artifact/motion-core';
+import type { VoiceoverLine } from '@openartifactsai/motion-audio';
+import type { FilmSeconds, PlaySeconds, VoiceoverChange } from '@openartifactsai/motion-core';
 import { MOVE_NOT_WRITTEN, MOVE_STALE, moveRedoOff, moveUndoOff } from './words.ts';
 
 /** A line on the lane may not come nearer the line before or after it than this (seconds). */

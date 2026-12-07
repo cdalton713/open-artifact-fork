@@ -4,7 +4,7 @@ import { Button } from '../../kit/button.tsx';
 import { FieldRoot } from '../../kit/field.tsx';
 import { TextInput } from '../../kit/text-input.tsx';
 import { TooltipGroup } from '../../kit/tooltip.tsx';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import {
   PANE_START_ATTRIBUTE,
   PaneRow,
@@ -71,7 +71,7 @@ export function NamedRangeForm({ form, limits, nameRef, onAct }: NamedRangeFormP
   let isNameRefused = refused !== null && !isAddressRefused;
   let refusalNote = <PaneRowNote id={noteId} isRefusal>{refusalText}</PaneRowNote>;
   let onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isComposingKey(event)) return event.stopPropagation();
+    if (isComposingKey(event.nativeEvent)) return event.stopPropagation();
     if (event.key === 'Enter') {
       event.preventDefault();
       if (canBeSaved)

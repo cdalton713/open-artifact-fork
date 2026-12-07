@@ -4,7 +4,7 @@
   "agentName": "Pi",
   "level": "L3",
   "entry": "harness-api",
-  "plugin": "pi-open-artifact",
+  "plugin": "pi-open-artifacts",
   "sessionEnv": "PI_SESSION_ID",
   "markers": [
     "PI_CODING_AGENT",
@@ -19,7 +19,7 @@
     "tools": "native",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     },
     "wake": {

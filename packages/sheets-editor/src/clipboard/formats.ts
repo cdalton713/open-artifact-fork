@@ -1,4 +1,4 @@
-import type { Mark } from '@open-artifact/sheets-core';
+import type { Mark } from '@openartifactsai/sheets-core';
 import type { LinkPart } from '../grid/grid-drawing.tsx';
 import type { CellPosition } from '../selection/model.ts';
 import type { ClipboardContent, ValuesOfCopiedCells } from '../state/controller.ts';

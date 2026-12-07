@@ -2,14 +2,14 @@
 import { randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { OpenArtifactError } from './errors.ts';
+import { OpenArtifactsError } from './errors.ts';
 
 function includesPath(root: string, target: string): boolean {
   const path = relative(root, target);
   return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
 }
 
-const forbidden = () => new OpenArtifactError('not_granted', 'File is outside the authorized workspace.', { status: 403 });
+const forbidden = () => new OpenArtifactsError('not_granted', 'File is outside the authorized workspace.', { status: 403 });
 
 export interface WorkspaceDirectoryIdentity {
   root: string;

@@ -11,13 +11,13 @@
  *   the viewer wrote both survive. Two different edits of the same field are
  *   a conflict.
  * - Any other text file: line by line (`mergeLines` from
- *   `@open-artifact/editor-kit`). Changes to different lines merge, even
+ *   `@openartifactsai/editor-kit`). Changes to different lines merge, even
  *   adjacent ones; changes to the same lines conflict.
  *
  * A conflict is never resolved silently: the caller shows the conflict bar.
  */
 
-import { mergeLines } from '@open-artifact/editor-kit';
+import { mergeLines } from '@openartifactsai/editor-kit';
 
 type Json = Record<string, unknown>;
 

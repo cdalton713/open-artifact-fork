@@ -3,9 +3,10 @@
  * Mod-F6, Alt-F10) goes to the bar of what the cursor is in, or the page's bar, and from any bar F6 comes back.
  */
 import type { EditorView } from 'prosemirror-view';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 
-const PAGE_BAR = '[role="toolbar"][aria-label="Page"]';
+/** The page's bars: the toolbar at its foot (or a phone's bar), else the cards at its top. */
+const PAGE_BARS = ['[role="toolbar"][aria-label="Page"]', '[data-doc-page-card]'];
 /** Bars over the text that keep Escape for themselves. */
 const COVERING_BARS = ['[data-selbar]', '[data-image-bar]', '[role="toolbar"][aria-label="Cell actions"]'];
 /** A block's own bar sits beside it: F6 reaches it, Escape still goes to the page's bar. */
@@ -28,6 +29,10 @@ function focusFirstControl(bar: Element | null): boolean {
   return true;
 }
 
+function focusPageBar(doc: Document): boolean {
+  return PAGE_BARS.some(selector => [...doc.querySelectorAll<HTMLElement>(selector)].some(bar => shown(bar) && focusFirstControl(bar)));
+}
+
 function cursorBar(doc: Document): HTMLElement | null {
   // A page can hold several of a kind (one table of contents' bar shows, the others' don't).
   for (const selector of CURSOR_BARS) {
@@ -44,7 +49,7 @@ const OVER_TEXT = [...COVERING_BARS, '[role="menu"]', '[role="listbox"]', '[role
 export function leaveText(view: EditorView): boolean {
   const doc = view.dom.ownerDocument;
   if ([...doc.querySelectorAll<HTMLElement>(OVER_TEXT)].some(shown)) return false;
-  return focusFirstControl(doc.querySelector(PAGE_BAR));
+  return focusPageBar(doc);
 }
 
 /** Listens for the bar keys while `view` is drawn; the returned function stops it. */
@@ -56,7 +61,7 @@ export function focusKeys(view: EditorView): () => void {
     const inText = !!target && view.dom.contains(target);
     if (!isBarKey(event)) return;
     if (inText) {
-      if (focusFirstControl(cursorBar(doc)) || focusFirstControl(doc.querySelector(PAGE_BAR))) event.preventDefault();
+      if (focusFirstControl(cursorBar(doc)) || focusPageBar(doc)) event.preventDefault();
       return;
     }
     if (target instanceof Element && target.closest('[role="toolbar"]')) {

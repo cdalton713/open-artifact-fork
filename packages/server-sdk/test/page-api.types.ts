@@ -1,6 +1,6 @@
 // Compile these as an SDK consumer, through the exported paths.
-import type { default as load, at } from '@open-artifact/server-sdk/frame/imports';
-import type { FramePageRuntime, FrameDbError, FrameDocSnapshot, FrameDocumentChange } from '@open-artifact/server-sdk/frame/page-api';
+import type { default as load, at } from '@openartifactsai/server-sdk/frame/imports';
+import type { FramePageRuntime, FrameDbError, FrameDocSnapshot, FrameDocumentChange } from '@openartifactsai/server-sdk/frame/page-api';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Expect<T extends true> = T;

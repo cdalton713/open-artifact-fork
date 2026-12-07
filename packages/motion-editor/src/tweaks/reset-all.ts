@@ -4,9 +4,9 @@
  * left as it is now.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { HAND_TITLES_MODULE, RECOLORED_MODULE, RECUT_MODULE, REFACED_MODULE, RETOUCHED_MODULE, RETYPED_MODULE } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { HAND_TITLES_MODULE, RECOLORED_MODULE, RECUT_MODULE, REFACED_MODULE, RETOUCHED_MODULE, RETYPED_MODULE } from '@openartifactsai/motion-core';
 import { pushUndo } from '../engine/undo.ts';
 import { recordText, writeRecord } from './record-documents.ts';
 import * as words from './words.ts';

@@ -23,7 +23,7 @@ import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 
 const T = { timeout: 300000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'data', 'sales-and-signups');
 const OWNER_KEY = `owner-${randomBytes(12).toString('hex')}`;
 const SIGNING_KEY = randomBytes(32).toString('hex');
@@ -66,7 +66,7 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
       port: ctx.port,
       state: ctx.state,
       vars: { OA_APP_ORIGIN: ctx.app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${ctx.port}`, OA_SIGNING_KEYS: SIGNING_KEY, OA_OWNER_KEY: OWNER_KEY },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
     ctx.owner = await launch();
   });
@@ -97,16 +97,16 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
     const port = await freePort();
     const env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: home,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_LINK_RETRY_MS: '200',
-      OPEN_ARTIFACT_HARNESS: 'cli',
-      OPEN_ARTIFACT_SESSION: 'e2e-cf-data',
-      OPEN_ARTIFACT_CONNECTORS: writeTestConnectors(path.join(home, 'connectors')),
+      OPEN_ARTIFACTS_HOME: home,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_LINK_RETRY_MS: '200',
+      OPEN_ARTIFACTS_HARNESS: 'cli',
+      OPEN_ARTIFACTS_SESSION: 'e2e-cf-data',
+      OPEN_ARTIFACTS_CONNECTORS: writeTestConnectors(path.join(home, 'connectors')),
       SALES_MCP_BONUS_FILE: bonus,
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_PUBLISH']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_PUBLISH']) delete env[name];
     let log = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(port)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (log += chunk));
@@ -142,14 +142,14 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
 
     const folder = path.join(workspace, 'sales-and-signups');
     fs.cpSync(SAMPLE, folder, { recursive: true, filter: src => !/[\\/](_agent|history|data)([\\/]|$)/.test(src.slice(SAMPLE.length)) });
-    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifact://type/data' })]);
+    const adopted = await cli(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifacts://type/data' })]);
     assert.equal(adopted.code, 0, adopted.stdout + adopted.stderr);
     const id = /art_[0-9a-z]+/.exec(JSON.parse(adopted.stdout).url)?.[0];
     const published = await cli(['publish', folder]);
     assert.equal(published.code, 0, published.stderr);
     assert.match(published.stdout, /^Its live data was not published: /m);
     const daemonState = JSON.parse(fs.readFileSync(path.join(home, 'daemon.json'), 'utf8'));
-    const confirmed = await fetch(`${daemonState.url}/api/open-artifact.artifacts.data`, {
+    const confirmed = await fetch(`${daemonState.url}/api/open-artifacts.artifacts.data`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${daemonState.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, publish: true }),

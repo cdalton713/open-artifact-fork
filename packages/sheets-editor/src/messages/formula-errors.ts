@@ -1,4 +1,4 @@
-import type { ErrorValue } from '@open-artifact/sheets-core';
+import type { ErrorValue } from '@openartifactsai/sheets-core';
 import { translateMessage, localeForSheetFormatting } from '../i18n/messages.ts';
 
 /** Why a cell shows its error, in terms short enough to tell in a sentence. */

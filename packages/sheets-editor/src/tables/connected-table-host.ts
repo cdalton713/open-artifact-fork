@@ -1,5 +1,5 @@
-import type { AgentStatus, SheetCapability } from '@open-artifact/runtime/capabilities';
-import type { SheetFrame, SheetSendResponse } from '@open-artifact/runtime/sheet-api';
+import type { AgentStatus, SheetCapability } from '@openartifactsai/runtime/capabilities';
+import type { SheetFrame, SheetSendResponse } from '@openartifactsai/runtime/sheet-api';
 import type { CallOfAConnectedTable } from '../model/workbook.ts';
 
 /**

@@ -56,7 +56,7 @@ import type {
   RuleInIds,
   SheetId,
   Test,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { PageState } from '../../state/initial-state.ts';
 import type { PageTransition } from '../../state/transitions.ts';
 import type { WorkbookReads } from '../../model/workbook.ts';

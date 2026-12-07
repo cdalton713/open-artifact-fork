@@ -5,14 +5,16 @@ import type { InstallApp, WindowProps, WordsProps } from './types.ts';
 // to change their order; the ones that do not fit go into the list behind ▾. A tab's right-click menu has Install as
 // App… and the Close items. Its empty part moves the window.
 //
-// "+" opens a menu: New, one line per installed type (picking one makes it at once, with no name, and opens it), then
-// the artifacts made for the same project as the tab in front that are not open (or, with none, the ones opened last).
+// "+" opens a menu: New, one line per installed type (picking one makes it at once, with no name, and opens it), Import
+// from link (the home page's dialog, over the library), then the artifacts made for the same project as the tab in
+// front that are not open (or, with none, the ones opened last).
 //
 // The row is the UI kit's TabStrip (styled by ui.css). Its menus drop below the bar, where the view of the tab in front is drawn: `onPopupChange` tells the window's page,
 // which hides the view while one is open.
-import { ArtifactsIcon, TypeIcon, typeStyle, usePage, type PageArtifact } from '@open-artifact/library-page';
-import { TabStrip, type TabStripMenuItem, type TabStripTab, type TabStripWords } from '@open-artifact/ui/tab-strip';
+import { ArtifactsIcon, TypeIcon, typeStyle, usePage, type PageArtifact } from '@openartifactsai/library-page';
+import { TabStrip, type TabStripMenuItem, type TabStripTab, type TabStripWords } from '@openartifactsai/ui/tab-strip';
 import { useMemo } from 'react';
+import { FolderIcon, LinkIcon } from './icons.tsx';
 import { WindowControls } from './Sidebar.tsx';
 import { typeName } from './words.ts';
 
@@ -69,9 +71,11 @@ export function TabBar({
   state,
   platform,
   onCreate,
+  onImport,
+  onNewFolder,
   onInstallApp,
   onPopupChange,
-}: WindowProps & { onCreate(type: string): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
+}: WindowProps & { onCreate(type: string): void; onImport(): void; onNewFolder(): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const types = usePage((s) => s.types);
   const collapsed = !!state.sidebarCollapsed;
@@ -126,7 +130,10 @@ export function TabBar({
   const relatedHeading = sameProject.length ? t('tabs.related') : t('tabs.recent');
   const related = sameProject.length ? sameProject : closed;
   const newMenu: TabStripMenuItem[] = [
-    ...(newTypes.length ? [{ heading: t('tabs.newHeading') }] : []),
+    { heading: t('tabs.newHeading') },
+    // A library folder first, as the library page's New has it: made where the library is, in the page's own dialog.
+    { key: 'new-folder', label: t('folder.entry'), icon: <FolderIcon />, testId: 'tab-new-folder', opensDialog: true, onSelect: onNewFolder },
+    ...(newTypes.length ? ['separator' as const] : []),
     ...newTypes.map(
       ({ tile }): TabStripMenuItem => ({
         key: `new:${tile.id}`,
@@ -136,7 +143,9 @@ export function TabBar({
         onSelect: () => onCreate(tile.id),
       }),
     ),
-    ...(newTypes.length && related.length ? ['separator' as const] : []),
+    ...(newTypes.length ? ['separator' as const] : []),
+    { key: 'import-link', label: t('tabs.importLink'), icon: <LinkIcon />, testId: 'tab-import-link', opensDialog: true, onSelect: onImport },
+    ...(related.length ? ['separator' as const] : []),
     ...(related.length ? [{ heading: relatedHeading }] : []),
     ...related.slice(0, RELATED_MAX).map(
       (a): TabStripMenuItem => ({
@@ -168,7 +177,7 @@ export function TabBar({
         onReorder={(id, index) => void window.desktop.move(id, index - 1)}
         newMenu={newMenu}
         newTestId="tab-new"
-        menuItems={(tab) => [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }]}
+        menuItems={(tab) => (onInstallApp ? [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }] : [])}
         onPopupChange={onPopupChange}
       />
       <span id="connection" role="status" aria-live="polite" data-connected={String(!!state.connected)}>

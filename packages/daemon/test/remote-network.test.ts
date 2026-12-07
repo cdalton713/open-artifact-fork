@@ -1,6 +1,6 @@
 /**
  * Where a daemon may send its Link token: `checkHost`'s plain-http rule and its override (`--insecure-http`,
- * `OPEN_ARTIFACT_REMOTE_INSECURE_HTTP`), the loud warning the override earns, the preset's flag staying with its
+ * `OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP`), the loud warning the override earns, the preset's flag staying with its
  * address, the warning for a `preset.json` others can read, and that no token-bearing Link request follows a redirect
  * (`fetch` would resend a 307/308 body, refresh token included, to a host nobody judged).
  */
@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { readPreset } from '../src/preset.ts';
 import { LinkClient, RemotesFile, checkHost, insecureOrigin, insecureWarning, linkDevice, linkToken } from '../src/remote.ts';
 
@@ -65,11 +65,11 @@ afterEach(() => rmSync(presetFile, { force: true }));
 
 test('plain http to a public host only with the override, and then with a loud warning', () => {
   for (const bad of ['http://artifacts.example.com', 'http://8.8.8.8:4900', 'http://100.64.0.1', 'http://10.0.0.1.evil.com', 'http://localhost.evil.com', 'http://evil.com#@10.0.0.1', 'http://8.8.8.8.10.0.0.1.nip.io']) {
-    assert.throws(() => checkHost(bad), (error: OpenArtifactError) => error.code === 'invalid_argument' && /insecure-http/.test(error.fix ?? ''), bad);
+    assert.throws(() => checkHost(bad), (error: OpenArtifactsError) => error.code === 'invalid_argument' && /insecure-http/.test(error.fix ?? ''), bad);
   }
   // `http://10.0.0.1@evil.com` is refused by the rule (the host is evil.com), and its user info on top.
-  assert.throws(() => checkHost('http://10.0.0.1@evil.com/'), (error: OpenArtifactError) => /must use https/.test(error.message));
-  assert.throws(() => checkHost('https://10.0.0.1@evil.com/'), (error: OpenArtifactError) => /user name or password/.test(error.message));
+  assert.throws(() => checkHost('http://10.0.0.1@evil.com/'), (error: OpenArtifactsError) => /must use https/.test(error.message));
+  assert.throws(() => checkHost('https://10.0.0.1@evil.com/'), (error: OpenArtifactsError) => /user name or password/.test(error.message));
   // The URL standard reads these as 10.0.0.1: allowed, and kept as the address fetch will use.
   assert.equal(checkHost('http://0x0a.0.0.1:4900'), 'http://10.0.0.1:4900');
   assert.equal(checkHost('http://167772161'), 'http://10.0.0.1');
@@ -87,32 +87,32 @@ test('plain http to a public host only with the override, and then with a loud w
 });
 
 test('the preset\'s insecure-http flag stays with the address it came with', () => {
-  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACT_REMOTE: 'http://oa.example.com', OPEN_ARTIFACT_REMOTE_INSECURE_HTTP: '1' }), { mode: 0o600 });
+  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACTS_REMOTE: 'http://oa.example.com', OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP: '1' }), { mode: 0o600 });
   // The file's own address: its flag applies.
   assert.deepEqual(readPreset({}), { remote: 'http://oa.example.com', insecureHttp: true });
   // An address from the environment does not inherit the file's flag ...
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_REMOTE: 'http://other.example.com' }), { remote: 'http://other.example.com' });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_REMOTE: 'http://other.example.com' }), { remote: 'http://other.example.com' });
   // ... unless the environment says so itself.
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_REMOTE: 'http://other.example.com', OPEN_ARTIFACT_REMOTE_INSECURE_HTTP: 'yes' }), { remote: 'http://other.example.com', insecureHttp: true });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_REMOTE: 'http://other.example.com', OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP: 'yes' }), { remote: 'http://other.example.com', insecureHttp: true });
 });
 
 test('a value an app left as a ${…} placeholder counts as unset', () => {
   // What Cursor hands the MCP server for an unset plugin variable or `${env:NAME}`.
   assert.deepEqual(
     readPreset({
-      OPEN_ARTIFACT_PLUGIN_REMOTE: '${OPEN_ARTIFACT_SERVER}',
-      OPEN_ARTIFACT_REMOTE: '${env:OPEN_ARTIFACT_REMOTE}',
-      OPEN_ARTIFACT_REMOTE_TOKEN: '${env:OPEN_ARTIFACT_REMOTE_TOKEN}',
-      OPEN_ARTIFACT_PUBLISH: '${env:OPEN_ARTIFACT_PUBLISH}',
-      OPEN_ARTIFACT_REMOTE_INSECURE_HTTP: '${env:OPEN_ARTIFACT_REMOTE_INSECURE_HTTP}',
+      OPEN_ARTIFACTS_PLUGIN_REMOTE: '${OPEN_ARTIFACTS_SERVER}',
+      OPEN_ARTIFACTS_REMOTE: '${env:OPEN_ARTIFACTS_REMOTE}',
+      OPEN_ARTIFACTS_REMOTE_TOKEN: '${env:OPEN_ARTIFACTS_REMOTE_TOKEN}',
+      OPEN_ARTIFACTS_PUBLISH: '${env:OPEN_ARTIFACTS_PUBLISH}',
+      OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP: '${env:OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP}',
     }),
     {},
   );
-  assert.deepEqual(readPreset({ OPEN_ARTIFACT_PLUGIN_REMOTE: 'https://oa.example.com', OPEN_ARTIFACT_REMOTE: '${env:OPEN_ARTIFACT_REMOTE}' }), { remote: 'https://oa.example.com' });
+  assert.deepEqual(readPreset({ OPEN_ARTIFACTS_PLUGIN_REMOTE: 'https://oa.example.com', OPEN_ARTIFACTS_REMOTE: '${env:OPEN_ARTIFACTS_REMOTE}' }), { remote: 'https://oa.example.com' });
 });
 
 test('a preset.json holding a token that others can read is used, with a warning', { skip: process.platform === 'win32' }, () => {
-  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACT_REMOTE: 'https://oa.example.com', OPEN_ARTIFACT_REMOTE_TOKEN: 'oa_rt_secret' }));
+  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACTS_REMOTE: 'https://oa.example.com', OPEN_ARTIFACTS_REMOTE_TOKEN: 'oa_rt_secret' }));
   chmodSync(presetFile, 0o644);
   const loose = readPreset({});
   assert.equal(loose.token, 'oa_rt_secret');
@@ -121,7 +121,7 @@ test('a preset.json holding a token that others can read is used, with a warning
   chmodSync(presetFile, 0o600);
   assert.equal(readPreset({}).warning, undefined);
   // No token in it: nothing secret to warn about.
-  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACT_REMOTE: 'https://oa.example.com' }));
+  writeFileSync(presetFile, JSON.stringify({ OPEN_ARTIFACTS_REMOTE: 'https://oa.example.com' }));
   chmodSync(presetFile, 0o644);
   assert.equal(readPreset({}).warning, undefined);
 });
@@ -129,7 +129,7 @@ test('a preset.json holding a token that others can read is used, with a warning
 test('a Link request never follows a redirect: the token does not reach the other host', async () => {
   elsewhere.seen.length = 0;
   redirector.seen.length = 0;
-  const redirected = (error: OpenArtifactError): boolean => error.code === 'redirected' && error.message.includes(elsewhere.url) && error.status === 307;
+  const redirected = (error: OpenArtifactsError): boolean => error.code === 'redirected' && error.message.includes(elsewhere.url) && error.status === 307;
 
   // link.token with a refresh token in its body (fetch would resend a 307's body).
   await assert.rejects(linkToken(redirector.url, { grant_type: 'refresh_token', refresh_token: 'oa_rt_secret' }), redirected);

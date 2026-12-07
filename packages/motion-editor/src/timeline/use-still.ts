@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { playSeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import { selectFps, useFilm } from '../stores/film.ts';
 

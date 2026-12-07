@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds, ScoreData } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds, ScoreData } from '@openartifactsai/motion-core';
 import type { Footage } from './clips/footage.ts';
 import { loudnessGain, measureIntegratedLoudness } from './loudness.ts';
 import type { LoudnessMeasurement } from './loudness.ts';

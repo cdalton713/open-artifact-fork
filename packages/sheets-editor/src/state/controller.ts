@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { CellContents, CellsToCopyAnswer, CopiedValues, IdRun, ReadXlsxFileRequest, SheetId, TextToPaste, XlsxFileAnswer } from '@open-artifact/sheets-core';
+import type { CellContents, CellsToCopyAnswer, CopiedValues, IdRun, ReadXlsxFileRequest, SheetId, TextToPaste, XlsxFileAnswer } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';

@@ -8,8 +8,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@open-artifact/harness-kit/testing';
-import { openArtifact } from '../src/extension.ts';
+import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
+import { openArtifacts } from '../src/extension.ts';
 import type { OmpAi, OmpAssistantMessage, OmpContext, OmpExtensionAPI, OmpLlmContext, OmpModel, OmpStreamEvent, OmpStreamOptions } from '../src/omp.ts';
 
 const SONNET: OmpModel = { id: 'claude-sonnet', provider: 'anthropic', api: 'anthropic-messages', input: ['text', 'image'], reasoning: true, maxTokens: 64_000 };
@@ -122,7 +122,7 @@ async function started(setup: Setup = {}): Promise<{ daemon: FakeDaemon; omp: Re
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const fake = fakeAi();
   const omp = fakeOmp(cwd, setup);
-  openArtifact({ home: daemon.home, runtime: null, skillsDir: null, refusalWindowMs: 50, ai: async () => fake.ai })(omp.api);
+  openArtifacts({ home: daemon.home, runtime: null, skillsDir: null, refusalWindowMs: 50, ai: async () => fake.ai })(omp.api);
   cleanup.push(() => omp.emit('session_shutdown', { reason: 'quit' }));
   await omp.emit('session_start', { reason: 'startup' });
   await daemon.waitFor('session.attach');

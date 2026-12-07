@@ -2,7 +2,7 @@
  * The product Worker's app origin (`site.ts`):
  *
  * - the host core's own app suites (`app-security`, `app-share`, `app-roles`, `plugins-host`, `plugins-recheck`,
- *   `admin-audit`, `app-access` in `packages/host/test/`), unchanged,
+ *   `admin-audit`, `app-access`, and the library folders' `app-folders`, `app-folders-cost` in `packages/host/test/`), unchanged,
  *   with the Worker behind their fixture (`site-app-fixture.ts`, put in place by `site-app-hooks.ts`). Skipped: the
  *   three roles tests that read the core fixture's made-up token text (the Worker mints real tokens), and
  *   `app-bearer` (it mounts its own router);
@@ -15,8 +15,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@open-artifact/host';
-import { LINK_API_PREFIX, LINK_ROUTES, SITE_TYPE_ROUTES, type HomeBoot } from '@open-artifact/protocol';
+import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
 import { CLOUDFLARE_IMPORT_MAX_BYTES, HEALTH_PATH, IMPORT_PATH, STATS_PATH, Site, productRouter } from '../src/site.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import { ARTIFACT_HEADER } from '../src/room.ts';
@@ -42,14 +42,14 @@ const NODE_ONLY_PLUGIN_TESTS = [
   'the import guard of a known type removes the unpacked folder when it refuses',
   'an event handler that throws or hangs never slows or breaks the request',
   // The Node host's command line, not an app route.
-  'open-artifact-host audit: lines or --json, the same filters',
-  "open-artifact-host plugin role: the same answer in sentences or --json, the plugins from the site's list",
+  'open-artifacts-host audit: lines or --json, the same filters',
+  "open-artifacts-host plugin role: the same answer in sentences or --json, the plugins from the site's list",
   // A Worker takes no plain-http origin but localhost (`config.test.ts`): its origins are always potentially trustworthy.
   'on a plain-http LAN app origin, no COOP and no Origin-Agent-Cluster \\(a browser ignores both there\\); CORP stays',
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7 };
 
 for (const [suite, least] of Object.entries(CORE_SUITES)) {
   test(`the core's ${suite} tests pass against the Worker`, () => {
@@ -75,7 +75,7 @@ test("the Worker's router has the core's routes, the Link and connected-app rout
   const extra = [...new Set(product)].filter((route) => !core.has(route));
   const link = (route: string): boolean => route.split(' ')[1]!.startsWith(LINK_API_PREFIX) || route.endsWith(' /link/device');
   assert.deepEqual(extra.filter((route) => !link(route)).sort(), [`POST ${ADMIN_LINK_TOKENS_PATH}`, `POST ${ADMIN_LINK_TOKENS_REVOKE_PATH}`], 'the only others are the Link API, its device page and the admin token routes');
-  for (const name of Object.values(LINK_ROUTES)) assert.ok(product.some((route) => route.endsWith(` ${LINK_API_PREFIX}${name}`)), name);
+  for (const name of [...Object.values(LINK_ROUTES), ...Object.values(LINK_FOLDER_ROUTES)]) assert.ok(product.some((route) => route.endsWith(` ${LINK_API_PREFIX}${name}`)), name);
   assert.ok(product.indexOf(`POST ${IMPORT_PATH}`) < product.lastIndexOf(`POST ${IMPORT_PATH}`), 'the capped import route is matched first');
   // No pages: none of the site type routes.
   const typeRouter = new Router<AppCtx>();
@@ -95,8 +95,8 @@ test("the Worker's router has the core's routes, the Link and connected-app rout
 });
 
 /** A frame build the site takes as running pages (only `types` is looked at for that here). */
-const FRAMES = { types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'f'.repeat(16), manifest: { id: 'page' }, skill: '', indexHtml: null, files: {}, page: true }], client: { base: '/_open-artifact/frame/ffff/', files: [] } } as unknown as FrameBuild;
-const bootIn = (html: string): HomeBoot => JSON.parse(/window\.__OPEN_ARTIFACT_HOME__=(.*);<\/script>/.exec(html)![1]!) as HomeBoot;
+const FRAMES = { types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'f'.repeat(16), manifest: { id: 'page' }, skill: '', indexHtml: null, files: {}, page: true }], client: { base: '/_open-artifacts/frame/ffff/', files: [] } } as unknown as FrameBuild;
+const bootIn = (html: string): HomeBoot => JSON.parse(/window\.__OPEN_ARTIFACTS_HOME__=(.*);<\/script>/.exec(html)![1]!) as HomeBoot;
 
 /** Publishes a synthetic package as the site's Link route does: checked and stored by the site's services, then its row. */
 async function publishOn(app: SiteTestApp, by: UserRecord, bytes: Uint8Array, visibility: 'private' | 'site' | 'link'): Promise<void> {
@@ -150,7 +150,8 @@ test('while the site runs pages: the type page, the site API with its SKILL.md, 
     assert.equal(head.status, 200);
     assert.equal(head.headers.get('content-length'), String(bytes.byteLength));
     assert.equal(head.headers.get('content-type'), 'application/zip');
-    assert.equal(head.headers.get('x-open-artifact-type-publisher'), 'Ada');
+    assert.equal(head.headers.get('x-open-artifacts-type-publisher'), 'Ada');
+    assert.equal(head.headers.get('x-open-artifact-type-publisher'), 'Ada', 'also by its older name, for a daemon from before the rename');
     assert.equal(await head.text(), '');
     assert.deepEqual(statements.filter((sql) => sql.includes('type_package_chunks')), [], 'HEAD reads no chunk');
     const get = await app.fetch(path);
@@ -195,10 +196,59 @@ test('health answers on any host without a session; HEAD has no body', async () 
   try {
     const health = await app.fetch(HEALTH_PATH);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { openArtifact: 1, version: '0.0.0-test' });
+    // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+    assert.deepEqual(await health.json(), { openArtifacts: 1, version: '0.0.0-test', openArtifact: 1 });
     assert.equal((await app.fetch(HEALTH_PATH, { method: 'HEAD' })).status, 200);
     const onContent = await app.fetch(`http://art-0000000000.content.localhost:4900${HEALTH_PATH}`);
     assert.equal(onContent.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the discovery document: on the app origin only, public, built from the site\'s settings', async () => {
+  const app = await makeApp({
+    env: { OA_APP_ORIGIN: 'https://oa.someone.workers.dev', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_SITE_NAME: 'Acme', OA_SITE_ICON: 'https://example.com/icon.png', OA_PUBLIC_ACCESS: 'false', OA_LINK_MAX_ROLE: 'commenter' },
+  });
+  try {
+    const ada = await app.person('Ada');
+    for (const cookie of [undefined, ada.cookie]) {
+      const response = await app.fetch(SITE_DISCOVERY_PATH, cookie ? { cookie } : {});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*');
+      assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
+      assert.equal(response.headers.get('set-cookie'), null);
+      const read = readSiteDiscovery(await response.json(), 'https://oa.someone.workers.dev');
+      assert.ok('discovery' in read, 'problem' in read ? read.problem : '');
+      assert.equal(read.discovery.site.name, 'Acme');
+      assert.equal(read.discovery.site.icon, 'https://example.com/icon.png');
+      assert.deepEqual(read.discovery.live?.access, ['restricted', 'link']);
+      assert.deepEqual(read.discovery.live?.roles, ['viewer', 'commenter']);
+      assert.equal(read.discovery.live?.api, `https://oa.someone.workers.dev${LINK_API_PREFIX}`);
+      assert.equal(read.discovery.snapshot, undefined);
+    }
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'HEAD' })).status, 200);
+    assert.equal((await app.fetch(SITE_DISCOVERY_PATH, { method: 'POST', body: '{}', origin: null })).status, 405);
+    // Not on a content host, and not on another name of the zone.
+    const content = await app.fetch(`https://art-0000000000000000.example.com${SITE_DISCOVERY_PATH}`);
+    assert.equal(content.status, 404);
+    assert.doesNotMatch(await content.text(), /open_artifacts/);
+    assert.equal((await app.fetch(`https://login.example.com${SITE_DISCOVERY_PATH}`)).status, 421);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a daemon or page from before the rename is answered at the older paths', async () => {
+  const app = await makeApp();
+  try {
+    const health = await app.fetch('/__open-artifact/health');
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { openArtifacts: 1, version: '0.0.0-test', openArtifact: 1 });
+    const ada = await app.person('Ada');
+    const me = await app.fetch('/api/open-artifact.auth.me', { cookie: ada.cookie });
+    assert.equal(me.status, 200);
+    assert.equal(((await me.json()) as { principal: { kind: string } }).principal.kind, 'user');
   } finally {
     await app.close();
   }
@@ -273,7 +323,7 @@ test("the home page says the Worker's own upload limit and OA_TRASH_DAYS", async
     const sam = await app.person('Sam');
     const home = await app.fetch('/', { cookie: sam.cookie });
     assert.equal(home.status, 200);
-    const boot = bootOf(await home.text(), '__OPEN_ARTIFACT_HOME__') as HomeBoot;
+    const boot = bootOf(await home.text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
     assert.equal(boot.cloud?.trashDays, 7);
     assert.deepEqual(boot.cloud?.limits, { importBytes: CLOUDFLARE_IMPORT_MAX_BYTES });
   } finally {
@@ -284,9 +334,9 @@ test("the home page says the Worker's own upload limit and OA_TRASH_DAYS", async
 test('the template pages are not served as files; a missing UI file is a 404', async () => {
   const app = await makeApp();
   try {
-    assert.equal((await app.fetch('/_open-artifact/shell/index.html')).status, 404);
-    assert.equal((await app.fetch('/_open-artifact/home/')).status, 404);
-    assert.equal((await app.fetch('/_open-artifact/shell/assets/index-Ab12.js')).status, 200);
+    assert.equal((await app.fetch('/_open-artifacts/shell/index.html')).status, 404);
+    assert.equal((await app.fetch('/_open-artifacts/home/')).status, 404);
+    assert.equal((await app.fetch('/_open-artifacts/shell/assets/index-Ab12.js')).status, 200);
   } finally {
     await app.close();
   }
@@ -296,7 +346,7 @@ test('debug stats: only with OA_DEBUG_STATS=1 on a localhost app origin', async 
   const on = await makeApp({ env: { OA_DEBUG_STATS: '1' } });
   try {
     const home = await on.fetch('/');
-    assert.match(home.headers.get('x-open-artifact-d1') ?? '', /^queries=\d+;read=\d+;written=\d+$/);
+    assert.match(home.headers.get('x-open-artifacts-d1') ?? '', /^queries=\d+;read=\d+;written=\d+$/);
     const stats = await on.fetch(STATS_PATH);
     assert.equal(stats.status, 200);
     const body = (await stats.json()) as { worker: { d1: { queries: number } }; hub: { streams: number } };
@@ -307,7 +357,7 @@ test('debug stats: only with OA_DEBUG_STATS=1 on a localhost app origin', async 
   }
   const off = await makeApp();
   try {
-    assert.equal((await off.fetch('/')).headers.get('x-open-artifact-d1'), null);
+    assert.equal((await off.fetch('/')).headers.get('x-open-artifacts-d1'), null);
     assert.equal((await off.fetch(STATS_PATH)).status, 404);
   } finally {
     await off.close();
@@ -362,6 +412,105 @@ test('an administrator mints a preset Link token (the CLI\'s link-token); nobody
   }
 });
 
+test('on the Worker a linked computer reads and changes its own artifact\'s sharing (link.share), with the share scope only', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const bob = await app.person('Bob');
+    const board = await app.artifact(ada.user, { title: 'Retro' });
+    const bobs = await app.artifact(bob.user, { title: 'Bob\'s' });
+    const issue = async (scopes: string[]): Promise<Record<string, string>> => ({
+      authorization: `Bearer ${(await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Ada laptop', scopes, accessTtlMs: 3600_000 })).accessToken}`,
+    });
+    const withShare = await issue(['link', 'share']);
+    const linkOnly = await issue(['link']);
+    const share = `${LINK_API_PREFIX}${LINK_ROUTES.share}`;
+
+    const hello = (await (await app.fetch(`${LINK_API_PREFIX}${LINK_ROUTES.hello}`, { headers: withShare })).json()) as { features?: { share?: number }; scopes?: string[] };
+    assert.equal(hello.features?.share, 1);
+    assert.deepEqual(hello.scopes, ['link', 'share']);
+
+    const read = await app.fetch(`${share}?id=${board.id}`, { headers: withShare });
+    assert.equal(read.status, 200);
+    const site = async (): Promise<unknown> => (await app.fetch(`/api/open-artifacts.artifact.share?id=${board.id}`, { cookie: ada.cookie })).json();
+    assert.deepEqual(await read.json(), await site());
+
+    const changed = await app.fetch(share, { body: { id: board.id, access: 'link', members: { 'email:new@example.org': 'viewer' } }, origin: null, headers: withShare });
+    assert.equal(changed.status, 200, await changed.clone().text());
+    const view = (await changed.json()) as { cloud?: { access: string; members: Array<{ id: string }> } };
+    assert.equal(view.cloud?.access, 'link');
+    assert.ok(view.cloud?.members.some((m) => m.id === 'email:new@example.org'));
+    assert.deepEqual(view, await site());
+    const audit = (await app.catalog.listAudit({ artifactId: board.id })).filter((row) => row.action === 'share.change');
+    assert.deepEqual(audit.map((row) => [row.actorKind, (row.detail as { via?: string }).via, (row.detail as { device?: string }).device]), [['agent', 'link', 'Ada laptop']]);
+
+    const missing = await app.fetch(`${share}?id=${board.id}`, { headers: linkOnly });
+    assert.equal(missing.status, 403);
+    assert.equal(((await missing.json()) as { code: string }).code, 'scope_missing');
+    assert.equal((await app.fetch(`${share}?id=${bobs.id}`, { headers: withShare })).status, 404);
+    assert.equal((await app.fetch(share, { body: { id: bobs.id, access: 'public' }, origin: null, headers: withShare })).status, 404);
+    assert.equal((await app.catalog.getArtifact(bobs.id))!.generalAccess, 'restricted');
+  } finally {
+    await app.close();
+  }
+});
+
+test('on the Worker a linked computer puts a library folder (link.folders) twice as one, stops it, and needs the share scope', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const one = await app.artifact(ada.user, { title: 'One' });
+    const two = await app.artifact(ada.user, { title: 'Two' });
+    const token = async (scopes: string[]): Promise<Record<string, string>> => ({
+      authorization: `Bearer ${(await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Ada laptop', scopes, accessTtlMs: 3600_000 })).accessToken}`,
+    });
+    const withShare = await token(['link', 'share']);
+    const linkOnly = await token(['link']);
+    const route = (name: string): string => `${LINK_API_PREFIX}${name}`;
+    const hello = (await (await app.fetch(route(LINK_ROUTES.hello), { headers: withShare })).json()) as { features?: { folders?: number } };
+    assert.equal(hello.features?.folders, 1);
+
+    const body = {
+      key: 'fld_local0000000001',
+      name: 'Notes',
+      folders: [{ key: 'fld_local0000000002', name: 'Drafts', parent: null }],
+      items: [
+        { artifact: one.id, folder: null },
+        { artifact: two.id, folder: 'fld_local0000000002' },
+      ],
+      home: one.id,
+      access: { general: 'link', role: 'viewer' },
+    };
+    const missing = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: linkOnly });
+    assert.equal(missing.status, 403);
+    assert.equal(((await missing.json()) as { code: string }).code, 'scope_missing');
+
+    const made = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: withShare });
+    assert.equal(made.status, 201, await made.clone().text());
+    const first = (await made.json()) as { folder: { id: string }; folders: Record<string, string>; created: boolean };
+    const again = (await (await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body, origin: null, headers: withShare })).json()) as typeof first;
+    assert.deepEqual([again.folder.id, again.folders, again.created], [first.folder.id, first.folders, false]);
+    assert.equal(await app.catalog.artifactFolderId(two.id), first.folders['fld_local0000000002']);
+    const root = (await app.catalog.getFolder(first.folder.id))!;
+    assert.deepEqual([root.homeArtifact, root.generalAccess], [one.id, 'link']);
+    // The reading view of the home page.
+    const page = await app.fetch(`/f/${root.id}`, { cookie: ada.cookie });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /class="oa-f-rail"/);
+    // Two taken out on the computer: to the top level.
+    const removed = await app.fetch(route(LINK_FOLDER_ROUTES.folders), { body: { ...body, items: [body.items[0]], remove: [two.id] }, origin: null, headers: withShare });
+    assert.equal(removed.status, 200, await removed.clone().text());
+    assert.equal(await app.catalog.artifactFolderId(two.id), null);
+
+    assert.equal((await app.fetch(route(LINK_FOLDER_ROUTES.foldersStop), { body: { key: body.key }, origin: null, headers: withShare })).status, 200);
+    const stopped = (await app.catalog.getFolder(root.id))!;
+    assert.deepEqual([stopped.generalAccess, stopped.linkKey], ['restricted', null]);
+    assert.equal(await app.catalog.artifactFolderId(one.id), root.id);
+  } finally {
+    await app.close();
+  }
+});
+
 /** The one-domain layout: app and content hosts under `oa.localhost` (`OA_CONTENT_SAME_SITE`). */
 const SAME_SITE_ENV = { OA_APP_ORIGIN: 'http://app.oa.localhost:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa.localhost:4900', OA_CONTENT_SAME_SITE: 'true' };
 
@@ -381,7 +530,7 @@ test('same-site mode on the Worker: the layout is taken, content hosts route as 
     assert.equal(www.status, 421);
     assert.equal((await app.fetch(`http://www.oa.localhost:4900${HEALTH_PATH}`)).status, 200, 'the health check answers on any host');
     // The app host is not a content host.
-    const me = await app.fetch('/api/open-artifact.auth.me', { cookie: ada.cookie });
+    const me = await app.fetch('/api/open-artifacts.auth.me', { cookie: ada.cookie });
     assert.equal(((await me.json()) as { principal: { kind: string } }).principal.kind, 'user');
     assert.equal(me.headers.get('cross-origin-resource-policy'), 'same-origin');
     assert.equal(me.headers.get('origin-agent-cluster'), '?1');
@@ -397,7 +546,7 @@ test('in two-origin mode the Worker answers the app only on its own host: a stra
   try {
     const ada = await app.person('Ada');
     const board = await app.artifact(ada.user);
-    for (const url of ['https://login.example.com/auth/sign-in', 'https://login.example.com/', 'https://example.com/', 'https://www.example.com/api/open-artifact.auth.me', 'https://login.example.com/mcp', 'https://login.example.com/s/abc', 'https://login.example.com/plugins/x/y', 'https://oa.someone.workers.dev.:443/', 'https://oa.someone.workers.dev:8443/', 'https://other.someone.workers.dev/auth/sign-in']) {
+    for (const url of ['https://login.example.com/auth/sign-in', 'https://login.example.com/', 'https://example.com/', 'https://www.example.com/api/open-artifacts.auth.me', 'https://login.example.com/mcp', 'https://login.example.com/s/abc', 'https://login.example.com/plugins/x/y', 'https://oa.someone.workers.dev.:443/', 'https://oa.someone.workers.dev:8443/', 'https://other.someone.workers.dev/auth/sign-in']) {
       const answer = await app.fetch(url, { cookie: ada.cookie });
       assert.equal(answer.status, 421, url);
       assert.equal(answer.headers.get('set-cookie'), null, url);
@@ -410,8 +559,8 @@ test('in two-origin mode the Worker answers the app only on its own host: a stra
     assert.equal(signIn.headers.get('set-cookie'), null);
     assert.equal((await app.fetch(`https://login.example.com${HEALTH_PATH}`)).status, 200, 'the health check answers on any host');
     // The app host in any case and with its default port; a well-formed artifact name the catalog lacks is 404.
-    assert.equal((await app.fetch('https://OA.Someone.workers.dev/api/open-artifact.auth.me', { cookie: ada.cookie })).status, 200);
-    assert.equal((await app.fetch('https://oa.someone.workers.dev:443/api/open-artifact.auth.me', { cookie: ada.cookie })).status, 200);
+    assert.equal((await app.fetch('https://OA.Someone.workers.dev/api/open-artifacts.auth.me', { cookie: ada.cookie })).status, 200);
+    assert.equal((await app.fetch('https://oa.someone.workers.dev:443/api/open-artifacts.auth.me', { cookie: ada.cookie })).status, 200);
     assert.equal((await app.fetch('https://art-0000000000000000.example.com/')).status, 404);
     assert.equal(await (await app.fetch(`https://${board.id.replace('_', '-')}.example.com/whiteboard/x/`)).text(), 'a page of the fake room');
   } finally {
@@ -425,8 +574,8 @@ test('the one-zone layout on the Worker: the Custom Domain app host is the app, 
   const app = await makeApp({ env: { OA_APP_ORIGIN: 'https://app.example.com', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_CONTENT_SAME_SITE: 'true' } });
   try {
     const ada = await app.person('Ada');
-    assert.equal((await app.fetch('https://app.example.com/api/open-artifact.auth.me', { cookie: ada.cookie })).status, 200);
-    assert.equal((await app.fetch('https://APP.example.com/api/open-artifact.auth.me', { cookie: ada.cookie })).status, 200);
+    assert.equal((await app.fetch('https://app.example.com/api/open-artifacts.auth.me', { cookie: ada.cookie })).status, 200);
+    assert.equal((await app.fetch('https://APP.example.com/api/open-artifacts.auth.me', { cookie: ada.cookie })).status, 200);
     assert.equal((await app.fetch('https://login.example.com/auth/sign-in')).status, 421);
     assert.equal((await app.fetch('https://app.example.com./auth/sign-in')).status, 421);
   } finally {
@@ -448,7 +597,7 @@ test('the Worker refuses a tossed session cookie on the app routes and on MCP\'s
   try {
     const ada = await app.person('Ada');
     const mallory = await app.person('Mallory');
-    for (const path of ['/api/open-artifact.auth.me', '/oauth/authorize?client_id=x']) {
+    for (const path of ['/api/open-artifacts.auth.me', '/oauth/authorize?client_id=x']) {
       const victim = await app.person(`Victim ${path}`);
       const answer = await app.fetch(path, { cookie: `${mallory.cookie}; ${victim.cookie}` });
       await answer.body?.cancel();
@@ -460,7 +609,7 @@ test('the Worker refuses a tossed session cookie on the app routes and on MCP\'s
     assert.ok((await app.catalog.listAudit()).some((entry) => entry.action === 'auth.duplicate_cookie'));
 
     const board = await app.artifact(ada.user);
-    const write = await app.fetch('/api/open-artifact.artifacts.update', { cookie: ada.cookie, origin: 'http://art-0.oa.localhost:4900', headers: { 'sec-fetch-site': 'same-site' }, body: { id: board.id, title: 'Renamed by a page' } });
+    const write = await app.fetch('/api/open-artifacts.artifacts.update', { cookie: ada.cookie, origin: 'http://art-0.oa.localhost:4900', headers: { 'sec-fetch-site': 'same-site' }, body: { id: board.id, title: 'Renamed by a page' } });
     assert.equal(write.status, 403);
     assert.equal((await app.catalog.getArtifact(board.id))?.title, 'Board');
   } finally {

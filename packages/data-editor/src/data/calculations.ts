@@ -12,7 +12,7 @@ import {
   type GetRun,
   type LoadWording,
   type Table,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { collectDependencies } from './calc-engine.ts';
 import { getLastSuccessfulRun, isDatasetStale, isFailedDatasetRun, isRetryableDatasetFailure } from './query-store.ts';
 import { joinAlternatives } from './util.ts';

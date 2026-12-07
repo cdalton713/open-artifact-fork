@@ -1,5 +1,5 @@
-@import "@open-artifact/ui/styles.css";
-@import "@open-artifact/editor-kit/styles.css";
+@import "@openartifactsai/ui/styles.css";
+@import "@openartifactsai/editor-kit/styles.css";
 @import "./editor/text.css";
 @source "./";
 

@@ -21,8 +21,8 @@ export const CLIP_BAR_REST_MS = 2000;
 /** The round play sign over a video in the editor and in thumbnails (`small`: drawn larger for its box, to read there). */
 export function ClipSign({ small = false }: { small?: boolean }): ReactNode {
   return (
-    <span className="open-artifact-clip-play" data-open-artifact-clip-sign={small ? 'small' : ''} aria-hidden>
-      <span className="open-artifact-clip-button">
+    <span className="open-artifacts-clip-play" data-open-artifacts-clip-sign={small ? 'small' : ''} aria-hidden>
+      <span className="open-artifacts-clip-button">
         <Play fill="currentColor" strokeWidth={0} />
       </span>
     </span>
@@ -32,10 +32,10 @@ export function ClipSign({ small = false }: { small?: boolean }): ReactNode {
 /** The play button of a video that waits to be played. */
 export function ClipPlayButton({ label = 'Play video', onPlay }: { label?: string; onPlay(): void }): ReactNode {
   return (
-    <span className="open-artifact-clip-play">
+    <span className="open-artifacts-clip-play">
       <button
         type="button"
-        className="open-artifact-clip-button"
+        className="open-artifacts-clip-button"
         aria-label={label}
         onClick={(event) => {
           event.stopPropagation();
@@ -106,8 +106,8 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
       />
       {/* Over the clip: a click plays or pauses it (and does not turn the slide); moving shows the bar. */}
       <span
-        className="open-artifact-clip-controls"
-        data-open-artifact-clip-controls=""
+        className="open-artifacts-clip-controls"
+        data-open-artifacts-clip-controls=""
         data-awake={awake || paused ? '' : undefined}
         onPointerMove={wake}
         onPointerDown={wake}
@@ -116,7 +116,7 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
           toggle();
         }}
       >
-        <span role="group" aria-label="Video" className="open-artifact-clip-bar" onFocus={wake}>
+        <span role="group" aria-label="Video" className="open-artifacts-clip-bar" onFocus={wake}>
           <button
             type="button"
             aria-label="Restart"

@@ -1,6 +1,6 @@
 /**
  * Version history on the design: the shared panel and preview frame
- * (`@open-artifact/editor-kit`, HistoryViews.tsx) with what the design draws of a version.
+ * (`@openartifactsai/editor-kit`, HistoryViews.tsx) with what the design draws of a version.
  *
  * The preview draws the version's own canvas.json: its artboards rendered
  * from that version's files (static, no interaction) and its notes, on the
@@ -11,10 +11,10 @@
 
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { NoteStill } from './NotePicture.tsx';
-import type { BoardBoot } from '@open-artifact/dc';
-import { boardsOnPage, notesOnPage, unionRect, type BoardEntry, type Canvas, type CanvasNote } from '@open-artifact/design-core';
-import { cn } from '@open-artifact/ui';
-import { HistoryAside as SharedAside, VersionPreview } from '@open-artifact/editor-kit/react';
+import type { BoardBoot } from '@openartifactsai/dc';
+import { boardsOnPage, notesOnPage, unionRect, type BoardEntry, type Canvas, type CanvasNote } from '@openartifactsai/design-core';
+import { cn } from '@openartifactsai/ui';
+import { HistoryAside as SharedAside, VersionPreview } from '@openartifactsai/editor-kit/react';
 import { frameDocument } from '../lib/frame.ts';
 import { DEFAULT_STICKY, dashArray, noteBounds, noteColor } from '../lib/notes.ts';
 import { noteRect } from '../lib/scene.ts';

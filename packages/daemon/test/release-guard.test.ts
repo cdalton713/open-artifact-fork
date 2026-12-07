@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { ArtifactRecord, ToolCallResult } from '@open-artifact/protocol';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import type { ArtifactRecord, ToolCallResult } from '@openartifactsai/protocol';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { ReleaseGuard, isNewerRelease, writeMarkerRelease, writtenRelease } from '../src/release-guard.ts';
 
 function record(overrides: Partial<ArtifactRecord> = {}): ArtifactRecord {
-  const root = tempDir('open-artifact-release-');
+  const root = tempDir('open-artifacts-release-');
   return {
     id: 'art_release1',
     root,
@@ -44,10 +44,10 @@ test('the guard: writes refused, reads marked read-only, a newer writer recorded
     return { ok: true, notes: ['a note'] };
   };
   for (const [name, action] of [['Artifact', 'publish'], ['Artifact', 'call'], ['ArtifactData', 'set'], ['ArtifactData', 'batch']] as const) {
-    const refused = await guard.call(name, { action, url: 'open-artifact://artifact/art_release1' }, {}, next);
+    const refused = await guard.call(name, { action, url: 'open-artifacts://artifact/art_release1' }, {}, next);
     assert.equal(refused.error?.code, 'newer_release');
     assert.match(refused.error!.message, /written by slides 2\.0\.0; this computer has slides 1\.5\.0/);
-    assert.match(refused.error!.fix!, /open-artifact runtime update/);
+    assert.match(refused.error!.fix!, /open-artifacts runtime update/);
   }
   assert.deepEqual(calls, []);
   const read = await guard.call('Artifact', { action: 'read', url: 'x' }, {}, next);
@@ -90,7 +90,7 @@ test('release metadata reads and updates respect the artifact directory policy',
 });
 let daemon: Daemon;
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
 });
 after(() => daemon.close());
 
@@ -110,9 +110,9 @@ test('the library reports sharing only from the checked artifact state', (t) => 
 test('the daemon\'s tools go through the guard', async (t) => {
   const type = daemon.types.list().find((candidate) => candidate.enabled && candidate.version);
   if (!type) return t.skip('no installed type with a version here');
-  const root = tempDir('open-artifact-newer-');
+  const root = tempDir('open-artifacts-newer-');
   const made = daemon.store.create({ root, type: type.id, typeSource: type.scope, typeRelease: '999.0.0', owner: null, title: 'From the future' });
-  const url = `open-artifact://artifact/${made.id}`;
+  const url = `open-artifacts://artifact/${made.id}`;
   const refused = await daemon.tools.call('ArtifactData', { action: 'set', url, collection: 'c', doc_id: 'd', data: { a: 1 } }, { harness: 'test' });
   assert.equal(refused.error?.code, 'newer_release');
   assert.equal(JSON.parse(readFileSync(join(root, '.artifact.json'), 'utf8')).release, '999.0.0');
@@ -123,22 +123,22 @@ test('the daemon\'s tools go through the guard', async (t) => {
 test('the Library view, the Shell boot and the Type API say read_only and both versions', async (t) => {
   const type = daemon.types.list().find((candidate) => candidate.enabled && candidate.version);
   if (!type) return t.skip('no installed type with a version here');
-  const root = tempDir('open-artifact-newer-view-');
+  const root = tempDir('open-artifacts-newer-view-');
   const made = daemon.store.create({ root, type: type.id, typeSource: type.scope, typeRelease: '999.0.0', owner: null, title: 'From the future' });
   const view = daemon.artifactView(made);
   assert.equal(view.read_only, true);
   assert.equal(view.type_release, '999.0.0');
   assert.equal(view.type_version, type.version);
-  const state = JSON.parse(readFileSync(join(process.env.OPEN_ARTIFACT_HOME!, 'daemon.json'), 'utf8')) as { url: string };
-  const answer = await fetch(`${state.url}/api/open-artifact.type.artifact?id=${made.id}`, { headers: { authorization: `Bearer ${daemon.typeToken(type.id)}` } });
+  const state = JSON.parse(readFileSync(join(process.env.OPEN_ARTIFACTS_HOME!, 'daemon.json'), 'utf8')) as { url: string };
+  const answer = await fetch(`${state.url}/api/open-artifacts.type.artifact?id=${made.id}`, { headers: { authorization: `Bearer ${daemon.typeToken(type.id)}` } });
   assert.equal(answer.status, 200);
   const said = (await answer.json()) as { read_only?: boolean; type_release?: string; type_version?: string };
   assert.deepEqual([said.read_only, said.type_release, said.type_version], [true, '999.0.0', type.version]);
-  const boot = (await (await fetch(`${state.url}/api/open-artifact.artifacts.boot?id=${made.id}`)).json()) as { read_only?: boolean; type_release?: string };
+  const boot = (await (await fetch(`${state.url}/api/open-artifacts.artifacts.boot?id=${made.id}`)).json()) as { read_only?: boolean; type_release?: string };
   assert.equal(boot.read_only, true);
   assert.equal(boot.type_release, '999.0.0');
 
   // Written by this release (or none recorded): writable, nothing said.
-  const same = daemon.store.create({ root: tempDir('open-artifact-same-'), type: type.id, typeSource: type.scope, owner: null, title: 'Today' });
+  const same = daemon.store.create({ root: tempDir('open-artifacts-same-'), type: type.id, typeSource: type.scope, owner: null, title: 'Today' });
   assert.equal(daemon.artifactView(same).read_only, false);
 });

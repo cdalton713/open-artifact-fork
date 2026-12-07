@@ -23,9 +23,9 @@ import {
   type BoardElement,
   type ElementMeasures,
   type ImageElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { BOARD_FILE_IMAGE_MAX_CHARS, BOARD_FILE_JPEG_QUALITY, BOARD_FILE_PREVIEW_MAX_CHARS, BOARD_FILE_PREVIEW_SIZES, embedLongEdges, embedPixelSize, fitBoardFileToBudget } from './file-budget.ts';
-import { optimizePng } from '@open-artifact/wasm-export';
+import { optimizePng } from '@openartifactsai/wasm-export';
 import { exportFrameFor } from './frame.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally, type PictureAssets } from './images.ts';
 import { canvasToPngBlob, drawBoardCanvas } from './paint.ts';

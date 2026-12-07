@@ -1,6 +1,6 @@
 /**
- * `@open-artifact/daemon`: the `open-artifact` daemon and the modules it is made of.
- * Harness plugins import `@open-artifact/daemon/client` instead.
+ * `@openartifactsai/daemon`: the `open-artifacts` daemon and the modules it is made of.
+ * Harness plugins import `@openartifactsai/daemon/client` instead.
  */
 
 export { BOOT_PLACEHOLDER, Daemon, UI_PATHS, VERSION, defaultUiDir, startDaemon, takeOverPrompt, type DaemonOptions } from './daemon.ts';
@@ -46,6 +46,6 @@ export {
 export { Tools, type ShareAccess, type ToolsOptions } from './tools.ts';
 export { MCP_HEADERS, MCP_PROTOCOL, callerFromRequest, handleMcp, type McpMessage, type McpMeta, type McpReply, type McpTools, type PidLookup } from './mcp.ts';
 export { loadSettings, saveSettings } from './settings.ts';
-export { WebSocketConnection, acceptWebSocket } from '@open-artifact/server-sdk/ws';
-export { ensureDir, expandHome, files, inside, openArtifactHome, readJson, writeFileAtomic, writeJson } from './paths.ts';
+export { WebSocketConnection, acceptWebSocket } from '@openartifactsai/server-sdk/ws';
+export { ensureDir, expandHome, files, inside, openArtifactsHome, readJson, writeFileAtomic, writeJson } from './paths.ts';
 export { HarnessClient, api, defaultDaemonBin, ensureDaemon, readDaemon, type ApiOptions, type EnsureDaemonOptions, type HarnessClientOptions, type HarnessConnectionState } from './client.ts';

@@ -8,7 +8,7 @@ import { tableImportRequest, countTableChangeRows } from './places.ts';
 import { tableWriteHasRoom } from '../model/workbook-room.ts';
 import { dataLineNumbers, readingFittingTexts, importColumnTexts } from './column-readings.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
-import type { Color, ColumnId, ReadInput, RowId, WhatATableChangesAnswer, WhatBecomesOfARow } from '@open-artifact/sheets-core';
+import type { Color, ColumnId, ReadInput, RowId, WhatATableChangesAnswer, WhatBecomesOfARow } from '@openartifactsai/sheets-core';
 import type {
   ImportFile,
   ImportIntoSheet,

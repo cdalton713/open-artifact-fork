@@ -5,7 +5,7 @@
  * they are taken back first.
  */
 
-import { elementLayoutBox, moveElements, planTextPush, textPushGrowth, type ElementId, type TextPushPlan } from '@open-artifact/whiteboard-core';
+import { elementLayoutBox, moveElements, planTextPush, textPushGrowth, type ElementId, type TextPushPlan } from '@openartifactsai/whiteboard-core';
 import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { useBoard } from '../state/board.ts';
 import { currentMeasures, useMeasures } from '../state/measures.ts';

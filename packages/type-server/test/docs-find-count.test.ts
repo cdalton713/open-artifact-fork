@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Atom, ChipLookup, DocState, Inline } from '@open-artifact/docs-core';
+import type { Atom, ChipLookup, DocState, Inline } from '@openartifactsai/docs-core';
 import { chipCount, findCount } from '../src/docs/host.ts';
 
 let next = 0;

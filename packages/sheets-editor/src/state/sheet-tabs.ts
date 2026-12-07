@@ -1,4 +1,4 @@
-import type { PlacedViewsOfADuplicate, SheetId } from '@open-artifact/sheets-core';
+import type { PlacedViewsOfADuplicate, SheetId } from '@openartifactsai/sheets-core';
 import type { PlacementOnGrid, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { LastDone, PageState, SavingState, UndoOffer } from './initial-state.ts';
 import type { ChartNodesCopiedFor, SheetDuplicateChosen } from './event-reducer.ts';

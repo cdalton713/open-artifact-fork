@@ -6,7 +6,7 @@
  */
 
 import { create } from 'zustand';
-import type { NodePath, Rect, Slide } from '@open-artifact/slides-core';
+import type { NodePath, Rect, Slide } from '@openartifactsai/slides-core';
 import type { Tool } from '../../state/view.ts';
 import type { TableTarget } from '../../lib/table-target.ts';
 

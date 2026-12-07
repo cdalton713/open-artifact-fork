@@ -1,9 +1,9 @@
 /** What the export dialog offers and advises, worked out from the film and the person's picks. */
 
-import { SEND_SETTINGS, parseCssColor, type VideoFlags } from '@open-artifact/motion-core';
-import { fitExportDimensions, storesWholeFrames } from '@open-artifact/motion-export';
-import type { ExportDimensions, ExportEstimate, GifPresetName, HeldFrames, VideoHeight, VideoQuality } from '@open-artifact/motion-export';
-import type { SceneReport } from '@open-artifact/motion-stage';
+import { SEND_SETTINGS, parseCssColor, type VideoFlags } from '@openartifactsai/motion-core';
+import { fitExportDimensions, storesWholeFrames } from '@openartifactsai/motion-export';
+import type { ExportDimensions, ExportEstimate, GifPresetName, HeldFrames, VideoHeight, VideoQuality } from '@openartifactsai/motion-export';
+import type { SceneReport } from '@openartifactsai/motion-stage';
 import { videoFlags } from '../host/flags.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
 import * as words from './words.ts';

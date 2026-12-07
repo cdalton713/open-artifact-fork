@@ -3,7 +3,7 @@
  * show the Sources panel or the toolbar's freshness, so this says it on paper.
  */
 
-import type { Dataset, DatasetRun } from '@open-artifact/data-core';
+import type { Dataset, DatasetRun } from '@openartifactsai/data-core';
 import { getDatasetUpdatedAt } from '../data/status.ts';
 import { getLastSuccessfulRun, getRunTable } from '../data/query-store.ts';
 

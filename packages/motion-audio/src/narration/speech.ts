@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import type { FilmTimeline } from '../timeline.ts';
 import { duckEnvelope } from './duck.ts';
 import type { DuckPoint } from './duck.ts';

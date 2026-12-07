@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { contrastRatio, toRgba } from '@open-artifact/slides-core';
+import { contrastRatio, toRgba } from '@openartifactsai/slides-core';
 import { colorLabel, formatPicked, hsvaToRgba, oklchToRgba, readableShade, rgbaToHsva, rgbaToOklch, sameColor } from '../src/lib/colorspace.ts';
 
 describe('HSV', () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { filmSeconds, playSeconds } from '@open-artifact/motion-core';
-import type { ScoreData, ScoreEvent } from '@open-artifact/motion-core';
+import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
+import type { ScoreData, ScoreEvent } from '@openartifactsai/motion-core';
 import { MOST_SWEEPS, planSweeps, pumpCurve, pumpHits, pumpLevelAt, sweepHz, sweepLevelAt } from '../src/band-plan.ts';
 import { BAND_TRACK_NOTES, playScore } from '../src/played-score.ts';
 import { deeperDuck } from '../src/session.ts';

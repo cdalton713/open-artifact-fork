@@ -1,4 +1,4 @@
-import type { ColumnId, IdRun, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, IdRun, SheetId } from '@openartifactsai/sheets-core';
 import { createLineIndex } from '../model/line-ids.ts';
 import { sheetNameForFormula } from '../formulas/references.ts';
 import type { LineSizes } from '../model/line-sizes.ts';

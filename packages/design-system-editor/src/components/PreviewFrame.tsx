@@ -16,8 +16,8 @@
 
 import { AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { compileTokensCss, parseCardMarker, type Library } from '@open-artifact/design-system-core';
-import { Button, cn } from '@open-artifact/ui';
+import { compileTokensCss, parseCardMarker, type Library } from '@openartifactsai/design-system-core';
+import { Button, cn } from '@openartifactsai/ui';
 import { useModel, type SystemModel } from '../state/model.ts';
 import { projectUrl } from '../lib/color.ts';
 import { askToFixPreview } from '../services/agent.ts';
@@ -44,7 +44,7 @@ const attr = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g,
 /** The `srcdoc` of a preview. */
 function previewDocument(component: string, preview: string, head: string, id: string): string {
   const base = `<base href="${attr(projectUrl(`components/${component}/`))}">`;
-  const report = `<script>(function(){var id=${JSON.stringify(id)};function send(m){try{parent.postMessage({openArtifactPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}addEventListener('error',function(e){send(e.message||'Error')});addEventListener('unhandledrejection',function(e){send(e.reason&&e.reason.message||e.reason)});})();</script>`;
+  const report = `<script>(function(){var id=${JSON.stringify(id)};function send(m){try{parent.postMessage({openArtifactsPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}addEventListener('error',function(e){send(e.message||'Error')});addEventListener('unhandledrejection',function(e){send(e.reason&&e.reason.message||e.reason)});})();</script>`;
   const reset = '<style>html,body{margin:0}</style>';
   const inject = `${base}${report}${PREVIEW_FOCUS_HOLD}${reset}${head}`;
   const body = preview.replace(/^\s*<!--\s*@dsCard[\s\S]*?-->\s*/, '');
@@ -157,9 +157,9 @@ export function PreviewFrame({ component, designWidth, height, className, eager 
 
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactPreviewError !== 'string') return;
-      setError(data.openArtifactPreviewError);
+      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
+      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
+      setError(data.openArtifactsPreviewError);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -217,13 +217,13 @@ export function LivePropsFrame({ component, props, height = 160, className }: { 
   const srcDoc = useMemo(() => previewDocument(component, `<div id="root" style="padding:16px"></div>${liveScript(namespace, component, latest.current, id)}`, head, id), [component, namespace, head, id]);
   useEffect(() => {
     setError(null);
-    frame.current?.contentWindow?.postMessage({ id, openArtifactProps: props }, '*');
+    frame.current?.contentWindow?.postMessage({ id, openArtifactsProps: props }, '*');
   }, [props, id]);
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { openArtifactPreviewError?: string; id?: string } | null;
-      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactPreviewError !== 'string') return;
-      setError(data.openArtifactPreviewError);
+      const data = event.data as { openArtifactsPreviewError?: string; id?: string } | null;
+      if (event.source !== frame.current?.contentWindow || !data || data.id !== id || typeof data.openArtifactsPreviewError !== 'string') return;
+      setError(data.openArtifactsPreviewError);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

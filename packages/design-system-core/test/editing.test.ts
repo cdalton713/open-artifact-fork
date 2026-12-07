@@ -124,6 +124,15 @@ describe('generated files', () => {
     assert.equal(stripUsageBlock(twice), '# Acme\n\nRules.\n');
   });
 
+  it('finds the usage block a README generated before the rename has, and writes it between the new markers', () => {
+    const older = '# Acme\n\nRules.\n\n<!-- open-artifact:usage (generated, do not edit) -->\nOld block\n<!-- /open-artifact:usage -->\n\nAfter.\n';
+    assert.equal(stripUsageBlock(older), '# Acme\n\nRules.\n\nAfter.\n');
+    const next = withUsageBlock(older, 'New block');
+    assert.ok(!next.includes('Old block') && !next.includes('open-artifact:usage'));
+    assert.equal(next.split(USAGE_START).length, 2);
+    assert.ok(next.includes('New block'));
+  });
+
   it('writes token and component cards', () => {
     const files = new Map([
       ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme={};'],

@@ -16,19 +16,26 @@ import { buildManifest, listAssets, listComponents, listSections, parseCardMarke
 import { compileTokensCss, normalizeTokens, type NormalizedTokens } from './tokens.ts';
 
 /** Markers around the generated block of `README.md`. */
-export const USAGE_START = '<!-- open-artifact:usage (generated, do not edit) -->';
-export const USAGE_END = '<!-- /open-artifact:usage -->';
+export const USAGE_START = '<!-- open-artifacts:usage (generated, do not edit) -->';
+export const USAGE_END = '<!-- /open-artifacts:usage -->';
+/**
+ * The markers before the rename: a README generated then has its block found by these, and the next generate writes it
+ * again between the new ones.
+ */
+const LEGACY_USAGE = { start: '<!-- open-artifact:usage (generated, do not edit) -->', end: '<!-- /open-artifact:usage -->' } as const;
 
 /** The README without its generated block. */
 export function stripUsageBlock(readme: string): string {
-  const start = readme.indexOf(USAGE_START);
+  const legacy = !readme.includes(USAGE_START) && readme.includes(LEGACY_USAGE.start);
+  const [startMark, endMark] = legacy ? [LEGACY_USAGE.start, LEGACY_USAGE.end] : [USAGE_START, USAGE_END];
+  const start = readme.indexOf(startMark);
   if (start < 0) {
     // Published systems delimit the generated tail with a rule and these exact headings.
     const marker = /(?:^|\r?\n)---\r?\n\s*## Consuming this system \(generated — do not edit\)\s*(?:\r?\n|$)/.exec(readme);
     return marker ? readme.slice(0, marker.index).trimEnd() + '\n' : readme;
   }
-  const end = readme.indexOf(USAGE_END, start);
-  const tail = end < 0 ? '' : readme.slice(end + USAGE_END.length);
+  const end = readme.indexOf(endMark, start);
+  const tail = end < 0 ? '' : readme.slice(end + endMark.length);
   return `${readme.slice(0, start).trimEnd()}${tail.trim() ? `\n\n${tail.trim()}` : ''}\n`;
 }
 
@@ -252,7 +259,7 @@ export interface GenerateFilesInput {
  * file (an `api/` card of a component that is gone). Returns nothing when
  * there is no readable index.
  *
- * The page calls this on every save; `open-artifact generate` calls it for
+ * The page calls this on every save; `open-artifacts generate` calls it for
  * agents that edited files with the page closed. Both write the same bytes.
  */
 export function generateSystemFiles({ files, fallbackTitle }: GenerateFilesInput): Record<string, string | null> {

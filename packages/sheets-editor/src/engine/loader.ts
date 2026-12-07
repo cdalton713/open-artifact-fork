@@ -1,5 +1,5 @@
 import { wasmFileShape, errorWordOfModule, fileNotFetchedWord, type WasmFileShape } from '../model/refusals.ts';
-import { SHEETS_MODULE_URL } from '@open-artifact/wasm-sheets/module-url';
+import { SHEETS_MODULE_URL } from '@openartifactsai/wasm-sheets/module-url';
 import { createSheetsUtilities, createWorkbookSessionCore, type SheetsUtilities, type WorkbookCore } from './wasm-bindings.ts';
 import type { PostedToPage, WorkerLine } from './worker-line.ts';
 import type { MessageToPage } from './workbook-host.ts';

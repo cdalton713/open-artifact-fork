@@ -1,5 +1,5 @@
 /**
- * Runs export jobs on the WebAssembly module (`crates/open-artifact-export`). The
+ * Runs export jobs on the WebAssembly module (`crates/open-artifacts-export`). The
  * Worker runs them off the page's thread; where there are no Workers (Node
  * tests, the CLI) the client runs them here in-thread.
  *
@@ -7,7 +7,7 @@
  * wherever this runs.
  */
 
-import * as glue from '../generated/open_artifact_export.js';
+import * as glue from '../generated/open_artifacts_export.js';
 import { WASM_BASE64 } from '../generated/bytes.js';
 import type { ExportBytes, Job, Progress } from './types.ts';
 

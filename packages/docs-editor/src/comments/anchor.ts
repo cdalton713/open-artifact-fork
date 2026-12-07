@@ -3,7 +3,7 @@
  * plus any other places the same words were pasted), a table cell, several cells of one table (a range, a row, a
  * column or the whole table: `{tab, table, cells: [ids]}`), or a block with no words yet (an empty paragraph).
  */
-import type { JsonRecord } from '@open-artifact/runtime';
+import type { JsonRecord } from '@openartifactsai/runtime';
 
 /** Another place of a thread's words: a copy pasted elsewhere in the same tab. */
 export interface AnchorPlace {

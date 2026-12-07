@@ -1,26 +1,51 @@
 /**
- * Which Open Artifact runtime starts the daemon (design 10.1).
+ * Which Open Artifacts runtime starts the daemon (design 10.1).
  *
- * A runtime is a folder with the content of `@open-artifact/cli`: `scripts/open-artifact.mjs` (the entry), `vendor/`,
+ * A runtime is a folder with the content of `@openartifactsai/cli`: `scripts/open-artifacts.mjs` (the entry), `vendor/`,
  * and a `package.json` (the npm package) or `vendor/runtime.json` (a skill folder) that says its version and the
- * Harness API versions it speaks (`openArtifact.protocols`, `protocols`; left out: protocol 1). Three places hold them:
+ * Harness API versions it speaks (`openArtifacts.protocols`, `protocols`; left out: protocol 1). Three places hold them:
  *
  * - the caller's own (the folder a host carries, or the command line's own build);
  * - the ones adapters registered in `hello` (`runtime: { dir, version }`), kept by the daemon in
- *   `<OPEN_ARTIFACT_HOME>/runtimes.json`; a folder that is gone (its host was uninstalled) is skipped;
- * - the shared folder `<OPEN_ARTIFACT_HOME>/runtime/<version>/`, where `open-artifact runtime update` installs and
+ *   `<OPEN_ARTIFACTS_HOME>/runtimes.json`; a folder that is gone (its host was uninstalled) is skipped;
+ * - the shared folder `<OPEN_ARTIFACTS_HOME>/runtime/<version>/`, where `open-artifacts runtime update` installs and
  *   where the daemon copies the newest runtime a host brought, so uninstalling that host does not take it away.
  *
  * The one that starts is the highest version whose protocols meet the caller's, within the person's pin
  * (`settings.json` `runtime.pin`) when any candidate is; ties go to the caller's own. Everything here reads files only.
+ *
+ * Runtime folders of Open Artifact 0.22 and earlier name their entry and their package field differently
+ * ({@link LEGACY_RUNTIME}); they are still runtimes here.
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { ProtocolRange, RuntimeSource } from '@open-artifact/protocol';
+import type { ProtocolRange, RuntimeSource } from '@openartifactsai/protocol';
 
 /** The entry of a runtime folder, relative to it. */
-export const RUNTIME_ENTRY = join('scripts', 'open-artifact.mjs');
+export const RUNTIME_ENTRY = join('scripts', 'open-artifacts.mjs');
+
+/**
+ * The names runtime folders had before the rename to Open Artifacts (0.22 and earlier, npm `@open-artifact/cli`).
+ *
+ * Read here so a runtime that an older version installed (`<home>/runtime/0.22.0/`, a folder an older adapter
+ * registered) is still a candidate. Written by the builds into every new runtime folder (a shim entry that runs
+ * {@link RUNTIME_ENTRY}, a shim bundle, the old `package.json` field), because the harness-kit and daemon of 0.22 still
+ * run inside the adapters people installed then: they look for these names when they pick a runtime to start, copy a
+ * registered one into the shared folder, or install an update. Remove when no supported adapter carries a 0.22 kit.
+ */
+export const LEGACY_RUNTIME = Object.freeze({
+  /** The entry: the only one of a 0.22 runtime; in a newer runtime, a shim that runs {@link RUNTIME_ENTRY}. */
+  entry: join('scripts', 'open-artifact.mjs'),
+  /** The daemon bundle the 0.22 daemon checks for before it copies a registered runtime into the shared folder. */
+  bundle: join('vendor', 'open-artifact.mjs'),
+  /** The `package.json` field that holds the protocols (`openArtifact.protocols`). */
+  packageField: 'openArtifact',
+  /** The npm package 0.22 runtimes update from; 0.23.0 is the last version published under it. */
+  packageName: '@open-artifact/cli',
+  /** The command 0.22 installed on the PATH. */
+  command: 'open-artifact',
+});
 
 /** The protocol range of a runtime that does not say (every runtime before protocol 2). */
 export const LEGACY_PROTOCOLS: ProtocolRange = Object.freeze({ min: 1, max: 1 });
@@ -46,7 +71,7 @@ export interface RuntimesFile {
 
 /** A runtime that could start the daemon. */
 export interface RuntimeCandidate extends RuntimeSource {
-  /** The file to run with Node (`<dir>/scripts/open-artifact.mjs`, or the caller's own entry). */
+  /** The file to run with Node (`<dir>/scripts/open-artifacts.mjs`, or the caller's own entry). */
   bin: string;
 }
 
@@ -219,16 +244,26 @@ const readJsonFile = (file: string): unknown => {
 };
 
 /**
+ * The protocols a runtime's `package.json` (or the packument entry of its version) says: `openArtifacts.protocols`,
+ * else the field a 0.22 runtime wrote ({@link LEGACY_RUNTIME}). `null` when neither says.
+ */
+export function packageProtocols(pkg: unknown): ProtocolRange | null {
+  const fields = pkg && typeof pkg === 'object' ? (pkg as Record<string, { protocols?: unknown } | undefined>) : {};
+  return protocolRangeOf(fields.openArtifacts?.protocols) ?? protocolRangeOf(fields[LEGACY_RUNTIME.packageField]?.protocols);
+}
+
+/**
  * What a runtime folder says about itself: its entry, version and protocols (`package.json`, then
- * `vendor/runtime.json`). `null` when it is not a runtime folder (no entry).
+ * `vendor/runtime.json`). `null` when it is not a runtime folder (no entry). The entry is {@link RUNTIME_ENTRY}, or
+ * the old one in a folder an older version installed.
  */
 export function runtimeInfo(dir: string): { bin: string; version: string | null; protocols: ProtocolRange | null } | null {
-  const bin = join(dir, RUNTIME_ENTRY);
-  if (!existsSync(bin)) return null;
-  const pkg = readJsonFile(join(dir, 'package.json')) as { version?: unknown; openArtifact?: { protocols?: unknown } } | null;
+  const bin = [RUNTIME_ENTRY, LEGACY_RUNTIME.entry].map((entry) => join(dir, entry)).find((file) => existsSync(file));
+  if (!bin) return null;
+  const pkg = readJsonFile(join(dir, 'package.json')) as { version?: unknown } | null;
   const own = readJsonFile(join(dir, 'vendor', 'runtime.json')) as { version?: unknown; protocols?: unknown } | null;
   const version = [pkg?.version, own?.version].find((v): v is string => typeof v === 'string' && !!parseVersion(v)) ?? null;
-  return { bin, version, protocols: protocolRangeOf(pkg?.openArtifact?.protocols) ?? protocolRangeOf(own?.protocols) };
+  return { bin, version, protocols: packageProtocols(pkg) ?? protocolRangeOf(own?.protocols) };
 }
 
 /** `<home>/runtimes.json`. */
@@ -380,14 +415,23 @@ export function isFolder(dir: string): boolean {
  * The variables a launcher sets to point the daemon at its own folder's pieces. When another runtime starts, the ones
  * that point into a runtime folder other than the one starting are dropped, so its daemon serves its own Shell and types.
  */
-export const RUNTIME_VARIABLES = ['OPEN_ARTIFACT_DAEMON_BIN', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_HARNESS_PROFILES'] as const;
+export const RUNTIME_VARIABLES = ['OPEN_ARTIFACTS_DAEMON_BIN', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_HARNESS_PROFILES'] as const;
+
+/**
+ * {@link RUNTIME_VARIABLES} by the names a 0.22 launcher sets (`OPEN_ARTIFACT_*`). A process an older launcher started
+ * may still hold them, and a newer daemon takes an old name for the new one when the new one is not set, so they are
+ * dropped the same way.
+ */
+export const LEGACY_RUNTIME_VARIABLES: readonly string[] = RUNTIME_VARIABLES.map((name) => name.replace(/^OPEN_ARTIFACTS_/, 'OPEN_ARTIFACT_'));
 
 /** `env` for starting `chosen`: without the entry override, nor the variables that point into another runtime's folder. */
 export function runtimeEnv(env: NodeJS.ProcessEnv, chosen: RuntimeCandidate, others: readonly RuntimeCandidate[]): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env };
-  delete out.OPEN_ARTIFACT_DAEMON_BIN;
+  // The entry override, by either name (RUNTIME_VARIABLES and LEGACY_RUNTIME_VARIABLES both start with it).
+  delete out[RUNTIME_VARIABLES[0]];
+  delete out[LEGACY_RUNTIME_VARIABLES[0]!];
   const foreign = others.map((c) => c.dir ?? null).filter((dir): dir is string => !!dir && (!chosen.dir || realOrResolved(dir) !== realOrResolved(chosen.dir)));
-  for (const name of RUNTIME_VARIABLES) {
+  for (const name of [...RUNTIME_VARIABLES, ...LEGACY_RUNTIME_VARIABLES]) {
     const value = out[name];
     if (value && foreign.some((dir) => within(dir, value))) delete out[name];
   }

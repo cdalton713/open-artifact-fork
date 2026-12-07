@@ -29,8 +29,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { ChevronLeft, ChevronRight, Maximize, Minimize, StickyNote, X } from 'lucide-react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle, type Slide } from '@open-artifact/slides-core';
-import { Button, IconButton, cn, shortcutLetter, toast } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle, type Slide } from '@openartifactsai/slides-core';
+import { Button, IconButton, cn, shortcutLetter, toast } from '@openartifactsai/ui';
 import { useDeck } from '../../state/deck.ts';
 import { useView } from '../../state/view.ts';
 import { buildPhases, buildSteps, hiddenFragments, playableSlides } from '../../services/present.ts';

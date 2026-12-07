@@ -1,6 +1,6 @@
 /**
  * Comments on the deck: the Slides adapter of the shared comments controller
- * (`@open-artifact/editor-kit`, comments.ts). The host stores the threads;
+ * (`@openartifactsai/editor-kit`, comments.ts). The host stores the threads;
  * this file says what a slide anchor is and where it points. A thread is
  * anchored to:
  * - a whole slide (`{slide}`),
@@ -16,10 +16,10 @@
  * slide thumbnails.
  */
 
-import type { NodePath, Slide } from '@open-artifact/slides-core';
-import type { CommentThread, JsonRecord } from '@open-artifact/runtime';
-import { createComments } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import type { NodePath, Slide } from '@openartifactsai/slides-core';
+import type { CommentThread, JsonRecord } from '@openartifactsai/runtime';
+import { createComments } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';

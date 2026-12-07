@@ -1,4 +1,4 @@
-import { EXPORT_SETTINGS } from '@open-artifact/motion-core';
+import { EXPORT_SETTINGS } from '@openartifactsai/motion-core';
 import { FrameRenderError, FrameStallError, exportAbortError } from './errors.ts';
 import { words } from './words.ts';
 

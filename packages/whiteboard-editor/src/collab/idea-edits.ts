@@ -19,7 +19,7 @@
  * Pure: unit-tested without a DOM.
  */
 
-import { normalizeElement, removeElements, type BoardElement, type IdeaVersion, type IdeaVersionEdit } from '@open-artifact/whiteboard-core';
+import { normalizeElement, removeElements, type BoardElement, type IdeaVersion, type IdeaVersionEdit } from '@openartifactsai/whiteboard-core';
 
 /** What applying an option did, so it can be taken off again. */
 export interface IdeaRestore {

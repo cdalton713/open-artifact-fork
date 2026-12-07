@@ -9,6 +9,7 @@ import { useDocs } from '../app/store.ts';
 import { headingPos } from '../editor/fold.ts';
 import { useEditor } from '../editor/format.ts';
 import { useMarginColumn } from '../margin/column.ts';
+import { marginFloor } from '../margin/floor.ts';
 import { stackCards } from '../margin/stack.ts';
 import { type FoldedGroup, foldedGroupId, shownWords } from './folded.ts';
 import { FoldedSuggestionsCard } from './FoldedSuggestionsCard.tsx';
@@ -21,6 +22,8 @@ import { useFoldedSuggestions } from './use-folded.ts';
 interface Measured {
   left: number;
   anchors: Map<string, number>;
+  /** The highest a card may sit. */
+  floor: number;
 }
 
 const sameAnchors = (a: Map<string, number>, b: Map<string, number>) => a.size === b.size && [...a].every(([id, top]) => Math.round(b.get(id) ?? NaN) === Math.round(top));
@@ -80,7 +83,10 @@ function BesideText(): ReactNode {
       if (heading instanceof HTMLElement) anchors.set(foldedGroupId(group.heading), heading.getBoundingClientRect().top - pageBox.top);
     }
     const left = textBox.right - pageBox.left + CARD_OFFSET;
-    setMeasured(before => (before && Math.round(before.left) === Math.round(left) && sameAnchors(before.anchors, anchors) ? before : { left, anchors }));
+    const floor = marginFloor(scroller);
+    setMeasured(before =>
+      before && Math.round(before.left) === Math.round(left) && before.floor === floor && sameAnchors(before.anchors, anchors) ? before : { left, anchors, floor },
+    );
   }, [view]);
 
   useLayoutEffect(measure, [measure, doc, cards, folded]);
@@ -164,7 +170,7 @@ function BesideText(): ReactNode {
       return top === undefined ? [] : [{ id, top, height: heights.get(id) ?? GUESS_HEIGHT }];
     };
     const items = [...cards.flatMap(card => sized(card.id)), ...folded.flatMap(group => sized(foldedGroupId(group.heading)))];
-    const tops = stackCards(items, active && measured.anchors.has(active) ? active : null);
+    const tops = stackCards(items, active && measured.anchors.has(active) ? active : null, measured.floor);
     return {
       cards: cards.flatMap((card, index) => {
         const top = tops.get(card.id);

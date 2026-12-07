@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import type { FillColor } from '@open-artifact/whiteboard-core';
+import type { FillColor } from '@openartifactsai/whiteboard-core';
 
 export interface TableHeatState {
   /** The color last picked for a heat map, if any. */

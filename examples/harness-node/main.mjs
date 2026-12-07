@@ -15,6 +15,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { adoptLegacyEnv } from '@openartifactsai/harness-kit';
 import { ScriptedAgent } from './agent.mjs';
 import { followArtifacts } from './artifacts.mjs';
 import { callerOf, connectHarness } from './harness.mjs';
@@ -23,6 +24,9 @@ import { lentServersFromEnv } from './mcp.mjs';
 import { installSkill } from './skill.mjs';
 import { registerTools, reportWrites } from './tools.mjs';
 import { describeWake, requestBubbles, wakeHandler } from './wakes.mjs';
+
+// First: variables set under their names from before 0.23 (`OPEN_ARTIFACT_*`) count as their new ones.
+adoptLegacyEnv();
 
 const { values: args } = parseArgs({
   options: { workspace: { type: 'string', default: process.cwd() }, type: { type: 'string' }, once: { type: 'boolean', default: false } },

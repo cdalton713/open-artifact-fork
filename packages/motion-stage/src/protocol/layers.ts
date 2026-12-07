@@ -1,4 +1,4 @@
-import type { FilmSeconds, PlaySeconds, RetouchProperty, TextAlign } from '@open-artifact/motion-core';
+import type { FilmSeconds, PlaySeconds, RetouchProperty, TextAlign } from '@openartifactsai/motion-core';
 
 export type LayerKind = 'ground' | 'group' | 'shape' | 'image' | 'text';
 

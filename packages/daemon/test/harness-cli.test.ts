@@ -1,5 +1,5 @@
 /**
- * `open-artifact harness add | remove` are the person's: refused inside an agent session (a profile is standing
+ * `open-artifacts harness add | remove` are the person's: refused inside an agent session (a profile is standing
  * configuration, and the person's own may carry a command the daemon runs). `harness list` stays open.
  */
 
@@ -11,15 +11,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 function run(args: string[], vars: Record<string, string> = {}): { code: number | null; out: string; err: string } {
-  const result = spawnSync(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, ...vars }, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, ...vars }, encoding: 'utf8' });
   return { code: result.status, out: result.stdout, err: result.stderr };
 }
 
 test('harness add and remove are refused inside an agent session; list is not', () => {
-  const file = join(tempDir('open-artifact-profile-'), 'myagent.json');
+  const file = join(tempDir('open-artifacts-profile-'), 'myagent.json');
   writeFileSync(file, JSON.stringify({ name: 'myagent', title: 'My agent', nudge: { command: '/bin/echo', args: ['${session}'] } }));
   const saved = join(TEST_HOME, 'harnesses', 'myagent.json');
 
@@ -28,7 +28,7 @@ test('harness add and remove are refused inside an agent session; list is not', 
     const refused = run(['harness', 'add', file], agent);
     assert.notEqual(refused.code, 0);
     assert.match(refused.err, /Adding a harness profile is the person's decision/);
-    assert.match(refused.err, /open-artifact harness add /);
+    assert.match(refused.err, /open-artifacts harness add /);
     assert.equal(existsSync(saved), false);
   }
 

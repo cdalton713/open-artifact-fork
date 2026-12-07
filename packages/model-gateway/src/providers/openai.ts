@@ -6,7 +6,7 @@
  * `max_tokens`, one that names `reasoning_effort` or `stream_options` once without it.
  */
 
-import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@open-artifact/protocol';
+import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@openartifactsai/protocol';
 import { SampleFailure } from '../failure.ts';
 import { readSse } from '../sse.ts';
 import { dataUrl } from '../turns.ts';

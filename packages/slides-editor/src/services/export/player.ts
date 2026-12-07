@@ -7,7 +7,7 @@
  * `#N` in the address opens slide N.
  *
  * Builds play their entrance and exit effects (the slide stylesheet's
- * `open-artifact-build-*` classes), `auto` steps chain on their own, and slides change
+ * `open-artifacts-build-*` classes), `auto` steps chain on their own, and slides change
  * with their transition: fade (320 ms), push (420 ms) or magic move (480 ms:
  * elements with the same id move into place while the rest crossfade). A
  * slide's transition plays when it is left; going back plays the earlier
@@ -15,7 +15,7 @@
  * start (after their delay, or on a click) as their slide appears and stop
  * when it is left; hosted players are loaded only while their slide shows.
  *
- * The deck's plan (`<script type="application/json" id="open-artifact-plan">`):
+ * The deck's plan (`<script type="application/json" id="open-artifacts-plan">`):
  * `{ buildMs, durations, slides: [{ transition, builds, steps }] }`.
  */
 
@@ -24,13 +24,13 @@ import { createCountPlayer } from '../count-player.ts';
 /** Stacked slides for portrait screens and readers with scripting disabled. */
 export const READER_CSS = `
 @media screen {
-  html.open-artifact-reader, .open-artifact-reader body{overflow-x:hidden;overflow-y:auto;height:auto}
-  .open-artifact-reader .open-artifact-deck{position:static;width:100%;height:auto;transform:none!important;overflow:visible}
-  .open-artifact-reader .open-artifact-frame{position:relative;display:block;width:100%;height:auto;aspect-ratio:var(--slide-aspect);margin-bottom:12px}
-  .open-artifact-reader .open-artifact-frame:last-child{margin-bottom:max(0px,calc(100vh - var(--reader-slide-height,100vh)))}
-  .open-artifact-reader .open-artifact-slide{transform:scale(var(--page-scale));transform-origin:0 0}
-  .open-artifact-reader .open-artifact-build-hidden{visibility:visible!important}
-  .open-artifact-reader .open-artifact-build-out,.open-artifact-reader .open-artifact-build-in{animation:none!important}
+  html.open-artifacts-reader, .open-artifacts-reader body{overflow-x:hidden;overflow-y:auto;height:auto}
+  .open-artifacts-reader .open-artifacts-deck{position:static;width:100%;height:auto;transform:none!important;overflow:visible}
+  .open-artifacts-reader .open-artifacts-frame{position:relative;display:block;width:100%;height:auto;aspect-ratio:var(--slide-aspect);margin-bottom:12px}
+  .open-artifacts-reader .open-artifacts-frame:last-child{margin-bottom:max(0px,calc(100vh - var(--reader-slide-height,100vh)))}
+  .open-artifacts-reader .open-artifacts-slide{transform:scale(var(--page-scale));transform-origin:0 0}
+  .open-artifacts-reader .open-artifacts-build-hidden{visibility:visible!important}
+  .open-artifacts-reader .open-artifacts-build-out,.open-artifacts-reader .open-artifacts-build-in{animation:none!important}
 }
 `;
 
@@ -38,23 +38,23 @@ export const READER_CSS = `
 export const PLAYER_CSS = `
 html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden}
 body{-webkit-tap-highlight-color:transparent;touch-action:pan-y}
-body.open-artifact-idle{cursor:none}
-.open-artifact-deck{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(.5);transform-origin:50% 50%;overflow:hidden}
-.open-artifact-frame{position:absolute;left:0;top:0;width:1920px;height:1080px;display:none;overflow:hidden}
-.open-artifact-frame.open-artifact-on{display:block}
-.open-artifact-frame iframe.open-artifact-embed{border:0;background:transparent;display:block}
-.open-artifact-hosted-player{position:absolute;inset:0;width:100%;height:100%;border:0}
-.open-artifact-play{position:absolute;inset:0;margin:auto;width:144px;height:144px;border-radius:999px;border:0;background:#000000a0;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:1}
-.open-artifact-play[hidden]{display:none}
-.open-artifact-hud{position:fixed;right:16px;bottom:12px;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff;background:#000000b0;padding:4px 10px;border-radius:999px;opacity:0;transition:opacity .3s;pointer-events:none;font-variant-numeric:tabular-nums}
-.open-artifact-hud.open-artifact-show{opacity:1}
+body.open-artifacts-idle{cursor:none}
+.open-artifacts-deck{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform:translate(-50%,-50%) scale(.5);transform-origin:50% 50%;overflow:hidden}
+.open-artifacts-frame{position:absolute;left:0;top:0;width:1920px;height:1080px;display:none;overflow:hidden}
+.open-artifacts-frame.open-artifacts-on{display:block}
+.open-artifacts-frame iframe.open-artifacts-embed{border:0;background:transparent;display:block}
+.open-artifacts-hosted-player{position:absolute;inset:0;width:100%;height:100%;border:0}
+.open-artifacts-play{position:absolute;inset:0;margin:auto;width:144px;height:144px;border-radius:999px;border:0;background:#000000a0;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:1}
+.open-artifacts-play[hidden]{display:none}
+.open-artifacts-hud{position:fixed;right:16px;bottom:12px;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff;background:#000000b0;padding:4px 10px;border-radius:999px;opacity:0;transition:opacity .3s;pointer-events:none;font-variant-numeric:tabular-nums}
+.open-artifacts-hud.open-artifacts-show{opacity:1}
 @media print{
   @page{size:1920px 1080px;margin:0}
   html,body{width:auto;height:auto;overflow:visible;background:#fff}
-  .open-artifact-deck{position:static;transform:none!important;width:auto;height:auto;overflow:visible}
-  .open-artifact-frame{position:relative;display:block!important;break-after:page;page-break-after:always}
-  .open-artifact-frame .open-artifact-build-hidden{visibility:visible!important}
-  .open-artifact-hud,.open-artifact-play{display:none!important}
+  .open-artifacts-deck{position:static;transform:none!important;width:auto;height:auto;overflow:visible}
+  .open-artifacts-frame{position:relative;display:block!important;break-after:page;page-break-after:always}
+  .open-artifacts-frame .open-artifacts-build-hidden{visibility:visible!important}
+  .open-artifacts-hud,.open-artifacts-play{display:none!important}
 }
 `;
 
@@ -63,11 +63,11 @@ export const PLAYER_SCRIPT = String.raw`
 (function () {
   'use strict';
   var countPlayer = (${createCountPlayer.toString()})();
-  var plan = JSON.parse(document.getElementById('open-artifact-plan').textContent);
+  var plan = JSON.parse(document.getElementById('open-artifacts-plan').textContent);
   var W = 1920, H = 1080;
-  var deck = document.querySelector('.open-artifact-deck');
-  var frames = Array.prototype.slice.call(document.querySelectorAll('.open-artifact-frame'));
-  var hud = document.querySelector('.open-artifact-hud');
+  var deck = document.querySelector('.open-artifacts-deck');
+  var frames = Array.prototype.slice.call(document.querySelectorAll('.open-artifacts-frame'));
+  var hud = document.querySelector('.open-artifacts-hud');
   var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var index = 0, done = 0, running = null, autoTimer = 0, scale = 1;
   if (!frames.length) return;
@@ -84,25 +84,25 @@ export const PLAYER_SCRIPT = String.raw`
   fit();
 
   function each(list, fn) { Array.prototype.forEach.call(list, fn); }
-  function child(frame, i) { return frame.querySelector('.open-artifact-slide > [data-open-artifact-path="' + i + '"]'); }
+  function child(frame, i) { return frame.querySelector('.open-artifacts-slide > [data-open-artifacts-path="' + i + '"]'); }
 
   /* Builds ---------------------------------------------------------------- */
 
   function setBuild(el, state, effect) {
     var drop = [];
-    each(el.classList, function (name) { if (name.indexOf('open-artifact-build-') === 0 || name.indexOf('open-artifact-fx-') === 0) drop.push(name); });
+    each(el.classList, function (name) { if (name.indexOf('open-artifacts-build-') === 0 || name.indexOf('open-artifacts-fx-') === 0) drop.push(name); });
     drop.forEach(function (name) { el.classList.remove(name); });
-    if (state === 'hidden') el.classList.add('open-artifact-build-hidden');
+    if (state === 'hidden') el.classList.add('open-artifacts-build-hidden');
     else if (state === 'in' || state === 'out') {
       void el.offsetWidth;
-      el.classList.add(state === 'in' ? 'open-artifact-build-in' : 'open-artifact-build-out', 'open-artifact-fx-' + (effect || 'fade'));
+      el.classList.add(state === 'in' ? 'open-artifacts-build-in' : 'open-artifacts-build-out', 'open-artifacts-fx-' + (effect || 'fade'));
     }
   }
 
   /** Shows slide k as it is after n steps; the last step animates when asked. */
   function applySteps(k, n, animate) {
     var frame = frames[k], slide = plan.slides[k];
-    each(frame.querySelectorAll('[data-fragment]'), function (el) { el.classList.add('open-artifact-build-hidden'); });
+    each(frame.querySelectorAll('[data-fragment]'), function (el) { el.classList.add('open-artifacts-build-hidden'); });
     slide.builds.forEach(function (b) {
       var el = child(frame, b.child);
       if (el) setBuild(el, b.enters ? 'hidden' : 'shown');
@@ -115,11 +115,11 @@ export const PLAYER_SCRIPT = String.raw`
       });
       step.enter.forEach(function (c) {
         var el = child(frame, c);
-        if (el) setBuild(el, latest ? 'in' : 'shown', el.getAttribute('data-open-artifact-in'));
+        if (el) setBuild(el, latest ? 'in' : 'shown', el.getAttribute('data-open-artifacts-in'));
       });
       step.exit.forEach(function (c) {
         var el = child(frame, c);
-        if (el) setBuild(el, latest ? 'out' : 'hidden', el.getAttribute('data-open-artifact-out'));
+        if (el) setBuild(el, latest ? 'out' : 'hidden', el.getAttribute('data-open-artifacts-out'));
       });
     });
   }
@@ -145,9 +145,9 @@ export const PLAYER_SCRIPT = String.raw`
   /* Media ----------------------------------------------------------------- */
 
   function startClip(holder) {
-    var button = holder.querySelector('.open-artifact-play');
+    var button = holder.querySelector('.open-artifacts-play');
     if (button) button.hidden = true;
-    var video = holder.querySelector('video[data-open-artifact-clip]');
+    var video = holder.querySelector('video[data-open-artifacts-clip]');
     if (video) {
       var playing = video.play();
       if (playing && playing.catch) playing.catch(function () {
@@ -157,10 +157,10 @@ export const PLAYER_SCRIPT = String.raw`
       });
       return;
     }
-    var url = holder.getAttribute('data-open-artifact-hosted');
-    if (url && !holder.querySelector('.open-artifact-hosted-player')) {
+    var url = holder.getAttribute('data-open-artifacts-hosted');
+    if (url && !holder.querySelector('.open-artifacts-hosted-player')) {
       var frame = document.createElement('iframe');
-      frame.className = 'open-artifact-hosted-player';
+      frame.className = 'open-artifacts-hosted-player';
       frame.src = url;
       frame.title = holder.getAttribute('aria-label') || 'Video';
       frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
@@ -172,29 +172,29 @@ export const PLAYER_SCRIPT = String.raw`
   }
 
   function enterMedia(frame) {
-    each(frame.querySelectorAll('[data-open-artifact-media]'), function (holder) {
-      if (holder.getAttribute('data-open-artifact-start') === 'click') return;
-      var delay = parseFloat(holder.getAttribute('data-open-artifact-delay') || '0') || 0;
-      holder._openArtifactTimer = setTimeout(function () { startClip(holder); }, delay * 1000);
+    each(frame.querySelectorAll('[data-open-artifacts-media]'), function (holder) {
+      if (holder.getAttribute('data-open-artifacts-start') === 'click') return;
+      var delay = parseFloat(holder.getAttribute('data-open-artifacts-delay') || '0') || 0;
+      holder._openArtifactsTimer = setTimeout(function () { startClip(holder); }, delay * 1000);
     });
   }
 
   function leaveMedia(frame) {
-    each(frame.querySelectorAll('[data-open-artifact-media]'), function (holder) {
-      clearTimeout(holder._openArtifactTimer);
-      var video = holder.querySelector('video[data-open-artifact-clip]');
+    each(frame.querySelectorAll('[data-open-artifacts-media]'), function (holder) {
+      clearTimeout(holder._openArtifactsTimer);
+      var video = holder.querySelector('video[data-open-artifacts-clip]');
       if (video) { try { video.pause(); video.currentTime = 0; } catch (e) {} }
-      var player = holder.querySelector('.open-artifact-hosted-player');
+      var player = holder.querySelector('.open-artifacts-hosted-player');
       if (player) player.remove();
-      var button = holder.querySelector('.open-artifact-play');
+      var button = holder.querySelector('.open-artifacts-play');
       if (button) button.hidden = false;
     });
   }
 
-  each(document.querySelectorAll('.open-artifact-play'), function (button) {
+  each(document.querySelectorAll('.open-artifacts-play'), function (button) {
     button.addEventListener('click', function (event) {
       event.stopPropagation();
-      startClip(button.closest('[data-open-artifact-media]'));
+      startClip(button.closest('[data-open-artifacts-media]'));
     });
   });
 
@@ -205,10 +205,10 @@ export const PLAYER_SCRIPT = String.raw`
   /** Moves elements with the same id from their old place to their new one. */
   function magic(from, to, ms, anims) {
     var olds = {};
-    each(from.querySelectorAll('[data-open-artifact-id]'), function (el) { olds[el.getAttribute('data-open-artifact-id')] = el; });
+    each(from.querySelectorAll('[data-open-artifacts-id]'), function (el) { olds[el.getAttribute('data-open-artifacts-id')] = el; });
     var easing = 'cubic-bezier(.4,0,.2,1)';
-    each(to.querySelectorAll('[data-open-artifact-id]'), function (el) {
-      var old = olds[el.getAttribute('data-open-artifact-id')];
+    each(to.querySelectorAll('[data-open-artifacts-id]'), function (el) {
+      var old = olds[el.getAttribute('data-open-artifacts-id')];
       if (!old) return;
       var a = old.getBoundingClientRect(), b = el.getBoundingClientRect();
       if (!a.width || !a.height || !b.width || !b.height) return;
@@ -235,8 +235,8 @@ export const PLAYER_SCRIPT = String.raw`
     current.end();
   }
 
-  function show(frame) { frame.classList.add('open-artifact-on'); }
-  function hide(frame) { frame.classList.remove('open-artifact-on'); frame.style.zIndex = ''; }
+  function show(frame) { frame.classList.add('open-artifacts-on'); }
+  function hide(frame) { frame.classList.remove('open-artifacts-on'); frame.style.zIndex = ''; }
 
   var stopMotion = [];
   function clearMotion() {
@@ -356,7 +356,7 @@ export const PLAYER_SCRIPT = String.raw`
   });
 
   document.addEventListener('click', function (event) {
-    if (portrait.matches || event.button !== 0 || event.target.closest('a, button, iframe, video, .open-artifact-text, .open-artifact-embed') || String(window.getSelection())) return;
+    if (portrait.matches || event.button !== 0 || event.target.closest('a, button, iframe, video, .open-artifacts-text, .open-artifacts-embed') || String(window.getSelection())) return;
     if (event.clientX < window.innerWidth / 2) prev(); else next();
   });
 
@@ -395,12 +395,12 @@ export const PLAYER_SCRIPT = String.raw`
     if (!hud) return;
     hud.textContent = (index + 1) + ' / ' + frames.length;
     if (!flash) return;
-    hud.classList.add('open-artifact-show');
-    document.body.classList.remove('open-artifact-idle');
+    hud.classList.add('open-artifacts-show');
+    document.body.classList.remove('open-artifacts-idle');
     clearTimeout(idleTimer);
     idleTimer = setTimeout(function () {
-      hud.classList.remove('open-artifact-show');
-      document.body.classList.add('open-artifact-idle');
+      hud.classList.remove('open-artifacts-show');
+      document.body.classList.add('open-artifacts-idle');
     }, 1800);
   }
   document.addEventListener('mousemove', function () { updateHud(true); });
@@ -418,7 +418,7 @@ export const PLAYER_SCRIPT = String.raw`
     finish();
     clearMotion();
     clearTimeout(autoTimer);
-    document.documentElement.classList.toggle('open-artifact-reader', portrait.matches);
+    document.documentElement.classList.toggle('open-artifacts-reader', portrait.matches);
     fit();
     if (portrait.matches) {
       leaveMedia(frames[index]);
@@ -447,7 +447,7 @@ export const PLAYER_SCRIPT = String.raw`
     }, 150);
   }, { passive: true });
   portrait.addEventListener('change', layout);
-  document.documentElement.classList.toggle('open-artifact-reader', portrait.matches);
+  document.documentElement.classList.toggle('open-artifacts-reader', portrait.matches);
   applySteps(0, 0, false);
   updateHud(false);
   if (!fromHash()) entered();

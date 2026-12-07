@@ -1,4 +1,4 @@
-import type { VerticalAlignment } from '@open-artifact/sheets-core';
+import type { VerticalAlignment } from '@openartifactsai/sheets-core';
 export function fontSizesMatchingTyped(typed: string): number[] {
   let digits = /^0*(?<digits>[1-9]\d*)\s*(?:pt?)?$/iu.exec(typed.normalize('NFKC').trim())?.groups?.digits;
   return digits === undefined ? [] : FONT_SIZES_TYPEABLE.filter((size) => String(size).startsWith(digits));

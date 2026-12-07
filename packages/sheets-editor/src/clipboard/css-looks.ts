@@ -1,4 +1,4 @@
-import type { Border, BorderStyle, CellFormat, Color, HorizontalAlignment, VerticalAlignment } from '@open-artifact/sheets-core';
+import type { Border, BorderStyle, CellFormat, Color, HorizontalAlignment, VerticalAlignment } from '@openartifactsai/sheets-core';
 import { NO_COLOR } from '../model/colors.ts';
 import { normalizeHexColor } from '../format/hsb-colors.ts';
 import { unquoteCssString } from './html-reading.ts';

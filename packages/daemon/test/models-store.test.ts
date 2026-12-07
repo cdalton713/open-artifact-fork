@@ -10,20 +10,20 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { SAMPLE_CONSENT_COOLDOWN_MS, type GrantAskEvent, type SampleLibraryEvent, type SampleUsageRecord } from '@open-artifact/protocol';
-import { createKeyProvider, SampleFailure } from '@open-artifact/model-gateway';
+import { SAMPLE_CONSENT_COOLDOWN_MS, type GrantAskEvent, type SampleLibraryEvent, type SampleUsageRecord } from '@openartifactsai/protocol';
+import { createKeyProvider, SampleFailure } from '@openartifactsai/model-gateway';
 import { applyModelsSet, keyOf, limitsOf, modelsFile, providerFrom, providerView, readModels, writeModels } from '../src/models/config.ts';
 import { ConsentHost, type DaemonCallContext } from '../src/models/consent.ts';
 import { GrantStore } from '../src/models/grants.ts';
 import { UsageLog, tookTurn } from '../src/models/usage.ts';
-import { UsageBook, compactUsage } from '@open-artifact/model-gateway';
+import { UsageBook, compactUsage } from '@openartifactsai/model-gateway';
 
 /** Windows keeps no POSIX permission bits: a file there reads back 0666 whatever it was written with. */
 const POSIX_MODES = process.platform !== 'win32';
 
-test('models.json: beside settings.json, or where OPEN_ARTIFACT_MODELS says', () => {
-  assert.equal(modelsFile({ OPEN_ARTIFACT_HOME: TEST_HOME }), join(TEST_HOME, 'models.json'));
-  assert.equal(modelsFile({ OPEN_ARTIFACT_MODELS: '/tmp/elsewhere/m.json' }), resolve('/tmp/elsewhere/m.json'));
+test('models.json: beside settings.json, or where OPEN_ARTIFACTS_MODELS says', () => {
+  assert.equal(modelsFile({ OPEN_ARTIFACTS_HOME: TEST_HOME }), join(TEST_HOME, 'models.json'));
+  assert.equal(modelsFile({ OPEN_ARTIFACTS_MODELS: '/tmp/elsewhere/m.json' }), resolve('/tmp/elsewhere/m.json'));
 });
 
 test('models.json is written 0600, unusable entries are left out, and limits default', () => {

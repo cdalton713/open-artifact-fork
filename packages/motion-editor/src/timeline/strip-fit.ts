@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { create } from 'zustand';
-import { TIMELINE_SETTINGS, TOOLBAR_SETTINGS } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS, TOOLBAR_SETTINGS } from '@openartifactsai/motion-core';
 
 export type StripForm = 'full' | 'low' | 'plain';
 

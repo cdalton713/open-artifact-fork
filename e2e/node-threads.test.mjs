@@ -1,9 +1,9 @@
-// Type servers in worker threads (`OPEN_ARTIFACT_NODE_CHILDREN=threads`, packages/daemon/src/node-children.ts): what an
-// Electron host whose RunAsNode fuse is off gets, run here under plain Node. A real daemon (`open-artifact daemon run`,
-// from source) in a temporary OPEN_ARTIFACT_HOME on a free port, with copies of the built Slides and Docs types as its
-// built-in types, and a host connected through @open-artifact/harness-kit.
+// Type servers in worker threads (`OPEN_ARTIFACTS_NODE_CHILDREN=threads`, packages/daemon/src/node-children.ts): what an
+// Electron host whose RunAsNode fuse is off gets, run here under plain Node. A real daemon (`open-artifacts daemon run`,
+// from source) in a temporary OPEN_ARTIFACTS_HOME on a free port, with copies of the built Slides and Docs types as its
+// built-in types, and a host connected through @openartifactsai/harness-kit.
 //
-//  (a) The daemon says threads in its health answer, `open-artifact doctor` reports it with why, and the daemon log
+//  (a) The daemon says threads in its health answer, `open-artifacts doctor` reports it with why, and the daemon log
 //      says it once.
 //  (b) Slides: create a deck, write a slide (publish), open it: its server comes up in a thread of the daemon (no
 //      process of its own), serves the page, and its `check` action runs there.
@@ -20,12 +20,12 @@ import fs from 'node:fs';
 import { createServer as createNetServer, connect } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness, readDaemon } from '@open-artifact/harness-kit';
+import { createHarness, readDaemon } from '@openartifactsai/harness-kit';
 import { until } from './lib/http.mjs';
 import { removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const skip = skipFor('slides') || skipFor('docs');
 if (skip) console.log(`# node-threads: skipped: ${skip}`);
 
@@ -74,7 +74,7 @@ describe('type servers in worker threads of a real daemon', { skip }, () => {
   /** The type's server as the type list shows it. */
   const status = async type => {
     const state = await readDaemon(ctx.home);
-    const listed = await (await fetch(`${state.url}/api/open-artifact.types`, { headers: { authorization: `Bearer ${state.token}` } })).json();
+    const listed = await (await fetch(`${state.url}/api/open-artifacts.types`, { headers: { authorization: `Bearer ${state.token}` } })).json();
     return listed.types.find(t => t.id === type)?.server ?? null;
   };
 
@@ -88,14 +88,14 @@ describe('type servers in worker threads of a real daemon', { skip }, () => {
     for (const type of ['slides', 'docs']) fs.cpSync(typePath(type), path.join(ctx.builtin, type), { recursive: true });
     ctx.env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: user,
-      OPEN_ARTIFACT_BUILTIN_TYPES: ctx.builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_NODE_CHILDREN: 'threads',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: user,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: ctx.builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_NODE_CHILDREN: 'threads',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete ctx.env[name];
     ctx.port = await freePort();
     ctx.daemonOut = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(ctx.port)], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -123,16 +123,16 @@ describe('type servers in worker threads of a real daemon', { skip }, () => {
 
   it('(a) the daemon says threads: its health, doctor, and its log once', T, async () => {
     const state = await readDaemon(ctx.home);
-    const health = await (await fetch(`${state.url}/__open-artifact/health`)).json();
-    assert.deepEqual(health.nodeChildren, { mode: 'threads', reason: 'env', detail: 'OPEN_ARTIFACT_NODE_CHILDREN=threads' });
+    const health = await (await fetch(`${state.url}/__open-artifacts/health`)).json();
+    assert.deepEqual(health.nodeChildren, { mode: 'threads', reason: 'env', detail: 'OPEN_ARTIFACTS_NODE_CHILDREN=threads' });
     const run = await cli(['doctor', '--json'], ctx.env, ctx.workspace);
     const finding = JSON.parse(run.stdout).findings.find(f => f.id === 'node-children');
     assert.equal(finding?.status, 'ok', run.stdout);
-    assert.match(finding.message, /worker threads of the daemon \(set by OPEN_ARTIFACT_NODE_CHILDREN/);
+    assert.match(finding.message, /worker threads of the daemon \(set by OPEN_ARTIFACTS_NODE_CHILDREN/);
   });
 
   it('(b) Slides: the server runs in a thread, serves the page, and runs check', T, async () => {
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/slides', title: 'Threaded deck', open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Threaded deck', open: 'never' });
     ctx.deck = made;
     const opened = await call({ action: 'open', url: made.url });
     assert.ok(opened.view_url, JSON.stringify(opened));
@@ -156,7 +156,7 @@ describe('type servers in worker threads of a real daemon', { skip }, () => {
   });
 
   it('(c) Docs: a write through its server lands, and reads back', T, async () => {
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/docs', title: 'Threaded notes', open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Threaded notes', open: 'never' });
     ctx.doc = made;
     const created = await call({ action: 'call', url: made.url, name: 'create', args: { call: { name: 'Threaded notes', doc: { markdown: '# Threaded notes\n\nWritten by a server in a worker thread.' } } } });
     assert.equal(created.ok, true, JSON.stringify(created).slice(0, 500));

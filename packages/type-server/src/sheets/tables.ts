@@ -12,8 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import type { TableFileSlice } from '@open-artifact/runtime/sheet-api';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import type { TableFileSlice } from '@openartifactsai/runtime/sheet-api';
 
 export const TABLES_DIR = 'tables';
 export const REFRESHES_FILE = 'refreshes.jsonl';

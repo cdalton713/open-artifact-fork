@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { docToDisk } from '@open-artifact/docs-core';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { docToDisk } from '@openartifactsai/docs-core';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { BLOBS_DIR } from './blobs.ts';
 import { DOC_DIR, MANIFEST_FILE, SESSIONS_FILE, TABS_DIR, type DocStore } from './store.ts';
 

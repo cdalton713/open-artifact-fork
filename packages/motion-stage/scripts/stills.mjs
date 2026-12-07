@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stills of a video artifact from a checkout, drawn as its export draws them (see src/stills.ts). Installed, the same
-// is `open-artifact stills <root> --at <t1,t2,…>`.
+// is `open-artifacts stills <root> --at <t1,t2,…>`.
 //
 //   node packages/motion-stage/scripts/stills.mjs <artifact-folder> <t1,t2,…> [--out <dir>] [--scale <n>] [--rough]
 

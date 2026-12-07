@@ -1,5 +1,5 @@
 /**
- * The canvas drawn by the WebGL2 engine (`@open-artifact/canvas-engine`,
+ * The canvas drawn by the WebGL2 engine (`@openartifactsai/canvas-engine`,
  * docs/zh-CN/rust-wasm-core.md §2).
  *
  * The document stays in the stores; the engine keeps a mirror of the current
@@ -20,13 +20,13 @@
  * store's camera is updated at most every `STORE_CAMERA_MS` while moving and
  * once when it settles.
  *
- * `?open_artifact_engine=off` keeps the DOM canvas (components/Canvas.tsx), which is
+ * `?open_artifacts_engine=off` keeps the DOM canvas (components/Canvas.tsx), which is
  * also used when the engine cannot start (no WebGL2).
  */
 
-import { CanvasEngine, parseColor, type CanvasItem, type HoleRect, type Theme } from '@open-artifact/canvas-engine';
-import { onWheelZoomsChange, wheelZooms } from '@open-artifact/editor-kit';
-import { expandNotesToGroups, groupItems, isLockedObject } from '@open-artifact/design-core';
+import { CanvasEngine, parseColor, type CanvasItem, type HoleRect, type Theme } from '@openartifactsai/canvas-engine';
+import { onWheelZoomsChange, wheelZooms } from '@openartifactsai/editor-kit';
+import { expandNotesToGroups, groupItems, isLockedObject } from '@openartifactsai/design-core';
 import { shownBoards, shownNotes } from './prototype.ts';
 import { boardItem, boardItemId, fromEngineCamera, imageKey, itemTarget, noteItem, noteItemId, noteRect, smallSnapshot, SMALL_SNAPSHOT_WIDTH, toEngineCamera } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
@@ -39,10 +39,10 @@ import { cameraDriver, viewportSize } from './viewport.ts';
 import { rememberPictureSize } from './picture-sizes.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf, selectionFrom } from '../lib/selection.ts';
 
-/** `?open_artifact_engine=off`: the DOM canvas, for comparing in benchmarks and as a way out. */
+/** `?open_artifacts_engine=off`: the DOM canvas, for comparing in benchmarks and as a way out. */
 export const engineEnabled = (() => {
   try {
-    return new URLSearchParams(location.search).get('open_artifact_engine') !== 'off';
+    return new URLSearchParams(location.search).get('open_artifacts_engine') !== 'off';
   } catch {
     return true;
   }
@@ -175,9 +175,9 @@ function placeLiveBoard(path: string, element: HTMLElement): void {
 function themeOf(element: HTMLElement): Partial<Theme> {
   const style = getComputedStyle(element);
   const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
-  const accent = parseColor(read('--open-artifact-accent', '#2563eb'));
+  const accent = parseColor(read('--open-artifacts-accent', '#2563eb'));
   const withAlpha = (rgba: number, alpha: number) => ((rgba & 0xffffff00) | Math.round(alpha * 255)) >>> 0;
-  const line = parseColor(read('--open-artifact-line-strong', 'rgba(0,0,0,0.2)'));
+  const line = parseColor(read('--open-artifacts-line-strong', 'rgba(0,0,0,0.2)'));
   return {
     // Transparent: the surface's own background shows, and so do live frames' shadows.
     background: 'transparent',
@@ -568,7 +568,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   engine.setSelection(selectionIds(useView.getState().selection));
 
   // For benchmarks and debugging (e2e/bench/canvas.mjs): what every artboard of the page shows.
-  (globalThis as { __openArtifactCanvas?: unknown }).__openArtifactCanvas = () => {
+  (globalThis as { __openArtifactsCanvas?: unknown }).__openArtifactsCanvas = () => {
     const { canvas } = useDocument.getState();
     const view = useView.getState();
     const inView = new Set(engine.queryRect(engine.viewport()));
@@ -613,7 +613,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     surface.removeAttribute('data-moving');
     surface.removeAttribute('data-zooming');
     surface.removeAttribute('data-gesture');
-    delete (globalThis as { __openArtifactCanvas?: unknown }).__openArtifactCanvas;
+    delete (globalThis as { __openArtifactsCanvas?: unknown }).__openArtifactsCanvas;
     engine.destroy();
   };
 }

@@ -8,7 +8,7 @@
  * - `hooks.ts`: the guard and event helpers every call site uses (no-ops without plugins).
  * - `site.ts`: a site's plugins as a host starts them (the services over the catalog).
  *
- * The plugin API itself (types, the shared rules) is `@open-artifact/host-plugin`.
+ * The plugin API itself (types, the shared rules) is `@openartifactsai/host-plugin`.
  */
 export * from './config.ts';
 export * from './registry.ts';

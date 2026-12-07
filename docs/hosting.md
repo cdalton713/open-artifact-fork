@@ -2,7 +2,7 @@
 
 [中文](hosting.zh-CN.md)
 
-Open Artifact makes artifacts (slides, docs, sheets, dashboards, whiteboards, designs, motion) on your own computer.
+Open Artifacts makes artifacts (slides, docs, sheets, dashboards, whiteboards, designs, motion) on your own computer.
 A **site** is a server that gives those artifacts a **web address** that works when your computer is off. People
 sign in there, open what is shared with them, edit and comment together. Your agent **publishes** an artifact to the
 site, and keeps working on it from your computer.
@@ -30,9 +30,9 @@ The product and the code use different words for the same things. The guides use
 | --- | --- | --- |
 | site | host | The server: Node (`packages/host`) or Cloudflare (`packages/host-cloudflare`). |
 | web address | view URL, `/a/<id>` | Where an artifact opens on the site. |
-| connect a site | `remote add` | Link your computer's Open Artifact to a site. |
+| connect a site | `remote add` | Link your computer's Open Artifacts to a site. |
 | publish / unpublish | Link `import` / `unpublish` | Put an artifact on the site, or take it off. |
-| your computer's Open Artifact | the daemon | The local program the agent apps start. It keeps a folder per artifact. |
+| your computer's Open Artifacts | the daemon | The local program the agent apps start. It keeps a folder per artifact. |
 | room | artifact object, room | The live copy of one artifact on the site (on Cloudflare, one Durable Object). |
 
 ## How the parts fit
@@ -41,7 +41,7 @@ The product and the code use different words for the same things. The guides use
  agent app (Claude Code, Codex, Cursor, ...)
         |  MCP tools
         v
- Open Artifact on your computer  ----- publish, then sync both ways ----->  site
+ Open Artifacts on your computer  ----- publish, then sync both ways ----->  site
  (the daemon, one folder per artifact)  <---- comments, requests, edits ---  (app origin + content origin)
                                                                               ^
                                                      people, in a browser ---+
@@ -52,16 +52,23 @@ The product and the code use different words for the same things. The guides use
 - **Publish** copies the artifact to the site. From then on, the folder on your computer is a **working copy**: your
   changes are pushed to the site, and changes people make on the site come back to the folder. If the two collide,
   the site's version wins and yours is kept under `_agent/conflicts/` in the folder.
-- Comments and requests people send to "the agent" on the site reach your computer's Open Artifact, which hands them
+- Comments and requests people send to "the agent" on the site reach your computer's Open Artifacts, which hands them
   to your agent. If your computer is off, they wait on the site.
 - **Unpublish** moves the site's copy to the site's trash. The folder stays on your computer with the latest changes.
   The trash keeps it for `OA_TRASH_DAYS` days (30 by default; `0` keeps it until its owner deletes it forever), and
-  the home page's trash says how long. The home page's **Upload** takes a `.zip` up to the site's limit (100 MiB on
-  Node, 32 MiB on Cloudflare) and refuses a larger one before sending it.
-- The home page lists your artifacts and those shared with you, pinned first, then the most recently edited. Above the
-  list, a search box finds artifacts by title, and **Filter** narrows them by type, when they were last edited, whether
-  they are shared and whether you pinned them. The search and filters stay on that page; nothing is saved.
-- An agent that cannot run Open Artifact locally can use the site directly over **remote MCP** (`/mcp` on the site).
+  the home page's **Settings → Trash** says how long. **Upload**, at the top of the home page (or a `.zip` dropped on
+  it), takes a `.zip` up to the site's limit (100 MiB on Node, 32 MiB on Cloudflare) and refuses a larger one before
+  sending it.
+- The home page is the [library page](library.md), titled with the site's name (its plugins' brand, else "Open
+  Artifacts"), with your account (or **Sign in**) beside Upload and the site's links at the foot of the window. Its
+  **Artifacts** tab lists your artifacts and those shared with you as cards (or a list: **Grid view** / **List view**). The search button finds artifacts by title, and **Sort and
+  filter** sorts them (last opened, which on a site is when it last changed; last edited; date created; name) and
+  narrows them by type, date, sharing and **Pinned**; **Clear filters** brings them all back. Search and filters stay
+  on the page; nothing is saved. A card's menu (**More actions**) has **Pin**, **Rename** (editors and owners),
+  **Copy link**, **Share…**, **Move to** and **Move to trash** (owners): moving to the trash asks first and can be
+  undone from the notice or from **Settings → Trash**. **New** has **New folder**: the page sorts artifacts into folders
+  ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder.
+- An agent that cannot run Open Artifacts locally can use the site directly over **remote MCP** (`/mcp` on the site).
 
 ## Two web origins
 
@@ -92,11 +99,11 @@ the name a request was sent to (its `Host`, upper or lower case, with the defaul
 - an artifact's pages only on that artifact's content host;
 - any other name that reaches it (another name of the domain such as `www.example.com`, the bare content domain, the
   server's IP address when the app is a name, `localhost` when the app is `127.0.0.1`, a name with a trailing dot)
-  with **421** and one line of text, `<name> is not this site's app host nor an artifact's: Open Artifact does not
+  with **421** and one line of text, `<name> is not this site's app host nor an artifact's: Open Artifacts does not
   answer it.`: no page, no cookie, no redirect, no form, on GET and on writes alike;
 - a request without a usable `Host` (missing, or not a host name) with **400** `The request has no valid Host header.`
 
-The health check (`/__open-artifact/health`) is the one exception: it answers on any name, so a load balancer or a
+The health check (`/__open-artifacts/health`) is the one exception: it answers on any name, so a load balancer or a
 container check can probe the server by address. Behind a proxy, the host the site judges is `X-Forwarded-Host` only
 with `OA_TRUST_PROXY=1` on Node; otherwise it is the `Host` the proxy sent, so the proxy must pass the original name
 on.
@@ -122,7 +129,7 @@ it, weaker in the ways the next section lists: [One domain for both](#one-domain
 Without the setting such a pair is refused, with a message that names it:
 
 ```
-open-artifact-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORIGIN (http://nas.lan:4977), so that artifact pages cannot reach the session cookie: use another registrable domain. With only one domain, OA_CONTENT_SAME_SITE=true allows it, at a cost: read "One domain for both" in docs/hosting.md first.
+open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORIGIN (http://nas.lan:4977), so that artifact pages cannot reach the session cookie: use another registrable domain. With only one domain, OA_CONTENT_SAME_SITE=true allows it, at a cost: read "One domain for both" in docs/hosting.md first.
 ```
 
 Even with it, the hosts stay apart. The app's host is never a content host nor a name under one: an app at
@@ -251,8 +258,8 @@ A page that declares `sample`, and an editor's model feature (Sheets' Suggest to
 Cloudflare) with **the viewer's own key**. The site has no key of its own, no sign-in with a provider, and lists no
 agent apps.
 
-- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or on the home
-  page's **Models** tab: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
+- The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or in the home
+  page's **Settings → Models**: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
   the signed-in account (`anon` for someone not signed in). **This tab only** keeps it in the tab's memory instead,
   gone on reload. **Forget** removes it. Signing out removes the account's keys from that browser first, before the
   site is told; what the viewer allowed and the usage stay. A saved key is kept when its source is changed only while
@@ -272,7 +279,8 @@ agent apps.
   a browser may also refuse a public site's call to an address on the viewer's own network unless the endpoint allows
   it.
 - Permissions, limits, the AI mark and its usage panel work as on a computer, and are kept per browser and account.
-- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` there is no Models tab and no dialog; a page's call
+- **`OA_SAMPLE`**: `viewer-key` (default) or `off`. With `off` the home page's Settings has no Models section and
+  there is no dialog; a page's call
   rejects `tools_unavailable`, and editors do not offer their model features. The start-up line `models:` says which.
 - **`OA_SAMPLE_ENDPOINTS`**: the only endpoints a viewer may use, as comma-separated origins
   (`https://api.openai.com,https://gateway.example.com`). Unset, any https endpoint. The app origin's `connect-src`
@@ -283,7 +291,7 @@ agent apps.
 
 ## Published types
 
-A **Node** site that runs pages also keeps the types people publish to it (`open-artifact types publish`, see
+A **Node** site that runs pages also keeps the types people publish to it (`open-artifacts types publish`, see
 [Publish to a site](custom-types.md#publish-to-a-site)), and runs the artifacts made with them.
 
 - **`OA_TYPES_PUBLISH`**: who may publish a type. `admins` (default: the site admins), `members` (anyone with an
@@ -297,40 +305,121 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 - **What a type can do there**: nothing runs on the server. A package is checked as `types install` checks one before
   anything is kept (one folder, plain files, no `..` or links, the size limits, a literal declaration), and only a type
   whose page is served as it is goes in: no `entry`, not a page type. Its page runs on the artifact's page host in a
-  sandboxed frame, under a Content-Security-Policy made from its manifest's `openArtifact.network` list
-  (`OA_PAGE_NETWORK` does not widen it). An agent on the site is told that the type's text is its publisher's.
+  sandboxed frame, under a Content-Security-Policy made from its manifest's `openArtifacts.network` list
+  (`OA_PAGE_NETWORK` does not widen it). The site opens no link to another site for it, as it does for a page
+  artifact: the visitor sees "This link can't be opened here." An agent on the site is told that the type's text is its publisher's.
 - **What admins should know**: an admin may publish a new version of anyone's type and unpublish it. Unpublishing a
   type that artifacts use only delists it (they keep opening); with none left it is deleted. A published id belongs to
   the first `uid` that took it; a built-in id is never taken. Every publish and unpublish is in the audit log
   (`type.publish`, `type.unpublish`), and so is a change of who sees one (`type.visibility`); a plugin can refuse a
   publish with the `type.publish` guard ([Plugins](plugins.md)).
-- **Type pages**: each type has a page at `/t/<id>`, and the home page a **Types** tab
+- **Type pages**: each type has a page at `/t/<id>`, and the home page's Settings a **Types** section
   ([A type's page on a site](custom-types.md#a-types-page-on-a-site)). The page and the routes behind it
-  (`/api/open-artifact.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`) show a type to whoever
+  (`/api/open-artifacts.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`) show a type to whoever
   may download it and answer anyone else as for an unknown id. Someone not signed in gets a `link` type only with
   `OA_PUBLIC_ACCESS=true`. Its publisher or an admin changes who sees it or unpublishes it there; showing it to more
   people needs someone `OA_TYPES_PUBLISH` lets publish now. A computer installs one by its page's address
-  (`open-artifact types install https://<site>/t/<id>`).
+  (`open-artifacts types install https://<site>/t/<id>`).
 - **Agents on the site**: the site's MCP lists the published types a person may list beside the built-in ones, marked
   as their publisher's (`third_party_notice`), and makes artifacts of them; a delisted one takes no new artifacts, and
   no MCP tool publishes, changes or unpublishes a type.
 - The Cloudflare host keeps published types too, in D1, with a 16 MiB limit per package
-  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, the Types tab and published
+  ([Published types on Cloudflare](hosting-cloudflare.md#published-types)). It has type pages, Settings → Types and published
   types in the site's MCP too, while it runs pages (not with `OA_CONTENT_SAME_SITE`); a download there streams the
   package from D1.
 
 ## Roles and sharing
 
 - Each artifact has one **owner**. The owner and the site's admins decide who can open it, in the Share panel on the
-  site.
+  site. The owner can also do it from the Share panel on their own computer, through the computer linked to the site
+  (`link.share`): only for artifacts they own, under the same limits, plugin guards and audit log as on the site, and
+  only once they approved that computer on a site that offers it (the approval page says the computer may change
+  sharing). A computer linked before must be connected again to get it. The site's MCP tools cannot change sharing.
 - People get a role: **editor**, **commenter** or **viewer**. A role can go to an email, a whole email domain, or a
   sign-in group.
+- **Who can be named** (`OA_SHARE_PEOPLE`, default `email,domain,group`): the kinds of people an artifact may be shared
+  with by name, a comma list of `email` (a person, by address or by their account here),
+  `domain` (everyone with a verified address at a domain) and `group` (a sign-in group). Empty or `none`: nobody is
+  named, sharing is by link and public access only. A site whose accounts come from public sign-in providers (Google,
+  GitHub) should set `OA_SHARE_PEOPLE=email`, so nobody shares with "everyone at gmail.com". A kind that is off is left
+  out of the discovery document and of `link.hello`, and every way to share (the site's Share panel, a linked computer's
+  `link.share`) refuses it with a sentence the person sees. Shares of that kind made before are kept,
+  listed and removable, but give nobody anything while it is off (they work again if it is turned back on); they
+  cannot be given another role. Any other word is a configuration error that names the setting.
 - General access is **restricted**, **anyone with the link** (a link that gives a role; people without an account
   join as a named guest) or **public** (anyone with the address can view, if the site allows it).
+- **Guests** (`OA_GUESTS`, on by default): with `OA_GUESTS=false` a link works only for people who are signed in.
+  Someone without a session who opens a link is sent to sign in and comes back to the
+  link afterwards; nobody joins by giving a name. Guests who joined before give nobody anything any more: they stay
+  listed in the Share panel, marked inactive, and can be removed, but not given a role. Public access is still
+  `OA_PUBLIC_ACCESS`'s: with both off, nothing on the site is open to someone who is not signed in.
 - **Site admins** are the emails in `OA_OWNERS`, plus whoever signs in with the **owner key**, a secret sign-in address
   for the person who runs the site. With `OA_OWNERS` empty, the first account ever made is an admin too.
 - **Who may sign up** (`OA_SIGNUP`): `invite` (default: people something was shared with), `owners-only`,
   `domain:<name>` or `open`.
+- **Folders** can be shared too: a person's library folders (the home page's folders, at `/f/<id>`) are shared in
+  a **Share** dialog like an artifact's, with the same roles (**viewer**, **commenter**, **editor**), emails, domains
+  and role links, and everything inside a shared folder follows it. A folder's link (`/s/<token>`) takes a signed-in
+  person to the folder's page; with `OA_GUESTS` on, someone without a session joins by giving a name and becomes a
+  guest of that folder (one cookie per folder), with the link's role on everything in it and no library of their own;
+  with `OA_GUESTS=false` they sign in first. A folder cannot be public. A folder can have a description and a home
+  page: `/f/<id>` then opens the home page in a reading view (`/f/<id>/<artifact id>`, the artifact as at `/a/` with the
+  folder's tree beside it, written by the server, no scripts needed), and `/f/<id>?list` the list. A linked computer can
+  put one of its library's folders on the site through the Link API (`link.folders`, the `share` scope).
+  `OA_SHARE_PEOPLE` holds for folders as for artifacts: a kind that is off is
+  refused ("This site does not let folders be shared with …"), and a folder's share of that kind made before stays
+  listed but gives nothing, on the folder or on anything in it. See [Folders on a site](library.md#folders-on-a-site).
+- **How people sign in** (`OA_AUTH`): the owner key by default, OIDC, GitHub, Cloudflare Access, and
+  [plugins](plugins.md). `OA_AUTH=[]` turns every built-in method off, the owner key included (`OA_OWNER_KEY` is then
+  not needed and its route does not exist): people sign in only through a plugin's sign-in button (`auth.signIn`) or
+  are recognised by one (`auth.authenticate`). A site with `OA_AUTH=[]` and no running plugin that does either would
+  let nobody in, so it refuses to start (on Cloudflare every request answers "Open Artifacts is not configured:
+  OA_AUTH: …").
+- **Straight to the one way in.** When the site has exactly one sign-in method and it sends people elsewhere (one OIDC
+  or GitHub provider, or one plugin's button), its sign-in page goes straight there and comes back to where the person
+  was going. `/auth/sign-in?choose=1` shows the page anyway. A sign-in that fails lands on the sign-in page with the
+  reason and a "Try again" button, never on another round trip.
+- **Linking accounts by email** (`OA_ACCOUNT_LINKING`). By default (`email`), the first sign-in of a new identity whose
+  verified address an existing account has joins that account. With `off`, only the same provider and subject find an
+  account, and a new identity always makes a new one: use it when your identity provider can hand an address to
+  someone else later (a deleted account's address reused). The address then belongs to whoever last signed in proving
+  it, and moves to them from the account that had it (audited); shares still addressed to the email, invitations, and
+  admin by `OA_OWNERS` follow it (an account already made admin stays one until an admin changes it). The cost: one person who signs in two ways gets two accounts.
+
+## What clients see of your site
+
+A person adds your site in Open Artifacts by its address. Before they sign in, their computer asks the site what it
+offers, at `GET /.well-known/open-artifacts` on the app origin, and the Share panel shows what the answer says. The host
+builds the answer from its settings, so there is nothing to write by hand:
+
+| The answer says | It comes from |
+| --- | --- |
+| The site's name | `OA_SITE_NAME` (at most 80 characters; default: the app origin's host name, `artifacts.example.com`) |
+| A picture for it | `OA_SITE_ICON`, an `https` address (default: none) |
+| Where people manage what they shared | The site's home page |
+| Live artifacts, and where the Link API is | `OA_APP_ORIGIN` |
+| `restricted`, `link`, and `public` unless it is off | `OA_PUBLIC_ACCESS` |
+| A link works only for people signed in (`guests: false`) | `OA_GUESTS=false` |
+| The roles a link can give, up to the highest | `OA_LINK_MAX_ROLE` |
+| Sharing with an email, an email domain or a sign-in group (`people`) | `OA_SHARE_PEOPLE` (default all three; with none, `people` is left out, which clients read as nobody by name) |
+| Library folders can be shared, up to how many a person has (`folders`, with `sign_in: true` when a folder's link needs a signed-in person) | Always on; `sign_in` from `OA_GUESTS=false` |
+
+It says nothing about snapshots: a site you host offers live artifacts only. Your own sign-in
+(`OA_AUTH`, plugins) and who may sign up (`OA_SIGNUP`) decide who can use the site; they are not in the document.
+
+The document is public and needs no sign-in. The app origin answers it, a content host never does. To see it:
+
+```sh
+curl https://artifacts.example.com/.well-known/open-artifacts
+```
+
+Two things to know. A site on a private network over plain `http` (`http://nas.lan:4900`) gives no document, because a
+client accepts only `https` there, and is read the older way, as an Open Artifacts host with every option. And a change
+of settings reaches computers that already know the site after a while, not at once.
+
+To tell an account something different (live sharing only on a paid plan, an upgrade page to show) use a plugin's
+[`capabilities` hook](plugins.md#what-a-linked-computers-share-panel-shows-capabilities); the full reference for the
+document is [Site discovery](spec/site-discovery.md).
 
 ## What the site does not do
 
@@ -355,7 +444,7 @@ A **Node** site that runs pages also keeps the types people publish to it (`open
 | HTTPS | No, plain http (private network only) | Yes, Caddy gets certificates | Yes, Cloudflare's |
 | Costs | Your electricity | The server, the domains | Workers Paid ($5 a month minimum) is the realistic plan; usage above it is billed |
 | Backups | `deploy/backup.sh` | `deploy/backup.sh`, daily on AWS | D1 Time Travel for the catalog; each artifact's zip |
-| Cannot do | Reach anyone outside the network; encrypt traffic | Keep two origins apart on one domain as well as on two | `open-artifact-host` commands (an admin API stands in for `link-token`); uploads over 32 MiB; types added after the build |
+| Cannot do | Reach anyone outside the network; encrypt traffic | Keep two origins apart on one domain as well as on two | `open-artifacts-host` commands (an admin API stands in for `link-token`); uploads over 32 MiB; types added after the build |
 | Run for these guides | Yes, on one computer with `127-0-0-1.nip.io` (not a real LAN) | The host without Docker, yes; Docker, Caddy and AWS, no | Locally under `wrangler dev`; a real deployment on 2026-11-22 |
 
 Then connect your computers and agents: [connecting-agents.md](connecting-agents.md).

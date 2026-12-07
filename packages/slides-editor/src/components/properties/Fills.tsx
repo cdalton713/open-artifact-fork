@@ -6,8 +6,8 @@
  */
 
 import { useState, type ReactNode } from 'react';
-import { formatBackground, toRgba, type Background, type Gradient } from '@open-artifact/slides-core';
-import { errorToast } from '@open-artifact/ui';
+import { formatBackground, toRgba, type Background, type Gradient } from '@openartifactsai/slides-core';
+import { errorToast } from '@openartifactsai/ui';
 import { formatPicked } from '../../lib/colorspace.ts';
 import { pickFiles, uploadImage } from '../../services/assets.ts';
 import { Button, Segmented, type Option } from './kit.tsx';

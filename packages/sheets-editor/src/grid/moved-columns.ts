@@ -2,7 +2,7 @@ import { createLineSizes } from '../model/line-sizes.ts';
 import { isInSpan, rangeSpansOnScreen } from './geometry.ts';
 import { buildBorderPaths } from './borders.ts';
 import { layoutOfView } from './layout.ts';
-import type { Border, CellContents, SheetId } from '@open-artifact/sheets-core';
+import type { Border, CellContents, SheetId } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { CellId, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { MoveOfColumnsUnanswered, PageState } from '../state/initial-state.ts';

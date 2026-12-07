@@ -1,4 +1,4 @@
 - insert:
-    - id: open-artifact
-      name: dsh-open-artifact
+    - id: open-artifacts
+      name: dsh-open-artifacts
       config: {}

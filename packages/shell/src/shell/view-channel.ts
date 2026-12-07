@@ -1,8 +1,8 @@
 /**
  * The host channel of a Shell opened as a top-level view (`host.open`'s `embed_url`: the Shell's address with
  * `?oa_view=<ticket>`, no parent frame). The Shell claims the one-time ticket over a WebSocket to
- * `/api/open-artifact.view` (its first message, `view`, carries a key only this Shell knows), then sends what it would
- * have posted to a parent frame with `POST /api/open-artifact.view` and that key; the adapter's commands come down the
+ * `/api/open-artifacts.view` (its first message, `view`, carries a key only this Shell knows), then sends what it would
+ * have posted to a parent frame with `POST /api/open-artifacts.view` and that key; the adapter's commands come down the
  * socket. A browser opens at most six HTTP/1.1 connections to one host and a WebSocket is not one of them, so a host
  * with many views open (an app's tabs) still loads the next one; where no socket opens, the same claim goes over an
  * event stream (`GET`) instead.
@@ -10,9 +10,9 @@
  * the same view (within the daemon's grace).
  */
 
-import { LIBRARY_ROUTES, VIEW_TICKET_PARAM, type ShellToHost } from '@open-artifact/protocol';
+import { LIBRARY_ROUTES, VIEW_TICKET_PARAM, type ShellToHost } from '@openartifactsai/protocol';
 
-const ROUTE = `/api/open-artifact.${LIBRARY_ROUTES.view}`;
+const ROUTE = `/api/open-artifacts.${LIBRARY_ROUTES.view}`;
 /** Reconnects after a dropped stream, at most. */
 const MAX_RETRIES = 5;
 
@@ -23,7 +23,7 @@ interface Claimed {
 
 let current: Claimed | null = null;
 
-const storageKey = (id: string): string => `open-artifact.view.${id}`;
+const storageKey = (id: string): string => `open-artifacts.view.${id}`;
 
 function stored(id: string): Claimed | null {
   try {

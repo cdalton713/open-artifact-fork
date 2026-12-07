@@ -3,7 +3,7 @@
  * with one shape is its shape, and some elements take no paste at all.
  */
 
-import { elementKind, hasDynamicStyle, type HtmlElement } from '@open-artifact/dc';
+import { elementKind, hasDynamicStyle, type HtmlElement } from '@openartifactsai/dc';
 import { loneShapeOf } from './lone-shape.ts';
 import type { ElementClass } from './style-clipboard.ts';
 

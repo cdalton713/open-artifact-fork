@@ -3,16 +3,16 @@
 Four more things a workbook keeps beside its cells. Each is set with edits of an `applyEdits` and shown by reads, next to the ones in core.md. A sheet is named by its name, in any capitals, and what you set holds for everyone who opens the Sheet.
 
 ```
-open-artifact update <root> '{"kind":"applyEdits","base":1,"edits":[
+open-artifacts update <root> '{"kind":"applyEdits","base":1,"edits":[
   {"kind":"writeCells","sheet":"Plan","topLeft":"A1","rows":[["Price","Seats"],[40,8],[55,3]]},
   {"kind":"saveNamedRange","name":"Prices","sheet":"Plan","range":"A2:A3"},
   {"kind":"setDefaultValues","sheet":"Plan","range":"B2:B3","defaultValue":4,"limits":{"minimum":1,"maximum":20}},
   {"kind":"saveProtection","sheet":"Plan","range":"A1:B1"}]}'
   → {"revision":2}
-open-artifact read <root> '{"kind":"readSheets"}'
+open-artifacts read <root> '{"kind":"readSheets"}'
   → {"revision":2,"sheets":[{"name":"Plan",…,"protections":[{"protectionId":"…","protects":"A1:B1","editors":["…"]}]}],
      "namedRanges":[{"name":"Prices","address":"Plan!A2:A3"}],…}
-open-artifact read <root> '{"kind":"readCellsChangedFromTheirDefaults","sheet":"Plan"}'
+open-artifacts read <root> '{"kind":"readCellsChangedFromTheirDefaults","sheet":"Plan"}'
   → {"revision":2,"sheet":"Plan","cells":[{"cell":"B2","holds":"8","defaultValue":"4"},{"cell":"B3","holds":"3","defaultValue":"4"}]}
 ```
 

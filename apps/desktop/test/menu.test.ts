@@ -5,21 +5,28 @@ import type { TestProfile } from './lib/env.ts';
 /**
  * The menu bar, in the app, in test mode: the application menu as built (`Menu.getApplicationMenu()`, read through the
  * test-only bridge), and its commands run by name (`desktop.test.command`, what each item's click runs): File ▸ New by
- * type, Open Folder… (the folder joins the library owned by nobody), Import… (a zip), Show in Finder, Move To… (the
+ * type, Open Folder… (the folder joins the library owned by nobody), Import… (a zip), Show in Finder, Move Files To… (the
  * folder really moves, the artifact still opens, the old folder is not made again), Close Tab, Reload, the sidebar,
  * zoom, previous and next tab, the Edit items on the editor in front (a contenteditable one and a text field), logs,
- * doctor, Settings and the new-artifact dialog. Test mode shows no dialog: the folder or file is the test's.
+ * doctor, Settings (the home tab's settings view), Import from Link… (the home page's own dialog, and a code the daemon
+ * answers said in the page's words) and the new-artifact dialog. Test mode shows no dialog: the folder or file is the
+ * test's.
  */
-import { BUILTIN_START } from '@open-artifact/protocol';
+import { BUILTIN_START } from '@openartifactsai/protocol';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
 const WORDS = 'Ferry leaves at nine';
+/** The app runs on this computer: macOS has the app menu and Install as App…; Windows says File Explorer. */
+const MAC = process.platform === 'darwin';
+const REVEAL = process.platform === 'win32' ? 'Show in File Explorer' : 'Show in Finder';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 const inSheets = (url: string) => /\/sheets\/[0-9a-f]+\//.test(url);
 
@@ -59,26 +66,51 @@ describe('the menu bar', () => {
 
   it("is built as the app has it: its menus, roles, shortcuts, and File ▸ New in the dialog's groups", T, async () => {
     const menu = await app.menu();
-    assert.deepEqual(
-      present(menu).map((m) => m.label),
-      ['Open Artifact', 'File', 'Edit', 'View', 'Window', 'Help'],
-    );
     const ids = (label: string) =>
       present(present(present(menu).find((m) => m.label === label)).submenu)
         .filter((i) => i.type !== 'separator')
         .map((i) => i.id ?? i.role);
-    assert.deepEqual(ids('Open Artifact'), ['about', 'check-updates', 'settings', 'services', 'hide', 'hideothers', 'unhide', 'quit']);
-    assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'reveal', 'move', 'install-app', 'close-tab']);
-    assert.deepEqual(ids('Edit'), ['edit:undo', 'edit:redo', 'edit:cut', 'edit:copy', 'edit:paste', 'edit:paste-plain', 'edit:delete', 'edit:select-all']);
-    assert.deepEqual(ids('View'), ['reload', 'toggle-sidebar', 'zoom-reset', 'zoom-in', 'zoom-out', 'fullscreen']);
-    assert.deepEqual(ids('Window'), ['minimize', 'zoom', 'previous-tab', 'next-tab', 'front']);
-    assert.deepEqual(ids('Help'), ['logs', 'doctor']);
     const all = itemsOf(menu);
     const by = (id: string) => all.find((i) => i.id === id);
-    assert.equal(present(by('close-tab')).accelerator, 'CmdOrCtrl+W');
-    assert.equal(present(by('settings')).accelerator, 'CmdOrCtrl+,');
-    assert.equal(present(by('reload')).accelerator, 'CmdOrCtrl+R');
-    assert.equal(present(all.find((i) => i.role === 'quit')).label, 'Quit Open Artifact');
+    const edits = ['edit:undo', 'edit:redo', 'edit:cut', 'edit:copy', 'edit:paste', 'edit:paste-plain', 'edit:delete', 'edit:select-all'];
+    const views = ['reload', 'toggle-sidebar', 'zoom-reset', 'zoom-in', 'zoom-out', 'fullscreen'];
+    if (MAC) {
+      assert.deepEqual(
+        present(menu).map((m) => m.label),
+        ['Open Artifacts', 'File', 'Edit', 'View', 'Window', 'Help'],
+      );
+      assert.deepEqual(ids('Open Artifacts'), ['about', 'check-updates', 'settings', 'agents', 'services', 'hide', 'hideothers', 'unhide', 'quit']);
+      assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'install-app', 'close-tab']);
+      assert.deepEqual(ids('Edit'), edits);
+      assert.deepEqual(ids('View'), views);
+      assert.deepEqual(ids('Window'), ['minimize', 'zoom', 'previous-tab', 'next-tab', 'front']);
+      assert.deepEqual(ids('Help'), ['logs', 'doctor']);
+      assert.equal(present(by('close-tab')).accelerator, 'CmdOrCtrl+W');
+      assert.equal(present(by('settings')).accelerator, 'CmdOrCtrl+,');
+      assert.equal(present(by('reload')).accelerator, 'CmdOrCtrl+R');
+      assert.equal(present(all.find((i) => i.role === 'quit')).label, 'Quit Open Artifacts');
+    } else {
+      // Windows and Linux: no app menu, access keys, Settings and Agent plugins in File, About last in Help.
+      assert.deepEqual(
+        present(menu).map((m) => m.label),
+        ['&File', '&Edit', '&View', '&Window', '&Help'],
+      );
+      assert.deepEqual(ids('&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
+      assert.deepEqual(ids('&Edit'), edits);
+      assert.deepEqual(ids('&View'), views);
+      assert.deepEqual(ids('&Window'), ['minimize', 'previous-tab', 'next-tab']);
+      assert.deepEqual(ids('&Help'), ['logs', 'doctor', 'about']);
+      assert.equal(present(by('close-tab')).accelerator, 'Ctrl+W');
+      assert.equal(present(by('settings')).accelerator, 'Ctrl+,');
+      assert.equal(present(by('reload')).accelerator, 'Ctrl+R');
+      assert.equal(present(by('next-tab')).accelerator, 'Ctrl+Tab');
+      assert.equal(present(by('previous-tab')).accelerator, 'Ctrl+Shift+Tab');
+      if (process.platform === 'win32') {
+        assert.equal(present(by('edit:redo')).accelerator, 'Ctrl+Y');
+        assert.equal(present(all.find((i) => i.role === 'quit')).label, 'E&xit');
+        assert.equal(present(by('reveal')).label, 'Show Artifact Folder in File Explorer');
+      }
+    }
     // File ▸ New: the dialog's two groups, in its order, under its headings.
     const types = present(present(by('new')).submenu)
       .filter((i) => i.id)
@@ -92,7 +124,7 @@ describe('the menu bar', () => {
     assert.ok(types.includes('docs') && types.includes('sheets') && types.includes('slides') && types.includes('whiteboard'));
     assert.equal(present(present(by('new')).submenu)[0].enabled, false, 'the group heading is not an item');
     // Nothing in front: the artifact's items are greyed out.
-    for (const id of ['reveal', 'move', 'install-app', 'close-tab', 'reload']) assert.equal(present(by(id)).enabled, false, id);
+    for (const id of ['reveal', 'move', ...(MAC ? ['install-app'] : []), 'close-tab', 'reload']) assert.equal(present(by(id)).enabled, false, id);
     assert.equal(present(by('open-folder')).enabled, true);
     const refused = await app.command('close-tab');
     assert.ok(!refused.ok);
@@ -201,13 +233,13 @@ describe('the menu bar', () => {
     assert.ok(app.lines.some((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)));
   });
 
-  it('Move To… moves the folder, the library follows, the artifact opens from there, the old folder stays gone', T, async () => {
+  it('Move Files To… moves the folder, the library follows, the artifact opens from there, the old folder stays gone', T, async () => {
     const from = (await record(doc)).root;
     const into = join(profile.root, 'Moved here');
     mkdirSync(into);
     const moved = await run('move', { id: doc, into });
     assert.equal(present(moved).from, from);
-    assert.equal(present(moved).to, join(into, present(from.split('/').at(-1))));
+    assert.equal(present(moved).to, join(into, basename(present(from))));
     assert.equal(existsSync(from), false, 'the old folder is still there');
     assert.equal(JSON.parse(readFileSync(join(present(moved).to, '.artifact.json'), 'utf8')).id, doc);
     assert.ok(treeText(join(present(moved).to, 'doc')).includes(WORDS));
@@ -241,7 +273,7 @@ describe('the menu bar', () => {
     assert.equal(rec.owner, null);
     // A zip of the doc, from the daemon's archive.
     const state = daemonState(profile);
-    const zip = await fetch(`${present(state).url}/api/open-artifact.artifact.archive?id=${doc}`, {
+    const zip = await fetch(`${present(state).url}/api/open-artifacts.artifact.archive?id=${doc}`, {
       headers: { Authorization: `Bearer ${present(state).token}` },
     });
     assert.equal(zip.status, 200);
@@ -279,16 +311,54 @@ describe('the menu bar', () => {
     assert.ok(app.lines.some((line) => line.includes('about (test mode: not shown)')));
   });
 
-  it("Settings… and New Artifact… open the window's own dialogs, over the artifact in front", T, async () => {
+  it("Settings… brings the home tab's settings view to the front (General); Import from Link… the page's dialog; New Artifact… the window's", T, async () => {
+    await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    assert.equal((await app.state()).current, doc);
     await run('settings');
-    assert.ok(await app.chrome.waitFor("!!document.querySelector('[data-testid=settings-dialog]')", 5000), 'Settings did not open');
-    await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=settings-done]').click(), true");
-    assert.ok(await until(async () => !(await app.chrome.evaluate<boolean>("!!document.querySelector('[data-testid=settings-dialog]')")), 5000));
+    assert.ok(
+      await app.chrome.waitFor("document.querySelector('[data-testid=settings-view]')?.dataset.section === 'general'", 5000),
+      'Settings did not open at General',
+    );
+    assert.ok(await until(async () => (await app.state()).current === 'home', 5000), 'the home tab did not come to the front');
+    // The settings view is the home tab's page, not a dialog over the artifact.
+    assert.equal((await app.state()).overlay, false);
+    await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=tab-artifacts]').click(), true");
+    assert.ok(await until(async () => !(await app.chrome.evaluate<boolean>("!!document.querySelector('[data-testid=settings-view]')")), 5000));
+    // Import from Link…, from an artifact with the settings view open on the home tab: the library and the page's dialog.
+    await run('settings');
+    assert.ok(await app.chrome.waitFor("!!document.querySelector('[data-testid=settings-view]')", 5000), 'Settings did not open');
+    await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    assert.ok(await until(async () => (await app.state()).current === doc, 5000), 'the doc did not come to the front');
+    await run('import-link');
+    const dialog = '[data-testid=import-link-dialog]';
+    assert.ok(await app.chrome.waitFor(`!!document.querySelector('${dialog}')`, 5000), 'the import dialog did not open');
+    assert.ok(await until(async () => (await app.state()).current === 'home', 5000), 'the home tab did not come to the front');
+    assert.equal(await app.chrome.evaluate<boolean>("!!document.querySelector('[data-testid=settings-view]')"), false, 'the settings view stayed');
+    assert.equal((await app.state()).overlay, false);
+    // A link the daemon cannot copy (its server says the share was taken down): the dialog says so in the page's words,
+    // the daemon's code having come through the main process and the bridge.
+    const gone = createServer((_req, res) => void res.writeHead(410).end());
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+    try {
+      const link = `http://127.0.0.1:${(gone.address() as AddressInfo).port}/a/abcdefghij0123456789/copy`;
+      // The dialog opened once the home page was in front: its input has the keyboard.
+      assert.ok(await app.chrome.waitFor(`document.activeElement === document.querySelector('${dialog} input')`, 5000), 'the input does not have the keyboard');
+      await app.chrome.type(link);
+      await app.chrome.evaluate<boolean>(`document.querySelector('${dialog} [data-primary=true]').click(), true`);
+      assert.ok(
+        await app.chrome.waitFor(`document.querySelector('${dialog} [role=alert]')?.textContent === 'The share service took this artifact down.'`, 15_000),
+        `the dialog did not say the share was taken down: ${await app.chrome.evaluate<string>(`document.querySelector('${dialog}')?.textContent ?? ''`)}`,
+      );
+    } finally {
+      gone.close();
+    }
+    await app.chrome.evaluate<boolean>(`[...document.querySelectorAll('${dialog} .oa-btn')].find((b) => b.textContent.trim() === 'Cancel').click(), true`);
+    assert.ok(await until(async () => !(await app.chrome.evaluate<boolean>(`!!document.querySelector('${dialog}')`)), 5000), 'Cancel did not close the dialog');
     await run('new-dialog');
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.new-type[data-type=docs]')", 5000), 'the new-artifact dialog did not open');
   });
 
-  it("a card's More menu and a sidebar row's right-click menu have Show in Finder and Move To…", T, async () => {
+  it("a card's More menu and a sidebar row's right-click menu have Show in Finder and Move files to…", T, async () => {
     await app.chrome.evaluate<boolean>(
       "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), document.querySelector('.new-dialog button, [data-testid=new-cancel]'), true",
     );
@@ -302,7 +372,11 @@ describe('the menu bar', () => {
     await app.chrome.evaluate<boolean>(`${card}.querySelector('.oa-act').click(), true`);
     assert.ok(await app.chrome.waitFor("!!document.querySelector('.oa-menu-item[data-action=reveal]')", 5000), 'no Show in Finder in the card menu');
     const labels = await app.chrome.evaluate<string[]>("[...document.querySelectorAll('.oa-menu-item')].map((b) => b.textContent.trim())");
-    assert.deepEqual(labels.slice(4, 6), ['Show in Finder', 'Move To…'], JSON.stringify(labels));
+    // The page's own Move to (into a library folder) comes first, then the app's two: Move files to… moves the folder on disk.
+    const finder = labels.indexOf(REVEAL);
+    assert.deepEqual(labels.slice(finder, finder + 2), [REVEAL, 'Move files to…'], JSON.stringify(labels));
+    const moveTo = labels.findIndex((label) => label.startsWith('Move to') && !label.includes('files'));
+    assert.ok(moveTo >= 0 && moveTo < finder, `no Move to before the app's items: ${JSON.stringify(labels)}`);
     const reveals = () => app.lines.filter((line) => line.includes(`reveal ${rec.root} (test mode: not shown)`)).length;
     let was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('.oa-menu-item[data-action=reveal]').click(), true");
@@ -320,13 +394,13 @@ describe('the menu bar', () => {
     assert.ok(box.right <= box.sidebar, `the menu goes past the sidebar: ${JSON.stringify(box)}`);
     assert.deepEqual(
       await app.chrome.evaluate<string[]>("[...document.querySelectorAll('[data-testid=row-menu] [role=menuitem]')].map((b) => b.textContent)"),
-      ['Open', 'Show in Finder', 'Move To…', 'Install as App…'],
+      ['Open', REVEAL, 'Move files to…', ...(MAC ? ['Install as App…'] : [])],
     );
     was = reveals();
     await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=row-reveal]').click(), true");
     assert.ok(await until(() => reveals() > was, 5000), "the row's Show in Finder did not show the folder");
     assert.equal(await app.chrome.evaluate<boolean>("!!document.querySelector('[data-testid=row-menu]')"), false, 'the menu stayed open');
-    // Move To… from there: test mode shows no dialog, nothing moves.
+    // Move files to… from there: test mode shows no dialog, nothing moves.
     await app.chrome.evaluate<boolean>(
       `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 200, button: 2 })), true`,
     );
@@ -340,8 +414,8 @@ describe('the menu bar', () => {
     await ready(doc);
     const reloads = () => app.lines.filter((line) => line.includes('loaded again')).length;
     const before = reloads();
-    await run('settings');
-    assert.ok(await app.chrome.waitFor("!!document.querySelector('[data-testid=settings-dialog]')", 5000), 'Settings did not open');
+    await run('new-dialog');
+    assert.ok(await app.chrome.waitFor("!!document.querySelector('[data-testid=new-dialog]')", 5000), 'the new-artifact dialog did not open');
     assert.ok(await until(async () => (await app.state()).overlay === true, 5000), 'the view was not covered');
     assert.ok(
       await until(() => app.lines.some((line) => line.includes('overlay: focus window')), 5000),
@@ -362,7 +436,7 @@ describe('the menu bar', () => {
       true,
     );
     assert.equal(reloads(), before, 'Reload ran on the tab under the dialog');
-    await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=settings-done]').click(), true");
+    await app.chrome.evaluate<boolean>("document.querySelector('[data-testid=new-dialog] .button-quiet').click(), true");
     assert.ok(await until(async () => (await app.state()).overlay === false, 5000), 'the dialog stayed up');
     assert.ok(
       app.lines.some((line) => line.includes(`overlay: focus tab ${doc}`)),

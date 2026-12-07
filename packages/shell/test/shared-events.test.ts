@@ -77,9 +77,9 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('createSharedStream', () => {
   it('opens one stream for all the pages and hands it on when its page stops', async () => {
     const browser = fakeBrowser();
-    const a = createSharedStream('/api/open-artifact.events', browser.page());
-    const b = createSharedStream('/api/open-artifact.events', browser.page());
-    const c = createSharedStream('/api/open-artifact.events', browser.page());
+    const a = createSharedStream('/api/open-artifacts.events', browser.page());
+    const b = createSharedStream('/api/open-artifacts.events', browser.page());
+    const c = createSharedStream('/api/open-artifacts.events', browser.page());
     const seen: Record<string, string[]> = { a: [], b: [], c: [] };
 
     const stopA = a.listen((data) => seen.a!.push(data));

@@ -1,10 +1,10 @@
 /**
- * The page's CSS (`@open-artifact/library-page`) reads neutral tokens (`--oa-page-*`); the plugin says which of the
+ * The page's CSS (`@openartifactsai/library-page`) reads neutral tokens (`--oa-page-*`); the plugin says which of the
  * app's tokens each one is (src/client/styles.ts). Every token the page reads has to be there, or it draws without it.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PAGE_CSS, UPDATE_CSS } from '@open-artifact/library-page/styles';
+import { PAGE_CSS, UPDATE_CSS } from '@openartifactsai/library-page/styles';
 import { PAGE_TOKENS, TOKEN_CSS } from '../src/client/styles.ts';
 
 /** The `--oa-page-*` tokens a CSS text reads. */

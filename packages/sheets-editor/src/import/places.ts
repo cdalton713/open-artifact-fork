@@ -4,7 +4,7 @@ import { readingFittingTexts, dataLineNumbers, importColumnTexts, importTextAt }
 import { scrambledIndex, SHARED_ROWS_KEPT, SHARED_ROWS_COMPARED, readingAsSheetHolds } from './plan-without-agent.ts';
 import { cellValueOf } from '../model/cell-values.ts';
 import type { SheetRead, SheetSummary, WorkbookReads } from '../model/workbook.ts';
-import type { ColumnId, RowId, SheetId, TableIntoSheet, TextsAre, WhatATableChangesAnswer, WhatBecomesOfARow } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId, TableIntoSheet, TextsAre, WhatATableChangesAnswer, WhatBecomesOfARow } from '@openartifactsai/sheets-core';
 import type { ImportDestination, ImportFile, ImportHow, ImportPlace, ImportPlan } from '../state/initial-state.ts';
 import type { ImportReading } from '../state/event-reducer.ts';
 import type { ImportTablePlan } from './preview.ts';

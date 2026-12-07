@@ -13,7 +13,7 @@
  */
 
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { isLockedObject, type CanvasNote } from '@open-artifact/design-core';
+import { isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { announce } from '../services/announce.ts';

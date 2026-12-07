@@ -2,12 +2,11 @@
  * The agent's tools: `Artifact`, `ArtifactData` and `ArtifactComments`.
  *
  * The daemon implements them once; MCP (`POST /mcp`), the Harness API's
- * `tools.call`, the HTTP polling API and the `open-artifact` command line all land
+ * `tools.call`, the HTTP polling API and the `open-artifacts` command line all land
  * there. Adapters that register the tools in their harness themselves use
  * {@link TOOL_SCHEMAS} and {@link TOOL_DESCRIPTIONS}.
  */
 
-import type { FolderOpRequest } from './library.ts';
 import type { ActionKind } from './harness.ts';
 import type { TypeSourceKind } from './type-package.ts';
 
@@ -66,7 +65,7 @@ export interface ToolAnnotations {
 }
 
 /** `Artifact` actions. */
-export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open', 'call', 'adopt', 'delete', 'share', 'folder'] as const;
+export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open', 'call', 'adopt', 'import', 'delete', 'share'] as const;
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
@@ -78,22 +77,12 @@ export type CommentsAction = (typeof COMMENTS_ACTIONS)[number];
 
 /**
  * The last sentence of a take-over prompt (the empty artifact's, the Shell's "Ask agent"). The prompt names an artifact
- * of the Open Artifact home that made it; an agent whose daemon serves another home (a development app's own, another
- * `OPEN_ARTIFACT_HOME`) has no such artifact. Adopting the folder there would make a second record on the same folder,
+ * of the Open Artifacts home that made it; an agent whose daemon serves another home (a development app's own, another
+ * `OPEN_ARTIFACTS_HOME`) has no such artifact. Adopting the folder there would make a second record on the same folder,
  * whose writes the app's page never sees: the agent says so instead.
  */
 export const TAKE_OVER_OTHER_HOME =
-  'If adopt answers that there is no such artifact, your Open Artifact uses another home than the app this message came from: do not adopt its folder (the app would not see your changes); tell the person, in one line, to send it from an app on your home or to connect you to the app\'s.';
-
-/** The site folder operation an Artifact `folder` call asks for (this fork, FORK.md); the artifact (`url`) is the caller's to resolve. */
-export function folderRequestOf(args: ArtifactArgs): Omit<FolderOpRequest, 'id'> {
-  return {
-    op: args.op as FolderOpRequest['op'],
-    ...(args.name !== undefined ? { name: args.name } : {}),
-    ...(args.folder !== undefined ? { folder: args.folder } : {}),
-    ...(args.create !== undefined ? { create: args.create } : {}),
-  };
-}
+  'If adopt answers that there is no such artifact, your Open Artifacts uses another home than the app this message came from: do not adopt its folder (the app would not see your changes); tell the person, in one line, to send it from an app on your home or to connect you to the app\'s.';
 
 /** A file to write with `publish`: text, or base64 bytes; `null` deletes. */
 export type PublishFile = string | { content: string; encoding?: 'utf8' | 'base64' } | null;
@@ -137,11 +126,22 @@ export interface ArtifactArgs {
   title?: string;
   folder?: string;
   /**
-   * publish without url: where the new artifact's folder goes, for this one artifact: `home` (the person's Open
-   * Artifact folder, under the project's name) or `workspace` (the working folder). The folder's name is still made
-   * from the title. Omitted: what the settings say. `folder` (an exact path) comes before it.
+   * publish without url, import: where the new artifact's folder goes, for this one artifact: `home` (the person's
+   * Open Artifact folder, under the project's name) or `workspace` (the working folder). The folder's name is still
+   * made from the title. Omitted: what the settings say. `folder` (an exact path) comes before it.
    */
   location?: 'home' | 'workspace';
+  /**
+   * publish without url: the library folder to file the new artifact in (`fld_…`, `folders.ts`): how the person
+   * organizes the library page, not where its files go (`folder`). Only when the person or the prompt gave the id; a
+   * folder that is not there is refused (`not_found`) before anything is made. Other calls ignore it.
+   */
+  library_folder?: string;
+  /**
+   * import: the copy link of an artifact shared to the web (`https://<host>/a/<id>/copy`), or its share page
+   * (`https://<host>/a/<id>`); or the link of a design canvas shared on claude.ai (`https://claude.ai/artifact/<id>`).
+   */
+  source?: string;
   url?: string;
   files?: Record<string, PublishFile>;
   path?: string;
@@ -165,19 +165,15 @@ export interface ArtifactArgs {
    * `.artifact.json`, never in the page, so a page cannot grant itself more.
    */
   capabilities?: Record<string, unknown>;
-  /** publish without url: open the page after the first write (`after_first_write`, the default), right away (`now`) or not (`never`). */
+  /**
+   * publish without url: open the page after the first write (`after_first_write`, the default), right away (`now`) or
+   * not (`never`). import: open the copy once it is made (`now`, the default) or not (`never`).
+   */
   open?: 'after_first_write' | 'now' | 'never';
   /** quickstart: list existing artifacts the recommended type can use (default true). */
   related?: boolean;
   name?: string;
   args?: Record<string, unknown>;
-  /**
-   * folder (this fork): what to do with the site's library folders: list, create {name}, rename {folder, name},
-   * delete {folder}, move {url, folder, create?} (`folder` "" takes it out of any). See {@link FolderOpRequest}.
-   */
-  op?: 'list' | 'create' | 'rename' | 'delete' | 'move';
-  /** folder move: make the folder first when the site has none of that name. */
-  create?: boolean;
   /** open: the Shell panel to show the person, `share` (its Share panel) or `export` (its Export tab). */
   panel?: ArtifactPanel;
   /**
@@ -370,7 +366,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     action: {
       type: 'string',
       enum: ARTIFACT_ACTIONS,
-      description: 'What to do: quickstart, list, publish, read, open, call, adopt, delete, share or folder. Omitted: publish.',
+      description: 'What to do: quickstart, list, publish, read, open, call, adopt, import, delete or share. Omitted: publish.',
     },
     intent: {
       type: 'string',
@@ -383,28 +379,37 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     },
     type: {
       type: 'string',
-      description: 'list: only artifacts of this type (an id, or open-artifact://type/<id>). quickstart: the type already chosen (an id), to get its create call and steps without matching.',
+      description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>). quickstart: the type already chosen (an id), to get its create call and steps without matching.',
     },
     query: { type: 'string', description: 'list: only artifacts whose title contains this text.' },
     limit: { type: 'integer', description: 'list: how many to return (default 50, at most 200). read (file list): how many files (default and at most 400).' },
     cursor: { type: 'string', description: 'list / read (file list): the next_cursor of the previous page.' },
     type_url: {
       type: 'string',
-      description: 'publish without url: the type to create from (open-artifact://type/<id>, from quickstart). read without url: the type to describe.',
+      description: 'publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe.',
     },
     title: { type: 'string', description: "publish without url: the new artifact's name. quickstart: the name it will have, to find similar ones." },
     folder: {
       type: 'string',
       description:
-        "publish without url: the exact folder for the new artifact (absolute, or relative to the workspace), only when the person named one. Omitted: Open Artifact chooses the folder and its name. adopt: the folder to add. folder: a site library folder, by id or exact name (move: \"\" for none).",
+        "publish without url, import: the exact folder for the new artifact (absolute, or relative to the workspace; for import, one that does not exist yet), only when the person named one. Omitted: Open Artifacts chooses the folder and its name. adopt: the folder to add.",
     },
     location: {
       type: 'string',
       enum: ['home', 'workspace'],
       description:
-        "publish without url: where the new artifact's folder goes when the person asked: workspace (in the project, under the working folder) or home (the person's Open Artifact folder). Omitted: what the person's settings say. The folder is named from the title either way.",
+        "publish without url, import: where the new artifact's folder goes when the person asked: workspace (in the project, under the working folder) or home (the person's Open Artifacts folder). Omitted: what the person's settings say. The folder is named from the title either way.",
     },
-    url: { type: 'string', description: 'An artifact: open-artifact://artifact/<id>, as publish returned it.' },
+    library_folder: {
+      type: 'string',
+      description:
+        'publish without url: the library folder (fld_..., a folder of the library page that organizes artifacts) to file the new artifact in. Not a folder on disk: that is folder. Only when the person or the prompt gave a folder id; never guess one or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made.',
+    },
+    source: {
+      type: 'string',
+      description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the link of a design canvas shared on claude.ai (https://claude.ai/artifact/<id>).',
+    },
+    url: { type: 'string', description: 'An artifact: open-artifacts://artifact/<id>, as publish returned it.' },
     files: {
       type: 'object',
       additionalProperties: true,
@@ -426,18 +431,12 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     open: {
       type: 'string',
       enum: ['after_first_write', 'now', 'never'],
-      description: "publish without url: after_first_write (the default) opens the page in your app once your first write lands; now opens it at once; never leaves it closed. Where your app cannot show pages by itself the result says so: open view_url in your app's built-in browser, if you have one.",
+      description: "publish without url: after_first_write (the default) opens the page in your app once your first write lands; now opens it at once; never leaves it closed. import: now (the default) opens the copy once it is made; never leaves it closed. Where your app cannot show pages by itself the result says so: open view_url in your app's built-in browser, if you have one.",
     },
     related: { type: 'boolean', description: 'quickstart: list existing artifacts the recommended type can build on, such as design systems (default true).' },
     path: { type: 'string', description: 'read: one file or folder under the root (omitted: the record and the file list).' },
     paths: { type: 'array', items: { type: 'string' }, description: 'read: several files under the root at once.' },
-    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them). folder create / rename: the folder's new name." },
-    op: {
-      type: 'string',
-      enum: ['list', 'create', 'rename', 'delete', 'move'],
-      description: "folder: list, create (a new folder: name), rename (folder, name), delete (folder; its artifacts stay, in none) or move (url into folder).",
-    },
-    create: { type: 'boolean', description: 'folder move: make the folder first when the site has none of that name.' },
+    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them)." },
     args: { type: 'object', additionalProperties: true, description: "call: the action's arguments. upload: {file: absolute path, name?, group?}." },
     panel: {
       type: 'string',
@@ -447,7 +446,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     cloud: {
       type: 'string',
       description:
-        "folder: the site whose folders to change (a remote's name; omitted: the artifact's site, else the default). share: publish the artifact to this cloud remote (its name, as `open-artifact remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifact publish <id> --remote <name>`.",
+        "share: publish the artifact to this cloud remote (its name, as `open-artifacts remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifacts publish <id> --remote <name>`.",
     },
   },
 };
@@ -456,7 +455,7 @@ const DATA_SCHEMA: ToolInputSchema = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: DATA_ACTIONS, description: 'What to do: get, list, query, set, update, delete, str_replace or batch.' },
-    url: { type: 'string', description: 'The artifact (open-artifact://artifact/<id>).' },
+    url: { type: 'string', description: 'The artifact (open-artifacts://artifact/<id>).' },
     collection: { type: 'string', description: 'The collection: alone for list / query (query needs it), with doc_id for one document.' },
     doc_id: { type: 'string', description: 'With collection: the document to get / set / update / delete / str_replace.' },
     path: { type: 'string', description: 'collection/doc_id, instead of the two.' },
@@ -491,7 +490,7 @@ const COMMENTS_SCHEMA: ToolInputSchema = {
   type: 'object',
   properties: {
     action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen or wait.' },
-    url: { type: 'string', description: 'The artifact (open-artifact://artifact/<id>). wait: optional.' },
+    url: { type: 'string', description: 'The artifact (open-artifacts://artifact/<id>). wait: optional.' },
     thread_id: { type: 'string', description: 'read / reply / resolve / reopen: the full thread ID (after ";thread=" in the message), or a unique prefix of at least three characters.' },
     text: { type: 'string', description: 'reply: the answer.' },
     resolve: { type: 'boolean', description: 'reply: resolve the thread too.' },
@@ -521,9 +520,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export tab for them.',
     "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.",
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
+    '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas shared on claude.ai (https://claude.ai/artifact/<id>), as a design.',
     "- share {url}: whether it is shared on the local network, and its links. Only the person changes that, in the page's Share panel.",
     '- delete {url}: forget an artifact; its folder stays. Only when the person asks.',
-    '- folder {op, url?, folder?, name?, create?, cloud?}: the site library\'s folders, for published artifacts: list, create, rename, delete (its artifacts stay), or move url into a folder (folder "" for none).',
   ].join('\n'),
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
@@ -550,7 +549,7 @@ export const TOOL_ANNOTATIONS: Record<ToolName, ToolAnnotations> = {
  * their `effect` instead, wherever they are listed.
  */
 export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
-  Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person', folder: 'write' },
+  Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
   ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },

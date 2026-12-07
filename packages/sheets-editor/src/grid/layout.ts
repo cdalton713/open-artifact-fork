@@ -1,4 +1,4 @@
-import type { ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';
 import type { LineSizes, SizedRun } from '../model/line-sizes.ts';
 import type { GroupOnGrid, PlacementOnGrid, SheetRead, SheetSummary, WorkbookReads } from '../model/workbook.ts';

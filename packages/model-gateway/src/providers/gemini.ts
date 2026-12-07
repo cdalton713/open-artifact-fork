@@ -5,7 +5,7 @@
  * never stream to the page. A 400 that names the thinking settings is retried once without them.
  */
 
-import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@open-artifact/protocol';
+import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@openartifactsai/protocol';
 import { SampleFailure } from '../failure.ts';
 import { readSse } from '../sse.ts';
 import { toolNameOf } from '../turns.ts';

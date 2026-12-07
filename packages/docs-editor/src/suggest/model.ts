@@ -2,7 +2,7 @@
  * The open tab's suggestions as the cards show them, read from the tab as the page holds it (so a decision shows at
  * once), and where each one is in the editor's text.
  */
-import { type DocState, proposalIds, suggestionAsOf } from '@open-artifact/docs-core';
+import { type DocState, proposalIds, suggestionAsOf } from '@openartifactsai/docs-core';
 import { create } from 'zustand';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs } from '../app/store.ts';

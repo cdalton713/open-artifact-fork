@@ -9,6 +9,6 @@
   "skill": "SKILL.md",
   "intents": ["team-poll"],
   "when": "The e2e tests ask for a team poll.",
-  "engines": { "openArtifact": ">=1" },
-  "openArtifact": { "store": "db" }
+  "engines": { "openArtifacts": ">=1" },
+  "openArtifacts": { "store": "db" }
 }

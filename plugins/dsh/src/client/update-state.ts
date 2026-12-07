@@ -1,15 +1,18 @@
 /**
- * The state of updating dsh-open-artifact, and the run that installs a release: what updates.tsx and the page's update
+ * The state of updating dsh-open-artifacts, and the run that installs a release: what updates.tsx and the page's update
  * panel ({@link pageUpdates}) draw. Here, without React, so the tests can run it.
  */
-import type { PageUpdates } from '@open-artifact/library-page';
-import { latestOf } from '@open-artifact/library-page/library';
+import type { PageUpdates } from '@openartifactsai/library-page';
+import { latestOf } from '@openartifactsai/library-page/library';
 import { PATHS, type PluginUpdate, type UpdateCheck } from '../shared/routes.ts';
 import { routeUrl } from './api.ts';
+import { adoptLegacyStorage } from '@openartifactsai/protocol/legacy-wire';
 
-export const NS = 'open-artifact-updates';
+export const NS = 'open-artifacts-updates';
+// The name from before the rename, on purpose: the half of a release from before it, still running while this one
+// draws, shares the hub under this name.
 const HUB = Symbol.for('open-artifact/dsh-updates');
-const DISMISSED_KEY = 'open-artifact.update.dismissed';
+const DISMISSED_KEY = 'open-artifacts.update.dismissed';
 /** The first look, once the app has settled; then how often an app left open looks again. */
 export const FIRST_CHECK_MS = 3_000;
 export const CHECK_EVERY_MS = 6 * 60 * 60_000;
@@ -44,6 +47,7 @@ interface Hub {
 
 function readDismissed(): string {
   try {
+    adoptLegacyStorage(localStorage);
     return localStorage.getItem(DISMISSED_KEY) ?? '';
   } catch {
     return '';
@@ -148,7 +152,7 @@ export async function run(manager: PluginManagerRemote): Promise<void> {
     let outcome: InstallOutcome;
     let left: Left = 'kept';
     try {
-      ({ outcome, left } = await install(manager, plugin, `open-artifact-update-${Date.now()}-${index}`));
+      ({ outcome, left } = await install(manager, plugin, `open-artifacts-update-${Date.now()}-${index}`));
     } catch (error) {
       outcome = { application: 'failed', error: { diagnostic: (error as Error).message } };
       left = 'unknown';
@@ -209,16 +213,16 @@ export function reopen(): void {
 // ---------- what it says ----------
 
 export const zh = {
-  available: 'Open Artifact 有新版本 {version}',
+  available: 'Open Artifacts 有新版本 {version}',
   current: '当前是 {version}。',
   update: '更新',
-  'update.one': '把 Open Artifact 更新到 {version}',
+  'update.one': '把 Open Artifacts 更新到 {version}',
   later: '稍后',
   busy: '正在更新…',
   done: '已更新到 {version}。',
   'done.session': '新开的会话会用新版本。',
   'done.restart': '退出 DSH 再重新打开后生效。',
-  failed: 'Open Artifact 没有更新成功',
+  failed: 'Open Artifacts 没有更新成功',
   'failed.kept': '它还是原来的版本。',
   'failed.unknown': '到插件页看一下它现在是哪个版本。',
   retry: '重试',
@@ -231,20 +235,20 @@ export const zh = {
   'mark.running': '更新中',
   'mark.failed': '更新失败',
   'mark.restart': '待重启',
-  'failed.tag': '更新失败，详情见 Open Artifact 页',
+  'failed.tag': '更新失败，详情见 Open Artifacts 页',
 };
 
 export const en: Record<keyof typeof zh, string> = {
-  available: 'Open Artifact {version} is available',
+  available: 'Open Artifacts {version} is available',
   current: 'You have {version}.',
   update: 'Update',
-  'update.one': 'Update Open Artifact to {version}',
+  'update.one': 'Update Open Artifacts to {version}',
   later: 'Later',
   busy: 'Updating…',
   done: 'Updated to {version}.',
   'done.session': 'New sessions use it.',
   'done.restart': 'Quit DSH and open it again to finish.',
-  failed: 'Open Artifact did not update',
+  failed: 'Open Artifacts did not update',
   'failed.kept': 'It stays on the version it was.',
   'failed.unknown': 'Check which version it is on, on the Plugins page.',
   retry: 'Try again',
@@ -256,7 +260,7 @@ export const en: Record<keyof typeof zh, string> = {
   'mark.running': 'Updating',
   'mark.failed': 'Failed',
   'mark.restart': 'Restart',
-  'failed.tag': 'Update failed: see Open Artifact',
+  'failed.tag': 'Update failed: see Open Artifacts',
 };
 
 export type Key = keyof typeof zh;
@@ -286,5 +290,5 @@ export function setPluginManager(manager: PluginManagerRemote | undefined): void
   pluginManager = manager;
 }
 
-/** The update, as the page's panel (`UpdatePanel` of `@open-artifact/library-page`) draws and starts it. */
+/** The update, as the page's panel (`UpdatePanel` of `@openartifactsai/library-page`) draws and starts it. */
 export const pageUpdates: PageUpdates = { getSnapshot: updateState, subscribe, start, later, close, reopen, t: translate };

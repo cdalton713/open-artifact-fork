@@ -1,4 +1,4 @@
-import type { BandTrack, PlaySeconds, ScoreTempo } from '@open-artifact/motion-core';
+import type { BandTrack, PlaySeconds, ScoreTempo } from '@openartifactsai/motion-core';
 import type { ConsoleLevel, ErrorPhase, RenderMode, StageMeta } from '../protocol.ts';
 
 /** The global the tools page sets: `window.filmTools`. */

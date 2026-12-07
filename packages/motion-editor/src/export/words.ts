@@ -1,5 +1,5 @@
-import type { FilmShapeId } from '@open-artifact/motion-core';
-import type { ExportPhase } from '@open-artifact/motion-export';
+import type { FilmShapeId } from '@openartifactsai/motion-core';
+import type { ExportPhase } from '@openartifactsai/motion-export';
 
 export const EXPORT = 'Export';
 export const EXPORT_UNAVAILABLE = 'Export is available once the animation has loaded';

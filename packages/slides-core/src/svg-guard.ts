@@ -8,7 +8,7 @@
  * character references the way a browser does. Anything it cannot vouch for is a problem: the drawing is
  * then dropped, never placed on the page.
  */
-import { decodeEntities } from '@open-artifact/dc/html';
+import { decodeEntities } from '@openartifactsai/dc/html';
 
 /** Elements a drawing may not hold: code, frames, foreign content, and HTML tags that end the svg. */
 const FORBIDDEN_ELEMENTS = new Set([

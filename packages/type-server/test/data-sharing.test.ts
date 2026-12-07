@@ -47,7 +47,7 @@ describe('Data sharing: what each guest may write', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-data-sharing-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-data-sharing-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'data'), { recursive: true });
     await writeFile(join(assets, 'editors', 'data', 'index.html'), '<!doctype html><html><head><title>Data</title></head><body></body></html>');
@@ -57,7 +57,7 @@ describe('Data sharing: what each guest may write', () => {
     const opened = await server.open({ root: join(dir, 'Sales'), type: 'data', title: 'Sales' });
     page = opened.url;
     id = opened.id;
-    const res = await fetch(new URL('/__open-artifact/share', page), {
+    const res = await fetch(new URL('/__open-artifacts/share', page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, lan: true }),

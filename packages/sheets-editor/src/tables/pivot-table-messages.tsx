@@ -4,7 +4,7 @@ import { ContentsBox } from '../ui/contents-box.tsx';
 import { preventMouseDownDefault } from '../ui/dom-events.ts';
 import { translateMessage } from '../i18n/messages.ts';
 import * as React from 'react';
-import type { PivotOrder, PivotPeriod, PivotTotal } from '@open-artifact/sheets-core';
+import type { PivotOrder, PivotPeriod, PivotTotal } from '@openartifactsai/sheets-core';
 import type { StyleWithVariables } from '../grid/cell-drawing.tsx';
 import type { PivotFilterBy, PivotSectionName } from './pivot-tables.ts';
 export interface PivotTableOutOfDateBarProps {

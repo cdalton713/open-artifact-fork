@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { layoutOfView, findSheetById } from '../grid/layout.ts';
 import type { LayoutView } from '../grid/layout.ts';
 import { heightCoveredByStickyHeaders, stickyHeadersOverRow } from '../grid/sticky-headers.ts';

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import type { SceneBuildSummary } from '@open-artifact/motion-core';
-import { Button } from '@open-artifact/ui';
+import type { SceneBuildSummary } from '@openartifactsai/motion-core';
+import { Button } from '@openartifactsai/ui';
 import { askContinue, askFinalize } from '../agent/requests.ts';
 import { useWorking } from '../stores/working.ts';
 import { useSceneSummary } from './scene-summary.ts';

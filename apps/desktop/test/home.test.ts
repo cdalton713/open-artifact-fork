@@ -1,4 +1,4 @@
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import type { SettingsValues } from '../src/settings.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
@@ -11,7 +11,8 @@ import type { TestProfile } from './lib/env.ts';
  * blank doc that opens in its editor (typing reaches its folder) and an empty design that opens on the Shell's
  * hand-to-an-agent prompt, back and forward go over the tabs, the sidebar collapses (and stays so in the app's
  * settings), Search brings the library forward with its search field focused, the daemon's token is nowhere the
- * page can reach, and an agent's artifacts say their project, which the filter's Project submenu narrows the library to.
+ * page can reach, a link of the page that asks for a new window (a share's Open) goes to the system browser, and an agent's
+ * artifacts say their project, which the filter's Project submenu narrows the library to.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
@@ -23,6 +24,11 @@ import { launchApp, library } from './lib/app.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
+/**
+ * The tab bar's + menu, a line each: `#` and a heading, `-` a rule, `folder` (a library folder), `type:<id>`, `import`
+ * (Import from link), `open:<id>`.
+ */
+const MENU_LINES = `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.testid === 'tab-import-link' ? 'import' : el.dataset.testid === 'tab-new-folder' ? 'folder' : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`;
 const WORDS = 'Tide tables for the crossing.';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 
@@ -97,14 +103,10 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.equal(groups.length, 2, js(groups));
     assert.match(groups[0], /^blank:/);
     assert.match(groups[1], /^agent:/);
-    // The host's own search and New are in the sidebar, not in the page's heading.
-    const tools = await run<(string | null)[]>(`[...document.querySelectorAll('.oa-heading .oa-tool')].map((b) => b.getAttribute('aria-label'))`);
+    // The host's own search is in the sidebar, not in the page's heading. The page's own New is in the heading.
+    const tools = await run<(string | null)[]>(`[...document.querySelectorAll('.oa-tools .oa-tool')].map((b) => b.getAttribute('aria-label'))`);
     assert.equal(tools.includes('Search artifacts'), false, js(tools));
-    assert.equal(
-      tools.some((label) => /^New/.test(label ?? '')),
-      false,
-      js(tools),
-    );
+    assert.equal(tools.filter((label) => label === 'New').length, 1, js(tools));
     assert.ok(tools.length >= 1, "the page's own tools (filter, layout) are still there");
   });
 
@@ -117,8 +119,9 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The tab bar: the tab's title and its type's color; the sidebar row of the artifact is the current one.
     assert.equal(await run<string>(`document.querySelector('[data-tab=${js(made.ferry.id)}] [data-slot=tab-title]').textContent`), 'Ferry notes');
     assert.equal(await run<string | null>(`document.querySelector('[data-artifact=${js(made.ferry.id)}]').getAttribute('aria-current')`), 'page');
-    // The view sits beside the sidebar and under the tab bar.
-    assert.equal(await view.evaluate<number>('innerWidth'), 1280 - 240);
+    // The view sits beside the sidebar and under the tab bar. The window is 1280 wide; on Windows its frame takes part
+    // of that, so the room is the window page's own width.
+    assert.equal(await view.evaluate<number>('innerWidth'), (await run<number>('innerWidth')) - 240);
   });
 
   it('the sidebar shows an artifact made meanwhile at the top of Recent', T, async () => {
@@ -206,14 +209,16 @@ describe('the home page, the sidebar and the tab bar', () => {
     await run<boolean>(`document.querySelector('[data-testid=tab-new]').click(), true`);
     assert.ok(await waitFor(`!!document.querySelector('[data-testid=tab-new-menu]')`), 'no menu');
     assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), false, 'a dialog opened');
-    // New first, its types in their order; then the artifacts not open.
-    const lines = await run<string[]>(
-      `[...document.querySelectorAll('[data-testid=tab-new-menu] > *')].map((el) => el.getAttribute('role') === 'separator' ? '-' : el.getAttribute('role') !== 'menuitem' ? '#' + el.textContent : el.dataset.type ? 'type:' + el.dataset.type : 'open:' + el.dataset.artifact)`,
-    );
+    // New first, its types in their order; then Import from link; then the artifacts not open.
+    const lines = await run<string[]>(MENU_LINES);
     assert.equal(lines[0], '#New', js(lines));
+    // A library folder first, as the library page's New has it, then a rule before the types.
+    assert.deepEqual(lines.slice(1, 3), ['folder', '-'], js(lines));
     const typeLines = lines.filter((line) => line.startsWith('type:'));
     assert.ok(typeLines.indexOf('type:docs') < typeLines.indexOf('type:design'), js(lines));
-    if (lines.some((line) => line.startsWith('open:'))) assert.ok(lines.indexOf('-') > lines.indexOf(typeLines[typeLines.length - 1]), js(lines));
+    const lastType = lines.indexOf(typeLines[typeLines.length - 1]);
+    assert.deepEqual(lines.slice(lastType + 1, lastType + 3), ['-', 'import'], js(lines));
+    if (lines.some((line) => line.startsWith('open:'))) assert.equal(lines[lastType + 3], '-', js(lines));
     assert.equal(await run<boolean>(`document.querySelector('[data-testid=tab-new]').getAttribute('aria-expanded') === 'true'`), true);
     await run<boolean>(`document.querySelector('[data-testid=tab-new-menu] [data-type=design]').click(), true`);
     assert.ok(await waitFor(`!document.querySelector('[data-testid=tab-new-menu]')`), 'the menu stayed');
@@ -225,26 +230,49 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await view.waitFor(`!!document.querySelector('[data-testid=empty-artifact]')`, 20_000), await view.evaluate<string>('document.body.innerText'));
   });
 
+  it("Import from link in the tab bar's + brings the library forward with the page's import dialog; the home page's heading has no button for it", T, async () => {
+    // From an artifact's tab (the one + made just now).
+    assert.notEqual((await state()).current, 'home');
+    assert.equal(await run<boolean>(`!!document.querySelector('.oa-tools [data-testid=import-link]')`), false, 'an Import from link button in the heading');
+    await run<boolean>(`document.querySelector('[data-testid=tab-new]').click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('[data-testid=tab-new-menu] [data-testid=tab-import-link]')`), 'no Import from link in the menu');
+    assert.equal(await run<string>(`document.querySelector('[data-testid=tab-import-link]').textContent.trim()`), 'Import from link…');
+    await run<boolean>(`document.querySelector('[data-testid=tab-import-link]').click(), true`);
+    const dialog = '[data-testid=import-link-dialog]';
+    assert.ok(await waitFor(`!!document.querySelector('${dialog}')`), 'the import dialog did not open');
+    const focused = `document.activeElement === document.querySelector('${dialog} input')`;
+    assert.ok(await waitFor(focused, 5000), `the input does not have the keyboard: ${await run<string>(`document.activeElement?.outerHTML.slice(0, 200) ?? 'none'`)}`);
+    assert.ok(await waitFor(`!document.querySelector('[data-testid=tab-new-menu]')`), 'the menu stayed');
+    assert.ok(await until(async () => (await state()).current === 'home', 5000), 'the home tab did not come to the front');
+    assert.equal((await state()).overlay, false);
+    await run<boolean>(`[...document.querySelectorAll('${dialog} .oa-btn')].find((b) => b.textContent.trim() === 'Cancel').click(), true`);
+    assert.ok(await waitFor(`!document.querySelector('${dialog}')`), 'Cancel did not close the dialog');
+  });
+
   it('a create that fails says why in the dialog, and the dialog stays', T, async () => {
     // The folder new artifacts go to cannot be written: the daemon's own refusal comes back.
     const record = await library(daemonState(profile), `artifact?id=${made.crossing.id}`);
     const folder = dirname(record.root);
-    chmodSync(folder, 0o555);
+    // Windows has no permission bits: a folder cannot be made unwritable there, so only the dialog's other parts run.
+    const unwritable = process.platform !== 'win32';
+    if (unwritable) chmodSync(folder, 0o555);
     try {
       await run<boolean>(`document.querySelector('[data-testid=nav-new]').click(), true`);
       assert.ok(await waitFor(`!!document.querySelector('[data-testid=new-dialog]')`), 'no dialog');
-      await run<boolean>(`document.querySelector('.new-type[data-type=docs]').click(), true`);
-      await fill('#new-name', 'Blocked');
-      await run<boolean>(`document.querySelector('[data-testid=new-create]').click(), true`);
-      const said = await waitFor(`document.querySelector('[data-testid=new-error]')?.textContent`, 30_000);
-      assert.match(String(said), /^It was not made: ./, String(said));
-      assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), true, 'the dialog closed');
-      assert.equal(
-        (await state()).tabs.some((t) => t.title === 'Blocked'),
-        false,
-      );
+      if (unwritable) {
+        await run<boolean>(`document.querySelector('.new-type[data-type=docs]').click(), true`);
+        await fill('#new-name', 'Blocked');
+        await run<boolean>(`document.querySelector('[data-testid=new-create]').click(), true`);
+        const said = await waitFor(`document.querySelector('[data-testid=new-error]')?.textContent`, 30_000);
+        assert.match(String(said), /^It was not made: ./, String(said));
+        assert.equal(await run<boolean>(`!!document.querySelector('[data-testid=new-dialog]')`), true, 'the dialog closed');
+        assert.equal(
+          (await state()).tabs.some((t) => t.title === 'Blocked'),
+          false,
+        );
+      }
     } finally {
-      chmodSync(folder, 0o755);
+      if (unwritable) chmodSync(folder, 0o755);
     }
     // The bridge refuses what is not a type id before the daemon sees it.
     assert.equal((await run<import('../src/types').Reply<{ id: string; title: string }>>(`desktop.library.create('not a type!', '')`)).ok, false);
@@ -279,11 +307,13 @@ describe('the home page, the sidebar and the tab bar', () => {
   it("the sidebar collapses (the view takes the room) and stays collapsed in the app's settings", T, async () => {
     await run<boolean>(`desktop.select(${js(made.ferry.id)})`);
     const view = await app.view(made.ferry.id);
+    // The window's room: 1280 on macOS, less the frame on Windows.
+    const width = await run<number>('innerWidth');
     await run<boolean>(`document.querySelector('[data-testid=toggle-sidebar]').click(), true`);
     assert.ok(await waitFor(`!document.querySelector('[data-testid=sidebar]')`), 'the sidebar stayed');
-    assert.ok(await until(async () => (await view.evaluate<number>('innerWidth')) === 1280, 5000), String(await view.evaluate<number>('innerWidth')));
+    assert.ok(await until(async () => (await view.evaluate<number>('innerWidth')) === width, 5000), String(await view.evaluate<number>('innerWidth')));
     assert.ok(
-      app.lines.some((line) => line.includes('[desktop] sidebar collapsed: view at x=0 width=1280')),
+      app.lines.some((line) => line.includes(`[desktop] sidebar collapsed: view at x=0 width=${width}`)),
       app.lines.join('\n'),
     );
     const settings = JSON.parse(readFileSync(join(profile.oaHome, 'desktop', 'user-data', 'settings.json'), 'utf8')) as SettingsValues;
@@ -294,7 +324,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await waitFor(`!!document.querySelector('[data-testid=sidebar]')`), 'the sidebar did not come back');
     // The view is placed beside the sidebar again. (A window that is never shown does not pass a smaller size on to its
     // page, so the page's own width is not checked here: the main process's placing of it is.)
-    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] sidebar open: view at x=240 width=1040')), 5000), app.lines.join('\n'));
+    assert.ok(await until(() => app.lines.some((line) => line.includes(`[desktop] sidebar open: view at x=240 width=${width - 240}`)), 5000), app.lines.join('\n'));
     assert.equal((JSON.parse(readFileSync(join(profile.oaHome, 'desktop', 'user-data', 'settings.json'), 'utf8')) as SettingsValues).sidebarCollapsed, false);
   });
 
@@ -309,6 +339,37 @@ describe('the home page, the sidebar and the tab bar', () => {
     await fill('.oa-search input', 'Budget');
     assert.ok(await waitFor(`!!(${card('2027 Budget')}) && !(${card('Ferry timetable')})`), 'the search did not filter');
     await fill('.oa-search input', '');
+  });
+
+  it("a link of the page that opens a new window (a share's Open, a sign-in page) goes to the system browser, and no window opens", T, async () => {
+    const pages = async () => (await app.cdp.targets()).filter((target) => target.type === 'page').length;
+    const before = await pages();
+    // As the page's own links are written (`<a target="_blank" rel="noopener noreferrer">`), clicked as a person would.
+    const click = (href: string) =>
+      run<boolean>(`(() => {
+        const a = document.createElement('a');
+        a.href = ${js(href)};
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        return true;
+      })()`);
+    assert.equal(await click('https://share.example.org/f/1623fqr8xuhimeixu4ej'), true);
+    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] external https://share.example.org/f/1623fqr8xuhimeixu4ej')), 10_000), app.lines.join('\n'));
+    // Only http(s) leaves the app, and a password in the address is dropped first.
+    assert.equal(await click('file:///etc/hosts'), true);
+    assert.equal(await click('https://user:pw@share.example.org/x?token=secret'), true);
+    assert.ok(await until(() => app.lines.some((line) => line.includes('[desktop] external https://share.example.org/x')), 10_000), app.lines.join('\n'));
+    assert.ok(app.lines.some((line) => line.includes('[desktop] blocked external')), app.lines.join('\n'));
+    assert.equal(
+      app.lines.some((line) => line.includes('/etc/hosts') || line.includes('user:pw') || line.includes('token=secret')),
+      false,
+      app.lines.filter((line) => line.includes('external')).join('\n'),
+    );
+    assert.equal(await pages(), before, 'a window was opened');
+    assert.equal(await run<boolean>('location.pathname.endsWith("/renderer/index.html")'), true, 'the page navigated away');
   });
 
   it("the daemon's token is nowhere the page can reach", T, async () => {
@@ -331,7 +392,7 @@ describe('the home page, the sidebar and the tab bar', () => {
       seen.push(document.cookie, document.documentElement.outerHTML, location.href);
       for (const entry of performance.getEntries()) seen.push(entry.name);
       let fetched = 'blocked';
-      try { await fetch(${js(`${url}/api/open-artifact.artifacts`)}); fetched = 'reached'; } catch {}
+      try { await fetch(${js(`${url}/api/open-artifacts.artifacts`)}); fetched = 'reached'; } catch {}
       return { text: seen.join('\\n'), fetched };
     })()`);
     assert.equal(reachable.text.includes(token), false, 'the token is reachable from the page');
@@ -346,14 +407,14 @@ describe('the home page, the sidebar and the tab bar', () => {
   it("an agent's artifacts say their project, and the filter's Project submenu narrows the library to it", T, async () => {
     const daemon = daemonState(profile);
     // Two sessions, each in a folder of its own (no checkout around it: the folder is the project). Nothing is set, so
-    // their artifacts go under the profile's Open Artifact folder, outside both projects.
+    // their artifacts go under the profile's Open Artifacts folder, outside both projects.
     const shop = join(profile.root, 'code', 'shop');
     const site = join(profile.root, 'code', 'site');
     for (const dir of [shop, site]) mkdirSync(dir, { recursive: true });
     const make = async (title: string, workspace: string) => {
       const result = (await library(daemon, 'tools.call', {
         name: 'Artifact',
-        arguments: { action: 'publish', type_url: 'open-artifact://type/docs', title, open: 'never' },
+        arguments: { action: 'publish', type_url: 'open-artifacts://type/docs', title, open: 'never' },
         caller: { harness: 'mcp', session: `session-${title}`, workspace },
       })) as { url?: string; root?: string; error?: unknown };
       assert.equal(result.error, undefined, js(result));
@@ -377,7 +438,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The filter menu's Project submenu: each project with its count, then the artifacts of none.
     const shown = () => run<string[]>(`[...document.querySelectorAll('.oa-item .oa-name')].map((e) => e.textContent).sort()`);
     const everything = await shown();
-    await run<boolean>(`document.querySelector('.oa-heading .oa-tool[aria-label="Sort and filter"]').click(), true`);
+    await run<boolean>(`document.querySelector('.oa-tools .oa-tool[aria-label="Sort and filter"]').click(), true`);
     const projectRow = `[...document.querySelectorAll('.oa-menu-item[aria-haspopup=menu]')].find((b) => b.textContent.includes('Project'))`;
     assert.ok(await waitFor(`!!(${projectRow})`), 'no Project row in the filter menu');
     await run<boolean>(`(${projectRow}).click(), true`);
@@ -390,7 +451,9 @@ describe('the home page, the sidebar and the tab bar', () => {
       [site, 'site', '1'],
     ]);
     assert.deepEqual(choices[2]?.slice(0, 2), ['', 'No project'], js(choices));
-    const pick = (project: string) => run<boolean>(`document.querySelector('[role=menuitemcheckbox][data-project=${js(project)}]').click(), true`);
+    // By the attribute's value, not in a selector: CSS reads a Windows path's `\` as an escape (`\A` in `\AppData`).
+    const pick = (project: string) =>
+      run<boolean>(`[...document.querySelectorAll('[role=menuitemcheckbox][data-project]')].find((b) => b.dataset.project === ${js(project)}).click(), true`);
     await pick(shop);
     assert.ok(await waitFor(`document.querySelectorAll('.oa-item').length === 2`), js(await shown()));
     assert.deepEqual(await shown(), ['Shop plan', 'Shop review']);

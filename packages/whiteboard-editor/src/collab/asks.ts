@@ -12,10 +12,10 @@
  */
 
 import { create } from 'zustand';
-import { ASK_TOO_LONG, agentResultMessage, askTooLong } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import type { AgentSendResult, CommentThread, JsonRecord, JsonValue } from '@open-artifact/runtime';
-import { boardPointTarget, createClaimKey, elementsWithinBox, type Box } from '@open-artifact/whiteboard-core';
+import { ASK_TOO_LONG, agentResultMessage, askTooLong } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import type { AgentSendResult, CommentThread, JsonRecord, JsonValue } from '@openartifactsai/runtime';
+import { boardPointTarget, createClaimKey, elementsWithinBox, type Box } from '@openartifactsai/whiteboard-core';
 import type { Point, Rect } from '../lib/camera.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';

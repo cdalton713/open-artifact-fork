@@ -1,4 +1,4 @@
-import type { Edit, QueueEditAnswer } from '@open-artifact/sheets-core';
+import type { Edit, QueueEditAnswer } from '@openartifactsai/sheets-core';
 import type { CauseOfErrorRead, CauseOfErrorSaid, CellId } from '../model/workbook.ts';
 
 /** What a reading of why a cell shows its error gives: what was said, or that it is still to come or never will. */

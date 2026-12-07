@@ -21,6 +21,8 @@
 | 你想要 | 钩子 | `examples/host-plugins/` 里的例子 |
 | --- | --- | --- |
 | 用公司账号登录（代理加的请求头、你们的 JWT Cookie、你们的 SSO） | `auth.authenticate`、`auth.signIn` | `header-auth.mjs`、`company-jwt.mjs` |
+| 一个跳到你们自己登录页的“使用……登录”按钮，用你们自己的话拒绝已关闭的账号；`OA_AUTH=[]` 时它是唯一的登录方式 | 带 `state: true` 的 `auth.signIn`、`{reject}` | `hosted-login.mjs` |
+| 执行账号关闭或套餐限额（结束某人的会话、数他拥有多少作品） | `ctx.host.users.endSessions`、`ctx.host.usage` | `plan-limits.mjs`（`freeArtifacts`） |
 | 任何方式登录后补上所在组，或者拒绝某些人 | `auth.identity` | `company-jwt.mjs`（拒绝不在名单里的部门） |
 | 权限来自你自己的服务 | `authz.role` | `http-authz.mjs` |
 | 权限来自设置里的一张表（“设计组能编辑所有作品”） | `authz.role` | `static-groups.mjs`、`company-jwt.mjs` |
@@ -29,6 +31,7 @@
 | 有东西分享给某人时给他发邮件 | `on.share.invited` | `invite-email.mjs` |
 | 在站点页面上加一个链接或公司名称 | `ui` | `company-jwt.mjs`（账户菜单里的“My department”） |
 | 插件自己的网址（接收 Webhook、一个小页面） | `routes` | `http-authz.mjs`（`/plugins/http-authz/invalidate`） |
+| 在已连接电脑的分享面板里说明这个账号有什么（只有付费套餐才有实时分享、给出升级页面） | `capabilities`，再用 `guard` 来强制执行 | `plan-limits.mjs` |
 | 把发给所有者 Agent 的请求交给你自己的执行器 | `wake.deliver` | 暂无 |
 
 插件目前做不到的事见[插件做不到的事](#插件做不到的事)。
@@ -41,13 +44,13 @@
 
 ```json
 [
-  { "use": "/srv/open-artifact/examples/host-plugins/header-auth.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/header-auth.mjs",
     "config": { "secret": { "env": "PROXY_SECRET" }, "groupsHeader": "x-forwarded-groups" } },
-  { "use": "/srv/open-artifact/examples/host-plugins/static-groups.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/static-groups.mjs",
     "config": { "groups": { "design": "bob@example.com, carol@example.com", "staff": "@example.com" },
                 "roles": { "staff": "viewer", "design": "editor" } },
     "cacheSeconds": 300 },
-  { "use": "/srv/open-artifact/examples/host-plugins/webhook-events.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/webhook-events.mjs",
     "config": { "url": { "env": "SLACK_WEBHOOK_URL" }, "format": "slack" },
     "optional": true, "timeoutMs": 2000 }
 ]
@@ -76,7 +79,7 @@
 包名先在 `<数据目录>/plugins/node_modules` 里找（用 `npm install --prefix <数据目录>/plugins <包名>` 安装），再到站点
 自己能找到包的地方找。
 
-插件可以从任何目录导入 `@open-artifact/host-plugin`（辅助函数包；`header-auth.mjs`、`http-authz.mjs` 和
+插件可以从任何目录导入 `@openartifactsai/host-plugin`（辅助函数包；`header-auth.mjs`、`http-authz.mjs` 和
 `company-jwt.mjs` 都导入了），不用安装：站点会把自己带的这个包交给每个插件（Node 上在加载插件时，Cloudflare 上在构建
 Worker 时）。所以任何插件文件，包括这些例子，都可以复制到任何地方（包括数据目录），按那里的路径列出来。
 
@@ -101,7 +104,7 @@ Worker 时）。所以任何插件文件，包括这些例子，都可以复制�
 
 ### Node 站点上的命令
 
-在 Open Artifact 源码目录里运行，`OA_DATA_DIR` 要和站点用的一样。（提示信息里写的是 `open-artifact-host`；在源码目录里，
+在 Open Artifacts 源码目录里运行，`OA_DATA_DIR` 要和站点用的一样。（提示信息里写的是 `open-artifacts-host`；在源码目录里，
 这个命令就是 `node packages/host/src/node/main.ts`。）
 
 ```
@@ -119,7 +122,7 @@ node packages/host/src/node/main.ts audit [--artifact <id>] [--actor <id>] [--ac
 设置了 `OA_PLUGINS` 时它们会拒绝执行：
 
 ```
-open-artifact-host: OA_PLUGINS is set, and it wins over the plugin list file: change OA_PLUGINS instead (or unset it to use the file).
+open-artifacts-host: OA_PLUGINS is set, and it wins over the plugin list file: change OA_PLUGINS instead (or unset it to use the file).
 ```
 
 `plugin add ./my-plugin.mjs` 从你输入命令的目录算起，保存时会让它一直指向那里：在列表文件所在目录之下就存成相对那个
@@ -131,7 +134,7 @@ open-artifact-host: OA_PLUGINS is set, and it wins over the plugin list file: ch
 点名，要在站点运行的地方设置。`plugin unset <id> <设置名>` 删除设置。
 
 `plugin role` 用这个 shell 里的设置，对一个人、一个作品先跑站点自己的规则，再依次问每个权限插件，告诉你最后是谁定的
-（示例 2 里有用法）；站点管理员也可以用 `GET /api/open-artifact.admin.access?artifact=<id>&email=<地址>` 拿到同样的回答，
+（示例 2 里有用法）；站点管理员也可以用 `GET /api/open-artifacts.admin.access?artifact=<id>&email=<地址>` 拿到同样的回答，
 Node 和 Cloudflare 上都有。
 
 `plugin check` 最后一行是 `All N plugin(s) that are on can run.`（退出码 0）或 `The host would not start: …`（退出码 1）。
@@ -161,12 +164,12 @@ Worker 运行时不能加载代码，所以插件要打包进去：
 | 新插件，或插件的新版本 | 改 `plugins.mjs`，`npm run build`，`wrangler deploy` |
 
 `plugins.mjs`（或者你自己的文件，构建时用 `OA_PLUGINS_MODULE` 指定）可以从任何目录导入插件；导入了
-`@open-artifact/host-plugin` 的插件用的是构建 Worker 时带的那一份。
+`@openartifactsai/host-plugin` 的插件用的是构建 Worker 时带的那一份。
 
 `OA_PLUGINS` 里写了没打包进去的名字，每个请求都会得到（里面的文件名是构建时用的那个）：
 
 ```
-Open Artifact is not configured: The plugin "header-auth" could not be loaded: it is not bundled into this Worker: add it to deploy/cloudflare/plugins.mjs as "header-auth" and build again (bundled: "company-jwt", "static-groups")
+Open Artifacts is not configured: The plugin "header-auth" could not be loaded: it is not bundled into this Worker: add it to deploy/cloudflare/plugins.mjs as "header-auth" and build again (bundled: "company-jwt", "static-groups")
 ```
 
 已实际运行：用 `OA_PLUGINS_MODULE=<文件> OA_BUILD_DIST=<目录> node build.mjs`（让构建使用你自己的文件和输出目录）把
@@ -186,6 +189,7 @@ Cloudflare 上没有 `plugin` 命令。Worker 的每个部分（站点本身，�
 | 权限（`authz.role`） | 这个人对这个作品**没有访问权限**，这个结果不缓存。包括作品的所有者和被分享的人：插件出错，站点一律当作“不行”。已登录的人看到的是“权限检查暂时没能完成。请稍后再试；如果一直这样，站点的管理员可以在审计日志里看到原因。”（API 返回 403 `not_granted`，英文是 “A permission check could not be completed just now. Try again in a moment; if it persists, the site's operator can see why in the audit log.”），而不是“没有分享给你”。 | 权限检查失败不能打开任何东西。 |
 | 受守卫的操作（`guard`） | 拒绝：“This could not be checked just now (<插件名>). Try again in a moment.” | 同上。 |
 | 事件（`on.*`）、`wake.deliver` | 记日志后忽略；操作已经完成。发给 Agent 的请求照常进入所有者的发件箱。 | 通知 Slack 失败不能耽误正事。 |
+| 账号有什么（`capabilities`） | 记日志后忽略：这个插件对该账号什么都没说，站点自己的提供保持不变。 | 它只是告诉分享面板；真正拒绝的仍是守卫。 |
 | 插件自己的网址（`routes`） | 只有这个请求得到一个错误答复。 | |
 
 所以，权限服务挂了，权限插件会把大家挡在外面，直到服务恢复。让这个服务和站点一样可靠，给插件设一个能覆盖短暂中断的
@@ -203,7 +207,7 @@ Cloudflare 上没有 `plugin` 命令。Worker 的每个部分（站点本身，�
 ### 查看正在运行什么
 
 - **启动时**，Node 站点日志里有一行 `  plugins: header-auth, static-groups (from /srv/oa/plugins.json)`。
-- **站点管理员**登录后可以在 `GET /api/open-artifact.admin.plugins` 看到列表（id、名称、版本、钩子、设置名、问题；
+- **站点管理员**登录后可以在 `GET /api/open-artifacts.admin.plugins` 看到列表（id、名称、版本、钩子、设置名、问题；
   不含设置的值）。其他人得到 403 `Only a site admin sees the plugin list.`
 - **日志**里每次出错一行：`plugin http-authz: authz.role failed (refused): threw: fetch failed`。插件自己写的日志行以
   `plugin <id>: ` 开头。
@@ -223,7 +227,7 @@ Cloudflare 上没有 `plugin` 命令。Worker 的每个部分（站点本身，�
   最新的在前，每次 100 条（`--limit`，最多 500），最后一行 `More: … audit --before '…'` 给出下一页的命令。`--json` 按
   API 的格式输出这一页。
 
-  站点管理员登录后，在两种站点上都可以用 `GET /api/open-artifact.admin.audit?action=plugin.&limit=50` 读同样的内容：
+  站点管理员登录后，在两种站点上都可以用 `GET /api/open-artifacts.admin.audit?action=plugin.&limit=50` 读同样的内容：
   `{"entries":[…],"next":"…"}`，最新的在前；把 `next` 作为 `before` 传入就是下一页（最后一页的 `next` 是 null）。筛选
   参数是 `artifact`、`actor`、`action`、`before` 和 `limit`，其他名字返回 400。其他人得到 403
   `Only a site admin reads the audit log.`；Agent 令牌会被拒绝。
@@ -245,7 +249,7 @@ Cloudflare 上没有 `plugin` 命令。Worker 的每个部分（站点本身，�
 Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件，不含例子。把插件放进数据卷（`/data`，比如
 `/data/plugins/header-auth.mjs`），在 `/data/plugins.json` 或 `OA_PLUGINS` 里用它在那里的路径
 （`deploy/docker/compose.yaml` 会把 `OA_PLUGINS` 和 `OA_PLUGINS_FILE` 传进容器；插件用到的密钥加进容器的环境变量）。
-每个例子都能从那里加载，导入了 `@open-artifact/host-plugin` 的也一样：镜像里带着这个包。
+每个例子都能从那里加载，导入了 `@openartifactsai/host-plugin` 的也一样：镜像里带着这个包。
 
 已实际运行：把 Dockerfile 复制的那些文件手工放进一个目录，设成只读，`/data` 放在别处，从这个目录运行站点；从数据目录
 `plugin add` `header-auth.mjs` 和一个什么都不导入的插件、启动、通过请求头登录、导入作品都正常。未运行：没有构建镜像本身。
@@ -255,11 +259,11 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 五个例子，每个都跑在你电脑上的 Node 站点里，用单独的目录和不会和已有站点冲突的端口（站点 4911，站点前面的登录代理 4912）。
 这里的命令写本页时都实际运行过；你那边的 id、时间和密钥会不一样。路径简写为 `~/oa-plugins-demo`。
 
-你需要：已经 `npm install` 过的 Open Artifact 源码目录、Node 22 或更新版本、`curl` 和 `openssl`。
+你需要：已经 `npm install` 过的 Open Artifacts 源码目录、Node 22 或更新版本、`curl` 和 `openssl`。
 
 ### 0. 准备一个试插件的站点
 
-1. 在 Open Artifact 源码目录里，创建演示目录和它的设置：
+1. 在 Open Artifacts 源码目录里，创建演示目录和它的设置：
 
    ```bash
    mkdir -p ~/oa-plugins-demo
@@ -284,7 +288,7 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
    No plugins (no OA_PLUGINS and no /Users/you/oa-plugins-demo/site/plugins.json).
    ```
 
-   **出错时：** `Cannot find module` 说明你不在 Open Artifact 源码目录里，或者没运行过 `npm install`。
+   **出错时：** `Cannot find module` 说明你不在 Open Artifacts 源码目录里，或者没运行过 `npm install`。
 
 2. 生成一个稍后上传用的示例作品：
 
@@ -294,7 +298,7 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
    **预期：** `{ file: '/Users/you/oa-plugins-demo/sample.zip', bytes: 253451, files: 199 }`
 
-每开一个新终端，先 `cd` 到 Open Artifact 源码目录，再 `source ~/oa-plugins-demo/env.sh`。
+每开一个新终端，先 `cd` 到 Open Artifacts 源码目录，再 `source ~/oa-plugins-demo/env.sh`。
 
 ### 1. 通过公司的登录代理登录（`header-auth`）
 
@@ -329,7 +333,7 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
    ```
    Plugins from /Users/you/oa-plugins-demo/site/plugins.json:
-     on   header-auth 1.0.0  (/Users/you/open-artifact/examples/host-plugins/header-auth.mjs)
+     on   header-auth 1.0.0  (/Users/you/open-artifacts/examples/host-plugins/header-auth.mjs)
             Header sign-in
             hooks: auth.authenticate
             settings: emailHeader, nameHeader, groupsHeader, secretHeader, secret, jwtHeader, jwksUrl, issuer, audience
@@ -384,7 +388,7 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
    站点**预期**输出：
 
    ```
-   Open Artifact host 0.16.1 listening on http://127.0.0.1:4911
+   Open Artifacts host 0.16.1 listening on http://127.0.0.1:4911
      app:     http://localhost:4912
      content: http://{id}.content.localhost:4912
      data:    /Users/you/oa-plugins-demo/site
@@ -397,7 +401,7 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
    ```bash
    curl -s -c "$WORK/ann.jar" 'http://localhost:4912/login?as=ann@example.com' -o /dev/null
-   curl -s -b "$WORK/ann.jar" -c "$WORK/ann.jar" http://localhost:4912/api/open-artifact.auth.me | head -c 130; echo
+   curl -s -b "$WORK/ann.jar" -c "$WORK/ann.jar" http://localhost:4912/api/open-artifacts.auth.me | head -c 130; echo
    ```
 
    **预期：**
@@ -408,9 +412,9 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
    ```bash
    # 直接访问站点，带一个猜的密钥
-   curl -s -H 'x-forwarded-email: ceo@example.com' -H 'x-proxy-secret: guess' http://127.0.0.1:4911/api/open-artifact.auth.me | head -c 40; echo
+   curl -s -H 'x-forwarded-email: ceo@example.com' -H 'x-proxy-secret: guess' http://127.0.0.1:4911/api/open-artifacts.auth.me | head -c 40; echo
    # 经过代理，但没在代理那里登录
-   curl -s -H 'x-forwarded-email: ceo@example.com' http://localhost:4912/api/open-artifact.auth.me | head -c 40; echo
+   curl -s -H 'x-forwarded-email: ceo@example.com' http://localhost:4912/api/open-artifacts.auth.me | head -c 40; echo
    ```
 
    两次都**预期**：`{"principal":{"kind":"anonymous"},"provi`。
@@ -511,10 +515,10 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 `Role: owner (decided by the host).`：插件从不降低角色。
 
 **在运行中的站点上，** 站点管理员可以带着自己的会话（浏览器里，或示例 1 的 cookie 文件）通过 HTTP 问同样的问题：
-`GET /api/open-artifact.admin.access?artifact=<id>&email=<地址>`。
+`GET /api/open-artifacts.admin.access?artifact=<id>&email=<地址>`。
 
 ```bash
-curl -s -b "$WORK/ann.jar" "http://localhost:4912/api/open-artifact.admin.access?artifact=$ID&email=bob@example.com"
+curl -s -b "$WORK/ann.jar" "http://localhost:4912/api/open-artifacts.admin.access?artifact=$ID&email=bob@example.com"
 ```
 
 **预期：** `{"artifact":{"id":"art_…",…},"person":{"email":"bob@example.com","userId":null,…},"host":{"role":null,"reason":"no share, link or public access gives a role"},"plugins":[{"plugin":"static-groups","before":null,"answer":"editor","after":"editor"}],"role":"editor","decidedBy":"plugin:static-groups"}`。
@@ -595,7 +599,7 @@ curl -s -b "$WORK/ann.jar" "http://localhost:4912/api/open-artifact.admin.access
    ```bash
    for who in bob carol ann; do
      curl -s -c "$WORK/$who.jar" "http://localhost:4912/login?as=$who@example.com" -o /dev/null
-     printf '%s: ' $who; curl -s -b "$WORK/$who.jar" -c "$WORK/$who.jar" "http://localhost:4912/api/open-artifact.artifact?id=$ID" | node -p "const j = JSON.parse(require('fs').readFileSync(0)); j.role ?? j.message"
+     printf '%s: ' $who; curl -s -b "$WORK/$who.jar" -c "$WORK/$who.jar" "http://localhost:4912/api/open-artifacts.artifact?id=$ID" | node -p "const j = JSON.parse(require('fs').readFileSync(0)); j.role ?? j.message"
    done
    ```
 
@@ -684,10 +688,10 @@ Incoming Webhook 地址）。
 
    ```bash
    curl -s -b "$WORK/ann.jar" -H 'origin: http://localhost:4912' -H 'content-type: application/zip' \
-     --data-binary @"$WORK/sample.zip" http://localhost:4912/api/open-artifact.artifacts.import > "$WORK/art2.json"
+     --data-binary @"$WORK/sample.zip" http://localhost:4912/api/open-artifacts.artifacts.import > "$WORK/art2.json"
    ID=$(node -p "require(process.argv[1]).id" "$WORK/art2.json")
    curl -s -b "$WORK/ann.jar" -H 'origin: http://localhost:4912' -H 'content-type: application/json' \
-     -d "{\"id\":\"$ID\",\"members\":{\"email:dave@example.com\":\"commenter\"}}" http://localhost:4912/api/open-artifact.artifact.share -o /dev/null -w '%{http_code}\n'
+     -d "{\"id\":\"$ID\",\"members\":{\"email:dave@example.com\":\"commenter\"}}" http://localhost:4912/api/open-artifacts.artifact.share -o /dev/null -w '%{http_code}\n'
    ```
 
    **预期：** `200`，接收方收到三次 POST（有删节）：
@@ -789,7 +793,7 @@ Slack 的这个地址本身就是密码。你自己的接收方应该校验签�
 插件是 `examples/host-plugins/company-jwt.mjs`（76 行），测试 `company-jwt.test.mjs` 在它旁边。
 
 ```js
-import { verifyJwt } from '@open-artifact/host-plugin';
+import { verifyJwt } from '@openartifactsai/host-plugin';
 
 const RANK = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 const departmentOf = (principal) => {
@@ -859,7 +863,7 @@ export default {
    **预期：**
 
    ```
-     on   company-jwt 1.0.0  (/Users/you/open-artifact/examples/host-plugins/company-jwt.mjs)
+     on   company-jwt 1.0.0  (/Users/you/open-artifacts/examples/host-plugins/company-jwt.mjs)
             Company sign-in
             hooks: auth.authenticate, auth.identity, authz.role, guard, routes, ui
             settings: cookie, key, jwksUrl, issuer, departments
@@ -883,7 +887,7 @@ export default {
 
    ```bash
    cd ~/oa-jwt-demo
-   signin() { node mint.mjs "$@" > "$1.tok"; printf '%s: ' "$3"; curl -s -c "$1.jar" -b "corp_token=$(cat $1.tok)" http://localhost:4921/api/open-artifact.auth.me | node -p "JSON.stringify(JSON.parse(require('fs').readFileSync(0)).principal)"; }
+   signin() { node mint.mjs "$@" > "$1.tok"; printf '%s: ' "$3"; curl -s -c "$1.jar" -b "corp_token=$(cat $1.tok)" http://localhost:4921/api/open-artifacts.auth.me | node -p "JSON.stringify(JSON.parse(require('fs').readFileSync(0)).principal)"; }
    signin e1001 ann@corp.example Ann design
    signin e1002 bob@corp.example Bob design
    signin e1003 cy@corp.example Cy sales
@@ -908,9 +912,9 @@ export default {
    ```bash
    O='origin: http://localhost:4921'
    ID=$(curl -s -b e1001.jar -H "$O" -H 'content-type: application/zip' --data-binary @"$HOME/oa-plugins-demo/sample.zip" \
-     http://localhost:4921/api/open-artifact.artifacts.import | node -p "JSON.parse(require('fs').readFileSync(0)).id")
-   for u in e1001 e1002 e1003; do printf '%s: ' $u; curl -s -b $u.jar "http://localhost:4921/api/open-artifact.artifact?id=$ID" | node -p "JSON.parse(require('fs').readFileSync(0)).role"; done
-   curl -s -w ' %{http_code}\n' -b e1001.jar -H "$O" -H 'content-type: application/json' -d "{\"id\":\"$ID\",\"access\":\"public\"}" http://localhost:4921/api/open-artifact.artifact.share
+     http://localhost:4921/api/open-artifacts.artifacts.import | node -p "JSON.parse(require('fs').readFileSync(0)).id")
+   for u in e1001 e1002 e1003; do printf '%s: ' $u; curl -s -b $u.jar "http://localhost:4921/api/open-artifacts.artifact?id=$ID" | node -p "JSON.parse(require('fs').readFileSync(0)).role"; done
+   curl -s -w ' %{http_code}\n' -b e1001.jar -H "$O" -H 'content-type: application/json' -d "{\"id\":\"$ID\",\"access\":\"public\"}" http://localhost:4921/api/open-artifacts.artifact.share
    curl -s -b e1002.jar http://localhost:4921/plugins/company-jwt/me; echo
    ```
 
@@ -962,7 +966,7 @@ export default {
 
 插件就是模块默认导出的一个普通对象。`id` 由小写字母、数字和短横线组成（最多 64 个字符）；`apiVersion` 是 `1`。`name`、
 `version` 和 `description` 会显示在 `plugin list` 里。不认识的键、钩子和事件会给出警告并被忽略。用 TypeScript 时，
-`@open-artifact/host-plugin` 的 `definePlugin({...})` 会根据你的设置推出 `ctx.config` 的类型；Node 上 `.ts` 插件只能从
+`@openartifactsai/host-plugin` 的 `definePlugin({...})` 会根据你的设置推出 `ctx.config` 的类型；Node 上 `.ts` 插件只能从
 `node_modules` 以外的路径加载。
 
 插件在 Node 和 Cloudflare Workers 上都要能跑，所以只用 Web API（`fetch`、`crypto.subtle`、`Request`、`Response`），
@@ -976,7 +980,7 @@ export default {
 | --- | --- | --- | --- |
 | `auth.authenticate` | `{request}`（请求头和 Cookie；没有请求体） | 一个身份，或 `null` | 关闭（不让任何人登录） |
 | `auth.recheck` | （一个布尔值，不是函数；默认 true） | `authenticate` 建立的会话是否在每个请求上再核对一次 | |
-| `auth.signIn` | `{label, start({request, returnTo, callbackUrl}), finish({request})}` | `start`：一个 `Response`（通常是跳转）；`finish`：`{identity, returnTo?}` | 关闭 |
+| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?, language?}), finish({request, state?, language?})}` | `start`：一个 `Response`（通常是跳转）；`finish`：`{identity, returnTo?}`，或 `{reject: 一句话}` | 关闭 |
 | `auth.identity` | 任何方式登录后的 `{identity, provider}` | 改过的身份、`{reject: 一句话}`，或什么都不返回 | 关闭（拒绝登录） |
 | `auth.signOutUrl` | `{principal}` | 退出登录后要跳转去的地址，或什么都不返回 | 用默认页面（照样退出登录） |
 | `authz.role` | `{principal, artifact, role}`（`role`：站点的判断，或前一个插件的答复） | 一个角色、`null`（无权访问），或什么都不返回（没有意见） | 关闭（无权访问） |
@@ -984,17 +988,61 @@ export default {
 | `authz.artifacts` | `{principal}` | 要额外列在他首页上的作品 id | 开放 |
 | `guard` | `{action, principal, artifact?, detail}` | 什么都不返回，或 `{deny: 一句话}` | 关闭（拒绝） |
 | `on.<event>` | 事件（见下） | 什么都不返回；事后在后台运行 | 开放 |
+| `capabilities` | `{principal}`，已连接电脑登录所用的账号（`{kind: 'agent', user}`） | 这个账号有什么实时分享，`{live?, upgrade?}`（见下），或什么都不返回 | 开放（站点自己的提供保持不变） |
 | `wake.deliver` | `{artifact, owner, payload, from}`，一个从 Ask 面板发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
 | `routes` | 一组 `{method, path, public?, handler({request, principal, params}, ctx)}` | 一个 `Response` | 错误答复 |
 | `ui` | （一个对象）`{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
 身份是 `{subject, email?, emailVerified?, name?, avatar?, groups?}`。principal 是 `{kind: 'user', id, name, email?,
-groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；不认识的 kind 就什么都
-不返回。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
+groups?, siteRole}`、`{kind: 'guest', id, name, artifact, folder?}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；
+不认识的 kind 就什么都不返回。通过作品库文件夹链接加入的访客带 `folder`，是那个文件夹的 id（`artifact` 也是这个 id）：他对文件夹里所有东西有这条链接的角色。作品是 `{id, type, title, owner, generalAccess, createdAt, updatedAt, trashedAt}`。角色有 `owner`（所有者）、
 `editor`（编辑者）、`commenter`（评论者）、`viewer`（查看者）。
+
+**你自己的登录按钮**（`auth.signIn`）。站点在登录页上显示 `label`；按钮运行 `start`，它通常跳到你们的登录页，并带上要回来的
+`callbackUrl`；请求回到那里时，站点用它调用 `finish`。
+
+- `state: true` 让站点把这一来一回绑定到浏览器上，你不用自己设 Cookie：`start` 拿到一个随机的 `state`（同时封进站点自己的短期
+  登录 Cookie），你们的登录页把它作为 `callbackUrl` 的 `state` 查询参数带回来，只有它和这个浏览器的对得上时，站点才调用
+  `finish`（并传入同一个 `state`），要在 10 分钟内，并且只在第一次：站点会记下它接受过的每个 state，所以同一个 Cookie 和回调
+  再发一次（或同时发两次），`finish` 也只运行一次。对不上或第二次使用时显示“登录超时，或者是在别处开始的。请重新开始。”，
+  不调用 `finish`。不写 `state: true` 则一切照旧：没有 `state`，也不检查，同一个回调也可能让 `finish` 运行两次：要由你自己保证
+  回调带的东西只能用一次（比如登录页只接受一次的 code）。站点内置的 OIDC 和 GitHub 登录靠登录提供方做到这一点：它的授权码只能用一次。
+- `finish` 回答 `{reject: 'Your account is closed.'}` 就用你自己的话拒绝这个人：登录页显示“这个站点不允许这个账号登录。原因：……”
+  加上你的那句话（纯文本，最多 500 个字符），这次拒绝记入审计日志（`auth.sign_in_refused`）。这个页面按浏览器的要求用英文或中文；
+  `start` 和 `finish` 会拿到它的语言 `language`（`en` 或 `zh-CN`；站点没有 `ctx.host.supports('auth.signIn.language')` 时没有这一项），
+  所以用这个语言写你的那句话（如果你们的登录页两种语言都有，也可以把它传过去）。`finish` 抛出的其他错误只显示站点
+  通用的“无法连接登录服务”那句话；错误写进日志，秘密设置会被抹掉。
+- `finish` 给出的 `returnTo` 优先；没有时，回到 `start` 收到的 `returnTo`（`state: true` 时）或首页。
+- `OA_AUTH=[]` 且你的按钮是唯一的登录方式时，站点的登录页直接跳到 `start`（[hosting.zh-CN.md](hosting.zh-CN.md#角色和分享)）；
+  `/auth/sign-in?choose=1` 仍然显示登录页。
+
+`examples/host-plugins/hosted-login.mjs` 是一个完整的例子，带测试。
 
 `wake.deliver` 只用于 Ask 面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
 电脑上、在那条评论里回复的。
+
+### 已连接电脑的分享面板显示什么（`capabilities`）
+
+连接到你站点的电脑，按站点提供什么（[站点发现](spec/site-discovery.zh-CN.md)）来画分享面板：对所有人一样。`capabilities` 让插件对某一个账号说点不同的，站点在那台电脑登录时通过 `link.hello` 发给它。典型的用法是套餐：这个账号没有实时分享，申请去哪个页面。
+
+```js
+capabilities({ principal }, ctx) {
+  if (hasPlan(principal)) return undefined;            // 没什么要说的：站点自己的提供保持不变
+  return {
+    live: null,                                        // 这个账号没有实时分享
+    upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: `${ctx.host.appOrigin}/upgrade` },
+  };
+},
+```
+
+答复是 `{live?, upgrade?}`：
+
+- `live`：这个账号有什么，写法和站点文档里站点的 `live` 一样：`{access: ['restricted', 'link', 'public'], roles: ['viewer', 'commenter', 'editor'], people: ['email', 'domain', 'group']}`。它替换站点对这个账号的 `live`（给更少的访问级别、角色或人的种类）；`null` 表示完全没有实时分享。不写就保持站点的。
+- `upgrade`：升级后这个账号会有什么，`{live?, roles?, access?, people?, url}`：面板在这些选项上标“付费功能”，并在用户的浏览器里打开 `url`。`url` 必须是你站点自己的源上的 `https` 地址；面板不显示价格、不经手付款，那个页面由你来做。
+
+主机会像客户端那样检查这个答复，丢掉客户端会拒绝的部分：地址在别的源上的 `upgrade`、没有访问级别或角色的 `live`、其他任何键。有多个插件时，后面的插件答复里的每个键替换前面插件的。这个钩子出错时放行：出错、超时或答复形状不对，都只记日志并忽略。`principal` 是这个账号（更多信息用 `ctx.host.users`）；没有意见的插件什么都不返回。
+
+**`capabilities` 只是告诉面板。**它不阻止任何事：没有实时分享套餐的人，照样能运行发布的命令，忽略面板的电脑也能。同样的规则要在 `guard` 里再执行一遍（`link.publish`，以及管谁能被授予访问的 `share.change`），这样拒绝来自站点，用户能看到一句话。`examples/host-plugins/plan-limits.mjs` 在一个很短的文件里同时做了这两件事。它的 `freeArtifacts` 设置还限制不在套餐里的账号最多保留多少个作品：在 `artifact.create` 和 `artifact.import` 上用 `guard`，用 `ctx.host.usage` 来数（站点有这个功能时：`ctx.host.supports('ctx.host.usage')`）。
 
 ### 事件
 
@@ -1013,6 +1061,12 @@ groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` �
 | `agent.requested` | `artifact`、`by`、`owner`、`text`、`label?` |
 | `audit` | `action`、`actor`、`artifact`、`detail`：每条审计记录，插件自己写的除外 |
 
+文件夹不会发出 `share.changed` 或 `share.invited` 事件，也不会发邀请邮件：这两个事件带的是作品，而文件夹的共享是关于文件夹的。插件想知道，从 `audit` 事件里看：
+`folder.create`、`folder.rename`、`folder.update`（简介或主页）、`folder.delete`、`folder.join`（有人打开了文件夹的链接；填名字加入时 actor 是访客）、
+`folder.share`（`detail` 里有文件夹、它的所有者、请求的内容：`access`、`members`、`links`、`reset`、`guests`，以及 `via`）和 `folder.move`
+（只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。已连接电脑的文件夹写 `link.folders` 和
+`link.folders.stop`，以及带 `via: 'link'` 的 `folder.delete` 和 `folder.move`。
+
 ### 受守卫的操作
 
 | 操作 | `detail` | 什么时候问 |
@@ -1021,10 +1075,13 @@ groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` �
 | `artifact.import` | `{type: null, bytes, via: 'library'}` | 在首页上传、解包之前（电脑发布走的是 `link.publish`） |
 | `artifact.delete` | `{permanent}` | 移到回收站、从回收站彻底删除、取消发布、Agent 删除 |
 | `artifact.export` | `{format}` | 下载作品的 `.zip`（从站点下载，或由电脑下载） |
-| `share.change` | `{changes}`（同 `share.changed`） | 任何对“谁能打开”的修改 |
+| `share.change` | `{changes, via}`（`changes` 同 `share.changed`；`via`：`site`、`link`） | 任何对“谁能打开”的修改：在站点的分享面板上（`site`，principal 是本人），或者从所有者关联的电脑上（`link`，principal 是那台电脑，`kind: 'agent'`，它的 `user` 是本人）。加入 `via` 之前的站点不带这个字段。 |
+| `folder.share` | `{folder {id, name, owner}, changes, via}`（`changes` 同 `share.changed`，没有 `settings`，`guests` 只用于移除；`access` 是 `restricted` 或 `link`；`owner` 是文件夹所在树的所有者的用户 id；`via`：`site`、`link`） | 任何对“谁能打开某个[作品库文件夹](library.zh-CN.md#在站点上的文件夹)”的修改，也就是对它里面所有东西的修改：在站点的分享对话框里（`site`），或者从所有者已连接的电脑上（`link`：`link.folder.share`、建文件夹的 `link.folders` 要求的访问权限，以及 `link.folders.stop`）；改动检查通过后、应用任何一项之前询问。没有 `artifact`。 |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}`（`from`、`to` 是文件夹 id，`null` 表示最上层；`gains` 和 `loses` 数的是人数（一个人、一个地址、一个域名或一个群组各算一个），并说明是否通过这些文件夹得到或失去了公开链接） | 把作品或文件夹移进或移出共享文件夹，只在会改变谁能打开、并且这个人已经确认之后询问（`via: 'site'`），或者在已连接电脑的 `link.folders` 把它的作品放进文件夹时询问（`via: 'link'`，不需要确认）。被移动的作品同时作为守卫的 `artifact`。 |
+| `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}`（`key` 是电脑给它的文件夹的 id，`artifacts` 是放进去的作品 id，`remove` 是之后拿出来的作品 id（仍是本人的、仍在文件夹里的会回到最上层）；文件夹已在站点上时 `replaces` 为 true，并带 `folder {id, name, owner}`） | 已连接的电脑把它作品库里的一个文件夹放到站点上（`link.folders`），在建或改任何东西之前。principal 是那台电脑。 |
 | `link.connect` | `{client {name, harness?, version?}}` | 批准一台电脑连接 |
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
-| `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifact types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
+| `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
 | `mcp.connect` | `{client {id, name}}` | 批准一个远程 MCP 客户端 |
 | `agent.ask` | `{text, label?}` | 在 Ask 面板向所有者的 Agent 提需求 |
 
@@ -1044,8 +1101,11 @@ groups?, siteRole}`、`{kind: 'guest', …}`、`{kind: 'agent', label, user}` �
 | `ctx.signal` | 调用时间用完时触发中止。 |
 | `ctx.host.apiVersion`、`ctx.host.version` | 插件 API 版本和站点的发布版本。 |
 | `ctx.host.appOrigin` | 站点地址（`https://artifacts.example.com`）。 |
-| `ctx.host.supports(name)` | 这个站点是否有某个钩子、事件或受守卫操作（`'on.share.invited'`、`'guard.agent.ask'`）。 |
+| `ctx.host.supports(name)` | 这个站点是否有某个钩子、事件或受守卫操作（`'on.share.invited'`、`'guard.agent.ask'`）、某个 `ctx` 成员（`'ctx.host.usage'`），或钩子的某个部分（`'auth.signIn.state'`、`'auth.signIn.reject'`、`'auth.signIn.language'`）。 |
 | `ctx.host.users.get(id)`、`.findByEmail(email)` | 一个用户 `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`，或 null。 |
+| `ctx.host.users.bySubject(provider, subject)` | 某个登录方式的账号绑定到的用户（`provider`：你的是 `plugin:<id>`，还有 `oidc:<id>`、`github` 等），或 null。 |
+| `ctx.host.users.endSessions(userId)` | 一次结束这个用户的所有会话和 Agent 令牌（已连接的电脑、MCP 客户端），以你的插件为操作者记入审计日志 `user.sessions_ended`：返回 `{sessions, tokens}`，各结束了多少。账号还在，这个人可以再登录，除非你的 `auth.identity` 拒绝他：插件就是用这两样来执行账号关闭的。它不会关掉这个人已经打开的页面：这些页面的页面令牌在重新询问角色之前仍然有效。要让已打开的页面也失去角色，在你的 `authz.role` 里对这个人回答没有角色（`null`），并调用 `ctx.host.access.invalidate()`，这样现在打开着的页面会马上重新检查。 |
+| `ctx.host.usage(userId)` | 这个用户拥有什么：`{artifacts, bytes}`，`artifacts` 只数不在回收站里的。`bytes` 是 null：站点不记录作品的大小（也不会为此去列存储）。 |
 | `ctx.host.artifacts.get(id)` | 一个作品，或 null。 |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | 站点上不在回收站里的作品，按 id 分页：`{artifacts: [{id, title, type, owner, updatedAt}], next}`（把 `next` 作为 `after` 传入；最后一页是 null）。`limit` 默认 50，最多 200。适合小站点：用它算出来的结果存进 `ctx.kv`，不要每个请求都列一遍。 |
 | `ctx.host.access.invalidate(artifactId?)` | 忘掉缓存的角色答复：某一个作品的，或全部。 |
@@ -1076,7 +1136,8 @@ validate(config) {                          // optional, synchronous
 ### 身份的规则
 
 - `subject` 是这个人在你们系统里的稳定 id（最多 256 个字符）。绝不要把它给另一个人复用。
-- 站点按 provider 和 subject 找账户。找不到时，只有你标了 `emailVerified: true` 的邮箱才会关联到已有账户；再找不到，站点
+- 站点按 provider 和 subject 找账户。找不到时，只有你标了 `emailVerified: true` 的邮箱才会关联到已有账户（`OA_ACCOUNT_LINKING=off`
+  时永远不会：新的 subject 总是新账户，邮箱移到它名下）；再找不到，站点
   的注册规则（`OA_SIGNUP`）允许时才新建账户。只有你们系统确实验证过这个地址时才写 `emailVerified: true`。
 - `OA_OWNERS` 里的地址无论用哪种方式登录都是站点管理员。
 - `auth.identity` 可以加组、改名字，但不能改 `subject`：改了 subject 会导致登录被拒绝。
@@ -1121,13 +1182,13 @@ routes: [
 
 ### 链接和品牌
 
-`ui.links` 往账户菜单（只对登录用户显示）或首页加链接。`href` 是站点上的路径，或 `https:`/`http:` 地址（页面会去掉其他主机
-上的 `http:` 地址）；其他写法会阻止站点启动。`ui.brand {name, logoUrl}` 替换 Open Artifact 的名字和标志；第一个设置它的
-插件生效。
+`ui.links` 往账户菜单（只对登录用户显示）或首页（以及类型的页面）加链接，后者放在窗口底部。`href` 是站点上的路径，或 `https:`/`http:` 地址（页面会去掉其他主机
+上的 `http:` 地址）；其他写法会阻止站点启动。`ui.brand {name, logoUrl}` 替换 Open Artifacts 的名字和标志；第一个设置它的
+插件生效。名字是首页的标题（也是浏览器标签页的标题）；标志显示在 Shell 顶栏的名字旁边。
 
 ### 辅助函数
 
-`@open-artifact/host-plugin` 提供：`json(value, init?)`、`readText`、`readJson`（默认 1 MiB）、`readBody`、`HttpError`、
+`@openartifactsai/host-plugin` 提供：`json(value, init?)`、`readText`、`readJson`（默认 1 MiB）、`readBody`、`HttpError`、
 `timingSafeEqual(a, b)`、`signHmacSha256({secret, body, encoding?})`、`verifyHmacSha256({secret, body, signature, encoding?,
 prefix?})`，以及 `verifyJwt({token, jwksUrl | key, issuer?, audience?, algorithms?, clockToleranceSeconds?, requireExpiry?,
 now?}, fetch)`（RS256、ES256、HS256；答复 `{valid: true, claims, header}` 或 `{valid: false, reason}`）。`fetch` 传
@@ -1135,13 +1196,13 @@ now?}, fetch)`（RS256、ES256、HS256；答复 `{valid: true, claims, header}` 
 
 ### 测试
 
-`@open-artifact/host-plugin/testing` 不需要站点，就能像站点那样运行插件：按站点的规则检查插件和设置，带着时间上限、出错策略
+`@openartifactsai/host-plugin/testing` 不需要站点，就能像站点那样运行插件：按站点的规则检查插件和设置，带着时间上限、出错策略
 和答复检查调用每个钩子，并记录发生了什么。
 
 ```js
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPluginHarness } from '@open-artifact/host-plugin/testing';
+import { createPluginHarness } from '@openartifactsai/host-plugin/testing';
 import plugin from './my-plugin.mjs';
 
 test('the service makes Ann an editor', async () => {
@@ -1165,7 +1226,7 @@ test('the service makes Ann an editor', async () => {
 `addArtifact`、`userPrincipal`、`advance(ms)`。完整的测试文件见 `examples/host-plugins/company-jwt.test.mjs`，其他例子的测试
 见 `packages/host-plugin/test/examples.test.ts`。
 
-运行：`node --test my-plugin.test.mjs`。测试工具和辅助函数一样随 Open Artifact 源码提供，所以要在源码目录里面运行。
+运行：`node --test my-plugin.test.mjs`。测试工具和辅助函数一样随 Open Artifacts 源码提供，所以要在源码目录里面运行。
 
 ### 限制
 
@@ -1209,7 +1270,7 @@ test('the service makes Ann an editor', async () => {
 
 | 文件 | 是什么 |
 | --- | --- |
-| `examples/host-plugins/` | 六个示例插件，以及 `company-jwt.test.mjs`。 |
+| `examples/host-plugins/` | 八个示例插件，以及 `company-jwt.test.mjs` 和 `hosted-login.test.mjs`。 |
 | `packages/host-plugin/README.md` | 插件 API 简介，写给插件作者（英文）。 |
 | `packages/host-plugin/src/index.ts` | 类型定义，每个字段都有注释。 |
 | `deploy/cloudflare/plugins.mjs` | 打包进 Worker 的插件。 |

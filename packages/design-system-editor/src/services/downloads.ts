@@ -4,8 +4,8 @@
  * through the browser; copies URLs and paths.
  */
 
-import { browserDownloadUrl, writeClipboardText } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { browserDownloadUrl, writeClipboardText } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { maybeSession, session } from './session.ts';
 
 /** Downloads `url` as `name`. */

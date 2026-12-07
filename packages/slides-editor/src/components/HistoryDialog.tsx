@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { compileSlide, DECK_SIZE_WIDTHS, isFlatSlideHtml, LIMITS, readSourceSlide, SLIDE_HEIGHT, slidePath, type Slide } from '@open-artifact/slides-core';
-import { Dialog, HistoryPanel } from '@open-artifact/ui';
+import { compileSlide, DECK_SIZE_WIDTHS, isFlatSlideHtml, LIMITS, readSourceSlide, SLIDE_HEIGHT, slidePath, type Slide } from '@openartifactsai/slides-core';
+import { Dialog, HistoryPanel } from '@openartifactsai/ui';
 import { SlideView, useElementSize } from '../render/SlideView.tsx';
 import { slideHistory } from '../services/history.ts';
 import { resolveSrc, session } from '../services/session.ts';

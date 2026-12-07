@@ -7,7 +7,7 @@
 
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { MousePointer2, Pencil } from 'lucide-react';
-import { TipButton } from '@open-artifact/editor-kit/react';
+import { TipButton } from '@openartifactsai/editor-kit/react';
 import { leavePageEdit, startPageEdit, useEditFlow } from '../drafts/edit-flow.ts';
 import { EDIT_TOOL_TOOLTIP, EDIT_UNAVAILABLE_REASONS, SAVE_OR_CANCEL_FIRST_LABEL, type EditUnavailableReason } from '../drafts/words.ts';
 import { useCanReachAgent } from '../ask/ask.ts';

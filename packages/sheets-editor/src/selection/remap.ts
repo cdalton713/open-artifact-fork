@@ -1,4 +1,4 @@
-import type { IdRun } from '@open-artifact/sheets-core';
+import type { IdRun } from '@openartifactsai/sheets-core';
 import type { LayoutView } from '../grid/layout.ts';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';
 import type { WorkbookReads } from '../model/workbook.ts';

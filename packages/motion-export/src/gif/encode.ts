@@ -1,4 +1,4 @@
-import { openGifSession } from '@open-artifact/wasm-motion';
+import { openGifSession } from '@openartifactsai/wasm-motion';
 import { GifTooLargeError } from '../errors.ts';
 import { renderExportFrames } from '../frames.ts';
 import type { GifPlan } from '../plan.ts';

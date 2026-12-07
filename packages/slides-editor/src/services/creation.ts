@@ -10,9 +10,9 @@
  * keep arriving count as writing until nothing has arrived for a while.
  */
 
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
-import type { Slide } from '@open-artifact/slides-core';
+import type { Slide } from '@openartifactsai/slides-core';
 import { useDeck } from '../state/deck.ts';
 import { followAgentWrites, useAgent } from './agent.ts';
 import { CREATION_TIMING, plannedIds, turnAnnouncement } from './creation-plan.ts';

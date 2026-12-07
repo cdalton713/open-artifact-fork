@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { renderSkill, skillFileKey, type SkillResult } from '@open-artifact/protocol';
+import { renderSkill, skillFileKey, type SkillResult } from '@openartifactsai/protocol';
 import { createHarness, installSkill, localSkill, type Harness } from '../src/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
@@ -51,7 +51,7 @@ test('installSkill: writes the daemon’s rendering once, with generated-by and 
   assert.equal(first.written, true);
   assert.equal(first.source, 'daemon');
   const text = readFileSync(join(dir, 'artifact', 'SKILL.md'), 'utf8');
-  assert.equal(skillFileKey(text, 'generated-by'), 'open-artifact 1.0.0');
+  assert.equal(skillFileKey(text, 'generated-by'), 'open-artifacts 1.0.0');
   assert.equal(skillFileKey(text, 'etag'), 'etag-6');
   assert.ok(text.endsWith('# One\n'));
   const asked = daemon.calls.find((c) => c.method === 'skill.get')!.params as { form?: string; command?: string };
@@ -78,7 +78,7 @@ test('installSkill: a reconnect to a newer runtime writes it again', async () =>
   const second = await fake('2.0.0', '# Newer text\n', first.home);
   await until(() => second.connected);
   await until(() => readFileSync(file, 'utf8').includes('# Newer text'));
-  assert.equal(skillFileKey(readFileSync(file, 'utf8'), 'generated-by'), 'open-artifact 2.0.0');
+  assert.equal(skillFileKey(readFileSync(file, 'utf8'), 'generated-by'), 'open-artifacts 2.0.0');
 });
 
 test('installSkill: without skill.get the kit renders the template; a file it did not write stays', async () => {
@@ -95,7 +95,7 @@ test('installSkill: without skill.get the kit renders the template; a file it di
   const own = join(dir, 'mine');
   mkdirSync(own, { recursive: true });
   writeFileSync(join(own, 'SKILL.md'), '---\nname: mine\n---\n\nMy own.\n');
-  await assert.rejects(installSkill(null, { dir, command: 'mine' }), /not written by Open Artifact/);
+  await assert.rejects(installSkill(null, { dir, command: 'mine' }), /not written by Open Artifacts/);
   const forced = await installSkill(null, { dir, command: 'mine', force: true });
   assert.equal(forced.written, true);
   await assert.rejects(installSkill(null, { dir, command: '/Bad' }), /command/);

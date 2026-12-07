@@ -1,11 +1,11 @@
 // End-to-end test of sharing a type between two computers, in Chrome: two daemons (each its own process, from source,
-// with its own temporary home, user and installed types folders, home workspace and port). On A, `open-artifact types
+// with its own temporary home, user and installed types folders, home workspace and port). On A, `open-artifacts types
 // new` scaffolds a page type that declares one network origin, `types check --for-share` passes and `types pack`
 // writes the package. On B, `types install <file> --yes` installs it (source: installed), an artifact of it opens in
 // the Shell, renders, and saves through the `artifact` capability; its page may reach the declared origin and is
-// stopped (Content-Security-Policy) from reaching another. B's home page installs the same package again from its
-// address, under another id, through the Install dialog that shows the SKILL.md in full. Then B's artifact is zipped
-// and `open-artifact import` brings it into A, where it opens with A's own type of the same uid.
+// stopped (Content-Security-Policy) from reaching another. B's home page (Settings → Types) installs the same package
+// again from its address, under another id, through the Install dialog that shows the SKILL.md in full. Then B's artifact is zipped
+// and `open-artifacts import` brings it into A, where it opens with A's own type of the same uid.
 //
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -19,7 +19,7 @@ import { findChrome, launch } from './lib/browser.mjs';
 import { browserOff, fixtures, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
-const BIN = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const BIN = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const CONTENT = path.join(fixtures, 'custom-types', 'content.json');
 const IN_PAGE = "location.hostname.endsWith('.frame.localhost')";
 const DECLARED = 'https://declared.invalid';
@@ -51,21 +51,21 @@ async function computer(root, agentVariables) {
   fs.writeFileSync(path.join(c.home, 'settings.json'), JSON.stringify({ homeWorkspace: c.workspace }));
   c.port = await freePort();
   const env = { ...process.env };
-  for (const name of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_TRUST_PROJECTS', ...agentVariables]) delete env[name];
+  for (const name of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_TRUST_PROJECTS', ...agentVariables]) delete env[name];
   Object.assign(env, {
-    OPEN_ARTIFACT_HOME: c.home,
-    OPEN_ARTIFACT_USER_TYPES: c.types,
-    OPEN_ARTIFACT_INSTALLED_TYPES: c.installed,
-    OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(root, 'servers'),
-    OPEN_ARTIFACT_PORT: String(c.port),
-    OPEN_ARTIFACT_IDLE_MS: '0',
-    OPEN_ARTIFACT_BROWSER: 'none',
+    OPEN_ARTIFACTS_HOME: c.home,
+    OPEN_ARTIFACTS_USER_TYPES: c.types,
+    OPEN_ARTIFACTS_INSTALLED_TYPES: c.installed,
+    OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'servers'),
+    OPEN_ARTIFACTS_PORT: String(c.port),
+    OPEN_ARTIFACTS_IDLE_MS: '0',
+    OPEN_ARTIFACTS_BROWSER: 'none',
   });
   c.env = env;
   return c;
 }
 
-/** Starts `c`'s daemon (`open-artifact daemon run`) and waits for its daemon.json. */
+/** Starts `c`'s daemon (`open-artifacts daemon run`) and waits for its daemon.json. */
 async function startDaemon(c) {
   c.child = spawn(process.execPath, [BIN, 'daemon', 'run', '--port', String(c.port)], { cwd: c.cwd, env: c.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
@@ -74,7 +74,7 @@ async function startDaemon(c) {
   for (;;) {
     try {
       c.state = JSON.parse(fs.readFileSync(path.join(c.home, 'daemon.json'), 'utf8'));
-      const r = await fetch(`${c.state.url}/api/open-artifact.types`, { headers: { Authorization: `Bearer ${c.state.token}` } });
+      const r = await fetch(`${c.state.url}/api/open-artifacts.types`, { headers: { Authorization: `Bearer ${c.state.token}` } });
       if (r.ok) return;
     } catch {}
     if (c.child.exitCode !== null || Date.now() > end) throw new Error(`the daemon of ${c.root} did not start: ${stderr}`);
@@ -91,7 +91,7 @@ function stopDaemon(c) {
   });
 }
 
-/** `open-artifact …` from source as the person of `c`, in its own working folder. JSON out, or the failure. */
+/** `open-artifacts …` from source as the person of `c`, in its own working folder. JSON out, or the failure. */
 const cli = async (c, ...args) => {
   try {
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [BIN, ...args], { cwd: c.cwd, env: c.env, timeout: 60000 });
@@ -105,7 +105,7 @@ const cli = async (c, ...args) => {
   }
 };
 const call = async (c, name, body) => {
-  const r = await fetch(`${c.state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.state.token}` }, body: JSON.stringify(body) });
+  const r = await fetch(`${c.state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.state.token}` }, body: JSON.stringify(body) });
   return r.json();
 };
 const tool = async (c, args) => {
@@ -161,7 +161,7 @@ describe('a type shared between two computers', { skip: skip() }, () => {
     assert.equal(made.code, 0, made.stderr);
     const manifestFile = path.join(made.json.dir, 'artifact-type.json');
     const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-    manifest.openArtifact = { ...manifest.openArtifact, network: [DECLARED] };
+    manifest.openArtifacts = { ...manifest.openArtifacts, network: [DECLARED] };
     fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
     ctx.uid = manifest.uid;
     ctx.skill = fs.readFileSync(path.join(made.json.dir, 'SKILL.md'), 'utf8');
@@ -199,7 +199,7 @@ describe('a type shared between two computers', { skip: skip() }, () => {
   });
 
   it("B: an artifact of it renders, saves through artifact, and its page reaches only the declared origin", T, async () => {
-    const made = await tool(ctx.b, { action: 'publish', type_url: 'open-artifact://type/trip-kit', title: 'Porto', open: 'never' });
+    const made = await tool(ctx.b, { action: 'publish', type_url: 'open-artifacts://type/trip-kit', title: 'Porto', open: 'never' });
     assert.equal(made.source, 'installed');
     assert.match(made.third_party_notice, /written by the type's publisher/);
     await tool(ctx.b, { action: 'publish', url: made.url, files: { 'content.json': fs.readFileSync(CONTENT, 'utf8') } });
@@ -234,11 +234,9 @@ describe('a type shared between two computers', { skip: skip() }, () => {
     ctx.packageServer = http.createServer((_req, res) => res.writeHead(200, { 'Content-Type': 'application/zip' }).end(bytes));
     await new Promise(done => ctx.packageServer.listen(0, '127.0.0.1', done));
     const address = `http://127.0.0.1:${ctx.packageServer.address().port}/trip-kit-0.1.0.oatype`;
-    const page = await ctx.browser.load(`${ctx.b.state.url}/`, { ready: "!!document.querySelector('[role=tab]')", ignore: [/favicon\.ico/] });
+    // Settings → Types on B's home page (the library page).
+    const page = await ctx.browser.load(`${ctx.b.state.url}/#settings/types`, { ready: "!!document.querySelector('[data-testid=install-type]')", ignore: [/favicon\.ico/] });
     try {
-      const types = "[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Types')";
-      const box = await page.evaluate(`(() => { const r = ${types}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-      await page.click(box.x, box.y);
       assert.ok(await page.waitFor("!!document.querySelector('[data-type-id=\"trip-kit\"]')", 10000), 'the installed type is listed');
       assert.match(await page.evaluate("document.querySelector('[data-type-id=\"trip-kit\"]').innerText"), /\binstalled\b/i);
       assert.match(await page.evaluate("document.querySelector('[data-type-id=\"trip-kit\"] [data-testid=type-network]').textContent"), /declared\.invalid/);
@@ -268,9 +266,10 @@ describe('a type shared between two computers', { skip: skip() }, () => {
       assert.equal(index.types['trip-kit-web'].source, address);
       assert.equal(index.types['trip-kit-web'].sha256, ctx.sha256);
 
-      // Uninstall from the card: its confirm answered yes (a headless page has no one to click it).
-      await page.evaluate('(window.confirm = () => true, true)');
+      // Uninstall from its row, and yes in the dialog that asks.
       await clickOn(page, '[data-type-id="trip-kit-web"] [data-testid=type-uninstall]');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=type-uninstall-confirm]')", 5000), 'no confirm dialog');
+      await clickOn(page, '[data-testid=type-uninstall-confirm]');
       assert.ok(await page.waitFor("!document.querySelector('[data-type-id=\"trip-kit-web\"]')", 15000), 'still listed after uninstall');
       assert.equal(fs.existsSync(path.join(ctx.b.installed, 'trip-kit-web')), false, 'its folder is gone');
       assert.equal(JSON.parse(fs.readFileSync(path.join(ctx.b.home, 'types.json'), 'utf8')).types['trip-kit-web'], undefined);
@@ -280,7 +279,7 @@ describe('a type shared between two computers', { skip: skip() }, () => {
   });
 
   it("B's artifact, zipped and imported into A, opens there with A's own type of the same uid", T, async () => {
-    const r = await fetch(`${ctx.b.state.url}/api/open-artifact.artifact.archive?id=${idOf(ctx.bArtifact.url)}`, { headers: { Authorization: `Bearer ${ctx.b.state.token}` } });
+    const r = await fetch(`${ctx.b.state.url}/api/open-artifacts.artifact.archive?id=${idOf(ctx.bArtifact.url)}`, { headers: { Authorization: `Bearer ${ctx.b.state.token}` } });
     assert.equal(r.status, 200);
     const zip = path.join(ctx.a.cwd, 'porto.zip');
     fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
@@ -381,7 +380,7 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
 
   /** Every probe against an artifact of `type`, each in a page of its own: probe → reached the other origin. */
   async function probe(type) {
-    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifact://type/${type}`, title: `Probe ${type}`, open: 'never' });
+    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifacts://type/${type}`, title: `Probe ${type}`, open: 'never' });
     const address = `${ctx.c.state.url}/a/${idOf(made.url)}`;
     await ctx.browser.downloadsTo(tmpDir(`probe-downloads-${type}`));
     const out = {};
@@ -404,7 +403,7 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
 
   /** The page frame's `sandbox` attribute as the frame around it has it (null: none), and its CSP header. */
   async function frameFacts(type) {
-    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifact://type/${type}`, title: `Facts ${type}`, open: 'never' });
+    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifacts://type/${type}`, title: `Facts ${type}`, open: 'never' });
     const page = await ctx.browser.load(`${ctx.c.state.url}/a/${idOf(made.url)}`, { ready: `${IN_PAGE} && document.readyState === 'complete'`, ignore: [/.*/] });
     try {
       const sandbox = (await page.evaluateAll(`(() => { const f = [...document.querySelectorAll('iframe')].find(f => /\\.frame\\.localhost/.test(f.src)); return f ? (f.getAttribute('sandbox') ?? 'none') : undefined; })()`)).find(v => v !== undefined);
@@ -421,13 +420,36 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
     assert.deepEqual(await probe('probe-frame-i'), NOTHING);
   });
 
+  // The page hands a link to the frame around it, which opens it for a type of the person's own. For an installed type
+  // it opens nothing and says so.
+  it("an installed frame type's link to another site: the frame around the page says it cannot be opened", { timeout: 60000 }, async () => {
+    const made = await tool(ctx.c, { action: 'publish', type_url: 'open-artifacts://type/probe-frame-i', title: 'Probe notice', open: 'never' });
+    const page = await ctx.browser.load(`${ctx.c.state.url}/a/${idOf(made.url)}`, { ready: `${IN_PAGE} && document.readyState === 'complete'`, ignore: [/.*/] });
+    try {
+      const hit = '/hit/probe-frame-i-notice';
+      const ran = await page.evaluateAll(`${IN_PAGE} ? (${PROBES.linkBlank(JSON.stringify(ctx.sinkOrigin + hit))}) : undefined`, { userGesture: true });
+      assert.ok(ran.includes(true));
+      const told = `(() => { const t = document.getElementById('toast'); return !!t && !t.hidden && /can\u2019t be opened here/.test(t.textContent); })()`;
+      const until = Date.now() + 5000;
+      let seen = false;
+      while (!seen && Date.now() < until) {
+        seen = (await page.evaluateAll(told).catch(() => [])).includes(true);
+        if (!seen) await new Promise(done => setTimeout(done, 100));
+      }
+      assert.ok(seen, 'the notice was not shown');
+      assert.equal(sinkHits.has(hit), false);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('an installed static type: no attempt reaches the other origin', { timeout: 180000 }, async () => {
     assert.deepEqual(await probe('probe-static-i'), NOTHING);
   });
 
   /** Uses artifact, db, assets and downloads in an artifact of `type`'s page, and reads what its frame is allowed. */
   async function useCapabilities(type) {
-    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifact://type/${type}`, title: `Capabilities ${type}`, open: 'never' });
+    const made = await tool(ctx.c, { action: 'publish', type_url: `open-artifacts://type/${type}`, title: `Capabilities ${type}`, open: 'never' });
     const downloads = tmpDir(`downloads-${type}`);
     await ctx.browser.downloadsTo(downloads);
     const page = await ctx.browser.load(`${ctx.c.state.url}/a/${idOf(made.url)}`, { ready: `${IN_PAGE} && document.readyState === 'complete'`, ignore: [/favicon\.ico/] });
@@ -438,16 +460,16 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
         `${IN_PAGE} ? (async () => {
           const r = {};
           try {
-            const self = await openArtifact.use('artifact');
+            const self = await openArtifacts.use('artifact');
             r.artifact = !!(await self.publish({ 'probe.json': '{"ok":true}' }));
-            const db = await openArtifact.use('db');
+            const db = await openArtifacts.use('db');
             await db.doc('notes/a').set({ text: 'hi' });
             r.db = (await db.doc('notes/a').get()).data()?.text === 'hi';
-            const assets = await openArtifact.use('assets');
+            const assets = await openArtifacts.use('assets');
             const bytes = Uint8Array.from(atob(${JSON.stringify(PNG)}), c => c.charCodeAt(0));
             const up = await assets.upload(new Blob([bytes], { type: 'image/png' }));
             r.assets = typeof (up?.url ?? up?.id) === 'string';
-            const d = await openArtifact.use('downloads');
+            const d = await openArtifacts.use('downloads');
             r.download = (await d.save({ filename: 'probe.txt', data: 'downloaded' }))?.status === 'saved';
             // Writing needs a focused document, which a background tab is not: what the frame is allowed is compared.
             const policy = document.permissionsPolicy ?? document.featurePolicy;
@@ -496,6 +518,7 @@ describe("a restricted type's page and other origins", { skip: skip() }, () => {
       assert.equal(facts.csp, 'none', `${type}: ${JSON.stringify(facts)}`);
       const reached = await probe(type);
       assert.equal(reached.fetch, true, `${type}: the control did not reach the other origin: ${JSON.stringify(reached)}`);
+      assert.equal(reached.linkBlank, true, `${type}: a link to another site did not open: ${JSON.stringify(reached)}`);
     }
   });
 });

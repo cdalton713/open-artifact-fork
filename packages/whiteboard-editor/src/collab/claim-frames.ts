@@ -37,7 +37,7 @@ import {
   type ClaimedArea,
   type ElementId,
   type ElementMeasures,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { CollabPeer } from './peers.ts';
 
 /** What {@link claimOwner} needs of a request made on this page. */

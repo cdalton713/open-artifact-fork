@@ -7,9 +7,9 @@
  * at once.
  */
 
-import { elementChildren, elementPath, type TemplateModel } from '@open-artifact/dc';
-import { isLockedObject, type Rect } from '@open-artifact/design-core';
-import { toast } from '@open-artifact/ui';
+import { elementChildren, elementPath, type TemplateModel } from '@openartifactsai/dc';
+import { isLockedObject, type Rect } from '@openartifactsai/design-core';
+import { toast } from '@openartifactsai/ui';
 import {
   CLICK_SIZES,
   EMPTY_TEXT_REMOVED,

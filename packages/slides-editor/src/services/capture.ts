@@ -36,8 +36,8 @@ import {
   type CaptureLimits,
   type LinkArea,
   type TextLine,
-} from '@open-artifact/export-kit';
-import { nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type DeckFace, type Slide } from '@open-artifact/slides-core';
+} from '@openartifactsai/export-kit';
+import { nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type DeckFace, type Slide } from '@openartifactsai/slides-core';
 import { embedStillsReady } from '../render/embed-still.ts';
 import { SlideView } from '../render/SlideView.tsx';
 import { installSlideStyles, slideStylesheet } from '../render/css.ts';
@@ -86,7 +86,7 @@ export interface CaptureContext {
 /** A slide rendered offscreen. */
 export interface MountedSlide {
   slide: Slide;
-  /** The `.open-artifact-slide` element (1920×1080, at the page's far left). */
+  /** The `.open-artifacts-slide` element (1920×1080, at the page's far left). */
   root: HTMLDivElement;
   /** Unmounts and removes the host. */
   dispose(): void;
@@ -104,8 +104,8 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 
 /** Refits every fitted text element now (export hosts may not get resize callbacks). */
 function refit(root: HTMLElement, slide: Slide): void {
-  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-open-artifact-kind="text"],[data-open-artifact-kind="list"],[data-open-artifact-kind="textbox"],[data-open-artifact-kind="table"]'))) {
-    const node = nodeAt(slide, parsePathKey(el.getAttribute('data-open-artifact-path') ?? ''));
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-open-artifacts-kind="text"],[data-open-artifacts-kind="list"],[data-open-artifacts-kind="textbox"],[data-open-artifacts-kind="table"]'))) {
+    const node = nodeAt(slide, parsePathKey(el.getAttribute('data-open-artifacts-path') ?? ''));
     if (!node || node.fit === 'none') continue;
     fitElement(el);
   }
@@ -117,7 +117,7 @@ export async function mountSlide(slide: Slide, context: Pick<CaptureContext, 're
   syncDeckFonts(context.faces, context.resolveSrc);
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
-  host.setAttribute('data-open-artifact-export-host', '');
+  host.setAttribute('data-open-artifacts-export-host', '');
   Object.assign(host.style, {
     position: 'fixed',
     left: '-100000px',

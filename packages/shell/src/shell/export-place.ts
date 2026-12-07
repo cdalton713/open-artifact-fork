@@ -13,13 +13,13 @@
  *
  * Inside an agent app's view (framed, or opened with a view ticket) the folder stays: such views often drop a download
  * without a word, and the app is told where the file went (`saved_file`). Where none of the signs shows (the same
- * system on both ends of a tunnel), `OPEN_ARTIFACT_DOWNLOADS=browser` in the daemon's environment says it, and
+ * system on both ends of a tunnel), `OPEN_ARTIFACTS_DOWNLOADS=browser` in the daemon's environment says it, and
  * `folder` turns the rule off; either is taken as said, in a view too.
  *
  * Pure: the caller reads the browser.
  */
 
-import type { ShellBoot } from '@open-artifact/protocol';
+import type { ShellBoot } from '@openartifactsai/protocol';
 import { isLoopbackHost } from '../lib/site-models.ts';
 
 /** What the Shell reads from its own browser. */

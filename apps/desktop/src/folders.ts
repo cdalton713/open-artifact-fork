@@ -3,8 +3,9 @@
  *
  * Without the app's setting the daemon decides (`artifacts.create` with no `folder`):
  * `<homeWorkspace>/<artifactsDir>/<slug of the title>`, `-2`, `-3`… when that folder exists and is not empty, with
- * `homeWorkspace` (default `~/OpenArtifact`; a development or test run's own `<home>-workspace`) and `artifactsDir`
- * (default `artifacts`) from the Open Artifact home's `settings.json`.
+ * `homeWorkspace` (default `~/OpenArtifacts`, or `~/OpenArtifact`, its name before 0.23, when only that one exists; a
+ * development or test run's own `<home>-workspace`) and `artifactsDir`
+ * (default `artifacts`) from the Open Artifacts home's `settings.json`.
  *
  * With the setting (`artifactsFolder`, a folder the person chose) the app passes `folder` itself. The daemon takes a
  * `folder` as the artifact's own folder, as it is (it adds no `-2`), so the app makes the same name the daemon would:
@@ -13,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultHomeWorkspace } from '@openartifactsai/harness-kit/legacy';
 import { expandHome } from './profile.ts';
 
 /** A folder name from a title, as the daemon makes one (daemon `store.ts` `slugify`). */
@@ -44,9 +46,10 @@ export function newArtifactFolder(base: string, title: string) {
 }
 
 /**
- * The daemon's own default folder for new artifacts, for showing (`settings.json` of the Open Artifact home).
- * `workspace`: the Open Artifact folder the app gives its daemon when the file names none (a guarded run's
- * `<home>-workspace`, `profile.ts`); null, the daemon's default `~/OpenArtifact`.
+ * The daemon's own default folder for new artifacts, for showing (`settings.json` of the Open Artifacts home).
+ * `workspace`: the Open Artifacts folder the app gives its daemon when the file names none (a guarded run's
+ * `<home>-workspace`, `profile.ts`); null, the daemon's default: `~/OpenArtifacts`, or the folder from before 0.23,
+ * `~/OpenArtifact`, when only that one exists (harness-kit's `defaultHomeWorkspace`, as the daemon decides it).
  */
 export function libraryDefaultFolder(home: string, { workspace = null, userHome = homedir() }: { workspace?: string | null; userHome?: string } = {}) {
   let saved: { homeWorkspace?: unknown; artifactsDir?: unknown } = {};
@@ -55,7 +58,7 @@ export function libraryDefaultFolder(home: string, { workspace = null, userHome 
   } catch {
     // The defaults.
   }
-  const folder = typeof saved.homeWorkspace === 'string' && saved.homeWorkspace ? saved.homeWorkspace : (workspace ?? '~/OpenArtifact');
+  const folder = typeof saved.homeWorkspace === 'string' && saved.homeWorkspace ? saved.homeWorkspace : (workspace ?? defaultHomeWorkspace(userHome));
   const dir = typeof saved.artifactsDir === 'string' && saved.artifactsDir ? saved.artifactsDir : 'artifacts';
   return join(expandHome(folder, userHome), dir);
 }

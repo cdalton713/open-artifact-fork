@@ -7,7 +7,7 @@
 
 import type { PointerEvent } from 'react';
 import { create } from 'zustand';
-import { TIMELINE_SETTINGS, isVideoSceneId } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS, isVideoSceneId } from '@openartifactsai/motion-core';
 import { seekTo } from '../engine/actions.ts';
 import type { LaneContext } from './lanes.ts';
 import { moveSceneToPlace } from './move-scene.ts';

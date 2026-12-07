@@ -1,4 +1,4 @@
-import type { DecimalSignName, SheetId } from '@open-artifact/sheets-core';
+import type { DecimalSignName, SheetId } from '@openartifactsai/sheets-core';
 import { readsAsStored } from '../../model/workbook.ts';
 import { lineRunsOfSheet } from '../../format/conditional/ask-agent.ts';
 import { isSameJsonValue } from '../../model/same-json.ts';

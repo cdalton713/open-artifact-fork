@@ -1,5 +1,5 @@
-import { filmSeconds, playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { createAudioKeepalive } from './keepalive.ts';
 import type { AudioKeepalive } from './keepalive.ts';
 import { createMasterBus, setNormalization } from './mixer.ts';

@@ -10,7 +10,7 @@
  * (`2764_fe0f` for ❤️), as the service names them.
  */
 
-import { FACE_STICKER_ART, iconStickerOf, isEmojiStickerArt, STICKER_EMOJI } from '@open-artifact/whiteboard-core';
+import { FACE_STICKER_ART, iconStickerOf, isEmojiStickerArt, STICKER_EMOJI } from '@openartifactsai/whiteboard-core';
 
 const BASE = 'https://fonts.gstatic.com/s/e/notoemoji/latest';
 

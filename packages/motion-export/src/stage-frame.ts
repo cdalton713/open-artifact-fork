@@ -1,4 +1,4 @@
-import { SNAPSHOT_SETTINGS } from '@open-artifact/motion-core';
+import { SNAPSHOT_SETTINGS } from '@openartifactsai/motion-core';
 import { ExportCheckError, FrameRenderError, FrameStallError, RasterDecodeError, SnapshotLimitError } from './errors.ts';
 import type { FrameSource } from './frame-source.ts';
 import { MAX_RASTER_SIDE } from './raster/host.ts';

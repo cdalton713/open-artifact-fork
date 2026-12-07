@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import test from 'node:test';
-import { changeKind, developmentProfile, lockProfile, pinDevelopmentRuntime, sharedRuntimeChange } from './dev-desktop.mjs';
+import { changeKind, desktopRunsChange, developmentProfile, lockProfile, pinDevelopmentRuntime, sharedRuntimeChange } from './dev-desktop.mjs';
 
 test('Desktop launcher supplies isolated defaults and accepts explicit profile overrides', () => {
   const defaults = developmentProfile();
@@ -15,25 +15,35 @@ test('Desktop launcher supplies isolated defaults and accepts explicit profile o
   assert.equal(custom.port, 14901);
   assert.deepEqual(custom.open, ['my-artifact']);
   assert.throws(() => developmentProfile(['--port', '4800']), /does not use port 4800/);
-  assert.throws(() => developmentProfile(['--home', '~/.agents/open-artifact']), /does not use the default home/);
+  assert.throws(() => developmentProfile(['--home', '~/.agents/open-artifacts']), /does not use the default home/);
   assert.throws(() => developmentProfile(['--port', 'invalid']), /not a port number/);
   assert.throws(() => developmentProfile(['--home']), /needs a value/);
 });
 
 test('Desktop launcher --shared-home names the default home and no port of its own', () => {
-  const shared = developmentProfile(['--shared-home']);
+  // The person's own home is found where it is now (the home before 0.23 may be moved): never on this machine here.
+  const asked = [];
+  const findHome = (userHome) => (asked.push(userHome), join(userHome, '.agents/open-artifacts'));
+  const shared = developmentProfile(['--shared-home'], { findHome });
+  assert.deepEqual(asked, [homedir()]);
   assert.deepEqual(shared.problems, []);
   assert.equal(shared.sharedHome, true);
-  assert.equal(shared.home, join(homedir(), '.agents/open-artifact'));
+  assert.equal(shared.home, join(homedir(), '.agents/open-artifacts'));
   assert.equal(shared.port, null);
   assert.deepEqual(shared.args.slice(0, 2), ['--home', shared.home]);
   assert.ok(!shared.args.includes('4890'));
-  assert.throws(() => developmentProfile(['--shared-home', '--home', '/tmp/oa-desktop-custom']), /uses the default home/);
+  assert.throws(() => developmentProfile(['--shared-home', '--home', '/tmp/oa-desktop-custom'], { findHome }), /uses the default home/);
   assert.equal(developmentProfile().sharedHome, false);
 });
 
-test('with --shared-home, runtime changes after the first build rebuild Desktop only', () => {
+test('with --shared-home, runtime changes after the first build rebuild Desktop only, but the command line’s own rebuild the runtime', () => {
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: true }), 'desktop');
+  // Desktop runs the command line it carries (Agent plugins, runtime status): a change to its source rebuilds it.
+  assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: true, commandLine: true }), 'runtime');
+  for (const path of ['packages/daemon/src/agent-apps/engine.ts', 'packages/daemon/src/bin/open-artifacts.ts', join('packages', 'daemon', 'src', 'server.ts')])
+    assert.equal(desktopRunsChange(path), true, path);
+  for (const path of ['packages/harness-kit/src/daemon.ts', 'packages/docs-editor/src/App.tsx', 'artifact-types/slides/artifact-type.json', 'apps/desktop/src/agent-apps.ts'])
+    assert.equal(desktopRunsChange(path), false, path);
   // The first build still makes the runtime Desktop carries; a normal profile always rebuilds it.
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: true, runtimeBuilt: false }), 'runtime');
   assert.equal(sharedRuntimeChange('runtime', { sharedHome: false, runtimeBuilt: true }), 'runtime');

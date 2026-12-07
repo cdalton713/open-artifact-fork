@@ -27,7 +27,7 @@ function plugin(name, version) {
   const dir = join(root, name);
   mkdirSync(join(dir, 'dist'), { recursive: true });
   mkdirSync(join(dir, '.orca', 'types'), { recursive: true });
-  writeFileSync(join(dir, 'orca-plugin.json'), JSON.stringify({ id: 'open-artifact', version }));
+  writeFileSync(join(dir, 'orca-plugin.json'), JSON.stringify({ id: 'open-artifacts', version }));
   writeFileSync(join(dir, 'dist', 'main.mjs'), `export const version = '${version}';\n`);
   writeFileSync(join(dir, '.orca', 'types', 'orca.d.ts'), '// left by orca plugin dev load\n');
   return dir;

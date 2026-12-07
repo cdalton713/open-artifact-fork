@@ -6,7 +6,7 @@
  *
  * Tracked changes are read as if accepted: what was inserted stays, what was deleted goes.
  */
-import { type Block, blockHref, blocksFromJson, type IdSource, imageInfo, TEXT_COLORS, walk } from '@open-artifact/docs-core';
+import { type Block, blockHref, blocksFromJson, type IdSource, imageInfo, TEXT_COLORS, walk } from '@openartifactsai/docs-core';
 import { readZip as readSharedZip, ZipError } from '../unzip.ts';
 import { ImportRefusal, type ImportedTab, type ImportImages, type ImportNotes, type Json } from './import.ts';
 

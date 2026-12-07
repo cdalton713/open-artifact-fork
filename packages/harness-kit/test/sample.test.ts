@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { RPC_ERRORS, type AdapterSampleCaps } from '@open-artifact/protocol';
+import { RPC_ERRORS, type AdapterSampleCaps } from '@openartifactsai/protocol';
 import { createHarness, type Harness, type HarnessOptions, type SampleOptions, type SampleRound, type SampleRunContext } from '../src/index.ts';
 import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '../src/testing.ts';
 

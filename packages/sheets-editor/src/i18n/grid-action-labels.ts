@@ -1,6 +1,6 @@
 import { graphemesOf } from '../chips/people-list.ts';
 import { likelyHasKeyboard } from '../kit/platform.ts';
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { LinesAxisName } from '../grid/geometry.ts';
 import type { WordSetApart } from './messages.ts';
 import { translateMessage, joinMessageParts, usesBaseMessageLocale, localeForSheetFormatting } from './messages.ts';

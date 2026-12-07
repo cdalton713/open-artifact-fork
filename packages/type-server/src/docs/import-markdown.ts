@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { imageInfo, parseMarkdown } from '@open-artifact/docs-core';
+import { imageInfo, parseMarkdown } from '@openartifactsai/docs-core';
 import type { ImportedTab, ImportImages, ImportNotes } from './import.ts';
 
 const TAB_LINE = /^<!--\s*tab:\s*(.*?)\s*-->\s*$/;

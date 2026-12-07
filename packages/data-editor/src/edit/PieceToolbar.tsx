@@ -7,10 +7,10 @@
 
 import { ArrowUpRight, Bold, Ellipsis, Italic, Link, MessagesSquare, Trash2, X } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { announce, isApplePlatform, MOD } from '@open-artifact/editor-kit';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, Tip } from '@open-artifact/editor-kit/react';
-import { cn, isComposingKey } from '@open-artifact/ui';
-import { shortcutLetter } from '@open-artifact/ui/keys';
+import { announce, isApplePlatform, MOD } from '@openartifactsai/editor-kit';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, Tip } from '@openartifactsai/editor-kit/react';
+import { cn, isComposingKey } from '@openartifactsai/ui';
+import { shortcutLetter } from '@openartifactsai/ui/keys';
 import { ASK_AGENT_LABEL } from '../drafts/words.ts';
 import { DASHBOARD_ROOT_ID } from '../page/runtime.ts';
 import { rectOf, type Box, type Edges } from './geometry.ts';

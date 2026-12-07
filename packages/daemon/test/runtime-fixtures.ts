@@ -14,9 +14,9 @@ import { gzipSync } from 'node:zlib';
 export function makeRuntime(dir: string, version: string, protocols: { min: number; max: number } = { min: 1, max: 1 }): string {
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   mkdirSync(join(dir, 'vendor'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@open-artifact/cli', version, openArtifact: { protocols } }));
-  writeFileSync(join(dir, 'scripts', 'open-artifact.mjs'), `#!/usr/bin/env node\nconsole.log('runtime ${version}');\n`);
-  writeFileSync(join(dir, 'vendor', 'open-artifact.mjs'), `// daemon ${version}\n`);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@openartifactsai/cli', version, openArtifacts: { protocols } }));
+  writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), `#!/usr/bin/env node\nconsole.log('runtime ${version}');\n`);
+  writeFileSync(join(dir, 'vendor', 'open-artifacts.mjs'), `// daemon ${version}\n`);
   return dir;
 }
 
@@ -65,9 +65,9 @@ export function tarball(entries: FakeEntry[]): Buffer {
 /** The tarball npm would publish of a runtime version. */
 export function runtimeTarball(version: string, extra: FakeEntry[] = []): Buffer {
   return tarball([
-    { name: 'package/package.json', data: JSON.stringify({ name: '@open-artifact/cli', version, openArtifact: { protocols: { min: 1, max: 1 } } }) },
-    { name: 'package/scripts/open-artifact.mjs', data: `console.log('runtime ${version}');\n`, mode: 0o755 },
-    { name: 'package/vendor/open-artifact.mjs', data: `// daemon ${version}\n` },
+    { name: 'package/package.json', data: JSON.stringify({ name: '@openartifactsai/cli', version, openArtifacts: { protocols: { min: 1, max: 1 } } }) },
+    { name: 'package/scripts/open-artifacts.mjs', data: `console.log('runtime ${version}');\n`, mode: 0o755 },
+    { name: 'package/vendor/open-artifacts.mjs', data: `// daemon ${version}\n` },
     ...extra,
   ]);
 }
@@ -87,7 +87,7 @@ export interface RegistryVersion {
   interrupt?: boolean;
 }
 
-/** A fake npm registry: `GET /@open-artifact%2fcli` and `GET /tarballs/<version>.tgz`; counts the requests. */
+/** A fake npm registry: `GET /@openartifactsai%2fcli` and `GET /tarballs/<version>.tgz`; counts the requests. */
 export interface FakeRegistry {
   url: string;
   versions: Map<string, RegistryVersion>;
@@ -102,19 +102,19 @@ export async function startRegistry(versions: RegistryVersion[]): Promise<FakeRe
   let url = '';
   const server: Server = createServer((req, res) => {
     requests.push({ path: req.url ?? '', headers: req.headers });
-    if (req.url === '/@open-artifact%2fcli') {
+    if (req.url === '/@openartifactsai%2fcli') {
       const packument = {
-        name: '@open-artifact/cli',
+        name: '@openartifactsai/cli',
         'dist-tags': { latest: [...map.keys()].pop() },
         versions: Object.fromEntries(
           [...map.values()].map((v) => [
             v.version,
             {
-              name: '@open-artifact/cli',
+              name: '@openartifactsai/cli',
               version: v.version,
               ...(v.deprecated ? { deprecated: v.deprecated } : {}),
               engines: { node: '>=22.18' },
-              openArtifact: { protocols: v.protocols ?? { min: 1, max: 1 } },
+              openArtifacts: { protocols: v.protocols ?? { min: 1, max: 1 } },
               dist: {
                 tarball: `${url}/tarballs/${v.version}.tgz`,
                 integrity: v.integrity ?? sri(v.tarball),

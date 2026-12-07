@@ -1,5 +1,5 @@
 /** The bar on a selected table of contents: a menu with what can be done to it (take it out). */
-import { Card, ChromeMenu, ChromeMenuItem, TipButton } from '@open-artifact/editor-kit/react';
+import { Card, ChromeMenu, ChromeMenuItem, TipButton } from '@openartifactsai/editor-kit/react';
 import { Ellipsis, Trash2 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 import { CONTENTS_ACTIONS, CONTENTS_DELETE } from './contents.ts';

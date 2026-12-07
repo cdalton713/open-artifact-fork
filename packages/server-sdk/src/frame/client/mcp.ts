@@ -8,7 +8,7 @@
  * A plain script: nothing is imported but types.
  */
 
-import type { PageMcpCacheOptions, PageMcpCallResult, PageMcpError, PageMcpErrorCode, PageMcpListResult, PageMcpToolDescription, PageMcpWatchEvent } from '@open-artifact/protocol/page-mcp';
+import type { PageMcpCacheOptions, PageMcpCallResult, PageMcpError, PageMcpErrorCode, PageMcpListResult, PageMcpToolDescription, PageMcpWatchEvent } from '@openartifactsai/protocol/page-mcp';
 
 /** What the frame runtime hands this script. */
 export interface McpPageHost {
@@ -41,7 +41,7 @@ export interface McpPageModule {
 
 (() => {
   'use strict';
-  const register = (window as unknown as { __openArtifactMcp?: (factory: (host: McpPageHost) => McpPageModule) => void }).__openArtifactMcp;
+  const register = (window as unknown as { __openArtifactsMcp?: (factory: (host: McpPageHost) => McpPageModule) => void }).__openArtifactsMcp;
   if (typeof register !== 'function') return;
 
   /** How long the inner shell may take to say anything about a call, ms (it acks while the person decides). */
@@ -228,7 +228,7 @@ export interface McpPageModule {
       try {
         w.handler(event);
       } catch (e) {
-        console.error('openArtifact.mcp.watchTool handler threw:', e);
+        console.error('openArtifacts.mcp.watchTool handler threw:', e);
       }
     };
 

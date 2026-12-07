@@ -1,5 +1,5 @@
 import { wholeAreaToA1AsStored, columnLetters } from '../model/a1-references.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { LineSizes } from '../model/line-sizes.ts';
 import type { GridLayout } from '../grid/layout.ts';

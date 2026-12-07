@@ -27,7 +27,7 @@ import {
   type LaidRecord,
   type LaidShape,
   type TitleInk,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import * as words from './words.ts';
 
 /** How long a new item lasts, as far as its scene allows. */

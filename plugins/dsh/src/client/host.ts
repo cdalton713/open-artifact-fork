@@ -2,7 +2,7 @@
  * The subset of the DSH (DeepSeek Harness) client API the page uses, declared locally: DSH publishes no types for it.
  * Services are read with `ctx.get(name)` and may be missing in an older or smaller app, so every use checks first.
  */
-import type { ExternalStore, SessionsSnapshot } from '@open-artifact/library-page';
+import type { ExternalStore, SessionsSnapshot } from '@openartifactsai/library-page';
 import type { ComponentType } from 'react';
 
 /** A store the app hands out (`useSyncExternalStore` shape), and its conversation list (`ctx.get('sessions').list`). */

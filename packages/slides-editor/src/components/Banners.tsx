@@ -10,8 +10,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { AlertTriangle, Bot, Columns2, History, Lock, RotateCcw, Undo2, X } from 'lucide-react';
-import { newSlideId } from '@open-artifact/slides-core';
-import { Button, Dialog, FieldTextArea, IconButton, cn, isComposingKey } from '@open-artifact/ui';
+import { newSlideId } from '@openartifactsai/slides-core';
+import { Button, Dialog, FieldTextArea, IconButton, cn, isComposingKey } from '@openartifactsai/ui';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useOrder } from '../state/outline.ts';
 import { useView } from '../state/view.ts';
@@ -131,7 +131,7 @@ function minutesAgo(at: number): string {
 
 /** Moves the focus to the stage. */
 function focusStage(): void {
-  const stage = document.querySelector<HTMLElement>('[data-open-artifact-stage]');
+  const stage = document.querySelector<HTMLElement>('[data-open-artifacts-stage]');
   if (!stage) return;
   if (!stage.hasAttribute('tabindex')) {
     stage.setAttribute('tabindex', '-1');

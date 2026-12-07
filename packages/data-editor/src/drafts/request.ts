@@ -4,9 +4,9 @@
  * `selection` tells it where the person was, as data.
  */
 
-import { agentResultMessage, sendFailure } from '@open-artifact/editor-kit';
-import type { AgentSendResult } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import { agentResultMessage, sendFailure } from '@openartifactsai/editor-kit';
+import type { AgentSendResult } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import { useAgentActivity } from '../platform/agent-activity.ts';
 import { maybeSession } from '../services/session.ts';
 

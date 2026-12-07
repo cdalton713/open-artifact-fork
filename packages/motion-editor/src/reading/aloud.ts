@@ -1,6 +1,6 @@
 /** What Describe scenes aloud decides: the voice, the scene the film has just reached and what to say. Pure. */
 
-import { partSceneId, type ClockPart, type SceneEntry } from '@open-artifact/motion-core';
+import { partSceneId, type ClockPart, type SceneEntry } from '@openartifactsai/motion-core';
 import { partIndexAt } from '../layers/stretch.ts';
 import { plainWords } from './film-text.ts';
 

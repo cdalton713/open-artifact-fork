@@ -4,8 +4,8 @@
  * longer apply are dropped from the record (not an undo step).
  */
 
-import { toast } from '@open-artifact/ui';
-import { RECUT_MODULE, goneSceneIds, moduleDocumentPath, parseRecutRecord, pruneRecutText, recordVersion, recutMatchesScenes, splitScenes } from '@open-artifact/motion-core';
+import { toast } from '@openartifactsai/ui';
+import { RECUT_MODULE, goneSceneIds, moduleDocumentPath, parseRecutRecord, pruneRecutText, recordVersion, recutMatchesScenes, splitScenes } from '@openartifactsai/motion-core';
 import { writeFilmDocument } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';

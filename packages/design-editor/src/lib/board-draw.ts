@@ -4,7 +4,7 @@
  * corner radius new rectangles take.
  */
 
-import type { HtmlElement } from '@open-artifact/dc';
+import type { HtmlElement } from '@openartifactsai/dc';
 import { acceptsChildren } from './outline.ts';
 import { dashArray } from './notes.ts';
 import type { Address, BoardOp } from './ops.ts';

@@ -16,7 +16,7 @@ import {
   Type,
   type LucideIcon,
 } from 'lucide-react';
-import { SHAPE_KIND_LABELS, shapePathData, type ShapeKind } from '@open-artifact/whiteboard-core';
+import { SHAPE_KIND_LABELS, shapePathData, type ShapeKind } from '@openartifactsai/whiteboard-core';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
 /** Width × height each shape kind's icon is drawn at (others use 180 × 120). */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError } from '../src/errors.ts';
 import { renderExportFrames } from '../src/frames.ts';
 import { failedProblem, heldProblem } from '../src/problems.ts';

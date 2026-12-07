@@ -8,7 +8,7 @@
  * argument it is in, once: what is filled in is never read again, so a prompt that says `${model}` stays as it is.
  */
 
-import { SAMPLE_EFFORTS, type HarnessGenerate, type ModelEffort } from '@open-artifact/protocol';
+import { SAMPLE_EFFORTS, type HarnessGenerate, type ModelEffort } from '@openartifactsai/protocol';
 
 /** The values of one round; an absent or empty one leaves out the groups that name it. */
 export interface GenerateValues {

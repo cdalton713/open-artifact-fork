@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseTemplate, type TemplateModel } from '@open-artifact/dc';
-import { emptyCanvas, type Canvas } from '@open-artifact/design-core';
+import { parseTemplate, type TemplateModel } from '@openartifactsai/dc';
+import { emptyCanvas, type Canvas } from '@openartifactsai/design-core';
 import { findMatches, firstMatchFrom, ownText } from '../src/lib/find.ts';
 
 const canvas = (): Canvas => {

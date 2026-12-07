@@ -1,5 +1,5 @@
 /** The people `@` can name: whoever is viewing, and the others with the doc open. */
-import type { Peer } from '@open-artifact/runtime';
+import type { Peer } from '@openartifactsai/runtime';
 import { maybeSession } from '../app/session.ts';
 import type { Person } from './mentions.ts';
 

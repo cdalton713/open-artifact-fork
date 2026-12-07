@@ -1,6 +1,6 @@
 /** What the design-system card says and shows about a dashboard's look. Pure. */
 
-import { isGenericFontFamily, type DashboardLook, type LookTheme, type LookTone } from '@open-artifact/data-core';
+import { isGenericFontFamily, type DashboardLook, type LookTheme, type LookTone } from '@openartifactsai/data-core';
 
 export const DESIGN_SYSTEM_HEADING = 'Design system';
 export const CUSTOM_LOOK_LABEL = 'Custom look';

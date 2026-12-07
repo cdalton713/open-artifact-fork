@@ -16,7 +16,7 @@ const bytes = png([34, 204, 117]);
 const cell = '[data-wb-row="r2"][data-wb-col="c2"]';
 const ready = 'document.querySelector(\'[aria-label="Board tools"]\')';
 const webCardHref = 'https://example.org/diagram';
-const localArtifactHref = 'open-artifact://artifact/art_0123456789';
+const localArtifactHref = 'open-artifacts://artifact/art_0123456789';
 
 describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   let run, root, url, browser;
@@ -24,7 +24,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   before(async () => {
     const { dir } = install(typePath('whiteboard'));
     const home = tmpDir('whiteboard-home');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('whiteboard-state') });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('whiteboard-state') });
     root = tmpDir('whiteboard-board');
     const elements = {
       table1: { type: 'table', x: 0, y: 0, head: true, color: 'white', cols: { c1: { at: 1 }, c2: { at: 2 } },
@@ -69,11 +69,11 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
   it('keeps board text visible and on whole device pixels throughout a pan', { skip: noBrowser }, async () => {
     const entry = new URL(url);
-    entry.searchParams.set('open_artifact_bench', '1');
+    entry.searchParams.set('open_artifacts_bench', '1');
     const p = await browser.load(entry.href, { ready });
     try {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 2, mobile: false });
-      await p.evaluate('window.__openArtifactWhiteboard.setCamera({ x: -100, y: -100, zoom: 0.6 })');
+      await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -100, y: -100, zoom: 0.6 })');
       assert.ok(await p.waitFor(`(() => {
         const transform = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.wb-layer')).transform);
         return transform.a === 0.6 && transform.e === 60 && transform.f === 60;
@@ -120,7 +120,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
   it('keeps the card text painted through move and resize previews', { skip: noBrowser }, async () => {
     const entry = new URL(url);
-    entry.searchParams.set('open_artifact_bench', '1');
+    entry.searchParams.set('open_artifacts_bench', '1');
     const p = await browser.load(entry.href, { ready });
     try {
       const card = '#wb-resizeCard';
@@ -406,7 +406,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     fs.writeFileSync(path.join(flowRoot, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Flow', order: Object.keys(elements) }));
     for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(flowRoot, 'db/elements', id + '.json'), JSON.stringify(el));
     const { url: flowUrl } = await run.json(['open', flowRoot, '--type', 'whiteboard', '--json']);
-    const p = await browser.load(flowUrl + '?open_artifact_bench=1', { ready });
+    const p = await browser.load(flowUrl + '?open_artifacts_bench=1', { ready });
     try {
       const line = id => `document.querySelector('#wb-${id} path.wb-arrow-flow')`;
       const animation = id => `(l => l && getComputedStyle(l).animationName)(${line(id)})`;
@@ -420,7 +420,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         return [at.x * m.a + at.y * m.c + m.e, at.x * m.b + at.y * m.d + m.f];
       })()`);
       await p.click(...middle);
-      assert.ok(await p.waitFor('window.__openArtifactWhiteboard.state().selection[0] === "a1"'), 'the arrow is selected');
+      assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection[0] === "a1"'), 'the arrow is selected');
       const pick = async style => {
         await clickOn(p, `document.querySelector('button[aria-label="Line"]')`, 'the Line button');
         const radio = `[...document.querySelectorAll('[role=radiogroup][aria-label="Line style"] [role=radio]')].find(b => b.textContent.trim() === ${JSON.stringify(style)})`;
@@ -460,7 +460,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         return [at.x * m.a + at.y * m.c + m.e, at.x * m.b + at.y * m.d + m.f];
       })()`);
       await p.click(...again);
-      assert.ok(await p.waitFor('window.__openArtifactWhiteboard.state().selection[0] === "a1"'));
+      assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection[0] === "a1"'));
       await pick('Dashed');
       assert.ok(await until(() => saved().dash === true && saved().flow === undefined), 'Dashed drops flow');
       assert.ok(await p.waitFor(`!${line('a1')} && document.querySelector('#wb-a1 path[stroke-dasharray]')`), 'a still dashed line');
@@ -469,14 +469,14 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   it('paints a flowing arrow in the PNG exactly like a still dashed one', { skip: noBrowser }, async () => {
-    const p = await browser.load(url + '?open_artifact_bench=1', { ready });
+    const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     try {
       const board = flow => JSON.stringify([
         { type: 'shape', id: 's1', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'A' },
         { type: 'shape', id: 's2', kind: 'rect', x: 300, y: 120, w: 120, h: 80, color: 'white', text: 'B' },
         { type: 'arrow', id: 'a1', from: 's1', to: 's2', head: 'end', dash: true, ...(flow ? { flow: true } : {}), color: 'ink', label: 'next' },
       ]);
-      const bench = 'window.__openArtifactWhiteboard';
+      const bench = 'window.__openArtifactsWhiteboard';
       assert.ok(await p.waitFor(bench));
       await p.evaluate(`${bench}.show(${board(false)})`);
       const still = await p.evaluate(`${bench}.picture('png')`, { timeout: 30000 });
@@ -496,9 +496,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       downloads = path.join(home, 'Downloads');
       const env = {
         HOME: home,
-        OPEN_ARTIFACT_HOME: path.join(home, 'daemon'),
-        OPEN_ARTIFACT_USER_TYPES: path.join(home, 'types'),
-        OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(home, 'servers'),
+        OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+        OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+        OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
       };
       previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
       Object.assign(process.env, env);
@@ -576,7 +576,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const filename = path.join(downloads, 'Editable diagram.json');
         assert.ok(await until(() => fs.existsSync(filename), 15000));
         const exported = JSON.parse(fs.readFileSync(filename));
-        assert.equal(exported.format, 'open-artifact-whiteboard');
+        assert.equal(exported.format, 'open-artifacts-whiteboard');
         const embedded = exported.items.find(el => el.id === 'picture').src;
         assert.ok(embedded.startsWith('data:image/'));
         assert.equal(await p.evaluate(`(async () => {
@@ -738,7 +738,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.evaluateAll(shortcuts + '?.click()');
         await p.click(420, 320);
         await p.evaluate(`addEventListener('message', e => {
-          if (e.source === document.querySelector('iframe').contentWindow && e.data?.openArtifact === 'request_comment_mode') window.requestedOn = e.data.on;
+          if (e.source === document.querySelector('iframe').contentWindow && e.data?.openArtifacts === 'request_comment_mode') window.requestedOn = e.data.on;
         })`);
         await p.type('c');
         assert.ok(await p.waitFor("window.requestedOn === true && document.querySelector('button[aria-label=Comments]')?.getAttribute('aria-pressed') === 'true'"));
@@ -816,8 +816,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const p = await browser.load('about:blank', { ready: 'true' });
     try {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 320, deviceScaleFactor: 1, mobile: false });
-      await p.cdp('Page.navigate', { url: url + '?open_artifact_bench=1' });
-      const zoom = 'window.__openArtifactWhiteboard?.state().camera.zoom';
+      await p.cdp('Page.navigate', { url: url + '?open_artifacts_bench=1' });
+      const zoom = 'window.__openArtifactsWhiteboard?.state().camera.zoom';
       assert.ok(await p.waitFor(`${zoom} > 0 && ${zoom} < 0.9`, 10000), 'fitted to the narrow view');
       const narrow = await p.evaluate(zoom);
       await p.cdp('Emulation.clearDeviceMetricsOverride');
@@ -837,8 +837,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const p = await browser.load('about:blank', { ready: 'true' });
     try {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 660, height: 400, deviceScaleFactor: 1, mobile: false });
-      await p.cdp('Page.navigate', { url: url + '?open_artifact_bench=1' });
-      const zoom = 'window.__openArtifactWhiteboard?.state().camera.zoom';
+      await p.cdp('Page.navigate', { url: url + '?open_artifacts_bench=1' });
+      const zoom = 'window.__openArtifactsWhiteboard?.state().camera.zoom';
       // Every element wholly inside the view.
       const allInView = `(() => {
         const boxes = [...document.querySelectorAll('.wb-elements [data-wb-id]')].map(e => e.getBoundingClientRect());
@@ -889,9 +889,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Sections', order: Object.keys(elements) }));
     for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
     const opened = await run.json(['open', board, '--type', 'whiteboard', '--json']);
-    const p = await browser.load(opened.url + '?open_artifact_bench=1', { ready });
+    const p = await browser.load(opened.url + '?open_artifacts_bench=1', { ready });
     try {
-      const state = 'window.__openArtifactWhiteboard?.state()';
+      const state = 'window.__openArtifactsWhiteboard?.state()';
       assert.ok(await p.waitFor(`${state}?.elementViews === 4`, 10000), 'the board did not draw');
       const item = name => `[...document.querySelectorAll('[role^=menuitem]')].find(e => e.textContent.trim() === ${JSON.stringify(name)})`;
       await clickOn(p, "document.querySelector('button[aria-label^=\"Zoom \"]')", 'the zoom readout');
@@ -929,14 +929,14 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Element links', order: Object.keys(elements) }));
     for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
     const opened = await run.json(['open', board, '--type', 'whiteboard', '--json']);
-    const state = 'window.__openArtifactWhiteboard?.state()';
+    const state = 'window.__openArtifactsWhiteboard?.state()';
     const inView = id => `(() => {
       const box = document.querySelector('.wb-elements [data-wb-id="${id}"]')?.getBoundingClientRect();
       return !!box && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
     })()`;
     const centre = sel => `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     const back = '[data-wb-jump-back]';
-    const p = await browser.load(opened.url + '?open_artifact_bench=1', { ready });
+    const p = await browser.load(opened.url + '?open_artifacts_bench=1', { ready });
     try {
       assert.ok(await p.waitFor(`${state}?.elementViews === 5`, 10000), 'the board did not draw');
       // A card to an element shows that element's title and kind; one whose element is gone is greyed with its stored title.
@@ -983,7 +983,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.waitFor(`${state}.elements === 10`, 4000), 'the copies did not land');
       const hrefs = await p.evaluate(`(() => {
         const ids = [...document.querySelectorAll('.wb-elements [data-wb-id]')].map(e => e.dataset.wbId);
-        const els = window.__openArtifactWhiteboard.elements(ids).filter(Boolean);
+        const els = window.__openArtifactsWhiteboard.elements(ids).filter(Boolean);
         const sections = new Map(els.filter(e => e.type === 'container').map(e => [e.id, e.text]));
         return els.filter(e => e.type === 'link' && e.id !== 'card' && e.id !== 'lost').map(e => ({ href: e.href, target: sections.get(e.href.replace('#element=', '')) }));
       })()`);
@@ -997,7 +997,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.close();
     }
     // Opened at an element: it is in view at first, with nothing to go back to.
-    const deep = await browser.load(opened.url + '?open_artifact_bench=1#element=s2', { ready });
+    const deep = await browser.load(opened.url + '?open_artifacts_bench=1#element=s2', { ready });
     try {
       assert.ok(await deep.waitFor(`${state}?.elementViews >= 5 && ${inView('s2')}`, 10000), 'the page did not open at "Payment DB"');
       assert.equal(await deep.evaluate(`!!document.querySelector('${back}')`), false, 'Back shows on a page opened at an element');
@@ -1016,8 +1016,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Arrow links', order: Object.keys(elements) }));
     for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
     const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
-    const state = 'window.__openArtifactWhiteboard?.state()';
-    const p = await browser.load(url + '?open_artifact_bench=1', { ready });
+    const state = 'window.__openArtifactsWhiteboard?.state()';
+    const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     try {
       assert.ok(await p.waitFor(`${state}?.elements === 4 && !!document.querySelector('#wb-a1')`, 10000), 'the board did not draw');
       await clickOn(p, "document.querySelector('#wb-q')", 'the shape');
@@ -1032,7 +1032,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.waitFor(`${state}.elements === 8`, 4000), 'the copies did not land');
       const result = await p.evaluate(`(() => {
         const ids = [...new Set([...document.querySelectorAll('.wb-elements [data-wb-id]')].map(e => e.dataset.wbId))];
-        const els = window.__openArtifactWhiteboard.elements(ids).filter(Boolean);
+        const els = window.__openArtifactsWhiteboard.elements(ids).filter(Boolean);
         const arrows = els.filter(e => e.type === 'arrow' && e.id !== 'a1').map(e => e.id);
         const text = els.find(e => e.type === 'text' && e.id !== 'note');
         return { arrows, text: text?.text };
@@ -1050,7 +1050,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     fs.writeFileSync(path.join(board, 'db/elements/box.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'blue', text: 'Box' }));
     fs.writeFileSync(path.join(board, 'db/elements/other.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 300, y: 0, w: 160, h: 100, color: 'white', text: 'Other' }));
     const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
-    const p = await browser.load(url + '?open_artifact_bench=1', { ready });
+    const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     const bar = `document.querySelector('[data-wb-bar="selection"]')`;
     const toggleShown = `(t => !!t && t.getClientRects().length > 0)(${bar}?.querySelector('[data-fold-toggle]'))`;
     try {
@@ -1401,7 +1401,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     try {
       await server.listen();
       const { id, url: ownerUrl } = await server.open({ root: board, type: 'whiteboard', title: 'Shared' });
-      const share = new URL('/__open-artifact/share', ownerUrl);
+      const share = new URL('/__open-artifacts/share', ownerUrl);
       const headers = { 'content-type': 'application/json', authorization: 'Bearer whiteboard-viewer' };
       const view = await (await fetch(share, { method: 'POST', headers, body: JSON.stringify({ id, lan: true }) })).json();
       const link = new URL(new URL(view.links.viewer.url).pathname, ownerUrl);
@@ -1643,7 +1643,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       other: { type: 'shape', kind: 'rect', x: 0, y: 260, w: 120, h: 60, color: 'green', text: 'Other' },
     };
     const byId = id => `document.querySelector('#wb-${id}')`;
-    const selection = p => p.evaluate('window.__openArtifactWhiteboard.state().selection');
+    const selection = p => p.evaluate('window.__openArtifactsWhiteboard.state().selection');
     /** One key down and up through DevTools (`mods`: 2 Ctrl, 4 Meta, 8 Shift). */
     const key = async (p, { key: name, code, keyCode, mods = 0, text }) => {
       await p.cdp('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code, windowsVirtualKeyCode: keyCode, modifiers: mods, text });
@@ -1652,7 +1652,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const selectOnly = async (p, id) => {
       await p.press('Escape');
       await clickOn(p, byId(id));
-      assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactWhiteboard.state().selection) === '["${id}"]'`, 5000), `${id} selected`);
+      assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["${id}"]'`, 5000), `${id} selected`);
     };
     const fresh = async () => {
       const p = await browser.load(entry, { ready });
@@ -1669,14 +1669,14 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Text and keys', order: Object.keys(all) }));
       for (const [id, el] of Object.entries(all)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
       const at = new URL(boardUrl);
-      at.searchParams.set('open_artifact_bench', '1');
+      at.searchParams.set('open_artifacts_bench', '1');
       entry = at.href;
     });
     after(async () => { await run.run(['stop', board]); });
 
     it('pans the board with a right-button drag, keeping the selection and opening no menu; a right-click still opens the menu', async () => {
       const p = await fresh();
-      const camera = () => p.evaluate('window.__openArtifactWhiteboard.state().camera');
+      const camera = () => p.evaluate('window.__openArtifactsWhiteboard.state().camera');
       const centre = id => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       try {
         await selectOnly(p, 'cut');
@@ -1685,7 +1685,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const from = await centre('other');
         await p.dragMouse(from, [from[0] + 120, from[1] - 60], { button: 'right' });
         // The camera is the board point at the view's corner: the board follows the pointer, so it goes the other way.
-        assert.ok(await p.waitFor(`(c => Math.abs(c.x - ${start.x - 120 / start.zoom}) <= 2 && Math.abs(c.y - ${start.y + 60 / start.zoom}) <= 2)(window.__openArtifactWhiteboard.state().camera)`, 5000),
+        assert.ok(await p.waitFor(`(c => Math.abs(c.x - ${start.x - 120 / start.zoom}) <= 2 && Math.abs(c.y - ${start.y + 60 / start.zoom}) <= 2)(window.__openArtifactsWhiteboard.state().camera)`, 5000),
           `the camera went from ${JSON.stringify(start)} to ${JSON.stringify(await camera())}`);
         assert.equal((await camera()).zoom, start.zoom);
         await new Promise(resolve => setTimeout(resolve, 300));
@@ -1705,7 +1705,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     // 2026-12-01: "Scroll to zoom" (issue #83) makes a plain wheel zoom at the pointer; turned off, the wheel pans again.
     it('with Scroll to zoom on, a plain wheel zooms the board; off, it pans', async () => {
       const p = await fresh();
-      const camera = () => p.evaluate('window.__openArtifactWhiteboard.state().camera');
+      const camera = () => p.evaluate('window.__openArtifactsWhiteboard.state().camera');
       const item = `[...document.querySelectorAll('[role^=menuitem]')].find(e => e.textContent.trim().startsWith('Scroll to zoom'))`;
       const toggle = async () => {
         await clickOn(p, "document.querySelector('button[aria-label^=\"Zoom \"]')", 'the zoom readout');
@@ -1729,23 +1729,23 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const pans = async () => {
           const before = await camera();
           await wheel(100);
-          assert.ok(await p.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactWhiteboard.state().camera)`, 5000),
+          assert.ok(await p.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactsWhiteboard.state().camera)`, 5000),
             `the wheel did not pan: ${JSON.stringify(before)} to ${JSON.stringify(await camera())}`);
         };
         await pans();
         await toggle();
-        assert.equal(await p.evaluate(`localStorage.getItem('open-artifact-canvas-wheel-zoom')`), '1');
+        assert.equal(await p.evaluate(`localStorage.getItem('open-artifacts-canvas-wheel-zoom')`), '1');
         // A new stream: the last one decided to pan.
         await new Promise(resolve => setTimeout(resolve, 300));
         const before = await camera();
         await wheel(-100);
-        assert.ok(await p.waitFor(`window.__openArtifactWhiteboard.state().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
         await toggle();
         await new Promise(resolve => setTimeout(resolve, 300));
         await pans();
         assert.deepEqual(p.problems, []);
       } finally {
-        await p.evaluate(`localStorage.removeItem('open-artifact-canvas-wheel-zoom')`).catch(() => {});
+        await p.evaluate(`localStorage.removeItem('open-artifacts-canvas-wheel-zoom')`).catch(() => {});
         await p.close();
       }
     });
@@ -1762,7 +1762,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.notEqual(shut.clamp, 'none', 'the words are cut to the lines that fit');
         assert.equal(shut.clipped, true);
         assert.equal(shut.card, false);
-        assert.deepEqual((await p.evaluate(`window.__openArtifactWhiteboard.elements(['cut'])`))[0].h, 60, 'the shape did not grow over its neighbor');
+        assert.deepEqual((await p.evaluate(`window.__openArtifactsWhiteboard.elements(['cut'])`))[0].h, 60, 'the shape did not grow over its neighbor');
         await selectOnly(p, 'cut');
         const open = await p.evaluate(look);
         assert.equal(open.open, true);
@@ -1795,10 +1795,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await clickOn(p, `document.querySelector('[aria-label="Upload a picture"]')`);
         await new Promise(resolve => setTimeout(resolve, 400));
         assert.ok(await p.evaluate(`${panel} !== null`), 'on touch the panel waits for the picker');
-        const before = (await p.evaluate('window.__openArtifactWhiteboard.state()')).elements;
+        const before = (await p.evaluate('window.__openArtifactsWhiteboard.state()')).elements;
         const { result } = await p.cdp('Runtime.evaluate', { expression: `document.querySelector('input[type="file"]')` });
         await p.cdp('DOM.setFileInputFiles', { files: [picture], objectId: result.objectId });
-        assert.ok(await p.waitFor(`!${panel} && window.__openArtifactWhiteboard.state().elements === ${before + 1}`, 10000), 'a chosen file closes it and lands on the board');
+        assert.ok(await p.waitFor(`!${panel} && window.__openArtifactsWhiteboard.state().elements === ${before + 1}`, 10000), 'a chosen file closes it and lands on the board');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
@@ -1826,15 +1826,15 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await new Promise(resolve => setTimeout(resolve, 300));
         assert.deepEqual(await selection(p), ['other'], 'Q on a layout that puts it where A is selects nothing more');
         await key(p, { key: 'ф', code: 'KeyA', keyCode: 65, mods });
-        assert.ok(await p.waitFor(`(({ selection, elements }) => elements > 1 && selection.length === elements)(window.__openArtifactWhiteboard.state())`, 5000), 'the A key on a Cyrillic layout selects all');
+        assert.ok(await p.waitFor(`(({ selection, elements }) => elements > 1 && selection.length === elements)(window.__openArtifactsWhiteboard.state())`, 5000), 'the A key on a Cyrillic layout selects all');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
 
     it('zooms with Z held: a click zooms in at the pointer, ⌥-click zooms out, a drag zooms to the box', async () => {
-      const flag = 'open-artifact-whiteboard-letter-keys';
+      const flag = 'open-artifacts-whiteboard-letter-keys';
       const p = await fresh();
-      const camera = () => p.evaluate('window.__openArtifactWhiteboard.state().camera');
+      const camera = () => p.evaluate('window.__openArtifactsWhiteboard.state().camera');
       const sheet = `document.querySelector('[data-wb-zoom-sheet]')`;
       const zKey = type => p.cdp('Input.dispatchKeyEvent', { type, key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, ...(type === 'keyDown' ? { text: 'z' } : {}) });
       const mouse = (type, x, y, { alt = false, buttons = 0 } = {}) =>
@@ -1853,7 +1853,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
         await p.evaluate(`localStorage.setItem(${JSON.stringify(flag)}, '1')`);
         await p.cdp('Page.navigate', { url: entry });
-        assert.ok(await p.waitFor(`${byId('other')} && window.__openArtifactWhiteboard?.state().camera.zoom > 0`, 10000));
+        assert.ok(await p.waitFor(`${byId('other')} && window.__openArtifactsWhiteboard?.state().camera.zoom > 0`, 10000));
         await new Promise(resolve => setTimeout(resolve, 300));
         await zKey('keyDown');
         assert.ok(await p.waitFor(`${sheet}?.getAttribute('data-wb-zoom-sheet') === 'in'`, 3000), 'holding Z laid no sheet');
@@ -1861,13 +1861,13 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const at = [700, 450];
         const before = await camera();
         await clickAt(...at);
-        assert.ok(await p.waitFor(`window.__openArtifactWhiteboard.state().camera.zoom > ${before.zoom + 0.01}`, 3000), 'a click did not zoom in');
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().camera.zoom > ${before.zoom + 0.01}`, 3000), 'a click did not zoom in');
         const zoomedIn = await camera();
         const under = c => [c.x + at[0] / c.zoom, c.y + at[1] / c.zoom];
         for (const [a, b] of under(zoomedIn).map((v, i) => [v, under(before)[i]])) assert.ok(Math.abs(a - b) < 1, 'the point under the pointer moved');
 
         await clickAt(...at, true);
-        assert.ok(await p.waitFor(`window.__openArtifactWhiteboard.state().camera.zoom < ${zoomedIn.zoom - 0.01}`, 3000), '⌥-click did not zoom out');
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().camera.zoom < ${zoomedIn.zoom - 0.01}`, 3000), '⌥-click did not zoom out');
         const zoomedOut = await camera();
 
         await mouse('mouseMoved', 600, 400);
@@ -1875,7 +1875,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         for (const [x, y] of [[620, 410], [660, 430], [700, 450]]) await mouse('mouseMoved', x, y, { buttons: 1 });
         assert.ok(await p.waitFor(`Boolean(document.querySelector('.wb-zoom-box'))`, 3000), 'no box drawn while dragging');
         await mouse('mouseReleased', 700, 450);
-        assert.ok(await p.waitFor(`window.__openArtifactWhiteboard.state().camera.zoom > ${zoomedOut.zoom * 3}`, 3000), `the drag did not zoom to its box: ${JSON.stringify(await camera())}`);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().camera.zoom > ${zoomedOut.zoom * 3}`, 3000), `the drag did not zoom to its box: ${JSON.stringify(await camera())}`);
 
         await zKey('keyUp');
         assert.ok(await p.waitFor(`!${sheet}`, 3000), 'the sheet stayed after Z came up');

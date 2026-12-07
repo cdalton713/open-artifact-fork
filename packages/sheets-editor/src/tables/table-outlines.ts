@@ -7,7 +7,7 @@ import { FILTER_BUTTON_HIT_MARGIN } from './filter-buttons-place.ts';
 import { isAreaWithin } from '../selection/several-ranges.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';
-import type { ColumnId, RowId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId } from '@openartifactsai/sheets-core';
 import type { PageState } from '../state/initial-state.ts';
 import type { OwnFilter } from './own-filters.ts';
 import type { CellArea } from '../selection/model.ts';

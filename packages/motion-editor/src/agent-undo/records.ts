@@ -26,7 +26,7 @@ import {
   type Film,
   type RecutEntry,
   type RetypedLine,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 
 /** The modules the page writes as records (all the player never joins from parts but the older films' own two). */
 export const RECORD_MODULES: readonly string[] = UNSPLIT_MODULES.filter((name) => name !== 'edits.json' && name !== 'tweaks.json');

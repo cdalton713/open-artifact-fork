@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "open-artifact": {
+    "open-artifacts": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs", "mcp", "--harness", "claude-code"],
-      "env": { "OPEN_ARTIFACT_PLUGIN_REMOTE": "${user_config.remote}" }
+      "args": ["${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "mcp", "--harness", "claude-code"],
+      "env": { "OPEN_ARTIFACTS_PLUGIN_REMOTE": "${user_config.remote}" }
     }
   }
 }

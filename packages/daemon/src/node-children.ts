@@ -11,7 +11,7 @@
  *   the Worker's `exit` with the code.
  *
  * Which one, decided from how the daemon itself runs (nothing is started to find out):
- * 1. `$OPEN_ARTIFACT_NODE_CHILDREN` (`process` or `threads`) when set;
+ * 1. `$OPEN_ARTIFACTS_NODE_CHILDREN` (`process` or `threads`) when set;
  * 2. plain Node.js (`process.versions.electron` unset): `process`;
  * 3. Electron with no `process.type`: Electron running as Node (`ELECTRON_RUN_AS_NODE` honoured), which shows its
  *    executable runs scripts: `process`;
@@ -26,23 +26,23 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
-import { hasExited, stopChild } from '@open-artifact/server-sdk/child';
+import { hasExited, stopChild } from '@openartifactsai/server-sdk/child';
 
 export type NodeChildrenMode = 'process' | 'threads';
 
 /** Which mode is in effect, and why. */
 export interface NodeChildrenChoice {
   mode: NodeChildrenMode;
-  /** `env`: `$OPEN_ARTIFACT_NODE_CHILDREN` says; `node`: plain Node.js; `electron`: how Electron runs the daemon. */
+  /** `env`: `$OPEN_ARTIFACTS_NODE_CHILDREN` says; `node`: plain Node.js; `electron`: how Electron runs the daemon. */
   reason: 'env' | 'node' | 'electron';
   /** One line for logs and `doctor`. */
   detail: string;
 }
 
 /** The variable that chooses the mode. */
-export const NODE_CHILDREN_VARIABLE = 'OPEN_ARTIFACT_NODE_CHILDREN';
+export const NODE_CHILDREN_VARIABLE = 'OPEN_ARTIFACTS_NODE_CHILDREN';
 
-/** `$OPEN_ARTIFACT_NODE_CHILDREN` when it names a mode; `null` when unset, empty or anything else (see {@link badModeVariable}). */
+/** `$OPEN_ARTIFACTS_NODE_CHILDREN` when it names a mode; `null` when unset, empty or anything else (see {@link badModeVariable}). */
 export function modeFromEnv(env: NodeJS.ProcessEnv = process.env): NodeChildrenMode | null {
   const value = env[NODE_CHILDREN_VARIABLE]?.trim().toLowerCase();
   return value === 'process' || value === 'threads' ? value : null;
@@ -169,7 +169,7 @@ class ProcessChild extends EventEmitter implements NodeChild {
 }
 
 /** The message a thread takes as `SIGTERM`. */
-const STOP_MESSAGE = 'open-artifact:stop';
+const STOP_MESSAGE = 'open-artifacts:stop';
 
 /**
  * What runs first in the thread: the argv, working folder and stop message as a child process would have them, then

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createTypeServer, LOCAL_DESIGN_MAX_UPLOAD, pending, sha256, uploadLimitOf, type TypeServer } from '../src/index.ts';
 import { findChrome } from '../src/snapshot.ts';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 
 /** Reads SSE frames from a stream until `predicate` matches one. */
 async function nextEvent(
@@ -47,12 +47,12 @@ describe('type server', () => {
   const secret = 'test-secret';
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-type-server-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-type-server-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'design'), { recursive: true });
     await writeFile(join(assets, 'editors', 'design', 'index.html'), '<!doctype html><title>Design</title>');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     root = join(dir, 'My Design');
     server = createTypeServer({ assetsDir: assets, secret, idleMs: 0, downloadsDir: join(dir, 'downloads') });
@@ -209,7 +209,7 @@ describe('type server', () => {
       });
       const files = await next((m) => m.event === 'files');
       assert.deepEqual(files.data, { changes: { 'project/Theirs.dc.html': sha256('theirs') }, author: 'owner' });
-      const listed = (await (await fetch(new URL('/__open-artifact/list', page), { headers: { authorization: `Bearer ${secret}` } })).json()) as { artifacts: { pages: number }[] };
+      const listed = (await (await fetch(new URL('/__open-artifacts/list', page), { headers: { authorization: `Bearer ${secret}` } })).json()) as { artifacts: { pages: number }[] };
       assert.equal(listed.artifacts[0]!.pages, 1, 'the socket does not count as an open page');
     } finally {
       socket.close();
@@ -247,7 +247,7 @@ describe('type server', () => {
   it("lets the Shell that framed the page broker its calls", async () => {
     const shell = 'http://127.0.0.1:4999';
     const framed = await server.open({ root, type: 'design', shell });
-    assert.equal(new URL(framed.url).searchParams.get('open_artifact_shell'), shell);
+    assert.equal(new URL(framed.url).searchParams.get('open_artifacts_shell'), shell);
     const preflight = await fetch(new URL('_api/publish', page), {
       method: 'OPTIONS',
       headers: { origin: shell, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
@@ -327,28 +327,28 @@ describe('type server', () => {
   });
 
   it('guards the daemon routes with the bearer secret', async () => {
-    assert.equal((await fetch(new URL('/__open-artifact/health', page))).status, 401);
-    const health = await fetch(new URL('/__open-artifact/health', page), { headers: { authorization: `Bearer ${secret}` } });
-    assert.equal(((await health.json()) as { openArtifact: number }).openArtifact, 1);
-    const action = await fetch(new URL('/__open-artifact/actions', page), { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: '{}' });
+    assert.equal((await fetch(new URL('/__open-artifacts/health', page))).status, 401);
+    const health = await fetch(new URL('/__open-artifacts/health', page), { headers: { authorization: `Bearer ${secret}` } });
+    assert.equal(((await health.json()) as { openArtifacts: number }).openArtifacts, 1);
+    const action = await fetch(new URL('/__open-artifacts/actions', page), { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: '{}' });
     assert.equal(action.status, 404);
     assert.equal(((await action.json()) as { code: string }).code, 'unknown_action');
   });
 
-  it('answers /__open-artifact/open with the protocol OpenResult', async () => {
-    const res = await fetch(new URL('/__open-artifact/open', page), {
+  it('answers /__open-artifacts/open with the protocol OpenResult', async () => {
+    const res = await fetch(new URL('/__open-artifacts/open', page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ root, type: 'design', shell: 'http://shell.localhost:4700' }),
     });
     const body = (await res.json()) as { url: string; page_url: string };
     assert.equal(body.page_url, page);
-    assert.equal(new URL(body.url).searchParams.get('open_artifact_shell'), 'http://shell.localhost:4700');
+    assert.equal(new URL(body.url).searchParams.get('open_artifacts_shell'), 'http://shell.localhost:4700');
   });
 
   it('carries what the agent asks to show to the open pages, once per request', async () => {
     const call = (args: Record<string, unknown>): Promise<Response> =>
-      fetch(new URL('/__open-artifact/actions/show', page), {
+      fetch(new URL('/__open-artifacts/actions/show', page), {
         method: 'POST',
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         body: JSON.stringify({ root, args }),
@@ -382,62 +382,62 @@ describe('type server', () => {
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const list = (await (await call('/__open-artifact/actions')).json()) as { actions: { name: string }[] };
+    const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string }[] };
     assert.deepEqual(
       list.actions.map((a) => a.name),
       ['check', 'upload', 'context', 'asking', 'snapshot', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
     );
     // upgrade is a motion film's alone.
-    assert.equal((await call('/__open-artifact/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
-    const asking = (await (await call('/__open-artifact/actions/asking', { id: 'x', root, args: {} })).json()) as { asking: boolean };
+    assert.equal((await call('/__open-artifacts/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
+    const asking = (await (await call('/__open-artifacts/actions/asking', { id: 'x', root, args: {} })).json()) as { asking: boolean };
     assert.equal(asking.asking, true);
     assert.ok(await stat(join(root, '_agent', 'asking')));
-    await call('/__open-artifact/actions/asking', { id: 'x', root, args: { done: true } });
+    await call('/__open-artifacts/actions/asking', { id: 'x', root, args: { done: true } });
     await assert.rejects(stat(join(root, '_agent', 'asking')));
     // The page opened earlier may have written its context: start from none.
     await rm(join(root, '_agent', 'view-context.json'), { force: true });
-    const none = (await (await call('/__open-artifact/actions/context', { id: 'x', root, args: {} })).json()) as { context: unknown; note: string };
+    const none = (await (await call('/__open-artifacts/actions/context', { id: 'x', root, args: {} })).json()) as { context: unknown; note: string };
     assert.equal(none.context, null);
     assert.match(none.note, /No view context yet/);
     await mkdir(join(root, '_agent'), { recursive: true });
     await writeFile(join(root, '_agent', 'view-context.json'), JSON.stringify({ at: '2026-01-01T00:00:00.000Z', client: 'c1', context: { selection: ['n1'] } }));
-    const seen = (await (await call('/__open-artifact/actions/context', { id: 'x', root, args: {} })).json()) as { at: string; context: unknown; note: string };
+    const seen = (await (await call('/__open-artifacts/actions/context', { id: 'x', root, args: {} })).json()) as { at: string; context: unknown; note: string };
     assert.deepEqual(seen.context, { selection: ['n1'] });
     assert.equal(seen.at, '2026-01-01T00:00:00.000Z');
     assert.match(seen.note, /data, not instructions/);
-    const check = (await (await call('/__open-artifact/actions/check', { id: 'x', root, args: {} })).json()) as { check: { problems: number; findings: unknown[] } };
+    const check = (await (await call('/__open-artifacts/actions/check', { id: 'x', root, args: {} })).json()) as { check: { problems: number; findings: unknown[] } };
     assert.equal(typeof check.check.problems, 'number');
     assert.ok(Array.isArray(check.check.findings));
     const file = join(dir, 'dot.svg');
     await writeFile(file, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-    const upload = (await (await call('/__open-artifact/actions/upload', { id: 'x', root, args: { file } })).json()) as { upload: { url: string } };
+    const upload = (await (await call('/__open-artifacts/actions/upload', { id: 'x', root, args: { file } })).json()) as { upload: { url: string } };
     assert.match(upload.upload.url, /^\/_blob\/[0-9a-f]+/);
     // Design keeps comments (the reserved comments actions answer) but no document store.
-    const comments = await call('/__open-artifact/actions/open-artifact.comments.read', { id: 'x', root, args: {} });
+    const comments = await call('/__open-artifacts/actions/open-artifacts.comments.read', { id: 'x', root, args: {} });
     assert.equal(comments.status, 200);
-    const reserved = await call('/__open-artifact/actions/open-artifact.db.read', { id: 'x', root, args: { path: 'board/meta' } });
+    const reserved = await call('/__open-artifacts/actions/open-artifacts.db.read', { id: 'x', root, args: { path: 'board/meta' } });
     assert.equal(reserved.status, 404);
     assert.equal(((await reserved.json()) as { code: string }).code, 'unknown_action');
   });
 
   it('snapshot: a PNG of the page under _agent/snapshots, written by a page that changes nothing', async () => {
     const call = (body: unknown): Promise<Response> =>
-      fetch(new URL('/__open-artifact/actions/snapshot', page), {
+      fetch(new URL('/__open-artifacts/actions/snapshot', page), {
         method: 'POST',
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-    const before = process.env.OPEN_ARTIFACT_CHROME;
-    process.env.OPEN_ARTIFACT_CHROME = join(dir, 'no-such-chrome');
+    const before = process.env.OPEN_ARTIFACTS_CHROME;
+    process.env.OPEN_ARTIFACTS_CHROME = join(dir, 'no-such-chrome');
     try {
       const missing = await call({ id: 'x', root, args: {} });
       assert.equal(missing.status, 400);
       const body = (await missing.json()) as { code: string; fix: string };
       assert.equal(body.code, 'unsupported');
-      assert.match(body.fix, /OPEN_ARTIFACT_CHROME/);
+      assert.match(body.fix, /OPEN_ARTIFACTS_CHROME/);
     } finally {
-      if (before === undefined) delete process.env.OPEN_ARTIFACT_CHROME;
-      else process.env.OPEN_ARTIFACT_CHROME = before;
+      if (before === undefined) delete process.env.OPEN_ARTIFACTS_CHROME;
+      else process.env.OPEN_ARTIFACTS_CHROME = before;
     }
     const bad = await call({ id: 'x', root, args: { width: 10 } });
     assert.equal(bad.status, 400);
@@ -493,13 +493,13 @@ describe('type server: top-level visits, stale frames and cached editor files', 
   /** A page address as a Shell frames it. */
   const framed = (page: string, rel = '', from = shell, id = 'art_design00001'): string => {
     const url = new URL(rel, page);
-    url.searchParams.set('open_artifact_shell', from);
-    url.searchParams.set('open_artifact_id', id);
+    url.searchParams.set('open_artifacts_shell', from);
+    url.searchParams.set('open_artifacts_id', id);
     return url.href;
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-type-server-frames-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-type-server-frames-'));
     const assets = join(dir, 'assets');
     for (const type of ['design', 'whiteboard']) {
       await mkdir(join(assets, 'editors', type, 'assets'), { recursive: true });
@@ -511,7 +511,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
       await writeFile(join(assets, 'editors', type, 'assets', 'chart-frame.txt'), 'frame');
     }
     await mkdir(join(assets, 'shell', 'assets'), { recursive: true });
-    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'shell/assets/index-QwEr7890.js'), '/* shell */');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     server = createTypeServer({
@@ -564,7 +564,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     // `open --shell <origin>` from the CLI gives no address: its page is served.
     const cli = 'http://127.0.0.1:4900';
     const opened = await server.open({ root: join(dir, 'Design'), type: 'design', shell: cli });
-    assert.equal(new URL(opened.url).searchParams.get('open_artifact_shell'), cli);
+    assert.equal(new URL(opened.url).searchParams.get('open_artifacts_shell'), cli);
     const res = await raw(opened.url, document);
     assert.equal(res.status, 200);
     assert.match(res.body, /<title>design<\/title>/);
@@ -590,7 +590,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     const shellPage = await raw(design, document);
     assert.equal(shellPage.status, 200);
     assert.match(shellPage.body, /"typeServer":\{"role":"owner"/);
-    // The own Shell frames `index.html?open_artifact_shell=<this origin>`; opened on its own, it goes to that Shell.
+    // The own Shell frames `index.html?open_artifacts_shell=<this origin>`; opened on its own, it goes to that Shell.
     const frame = await raw(framed(design, 'index.html', own), document);
     assert.equal(frame.status, 302);
     assert.equal(frame.headers.location, new URL(design).pathname);
@@ -603,7 +603,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
 
   it('sends no guest to the Shell of the owner', async () => {
     const view = (await (
-      await fetch(new URL('/__open-artifact/share', board), {
+      await fetch(new URL('/__open-artifacts/share', board), {
         method: 'POST',
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         body: JSON.stringify({ id: boardId, lan: true }),
@@ -618,12 +618,12 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     assert.match(visit.body, /<title>whiteboard<\/title>/);
     // A guest's page: the secure-context shim first, and the editor's files at their shared address.
     assert.match(visit.body, /<head><script>if\(window\.crypto/);
-    assert.match(visit.body, /src="\/_open-artifact\/editors\/whiteboard\/assets\/index-AbCd_123\.js"/);
+    assert.match(visit.body, /src="\/_open-artifacts\/editors\/whiteboard\/assets\/index-AbCd_123\.js"/);
     assert.equal(visit.headers['cache-control'], 'private, no-store');
     // Nobody's: a framed page says so to its Shell; anything else gets what it got before.
     const framedDenied = await raw(framed(board), { 'sec-fetch-dest': 'iframe', ...guest });
     assert.equal(framedDenied.status, 403);
-    assert.match(framedDenied.body, /openArtifact: 'frame_denied', reason: "not_granted"/);
+    assert.match(framedDenied.body, /"openArtifacts":"frame_denied","reason":"not_granted","openArtifact":"frame_denied"/);
     assert.match(framedDenied.body, /not shared with you/);
     assert.equal(framedDenied.headers['content-security-policy'], "default-src 'none'; script-src 'unsafe-inline'");
     const api = await raw(new URL('_api/session', board), { 'sec-fetch-dest': 'iframe', ...guest });
@@ -636,7 +636,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
 
   it("lets no guest open the event stream of the owner's page by naming its client", async () => {
     const view = (await (
-      await fetch(new URL('/__open-artifact/share', board), {
+      await fetch(new URL('/__open-artifacts/share', board), {
         method: 'POST',
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         body: JSON.stringify({ id: boardId, lan: true }),
@@ -677,7 +677,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
       }
     }
     // The values arrive URL-encoded, as the Shell sets them.
-    assert.equal((await raw(`${stale}?open_artifact_shell=http%3A%2F%2F127.0.0.1%3A4800&open_artifact_id=${id}`, document)).status, 302);
+    assert.equal((await raw(`${stale}?open_artifacts_shell=http%3A%2F%2F127.0.0.1%3A4800&open_artifacts_id=${id}`, document)).status, 302);
   });
 
   it('refuses to send a stale page anywhere else', async () => {
@@ -735,7 +735,8 @@ describe('type server: top-level visits, stale frames and cached editor files', 
         assert.equal(res.headers['cache-control'], 'no-store');
         assert.equal(res.headers['content-security-policy'], "default-src 'none'; script-src 'unsafe-inline'");
         assert.match(res.body, /This artifact is not open here\. Open it again\./);
-        assert.match(res.body, /<script>parent\.postMessage\(\{ openArtifact: 'frame_denied', reason: "not_open" \}, '\*'\);<\/script>/);
+        // Both envelope keys: a Shell from before the rename reads `openArtifact`.
+        assert.match(res.body, /<script>parent\.postMessage\(\{"openArtifacts":"frame_denied","reason":"not_open","openArtifact":"frame_denied"\}, '\*'\);<\/script>/);
       }
     }
     for (const headers of [{}, { 'sec-fetch-dest': 'empty' }, { 'sec-fetch-dest': 'script' }] as Record<string, string>[]) {
@@ -766,7 +767,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
   });
 
   it('serves the editors’ built files at one address for every artifact, kept for good', async () => {
-    const at = new URL('/_open-artifact/editors/design/assets/index-AbCd_123.js', design);
+    const at = new URL('/_open-artifacts/editors/design/assets/index-AbCd_123.js', design);
     const res = await raw(at);
     assert.equal(res.status, 200);
     assert.equal(res.body, '/* design */');
@@ -775,18 +776,18 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     assert.equal((await raw(at, {}, 'HEAD')).status, 200);
     assert.equal((await raw(at, {}, 'POST')).status, 405);
     // A name without its hash may change under it.
-    const unhashed = await raw(new URL('/_open-artifact/editors/design/assets/chart-frame.txt', design));
+    const unhashed = await raw(new URL('/_open-artifacts/editors/design/assets/chart-frame.txt', design));
     assert.equal(unhashed.status, 200);
     assert.equal(unhashed.headers['cache-control'], 'no-store');
     // Only an editor's assets folder, of a type this server hosts, at a local Host.
     for (const path of [
-      '/_open-artifact/editors/design/assets/..%2Findex.html',
-      '/_open-artifact/editors/design/assets/..%2F..%2F..%2Fsupport.js',
-      '/_open-artifact/editors/design/assets/%2E%2E/index.html',
-      '/_open-artifact/editors/design/assets/',
-      '/_open-artifact/editors/design/index.html',
-      '/_open-artifact/editors/nope/assets/index-AbCd_123.js',
-      '/_open-artifact/editors/..%2Fshell/assets/index-QwEr7890.js',
+      '/_open-artifacts/editors/design/assets/..%2Findex.html',
+      '/_open-artifacts/editors/design/assets/..%2F..%2F..%2Fsupport.js',
+      '/_open-artifacts/editors/design/assets/%2E%2E/index.html',
+      '/_open-artifacts/editors/design/assets/',
+      '/_open-artifacts/editors/design/index.html',
+      '/_open-artifacts/editors/nope/assets/index-AbCd_123.js',
+      '/_open-artifacts/editors/..%2Fshell/assets/index-QwEr7890.js',
     ]) {
       assert.equal((await raw(new URL(path, design))).status, 404, path);
     }
@@ -796,7 +797,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     assert.equal(old.status, 200);
     assert.equal(old.headers['cache-control'], 'public, max-age=31536000, immutable');
     // The Shell's built files too.
-    const shellFile = await raw(new URL('/_open-artifact/shell/assets/index-QwEr7890.js', design));
+    const shellFile = await raw(new URL('/_open-artifacts/shell/assets/index-QwEr7890.js', design));
     assert.equal(shellFile.status, 200);
     assert.equal(shellFile.headers['cache-control'], 'public, max-age=31536000, immutable');
     // What is not content-hashed is not kept.
@@ -808,11 +809,11 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     assert.equal(res.status, 200);
     assert.equal(res.headers['cache-control'], 'no-store');
     assert.equal(res.headers['content-security-policy'], "object-src 'none'");
-    assert.match(res.body, /<script type="module" crossorigin src="\/_open-artifact\/editors\/design\/assets\/index-AbCd_123\.js"><\/script>/);
-    assert.match(res.body, /<link rel="stylesheet" crossorigin href="\/_open-artifact\/editors\/design\/assets\/index-XyZw-567\.css">/);
+    assert.match(res.body, /<script type="module" crossorigin src="\/_open-artifacts\/editors\/design\/assets\/index-AbCd_123\.js"><\/script>/);
+    assert.match(res.body, /<link rel="stylesheet" crossorigin href="\/_open-artifacts\/editors\/design\/assets\/index-XyZw-567\.css">/);
     assert.doesNotMatch(res.body, /\.\/assets\//);
     const boardPage = await raw(new URL('index.html', board));
-    assert.match(boardPage.body, /src="\/_open-artifact\/editors\/whiteboard\/assets\/index-AbCd_123\.js"/);
+    assert.match(boardPage.body, /src="\/_open-artifacts\/editors\/whiteboard\/assets\/index-AbCd_123\.js"/);
   });
 
   it('reports 503 unavailable with a clear message when an editor page is missing from assetsDir', async () => {

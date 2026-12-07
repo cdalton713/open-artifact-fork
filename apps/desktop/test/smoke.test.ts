@@ -1,4 +1,4 @@
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { objectOf } from '../src/errors.ts';
 import type { TabSnapshot } from '../src/tabs.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
@@ -8,7 +8,7 @@ import type { TestProfile } from './lib/env.ts';
 /**
  * The app end to end, driven over DevTools with its window never shown and no `node` on PATH: start, open a blank doc
  * in a tab, write in it (the words reach the artifact's folder; the tab shows while something is unsaved), no Node or
- * bridge in the view, the tab comes back after `open-artifact daemon restart` and after the daemon is stopped (the bar
+ * bridge in the view, the tab comes back after `open-artifacts daemon restart` and after the daemon is stopped (the bar
  * says it is reconnecting, the view stays, the kit starts a daemon again), and the daemon outlives the app.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
@@ -59,11 +59,11 @@ describe('the app, in test mode', () => {
     assert.equal(present(state).pid, ready.daemon.pid);
     for (const dir of ['user-data', 'session', 'logs', 'crash-dumps']) assert.ok(statSync(join(profile.oaHome, 'desktop', dir)).isDirectory(), dir);
     assert.ok(readdirSync(join(profile.oaHome, 'desktop', 'session')).length > 0, 'Electron keeps its session data in the profile');
-    // A new artifact with no folder of its own goes into the profile's Open Artifact folder, never ~/OpenArtifact,
+    // A new artifact with no folder of its own goes into the profile's Open Artifacts folder, never ~/OpenArtifacts,
     // where the person's agents' daemon makes theirs.
     const made = await library(daemonState(profile), 'artifacts.create', { type: 'docs', title: 'Where it goes', blank: true });
     assert.ok(made.root?.startsWith(join(`${profile.oaHome}-workspace`, 'artifacts') + sep), JSON.stringify(made));
-    assert.equal(existsSync(join(profile.home, 'OpenArtifact')), false, 'nothing was made in ~/OpenArtifact');
+    assert.equal(existsSync(join(profile.home, 'OpenArtifacts')), false, 'nothing was made in ~/OpenArtifacts');
   });
 
   it('opens a blank doc in a tab, with the Shell in its own view', T, async () => {
@@ -142,9 +142,9 @@ describe('the app, in test mode', () => {
     );
   });
 
-  it('after open-artifact daemon restart the tab reconnects and shows the doc again', T, async () => {
+  it('after open-artifacts daemon restart the tab reconnects and shows the doc again', T, async () => {
     const before = present(daemonState(profile)).pid;
-    const restart = spawnSync(electronBinary(), [join(RUNTIME, 'scripts', 'open-artifact.mjs'), 'daemon', 'restart'], {
+    const restart = spawnSync(electronBinary(), [join(RUNTIME, 'scripts', 'open-artifacts.mjs'), 'daemon', 'restart'], {
       env: cleanEnv(profile, port, { ELECTRON_RUN_AS_NODE: '1' }),
       encoding: 'utf8',
       timeout: 60_000,
@@ -203,7 +203,7 @@ describe('the app, in test mode', () => {
     );
     const bar = await app.chrome.evaluate<{ connection: string; status: string }[]>('window.__bar');
     assert.ok(
-      bar.some((b) => b.connection === 'Reconnecting to Open Artifact…' && b.status === 'reconnecting'),
+      bar.some((b) => b.connection === 'Reconnecting to Open Artifacts…' && b.status === 'reconnecting'),
       `the bar never said it was reconnecting: ${JSON.stringify(bar)}`,
     );
     view = await app.view(doc.id);

@@ -1,11 +1,11 @@
 /**
  * The single executable end to end (`npm run test:sea`; not part of `npm test` or `npm run e2e`: building one takes a
- * few seconds and a 100 MB+ file). Builds `open-artifact-<platform>-<arch>` for this computer with
+ * few seconds and a 100 MB+ file). Builds `open-artifacts-<platform>-<arch>` for this computer with
  * scripts/build-sea.mjs, then runs it with a temporary home and a PATH that has no `node`: `--version`, the daemon,
  * the type list, a static type's artifact and a server type's (whose type server the executable starts),
  * `harness --stdio` hello, and `doctor`.
  *
- * The Node that builds it (and is inside it) is `$OPEN_ARTIFACT_SEA_NODE`, else the one running the test. It must be
+ * The Node that builds it (and is inside it) is `$OPEN_ARTIFACTS_SEA_NODE`, else the one running the test. It must be
  * an official Node.js build of 25.5 or newer; with any other the test is skipped and says why. Needs `npm run build`
  * and `node scripts/build-skill.mjs` first (skipped otherwise).
  */
@@ -19,11 +19,11 @@ import { after, test } from 'node:test';
 import { buildSea, checkBaseNode, executableName, SeaBuildError } from '../../scripts/build-sea.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
-const base = process.env.OPEN_ARTIFACT_SEA_NODE || process.execPath;
+const base = process.env.OPEN_ARTIFACTS_SEA_NODE || process.execPath;
 
 /** Why this computer cannot run the test, or `null`. */
 function whyNot() {
-  if (!existsSync(join(ROOT, 'skills', 'open-artifact', 'vendor', 'open-artifact.mjs'))) return 'skills/open-artifact/vendor is missing (npm run build, then node scripts/build-skill.mjs)';
+  if (!existsSync(join(ROOT, 'skills', 'open-artifacts', 'vendor', 'open-artifacts.mjs'))) return 'skills/open-artifacts/vendor is missing (npm run build, then node scripts/build-skill.mjs)';
   try {
     checkBaseNode(base);
     return null;
@@ -49,18 +49,18 @@ const PATH = (process.env.PATH ?? '')
   .filter((dir) => dir && !['node', 'node.exe'].some((name) => existsSync(join(dir, name))))
   .join(delimiter);
 
-/** The environment of every run: nothing of this computer's Open Artifact, no network, no browser. */
+/** The environment of every run: nothing of this computer's Open Artifacts, no network, no browser. */
 const ENV = {
   PATH,
   HOME: scratch,
   USERPROFILE: scratch,
   ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-  OPEN_ARTIFACT_HOME: home,
-  OPEN_ARTIFACT_USER_TYPES: types,
-  OPEN_ARTIFACT_BROWSER: 'none',
-  OPEN_ARTIFACT_RUNTIME_UPDATE: 'off',
-  OPEN_ARTIFACT_REGISTRY: 'http://127.0.0.1:9/',
-  OPEN_ARTIFACT_MACHINE_POLICY: join(scratch, 'no-policy.json'),
+  OPEN_ARTIFACTS_HOME: home,
+  OPEN_ARTIFACTS_USER_TYPES: types,
+  OPEN_ARTIFACTS_BROWSER: 'none',
+  OPEN_ARTIFACTS_RUNTIME_UPDATE: 'off',
+  OPEN_ARTIFACTS_REGISTRY: 'http://127.0.0.1:9/',
+  OPEN_ARTIFACTS_MACHINE_POLICY: join(scratch, 'no-policy.json'),
 };
 
 /** Runs the executable; returns its output (throws on a non-zero exit unless `allowFail`). */
@@ -94,7 +94,7 @@ test('sea: --version, then the first command unpacks the runtime into the shared
   const dir = join(home, 'runtime', built.version);
   const record = JSON.parse(readFileSync(join(dir, '.install.json'), 'utf8'));
   assert.equal(record.executable, exe);
-  assert.ok(existsSync(join(dir, 'scripts', 'open-artifact.mjs')));
+  assert.ok(existsSync(join(dir, 'scripts', 'open-artifacts.mjs')));
   assert.ok(existsSync(join(dir, 'vendor', 'shell')));
 });
 
@@ -111,15 +111,15 @@ test('sea: the daemon, types, a static and a server artifact, harness --stdio an
   const ids = listed.types.map((t) => t.id);
   for (const id of ['hello-static', 'whiteboard', 'slides', 'docs']) assert.ok(ids.includes(id), `${id} in ${ids}`);
 
-  const page = json(['artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifact://type/hello-static', title: 'Static one' })]);
-  assert.match(page.url, /^open-artifact:\/\/artifact\/art_/);
-  const board = json(['artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Board one' })]);
-  assert.match(board.url, /^open-artifact:\/\/artifact\/art_/);
+  const page = json(['artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/hello-static', title: 'Static one' })]);
+  assert.match(page.url, /^open-artifacts:\/\/artifact\/art_/);
+  const board = json(['artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Board one' })]);
+  assert.match(board.url, /^open-artifacts:\/\/artifact\/art_/);
   // A type action runs on the type's server: the daemon starts it with the executable, as `node scripts/cli.mjs serve`.
   const checked = json(['artifact', JSON.stringify({ action: 'call', url: board.url, name: 'check' })]);
   assert.equal(checked.error, undefined, JSON.stringify(checked));
   const serverLog = readFileSync(join(home, 'logs', 'servers', 'whiteboard.log'), 'utf8');
-  assert.match(serverLog, /"openArtifact":"ready"/);
+  assert.match(serverLog, /"openArtifacts":"ready"/);
   const view = await fetch(board.view_url);
   assert.equal(view.status, 200);
 

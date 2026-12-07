@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { BoardBoot, BoardEvent, BoardMode } from '@open-artifact/dc';
+import type { BoardBoot, BoardEvent, BoardMode } from '@openartifactsai/dc';
 import { frameDocument } from '../lib/frame.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';

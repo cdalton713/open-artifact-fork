@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, isAtom, proposalIds, suggestionAsOf } from '@open-artifact/docs-core';
-import type { DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, isAtom, proposalIds, suggestionAsOf } from '@openartifactsai/docs-core';
+import type { DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { describeSuggestion, sentenceText } from '../src/suggest/summary.ts';
 import { type DocServer, startDocServer, texts } from './harness.ts';
 

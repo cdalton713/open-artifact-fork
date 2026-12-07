@@ -1,4 +1,4 @@
-import { ASK_TEXT_BYTES } from '@open-artifact/editor-kit';
+import { ASK_TEXT_BYTES } from '@openartifactsai/editor-kit';
 import { isPromptDataTooLong } from '../../agent/prompt-text.ts';
 import {
   withConditionalFormatsPane,
@@ -16,7 +16,7 @@ import { rowNumberAsStored } from '../../model/a1-references.ts';
 import { ownRowOrderOfSheet } from '../../model/line-ids.ts';
 import { conditionalRulesOfPane } from '../../state/queries.ts';
 import { withNoEffects } from '../../state/transitions.ts';
-import type { ConditionalFormatSuggestionsAnswer, SheetId } from '@open-artifact/sheets-core';
+import type { ConditionalFormatSuggestionsAnswer, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../../model/workbook.ts';
 import type { PageState } from '../../state/initial-state.ts';
 import type { PageTransition } from '../../state/transitions.ts';

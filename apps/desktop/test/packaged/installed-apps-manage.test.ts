@@ -1,5 +1,5 @@
-import type { Harness } from '@open-artifact/harness-kit';
-import { createHarness } from '@open-artifact/harness-kit';
+import type { Harness } from '@openartifactsai/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { errorInfo } from '../../src/errors.ts';
 import type { InstallRecord } from '../../src/installed-app-types.ts';
 import type { DaemonHostMarker } from '../../src/types.ts';
@@ -11,10 +11,11 @@ import type { AppPlist } from '../lib/plist.ts';
 /**
  * "Install as app", after the install (`npm run package` first; `npm run test:packaged`): the dialog state by state,
  * a desktop app that moved (the daemon from the app's own executable; the record following it), an agent's open with
- * "Open in App" off, a package renamed or moved in the Finder, refresh and repair, and uninstall (running and quitting
+ * "Open in App" off, a package renamed or moved in the Finder, an app in the install folder of before the rename
+ * (`~/Applications/Open Artifact Apps`), refresh and repair, and uninstall (running and quitting
  * by itself; unsaved work kept, so given up after the timeout; not running; a new install id each time).
  *
- * As in `installed-apps.test.ts`: one throwaway profile (HOME, the Open Artifact home, the install folder under that
+ * As in `installed-apps.test.ts`: one throwaway profile (HOME, the Open Artifacts home, the install folder under that
  * HOME), the desktop app and the generated app started only by their executables with `--test-mode` and a port that is
  * not 4800. Test mode never opens a package, never calls the Trash (the test's own package is removed, and that is
  * logged), and the one thing done in the account's own Library is `defaults delete` of the exact bundle ids of the apps
@@ -33,8 +34,8 @@ import { APP, alive, daemonState, freePort, leftovers, makeProfile, stopDaemon, 
 
 const T = { timeout: 300_000 };
 const js = (value: unknown) => JSON.stringify(value);
-const BUNDLE = join(APP, 'dist', 'Open Artifact-darwin-arm64', 'Open Artifact.app');
-const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifact');
+const BUNDLE = join(APP, 'dist', 'Open Artifacts-darwin-arm64', 'Open Artifacts.app');
+const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifacts');
 const plistOf = (bundle: string) =>
   JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(bundle, 'Contents', 'Info.plist')], { encoding: 'utf8' })) as AppPlist;
 const manifestPath = (bundle: string) => join(bundle, 'Contents', 'Resources', 'artifact-app.json');
@@ -49,7 +50,7 @@ const signed = (bundle: string) => {
 const TITLE = 'Harbour plan';
 const SESSION = { session: 'installed-apps-manage', workspace: null as string | null };
 
-describe('install as app: the dialog, moves in the Finder, refresh, repair, uninstall (the packaged app)', () => {
+describe('install as app: the dialog, moves in the Finder, refresh, repair, uninstall (the packaged app)', { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;
@@ -59,7 +60,7 @@ describe('install as app: the dialog, moves in the Finder, refresh, repair, unin
   /** The app started throughout: `{ installId, bundle }`. */
   let one: { bundle: string; installId: string };
 
-  const installDir = () => join(profile.home, 'Applications', 'Open Artifact Apps');
+  const installDir = () => join(profile.home, 'Applications', 'Open Artifacts Apps');
   const recordPath = (installId: string) => join(profile.oaHome, 'desktop', 'apps', `${installId}.json`);
   const record = () => JSON.parse(readFileSync(recordPath(one.installId), 'utf8')) as InstallRecord;
   const patchRecord = (patch: Partial<import('../../src/installed-app-types.ts').InstallRecord>) =>
@@ -206,7 +207,7 @@ describe('install as app: the dialog, moves in the Finder, refresh, repair, unin
     T,
     async () => {
       await stopAll();
-      patchRecord({ templatePath: join(profile.root, 'moved', 'Open Artifact.app') });
+      patchRecord({ templatePath: join(profile.root, 'moved', 'Open Artifacts.app') });
       const app = await startApp();
       const ready = await app.ready();
       assert.equal(ready.problem, null, js(ready));
@@ -232,9 +233,9 @@ describe('install as app: the dialog, moves in the Finder, refresh, repair, unin
     await app.connect();
     assert.ok(await until(async () => (await app.info()).status === 'ready', 30_000), js(await app.info()));
     const opened = await agent
-      .call('Artifact', { action: 'open', url: `open-artifact://artifact/${id}` }, SESSION)
+      .call('Artifact', { action: 'open', url: `open-artifacts://artifact/${id}` }, SESSION)
       .catch((error: unknown) => ({ error: String(errorInfo(error).message) }));
-    assert.notEqual('opened_in' in opened ? opened.opened_in : undefined, 'open-artifact-app', js(opened));
+    assert.notEqual('opened_in' in opened ? opened.opened_in : undefined, 'open-artifacts-app', js(opened));
     await new Promise((done) => setTimeout(done, 1500));
     const info = await app.info();
     assert.deepEqual(info.handoffs, []);
@@ -312,6 +313,50 @@ describe('install as app: the dialog, moves in the Finder, refresh, repair, unin
     const back = await apps('state', id);
     assert.deepEqual([back.state, appField(back, 'installId').installId], ['installed', one.installId], js(back));
   });
+
+  it(
+    'installed before the rename (in ~/Applications/Open Artifact Apps): claimed there by the app, listed and refreshed there by the desktop app; moved to the folder of now, claimed, and the emptied folder removed',
+    T,
+    async () => {
+      // No daemon running from this app's package (a refresh at start leaves such an app): the app starts the daemon
+      // from the desktop app its record names.
+      await stopAll();
+      const legacyDir = join(profile.home, 'Applications', 'Open Artifact Apps');
+      const now = one.bundle;
+      const there = join(legacyDir, 'Harbour then.app');
+      mkdirSync(legacyDir, { recursive: true });
+      renameSync(now, there);
+      try {
+        const app = await startApp(there);
+        const ready = await app.ready();
+        assert.equal(ready.problem, null, js(ready));
+        assert.match(app.lines.join('\n'), /claimed its record: .* is now .*\/Open Artifact Apps\/Harbour then\.app/);
+        assert.equal(record().bundlePath, there);
+        await stopApp(app, { force: true });
+
+        const version = record().templateVersion;
+        patchRecord({ templateVersion: '0.0.0+old' });
+        await startDesktop();
+        await present(desktop).line(/installed apps: refreshed at start .*"refreshed"/, 60_000);
+        const state = await apps('state', id);
+        assert.deepEqual(
+          [state.state, appField(state, 'installId').installId, appField(state, 'bundlePath').bundlePath],
+          ['installed', one.installId, there],
+          js(state),
+        );
+        assert.equal(record().templateVersion, version);
+        checkPackage(there, one.installId);
+      } finally {
+        if (existsSync(there)) renameSync(there, now);
+      }
+      const back = await apps('state', id);
+      assert.deepEqual([back.state, appField(back, 'bundlePath').bundlePath], ['installed', now], js(back));
+      await stopDesktop();
+      await startDesktop();
+      await present(desktop).line(/installed apps: .*Open Artifact Apps holds no app any more: removed/, 20_000);
+      assert.equal(existsSync(legacyDir), false);
+    },
+  );
 
   it(
     'refresh: busy while it rebuilds; Update in the dialog when stale; at start for an app that does not run; same id, path and bundle id, signed, it starts',

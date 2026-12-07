@@ -20,8 +20,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
-import type { ArtifactView, ShellBoot } from '@open-artifact/protocol';
-import { archiveEntries, writeZip } from '@open-artifact/type-server';
+import type { ArtifactView, ShellBoot } from '@openartifactsai/protocol';
+import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { HOME_BOOT_PLACEHOLDER, SHELL_BOOT_PLACEHOLDER } from '../src/core/app/pages.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
@@ -161,13 +161,13 @@ describe('host behind a reverse proxy', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-proxy-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-proxy-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard', 'assets'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head><script src="./assets/index-Ab12Cd34.js"></script></head><body></body></html>');
     await writeFile(join(assets, 'editors', 'whiteboard', 'assets', 'index-Ab12Cd34.js'), '/* editor */');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     const ui = join(dir, 'ui');
     await mkdir(join(ui, 'shell'), { recursive: true });
@@ -190,9 +190,9 @@ describe('host behind a reverse proxy', () => {
   it('works at its https origins through the proxy (OA_TRUST_PROXY=1)', async () => {
     const p = proxy.port;
     // Health answers without a session, through the proxy too.
-    const health = await call(p, 'GET', `${APP}/__open-artifact/health`);
+    const health = await call(p, 'GET', `${APP}/__open-artifacts/health`);
     assert.equal(health.status, 200, health.body);
-    assert.equal((JSON.parse(health.body) as { openArtifact: number }).openArtifact, 1);
+    assert.equal((JSON.parse(health.body) as { openArtifacts: number }).openArtifacts, 1);
 
     // Sign-in sets the __Host- cookie with Secure.
     const signIn = await call(p, 'POST', `${APP}/auth/owner-key`, { origin: APP, 'content-type': 'application/x-www-form-urlencoded' }, new URLSearchParams({ key: OWNER_KEY, return_to: '/' }).toString());
@@ -211,13 +211,13 @@ describe('host behind a reverse proxy', () => {
     await writeZip(await archiveEntries(SAMPLE), async (chunk) => {
       chunks.push(chunk);
     });
-    const imported = await call(p, 'POST', `${APP}/api/open-artifact.artifacts.import`, { cookie, origin: APP, 'content-type': 'application/zip' }, new Uint8Array(Buffer.concat(chunks)));
+    const imported = await call(p, 'POST', `${APP}/api/open-artifacts.artifacts.import`, { cookie, origin: APP, 'content-type': 'application/zip' }, new Uint8Array(Buffer.concat(chunks)));
     assert.equal(imported.status, 201, imported.body);
     const id = (JSON.parse(imported.body) as ArtifactView).id;
     const shell = await call(p, 'GET', `${APP}/a/${id}`, { cookie });
     assert.equal(shell.status, 200);
     assert.match(String(shell.headers['content-security-policy']), new RegExp(`frame-src https://${id.replace('_', '-')}\\.oa-content\\.example\\.net`));
-    const boot = JSON.parse((await call(p, 'GET', `${APP}/api/open-artifact.artifacts.boot?id=${id}`, { cookie })).body) as ShellBoot;
+    const boot = JSON.parse((await call(p, 'GET', `${APP}/api/open-artifacts.artifacts.boot?id=${id}`, { cookie })).body) as ShellBoot;
     assert.ok(boot.pageUrl?.startsWith(`https://${id.replace('_', '-')}.oa-content.example.net/`), String(boot.pageUrl));
     assert.ok(boot.url.startsWith('https://'), boot.url);
     assert.equal(boot.cloud?.appOrigin, APP);
@@ -235,7 +235,7 @@ describe('host behind a reverse proxy', () => {
     ws.socket?.destroy();
 
     // The app's event stream is sent at once and stays open.
-    const stream = await streamFor(p, `${APP}/api/open-artifact.events`, { cookie }, 400);
+    const stream = await streamFor(p, `${APP}/api/open-artifacts.events`, { cookie }, 400);
     assert.equal(stream.status, 200);
     assert.match(stream.type, /^text\/event-stream/);
     assert.equal(stream.openAfter, true);
@@ -267,12 +267,28 @@ describe('host behind a reverse proxy', () => {
 
   it('answers the health check on any host name, without a session', async () => {
     for (const host of [trusting, plain]) {
-      const answer = await call(host.port, 'GET', `http://127.0.0.1:${host.port}/__open-artifact/health`);
+      const answer = await call(host.port, 'GET', `http://127.0.0.1:${host.port}/__open-artifacts/health`);
       assert.equal(answer.status, 200);
       assert.equal(answer.headers['cache-control'], 'no-store');
-      assert.deepEqual(JSON.parse(answer.body), { openArtifact: 1, version: VERSION });
-      assert.equal((await call(host.port, 'HEAD', `http://127.0.0.1:${host.port}/__open-artifact/health`)).status, 200);
-      assert.equal((await call(host.port, 'POST', `http://127.0.0.1:${host.port}/__open-artifact/health`)).status === 200, false);
+      // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+      assert.deepEqual(JSON.parse(answer.body), { openArtifacts: 1, version: VERSION, openArtifact: 1 });
+      assert.equal((await call(host.port, 'HEAD', `http://127.0.0.1:${host.port}/__open-artifacts/health`)).status, 200);
+      assert.equal((await call(host.port, 'POST', `http://127.0.0.1:${host.port}/__open-artifacts/health`)).status === 200, false);
+      // And at its older path, which a daemon from before the rename probes.
+      const older = await call(host.port, 'GET', `http://127.0.0.1:${host.port}/__open-artifact/health`);
+      assert.equal(older.status, 200);
+      assert.deepEqual(JSON.parse(older.body), JSON.parse(answer.body));
     }
+  });
+
+  it('answers the older /api/open-artifact.* paths as the new ones', async () => {
+    const signIn = await call(plain.port, 'POST', `${APP}/auth/owner-key`, { origin: APP, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-proto': 'http' }, new URLSearchParams({ key: OWNER_KEY, return_to: '/' }).toString());
+    assert.equal(signIn.status, 303, signIn.body);
+    const cookie = (signIn.headers['set-cookie'] ?? []).map((line) => line.split(';')[0]!).join('; ');
+    const current = await call(plain.port, 'GET', `${APP}/api/open-artifacts.auth.me`, { cookie });
+    const older = await call(plain.port, 'GET', `${APP}/api/open-artifact.auth.me`, { cookie });
+    assert.equal(current.status, 200, current.body);
+    assert.equal(older.status, 200, older.body);
+    assert.deepEqual(JSON.parse(older.body), JSON.parse(current.body));
   });
 });

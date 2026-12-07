@@ -13,7 +13,7 @@ import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { createTypeServer, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 import type { TypeName } from '../src/types.ts';
 
@@ -151,14 +151,14 @@ describe('hosted mode', () => {
   const comment = { input: { anchor: '{"element":"n1"}', label: 'Note', text: 'Looks good' } };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-hosting-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-hosting-'));
     const assets = join(dir, 'assets');
     for (const type of ['whiteboard', 'design']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });
       await writeFile(join(assets, 'editors', type, 'index.html'), `<!doctype html><html><head><title>${type}</title></head><body></body></html>`);
     }
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     for (const id of Object.keys(titles)) roots[id] = join(dir, 'artifacts', id);
     tokens.set('v1.owner-a', { id: 'art_a', viewer: { id: 'user:ada', name: 'Ada Lovelace', role: 'owner' } });
@@ -225,7 +225,7 @@ describe('hosted mode', () => {
     assert.equal(visit.status, 302);
     assert.equal(visit.headers.location, 'https://app.test/a/art_a');
     // Page addresses it hands out are the host's Shell, never its own token.
-    const list = json(await call(internalPort, 'GET', '/__open-artifact/list', { authorization: `Bearer ${secret}` })) as { artifacts: { id: string; url: string }[] };
+    const list = json(await call(internalPort, 'GET', '/__open-artifacts/list', { authorization: `Bearer ${secret}` })) as { artifacts: { id: string; url: string }[] };
     assert.equal(list.artifacts.find((a) => a.id === 'art_b')?.url, 'https://app.test/a/art_b');
     const opened = await server.open({ id: 'art_b', root: roots.art_b!, type: 'whiteboard' });
     assert.equal(opened.pageUrl, 'https://app.test/a/art_b');
@@ -303,9 +303,9 @@ describe('hosted mode', () => {
     const ws = await socketTo(port, '/whiteboard/v1.owner-a/_api/events', { host: 'evil.test' });
     assert.equal(ws.status, 403);
     // The daemon routes stay on the loopback listener, behind the secret.
-    assert.equal((await call(port, 'GET', '/__open-artifact/health', { host: 'app.test', authorization: `Bearer ${secret}` })).status, 404);
-    assert.equal((await call(internalPort, 'GET', '/__open-artifact/health')).status, 401);
-    assert.equal((await call(internalPort, 'GET', '/__open-artifact/health', { authorization: `Bearer ${secret}` })).status, 200);
+    assert.equal((await call(port, 'GET', '/__open-artifacts/health', { host: 'app.test', authorization: `Bearer ${secret}` })).status, 404);
+    assert.equal((await call(internalPort, 'GET', '/__open-artifacts/health')).status, 401);
+    assert.equal((await call(internalPort, 'GET', '/__open-artifacts/health', { authorization: `Bearer ${secret}` })).status, 200);
   });
 
   it("builds page addresses from the host's page base and the request's token", async () => {
@@ -313,7 +313,7 @@ describe('hosted mode', () => {
     assert.equal(slash.status, 308);
     assert.equal(slash.headers.location, `https://art-a.content.test/whiteboard/${longToken}/?x=1`);
     // A top-level visit to the page goes to the host's Shell.
-    const visit = await at('art_a', 'GET', '/whiteboard/v1.owner-a/?open_artifact_shell=https%3A%2F%2Fapp.test', { 'sec-fetch-dest': 'document' });
+    const visit = await at('art_a', 'GET', '/whiteboard/v1.owner-a/?open_artifacts_shell=https%3A%2F%2Fapp.test', { 'sec-fetch-dest': 'document' });
     assert.equal(visit.status, 302);
     assert.equal(visit.headers.location, 'https://app.test/a/art_a');
     // The frame Shell's boot names the page at the content host, with this token.
@@ -357,12 +357,12 @@ describe('hosted mode', () => {
     await unsupported(at('art_a', 'POST', '/whiteboard/v1.owner-a/_api/mcp/call', {}, { server: 's', tool: 't' }), 'mcp call');
     await unsupported(at('art_a', 'GET', '/s/abcdefghijklmnop'), '/s/');
     const action = (name: string, args: Record<string, unknown>): Promise<Answer> =>
-      call(internalPort, 'POST', `/__open-artifact/actions/${name}`, { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }, JSON.stringify({ id: 'art_a', root: roots.art_a, args }));
+      call(internalPort, 'POST', `/__open-artifacts/actions/${name}`, { authorization: `Bearer ${secret}`, 'content-type': 'application/json' }, JSON.stringify({ id: 'art_a', root: roots.art_a, args }));
     await unsupported(action('snapshot', {}), 'snapshot');
     await unsupported(action('upload', { file: join(dir, 'assets', 'support.js') }), 'upload');
     const check = await action('check', {});
     assert.equal(check.status, 200, check.body);
-    await unsupported(call(internalPort, 'GET', '/__open-artifact/share?id=art_a', { authorization: `Bearer ${secret}` }), 'share');
+    await unsupported(call(internalPort, 'GET', '/__open-artifacts/share?id=art_a', { authorization: `Bearer ${secret}` }), 'share');
   });
 
   it("serves uploads by the content host's artifact, checking a page Referer", async () => {
@@ -430,7 +430,7 @@ describe('hosted mode', () => {
 
 describe('without hosting', () => {
   it('is the loopback owner, as before', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'open-artifact-unhosted-'));
+    const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-unhosted-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head></head><body></body></html>');

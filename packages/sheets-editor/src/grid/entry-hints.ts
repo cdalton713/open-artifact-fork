@@ -1,4 +1,4 @@
-import type { RangeCorners, SheetId } from '@open-artifact/sheets-core';
+import type { RangeCorners, SheetId } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { PageState } from '../state/initial-state.ts';

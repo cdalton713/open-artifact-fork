@@ -10,7 +10,7 @@
  * picture stays still.
  */
 
-import type { Crop } from '@open-artifact/slides-core';
+import type { Crop } from '@openartifactsai/slides-core';
 
 /** A width and height, px. */
 export interface Size {

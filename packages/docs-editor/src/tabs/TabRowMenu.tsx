@@ -1,6 +1,6 @@
 /** A tab's menu in the list: rename, duplicate, add a subtab, copy its link, move it, delete it. */
-import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { Ellipsis } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { copyTabLink, createTab, duplicateTab, LAST_TAB_WORDS, stepTab } from './actions.ts';

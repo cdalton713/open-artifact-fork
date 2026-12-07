@@ -15,7 +15,7 @@
  */
 
 import { create } from 'zustand';
-import { OUTSIDE_CLAIM_BESIDE_MS, WORKING_QUIET_MS, withClaimed } from '@open-artifact/whiteboard-core';
+import { OUTSIDE_CLAIM_BESIDE_MS, WORKING_QUIET_MS, withClaimed } from '@openartifactsai/whiteboard-core';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeBoard, onRemoteChange, useBoard } from '../state/board.ts';

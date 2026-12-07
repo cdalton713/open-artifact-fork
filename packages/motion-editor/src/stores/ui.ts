@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 
 /** A box in the player's own pixels (relative to the player's top-left corner). */
 export interface PlayerBox {

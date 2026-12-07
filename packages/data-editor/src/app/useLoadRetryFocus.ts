@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { announce } from '@open-artifact/editor-kit';
-import { tabbableElements } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { tabbableElements } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { CONTENT_LOADED_MESSAGE, dropLoadRetry, FOCUS_LANDED_ATTRIBUTE, pickLandingFocus, takeLoadRetry } from './load-retry.ts';
 

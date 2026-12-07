@@ -6,7 +6,7 @@
  * repeats for ever; the video plays {@link FLOW_VIDEO_LOOPS} loops.
  */
 
-import { ARROW_FLOW } from '@open-artifact/whiteboard-core';
+import { ARROW_FLOW } from '@openartifactsai/whiteboard-core';
 import type { ExportFrame } from './frame.ts';
 
 /** Frames in one loop of the board's flow. */

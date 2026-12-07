@@ -1,19 +1,19 @@
 /**
  * The Design editor's announcements: selection, page, mode and tool changes
- * read out through the store-free announcer of `@open-artifact/editor-kit`
+ * read out through the store-free announcer of `@openartifactsai/editor-kit`
  * (which this module re-exports).
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { boardsOnPage, isLockedObject } from '@open-artifact/design-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { boardsOnPage, isLockedObject } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import { templateOf } from './agent.ts';
 import { describeElement } from '../lib/outline.ts';
 import { selectionCounts } from '../lib/selection.ts';
-import { resolveElement } from '@open-artifact/dc';
+import { resolveElement } from '@openartifactsai/dc';
 
-export { announce, announcementText, ANNOUNCE_LIMIT, useAnnouncer } from '@open-artifact/editor-kit';
+export { announce, announcementText, ANNOUNCE_LIMIT, useAnnouncer } from '@openartifactsai/editor-kit';
 
 const boardTitle = (path: string): string => useDocument.getState().canvas.boards[path]?.title || path.replace(/^.*\//, '').replace(/\.dc\.html$/, '');
 

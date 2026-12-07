@@ -1,7 +1,7 @@
 /**
  * `read-db` / `write-db`: the CLI's way into a db-backed artifact (the
  * Whiteboard). Both work on the folder directly, in the shapes of the
- * reserved actions `open-artifact.db.read` / `open-artifact.db.write`; a running server's watcher
+ * reserved actions `open-artifacts.db.read` / `open-artifacts.db.write`; a running server's watcher
  * reports the written documents to open pages as the agent's changes.
  *
  * ```
@@ -21,8 +21,8 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { IDEA_DOCUMENT_PATTERN, ideaDocumentProblem } from '@open-artifact/whiteboard-core';
-import { DbStore, mergePatch, splitPath } from '@open-artifact/server-sdk/db';
+import { IDEA_DOCUMENT_PATTERN, ideaDocumentProblem } from '@openartifactsai/whiteboard-core';
+import { DbStore, mergePatch, splitPath } from '@openartifactsai/server-sdk/db';
 import { clearAsking, resetEdits } from './agent.ts';
 import { detectType } from './server.ts';
 import { TYPES, contentDirOf, type TypeName } from './types.ts';

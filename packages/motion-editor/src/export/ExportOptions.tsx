@@ -1,8 +1,8 @@
 /** The export dialog's picks: the file, its settings, and the shape, with the estimate and notes under them. */
 
-import { FILM_SHAPES, FILM_SHAPE_IDS, GIF_SETTINGS, type FilmShapeId } from '@open-artifact/motion-core';
-import type { GifPresetName, VideoHeight, VideoQuality } from '@open-artifact/motion-export';
-import { NumberInput, Row, Segmented, SwitchInput, type Option } from '@open-artifact/ui';
+import { FILM_SHAPES, FILM_SHAPE_IDS, GIF_SETTINGS, type FilmShapeId } from '@openartifactsai/motion-core';
+import type { GifPresetName, VideoHeight, VideoQuality } from '@openartifactsai/motion-export';
+import { NumberInput, Row, Segmented, SwitchInput, type Option } from '@openartifactsai/ui';
 import type { ReactNode } from 'react';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';

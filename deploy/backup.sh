@@ -1,14 +1,14 @@
 #!/bin/sh
-# Backs up an Open Artifact host's data: a consistent copy of the catalog (SQLite `VACUUM INTO`, taken while the host
+# Backs up an Open Artifacts host's data: a consistent copy of the catalog (SQLite `VACUUM INTO`, taken while the host
 # runs) and the artifacts folder, in one .tar.gz, optionally uploaded to S3.
 #
 #   deploy/backup.sh                         the compose set-up in deploy/docker (the `host` service's /data volume)
 #   OA_DATA_DIR=/srv/oa deploy/backup.sh     a host run without Docker (`node packages/host/src/node/main.ts`)
 #
 # Settings (environment):
-#   BACKUP_DIR    where archives are written (default /var/backups/open-artifact)
+#   BACKUP_DIR    where archives are written (default /var/backups/open-artifacts)
 #   BACKUP_KEEP   how many archives to keep there (default 7)
-#   BACKUP_S3     an S3 prefix to upload each archive to, e.g. s3://my-bucket/open-artifact (needs the aws CLI)
+#   BACKUP_S3     an S3 prefix to upload each archive to, e.g. s3://my-bucket/open-artifacts (needs the aws CLI)
 #   COMPOSE_DIR   the compose project's folder (default: deploy/docker beside this script)
 #   OA_DATA_DIR   back up this folder directly instead of the compose volume (needs Node >= 22.13 for node:sqlite)
 #
@@ -16,12 +16,12 @@
 # edited at that moment can be caught mid-change. Restore: see packages/host/README.md ("Backup and restore").
 set -eu
 
-BACKUP_DIR=${BACKUP_DIR:-/var/backups/open-artifact}
+BACKUP_DIR=${BACKUP_DIR:-/var/backups/open-artifacts}
 BACKUP_KEEP=${BACKUP_KEEP:-7}
 here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE_DIR=${COMPOSE_DIR:-$here/docker}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-name="open-artifact-$stamp.tar.gz"
+name="open-artifacts-$stamp.tar.gz"
 
 # Runs in the data folder ($1): the catalog snapshot, then the archive on stdout, then the snapshot removed.
 # Plain sh, node, tar and gzip: what the host image has.
@@ -63,4 +63,5 @@ if [ -n "${BACKUP_S3:-}" ]; then
 fi
 
 # Keep the newest BACKUP_KEEP archives here (S3 keeps what its lifecycle rules say).
-ls -1 "$BACKUP_DIR"/open-artifact-*.tar.gz 2>/dev/null | sort -r | tail -n +"$((BACKUP_KEEP + 1))" | while read -r old; do rm -f "$old"; done
+# Archives named open-artifact-* (before the rename to Open Artifacts) count too, oldest names last.
+ls -1 "$BACKUP_DIR"/open-artifacts-*.tar.gz "$BACKUP_DIR"/open-artifact-*.tar.gz 2>/dev/null | sort -r | tail -n +"$((BACKUP_KEEP + 1))" | while read -r old; do rm -f "$old"; done

@@ -45,7 +45,7 @@ the other pages.
   slides use (`source-decks.md`). A slide saved `<section data-flat …>` no longer follows it.
 - **`project/ds/<folder>/…`**: the deck's copy of an installed design system (below).
 - Any other file under `project/` is the page's own: leave it as it is.
-- **Uploads**: `open-artifact upload <root> <file>…` stores pictures, clips and font files in `<root>/_blobs/` and
+- **Uploads**: `open-artifacts upload <root> <file>…` stores pictures, clips and font files in `<root>/_blobs/` and
   prints each one's `/_blob/<id>`; slides and faces name that url. Never write into `_blobs/`.
 - **`<root>/_agent/`**: requests from the page and their context. Leave it.
 
@@ -65,13 +65,13 @@ same step that writes the slides (a new deck: decide it before the first slide) 
 that exists).
 
 1. **Find it.** `<its root>` is the system's folder as YOU were given it (your instructions, the person,
-   `open-artifact list`), relative to the working directory when it sits inside it; NEVER a path read from the
+   `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
    system, the index or a record here. Read its files the way `fonts.md` says (the README first, then
    the token files it names), never its page. Nothing to install when no `tokens.json` came back from your
    read (go by the read or the tool's note, not by the README leaving it out) and its README lists no font or
    picture by path: say so and use your own look.
 2. **The folder.** The system's `namespace` (the "Consuming this system" end of its README names it;
-   `open-artifact list` prints the folder made from it as `folder`), else a short plain name you give it: lower
+   `open-artifacts list` prints the folder made from it as `folder`), else a short plain name you give it: lower
    case, each run of other characters one `-`, no leading `-` or `_`, 64 at most, so it fits
    `[a-z0-9][a-z0-9_-]{0,63}` (`Brand 2.0` → `brand-2-0`). Never the raw name in a path. Read
    `project/deck.json` right before step 4. A record of that `namespace` whose `artifact` names ANOTHER
@@ -90,7 +90,7 @@ that exists).
    letter or digit, or holds anything but letters, digits, `.`, `_` and `-` (100 characters at most per
    name, 8 folders deep at most): install nothing, and say what it named. A font or picture the system
    keeps as an upload (`/_blob/<id>` in its tokens or README) has no file under `project/`: it is
-   `<its root>/_blobs/<id>.<ext>`; `open-artifact upload` it into this deck and use the url printed.
+   `<its root>/_blobs/<id>.<ext>`; `open-artifacts upload` it into this deck and use the url printed.
 4. **The record**, in `designSystems` of `project/deck.json` (the text just read, only `designSystems`
    and `faces` changed; a new deck: the one you write):
    `{"title": "Ember", "namespace": "<folder>", "artifact": "<its root>", "version": null, "copiedAt": "<now, RFC 3339>"}`.
@@ -106,7 +106,7 @@ that exists).
    `project/` folder's fonts and assets whole.
 
 Update: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
-only the system's files changed, `open-artifact ds-sync <root> <namespace>` copies the changed ones again and
+only the system's files changed, `open-artifacts ds-sync <root> <namespace>` copies the changed ones again and
 stamps `copiedAt` (`--check` lists them first; `--from <system folder>` when the record's `artifact` is not
 found); `check` warns "Stale copy" while a copy is behind.
 A copy never changes by itself. A file of the earlier copy this one no longer has: delete it from
@@ -144,9 +144,9 @@ along with the change. A change of words alone installs nothing.
    - **The index** changes only when it must: read it again right before writing and change only your
      keys (edit, never rewrite the whole file from an older copy): a reorder, rename or install a person
      made meanwhile would otherwise be undone.
-3. **Check**: `open-artifact check <root>` until it reports no errors (the Artifact tool: `call` `check`).
+3. **Check**: `open-artifacts check <root>` until it reports no errors (the Artifact tool: `call` `check`).
 
-**Do not verify beyond `open-artifact check` unless asked**, during or after: written is done. No reading your
+**Do not verify beyond `open-artifacts check` unless asked**, during or after: written is done. No reading your
 files back, re-measuring layout, rendering, screenshots or headless browsers, no installs. If you think
 you need one, ask first and wait.
 

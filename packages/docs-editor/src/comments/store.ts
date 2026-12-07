@@ -3,9 +3,9 @@
  * what only the doc has: the composer of a new thread, the message being edited, the list's filter, where each thread
  * of the open tab hangs, and who can be @mentioned.
  */
-import type { AgentStatus, CommentThread, JsonRecord } from '@open-artifact/runtime';
-import { createComments, type CommentsController } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import type { AgentStatus, CommentThread, JsonRecord } from '@openartifactsai/runtime';
+import { createComments, type CommentsController } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { maybeSession } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';

@@ -6,8 +6,8 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { REWIRED_MESSAGE, STALE_MESSAGE, type CapToPage, type CapToShell } from '@open-artifact/protocol';
-import { ArtifactError, createRuntime, createShellProvider, isArtifactError, type CapabilityProvider } from '@open-artifact/runtime';
+import { REWIRED_MESSAGE, STALE_MESSAGE, type CapToPage, type CapToShell } from '@openartifactsai/protocol';
+import { ArtifactError, createRuntime, createShellProvider, isArtifactError, type CapabilityProvider } from '@openartifactsai/runtime';
 import { brokerGen, call, resetBroker, rewire, want, type PagePost } from '../src/shell/broker.ts';
 
 const SHELL = 'http://127.0.0.1:4800';
@@ -107,7 +107,7 @@ function harness(options: { fallback?: CapabilityProvider; answer?: boolean } = 
       sent.push(message);
       if (!answering) return;
       const event = { source: pageWindow, origin: PAGE, data: structuredClone(message), ...(activation === null ? {} : { userActivation: { isActive: activation } }) };
-      if (message.openArtifact === 'cap_want') void want(message, PAGE, post);
+      if (message.openArtifacts === 'cap_want') void want(message, PAGE, post);
       else void call(message, event as unknown as MessageEvent, post);
     },
   };
@@ -150,15 +150,15 @@ test('a granted capability runs through the Shell', async () => {
   const bytes = await artifact.readBytes('project/a');
   assert.deepEqual([...bytes], [1, 2, 3]);
   assert.deepEqual(h.calls.map((c) => c.method), ['artifact.list', 'artifact.readBytes']);
-  const want = h.sent.find((m) => m.openArtifact === 'cap_want');
-  assert.deepEqual(want, { openArtifact: 'cap_want', cap: 'artifact', protocol: 1, base: BASE });
+  const want = h.sent.find((m) => m.openArtifacts === 'cap_want');
+  assert.deepEqual(want, { openArtifacts: 'cap_want', cap: 'artifact', protocol: 1, base: BASE, openArtifact: 'cap_want' });
 });
 
 test('user.me is answered from the grant, without a call', async () => {
   const h = harness();
   const user = await createRuntime(h.provider).use('user');
   assert.deepEqual(await user!.me(), { id: 'owner', name: 'You', role: 'owner' });
-  assert.equal(h.sent.filter((m) => m.openArtifact === 'cap').length, 0);
+  assert.equal(h.sent.filter((m) => m.openArtifacts === 'cap').length, 0);
 });
 
 test('errors come back as ArtifactError with their paths', async () => {
@@ -179,8 +179,8 @@ test('an ungranted capability resolves to null', async () => {
 test('a base on another origin is refused', async () => {
   resetBroker(() => ({ get: () => ({}) as never }));
   const answers: CapToPage[] = [];
-  await want({ openArtifact: 'cap_want', cap: 'artifact', protocol: 1, base: 'http://evil.example/' }, PAGE, (m) => answers.push(m));
-  assert.equal(answers[0]?.openArtifact, 'cap_grant');
+  await want({ openArtifacts: 'cap_want', cap: 'artifact', protocol: 1, base: 'http://evil.example/' }, PAGE, (m) => answers.push(m));
+  assert.equal(answers[0]?.openArtifacts, 'cap_grant');
   assert.equal((answers[0] as { ok: boolean }).ok, false);
 });
 
@@ -188,7 +188,7 @@ test('only listed methods run', async () => {
   const h = harness();
   await createRuntime(h.provider).use('artifact');
   const answers: CapToPage[] = [];
-  await call({ openArtifact: 'cap', id: 'x1', cap: 'artifact', method: 'constructor', args: [], gen: brokerGen() }, null, (m) => answers.push(m));
+  await call({ openArtifacts: 'cap', id: 'x1', cap: 'artifact', method: 'constructor', args: [], gen: brokerGen() }, null, (m) => answers.push(m));
   assert.equal((answers[0] as { error?: { code: string } }).error?.code, 'invalid');
 });
 
@@ -252,8 +252,8 @@ test('a rewire cuts pending calls and the Shell refuses the old generation', asy
   rewire(h.post);
   await assert.rejects(pending, (error: unknown) => isArtifactError(error, 'unavailable') && (error as Error).message === REWIRED_MESSAGE);
   const answers: CapToPage[] = [];
-  await call({ openArtifact: 'cap', id: 'old', cap: 'artifact', method: 'title', args: [], gen: brokerGen() - 1 }, null, (m) => answers.push(m));
-  assert.deepEqual(answers[0], { openArtifact: 'cap_r', id: 'old', error: { code: 'unavailable', message: STALE_MESSAGE } });
+  await call({ openArtifacts: 'cap', id: 'old', cap: 'artifact', method: 'title', args: [], gen: brokerGen() - 1 }, null, (m) => answers.push(m));
+  assert.deepEqual(answers[0], { openArtifacts: 'cap_r', id: 'old', error: { code: 'unavailable', message: STALE_MESSAGE } });
 });
 
 test('a Shell that never grants leaves the page on its fallback', async () => {

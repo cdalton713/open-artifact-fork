@@ -1,6 +1,6 @@
 /**
- * The audit log, read: `GET /api/open-artifact.admin.audit` (site admins signed in in a browser) and the Node host's
- * `open-artifact-host audit`. Both take the same filters and answer a page of entries, newest first, with `next` (pass
+ * The audit log, read: `GET /api/open-artifacts.admin.audit` (site admins signed in in a browser) and the Node host's
+ * `open-artifacts-host audit`. Both take the same filters and answer a page of entries, newest first, with `next` (pass
  * it as `before` for the page after) while more may follow.
  *
  * Filters: `artifact` (an artifact id), `actor` (a user, agent token or guest id), `action` (a prefix: `auth.` is
@@ -14,7 +14,7 @@ import type { Catalog } from '../catalog/catalog.ts';
 import { httpError } from '../http.ts';
 import type { AuditRecord } from '../types.ts';
 
-export const ADMIN_AUDIT_PATH = '/api/open-artifact.admin.audit';
+export const ADMIN_AUDIT_PATH = '/api/open-artifacts.admin.audit';
 export const AUDIT_DEFAULT_LIMIT = 100;
 export const AUDIT_MAX_LIMIT = 500;
 

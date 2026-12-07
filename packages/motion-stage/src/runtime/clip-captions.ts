@@ -1,4 +1,4 @@
-import { filmSeconds } from '@open-artifact/motion-core';
+import { filmSeconds } from '@openartifactsai/motion-core';
 import type { NarrationReport } from '../protocol.ts';
 import { captionLayer } from './captions.ts';
 import type { CaptionLine } from './captions.ts';

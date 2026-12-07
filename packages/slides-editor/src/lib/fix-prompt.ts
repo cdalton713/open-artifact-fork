@@ -4,8 +4,8 @@
  * to copy into the conversation.
  */
 
-import { buildFixRequest, type Diagnostic } from '@open-artifact/slides-core';
-import { fenceUntrusted } from '@open-artifact/runtime';
+import { buildFixRequest, type Diagnostic } from '@openartifactsai/slides-core';
+import { fenceUntrusted } from '@openartifactsai/runtime';
 
 /** What the request needs of a slide. */
 export interface FixableSlide {

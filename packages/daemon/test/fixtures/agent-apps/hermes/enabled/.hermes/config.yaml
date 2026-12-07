@@ -1,0 +1,12 @@
+# Hermes configuration
+model:
+  default: some-model
+plugins:
+  # Deadline for each clone
+  clone_timeout_seconds: 300
+  enabled:
+    - orca-status
+    - open-artifacts  # ours
+  disabled: []
+toolsets:
+  - web

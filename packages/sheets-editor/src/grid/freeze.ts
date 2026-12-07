@@ -1,4 +1,4 @@
-import type { Edit, SheetId } from '@open-artifact/sheets-core';
+import type { Edit, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type { FreezingDrag } from '../state/initial-state.ts';
 import type { FreezeChosen, IfQueued, PageContext, PointerPressed } from '../state/event-reducer.ts';

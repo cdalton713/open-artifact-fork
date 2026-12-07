@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExportEstimate } from '@open-artifact/motion-export';
+import type { ExportEstimate } from '@openartifactsai/motion-export';
 import { defaultVideoOptions, describeEstimate, hasClearBackground, movSmallerWay, offeredFormats } from '../src/export/options.ts';
 import * as words from '../src/export/words.ts';
 

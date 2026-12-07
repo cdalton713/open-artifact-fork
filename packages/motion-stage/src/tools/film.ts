@@ -13,7 +13,7 @@ import {
   type Film,
   type FilmAsset,
   type FilmModule,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { fromBase64 } from '../offline/data.ts';
 import type { RenderMode, StageAsset, StageFilm } from '../protocol.ts';
 import type { ToolsFiles } from './types.ts';

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Download, Expand } from 'lucide-react';
-import { saveFile } from '@open-artifact/editor-kit';
-import { Dialog, IconButton, cn, toast } from '@open-artifact/ui';
+import { saveFile } from '@openartifactsai/editor-kit';
+import { Dialog, IconButton, cn, toast } from '@openartifactsai/ui';
 import {
   cellToString,
   getNonemptyTable,
@@ -11,7 +11,7 @@ import {
   type ResultMetadata as ResultMetadataEntry,
   type Table,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
 import { CODE_BOX_CLASS, CollapsibleCodeBlock, CopyButton, HighlightedCode, LabeledField } from './code.tsx';
 import {

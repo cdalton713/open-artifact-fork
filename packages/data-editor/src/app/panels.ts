@@ -8,7 +8,7 @@
  */
 
 import { create } from 'zustand';
-import { announce } from '@open-artifact/editor-kit';
+import { announce } from '@openartifactsai/editor-kit';
 import { toggleVersionHistory, useVersionHistory } from '../history/store.ts';
 import { useShown } from '../state/shown.ts';
 import { closeSources, openSources, useSourcesUi } from '../state/sources-ui.ts';
@@ -28,9 +28,9 @@ export const PANEL_MAX_WIDTH = 720;
 export const PANEL_DEFAULT_WIDTH = 380;
 /** The page keeps at least this much room beside the panel. */
 export const PAGE_MIN_WIDTH = 320;
-const WIDTH_KEY = 'open-artifact:data:panel-width';
+const WIDTH_KEY = 'open-artifacts:data:panel-width';
 /** The viewer's own width: the last one dragged to that is none of the other stops. */
-const OWN_WIDTH_KEY = 'open-artifact:data:panel-width-own';
+const OWN_WIDTH_KEY = 'open-artifacts:data:panel-width-own';
 /** A press on the resize handle that moves less than this (px) along it is a click; past it, a drag. */
 export const RESIZE_DRAG_PX = 3;
 /** A click may drift this far (px) across the handle. */

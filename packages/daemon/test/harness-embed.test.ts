@@ -25,7 +25,7 @@ import {
   type ShellEventParams,
   type ToolCallResult,
   type ViewContextEvent,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { EmbedViews, MAX_QUEUED, embedOrigins, hostCommandOf, localArtifactIdOf, shellEventOf, type ViewSink } from '../src/harness-embed.ts';
@@ -146,16 +146,16 @@ test('tickets: commands of another connection are refused; commands before the S
     const owner = conn();
     const other = conn();
     const { view } = views.issue(owner, { session: null, artifactId: 'art_one', shellUrl: SHELL });
-    assert.throws(() => views.command(other, { view, command: { openArtifact: 'goto', hash: '#x' } }), /No such view of this connection/);
-    assert.throws(() => views.command(owner, { view, command: { openArtifact: 'eval', code: '1' } }), /host_hello or goto/);
-    for (let i = 0; i < MAX_QUEUED + 5; i++) views.command(owner, { view, command: { openArtifact: 'goto', hash: `#${i}` } });
-    views.command(owner, { view, command: { openArtifact: 'host_hello', caps: { sessions: true, evil: true }, agentName: 'A', script: 'x' } });
+    assert.throws(() => views.command(other, { view, command: { openArtifacts: 'goto', hash: '#x' } }), /No such view of this connection/);
+    assert.throws(() => views.command(owner, { view, command: { openArtifacts: 'eval', code: '1' } }), /host_hello or goto/);
+    for (let i = 0; i < MAX_QUEUED + 5; i++) views.command(owner, { view, command: { openArtifacts: 'goto', hash: `#${i}` } });
+    views.command(owner, { view, command: { openArtifacts: 'host_hello', caps: { sessions: true, evil: true }, agentName: 'A', script: 'x' } });
     const s = sink();
     views.claim(view!, 'art_one', null, s);
     assert.equal(s.got.length, MAX_QUEUED, 'the queue keeps the newest commands');
-    assert.deepEqual(s.got.at(-1), { openArtifact: 'host_hello', caps: { sessions: true }, agentName: 'A' }, 'commands are reduced to their fields');
-    views.command(owner, { view, command: { openArtifact: 'goto', hash: '#live' } });
-    assert.deepEqual(s.got.at(-1), { openArtifact: 'goto', hash: '#live' });
+    assert.deepEqual(s.got.at(-1), { openArtifacts: 'host_hello', caps: { sessions: true }, agentName: 'A' }, 'commands are reduced to their fields');
+    views.command(owner, { view, command: { openArtifacts: 'goto', hash: '#live' } });
+    assert.deepEqual(s.got.at(-1), { openArtifacts: 'goto', hash: '#live' });
   } finally {
     views.close();
   }
@@ -178,7 +178,7 @@ test('tickets: expire unclaimed; a view whose Shell left expires after the grace
     assert.equal(views.size, 1, 'a connected view does not expire');
     views.detach(view!, s);
     now += 501;
-    assert.throws(() => views.event(view!, key, { openArtifact: 'close' }), /No such view/, 'events after the grace are refused');
+    assert.throws(() => views.event(view!, key, { openArtifacts: 'close' }), /No such view/, 'events after the grace are refused');
     assert.throws(() => views.claim(view!, 'art_one', key, sink()), /No such view/, 'gone after the grace');
 
     const stale = views.issue(c, { session: null, artifactId: 'art_one', shellUrl: SHELL }).view!;
@@ -204,19 +204,21 @@ test('view events: what the Shell says goes to its adapter as shell.event, reduc
   try {
     const c = conn();
     const { view } = views.issue(c, { session: 'sess', artifactId: 'art_one', shellUrl: SHELL });
-    assert.throws(() => views.event(view!, '', { openArtifact: 'close' }), /No such view/, 'nothing before the claim');
+    assert.throws(() => views.event(view!, '', { openArtifacts: 'close' }), /No such view/, 'nothing before the claim');
     const { key } = views.claim(view!, 'art_one', null, sink());
-    assert.throws(() => views.event(view!, 'nope', { openArtifact: 'close' }), /No such view/);
-    assert.throws(() => views.event(view!, key, { openArtifact: 'run', code: 'x' }), /a Shell message/);
-    assert.throws(() => views.event(view!, key, { openArtifact: 'open_external', url: 'javascript:alert(1)' }), /a Shell message/);
-    views.event(view!, key, { openArtifact: 'new_session', prompt: 'x'.repeat(MAX_HOST_TEXT + 50), artifact: 'a', extra: 1 });
+    assert.throws(() => views.event(view!, 'nope', { openArtifacts: 'close' }), /No such view/);
+    assert.throws(() => views.event(view!, key, { openArtifacts: 'run', code: 'x' }), /a Shell message/);
+    assert.throws(() => views.event(view!, key, { openArtifacts: 'open_external', url: 'javascript:alert(1)' }), /a Shell message/);
+    views.event(view!, key, { openArtifacts: 'new_session', prompt: 'x'.repeat(MAX_HOST_TEXT + 50), artifact: 'a', extra: 1 });
     await new Promise((done) => setImmediate(done));
     assert.equal(c.calls.length, 1);
     const sent = c.calls[0]!.params as ShellEventParams;
     assert.equal(c.calls[0]!.method, 'shell.event');
     assert.equal(sent.view, view);
     assert.equal(sent.session, 'sess');
-    assert.deepEqual(Object.keys(sent.event), ['openArtifact', 'prompt', 'artifact']);
+    // `openArtifact` too: an adapter on an older harness-kit reads the envelope under that key.
+    assert.deepEqual(Object.keys(sent.event), ['openArtifacts', 'prompt', 'artifact', 'openArtifact']);
+    assert.equal((sent.event as { openArtifact?: string }).openArtifact, 'new_session');
     assert.equal((sent.event as { prompt: string }).prompt.length, MAX_HOST_TEXT);
   } finally {
     views.close();
@@ -225,29 +227,29 @@ test('view events: what the Shell says goes to its adapter as shell.event, reduc
 
 test('message shapes: destinations capped, theme checked, non-messages dropped', () => {
   const many = Array.from({ length: MAX_HOST_DESTINATIONS + 4 }, (_, i) => ({ id: `d${i}`, label: `Dest ${i}` }));
-  const hello = hostCommandOf({ openArtifact: 'host_hello', caps: {}, destinations: [...many, { id: '', label: 'x' }], theme: { scheme: 'dark', accent: 'red' } });
-  assert.ok(hello && hello.openArtifact === 'host_hello');
+  const hello = hostCommandOf({ openArtifacts: 'host_hello', caps: {}, destinations: [...many, { id: '', label: 'x' }], theme: { scheme: 'dark', accent: 'red' } });
+  assert.ok(hello && hello.openArtifacts === 'host_hello');
   assert.equal(hello.destinations!.length, MAX_HOST_DESTINATIONS);
   assert.deepEqual(hello.theme, { scheme: 'dark' }, 'an accent that is not #rrggbb is left out');
-  assert.equal(hostCommandOf({ openArtifact: 'goto', hash: '' }), null);
-  assert.equal(shellEventOf({ openArtifact: 'saved_file', path: '' }), null);
-  assert.deepEqual(shellEventOf({ openArtifact: 'saved_file', path: '/Users/me/Downloads/deck.pdf' }), { openArtifact: 'saved_file', path: '/Users/me/Downloads/deck.pdf' });
+  assert.equal(hostCommandOf({ openArtifacts: 'goto', hash: '' }), null);
+  assert.equal(shellEventOf({ openArtifacts: 'saved_file', path: '' }), null);
+  assert.deepEqual(shellEventOf({ openArtifacts: 'saved_file', path: '/Users/me/Downloads/deck.pdf' }), { openArtifacts: 'saved_file', path: '/Users/me/Downloads/deck.pdf' });
 });
 
 test('message shapes: saved carries a known save state (or null) and leaveLosesWork, else it is dropped', () => {
-  assert.deepEqual(shellEventOf({ openArtifact: 'saved', state: 'saving', leaveLosesWork: true, extra: 1 }), { openArtifact: 'saved', state: 'saving', leaveLosesWork: true });
-  assert.deepEqual(shellEventOf({ openArtifact: 'saved', state: null }), { openArtifact: 'saved', state: null, leaveLosesWork: false });
-  assert.deepEqual(shellEventOf({ openArtifact: 'saved', leaveLosesWork: 'yes' }), { openArtifact: 'saved', state: null, leaveLosesWork: false }, 'only true is true');
-  assert.equal(shellEventOf({ openArtifact: 'saved', state: 'lost' }), null, 'an unknown state');
-  assert.equal(shellEventOf({ openArtifact: 'saved', state: 3 }), null);
-  assert.equal(shellEventOf({ openArtifact: 'some_future_message' }), null, 'a message a reader does not know is dropped: how an older host takes saved');
-  assert.deepEqual(hostCommandOf({ openArtifact: 'host_hello', caps: { switcher: true, toolbar: 'yes' } }), { openArtifact: 'host_hello', caps: { switcher: true } });
+  assert.deepEqual(shellEventOf({ openArtifacts: 'saved', state: 'saving', leaveLosesWork: true, extra: 1 }), { openArtifacts: 'saved', state: 'saving', leaveLosesWork: true });
+  assert.deepEqual(shellEventOf({ openArtifacts: 'saved', state: null }), { openArtifacts: 'saved', state: null, leaveLosesWork: false });
+  assert.deepEqual(shellEventOf({ openArtifacts: 'saved', leaveLosesWork: 'yes' }), { openArtifacts: 'saved', state: null, leaveLosesWork: false }, 'only true is true');
+  assert.equal(shellEventOf({ openArtifacts: 'saved', state: 'lost' }), null, 'an unknown state');
+  assert.equal(shellEventOf({ openArtifacts: 'saved', state: 3 }), null);
+  assert.equal(shellEventOf({ openArtifacts: 'some_future_message' }), null, 'a message a reader does not know is dropped: how an older host takes saved');
+  assert.deepEqual(hostCommandOf({ openArtifacts: 'host_hello', caps: { switcher: true, toolbar: 'yes' } }), { openArtifacts: 'host_hello', caps: { switcher: true } });
 });
 
-test('localArtifactIdOf: open-artifact:// and the daemon\'s own /a/<id> only', () => {
+test('localArtifactIdOf: open-artifacts:// and the daemon\'s own /a/<id> only', () => {
   const hosts = ['127.0.0.1:4800', 'localhost:4800', '[::1]:4800'];
   const id = 'art_0123456789';
-  assert.equal(localArtifactIdOf(`open-artifact://artifact/${id}`, hosts), id);
+  assert.equal(localArtifactIdOf(`open-artifacts://artifact/${id}`, hosts), id);
   assert.equal(localArtifactIdOf(id, hosts), id, 'a bare id, as artifactIdOf reads it');
   assert.equal(localArtifactIdOf(`http://127.0.0.1:4800/a/${id}`, hosts), id);
   assert.equal(localArtifactIdOf(`http://localhost:4800/a/${id}/?oa_view=x#s2`, hosts), id, 'query and fragment are ignored');
@@ -279,21 +281,21 @@ test('view.open: no session; a ticket for a top-level view, the plain Shell for 
     views.setArtifacts({ hosts: () => ['127.0.0.1:4800'], artifact: (x) => (x === id ? { title: 'Deck', view_url: `http://127.0.0.1:4800/a/${x}` } : null) });
     const c = conn();
     const opened = views.open(c, { url: `http://127.0.0.1:4800/a/${id}` });
-    assert.equal(opened.url, `open-artifact://artifact/${id}`);
+    assert.equal(opened.url, `open-artifacts://artifact/${id}`);
     assert.equal(opened.view_url, `http://127.0.0.1:4800/a/${id}`);
     assert.equal(opened.title, 'Deck');
     assert.ok(opened.view);
     assert.equal(opened.embed_url, `http://127.0.0.1:4800/a/${id}?oa_view=${opened.view}`);
     assert.equal(views.claim(opened.view!, id, null, sink()).session, null, 'the view belongs to no session');
 
-    const framed = views.open(conn({ open: { embed: 'frame', origins: [] } }), { url: `open-artifact://artifact/${id}` });
-    assert.deepEqual(framed, { url: `open-artifact://artifact/${id}`, view_url: `http://127.0.0.1:4800/a/${id}`, title: 'Deck', embed_url: `http://127.0.0.1:4800/a/${id}` });
+    const framed = views.open(conn({ open: { embed: 'frame', origins: [] } }), { url: `open-artifacts://artifact/${id}` });
+    assert.deepEqual(framed, { url: `open-artifacts://artifact/${id}`, view_url: `http://127.0.0.1:4800/a/${id}`, title: 'Deck', embed_url: `http://127.0.0.1:4800/a/${id}` });
 
     assert.throws(() => views.open(c, { url: `https://evil.example/a/${id}` }), /one of this daemon's artifacts/);
     assert.throws(() => views.open(c, { url: `http://127.0.0.1:4801/a/${id}` }), /one of this daemon's artifacts/);
     assert.throws(() => views.open(c, { url: 'http://127.0.0.1:4800/a/%E0%A4%A' }), /one of this daemon's artifacts/);
     assert.throws(() => views.open(c, {}), /one of this daemon's artifacts/);
-    assert.throws(() => views.open(c, { url: 'open-artifact://artifact/art_9999999999' }), /No artifact/);
+    assert.throws(() => views.open(c, { url: 'open-artifacts://artifact/art_9999999999' }), /No artifact/);
   } finally {
     views.close();
   }
@@ -313,9 +315,9 @@ test('ViewContexts: owner only; nulls without a context action; changed; events 
     context: async (r) => (r.id === 'art_aaaaaaaaaa' ? { at: '2026-01-03T00:00:00.000Z', context: { slide: 2 }, note: 'x' } : null),
   });
   try {
-    assert.deepEqual(await contexts.read('open-artifact://artifact/art_aaaaaaaaaa', owner), { at: '2026-01-03T00:00:00.000Z', context: { slide: 2 }, changed: true });
-    assert.deepEqual(await contexts.read('open-artifact://artifact/art_bbbbbbbbbb', owner), { at: null, context: null, changed: false });
-    await assert.rejects(contexts.read('open-artifact://artifact/art_aaaaaaaaaa', { ...owner, session: 'two' }), /Only the session that owns/);
+    assert.deepEqual(await contexts.read('open-artifacts://artifact/art_aaaaaaaaaa', owner), { at: '2026-01-03T00:00:00.000Z', context: { slide: 2 }, changed: true });
+    assert.deepEqual(await contexts.read('open-artifacts://artifact/art_bbbbbbbbbb', owner), { at: null, context: null, changed: false });
+    await assert.rejects(contexts.read('open-artifacts://artifact/art_aaaaaaaaaa', { ...owner, session: 'two' }), /Only the session that owns/);
 
     contexts.noted('art_aaaaaaaaaa', '2026-01-03T00:00:01.000Z');
     assert.equal(events.length, 1, 'the first change goes at once');
@@ -325,7 +327,7 @@ test('ViewContexts: owner only; nulls without a context action; changed; events 
     assert.equal(events.length, 2, 'another artifact is not held back');
     now += CONTEXT_EVENT_MS;
     await until(() => events.length === 3, 3000);
-    assert.deepEqual(events[2], { type: 'view/context', url: 'open-artifact://artifact/art_aaaaaaaaaa', id: 'art_aaaaaaaaaa', at: '2026-01-03T00:00:03.000Z' });
+    assert.deepEqual(events[2], { type: 'view/context', url: 'open-artifacts://artifact/art_aaaaaaaaaa', id: 'art_aaaaaaaaaa', at: '2026-01-03T00:00:03.000Z' });
   } finally {
     contexts.close();
   }
@@ -341,7 +343,7 @@ let stubPort = 0;
 const contextCalls: unknown[] = [];
 
 function addType(id: string, files: Record<string, string>): void {
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, id);
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, id);
   mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
 }
@@ -354,8 +356,8 @@ function startStub(): Promise<number> {
     req.on('end', () => {
       const path = new URL(req.url ?? '/', 'http://x').pathname;
       const send = (status: number, body: unknown): void => void res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-      if (path === '/ctx/__open-artifact/actions' && req.method === 'GET') return send(200, { actions: [{ name: 'context', title: 'Context', effect: 'read' }] });
-      if (path === '/ctx/__open-artifact/actions/context' && req.method === 'POST') {
+      if (path === '/ctx/__open-artifacts/actions' && req.method === 'GET') return send(200, { actions: [{ name: 'context', title: 'Context', effect: 'read' }] });
+      if (path === '/ctx/__open-artifacts/actions/context' && req.method === 'POST') {
         contextCalls.push(JSON.parse(raw));
         return send(200, { at: '2026-05-01T10:00:00.000Z', context: { selection: 'B2:C4' }, note: 'what the person has selected' });
       }
@@ -408,17 +410,17 @@ before(async () => {
       'artifact-type.json': JSON.stringify({ name: 'srvtype', description: 'A local server type.', entry: { start: { command: process.execPath, args: ['server.mjs'] }, open: true } }),
       'server.mjs': `import { createServer } from 'node:http';
 const server = createServer((req, res) => {
-  if (req.url.startsWith('/__open-artifact/health')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifact":1,"type":"srvtype"}');
-  if (req.url.startsWith('/__open-artifact/open')) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ url: 'http://127.0.0.1:' + server.address().port + '/page' }));
+  if (req.url.startsWith('/__open-artifacts/health')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifacts":1,"type":"srvtype"}');
+  if (req.url.startsWith('/__open-artifacts/open')) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ url: 'http://127.0.0.1:' + server.address().port + '/page' }));
   res.writeHead(404).end();
 });
-server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ openArtifact: 'ready', url: 'http://127.0.0.1:' + server.address().port })));
+server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ openArtifacts: 'ready', url: 'http://127.0.0.1:' + server.address().port })));
 `,
     },
   );
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   writeFileSync(join(shellDir, 'index.html'), '<!doctype html><title>shell</title>');
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -428,7 +430,7 @@ after(() => {
 });
 
 async function create(type: string, caller: { harness: string; session: string; workspace: string }): Promise<string> {
-  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifact://type/${type}`, title: `A ${type}` }, caller });
+  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifacts://type/${type}`, title: `A ${type}` }, caller });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   return artifactIdOf(String(made.url))!;
 }
@@ -440,12 +442,12 @@ test('origins: a URL entry on the web is remote; a server starting and stopping 
     assert.equal(answer.origins[0], state.url);
     assert.ok(answer.entries.some((e) => e.kind === 'url' && e.type === 'fartype' && e.origin === 'https://types.example.com' && e.remote === true));
     assert.ok(answer.entries.some((e) => e.kind === 'url' && e.type === 'ctxtype' && e.remote === false));
-    const http = (await (await fetch(`${state.url}/api/open-artifact.embed`)).json()) as EmbedResponse;
+    const http = (await (await fetch(`${state.url}/api/open-artifacts.embed`)).json()) as EmbedResponse;
     assert.deepEqual(http.origins, answer.origins);
     assert.deepEqual(http.hosts, ['app://origins-app'], 'the declared host origins come along');
 
     // A local server starts: its origin comes, and goes when it stops.
-    const id = await create('srvtype', { harness: 'origins-app', session: 'o1', workspace: tempDir('open-artifact-ws-') });
+    const id = await create('srvtype', { harness: 'origins-app', session: 'o1', workspace: tempDir('open-artifacts-ws-') });
     await daemon.openPage(daemon.store.require(id));
     const started = await until(() => host.events.find((e): e is EmbedOriginsEvent => e.type === 'embed/origins' && e.entries.some((x) => x.kind === 'server' && x.type === 'srvtype')), 10_000);
     const origin = started.entries.find((x) => x.type === 'srvtype')!.origin!;
@@ -464,9 +466,9 @@ test('origins: a URL entry on the web is remote; a server starting and stopping 
 });
 
 test('type servers: types.servers lists the running ones; types.restart stops one (403 from an agent or another origin); it comes back', async () => {
-  const id = await create('srvtype', { harness: 'servers-app', session: 'r1', workspace: tempDir('open-artifact-ws-') });
+  const id = await create('srvtype', { harness: 'servers-app', session: 'r1', workspace: tempDir('open-artifacts-ws-') });
   await daemon.openPage(daemon.store.require(id));
-  const list = async () => ((await (await fetch(`${state.url}/api/open-artifact.types.servers`)).json()) as { servers: Array<{ type: string; state: string; url?: string; pid?: number }> }).servers;
+  const list = async () => ((await (await fetch(`${state.url}/api/open-artifacts.types.servers`)).json()) as { servers: Array<{ type: string; state: string; url?: string; pid?: number }> }).servers;
   const running = (await list()).find((s) => s.type === 'srvtype');
   assert.ok(running, 'the server is listed');
   assert.equal(running.state, 'running');
@@ -474,14 +476,14 @@ test('type servers: types.servers lists the running ones; types.restart stops on
   assert.ok(running.pid);
 
   const restart = (headers: Record<string, string>) =>
-    fetch(`${state.url}/api/open-artifact.types.restart`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ id: 'srvtype' }) });
-  const agent = await restart({ authorization: `Bearer ${state.token}`, 'x-open-artifact-agent': 'codex session t-1' });
+    fetch(`${state.url}/api/open-artifacts.types.restart`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ id: 'srvtype' }) });
+  const agent = await restart({ authorization: `Bearer ${state.token}`, 'x-open-artifacts-agent': 'codex session t-1' });
   assert.equal(agent.status, 403, 'from inside an agent session');
   assert.equal(((await agent.json()) as { code: string }).code, 'not_granted');
   const foreign = await restart({ authorization: `Bearer ${state.token}`, origin: 'http://srv.frame.localhost:1' });
   assert.equal(foreign.status, 403, 'from a page of another origin, even with the token');
   assert.equal((await list()).some((s) => s.type === 'srvtype'), true, 'still running');
-  assert.equal((await fetch(`${state.url}/api/open-artifact.types.restart?id=srvtype`)).status, 405, 'a POST');
+  assert.equal((await fetch(`${state.url}/api/open-artifacts.types.restart?id=srvtype`)).status, 405, 'a POST');
 
   const done = await restart({ origin: state.url });
   assert.equal(done.status, 200);
@@ -498,11 +500,11 @@ test('type servers: types.servers lists the running ones; types.restart stops on
 });
 
 test("view.context: answered by a URL-entry type's context action, owner only; the type's report sends view/context", async () => {
-  const workspace = tempDir('open-artifact-ws-');
+  const workspace = tempDir('open-artifacts-ws-');
   const host = await adapter('ctx-app');
   try {
     const id = await create('ctxtype', { harness: 'ctx-app', session: 'c1', workspace });
-    const url = `open-artifact://artifact/${id}`;
+    const url = `open-artifacts://artifact/${id}`;
     const read = await host.call('view.context', { url, session: 'c1', workspace });
     assert.equal(read.error, undefined, JSON.stringify(read.error));
     assert.deepEqual(read.result, { at: '2026-05-01T10:00:00.000Z', context: { selection: 'B2:C4' }, changed: false });
@@ -512,11 +514,11 @@ test("view.context: answered by a URL-entry type's context action, owner only; t
 
     // A type without a context action: nulls.
     const far = await create('neartype', { harness: 'ctx-app', session: 'c1', workspace });
-    const none = await host.call('view.context', { url: `open-artifact://artifact/${far}`, session: 'c1', workspace });
+    const none = await host.call('view.context', { url: `open-artifacts://artifact/${far}`, session: 'c1', workspace });
     assert.deepEqual(none.result, { at: null, context: null, changed: false });
 
     // The type server reports a change: subscribed adapters hear of it.
-    const response = await fetch(`${state.url}/api/open-artifact.type.context`, {
+    const response = await fetch(`${state.url}/api/open-artifacts.type.context`, {
       method: 'POST',
       headers: { authorization: `Bearer ${daemon.typeToken('ctxtype')}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, at: '2026-05-01T10:00:05.000Z' }),
@@ -530,13 +532,13 @@ test("view.context: answered by a URL-entry type's context action, owner only; t
 });
 
 test('top-level views over the daemon: host.open carries a ticket; the Shell claims it once; events and commands flow', async () => {
-  const workspace = tempDir('open-artifact-ws-');
+  const workspace = tempDir('open-artifacts-ws-');
   const host = await adapter('view-app', { open: { embed: 'view', origins: [] } });
   const other = await adapter('view-other', { open: { embed: 'view', origins: [] } });
   try {
     await host.call('session.attach', { session: 'v1', workspace });
     const id = await create('neartype', { harness: 'view-app', session: 'v1', workspace });
-    await fetch(`${state.url}/api/open-artifact.artifacts.open`, { method: 'POST', headers: { 'content-type': 'application/json', origin: state.url }, body: JSON.stringify({ id }) });
+    await fetch(`${state.url}/api/open-artifacts.artifacts.open`, { method: 'POST', headers: { 'content-type': 'application/json', origin: state.url }, body: JSON.stringify({ id }) });
     const open = await until(() => host.calls.find((c) => c.method === 'host.open'), 5000);
     const view = open.params.view as string;
     assert.ok(view);
@@ -544,16 +546,16 @@ test('top-level views over the daemon: host.open carries a ticket; the Shell cla
     assert.deepEqual(open.params.remote, { type: 'neartype', origins: [`http://0.0.0.0:${stubPort}`] }, 'a remote type: where its page comes from');
 
     // A command before the Shell connects waits.
-    assert.equal((await host.call('shell.command', { view, command: { openArtifact: 'goto', hash: '#s2' } })).result.ok, true);
-    const stolen = await other.call('shell.command', { view, command: { openArtifact: 'goto', hash: '#x' } });
+    assert.equal((await host.call('shell.command', { view, command: { openArtifacts: 'goto', hash: '#s2' } })).result.ok, true);
+    const stolen = await other.call('shell.command', { view, command: { openArtifacts: 'goto', hash: '#x' } });
     assert.equal(stolen.error?.data?.code, 'not_found', "another connection cannot use the ticket");
 
     // A page of another origin cannot claim it.
-    const foreign = await fetch(`${state.url}/api/open-artifact.view?view=${view}&id=${id}`, { headers: { origin: 'https://evil.example' } });
+    const foreign = await fetch(`${state.url}/api/open-artifacts.view?view=${view}&id=${id}`, { headers: { origin: 'https://evil.example' } });
     assert.equal(foreign.status, 403);
 
     const controller = new AbortController();
-    const stream = await fetch(`${state.url}/api/open-artifact.view?view=${view}&id=${id}`, { signal: controller.signal });
+    const stream = await fetch(`${state.url}/api/open-artifacts.view?view=${view}&id=${id}`, { signal: controller.signal });
     assert.equal(stream.status, 200);
     const reader = stream.body!.getReader();
     let text = '';
@@ -564,17 +566,17 @@ test('top-level views over the daemon: host.open carries a ticket; the Shell cla
     }, 5000);
     const key = JSON.parse(/event: view\ndata: (.*)\n/.exec(text)![1]!).key as string;
     assert.ok(key);
-    const again = await fetch(`${state.url}/api/open-artifact.view?view=${view}&id=${id}`);
+    const again = await fetch(`${state.url}/api/open-artifacts.view?view=${view}&id=${id}`);
     assert.equal(again.status, 404, 'the ticket is used once');
 
-    const post = await fetch(`${state.url}/api/open-artifact.view`, {
+    const post = await fetch(`${state.url}/api/open-artifacts.view`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: state.url },
-      body: JSON.stringify({ view, key, event: { openArtifact: 'place', artifact: `open-artifact://artifact/${id}`, hash: '#s3' } }),
+      body: JSON.stringify({ view, key, event: { openArtifacts: 'place', artifact: `open-artifacts://artifact/${id}`, hash: '#s3' } }),
     });
     assert.equal(post.status, 200);
     const event = await until(() => host.calls.find((c) => c.method === 'shell.event'), 3000);
-    assert.deepEqual(event.params, { view, session: 'v1', event: { openArtifact: 'place', artifact: `open-artifact://artifact/${id}`, hash: '#s3' } });
+    assert.deepEqual(event.params, { view, session: 'v1', event: { openArtifacts: 'place', openArtifact: 'place', artifact: `open-artifacts://artifact/${id}`, hash: '#s3' } });
     controller.abort();
   } finally {
     host.close();
@@ -585,11 +587,11 @@ test('top-level views over the daemon: host.open carries a ticket; the Shell cla
 // 2026-11-26: every view held an event stream, and a browser opens six HTTP connections to one host: the seventh
 // tab of an app waited for its page. The Shell claims its view over a WebSocket instead.
 test('top-level views over a WebSocket: the claim and the commands come down it; a page of another origin and a used ticket are refused', async () => {
-  const workspace = tempDir('open-artifact-ws-');
+  const workspace = tempDir('open-artifacts-ws-');
   const host = await adapter('socket-app', { open: { embed: 'view', origins: [] } });
   /** A socket to the view route; its messages, and how it ended (`opened`: whether the upgrade was taken). */
   const connect = (query: string, origin: string) => {
-    const ws = new WebSocket(`${state.url.replace(/^http/, 'ws')}/api/open-artifact.view?${query}`, { headers: { origin } } as unknown as string[]);
+    const ws = new WebSocket(`${state.url.replace(/^http/, 'ws')}/api/open-artifacts.view?${query}`, { headers: { origin } } as unknown as string[]);
     const got: Array<{ type: string; key?: string; command?: unknown }> = [];
     const ended = new Promise<{ opened: boolean }>((done) => {
       let opened = false;
@@ -608,7 +610,7 @@ test('top-level views over a WebSocket: the claim and the commands come down it;
     const opened = await host.call('view.open', { url: `${state.url}/a/${id}` });
     const view = opened.result.view as string;
     assert.ok(view, JSON.stringify(opened));
-    assert.equal((await host.call('shell.command', { view, command: { openArtifact: 'goto', hash: '#early' } })).result.ok, true);
+    assert.equal((await host.call('shell.command', { view, command: { openArtifacts: 'goto', hash: '#early' } })).result.ok, true);
 
     const foreign = connect(`view=${view}&id=${id}`, 'https://evil.example');
     assert.deepEqual(await foreign.ended, { opened: false }, 'a page of another origin claims nothing');
@@ -617,10 +619,10 @@ test('top-level views over a WebSocket: the claim and the commands come down it;
     await until(() => shell.got.length >= 2, 5000);
     assert.equal(shell.got[0]!.type, 'view');
     assert.ok(shell.got[0]!.key);
-    assert.deepEqual(shell.got[1], { type: 'command', command: { openArtifact: 'goto', hash: '#early' } }, 'a command sent before the claim');
-    assert.equal((await host.call('shell.command', { view, command: { openArtifact: 'goto', hash: '#later' } })).result.ok, true);
+    assert.deepEqual(shell.got[1], { type: 'command', command: { openArtifacts: 'goto', hash: '#early' } }, 'a command sent before the claim');
+    assert.equal((await host.call('shell.command', { view, command: { openArtifacts: 'goto', hash: '#later' } })).result.ok, true);
     await until(() => shell.got.length >= 3, 5000);
-    assert.deepEqual(shell.got[2], { type: 'command', command: { openArtifact: 'goto', hash: '#later' } });
+    assert.deepEqual(shell.got[2], { type: 'command', command: { openArtifacts: 'goto', hash: '#later' } });
 
     const again = connect(`view=${view}&id=${id}`, state.url);
     assert.deepEqual(await again.ended, { opened: false }, 'the ticket is used once');
@@ -637,7 +639,7 @@ test('top-level views over a WebSocket: the claim and the commands come down it;
 });
 
 test('view.open over the daemon: a ticket with no session and no tool call; the Shell claims it; others refused', async () => {
-  const workspace = tempDir('open-artifact-ws-');
+  const workspace = tempDir('open-artifacts-ws-');
   const host = await adapter('pick-app', { open: { embed: 'view', origins: [] } });
   try {
     const id = await create('neartype', { harness: 'someone-else', session: 'x1', workspace });
@@ -646,14 +648,14 @@ test('view.open over the daemon: a ticket with no session and no tool call; the 
     assert.equal(opened.error, undefined, JSON.stringify(opened.error));
     const view = opened.result.view as string;
     assert.ok(view);
-    assert.equal(opened.result.url, `open-artifact://artifact/${id}`);
+    assert.equal(opened.result.url, `open-artifacts://artifact/${id}`);
     assert.equal(opened.result.title, 'A neartype');
     assert.equal(opened.result.embed_url, `${state.url}/a/${id}?oa_view=${view}`);
     assert.deepEqual(opened.result.remote, { type: 'neartype', origins: [`http://0.0.0.0:${stubPort}`] });
     assert.equal(host.calls.length, before, 'no host.open: the host asked for it');
 
     const controller = new AbortController();
-    const stream = await fetch(`${state.url}/api/open-artifact.view?view=${view}&id=${id}`, { signal: controller.signal });
+    const stream = await fetch(`${state.url}/api/open-artifacts.view?view=${view}&id=${id}`, { signal: controller.signal });
     assert.equal(stream.status, 200, 'the Shell claims it as any view');
     controller.abort();
 
@@ -661,7 +663,7 @@ test('view.open over the daemon: a ticket with no session and no tool call; the 
     assert.equal(foreign.error?.data?.code, 'invalid_argument');
     const page = await host.call('view.open', { url: `${state.url}/a/${id}/page` });
     assert.equal(page.error?.data?.code, 'invalid_argument');
-    const missing = await host.call('view.open', { url: 'open-artifact://artifact/art_zzzzzzzzzz' });
+    const missing = await host.call('view.open', { url: 'open-artifacts://artifact/art_zzzzzzzzzz' });
     assert.equal(missing.error?.data?.code, 'not_found');
   } finally {
     host.close();

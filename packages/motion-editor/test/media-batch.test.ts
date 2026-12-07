@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SCENES, addedMediaRequest, addedMediaWords, placeMediaInRoom, type AddVideoFilm } from '@open-artifact/motion-core';
+import { MAX_SCENES, addedMediaRequest, addedMediaWords, placeMediaInRoom, type AddVideoFilm } from '@openartifactsai/motion-core';
 import { addedSummary, fitRows, isReady, moveRowUp, rowAside, rowLine, rowRoom, type ListedFile } from '../src/clips/batch-list.ts';
 import * as words from '../src/clips/words.ts';
 import * as captionWords from '../src/captions/words.ts';

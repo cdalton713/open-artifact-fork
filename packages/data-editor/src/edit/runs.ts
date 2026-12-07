@@ -4,7 +4,7 @@
  * controls) whole, normalize links, and restore the spaces around atoms.
  */
 
-import { FIELD_ATTRIBUTE, SOURCE_ATTRIBUTE } from '@open-artifact/data-core';
+import { FIELD_ATTRIBUTE, SOURCE_ATTRIBUTE } from '@openartifactsai/data-core';
 import { DRAW_ATTRIBUTE } from '../page/draw.ts';
 
 /** `[href, target, rel]` as written on a link; null removes that attribute. */

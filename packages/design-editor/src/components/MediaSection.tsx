@@ -12,8 +12,8 @@
 
 import { Crop, Pause, Play, RotateCcw, Upload } from 'lucide-react';
 import { useRef } from 'react';
-import { attributeValue, elementPath } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { attributeValue, elementPath } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { useView } from '../state/view.ts';
 import { useDocument } from '../state/document.ts';
 import { templateOf } from '../services/agent.ts';

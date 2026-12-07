@@ -3,7 +3,7 @@ import { Icon } from '../../kit/icon.tsx';
 import { Tooltip, TooltipGroup } from '../../kit/tooltip.tsx';
 import { Button } from '../../kit/button.tsx';
 import * as React from 'react';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { ListedSheet, ViewOnlyBecause } from '../../view/page-view.ts';
 import type { SheetController } from '../../state/controller.ts';
 import type { PageEvent } from '../../state/event-reducer.ts';

@@ -7,7 +7,7 @@
  */
 
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { ADDRESS_CLOSED, ADDRESS_CLOSED_UNSAVED, cardTabTarget } from '../lib/card-exit.ts';
 import { cardExit } from '../services/card-exit.ts';
 import { announce } from '../services/announce.ts';

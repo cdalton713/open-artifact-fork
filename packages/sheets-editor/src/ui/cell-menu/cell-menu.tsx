@@ -4,7 +4,7 @@ import { Menu } from '../../kit/menu.tsx';
 import type { TouchGuardKey } from '../../kit/touch-open-guard.ts';
 import type { IconName } from '../../kit/icon.tsx';
 import type { PopupFinalFocus } from '../../kit/popup-frame.tsx';
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { MenuCommand, RememberedCommand, SearchableCommand } from '../search-menu/matching.ts';
 import type { CommandsUnderHeading } from '../search-menu/command-groups.ts';
 import type { ColumnToSortByChosen, FigureChosen, GroupLevelChosen, SheetChange } from '../../state/event-reducer.ts';

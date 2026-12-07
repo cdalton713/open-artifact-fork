@@ -5,7 +5,7 @@
  * said and shown.
  */
 
-import { DRAWING_STYLES, drawingPlacement, type ImageCrop, type LayerBox } from '@open-artifact/whiteboard-core';
+import { DRAWING_STYLES, drawingPlacement, type ImageCrop, type LayerBox } from '@openartifactsai/whiteboard-core';
 import type { SyncStatus } from '../state/board.ts';
 
 /** The drawing styles whose drawings offer their layers (all but `plain`). */

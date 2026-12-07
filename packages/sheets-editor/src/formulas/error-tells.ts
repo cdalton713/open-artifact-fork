@@ -1,4 +1,4 @@
-import type { CauseCell, CauseOfError, CellAt, ErrorValue, SpillContents } from '@open-artifact/sheets-core';
+import type { CauseCell, CauseOfError, CellAt, ErrorValue, SpillContents } from '@openartifactsai/sheets-core';
 import type { ErrorTell } from '../messages/formula-errors.ts';
 import type { CauseOfErrorSaid, CellId, CellOnShow, ConnectedTableRead } from '../model/workbook.ts';
 import type { CellPosition } from '../selection/model.ts';

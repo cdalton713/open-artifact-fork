@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/model-gateway`: runs a page's `sample` calls against a model source. It uses only web platform APIs
+ * `@openartifactsai/model-gateway`: runs a page's `sample` calls against a model source. It uses only web platform APIs
  * (`fetch`, `AbortSignal`, `ReadableStream`, `TextDecoder`, `crypto.subtle`), so the same code serves the local daemon
  * and a browser or edge host.
  */

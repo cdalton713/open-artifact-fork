@@ -12,7 +12,7 @@ import {
   type DatasetRun,
   type DatasetStatus,
   type Parameters,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 
 export interface DatasetsState {
   /** Every listed source's run by id (a calculation's from its inputs). */

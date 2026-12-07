@@ -398,7 +398,7 @@ import type { ProtectionChosen } from '../ui/protection-dialog.tsx';
 import type { DefaultAndLimitsChosen } from '../ui/defaults-and-limits-dialog.tsx';
 import type { CaretInEntryPlaced } from '../editor/entry-boxes.ts';
 import type { Person } from '../store/frames.ts';
-import type { CellWrittenFromAnInteractive } from '@open-artifact/sheets-core';
+import type { CellWrittenFromAnInteractive } from '@openartifactsai/sheets-core';
 import type { OwnViewShownAsApplied } from '../tables/filter-messages.ts';
 import type { PlaceOfLink } from '../shell/sheet-links.ts';
 import type { ColumnWentTo } from '../selection/move-table-columns.ts';
@@ -424,7 +424,7 @@ import type {
   CellAt,
   PastedTextIs,
   ValuesOfACopy,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type {
   ColumnId,
   ColumnOfATable,
@@ -441,8 +441,8 @@ import type {
   SortDirection,
   StepGivenUpAnswer,
   WentAlong,
-} from '@open-artifact/sheets-core';
-import type { StockKind } from '@open-artifact/sheets-core/stock-charts';
+} from '@openartifactsai/sheets-core';
+import type { StockKind } from '@openartifactsai/sheets-core/stock-charts';
 import type { CellId, PlacementOnGrid, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellPosition, CellSelection, SelectionPositions, SelectionToRead } from '../selection/model.ts';
 import type { CellFoundBy, GridPoint, GridScroll, LinesAxisName } from '../grid/geometry.ts';

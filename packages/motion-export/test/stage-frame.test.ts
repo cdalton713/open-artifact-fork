@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
 import { ExportCheckError, FrameRenderError, RasterDecodeError } from '../src/errors.ts';
 import type { FrameRequest, FrameSource, StageFrame } from '../src/frame-source.ts';
 import type { RasterHost } from '../src/raster/host.ts';

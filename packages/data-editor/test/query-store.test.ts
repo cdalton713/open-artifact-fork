@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Dataset, LoadResult, PollClock } from '@open-artifact/data-core';
+import type { Dataset, LoadResult, PollClock } from '@openartifactsai/data-core';
 import { createLiveDatasetStore } from '../src/data/query-store.ts';
 import { markFlaky } from '../src/data/retry.ts';
 

@@ -10,7 +10,7 @@
  * so it runs while the press still counts. Pure (the browser is `env`).
  */
 
-import { CLIPBOARD_ID, CLIPBOARD_TYPES, MAX_CLIPBOARD_BYTES } from '@open-artifact/protocol';
+import { CLIPBOARD_ID, CLIPBOARD_TYPES, MAX_CLIPBOARD_BYTES } from '@openartifactsai/protocol';
 
 /** The browser's clipboard. */
 export interface ClipboardEnv {

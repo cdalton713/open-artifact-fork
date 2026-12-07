@@ -1,4 +1,4 @@
-import type { Edit, TextThatNoCellShows } from '@open-artifact/sheets-core';
+import type { Edit, TextThatNoCellShows } from '@openartifactsai/sheets-core';
 import { checkAgentForFormulas } from '../from-words/offer.ts';
 import { findCellsHangingOn, areaTouchesHangingCells } from '../dependents.ts';
 import type { CellsHangingBySheet } from '../dependents.ts';

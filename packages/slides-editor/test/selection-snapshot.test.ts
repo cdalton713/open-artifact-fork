@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SlidesViewContext } from '@open-artifact/slides-core';
+import type { SlidesViewContext } from '@openartifactsai/slides-core';
 import { slidesSelectionSnapshot } from '../src/lib/selection-snapshot.ts';
 
 const context = (over: Partial<SlidesViewContext>): SlidesViewContext =>

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DocProject } from '@open-artifact/runtime/doc-api';
+import type { DocProject } from '@openartifactsai/runtime/doc-api';
 import { getDocs, useDocs } from '../src/app/store.ts';
-import { LEFT_UNSAVED_MAX_AGE_MS, type MarkStore, clearLeft, markKey, markLeft, wasLeft } from '../src/saving/left-unsaved.ts';
+import { LEFT_UNSAVED_MAX_AGE_MS, type MarkStore, clearLeft, markKey, markLeft, sessionMarks, wasLeft } from '../src/saving/left-unsaved.ts';
 import { dismissReloadNotice, useReloadNotice, watchLeftUnsaved } from '../src/saving/reload-notice.ts';
 
 /** A session storage in memory. */
@@ -42,6 +42,26 @@ describe('marks of edits left unsaved', () => {
     assert.equal(wasLeft(store, 'doc-1', 'old', now), false);
     assert.deepEqual(store.keys().sort(), [markKey('doc-1', 'new'), 'something.else'].sort());
     assert.equal(wasLeft(store, 'doc-1', 'new', now), true);
+  });
+
+  it('finds a mark a version from before the rename left (open-artifact.docs.left-unsaved.…)', () => {
+    const store = memory();
+    markLeft(store, 'doc-1', 'tab-a', now);
+    const [key] = store.keys();
+    const value = store.getItem(key!)!;
+    store.removeItem(key!);
+    store.setItem(key!.replace(/^open-artifacts\./, 'open-artifact.'), value);
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    Object.defineProperty(globalThis, 'sessionStorage', { value: store, configurable: true });
+    try {
+      const marks = sessionMarks();
+      assert.equal(marks, store);
+      assert.equal(wasLeft(marks, 'doc-1', 'tab-a', now + 1000), true);
+      assert.deepEqual(store.keys(), [key]);
+    } finally {
+      if (real) Object.defineProperty(globalThis, 'sessionStorage', real);
+      else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    }
   });
 
   it('keeps quiet without storage, or with storage that throws', () => {

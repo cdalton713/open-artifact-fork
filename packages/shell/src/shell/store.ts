@@ -5,9 +5,10 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareView, ShellBoot, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@open-artifact/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
 import type { DataPublishInfo } from '../lib/api.ts';
 import type { CloudInfo, ConnectStart, RemoteInfo } from '../lib/publish.ts';
+import type { FailureAction } from '../lib/share-targets.ts';
 import { withAsk, withoutAsks } from './grant.ts';
 import { hasExportTab, normalizeReport, type HostInfo, type SentMessage } from './model.ts';
 import { noticeOnEvent, type UsageNotice } from './usage.ts';
@@ -15,6 +16,8 @@ import { bootAsKept } from './snapshot.ts';
 
 /** Which tab of the Share panel shows. */
 export type ShareTab = 'share' | 'export';
+/** Edit details in the Share panel: the title and the thumbnail, or (from the title menu) the thumbnail alone. */
+export type ShareDetails = 'all' | 'thumbnail';
 
 type RememberedChrome = Pick<ChromeReport, 'history' | 'comments'>;
 
@@ -104,6 +107,47 @@ export interface WebShareState {
   error: string;
 }
 
+/** Signing this computer in to one site from its card. */
+export type SiteSignIn = { step: 'starting' } | { step: 'code'; start: SiteSignInStart } | { step: 'failed'; error: string };
+
+/** The confirmation before a first share to a site: its facts loading, or shown. */
+export type ShareConfirm = { step: 'loading'; site: string; sync: SyncMode } | { step: 'open'; site: string; facts: ShareFacts };
+
+/** Adding a site from the panel's last row, step by step. */
+export type AddSite =
+  | { step: 'closed' }
+  | { step: 'form'; address: string; error: string }
+  | { step: 'probing'; address: string }
+  | { step: 'probed'; address: string; probe: SiteProbe; insecure: boolean; error: string }
+  | { step: 'starting'; address: string; probe: SiteProbe }
+  | { step: 'code'; start: SiteSignInStart }
+  | { step: 'done'; site: string; name: string }
+  | { step: 'failed'; address: string; error: string };
+
+/** The Share tab's site cards (`GET shares`), from a daemon that has sites. */
+export interface SharingState {
+  /** `GET shares?id=`; `null` until read. */
+  view: SharesView | null;
+  /** The daemon has no `shares` (an older one): the panel shows its older sections. */
+  missing: boolean;
+  /** Which cards are open, by site; `null` until the first view (`openCards`). */
+  open: Record<string, boolean> | null;
+  /** The way of sharing the person picked on a card not shared yet, by site. */
+  picked: Record<string, SyncMode>;
+  /** What runs now: `<site>:<what>`. */
+  busy: string | null;
+  /** The last failure on each card, by site, in plain words. */
+  errors: Record<string, string>;
+  /** What a card's failure offers beside its words (Upgrade, signing in again), by site. */
+  actions: Record<string, FailureAction>;
+  /** What the last change on a card did not do (`SharesView.warnings`), by site: said, not as an error. */
+  notices: Record<string, string[]>;
+  /** Sign-ins started from a card, by site. */
+  signIns: Record<string, SiteSignIn>;
+  confirm: ShareConfirm | null;
+  add: AddSite;
+}
+
 /** State of the Shell. */
 export interface ShellState {
   /** What the daemon injected; `null` until known. */
@@ -132,6 +176,8 @@ export interface ShellState {
   /** The Share panel is open. */
   shareOpen: boolean;
   shareTab: ShareTab;
+  /** Edit details is open in the Share panel in place of its tabs; `null` when it is not. */
+  shareDetails: ShareDetails | null;
   /**
    * The Export tab was asked for before the page reported its formats: the
    * panel shows it as soon as they come (until it closes or the tab changes).
@@ -140,6 +186,7 @@ export interface ShellState {
   share: ShareState;
   publish: PublishState;
   webShare: WebShareState;
+  sharing: SharingState;
   /** The "Ask agent" pane is open. */
   askOpen: boolean;
   /** The person opened the pane themselves (not the Shell, by itself): its message box takes the focus. */
@@ -194,9 +241,14 @@ export interface ShellActions {
   openShare(tab: ShareTab, options?: { wait?: boolean }): void;
   closeShare(): void;
   setShareTab(tab: ShareTab): void;
+  /** Opens Edit details: in the open panel, or (the title menu's Edit thumbnail) a panel that opens for it. */
+  openDetails(details: ShareDetails): void;
+  /** Back from Edit details to the panel's tabs. */
+  closeDetails(): void;
   patchShare(patch: Partial<ShareState>): void;
   patchPublish(patch: Partial<PublishState>): void;
   patchWebShare(patch: Partial<WebShareState>): void;
+  patchSharing(patch: Partial<SharingState>): void;
   setAskOpen(open: boolean, options?: { byPerson?: boolean }): void;
   setSent(sent: SentMessage[]): void;
   setAskStatus(status: string): void;
@@ -219,6 +271,7 @@ export interface ShellActions {
 
 const EMPTY_SHARE: ShareState = { view: null, unsupported: false, error: '', exports: null, copied: null };
 const EMPTY_WEB_SHARE: WebShareState = { account: null, status: null, signIn: { step: 'idle' }, confirm: { step: 'closed' }, busy: null, error: '' };
+const EMPTY_SHARING: SharingState = { view: null, missing: false, open: null, picked: {}, busy: null, errors: {}, actions: {}, notices: {}, signIns: {}, confirm: null, add: { step: 'closed' } };
 const EMPTY_PUBLISH: PublishState = { remotes: null, cloud: null, missing: false, connect: { step: 'closed' }, busy: null, error: '', data: null };
 
 /** The Shell's store. */
@@ -237,10 +290,12 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   menuOpen: false,
   shareOpen: false,
   shareTab: 'share',
+  shareDetails: null,
   exportWanted: false,
   share: EMPTY_SHARE,
   publish: EMPTY_PUBLISH,
   webShare: EMPTY_WEB_SHARE,
+  sharing: EMPTY_SHARING,
   askOpen: false,
   askByPerson: false,
   sent: [],
@@ -295,21 +350,33 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
         shareOpen: true,
         menuOpen: false,
         shareTab: exportNow ? 'export' : 'share',
+        shareDetails: null,
         exportWanted: tab === 'export' && !exportNow && !!options?.wait,
         share: state.shareOpen ? state.share : { ...EMPTY_SHARE, view: state.share.view, unsupported: state.share.unsupported },
       };
     }),
-  closeShare: () => set({ shareOpen: false, exportWanted: false }),
+  closeShare: () => set({ shareOpen: false, shareDetails: null, exportWanted: false }),
+  openDetails: (details) =>
+    set((state) => ({
+      shareOpen: true,
+      menuOpen: false,
+      shareDetails: details,
+      shareTab: 'share',
+      exportWanted: false,
+      share: state.shareOpen ? state.share : { ...EMPTY_SHARE, view: state.share.view, unsupported: state.share.unsupported },
+    })),
+  closeDetails: () => set({ shareDetails: null }),
   setShareTab: (tab) => set((state) => ({ shareTab: tab === 'export' && !hasExportTab(state.report) ? 'share' : tab, exportWanted: false })),
   patchShare: (patch) => set((state) => ({ share: { ...state.share, ...patch } })),
   patchPublish: (patch) => set((state) => ({ publish: { ...state.publish, ...patch } })),
   patchWebShare: (patch) => set((state) => ({ webShare: { ...state.webShare, ...patch } })),
+  patchSharing: (patch) => set((state) => ({ sharing: { ...state.sharing, ...patch } })),
   setAskOpen: (askOpen, options) => set({ askOpen, askByPerson: askOpen && !!options?.byPerson }),
   setSent: (sent) => set({ sent }),
   setAskStatus: (askStatus) => set({ askStatus }),
   setRenaming: (renaming) => set({ renaming, menuOpen: false }),
   setConfirmingDelete: (confirmingDelete) => set({ confirmingDelete }),
-  closePopups: () => set({ menuOpen: false, shareOpen: false, exportWanted: false }),
+  closePopups: () => set({ menuOpen: false, shareOpen: false, shareDetails: null, exportWanted: false }),
   addGrantAsk: (event) => set((state) => {
     const grantAsks = state.boot ? withAsk(state.grantAsks, event, state.boot.id) : state.grantAsks;
     return grantAsks === state.grantAsks ? {} : { grantAsks };

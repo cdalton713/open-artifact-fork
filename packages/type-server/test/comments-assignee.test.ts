@@ -8,7 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { AGENT_AUTHOR, CommentStore, agentView } from '@open-artifact/server-sdk/comments';
+import { AGENT_AUTHOR, CommentStore, agentView } from '@openartifactsai/server-sdk/comments';
 import { pageThread } from '../src/db-host.ts';
 
 const ana = { kind: 'user' as const, name: 'Ana' };

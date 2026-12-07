@@ -1,4 +1,4 @@
-"""The plugin in a fake Hermes gateway, against a real daemon (OPEN_ARTIFACT_HOME and OPEN_ARTIFACT_CLI from the test).
+"""The plugin in a fake Hermes gateway, against a real daemon (OPEN_ARTIFACTS_HOME and OPEN_ARTIFACTS_CLI from the test).
 
 A fake plugin context records register_tool / register_hook / inject_message, as Hermes's PluginContext does. One line
 per step on stdout; the first failure exits non-zero.
@@ -6,7 +6,7 @@ per step on stdout; the first failure exits non-zero.
   routing    only the owner's words reach inject_message; a collaborator, the system or no sender answers failed
   failed-call a tool call that fails (error answer, bridge gone, timeout) is sent once, and what its attach took from
               the inbox goes back with inbox.return, or, with the bridge gone, is kept for the next call's result
-  register   three tools in the open_artifact toolset and the three hooks; in the "gateway" the bridge comes up
+  register   three tools in the open_artifacts toolset and the three hooks; in the "gateway" the bridge comes up
   tools      quickstart (attaches the session), then publish: an artifact this session owns
   live       the page's Ask (artifacts.ask) -> wake.deliver -> inject_message(user, session_key) -> via live
   inbox      the host refuses -> failed -> it waits in the inbox; the next turn's pre_llm_call hands it over as data
@@ -62,17 +62,17 @@ class FakeCtx:
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("open_artifact_hermes", PLUGIN / "__init__.py",
+    spec = importlib.util.spec_from_file_location("open_artifacts_hermes", PLUGIN / "__init__.py",
                                                   submodule_search_locations=[str(PLUGIN)])
     module = importlib.util.module_from_spec(spec)
-    sys.modules["open_artifact_hermes"] = module
+    sys.modules["open_artifacts_hermes"] = module
     spec.loader.exec_module(module)
     return module
 
 
 def daemon_api(name, body):
-    state = json.loads((Path(os.environ["OPEN_ARTIFACT_HOME"]) / "daemon.json").read_text())
-    request = urllib.request.Request(state["url"] + "/api/open-artifact." + name, data=json.dumps(body).encode(),
+    state = json.loads((Path(os.environ["OPEN_ARTIFACTS_HOME"]) / "daemon.json").read_text())
+    request = urllib.request.Request(state["url"] + "/api/open-artifacts." + name, data=json.dumps(body).encode(),
                                      headers={"Authorization": "Bearer " + state["token"], "Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read())
@@ -186,7 +186,7 @@ def main():
     # register
     ctx = FakeCtx()
     module.register(ctx)
-    if sorted(ctx.tools) != ["Artifact", "ArtifactComments", "ArtifactData"] or {t[0] for t in ctx.tools.values()} != {"open_artifact"}:
+    if sorted(ctx.tools) != ["Artifact", "ArtifactComments", "ArtifactData"] or {t[0] for t in ctx.tools.values()} != {"open_artifacts"}:
         fail("register: tools %s" % sorted(ctx.tools))
     if sorted(ctx.hooks) != ["on_session_end", "post_tool_call", "pre_llm_call"]:
         fail("register: hooks %s" % sorted(ctx.hooks))
@@ -224,7 +224,7 @@ def main():
     ctx.allow = True
     notice = ctx.hooks["pre_llm_call"][0](session_id=SESSION)
     text = (notice or {}).get("context", "")
-    if "Second request" not in text or not text.startswith("[Open Artifact:"):
+    if "Second request" not in text or not text.startswith("[Open Artifacts:"):
         fail("inbox: pre_llm_call gave %r" % (notice,))
     if ctx.hooks["pre_llm_call"][0](session_id=SESSION):
         fail("inbox: handed over twice")

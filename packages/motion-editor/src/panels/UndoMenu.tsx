@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Undo2 } from 'lucide-react';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { Menu, MenuItem } from '@open-artifact/ui';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { Menu, MenuItem } from '@openartifactsai/ui';
 import { redo, undo, useUndo } from '../engine/undo.ts';
 import { NOTHING_TO_REDO, NOTHING_TO_UNDO, REDO, UNDO } from '../engine/words.ts';
 import { UNDO_OR_REDO } from './words.ts';

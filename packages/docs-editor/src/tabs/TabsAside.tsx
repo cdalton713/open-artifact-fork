@@ -10,7 +10,7 @@ export function TabsAside(): ReactNode {
   const writable = useDocs(state => state.writable);
   if (display.tabsLocation !== 'left' || !fits) return null;
   return (
-    <aside aria-label="Tabs" className="hidden w-60 shrink-0 flex-col overflow-y-auto overscroll-contain bg-ground px-2 pt-6 pb-4 md:flex" data-tabs-aside="">
+    <aside aria-label="Tabs" className="hidden w-60 shrink-0 flex-col overflow-y-auto overscroll-contain bg-ground px-2 pt-14 pb-4 md:flex" data-tabs-aside="">
       <TabList />
       <TabsError />
       {writable ? <NewTabButton /> : null}

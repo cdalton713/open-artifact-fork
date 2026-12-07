@@ -18,7 +18,7 @@ import {
   type OkRun,
   type PollClock,
   type Table,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { loadDatasetFile, type FileEnvironment } from './files.ts';
 import { executeDatasetQuery, type QueryEnvironment } from './queries.ts';
 import { FLAKY_RETRY_DELAY_MS, QUIET_RETRY_DELAY_MS, getRetryWait, isFlakyLoad, jitterDelay } from './retry.ts';

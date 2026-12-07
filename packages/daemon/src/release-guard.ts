@@ -13,7 +13,7 @@
  * role a share-link viewer has, so its page routes and sockets refuse writes as they do a viewer's.
  *
  * Comments are not guarded: `ArtifactComments` (read, reply, resolve, reopen) stays allowed on such an artifact. The
- * comment format is the platform's, not the type's: `comments.json`, kept by `@open-artifact/server-sdk`'s
+ * comment format is the platform's, not the type's: `comments.json`, kept by `@openartifactsai/server-sdk`'s
  * `CommentStore` the same way for every type, and versioned with the runtime rather than the type release. A newer
  * type release does not change it, so an older one writing a reply cannot damage what the newer one wrote; and the
  * agent's comment writes never place an anchor in the type's content (only a page starts an anchored thread). The
@@ -21,9 +21,9 @@
  * viewer role and are off.)
  */
 
-import { actionKindOf, type ArtifactRecord, type SessionRef, type ToolCallResult, type ToolName } from '@open-artifact/protocol';
-import { artifactDirectory } from '@open-artifact/protocol/workspace-files';
-import { compareVersions, parseVersion } from '@open-artifact/harness-kit';
+import { actionKindOf, type ArtifactRecord, type SessionRef, type ToolCallResult, type ToolName } from '@openartifactsai/protocol';
+import { artifactDirectory } from '@openartifactsai/protocol/workspace-files';
+import { compareVersions, parseVersion } from '@openartifactsai/harness-kit';
 
 const MARKER = '.artifact.json';
 
@@ -69,7 +69,7 @@ export function newerReleaseError(record: ArtifactRecord, written: string, insta
   return {
     code: 'newer_release',
     message: `${record.title || record.id} was written by ${record.type} ${written}; this computer has ${record.type} ${installed}, so it is read-only here and was not changed.`,
-    fix: 'Tell the person to update Open Artifact (open-artifact runtime update, or update the app it came with), then try again.',
+    fix: 'Tell the person to update Open Artifacts (open-artifacts runtime update, or update the app it came with), then try again.',
   };
 }
 
@@ -81,7 +81,7 @@ export function releaseView(record: ArtifactRecord, installed: string | null): {
 
 /** The note on reads of such an artifact. */
 function readOnlyNote(record: ArtifactRecord, written: string, installed: string): string {
-  return `Read-only here: ${record.type} ${written} wrote this artifact and this computer has ${installed}. Do not try to change it; tell the person to update Open Artifact (open-artifact runtime update).`;
+  return `Read-only here: ${record.type} ${written} wrote this artifact and this computer has ${installed}. Do not try to change it; tell the person to update Open Artifacts (open-artifacts runtime update).`;
 }
 
 /** Records the newer release in the artifact's folder marker too. */

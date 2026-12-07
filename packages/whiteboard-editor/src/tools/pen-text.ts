@@ -10,7 +10,7 @@
  * slip of the stylus and does nothing.
  */
 
-import { elementBounds, type Box, type ElementId } from '@open-artifact/whiteboard-core';
+import { elementBounds, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 
 /** The span a sound is heard over, in play time; sounds come ordered by `start`. */
 export interface HeardSpan {

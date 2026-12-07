@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDashboardLook } from '@open-artifact/data-core';
+import { parseDashboardLook } from '@openartifactsai/data-core';
 import {
   ADJUSTED_LOOK_LABEL,
   CUSTOM_LOOK_LABEL,

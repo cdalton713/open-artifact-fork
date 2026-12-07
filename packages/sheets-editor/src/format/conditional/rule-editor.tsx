@@ -6,7 +6,7 @@ import { Popover } from '../../kit/popover.tsx';
 import { Button } from '../../kit/button.tsx';
 import { Icon } from '../../kit/icon.tsx';
 import { Tooltip, TooltipGroup } from '../../kit/tooltip.tsx';
-import type { Color, ColumnId, Shade } from '@open-artifact/sheets-core';
+import type { Color, ColumnId, Shade } from '@openartifactsai/sheets-core';
 import type { ColorProperty } from '../../i18n/format-labels.ts';
 import type { FontMark } from '../../state/initial-state.ts';
 import type { ColorPickerChoices } from '../../view/page-view.ts';

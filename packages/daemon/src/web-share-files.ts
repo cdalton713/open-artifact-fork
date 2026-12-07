@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, mediaTypeOf, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@open-artifact/protocol';
+import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, mediaTypeOf, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
 
 /** The most paths {@link WebShareLeftOut.unservable} names. */
 const UNSERVABLE_KEEP = 50;

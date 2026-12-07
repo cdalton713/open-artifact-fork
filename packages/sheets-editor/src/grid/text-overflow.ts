@@ -1,4 +1,4 @@
-import type { SharedCellFormat, ValueContents } from '@open-artifact/sheets-core';
+import type { SharedCellFormat, ValueContents } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { TextWrapping } from '../i18n/format-labels.ts';
 import type { CellFormatChoice } from '../i18n/change-labels.ts';

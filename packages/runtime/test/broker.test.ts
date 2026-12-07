@@ -9,11 +9,11 @@ import { validByteLimit, type AssetsCapability, type McpCapability, type RoomCap
 import type { CapabilityProvider } from '../src/client.ts';
 
 function withFakeWindow<T>(fn: (env: {
-  posted: { openArtifact: string; id?: string; cap?: string; method?: string; args?: unknown[]; gen?: number }[];
+  posted: { openArtifacts: string; id?: string; cap?: string; method?: string; args?: unknown[]; gen?: number }[];
   answer: (data: unknown) => void;
   provider: CapabilityProvider;
 }) => Promise<T>, wantTimeoutMs = 1000): Promise<T> {
-  const posted: { openArtifact: string; id?: string; cap?: string; method?: string; args?: unknown[]; gen?: number }[] = [];
+  const posted: { openArtifacts: string; id?: string; cap?: string; method?: string; args?: unknown[]; gen?: number }[] = [];
   const handlers: ((event: MessageEvent) => void)[] = [];
   const parent = { postMessage: (message: (typeof posted)[number]) => posted.push(message) } as unknown as Window;
   const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -53,7 +53,7 @@ test('want clears its timeout once cap_grant arrives', async () => {
     await withFakeWindow(async ({ answer, provider }) => {
       const pending = provider.get('room');
       assert.equal(active.size, 1);
-      answer({ openArtifact: 'cap_grant', cap: 'room', ok: true, gen: 0 });
+      answer({ openArtifacts: 'cap_grant', cap: 'room', ok: true, gen: 0 });
       const room = await pending;
       assert.ok(room);
       assert.equal(active.size, 0);
@@ -68,7 +68,7 @@ test('want clears its timeout once cap_grant arrives', async () => {
 test('broker removes AbortSignal listeners when calls resolve or are rewired', async () => {
   await withFakeWindow(async ({ posted, answer, provider }) => {
     const pending = provider.get('mcp') as Promise<McpCapability | null>;
-    answer({ openArtifact: 'cap_grant', cap: 'mcp', ok: true, gen: 1 });
+    answer({ openArtifacts: 'cap_grant', cap: 'mcp', ok: true, gen: 1 });
     const mcp = (await pending)!;
 
     const controller = new AbortController();
@@ -88,15 +88,15 @@ test('broker removes AbortSignal listeners when calls resolve or are rewired', a
 
     // 1. Settled via cap_r
     const first = mcp.callTool('files', 'read', {}, { signal });
-    const firstMsg = posted.filter((m) => m.openArtifact === 'cap')[0]!;
-    answer({ openArtifact: 'cap_r', id: firstMsg.id, result: { content: [] } });
+    const firstMsg = posted.filter((m) => m.openArtifacts === 'cap')[0]!;
+    answer({ openArtifacts: 'cap_r', id: firstMsg.id, result: { content: [] } });
     await first;
     assert.equal(added, 1);
     assert.equal(removed, 1);
 
     // 2. Cut via cap_rewired
     const second = mcp.callTool('files', 'read', {}, { signal });
-    answer({ openArtifact: 'cap_rewired', gen: 2 });
+    answer({ openArtifacts: 'cap_rewired', gen: 2 });
     await assert.rejects(second);
     assert.equal(added, 2);
     assert.equal(removed, 2);
@@ -106,35 +106,35 @@ test('broker removes AbortSignal listeners when calls resolve or are rewired', a
 test('room.self retries after a failed attempt and caches once resolved', async () => {
   await withFakeWindow(async ({ posted, answer, provider }) => {
     const pending = provider.get('room') as Promise<RoomCapability | null>;
-    answer({ openArtifact: 'cap_grant', cap: 'room', ok: true, gen: 1 });
+    answer({ openArtifacts: 'cap_grant', cap: 'room', ok: true, gen: 1 });
     const room = (await pending)!;
 
     // First call cut by cap_rewired.
     const failed = room.self();
-    answer({ openArtifact: 'cap_rewired', gen: 2 });
+    answer({ openArtifacts: 'cap_rewired', gen: 2 });
     await assert.rejects(failed);
 
     // Subsequent call retries on the new generation and caches its resolved id.
     const retried = room.self();
-    const calls = posted.filter((m) => m.openArtifact === 'cap' && m.method === 'self');
+    const calls = posted.filter((m) => m.openArtifacts === 'cap' && m.method === 'self');
     assert.equal(calls.length, 2);
     assert.equal(calls[1]!.gen, 2);
-    answer({ openArtifact: 'cap_r', id: calls[1]!.id, result: 'peer-42' });
+    answer({ openArtifacts: 'cap_r', id: calls[1]!.id, result: 'peer-42' });
     assert.equal(await retried, 'peer-42');
     assert.equal(await room.self(), 'peer-42');
-    assert.equal(posted.filter((m) => m.openArtifact === 'cap' && m.method === 'self').length, 2);
+    assert.equal(posted.filter((m) => m.openArtifacts === 'cap' && m.method === 'self').length, 2);
   });
 });
 
 test('assets carries the upload limit the Shell grants with it', async () => {
   await withFakeWindow(async ({ answer, provider }) => {
     const pending = provider.get('assets') as Promise<AssetsCapability | null>;
-    answer({ openArtifact: 'cap_grant', cap: 'assets', ok: true, gen: 0, config: { maxBytes: 200 * 1024 * 1024 } });
+    answer({ openArtifacts: 'cap_grant', cap: 'assets', ok: true, gen: 0, config: { maxBytes: 200 * 1024 * 1024 } });
     assert.equal((await pending)?.maxBytes, 200 * 1024 * 1024);
   });
   await withFakeWindow(async ({ answer, provider }) => {
     const pending = provider.get('assets') as Promise<AssetsCapability | null>;
-    answer({ openArtifact: 'cap_grant', cap: 'assets', ok: true, gen: 0, config: { maxBytes: -1 } });
+    answer({ openArtifacts: 'cap_grant', cap: 'assets', ok: true, gen: 0, config: { maxBytes: -1 } });
     assert.equal((await pending)?.maxBytes, undefined, 'a limit that is no positive whole number is left out');
   });
 });

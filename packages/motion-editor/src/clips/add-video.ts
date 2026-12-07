@@ -5,9 +5,9 @@
  */
 
 import { create } from 'zustand';
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import type { DocumentValue } from '@open-artifact/live-store';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import {
   ASSETS_COLLECTION,
   FILM_SCRIPT_PATH,
@@ -36,8 +36,8 @@ import {
   videoSceneAsset,
   type AddVideoBlock,
   type AddVideoFilm,
-} from '@open-artifact/motion-core';
-import { VideoPartError, convertVideoPart, readVideoFile, type VideoFileFacts } from '@open-artifact/motion-export';
+} from '@openartifactsai/motion-core';
+import { VideoPartError, convertVideoPart, readVideoFile, type VideoFileFacts } from '@openartifactsai/motion-export';
 import { filmSource, type FilmDocuments } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
 import { agentName, useWorking } from '../stores/working.ts';

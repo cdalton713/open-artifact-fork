@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { addUserProfile, harnessProfile, saveAdapterProfile, sessionWorkspaceOf } from '../src/harness-profiles.ts';
 
 test('sessionWorkspace: shipped for Codex, the person may name it, an adapter never sets it', () => {
-  const codexHome = tempDir('open-artifact-codex-');
+  const codexHome = tempDir('open-artifacts-codex-');
   const day = join(codexHome, 'sessions', '2026', '11', '22');
   mkdirSync(day, { recursive: true });
   writeFileSync(join(day, 'rollout-2026-11-22T10-00-00-thread-ws1.jsonl'), `${JSON.stringify({ type: 'session_meta', payload: { cwd: '/work/codex-project' } })}\n`);

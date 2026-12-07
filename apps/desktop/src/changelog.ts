@@ -8,7 +8,7 @@
  *   repository at its tag; when none answers, the copy's notes up to that version are shown.
  * - With `upcoming`, the offered runtime's notes are asked for too, from the same place.
  *
- * `OPEN_ARTIFACT_RELEASE_NOTES` ({@link releaseNotesSources}) says where to ask: `off` asks nowhere (the tests), a URL
+ * `OPEN_ARTIFACTS_RELEASE_NOTES` ({@link releaseNotesSources}) says where to ask: `off` asks nowhere (the tests), a URL
  * with `{version}` in it asks only there; unset, the repository.
  */
 import { readFileSync } from 'node:fs';
@@ -21,12 +21,12 @@ import {
   type ChangelogAnswer,
   type NotesFetch,
   type ReleaseNotes,
-} from '@open-artifact/library-page/library';
+} from '@openartifactsai/library-page/library';
 
 /** Where a release's CHANGELOG.md is asked for; null: nowhere. */
 export type NotesSources = ((version: string) => string[]) | null;
 
-/** The `OPEN_ARTIFACT_RELEASE_NOTES` setting read: `off`, a URL with `{version}`, or unset (the repository). */
+/** The `OPEN_ARTIFACTS_RELEASE_NOTES` setting read: `off`, a URL with `{version}`, or unset (the repository). */
 export function releaseNotesSources(setting: string | undefined): NotesSources {
   const value = setting?.trim() ?? '';
   if (value === 'off') return null;

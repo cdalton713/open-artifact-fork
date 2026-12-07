@@ -8,13 +8,28 @@
 // the share is live, 410 once it was taken down and 404 otherwise, and `/device` is a page that says the code, so a
 // browser test can open both.
 //
+// The copy link is served there as well: `/a/<id>/copy` (plain text) and `/a/<id>/copy.json` (what Open Artifacts
+// reads), with the protocol's refusals (`not_found`, `removed`, `copy_not_allowed`). A live revision's files are served
+// from a content origin of its own, a second listener on 127.0.0.1 started the first time a copy link names it: each
+// file at its path and the manifest at `/_share/manifest.json`. Like the real content zone, it refuses a request for a
+// page (`.html`, `.svg`, …) without `sec-fetch-dest: empty`.
+//
 // Content is kept by sha256 per share: a new revision lists as `missing` only the files whose bytes the share's live
 // revision does not have (the service's copy of unchanged files). Nothing here talks to any other host.
+//
+// With `folders`, it also keeps shared folders (`/api/v1/folders*` of the spec): each share's `visibility` (`POST
+// /shares`, `PATCH /shares/<id>`, said in every share it answers), the folder limit and usage in `/me`, a share of
+// `visibility: 'folder'` that a change of a folder leaves in no live folder ended (as the service does), `/a/<id>`
+// answering 404 for a share with no page of its own, and a folder's page at `/f/<id>` (a plain list of what is in it,
+// 410 once it stopped) with each of its artifacts at `/f/<id>/<share>`.
 //
 // Types: fake-share-server.d.mts.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+
+/** Paths a browser would show as a page: the content origin serves them only to `sec-fetch-dest: empty`. */
+const PAGE_PATH = /\.(?:html?|xhtml|xml|svg)$/i;
 
 /** What the service accepts as a preview, by its first bytes: PNG or JPEG. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -63,6 +78,8 @@ export async function startFakeShareServer(options = {}) {
     privacy_url: '',
   };
   const accountLimits = { shares: 100, total_bytes: 1024 * 1024 * 1024, share_bytes: meta.limits.share_bytes, file_bytes: meta.limits.file_bytes, files: meta.limits.files, new_shares_per_day: 50, ...options.accountLimits };
+  /** `capabilities` in `GET /api/v1/me`: changed with `setCapabilities` (a plan that changed). */
+  let capabilities = options.capabilities;
   const user = options.user ?? { id: 'usr_1', name: 'Pat' };
   /** device_code → { user_code, state: 'pending'|'approved'|'denied'|'expired', name } */
   const devices = new Map();
@@ -78,6 +95,82 @@ export async function startFakeShareServer(options = {}) {
   let hold = null;
   const uploads = [];
   let origin = '';
+  /** content id → its listener: `{ server, origin }` (copy links, started when first named). */
+  const contentServers = new Map();
+  /** Requests to the content origins, in order. */
+  const contentRequests = [];
+  /** Shared folders (`options.folders`): folder id → folder. */
+  const folders = new Map();
+  /** share id → `link` | `folder`, as the share was made or last changed (`options.folders`). */
+  const visibility = new Map();
+  /** Every folder call, in order (`options.folders`). */
+  const folderCalls = [];
+  const withFolders = !!options.folders;
+  const maxFolders = (typeof options.folders === 'object' && options.folders?.max) || 50;
+
+  /** The manifest the service keeps for a live revision (`/_share/manifest.json`). */
+  const storedManifest = (s) => ({
+    share: s.id,
+    title: s.title,
+    type: s.type,
+    ...(s.live.type_release ? { type_release: s.live.type_release } : {}),
+    viewer: s.live.viewer,
+    updated_at: s.updated_at,
+    allow_copy: s.allow_copy,
+    files: s.live.files.map((f) => ({ path: f.path, source: f.source ?? null, size: f.size, sha256: f.sha256, content_type: f.content_type ?? null })),
+  });
+
+  /** The content origin of a share's live revision, listening from now on. */
+  async function contentOrigin(s) {
+    const content = s.live;
+    const known = contentServers.get(content.id);
+    if (known) return known.origin;
+    const server = createServer((req, res) => {
+      const path = new URL(req.url, 'http://content').pathname;
+      const dest = req.headers['sec-fetch-dest'];
+      contentRequests.push({ content: content.id, method: req.method, path, dest: dest ?? null, auth: !!req.headers.authorization, cookie: !!req.headers.cookie });
+      req.resume();
+      // The share's files go when it stops being live.
+      const live = s.status === 'live' && s.live === content;
+      if (!live) return res.writeHead(404, { 'content-type': 'text/plain' }).end('Not here.');
+      if (path === '/_share/manifest.json') return send(res, 200, storedManifest(s), { 'cache-control': 'no-store' });
+      const filePath = path.slice(1).split('/').map(decodeURIComponent).join('/');
+      const entry = content.files.find((f) => f.path === filePath);
+      const bytes = entry && content.stored.get(entry.path);
+      if (!entry || !bytes) return res.writeHead(404, { 'content-type': 'text/plain' }).end('Not here.');
+      if (PAGE_PATH.test(filePath) && dest !== 'empty') return res.writeHead(403, { 'content-type': 'text/plain' }).end('Not as a page.');
+      res.writeHead(200, { 'content-type': entry.content_type ?? 'application/octet-stream', 'content-length': String(bytes.length) }).end(bytes);
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    const at = `http://127.0.0.1:${server.address().port}`;
+    contentServers.set(content.id, { server, origin: at });
+    return at;
+  }
+
+  /** `/a/<id>/copy` and `/a/<id>/copy.json`. */
+  async function copyLink(res, id, json) {
+    const s = shares.get(id);
+    const refusal =
+      !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
+        ? [404, 'not_found', 'No such share.']
+        : s.status === 'removed'
+          ? [410, 'removed', 'This share was taken down.']
+          : !s.allow_copy
+            ? [403, 'copy_not_allowed', 'The owner of this share does not allow copies.']
+            : null;
+    const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' };
+    if (refusal) {
+      if (json) return fail(res, refusal[0], refusal[1], refusal[2], {}, headers);
+      return res.writeHead(refusal[0], { 'content-type': 'text/plain; charset=utf-8', ...headers }).end(`${refusal[2]}\n`);
+    }
+    const page = `${meta.share_origin}/a/${s.id}`;
+    if (!json) {
+      const text = `# A copy link\n\nThe ${s.type} artifact "${s.title.replace(/[\r\n"]/g, ' ')}", shared at ${page}.\n\nArtifact {action: "import", source: "${page}/copy"}\n`;
+      return res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', ...headers }).end(text);
+    }
+    const content = await contentOrigin(s);
+    return send(res, 200, { share: s.id, url: page, title: s.title, type: s.type, updated_at: s.updated_at, content, manifest: `${content}/_share/manifest.json` }, headers);
+  }
 
   const shareView = (s) => ({
     id: s.id,
@@ -90,7 +183,148 @@ export async function startFakeShareServer(options = {}) {
     updated_at: s.updated_at,
     content: s.status === 'live' && s.live ? { id: s.live.id, origin: `http://${s.live.id}.share.localhost`, viewer: s.live.viewer, files: s.live.files.length, bytes: s.live.files.reduce((n, f) => n + f.size, 0) } : null,
     ...(s.removed_reason ? { removed_reason: s.removed_reason } : {}),
+    // Where its page redirects (a snapshot turned into a live artifact); an older service (`liveUrl: false`) has no field.
+    ...(options.liveUrl === false ? {} : { live_url: s.live_url ?? null }),
+    ...(withFolders ? { visibility: visibility.get(s.id) ?? 'link' } : {}),
   });
+
+  const escape = (text) => String(text).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+  const liveShare = (id) => shares.get(id)?.status === 'live';
+  /** A folder as the service answers it: only the items whose share is live. */
+  const folderView = (f) => ({
+    id: f.id,
+    url: `${origin}/f/${f.id}`,
+    title: f.title,
+    description: f.description,
+    home: f.home,
+    status: f.status,
+    folders: f.folders,
+    items: f.items
+      .filter((i) => liveShare(i.share))
+      .map((i) => {
+        const one = shares.get(i.share);
+        return { share: i.share, title: one.title, type: one.type, folder: i.folder, url: `${origin}/f/${f.id}/${i.share}`, updated_at: f.updated_at };
+      }),
+    created_at: f.created_at,
+    updated_at: f.updated_at,
+  });
+  /** Ends the shares of `visibility: 'folder'` that are in no live folder (the service's rule); answers their ids. */
+  const sweep = () => {
+    const held = new Set();
+    for (const f of folders.values()) if (f.status === 'live') for (const i of f.items) held.add(i.share);
+    const revoked = [];
+    for (const [id, v] of visibility) {
+      const one = shares.get(id);
+      if (v !== 'folder' || !one || one.status !== 'live' || held.has(id)) continue;
+      one.status = 'revoked';
+      one.live = null;
+      revoked.push(id);
+    }
+    return revoked;
+  };
+  /** Checks a folder's tree; false when it answered a refusal. */
+  const checkTree = (res, body) => {
+    if (!Array.isArray(body?.items)) {
+      fail(res, 400, 'invalid_request', 'items: an array.');
+      return false;
+    }
+    const keys = new Set((body.folders ?? []).map((f) => f.key));
+    for (const f of body.folders ?? []) {
+      if (f.parent !== undefined && f.parent !== null && !keys.has(f.parent)) {
+        fail(res, 400, 'invalid_request', `Unknown parent ${f.parent}.`);
+        return false;
+      }
+    }
+    const seen = new Set();
+    for (const item of body.items) {
+      if (seen.has(item.share)) {
+        fail(res, 400, 'invalid_request', `The share ${item.share} twice.`);
+        return false;
+      }
+      seen.add(item.share);
+      const one = shares.get(item.share);
+      if (!one) {
+        fail(res, 404, 'not_found', 'No such share.', { share: item.share });
+        return false;
+      }
+      if (one.status !== 'live') {
+        fail(res, 409, 'conflict', 'That share is not live.', { share: item.share, status: one.status });
+        return false;
+      }
+      if (item.folder !== undefined && item.folder !== null && !keys.has(item.folder)) {
+        fail(res, 400, 'invalid_request', `Unknown folder ${item.folder}.`);
+        return false;
+      }
+    }
+    return true;
+  };
+  const treeOf = (body) => ({
+    folders: (body.folders ?? []).map((f) => ({ key: f.key, name: f.name, parent: f.parent ?? null })),
+    items: body.items.map((i) => ({ share: i.share, folder: i.folder ?? null })),
+  });
+
+  /** `/api/v1/folders*`, signed in. */
+  async function foldersCall(req, res, path, body) {
+    folderCalls.push({ method: req.method, path, body });
+    const now = new Date().toISOString();
+    if (path === '/api/v1/folders' && req.method === 'POST') {
+      if ([...folders.values()].filter((f) => f.status === 'live').length >= maxFolders) return fail(res, 403, 'quota_exceeded', 'Too many shared folders.', { limit: 'folders' });
+      if (typeof body?.title !== 'string' || !body.title) return fail(res, 400, 'invalid_request', 'title.');
+      if (!checkTree(res, body)) return;
+      const f = { id: id20(), title: body.title, description: body.description ?? null, home: body.home ?? null, status: 'live', ...treeOf(body), created_at: now, updated_at: now };
+      folders.set(f.id, f);
+      return send(res, 201, { folder: folderView(f) });
+    }
+    if (path === '/api/v1/folders' && req.method === 'GET') return send(res, 200, { folders: [...folders.values()].map(folderView) });
+    const m = /^\/api\/v1\/folders\/([^/]+)(\/items)?$/.exec(path);
+    const f = m ? folders.get(decodeURIComponent(m[1])) : undefined;
+    if (!m || !f) return fail(res, 404, 'not_found', 'No such folder.');
+    if (!m[2] && req.method === 'GET') return send(res, 200, { folder: folderView(f) });
+    if (f.status !== 'live') return fail(res, 409, 'conflict', 'The folder is not live.', { status: f.status });
+    if (!m[2] && req.method === 'PATCH') {
+      if (typeof body?.title === 'string') f.title = body.title;
+      if (body?.description !== undefined) f.description = body.description;
+      if (body?.home !== undefined) f.home = body.home;
+      f.updated_at = now;
+      return send(res, 200, { folder: folderView(f) });
+    }
+    if (m[2] && req.method === 'PUT') {
+      if (!checkTree(res, body)) return;
+      Object.assign(f, treeOf(body));
+      if (body.home !== undefined) f.home = body.home;
+      else if (f.home && !f.items.some((i) => i.share === f.home && i.folder === null)) f.home = null;
+      f.updated_at = now;
+      return send(res, 200, { folder: folderView(f), revoked: sweep() });
+    }
+    if (!m[2] && req.method === 'DELETE') {
+      f.status = 'revoked';
+      f.updated_at = now;
+      return send(res, 200, { folder: folderView(f), revoked: sweep() });
+    }
+    return fail(res, 405, 'invalid_request', 'Not that method.');
+  }
+
+  /** A folder's page (`/f/<id>`), or one artifact of it (`/f/<id>/<share>`): plain HTML, for a browser test to open. */
+  function folderPage(res, id, item) {
+    const f = folders.get(id);
+    const html = (status, body) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><meta charset="utf-8">${body}`);
+    if (!f) return html(404, '<p>Not here.</p>');
+    if (f.status !== 'live') return html(410, '<p>This folder is no longer shared.</p>');
+    const view = folderView(f);
+    if (item !== undefined) {
+      const one = view.items.find((i) => i.share === item);
+      return one ? html(200, `<title>${escape(one.title)}</title><h1 data-artifact="${escape(one.share)}">${escape(one.title)}</h1>`) : html(404, '<p>Not here.</p>');
+    }
+    const list = (parent) => {
+      const subfolders = view.folders.filter((sub) => sub.parent === parent);
+      const items = view.items.filter((i) => i.folder === parent);
+      if (!subfolders.length && !items.length) return '';
+      return `<ul>${subfolders.map((sub) => `<li data-folder="${escape(sub.key)}"><span>${escape(sub.name)}</span>${list(sub.key)}</li>`).join('')}${items
+        .map((i) => `<li data-share="${escape(i.share)}"><a href="${escape(i.url)}">${escape(i.title)}</a></li>`)
+        .join('')}</ul>`;
+    };
+    return html(200, `<title>${escape(view.title)}</title><h1 data-folder-page="${escape(view.id)}">${escape(view.title)}</h1>${view.description ? `<p class="description">${escape(view.description)}</p>` : ''}${list(null)}`);
+  }
 
   const send = (res, status, body, headers = {}) => {
     if (body === undefined) {
@@ -198,14 +432,27 @@ export async function startFakeShareServer(options = {}) {
       }
     };
     if (method === 'GET' && path === '/api/v1/meta') return send(res, 200, meta);
+    // A site's discovery document (`/.well-known/open-artifacts`): served only when the test gives one (a function gets
+    // this server's origin), as an older share service has none.
+    if (method === 'GET' && path === '/.well-known/open-artifacts' && options.discovery) {
+      return send(res, 200, typeof options.discovery === 'function' ? options.discovery(origin) : options.discovery);
+    }
     if (method === 'GET' && path === '/device') {
       const code = String(url.searchParams.get('code') ?? '').replace(/[^0-9A-Z-]/g, '');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Sign in</title><p>Code ${code}</p>`);
       return;
     }
+    const copy = /^\/a\/([^/]+)\/(copy|copy\.json)\/?$/.exec(path);
+    if ((method === 'GET' || method === 'HEAD') && copy) return copyLink(res, decodeURIComponent(copy[1]), copy[2] === 'copy.json');
+    const shownFolder = withFolders ? /^\/f\/([^/]+)(?:\/([^/]+))?\/?$/.exec(path) : null;
+    if (method === 'GET' && shownFolder) return folderPage(res, decodeURIComponent(shownFolder[1]), shownFolder[2] === undefined ? undefined : decodeURIComponent(shownFolder[2]));
     const page = /^\/a\/([^/]+)$/.exec(path);
     if (method === 'GET' && page) {
       const s = shares.get(decodeURIComponent(page[1]));
+      if (s && visibility.get(s.id) === 'folder') {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><p>Not here.</p>');
+        return;
+      }
       const status = s?.status === 'live' ? 200 : s?.status === 'removed' ? 410 : 404;
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : '<!doctype html><p>Not here.</p>');
       return;
@@ -245,11 +492,22 @@ export async function startFakeShareServer(options = {}) {
     }
     if (method === 'GET' && path === '/api/v1/me') {
       const mine = [...shares.values()].filter((s) => s.status === 'live' || s.status === 'pending');
-      return send(res, 200, { user: who.user, device: who.device, limits: accountLimits, usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0) } });
+      const liveFolders = [...folders.values()].filter((f) => f.status === 'live').length;
+      return send(res, 200, {
+        user: who.user,
+        device: who.device,
+        limits: withFolders ? { ...accountLimits, folders: maxFolders } : accountLimits,
+        ...(capabilities !== undefined ? { capabilities } : {}),
+        usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0), ...(withFolders ? { folders: liveFolders } : {}) },
+      });
     }
     if (method === 'POST' && path === '/api/v1/device/revoke') {
       tokens.delete(auth.replace(/^Bearer /, ''));
       return send(res, 204);
+    }
+    if (withFolders && path.startsWith('/api/v1/folders')) {
+      const body = method === 'GET' || method === 'DELETE' ? (req.resume(), undefined) : await json();
+      return foldersCall(req, res, path, body);
     }
     if (method === 'POST' && path === '/api/v1/shares') {
       const body = await json();
@@ -261,6 +519,7 @@ export async function startFakeShareServer(options = {}) {
       const now = new Date().toISOString();
       const share = { id: id20(), title: body.title.slice(0, 200), type: body.manifest.type, status: 'pending', allow_copy: body.allow_copy !== false, created_at: now, updated_at: now, live: null, pending: null, blobs: new Map() };
       shares.set(share.id, share);
+      if (withFolders) visibility.set(share.id, body.visibility === 'folder' ? 'folder' : 'link');
       const content = pending(share, body.manifest, checked.viewer);
       return send(res, 201, { share: shareView(share), content });
     }
@@ -281,6 +540,13 @@ export async function startFakeShareServer(options = {}) {
       if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.');
       if (typeof body?.title === 'string') share.title = body.title.slice(0, 200);
       if (typeof body?.allow_copy === 'boolean') share.allow_copy = body.allow_copy;
+      if (body?.live_url !== undefined) {
+        // An older service does not know the field.
+        if (options.liveUrl === false) return fail(res, 400, 'invalid_request', 'Unknown field: live_url.');
+        if (body.live_url !== null && (typeof body.live_url !== 'string' || !/^https?:\/\//.test(body.live_url))) return fail(res, 400, 'invalid_request', 'live_url: an http(s) address or null');
+        share.live_url = body.live_url;
+      }
+      if (withFolders && (body?.visibility === 'folder' || body?.visibility === 'link')) visibility.set(share.id, body.visibility);
       return send(res, 200, { share: shareView(share) });
     }
     if (rest === '' && method === 'DELETE') {
@@ -362,8 +628,15 @@ export async function startFakeShareServer(options = {}) {
     meta,
     requests,
     uploads,
+    contentRequests,
     shares,
     tokens,
+    folders,
+    visibility,
+    folderCalls,
+    setCapabilities: (next) => {
+      capabilities = next;
+    },
     approve: () => {
       const d = pendingDevice();
       if (d) d.state = 'approved';
@@ -396,27 +669,44 @@ export async function startFakeShareServer(options = {}) {
     takeDown: (id, reason = 'Taken down for a test.') => {
       const s = shares.get(id);
       if (!s) return false;
-      // As the service does: the files go at once.
+      // As the service does: nothing is served from then on; the live revision's files are kept aside (the service's
+      // quarantine), the rest deleted.
       s.status = 'removed';
       s.removed_reason = reason;
+      s.quarantined = s.live ? { live: s.live, blobs: s.blobs } : null;
       s.live = null;
       s.pending = null;
       s.blobs = new Map();
       return true;
     },
-    restore: (id) => {
+    restore: (id, { kept = false } = {}) => {
       const s = shares.get(id);
       if (!s || s.status !== 'removed') return false;
-      // Its files are gone: back to pending, live again once its owner shares it again.
-      s.status = 'pending';
       delete s.removed_reason;
-      s.updated_at = new Date().toISOString();
+      if (kept && s.quarantined) {
+        // Its files were still kept: live again, on the same revision and link.
+        s.status = 'live';
+        s.live = s.quarantined.live;
+        s.blobs = s.quarantined.blobs;
+      } else {
+        // Its files are gone (the days they are kept passed): back to pending, live again once its owner shares it again.
+        s.status = 'pending';
+        s.updated_at = new Date().toISOString();
+      }
+      s.quarantined = null;
       return true;
     },
-    close: () =>
-      new Promise((done) => {
-        server.closeAllConnections?.();
-        server.close(() => done());
-      }),
+    close: async () => {
+      const servers = [server, ...[...contentServers.values()].map((c) => c.server)];
+      await Promise.all(
+        servers.map(
+          (one) =>
+            new Promise((done) => {
+              one.closeAllConnections?.();
+              one.close(() => done());
+            }),
+        ),
+      );
+    },
   };
 }

@@ -11,7 +11,7 @@
  */
 
 import type { TextEditTarget } from '../state/selection.ts';
-import type { TextKeyAction } from '@open-artifact/whiteboard-core';
+import type { TextKeyAction } from '@openartifactsai/whiteboard-core';
 
 /** A text with a selection (`start === end` for a caret). */
 export interface TextSelection {

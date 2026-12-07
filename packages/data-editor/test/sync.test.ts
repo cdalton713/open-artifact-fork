@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DELETE_FIELD, AGENT_EDIT_VIA, type UnknownRecord } from '@open-artifact/data-core';
+import { DELETE_FIELD, AGENT_EDIT_VIA, type UnknownRecord } from '@openartifactsai/data-core';
 import {
   LIVE_EDIT_DEBOUNCE_MS,
   LIVE_MESSAGES,
@@ -15,7 +15,7 @@ import {
   type SyncTimers,
   type SyncTransport,
   type SyncWrite,
-} from '@open-artifact/live-store';
+} from '@openartifactsai/live-store';
 import { createDataLiveCodec, dataCollections, refuseDataDocument } from '../src/sync/codec.ts';
 import { createDataLiveDocument, createDocumentViewer, READ_ONLY_REASON, type DataLiveDocument } from '../src/sync/live-document.ts';
 import { applyStorePatch, isDeleteField, stripDeleteFields } from '../src/sync/patch.ts';

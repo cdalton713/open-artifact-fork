@@ -9,7 +9,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import type { Camera } from '../lib/camera.ts';
 
 /** Most views Back remembers. */

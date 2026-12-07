@@ -4,8 +4,8 @@
  * has changed it since.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import {
   RECUT_MODULE,
   SCENE_SETTINGS,
@@ -26,7 +26,7 @@ import {
   type RecutRecord,
   type TrimLimits,
   type TrimPart,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { moduleDocuments, writeStep, type StepSays } from '../clips/edits.ts';
 import { sceneClip } from '../clips/scene-clip.ts';
 import { useFilm } from '../stores/film.ts';

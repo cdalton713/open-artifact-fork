@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactElement } from 'react';
 import { Upload } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { Button, IconButton, Tooltip, cn } from '@open-artifact/ui';
-import { fileLoaderAnswer, inferDataFileFormat, type Dataset, type FileSource, type Table } from '@open-artifact/data-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { Button, IconButton, Tooltip, cn } from '@openartifactsai/ui';
+import { fileLoaderAnswer, inferDataFileFormat, type Dataset, type FileSource, type Table } from '@openartifactsai/data-core';
 import { fetchDataFileText } from '../data/files.ts';
 import { finalizeQueryResult, runFileLoader } from '../data/queries.ts';
 import { describeLoadFailure } from '../data/status.ts';

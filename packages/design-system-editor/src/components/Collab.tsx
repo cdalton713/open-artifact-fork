@@ -6,7 +6,7 @@
 
 import { Bot, Eye, History, Loader2, RotateCcw, Undo2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Button, ConfirmDialog, HistoryPanel, IconButton, Tooltip, cn } from '@open-artifact/ui';
+import { Button, ConfirmDialog, HistoryPanel, IconButton, Tooltip, cn } from '@openartifactsai/ui';
 import { initials } from '../lib/peers.ts';
 import { bringBack, dismissNotice, historyCapability, previewVersion, restoreVersion, toggleHistory, useHistory } from '../services/history.ts';
 import { usePresence } from '../services/presence.ts';

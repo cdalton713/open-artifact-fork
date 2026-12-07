@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { CommentStore, agentView } from '@open-artifact/server-sdk/comments';
+import { CommentStore, agentView } from '@openartifactsai/server-sdk/comments';
 import { pageThread } from '../src/db-host.ts';
 
 describe('a doc comment on table cells', async () => {

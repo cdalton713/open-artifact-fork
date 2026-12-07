@@ -1,15 +1,15 @@
 {
-  "name": "open-artifact",
-  "displayName": "Open Artifact",
-  "version": "0.21.2",
+  "name": "open-artifacts",
+  "displayName": "Open Artifacts",
+  "version": "0.25.2",
   "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages you view, edit, comment on and export in one local page; comments come back to the agent.",
   "logo": "assets/icon.png",
   "author": {
     "name": "Jim Liu 宝玉",
     "url": "https://github.com/JimLiu"
   },
-  "homepage": "https://github.com/JimLiu/open-artifact",
-  "repository": "https://github.com/JimLiu/open-artifact-agy",
+  "homepage": "https://github.com/openartifactsai/open-artifacts",
+  "repository": "https://github.com/openartifactsai/open-artifacts-agy",
   "license": "Apache-2.0",
   "keywords": [
     "artifacts",
@@ -28,10 +28,10 @@
     "video"
   ],
   "suggestedPrompts": [
-    "/open-artifact slides a 6-slide pitch for this project",
-    "/open-artifact design three landing page options",
-    "/open-artifact whiteboard map this repo's architecture",
-    "/open-artifact data a dashboard of this CSV",
-    "/open-artifact motion a 20-second launch animation for this project"
+    "/open-artifacts slides a 6-slide pitch for this project",
+    "/open-artifacts design three landing page options",
+    "/open-artifacts whiteboard map this repo's architecture",
+    "/open-artifacts data a dashboard of this CSV",
+    "/open-artifacts motion a 20-second launch animation for this project"
   ]
 }

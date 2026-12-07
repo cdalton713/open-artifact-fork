@@ -7,7 +7,7 @@
  */
 
 import { useLayoutEffect, useState } from 'react';
-import { pathKey, type NodePath } from '@open-artifact/slides-core';
+import { pathKey, type NodePath } from '@openartifactsai/slides-core';
 import { useDeck } from '../../state/deck.ts';
 import { useView } from '../../state/view.ts';
 import { firstFamily, normalizeWeight } from '../../lib/fonts.ts';
@@ -30,7 +30,7 @@ export interface ResolvedText {
 
 /** The rendered element at `path` on the stage. */
 export function stageElement(path: NodePath): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[data-open-artifact-stage] [data-open-artifact-path="${pathKey(path)}"]`);
+  return document.querySelector<HTMLElement>(`[data-open-artifacts-stage] [data-open-artifacts-path="${pathKey(path)}"]`);
 }
 
 const round = (n: number, places: number): number => Math.round(n * 10 ** places) / 10 ** places;

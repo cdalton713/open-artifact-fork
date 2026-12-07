@@ -1,5 +1,5 @@
 /**
- * Hook dialects (`hook-dialects.ts`): what `open-artifact hook` prints for each harness, pinned to what the command
+ * Hook dialects (`hook-dialects.ts`): what `open-artifacts hook` prints for each harness, pinned to what the command
  * line printed before the formats became profile data (the old code is kept below as the reference), plus a mapping
  * of a harness's own.
  */
@@ -9,10 +9,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import type { HarnessProfile } from '@open-artifact/protocol';
+import type { HarnessProfile } from '@openartifactsai/protocol';
 import { HOOK_DIALECTS, hookDialectOf } from '../src/hook-dialects.ts';
 
-// ---- the code this replaced (bin/open-artifact.ts before profiles named the dialect) ----
+// ---- the code this replaced (bin/open-artifacts.ts before profiles named the dialect) ----
 
 const LEGACY_EVENTS: Record<string, string> = {
   sessionStart: 'SessionStart',

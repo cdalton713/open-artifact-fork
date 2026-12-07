@@ -4,7 +4,7 @@
  * the menu was opened on.
  */
 
-import type { Slide } from '@open-artifact/slides-core';
+import type { Slide } from '@openartifactsai/slides-core';
 import { targetTable, type TableTarget } from './table-target.ts';
 
 /** The cell to outline, as [row, column], or null when the menu names none or its table changed. */
@@ -15,5 +15,5 @@ export function outlinedCell(target: TableTarget | null, slideId: string | null,
 
 /** The selector of a cell inside its table's element. */
 export function cellSelector(cell: readonly [number, number]): string {
-  return `[data-open-artifact-cell="${cell[0]}:${cell[1]}"]`;
+  return `[data-open-artifacts-cell="${cell[0]}:${cell[1]}"]`;
 }

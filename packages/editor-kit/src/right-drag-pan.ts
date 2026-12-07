@@ -119,9 +119,9 @@ const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable=
 const sentAgain = new WeakSet<Event>();
 
 function grabbingStyle(doc: Document): void {
-  if (doc.getElementById('open-artifact-right-drag-pan')) return;
+  if (doc.getElementById('open-artifacts-right-drag-pan')) return;
   const style = doc.createElement('style');
-  style.id = 'open-artifact-right-drag-pan';
+  style.id = 'open-artifacts-right-drag-pan';
   style.textContent = `html[${RIGHT_PAN_ATTRIBUTE}], html[${RIGHT_PAN_ATTRIBUTE}] * { cursor: grabbing !important; }`;
   doc.head.append(style);
 }

@@ -1,6 +1,6 @@
 import { useEffect, type ReactElement, type ReactNode } from 'react';
 import { Clapperboard, MessageSquarePlus, Scissors, Trash2 } from 'lucide-react';
-import { ChromeButton, ChromeDivider, ToolButton } from '@open-artifact/editor-kit/react';
+import { ChromeButton, ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
 import { addVideoAvailable, openAddVideo } from '../clips/add-video.ts';
 import { splitBlock, splitBlockWords, splitScene } from '../clips/edits.ts';
 import { isDrawnPart, recutSplitWhy, splitPart } from '../recut/trims.ts';

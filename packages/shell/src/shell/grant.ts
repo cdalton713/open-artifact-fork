@@ -3,8 +3,8 @@
  * DOM, no store, so it runs under `node --test`.
  */
 
-import { preselectOf } from '@open-artifact/model-gateway';
-import type { GrantAskEvent, GrantChoice, GrantScope, GrantsAnswerRequest, GrantsRevokeRequest, HarnessNoteCode, ModelProviderKind, ModelsListResponse, ProviderRef } from '@open-artifact/protocol';
+import { preselectOf } from '@openartifactsai/model-gateway';
+import type { GrantAskEvent, GrantChoice, GrantScope, GrantsAnswerRequest, GrantsRevokeRequest, HarnessNoteCode, ModelProviderKind, ModelsListResponse, ProviderRef } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import { viaWords } from '../lib/usage.ts';
 

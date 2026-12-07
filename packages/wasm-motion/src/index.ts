@@ -1,5 +1,5 @@
 /**
- * The Motion type's pixel work, done by `crates/open-artifact-motion` compiled
+ * The Motion type's pixel work, done by `crates/open-artifacts-motion` compiled
  * to WebAssembly: GIF palettes and encoding (in-thread, or in a Worker
  * session for a page), MOV writing (QuickTime Animation with alpha, PCM
  * sound) and the flash analysis of scenes.

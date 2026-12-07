@@ -1,4 +1,4 @@
-import type { CellConditionKind, ColumnId, FormatOfACondition, KindOfAColumn } from '@open-artifact/sheets-core';
+import type { CellConditionKind, ColumnId, FormatOfACondition, KindOfAColumn } from '@openartifactsai/sheets-core';
 import type { TableHolds } from '../state/initial-state.ts';
 import type { TypedWord } from './tokens.ts';
 import type { ColumnTest, RuleWordsSituation, TestsNotRead } from './rule-tests.ts';

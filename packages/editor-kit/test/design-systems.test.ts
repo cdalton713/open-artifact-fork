@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArtifactCapability } from '@open-artifact/runtime';
+import type { ArtifactCapability } from '@openartifactsai/runtime';
 import { DS_DIR, createSystemsLoader, type SystemsRead } from '../src/design-systems.ts';
 
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

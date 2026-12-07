@@ -1,13 +1,13 @@
 /**
  * Peers as the top bar draws them. Pure. The colors are the shared ones
- * (`@open-artifact/editor-kit`, presence), so one person has the same color
+ * (`@openartifactsai/editor-kit`, presence), so one person has the same color
  * in every editor.
  */
 
-import type { Peer } from '@open-artifact/runtime';
-import { AGENT_COLOR, peerColor } from '@open-artifact/editor-kit';
+import type { Peer } from '@openartifactsai/runtime';
+import { AGENT_COLOR, peerColor } from '@openartifactsai/editor-kit';
 
-export { AGENT_COLOR, PEER_COLORS, peerColor } from '@open-artifact/editor-kit';
+export { AGENT_COLOR, PEER_COLORS, peerColor } from '@openartifactsai/editor-kit';
 
 /** What a design-system page publishes about where its viewer is. */
 export interface SystemPresence {

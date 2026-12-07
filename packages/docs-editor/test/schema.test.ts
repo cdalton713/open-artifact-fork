@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type DocState, applyOps } from '@open-artifact/docs-core';
+import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import { schema } from '../src/editor/schema.ts';
 import { type PageNode, canonical, docToPage } from '../src/sync/page.ts';
 

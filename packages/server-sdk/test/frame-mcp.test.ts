@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { FRAME_MCP_ROUTES, type TypeApiMcpPageCallRequest } from '@open-artifact/protocol';
+import { FRAME_MCP_ROUTES, type TypeApiMcpPageCallRequest } from '@openartifactsai/protocol';
 import type { FrameViewer } from '../src/frame/env.ts';
 import { FrameMcp, checkMcpCall, mcpServed, relayMcp, type FrameMcpContext, type FrameMcpService } from '../src/frame/mcp-relay.ts';
 

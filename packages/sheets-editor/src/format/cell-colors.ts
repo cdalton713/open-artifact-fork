@@ -1,4 +1,4 @@
-import type { Color, Hue, Shade } from '@open-artifact/sheets-core';
+import type { Color, Hue, Shade } from '@openartifactsai/sheets-core';
 import type { ChipPaints, PaintPair } from '../grid/cell-drawing.tsx';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { ColorProperty } from '../i18n/format-labels.ts';

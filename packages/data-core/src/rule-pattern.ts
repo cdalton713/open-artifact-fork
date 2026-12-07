@@ -1,4 +1,4 @@
-import { rulePatternMatches, rulePatternProblem } from '@open-artifact/wasm-data-rules';
+import { rulePatternMatches, rulePatternProblem } from '@openartifactsai/wasm-data-rules';
 
 /**
  * Why a rule's `pattern` can't be used, or `null` when it can. Patterns are read with the JavaScript

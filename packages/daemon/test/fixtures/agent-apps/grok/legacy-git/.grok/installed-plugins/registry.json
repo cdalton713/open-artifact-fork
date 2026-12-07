@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "repos": {
+    "open-artifact-grok-b3f64306": {
+      "kind": {
+        "type": "Git",
+        "url": "https://example.com/open-artifact-grok",
+        "commit": "0000000000000000000000000000000000000000"
+      },
+      "installed_at": "2026-12-03T10:45:47.933522+00:00",
+      "updated_at": "2026-12-03T10:45:47.933522+00:00",
+      "path": "<HOME>/.grok/installed-plugins/open-artifact-grok-b3f64306",
+      "plugins": {
+        "open-artifact": {
+          "version": "0.21.0"
+        }
+      }
+    }
+  }
+}

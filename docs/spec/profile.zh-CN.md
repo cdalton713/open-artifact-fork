@@ -8,15 +8,15 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 | 顺序 | 来源 | 文件 | `source` |
 | --- | --- | --- | --- |
-| 1 | 人自己的，`open-artifact harness add <profile.json>` | `<home>/harnesses/<name>.json` | `user`（或没有） |
+| 1 | 人自己的，`open-artifacts harness add <profile.json>` | `<home>/harnesses/<name>.json` | `user`（或没有） |
 | 2 | 你的适配器在 `hello` 里报告的（`profile`） | 同一个文件 | `adapter` |
-| 3 | 随 Open Artifact 发布的 | `packages/daemon/harnesses/<name>.json`（用 `$OPEN_ARTIFACT_HARNESS_PROFILES` 换目录） | `shipped` |
+| 3 | 随 Open Artifacts 发布的 | `packages/daemon/harnesses/<name>.json`（用 `$OPEN_ARTIFACTS_HARNESS_PROFILES` 换目录） | `shipped` |
 | 4 | 以上都没有 | — | 默认值：`level: "L1"`、`entry: "mcp"`、`wake: ["inbox"]`、`agentName: "Agent"` |
 
 - 人自己的文件**替换**随附的 profile（叠在默认值之上）。适配器的报告绝不覆盖它。
 - 适配器的报告叠在随附的 profile 之上。适配器不能设置的字段、或形状不对的字段会被丢弃。
-- `open-artifact harness list [--json]` 显示每个 harness 生效的 profile 及其来源。
-- `open-artifact harness remove <name>` 删除 `<home>/harnesses/` 里的文件；随附的 profile 重新生效。随附的 profile 永远不会被删除。
+- `open-artifacts harness list [--json]` 显示每个 harness 生效的 profile 及其来源。
+- `open-artifacts harness remove <name>` 删除 `<home>/harnesses/` 里的文件；随附的 profile 重新生效。随附的 profile 永远不会被删除。
 - `harness add` 和 `harness remove` 由人决定：在 Agent 会话里运行会被拒绝。
 
 ## 字段
@@ -34,7 +34,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | `skillsDir` | 路径 | **否** | harness 在哪里找 skill |
 | `wake` | `("live" \| "inbox")[]` | 是 | 唤醒路径，按顺序 |
 | `wakesIdle` | boolean | 是 | `false`：没有任何办法在空闲会话里开启回合；消息等人的下一个回合 |
-| `open` | `"browser"` | 是 | 没有适配器显示时页面去哪里；省略：由 Agent 给出链接。人打开了“agent 做的作品在这个 App 里打开”（`settings.json` 的 `openInDesktop`）时，浏览器这一步先交给 Open Artifact Desktop |
+| `open` | `"browser"` | 是 | 没有适配器显示时页面去哪里；省略：由 Agent 给出链接。人打开了“agent 做的作品在这个 App 里打开”（`settings.json` 的 `openInDesktop`）时，浏览器这一步先交给 Open Artifacts Desktop。浏览器打不开（没有屏幕，比如在服务器上，或者设了 `OPEN_ARTIFACTS_BROWSER=orca`）而这里有 Orca 的命令行时，在包含会话文件夹的 Orca 工作区里开一个标签页（`opened_in: "orca"`） |
 | `markers` | string[] | 是 | harness 在其 Agent 的命令里设置的环境变量（设置了它们的地方，仅限本人的命令会被拒绝） |
 | `hookDialect` | 名字或映射 | 是 | hook 格式（[见下文](#hook-方言)） |
 | `nudge` | `{ command, args, env?, envFile? }` | **否** | 在空闲会话里开启回合的命令 |
@@ -56,7 +56,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | --- | --- | --- |
 | `offer` | `asked`（默认）、`allowed` | 只在被要求时创建作品，或对人允许的类型主动提出 |
 | `reuse` | `workspace`（默认）、`session`、`none` | `quickstart` 在多大范围内找可复用的已有作品 |
-| `artifacts` | `home`、`workspace` | 调用没有指定文件夹、人和项目也都没选时，会话的新作品放在哪：人的 Open Artifact 文件夹下（`~/OpenArtifact/<项目>/<slug>`），或会话的工作区里（`<workspace>/artifacts/<slug>`；这个文件夹是 daemon 在 Git 检出目录里新建的时候，会带一个 `.gitignore`）。不写：`home`。你的应用不让 Agent 往工作文件夹之外写时，写 `workspace`（[设置](../settings.zh-CN.md)） |
+| `artifacts` | `home`、`workspace` | 调用没有指定文件夹、人和项目也都没选时，会话的新作品放在哪：人的 Open Artifacts 文件夹下（`~/OpenArtifacts/<项目>/<slug>`），或会话的工作区里（`<workspace>/artifacts/<slug>`；这个文件夹是 daemon 在 Git 检出目录里新建的时候，会带一个 `.gitignore`）。不写：`home`。你的应用不让 Agent 往工作文件夹之外写时，写 `workspace`（[设置](../settings.zh-CN.md)） |
 | `roles` | `{ <role>: { create?, modify?, remove?, reply? } }` | 每种角色的会话可以做什么（[Agent 工具](../integrating/tools.zh-CN.md#会话权限)） |
 | `confirm` | `ActionKind[]` | 每次都要人批准的操作类别；skill 会告诉 Agent |
 
@@ -65,7 +65,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 ```json
 {
   "nudge": {
-    "command": ["${env:OPEN_ARTIFACT_CODEX_BIN}", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "codex"],
+    "command": ["${env:OPEN_ARTIFACTS_CODEX_BIN}", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "codex"],
     "args": ["queue", "--thread", "${session}", "--message", "${text}"]
   }
 }
@@ -75,7 +75,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 有了 nudge，人还可以把没有会话拥有的作品交给这个应用里没有挂上的会话：nudge 此刻能运行时，daemon 最近 24 小时内有过动静的会话会列在 Ask 面板的「最近的会话」下（`GET harnesses` 的 `recent`，见 [Harness API](harness-api.zh-CN.md#适配器用到的其他-http-路由)）。这时 nudge 的 `${text}` 是怎么接手这份作品，命令成功后这个会话成为所有者。
 
-这里和 `start` 里，`command` 与 `envFile.dir` 中的 `~/` 指人的主目录；设了 `$OPEN_ARTIFACT_APP_HOME` 时指它（测试把它设成一个空文件夹，所以测试找不到把文件放在那里的应用，比如正在运行的 Antigravity）。
+这里和 `start` 里，`command` 与 `envFile.dir` 中的 `~/` 指人的主目录；设了 `$OPEN_ARTIFACTS_APP_HOME` 时指它（测试把它设成一个空文件夹，所以测试找不到把文件放在那里的应用，比如正在运行的 Antigravity）。
 
 ### `start`
 
@@ -84,7 +84,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 ```json
 {
   "start": {
-    "command": ["${env:OPEN_ARTIFACT_ANTIGRAVITY_AGENTAPI}", "~/.gemini/antigravity/bin/agentapi",
+    "command": ["${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}", "~/.gemini/antigravity/bin/agentapi",
                 ["/Applications/Antigravity.app/Contents/Resources/bin/language_server", "agentapi"]],
     "args": ["new-conversation", ["--model=${model}"], ["--title=${title}"], "--", "${text}"],
     "envFile": { "dir": "~/.gemini/antigravity/daemon", "pattern": "^hub_\\d+\\.json$", "pid": "pid" },
@@ -122,7 +122,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 ```json
 {
   "generate": {
-    "command": ["${env:OPEN_ARTIFACT_CLAUDE_BIN}", "claude"],
+    "command": ["${env:OPEN_ARTIFACTS_CLAUDE_BIN}", "claude"],
     "args": ["-p", "--output-format", "stream-json", "--tools", "", "--system-prompt", "${system}",
              ["--model", "${model}"], ["--effort", "${effort}"], "--max-turns", "1"],
     "input": "stdin",
@@ -160,7 +160,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 每一轮：
 
 - 对话合成一段提示词：只有一个用户回合时原样传入；更长的对话按回合逐个写出，每个回合带角色标记。`args` 里有 `${system}` 时平台的指令从那里传，否则放在提示词最前面。
-- 程序在一个新建的空临时文件夹里运行（结束后删除），所以不会带上任何项目的指令、设置或 MCP 服务器。它的环境里只有命令行需要的东西：主目录和用户、`PATH`、语言区域和时区、临时文件夹和平台目录、代理和额外证书，以及这些应用自己的配置目录变量（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME`），再加上 profile 的 `env`。没有 API key，没有 Agent 会话标记，没有 Open Artifact 的变量。
+- 程序在一个新建的空临时文件夹里运行（结束后删除），所以不会带上任何项目的指令、设置或 MCP 服务器。它的环境里只有命令行需要的东西：主目录和用户、`PATH`、语言区域和时区、临时文件夹和平台目录、代理和额外证书，以及这些应用自己的配置目录变量（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME`），再加上 profile 的 `env`。没有 API key，没有 Agent 会话标记，没有 Open Artifacts 的变量。
 - 每轮有自己的时限（`SAMPLE_ROUND_TIMEOUT_MS`，295 秒）。程序在自己的进程组里运行：取消或超时会结束整个进程组；它自己结束时也一样，所以它留下的辅助进程（比如 Cursor 的 `worker-server`）不会继续运行。程序本身退出以后，只给它进程组里剩下的进程发信号，不再按它的进程 id 发，因为这个 id 可能已经给了别的程序。
 
 怎么结束：写出的文字就是回答。没有文字的失败，未登录时是 `session_expired`，碰到套餐限额是 `rate_limited`，其余是 `upstream_error`，用命令行自己的原话。已经写出一些文字后非零退出或超时，保留这些文字，标为被截断。token 数用命令行报告的；没报告时按字符数估算。
@@ -169,10 +169,10 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 | 应用 | 程序 | `isolation` | `output` | 档位 |
 | --- | --- | --- | --- | --- |
-| Claude Code | `$OPEN_ARTIFACT_CLAUDE_BIN`、`claude` | `no-tools` | `claude-stream-json` | `haiku`、`sonnet`、`opus` |
-| Cursor | `$OPEN_ARTIFACT_CURSOR_BIN`、`cursor-agent`、`~/.local/bin/cursor-agent` | `read-only`（`--mode ask`） | `cursor-stream-json` | CLI 的默认模型 |
-| GitHub Copilot | `$OPEN_ARTIFACT_COPILOT_BIN`、`copilot` | `no-tools` | `copilot-jsonl` | CLI 的默认模型 |
-| Codex | `$OPEN_ARTIFACT_CODEX_BIN`、ChatGPT 应用自带的 `codex`、`codex` | `read-only`（`--sandbox read-only`） | `codex-jsonl` | CLI 的默认模型 |
+| Claude Code | `$OPEN_ARTIFACTS_CLAUDE_BIN`、`claude` | `no-tools` | `claude-stream-json` | `haiku`、`sonnet`、`opus` |
+| Cursor | `$OPEN_ARTIFACTS_CURSOR_BIN`、`cursor-agent`、`~/.local/bin/cursor-agent` | `read-only`（`--mode ask`） | `cursor-stream-json` | CLI 的默认模型 |
+| GitHub Copilot | `$OPEN_ARTIFACTS_COPILOT_BIN`、`copilot` | `no-tools` | `copilot-jsonl` | CLI 的默认模型 |
+| Codex | `$OPEN_ARTIFACTS_CODEX_BIN`、ChatGPT 应用自带的 `codex`、`codex` | `read-only`（`--sandbox read-only`） | `codex-jsonl` | CLI 的默认模型 |
 
 每一项都对照过真实命令行的一次实际运行记录；读取器的测试用的就是这些记录。
 
@@ -187,7 +187,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 ### Hook 方言
 
-`open-artifact hook <event> --harness <name>` 把 harness 的 hook 事件映射到 daemon 的 `SessionStart`、`UserPromptSubmit` 和 `Stop`。
+`open-artifacts hook <event> --harness <name>` 把 harness 的 hook 事件映射到 daemon 的 `SessionStart`、`UserPromptSubmit` 和 `Stop`。
 
 | 名字 | 使用者 |
 | --- | --- |
@@ -201,7 +201,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 
 ## `harness add`
 
-`open-artifact harness add <profile.json>` 在写入前检查文件：`name` 必须是合法的 harness 名，`rules` 最多 4000 个字符，`nudge` 是 `{ command, args }`，`start` 如[上文](#start)所述，`generate` 如[上文](#generate)所述，`markers` 是环境变量名，`hookDialect` 是已知名字或映射，`sessionWorkspace` 是已知名字。不合格的字段会被拒绝，并附一句说明它应有的形状。
+`open-artifacts harness add <profile.json>` 在写入前检查文件：`name` 必须是合法的 harness 名，`rules` 最多 4000 个字符，`nudge` 是 `{ command, args }`，`start` 如[上文](#start)所述，`generate` 如[上文](#generate)所述，`markers` 是环境变量名，`hookDialect` 是已知名字或映射，`sessionWorkspace` 是已知名字。不合格的字段会被拒绝，并附一句说明它应有的形状。
 
 ```json
 {
@@ -215,7 +215,7 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
   "markers": ["MY_AGENT_SESSION_ID"],
   "hookDialect": "claude-code",
   "open": "browser",
-  "caps": { "tools": "mcp", "commands": { "names": ["open-artifact"] } }
+  "caps": { "tools": "mcp", "commands": { "names": ["open-artifacts"] } }
 }
 ```
 
@@ -241,6 +241,6 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 除 `chatgpt` 和 `dsh` 外，每个随附的 profile 都写了 `"open": "browser"`。除 `pi`、`omp` 和 `hermes` 外，每个随附的 profile 都写了
 `"policy": { "artifacts": "workspace" }`。
 
-`orca`（在 Orca 设置里添加的 MCP server，供没有自己 Open Artifact 插件的 agent 使用；见 [Orca 插件](../../plugins/orca/README.zh-CN.md)）没有 `sessionEnv`：
+`orca`（在 Orca 设置里添加的 MCP server，供没有自己 Open Artifacts 插件的 agent 使用；见 [Orca 插件](../../plugins/orca/README.zh-CN.md)）没有 `sessionEnv`：
 Orca 在每个终端里都设置 `ORCA_PANE_KEY`，包括人自己运行的命令，作为 `sessionEnv` 会把这些命令当成 agent 的。它改由 MCP 命令指明：
-`open-artifact mcp --session-env ORCA_PANE_KEY`。
+`open-artifacts mcp --session-env ORCA_PANE_KEY`。

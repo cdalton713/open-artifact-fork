@@ -39,6 +39,8 @@ export interface AppOperations {
   verify(bundle: string): boolean;
   place(temp: string, target: string): void;
   removeEmpty?(path: string): void;
+  /** Removes an install folder of before the rename that holds nothing (an empty staging folder, the Finder's `.DS_Store`). */
+  removeEmptyFolder?(dir: string): boolean;
   remove(path: string): void;
   moveAside(from: string, to: string): void;
   trash(path: string): MaybePromise<string>;
@@ -54,6 +56,8 @@ export interface InstallType {
 export interface InstalledAppsOptions {
   home: string;
   installDir?: string;
+  /** The install folders of before the rename (`legacy.ts`): the apps installed there stay there and are managed there. */
+  legacyDirs?: readonly string[];
   template: { bundlePath: string; executable?: string; version(): string };
   packaged: boolean;
   platform?: NodeJS.Platform;

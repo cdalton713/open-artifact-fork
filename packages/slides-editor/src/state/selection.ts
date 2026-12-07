@@ -4,7 +4,7 @@
  */
 
 import { useMemo } from 'react';
-import { comparePaths, nodeAt, type NodePath, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { comparePaths, nodeAt, type NodePath, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import { useDeck } from './deck.ts';
 import { useView } from './view.ts';
 

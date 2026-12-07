@@ -1,5 +1,5 @@
 /**
- * The headless host against a real daemon, in a temporary `OPEN_ARTIFACT_HOME`: `main.mjs` makes an artifact of a
+ * The headless host against a real daemon, in a temporary `OPEN_ARTIFACTS_HOME`: `main.mjs` makes an artifact of a
  * small user type, a page request (`artifacts.ask`, what the Shell's "Ask" sends) wakes its session, and the
  * session's line says it came from the owner. The shared modules (allowlist, wakes, cards, places) get their own
  * tests first: `examples/harness-electron` uses them as they are. `sample.mjs` answers model rounds from the kit's
@@ -16,8 +16,8 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { api, createHarness, readDaemon } from '@open-artifact/harness-kit';
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { api, createHarness, readDaemon } from '@openartifactsai/harness-kit';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 import { OriginAllowlist } from './allowlist.mjs';
 import { cardOf, followArtifacts } from './artifacts.mjs';
 import { hostRuntime, runtimeFolders } from './harness.mjs';
@@ -30,7 +30,7 @@ import { ScriptedAgent } from './agent.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
 
-const source = (from, extra = {}) => ({ kind: 'open-artifact.event', artifactId: 'a1', url: 'open-artifact://artifact/a1', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Bigger title', reason: 'comment', from, ...extra });
+const source = (from, extra = {}) => ({ kind: 'open-artifacts.event', artifactId: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Bigger title', reason: 'comment', from, ...extra });
 
 describe('shared modules', () => {
   it('lets in exactly the listed origins and per-artifact patterns, and follows changes', () => {
@@ -110,7 +110,7 @@ describe('shared modules', () => {
   it('keeps one card per artifact and session', () => {
     const listeners = [];
     const { cards } = followArtifacts({ on: (_name, listener) => (listeners.push(listener), () => undefined) });
-    const artifact = { url: 'open-artifact://artifact/a1', id: 'a1', title: 'Deck', type: 'slides', viewUrl: null, thumbnail: null, updatedAt: 't' };
+    const artifact = { url: 'open-artifacts://artifact/a1', id: 'a1', title: 'Deck', type: 'slides', viewUrl: null, thumbnail: null, updatedAt: 't' };
     listeners[0]({ session: 's1', workspace: '/w', artifact, change: 'created' });
     listeners[0]({ session: 's1', workspace: '/w', artifact: { ...artifact, title: 'Deck 2' }, change: 'updated' });
     assert.equal(cards.get('s1').get(artifact.url).title, 'Deck 2');
@@ -121,24 +121,24 @@ describe('shared modules', () => {
     assert.equal(cardOf({ artifact, change: 'removed' }), null);
   });
 
-  it('carries a runtime: the installed @open-artifact/cli or the repository\'s built one, else says what to install', () => {
+  it('carries a runtime: the installed @openartifactsai/cli or the repository\'s built one, else says what to install', () => {
     const dir = mkdtempSync(join(tmpdir(), 'oa-runtime-'));
-    const saved = process.env.OPEN_ARTIFACT_DAEMON_BIN;
+    const saved = process.env.OPEN_ARTIFACTS_DAEMON_BIN;
     try {
       const runtime = join(dir, 'cli');
       mkdirSync(join(runtime, 'scripts'), { recursive: true });
-      writeFileSync(join(runtime, 'scripts', 'open-artifact.mjs'), '');
-      writeFileSync(join(runtime, 'package.json'), JSON.stringify({ name: '@open-artifact/cli', version: '1.2.3' }));
+      writeFileSync(join(runtime, 'scripts', 'open-artifacts.mjs'), '');
+      writeFileSync(join(runtime, 'package.json'), JSON.stringify({ name: '@openartifactsai/cli', version: '1.2.3' }));
       assert.deepEqual(hostRuntime([join(dir, 'missing'), runtime]), { dir: runtime, version: '1.2.3' });
       // Inside this repository the built runtime is a candidate (after an installed package, when there is one).
-      assert.equal(runtimeFolders().at(-1), join(repo, 'skills', 'open-artifact'));
-      delete process.env.OPEN_ARTIFACT_DAEMON_BIN;
-      assert.throws(() => hostRuntime([]), /install @open-artifact\/cli .*build it/);
-      process.env.OPEN_ARTIFACT_DAEMON_BIN = '/somewhere/open-artifact.mjs';
+      assert.equal(runtimeFolders().at(-1), join(repo, 'skills', 'open-artifacts'));
+      delete process.env.OPEN_ARTIFACTS_DAEMON_BIN;
+      assert.throws(() => hostRuntime([]), /install @openartifactsai\/cli .*build it/);
+      process.env.OPEN_ARTIFACTS_DAEMON_BIN = '/somewhere/open-artifacts.mjs';
       assert.equal(hostRuntime([]), undefined, 'a named daemon needs no runtime');
     } finally {
-      if (saved === undefined) delete process.env.OPEN_ARTIFACT_DAEMON_BIN;
-      else process.env.OPEN_ARTIFACT_DAEMON_BIN = saved;
+      if (saved === undefined) delete process.env.OPEN_ARTIFACTS_DAEMON_BIN;
+      else process.env.OPEN_ARTIFACTS_DAEMON_BIN = saved;
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -147,9 +147,9 @@ describe('shared modules', () => {
     const dir = mkdtempSync(join(tmpdir(), 'oa-places-'));
     try {
       const file = join(dir, 'places.json');
-      new PlaceMemory(file).set('open-artifact://artifact/a1', '#slide-3');
-      assert.equal(new PlaceMemory(file).get('open-artifact://artifact/a1'), '#slide-3');
-      assert.equal(new PlaceMemory().get('open-artifact://artifact/a1'), null);
+      new PlaceMemory(file).set('open-artifacts://artifact/a1', '#slide-3');
+      assert.equal(new PlaceMemory(file).get('open-artifacts://artifact/a1'), '#slide-3');
+      assert.equal(new PlaceMemory().get('open-artifacts://artifact/a1'), null);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -288,9 +288,9 @@ describe('main.mjs against a real daemon', () => {
   /** Bundles the daemon from source (Node's type stripping cannot run it as `.ts`) and sets up a home with one type. */
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'oa-harness-node-'));
-    const bin = join(dir, 'open-artifact.mjs');
+    const bin = join(dir, 'open-artifacts.mjs');
     buildSync({
-      entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifact.ts')],
+      entryPoints: [join(repo, 'packages/daemon/src/bin/open-artifacts.ts')],
       outfile: bin,
       bundle: true,
       platform: 'node',
@@ -309,14 +309,14 @@ describe('main.mjs against a real daemon', () => {
     mkdirSync(join(dir, 'work'));
     env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: join(dir, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: join(dir, 'types'),
-      OPEN_ARTIFACT_BUILTIN_TYPES: join(dir, 'builtin'),
-      OPEN_ARTIFACT_DAEMON_BIN: bin,
-      OPEN_ARTIFACT_PORT: '0',
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WAKE_MERGE_MS: '20',
+      OPEN_ARTIFACTS_HOME: join(dir, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: join(dir, 'types'),
+      OPEN_ARTIFACTS_BUILTIN_TYPES: join(dir, 'builtin'),
+      OPEN_ARTIFACTS_DAEMON_BIN: bin,
+      OPEN_ARTIFACTS_PORT: '0',
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
     };
   });
 
@@ -363,16 +363,16 @@ describe('main.mjs against a real daemon', () => {
 
     const ready = await Promise.race([lineOf('ready'), exited.then((code) => Promise.reject(new Error(`main.mjs exited ${code}\n${lines.join('\n')}\n${stderr}`)))]);
     const url = ready.slice('ready '.length);
-    assert.match(url, /^open-artifact:\/\/artifact\//);
+    assert.match(url, /^open-artifacts:\/\/artifact\//);
     assert.match(await lineOf('connected'), /^connected yes/);
     assert.match(await lineOf('tools'), /Artifact/);
     assert.match(await lineOf('skill'), /^skill daemon .*commands=.*note/);
     assert.match(await lineOf('published'), new RegExp(`^published ${url} root=`));
     assert.match(await lineOf('opened'), /^opened by-address http/);
-    assert.ok(readFileSync(join(dir, 'work', '.example-skills', 'open-artifact', 'SKILL.md'), 'utf8').length > 100);
+    assert.ok(readFileSync(join(dir, 'work', '.example-skills', 'open-artifacts', 'SKILL.md'), 'utf8').length > 100);
 
     // The page's "Ask": the daemon wakes the artifact's owner session, live through main.mjs's connection.
-    const state = await readDaemon(env.OPEN_ARTIFACT_HOME);
+    const state = await readDaemon(env.OPEN_ARTIFACTS_HOME);
     assert.ok(state, 'daemon.json');
     const answer = await api(state, 'artifacts.ask', { id: url.split('/').pop(), text: 'Make the title bigger' });
     assert.equal(answer.via, 'live', JSON.stringify(answer));

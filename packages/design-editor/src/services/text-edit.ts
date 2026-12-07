@@ -4,8 +4,8 @@
  * and the format bar's commands, which act on the board's selection.
  */
 
-import { importTextOutcome, resolveElement, type BoardEvent, type TextFormat } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { importTextOutcome, resolveElement, type BoardEvent, type TextFormat } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { importTargets } from '../lib/text-edit.ts';
 import { templateOf } from './agent.ts';
 import { useDocument } from '../state/document.ts';

@@ -5,7 +5,7 @@ How pictures and clips get into a deck, how to show them, and the rules for draw
 
 ## How pictures travel
 
-Every picture FILE is uploaded: `open-artifact upload <root> <file>…` (with the Artifact tool, `call` `upload`
+Every picture FILE is uploaded: `open-artifacts upload <root> <file>…` (with the Artifact tool, `call` `upload`
 with `{file: "<absolute path>"}`) prints one line per file, the url first:
 
 ```

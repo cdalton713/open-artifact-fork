@@ -4,7 +4,7 @@
  * engine runs.
  */
 
-import type { EngineSession, PackedCellBlock, SheetsEngine } from '@open-artifact/wasm-sheets';
+import type { EngineSession, PackedCellBlock, SheetsEngine } from '@openartifactsai/wasm-sheets';
 import type { PackedReadRequest } from './packed.ts';
 import type { Refused } from './refusals.ts';
 import type { SessionKind, SessionKinds, SessionRequest } from './sync.ts';

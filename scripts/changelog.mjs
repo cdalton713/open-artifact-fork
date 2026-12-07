@@ -19,7 +19,7 @@
  * a file under INTEGRATOR_PATHS changed between the previous v* tag and the release: the tag v<version> when it
  * exists, else HEAD. The entry then needs "### Integrators" saying what changed for them (or that nothing they use
  * did). It holds from INTEGRATORS_SINCE on. When the history is not there to tell (a shallow clone), the rule is skipped with a warning on stderr.
- * OPEN_ARTIFACT_CHANGELOG_ROOT points the script at another repository (its tests).
+ * OPEN_ARTIFACTS_CHANGELOG_ROOT points the script at another repository (its tests).
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -77,7 +77,7 @@ export function hasIntegrators(body) {
 }
 
 function main() {
-  const ROOT = process.env.OPEN_ARTIFACT_CHANGELOG_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
+  const ROOT = process.env.OPEN_ARTIFACTS_CHANGELOG_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
   const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const args = process.argv.slice(2);
 

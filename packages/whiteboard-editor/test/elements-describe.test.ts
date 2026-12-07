@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArrowElement, BoardElement, ContainerElement, NoteElement, TextElement } from '@open-artifact/whiteboard-core';
+import type { ArrowElement, BoardElement, ContainerElement, NoteElement, TextElement } from '@openartifactsai/whiteboard-core';
 import {
   boardListItemProps,
   describeArrowEnd,

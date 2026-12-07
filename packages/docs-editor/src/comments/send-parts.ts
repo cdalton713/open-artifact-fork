@@ -2,8 +2,8 @@
  * What a comment sent to the agent carries for an app to show (`wake.request.parts`): the words the person typed,
  * and what the comment is on when they sent it. The host checks both; the agent's text does not depend on them.
  */
-import { selectionSnapshotOf } from '@open-artifact/editor-kit';
-import type { CommentSendOptions, SelectionSnapshot } from '@open-artifact/runtime';
+import { selectionSnapshotOf } from '@openartifactsai/editor-kit';
+import type { CommentSendOptions, SelectionSnapshot } from '@openartifactsai/runtime';
 import type { DocAnchor } from './anchor.ts';
 
 /** What a new thread is on, as its composer saw it. */
@@ -19,7 +19,7 @@ export interface SendPlace {
   block?: string | null;
 }
 
-/** The most a snapshot's `text` holds (`SELECTION_SNAPSHOT_LIMITS.text` of `@open-artifact/protocol`). */
+/** The most a snapshot's `text` holds (`SELECTION_SNAPSHOT_LIMITS.text` of `@openartifactsai/protocol`). */
 const TEXT_MAX = 1800;
 
 /** A tab's name, for `where`, when the doc has more than one tab. */

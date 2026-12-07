@@ -1,4 +1,4 @@
-import type { CellReadByAnInput } from '@open-artifact/sheets-core';
+import type { CellReadByAnInput } from '@openartifactsai/sheets-core';
 import { isPromptDataTooLong } from '../agent/prompt-text.ts';
 import { chartOfView } from '../charts/placed-views.ts';
 import type { InputRow, WorkbookReads } from '../model/workbook.ts';

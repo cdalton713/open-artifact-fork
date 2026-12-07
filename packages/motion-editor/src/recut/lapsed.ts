@@ -1,6 +1,6 @@
 /** Lengths set by hand that stop counting when the agent gives a scene another length of its own. Pure. */
 
-import { partRecut, type ClockPart, type ListedPiece, type RecutPart, type RecutRecord, type SceneEntry } from '@open-artifact/motion-core';
+import { partRecut, type ClockPart, type ListedPiece, type RecutPart, type RecutRecord, type SceneEntry } from '@openartifactsai/motion-core';
 import { findScene, stableSceneKey } from './bounds.ts';
 
 /** A change of the scene's own length smaller than this plays the same, so it says nothing. */

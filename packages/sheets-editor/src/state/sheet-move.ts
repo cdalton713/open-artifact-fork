@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { PageState } from './initial-state.ts';
 import type { PageTransition } from './transitions.ts';
 import type { WorkbookReads } from '../model/workbook.ts';

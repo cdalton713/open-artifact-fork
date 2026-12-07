@@ -1,4 +1,4 @@
-import { DASH_CLAUDE_TOKEN_ALIASES, DASH_ROOT_SELECTOR, dashChartToken } from '@open-artifact/data-core';
+import { DASH_CLAUDE_TOKEN_ALIASES, DASH_ROOT_SELECTOR, dashChartToken } from '@openartifactsai/data-core';
 
 type TokenTheme = Readonly<Record<string, string>>;
 

@@ -1,7 +1,7 @@
 /** Picking a typeface for a slot: `refaced.json` is written (or deleted when no slot is picked any more), with undo. */
 
-import { toast } from '@open-artifact/ui';
-import { FONT_PANEL_WORDS, MAX_STORED_FONT_FAMILIES, REFACED_MODULE, readFilmFontSlots, readRefacedSlotValues, type FilmFontSlots, type FontSlot } from '@open-artifact/motion-core';
+import { toast } from '@openartifactsai/ui';
+import { FONT_PANEL_WORDS, MAX_STORED_FONT_FAMILIES, REFACED_MODULE, readFilmFontSlots, readRefacedSlotValues, type FilmFontSlots, type FontSlot } from '@openartifactsai/motion-core';
 import { pushUndo } from '../engine/undo.ts';
 import { useFilm } from '../stores/film.ts';
 import { overFamilyLimit, refacedEditable, refacedTextFor } from './font-rows.ts';

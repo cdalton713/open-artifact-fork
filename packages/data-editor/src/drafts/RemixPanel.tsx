@@ -6,8 +6,8 @@
 
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { REMIX_FORMS } from '@open-artifact/data-core';
-import { Button, cn } from '@open-artifact/ui';
+import { REMIX_FORMS } from '@openartifactsai/data-core';
+import { Button, cn } from '@openartifactsai/ui';
 import { askWithEdits } from './edit-flow.ts';
 import { redoDraft, remixDraft, useDraftFlow } from './flow.ts';
 import { FormPicture } from './FormPictures.tsx';

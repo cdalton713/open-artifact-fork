@@ -1,8 +1,8 @@
 /**
- * `@open-artifact/server-sdk`: shared code for type servers.
+ * `@openartifactsai/server-sdk`: shared code for type servers.
  *
  * - `serve.ts`: the server skeleton (`serve`, `TypeServer`), the Site contract and `libraryActions`.
- * - `daemon.ts`: the Type API client (`TypeApi`) and the `OPEN_ARTIFACT_*` environment.
+ * - `daemon.ts`: the Type API client (`TypeApi`) and the `OPEN_ARTIFACTS_*` environment.
  * - `lan.ts`: LAN listeners for sharing.
  * - `ws.ts`: a minimal WebSocket server side.
  * - `child.ts`: stopping a child process (`stopChild`, `hasExited`) and ending this one (`endProcess`).

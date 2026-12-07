@@ -6,9 +6,9 @@
  */
 
 import { create } from 'zustand';
-import { escapeAttribute } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
-import { freshId, isLockedObject, type CanvasNote } from '@open-artifact/design-core';
+import { escapeAttribute } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
+import { freshId, isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
@@ -43,7 +43,7 @@ import {
   shrinkFailureMessage,
   videoLimit,
   type ShrinkTicket,
-} from '@open-artifact/editor-kit/video-shrink';
+} from '@openartifactsai/editor-kit/video-shrink';
 
 /** A video refused, with why. */
 export class VideoRefused extends Error {

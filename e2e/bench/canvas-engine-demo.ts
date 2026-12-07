@@ -1,9 +1,9 @@
-// Standalone demo of @open-artifact/canvas-engine, bundled and served by e2e/bench/canvas-engine.mjs.
+// Standalone demo of @openartifactsai/canvas-engine, bundled and served by e2e/bench/canvas-engine.mjs.
 //
 // The page owns a small document (300 textured "artboards", 1000 notes, 200 paths, plus a test cluster at negative
 // x with known colours, a hole and the DOM element it shows) and mirrors it into the engine. Commits are applied to
 // the document and patched back, as an editor would. `window.__demo` exposes what the benchmark drives and reads.
-import { CanvasEngine, type CanvasItem, type CommitIntent, type HoleRect } from '@open-artifact/canvas-engine';
+import { CanvasEngine, type CanvasItem, type CommitIntent, type HoleRect } from '@openartifactsai/canvas-engine';
 
 const params = new URLSearchParams(location.search);
 const BOARDS = Number(params.get('boards') ?? 300);

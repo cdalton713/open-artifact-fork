@@ -13,9 +13,9 @@
  * file says what a deck writes and how its files merge.
  */
 
-import { createProjectSync, readProject, type KeptReads, type RemoteFile } from '@open-artifact/editor-kit';
-import { DECK_PATH, DECK_STYLESHEET_PATH, parseDeckIndex, slideIdFromPath, slidePath } from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
+import { createProjectSync, readProject, type KeptReads, type RemoteFile } from '@openartifactsai/editor-kit';
+import { DECK_PATH, DECK_STYLESHEET_PATH, parseDeckIndex, slideIdFromPath, slidePath } from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
 import { configureDeck, deckOrder, isDirty, saveBatch, useDeck, type SentBatch } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { noteRemoteSlides } from './creation.ts';

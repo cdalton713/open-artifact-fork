@@ -11,7 +11,7 @@
  * still settling its size ends up fitted to the size it settles on.
  */
 
-import { unionBounds, type Box } from '@open-artifact/whiteboard-core';
+import { unionBounds, type Box } from '@openartifactsai/whiteboard-core';
 import { claimFrame } from '../collab/claim-frames.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

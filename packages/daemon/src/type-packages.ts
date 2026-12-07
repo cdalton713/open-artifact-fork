@@ -1,12 +1,12 @@
 /**
- * Type packages: `open-artifact types pack | install | uninstall | update`, and the `types.preview`,
+ * Type packages: `open-artifacts types pack | install | uninstall | update`, and the `types.preview`,
  * `types.install`, `types.uninstall` and `types.update` routes of the home page.
  *
  * A package (`<id>-<version>.oatype`) is a zip of one type folder, checked with `types check --for-share` before it
  * is written. An install reads the package (a file, or an `https://` address fetched once), checks every entry and the
  * manifest with the protocol's rules (`type-package.ts`) before a byte is written, unpacks it into a dot folder of the
  * installed root (which a scan skips) and renames it into place only once the unpacked folder passes the same rules
- * again. Where each installed type came from is in `<OPEN_ARTIFACT_HOME>/types.json`.
+ * again. Where each installed type came from is in `<OPEN_ARTIFACTS_HOME>/types.json`.
  *
  * Nothing from a package is run in Node: the declaration is read as literal data, and no `entry.start` is ever
  * started for an installed type (`servers.ts`).
@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   TYPE_ID,
   TYPE_PACKAGE_EXTENSION,
   TYPE_PACKAGE_LIMITS,
@@ -27,16 +27,17 @@ import {
   type ArtifactTypeManifest,
   type InstalledTypeEntry,
   type InstalledTypesIndex,
-  type OpenArtifactSettings,
+  type OpenArtifactsSettings,
   type TypeCheckProblem,
   type TypePackagePreview,
   type TypeSourceKind,
   type ArtifactRecord,
   type SiteTypeStanding,
   type TypesSiteType,
-} from '@open-artifact/protocol';
-import { checkTypePackage } from '@open-artifact/server-sdk/type-package';
-import { moveIntoPlace, unpackZip, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@open-artifact/server-sdk/zip';
+  fetchCurrentOrLegacy,
+} from '@openartifactsai/protocol';
+import { checkTypePackage } from '@openartifactsai/server-sdk/type-package';
+import { moveIntoPlace, unpackZip, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
 import type { TypeInfo, TypeRegistry } from './types.ts';
@@ -50,7 +51,7 @@ const MAX_REDIRECTS = 5;
 
 // ---- the index ------------------------------------------------------------------------------------------------------
 
-/** `<OPEN_ARTIFACT_HOME>/types.json`, or an empty one. */
+/** `<OPEN_ARTIFACTS_HOME>/types.json`, or an empty one. */
 export function installedIndex(): InstalledTypesIndex {
   const read = readJson<Partial<InstalledTypesIndex> | null>(files.typesIndex(), null);
   const types: Record<string, InstalledTypeEntry> = {};
@@ -94,11 +95,11 @@ export interface PackedType {
  * Packs a type folder in memory after the sharing checks (`types check --for-share`; any error refuses it): what
  * `types pack` writes and `types publish` sends to a site.
  */
-export async function packTypeBytes(dir: string, o: { settings: OpenArtifactSettings; registry: TypeRegistry; workspace?: string | null }): Promise<PackedType> {
+export async function packTypeBytes(dir: string, o: { settings: OpenArtifactsSettings; registry: TypeRegistry; workspace?: string | null }): Promise<PackedType> {
   const check = checkType(dir, { settings: o.settings, registry: o.registry, workspace: o.workspace ?? null, forShare: true });
   if (!check.ok) {
-    throw new OpenArtifactError('invalid_argument', `${check.id} is not ready to share:\n${check.errors.map((e) => `  - ${e.message}`).join('\n')}`, {
-      fix: `Fix what open-artifact types check ${dir} --for-share lists, then pack it again.`,
+    throw new OpenArtifactsError('invalid_argument', `${check.id} is not ready to share:\n${check.errors.map((e) => `  - ${e.message}`).join('\n')}`, {
+      fix: `Fix what open-artifacts types check ${dir} --for-share lists, then pack it again.`,
     });
   }
   const manifest = JSON.parse(readFileSync(join(dir, 'artifact-type.json'), 'utf8')) as ArtifactTypeManifest;
@@ -119,7 +120,7 @@ export async function packTypeBytes(dir: string, o: { settings: OpenArtifactSett
  * `types pack <dir> [--out]`: checks the folder for sharing ({@link packTypeBytes}) and writes `<id>-<version>.oatype`
  * to `out` (a file, or a folder to put it in; default the working directory).
  */
-export async function packType(dir: string, o: { settings: OpenArtifactSettings; registry: TypeRegistry; workspace?: string | null; out?: string; cwd?: string }): Promise<PackResult> {
+export async function packType(dir: string, o: { settings: OpenArtifactsSettings; registry: TypeRegistry; workspace?: string | null; out?: string; cwd?: string }): Promise<PackResult> {
   const packed = await packTypeBytes(dir, o);
   const cwd = o.cwd ?? process.cwd();
   const where = o.out ? resolve(cwd, o.out) : cwd;
@@ -137,7 +138,7 @@ export interface ReadPackage {
   files: CheckedZipFile[];
 }
 
-const refuse = (message: string, fix?: string): OpenArtifactError => new OpenArtifactError('invalid_argument', message, fix ? { fix } : undefined);
+const refuse = (message: string, fix?: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', message, fix ? { fix } : undefined);
 const listed = (problems: TypeCheckProblem[]): string => problems.map((p) => `  - ${p.message}`).join('\n');
 
 /**
@@ -154,13 +155,13 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
   const warnings: string[] = [];
   const known = installedEntry(id);
   if (known && known.uid !== uid) {
-    throw new OpenArtifactError('conflict', `An installed type ${id} is another type (uid ${known.uid}, from ${known.source}); this package's uid is ${uid}.`, {
-      fix: `Install it under another id: open-artifact types install ${source} --as <id>.`,
+    throw new OpenArtifactsError('conflict', `An installed type ${id} is another type (uid ${known.uid}, from ${known.source}); this package's uid is ${uid}.`, {
+      fix: `Install it under another id: open-artifacts types install ${source} --as <id>.`,
     });
   }
   const folder = join(files.installedTypes(), id);
   if (!known && existsSync(folder)) {
-    throw new OpenArtifactError('conflict', `${folder} exists but is not in ${files.typesIndex()}: it was not installed by open-artifact types install.`, {
+    throw new OpenArtifactsError('conflict', `${folder} exists but is not in ${files.typesIndex()}: it was not installed by open-artifacts types install.`, {
       fix: `Move that folder away, or install this one under another id with --as <id>.`,
     });
   }
@@ -235,24 +236,25 @@ export async function fetchTypePackageAnswer(address: string, o: { timeoutMs?: n
   const scheme = url.protocol;
   try {
     for (let hop = 0; ; hop++) {
-      const response = await fetch(url, { redirect: 'manual', credentials: 'omit', signal, headers: { accept: 'application/zip, application/octet-stream' } });
+      // A site from before the rename answers `/api/open-artifact.types.package` only: tried after a 404 there.
+      const response = await fetchCurrentOrLegacy(fetch, url.href, { redirect: 'manual', credentials: 'omit', signal, headers: { accept: 'application/zip, application/octet-stream' } }, {});
       if (response.status >= 300 && response.status < 400) {
         void response.body?.cancel().catch(() => undefined);
         const location = response.headers.get('location');
-        if (!location || hop >= MAX_REDIRECTS) throw new OpenArtifactError('download_failed', `${address} answered with a redirect (${response.status}) that is not followed.`);
+        if (!location || hop >= MAX_REDIRECTS) throw new OpenArtifactsError('download_failed', `${address} answered with a redirect (${response.status}) that is not followed.`);
         const next = allowedUrl(new URL(location, url).href);
-        if (next.protocol !== scheme) throw new OpenArtifactError('redirected', `${address} redirects to ${next.protocol}//: a package is fetched with the scheme it was asked for.`);
+        if (next.protocol !== scheme) throw new OpenArtifactsError('redirected', `${address} redirects to ${next.protocol}//: a package is fetched with the scheme it was asked for.`);
         url = next;
         continue;
       }
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
-        throw new OpenArtifactError('download_failed', `${address} answered ${response.status}.`, { status: response.status });
+        throw new OpenArtifactsError('download_failed', `${address} answered ${response.status}.`, { status: response.status });
       }
       const declared = Number(response.headers.get('content-length'));
       if (Number.isFinite(declared) && declared > max) {
         void response.body?.cancel().catch(() => undefined);
-        throw new OpenArtifactError('too_large', `${address} is ${declared} bytes, more than a type package may be (${max}).`);
+        throw new OpenArtifactsError('too_large', `${address} is ${declared} bytes, more than a type package may be (${max}).`);
       }
       if (!response.body) return { bytes: new Uint8Array(), headers: response.headers };
       const reader = response.body.getReader();
@@ -264,17 +266,17 @@ export async function fetchTypePackageAnswer(address: string, o: { timeoutMs?: n
         size += value.byteLength;
         if (size > max) {
           void reader.cancel().catch(() => undefined);
-          throw new OpenArtifactError('too_large', `${address} sent more than a type package may be (${max} bytes).`);
+          throw new OpenArtifactsError('too_large', `${address} sent more than a type package may be (${max} bytes).`);
         }
         chunks.push(value);
       }
       return { bytes: Buffer.concat(chunks), headers: response.headers };
     }
   } catch (error) {
-    if (error instanceof OpenArtifactError) throw error;
+    if (error instanceof OpenArtifactsError) throw error;
     const name = (error as Error)?.name;
-    if (name === 'TimeoutError' || name === 'AbortError') throw new OpenArtifactError('timeout', `${address} did not send the package within ${(o.timeoutMs ?? PACKAGE_DOWNLOAD_MS) / 1000} s.`);
-    throw new OpenArtifactError('download_failed', `${address} could not be fetched (${(error as Error)?.message ?? error}).`);
+    if (name === 'TimeoutError' || name === 'AbortError') throw new OpenArtifactsError('timeout', `${address} did not send the package within ${(o.timeoutMs ?? PACKAGE_DOWNLOAD_MS) / 1000} s.`);
+    throw new OpenArtifactsError('download_failed', `${address} could not be fetched (${(error as Error)?.message ?? error}).`);
   }
 }
 
@@ -302,10 +304,10 @@ export async function loadTypePackage(target: string, cwd = process.cwd()): Prom
   try {
     st = statSync(file);
   } catch {
-    throw new OpenArtifactError('not_found', `${file} is not there.`);
+    throw new OpenArtifactsError('not_found', `${file} is not there.`);
   }
   if (!st.isFile()) throw refuse(`${file} is not a file.`);
-  if (st.size > PACKAGE_DOWNLOAD_MAX) throw new OpenArtifactError('too_large', `${file} is ${st.size} bytes, more than a type package may be.`);
+  if (st.size > PACKAGE_DOWNLOAD_MAX) throw new OpenArtifactsError('too_large', `${file} is ${st.size} bytes, more than a type package may be.`);
   return { bytes: readFileSync(file), source: file };
 }
 
@@ -328,8 +330,8 @@ export interface InstallResult extends InstalledTypeEntry {
 export async function installTypePackage(pkg: ReadPackage, o: { expectUid?: string } = {}): Promise<InstallResult> {
   const { preview } = pkg;
   if (o.expectUid && o.expectUid !== preview.uid) {
-    throw new OpenArtifactError('type_mismatch', `${preview.source} is now another type (uid ${preview.uid}, not ${o.expectUid}): it is not installed over ${preview.id}.`, {
-      fix: `Install it under another id: open-artifact types install ${preview.source} --as <id>.`,
+    throw new OpenArtifactsError('type_mismatch', `${preview.source} is now another type (uid ${preview.uid}, not ${o.expectUid}): it is not installed over ${preview.id}.`, {
+      fix: `Install it under another id: open-artifacts types install ${preview.source} --as <id>.`,
     });
   }
   const root = ensureDir(files.installedTypes());
@@ -345,17 +347,17 @@ export async function installTypePackage(pkg: ReadPackage, o: { expectUid?: stri
       TYPE_PACKAGE_LIMITS.totalBytes,
     );
   } catch (error) {
-    if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${preview.source}: ${error.message}`);
+    if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${preview.source}: ${error.message}`);
     throw error;
   }
   const { temp } = unpacked;
   let aside: string | null = null;
   try {
     const again = packageEntryProblems(packageFolderEntries(temp));
-    if (again.length) throw new OpenArtifactError('bad_archive', `${preview.source} did not unpack as it declared:\n${listed(again)}`);
+    if (again.length) throw new OpenArtifactsError('bad_archive', `${preview.source} did not unpack as it declared:\n${listed(again)}`);
     const known = installedEntry(preview.id);
     if (existsSync(dest)) {
-      if (!known || known.uid !== preview.uid) throw new OpenArtifactError('conflict', `${dest} exists and is not an install of this type.`);
+      if (!known || known.uid !== preview.uid) throw new OpenArtifactsError('conflict', `${dest} exists and is not an install of this type.`);
       aside = join(root, `.${preview.id}.${Date.now().toString(36)}.old`);
       renameSync(dest, aside);
     }
@@ -387,7 +389,7 @@ export function uninstallType(id: string): { id: string; dir: string; removed: t
   const index = installedIndex();
   const dir = join(files.installedTypes(), id);
   if (!Object.hasOwn(index.types, id)) {
-    throw new OpenArtifactError('not_found', `${id} is not an installed type.`, { fix: 'open-artifact types list shows each type with its source; only installed ones are uninstalled.' });
+    throw new OpenArtifactsError('not_found', `${id} is not an installed type.`, { fix: 'open-artifacts types list shows each type with its source; only installed ones are uninstalled.' });
   }
   if (existsSync(dir)) {
     // Out of the root first (one rename), so a scan never sees half a folder.
@@ -403,7 +405,7 @@ export function uninstallType(id: string): { id: string; dir: string; removed: t
 /** `types update <id>`: where the installed type came from, to read it again. */
 export function updateSource(id: string): InstalledTypeEntry {
   const entry = installedEntry(id);
-  if (!entry) throw new OpenArtifactError('not_found', `${id} is not an installed type.`, { fix: 'Only an installed type is updated; open-artifact types list shows the source of each.' });
+  if (!entry) throw new OpenArtifactsError('not_found', `${id} is not an installed type.`, { fix: 'Only an installed type is updated; open-artifacts types list shows the source of each.' });
   return entry;
 }
 
@@ -439,7 +441,7 @@ export function stagedPackage(hash: string): { bytes: Uint8Array; source: string
     if (sha256(bytes) !== hash) throw new Error('changed');
     return { bytes, source: String(source) };
   } catch {
-    throw new OpenArtifactError('not_found', 'That package is no longer waiting to be installed.', { fix: 'Choose it again.' });
+    throw new OpenArtifactsError('not_found', 'That package is no longer waiting to be installed.', { fix: 'Choose it again.' });
   }
 }
 
@@ -501,13 +503,13 @@ export function markerSourceOf(type: Pick<TypeInfo, 'id' | 'scope'>): string {
  * (`typeUid`) is opened and written only by a type of that uid. No uid recorded: nothing is checked (and none is
  * written in after the fact). The same uid: fine. Another uid, or a type without one: `type_mismatch`.
  */
-export function typeMismatch(record: Pick<ArtifactRecord, 'id' | 'title' | 'type' | 'typeUid'>, type: Pick<TypeInfo, 'id' | 'uid' | 'scope' | 'dir'> | null): OpenArtifactError | null {
+export function typeMismatch(record: Pick<ArtifactRecord, 'id' | 'title' | 'type' | 'typeUid'>, type: Pick<TypeInfo, 'id' | 'uid' | 'scope' | 'dir'> | null): OpenArtifactsError | null {
   if (!record.typeUid || !type) return null;
   if (type.uid === record.typeUid) return null;
-  return new OpenArtifactError(
+  return new OpenArtifactsError(
     'type_mismatch',
     `${record.title || record.id} was made with another type named ${record.type} (uid ${record.typeUid}); the ${type.scope} type ${type.id} here ${type.uid ? `is uid ${type.uid}` : 'has no uid'} (${type.dir}), so it is not opened or changed with it.`,
-    { fix: `Install the type it was made with (open-artifact types install <its package>), or make the artifact again with this type.` },
+    { fix: `Install the type it was made with (open-artifacts types install <its package>), or make the artifact again with this type.` },
   );
 }
 

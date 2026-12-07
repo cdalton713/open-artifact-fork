@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { attributeValue, resolveElement, styleMap } from '@open-artifact/dc';
+import { attributeValue, resolveElement, styleMap } from '@openartifactsai/dc';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useLiveCamera } from '../services/camera-frame.ts';
@@ -15,7 +15,7 @@ import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
 import { edit } from '../services/commands.ts';
 import { announce } from '../services/announce.ts';
-import { isTextField } from '@open-artifact/editor-kit';
+import { isTextField } from '@openartifactsai/editor-kit';
 import { endsMode } from '../lib/mode-keys.ts';
 import { CROP_HANDLES, dragCrop, formatInset, parseInset, type CropHandle, type Insets } from '../lib/crop.ts';
 import { isElementLocked } from '../lib/locks.ts';

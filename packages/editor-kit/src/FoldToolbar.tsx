@@ -37,7 +37,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { Card, ChromeButton, Tip } from './chrome.tsx';
 import { FOLD_OWNS_ESCAPE, arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole, type FoldRun } from './toolbar-fold.ts';
 

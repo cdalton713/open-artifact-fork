@@ -1,5 +1,5 @@
-// A reconnect with messages the host does not take: a real daemon (`open-artifact daemon run`, from source) in a
-// temporary OPEN_ARTIFACT_HOME, and a host connected through @open-artifact/harness-kit whose `wake` turns requests
+// A reconnect with messages the host does not take: a real daemon (`open-artifacts daemon run`, from source) in a
+// temporary OPEN_ARTIFACTS_HOME, and a host connected through @openartifactsai/harness-kit whose `wake` turns requests
 // down (as Cindy does for a collaborator's comment, or any host whose agent is not there to take one). When the daemon
 // restarts, the kit attaches the session again and the daemon hands it what waited; what `wake` does not take goes back
 // to the daemon's inbox (`inbox.return`), so nothing is held only in the host's memory.
@@ -17,12 +17,12 @@ import fs from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { api, createHarness, readDaemon } from '@open-artifact/harness-kit';
+import { api, createHarness, readDaemon } from '@openartifactsai/harness-kit';
 import { until } from './lib/http.mjs';
 import { repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 
 /** A TCP port nobody listens on now. */
 function freePort() {
@@ -83,16 +83,16 @@ describe('a reconnect hands back what the host did not take', () => {
     ctx.env = {
       ...process.env,
       HOME: path.join(root, 'user-home'),
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: types,
-      OPEN_ARTIFACT_BUILTIN_TYPES: path.join(root, 'no-builtin'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: types,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: path.join(root, 'no-builtin'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY', 'OPEN_ARTIFACT_DAEMON_BIN']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete ctx.env[name];
     fs.mkdirSync(ctx.env.HOME);
-    fs.mkdirSync(ctx.env.OPEN_ARTIFACT_BUILTIN_TYPES);
+    fs.mkdirSync(ctx.env.OPEN_ARTIFACTS_BUILTIN_TYPES);
     ctx.port = await freePort();
     ctx.stopAll = () => ctx.daemon?.exitCode === null && ctx.daemon.kill('SIGKILL');
     process.on('exit', ctx.stopAll);
@@ -120,7 +120,7 @@ describe('a reconnect hands back what the host did not take', () => {
     });
     await ctx.host.ready();
     await ctx.host.attach({ ...caller(), title: 'Reattach chat', status: 'idle' });
-    const made = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/note', title: 'Note', folder: 'note', open: 'never' }, caller());
+    const made = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/note', title: 'Note', folder: 'note', open: 'never' }, caller());
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     ctx.id = String(made.url).split('/').at(-1);
   });

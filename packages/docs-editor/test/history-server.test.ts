@@ -1,8 +1,8 @@
 /** The version history against a running doc: its rows, comparing two versions, copying one to a tab, restoring. */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, docFromDisk } from '@open-artifact/docs-core';
-import type { DocCallAnswer, DocHistoryResponse, DocSessionResponse, DocTabResponse, DocVersionResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, docFromDisk } from '@openartifactsai/docs-core';
+import type { DocCallAnswer, DocHistoryResponse, DocSessionResponse, DocTabResponse, DocVersionResponse } from '@openartifactsai/runtime/doc-api';
 import { compareVersions, hasChanges } from '../src/history/compare.ts';
 import { copyMembers, copyName, mintedTab } from '../src/history/copy.ts';
 import { dayKey, foldVersions } from '../src/history/groups.ts';

@@ -13,7 +13,7 @@
 import { Slider as BaseSlider } from '@base-ui/react/slider';
 import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import {
   SCRUB_KEY_STEPS,
   formatPlaybackTime,

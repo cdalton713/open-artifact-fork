@@ -9,9 +9,9 @@
 
 import { ArrowLeft, Bot, ChevronRight, LoaderCircle, Pencil } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { announce } from '@open-artifact/editor-kit';
-import type { HistoryFileDiff, HistoryVersion } from '@open-artifact/runtime';
-import { Button, ConfirmDialog, IconButton, cn, diffHunks, diffLines, diffStats, groupVersions, isComposingKey, toast, type DiffHunk } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import type { HistoryFileDiff, HistoryVersion } from '@openartifactsai/runtime';
+import { Button, ConfirmDialog, IconButton, cn, diffHunks, diffLines, diffStats, groupVersions, isComposingKey, toast, type DiffHunk } from '@openartifactsai/ui';
 import { useStyleEditor } from '../design/style.ts';
 import { useEditFlow } from '../drafts/edit-flow.ts';
 import { useDraftFlow } from '../drafts/flow.ts';
@@ -28,7 +28,7 @@ import {
   discardedDraftTitle,
   restoreDraftLabel,
 } from '../drafts/words.ts';
-import { isDraftForArtifact, planSharedPublish, type PastDraftHead } from '@open-artifact/data-core';
+import { isDraftForArtifact, planSharedPublish, type PastDraftHead } from '@openartifactsai/data-core';
 import {
   ADD_NOTE_LABEL,
   AGENT_VERSION_LABEL,

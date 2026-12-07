@@ -11,7 +11,7 @@
  * not also pick the sticker.
  */
 
-import { DEFAULT_STICKER_SIZE } from '@open-artifact/whiteboard-core';
+import { DEFAULT_STICKER_SIZE } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { canEditBoard } from '../services/actions.ts';

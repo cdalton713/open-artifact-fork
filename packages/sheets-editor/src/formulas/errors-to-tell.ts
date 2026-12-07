@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CellArea, CellPosition } from '../selection/model.ts';
 import type { CellId } from '../model/workbook.ts';
 import { areaToA1AsStored } from './from-words/where.ts';

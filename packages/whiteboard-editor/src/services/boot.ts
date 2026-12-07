@@ -5,7 +5,7 @@
  * clipboard, drops, the text editor's host). Returns a function that stops everything.
  */
 
-import { connectShell, type ShellConnection } from '@open-artifact/runtime';
+import { connectShell, type ShellConnection } from '@openartifactsai/runtime';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { startCollab } from '../collab/index.ts';
 import { useBoard } from '../state/board.ts';

@@ -8,7 +8,7 @@
 
 
 
-import { familyList, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { familyList, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import { chroma, contrast, hue, hueDifference, isChromatic, isDark, isPaleTint, statusBand } from './color.ts';
 import { roleColor, type AnalyzedSystem, type ColorRole, COLOR_ROLES } from './system.ts';
 import { DEFAULT_GROUND, slideColorUses, type ColorProp, type ColorUse } from './walk.ts';

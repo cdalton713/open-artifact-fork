@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { TWEAKS_SETTINGS, fieldlessTextBoxes, type EditableWord, type RetypedLine, type ShownText, type TextBox } from '@open-artifact/motion-core';
+import { TWEAKS_SETTINGS, fieldlessTextBoxes, type EditableWord, type RetypedLine, type ShownText, type TextBox } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { filmScan, inSteadyOrder, wordList } from './text-model.ts';
 

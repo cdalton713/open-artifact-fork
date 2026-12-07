@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BAND_TRACKS, filmSeconds } from '@open-artifact/motion-core';
-import type { BandTrack } from '@open-artifact/motion-core';
+import { BAND_TRACKS, filmSeconds } from '@openartifactsai/motion-core';
+import type { BandTrack } from '@openartifactsai/motion-core';
 import { LEVEL_FLOOR_DB, LEVEL_PEAK_WINDOWS, LEVEL_WINDOW_SECONDS, measureSoundLevels, spanLevels } from '../src/levels.ts';
 import { playScore } from '../src/played-score.ts';
 import { identityTimeline } from '../src/timeline.ts';

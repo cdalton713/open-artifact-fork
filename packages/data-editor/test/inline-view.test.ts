@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isArtifactError, type DbCapability, type DbWrite, type JsonRecord, type Viewer } from '@open-artifact/runtime';
-import { roleAbilities } from '@open-artifact/editor-kit';
+import { isArtifactError, type DbCapability, type DbWrite, type JsonRecord, type Viewer } from '@openartifactsai/runtime';
+import { roleAbilities } from '@openartifactsai/editor-kit';
 import { createPageCapabilities, embeddedPageCapabilities, type PageDb } from '../src/page/capabilities.ts';
 import { INLINE_READ_ONLY_MESSAGE, inlineAbilities, isInlineViewLink, readInlineView, readOnlyDb } from '../src/platform/inline-view.ts';
 

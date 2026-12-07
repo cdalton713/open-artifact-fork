@@ -1,5 +1,5 @@
-import { pathProblem } from '@open-artifact/design-system-core';
-import { stashFresh, storedJson } from '@open-artifact/editor-kit';
+import { pathProblem } from '@openartifactsai/design-system-core';
+import { stashFresh, storedJson } from '@openartifactsai/editor-kit';
 import { dirtyPaths, fromDisk, useFiles } from '../state/files.ts';
 import { artifactPath, session } from './session.ts';
 
@@ -11,7 +11,7 @@ interface Draft {
 /** A restored tab retains its unsent edits without mixing drafts from two simultaneous editors. */
 export async function startRecovery(): Promise<void> {
   const { artifact } = session();
-  const storage = storedJson<Draft>(`open-artifact:design-system:${artifact.id}:draft`, (value) => {
+  const storage = storedJson<Draft>(`open-artifacts:design-system:${artifact.id}:draft`, (value) => {
     const draft = value as Partial<Draft> | null;
     if (!draft || typeof draft.at !== 'number' || !stashFresh(draft.at, Date.now()) || !draft.edits || typeof draft.edits !== 'object') return null;
     if (Object.entries(draft.edits).some(([path, text]) => pathProblem(path) || path.startsWith('api/') || (text !== null && typeof text !== 'string'))) return null;

@@ -16,7 +16,7 @@
 
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Bot, Check, Paintbrush } from 'lucide-react';
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { useDesignSystems } from '../services/design-systems.ts';

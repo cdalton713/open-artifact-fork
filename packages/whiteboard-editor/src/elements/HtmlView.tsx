@@ -22,7 +22,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
-import { MAX_HTML_CHARS, htmlDocumentTitle, type HtmlElement } from '@open-artifact/whiteboard-core';
+import { MAX_HTML_CHARS, htmlDocumentTitle, type HtmlElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
 import { maybeSession } from '../services/session.ts';
 import { updateElements } from '../state/board.ts';

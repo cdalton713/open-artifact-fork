@@ -8,7 +8,7 @@ import { TEST_HOME } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { OpenArtifactError, archiveIncludes } from '@open-artifact/protocol';
+import { OpenArtifactsError, archiveIncludes } from '@openartifactsai/protocol';
 import { archiveKeeps } from '../../type-server/src/archive.ts';
 import { files } from '../src/paths.ts';
 import { LinkClient, RemotesFile, checkHost, linkDevice, parseLinkEvent, pollDeviceToken, readSse, remoteErrorCode, tokenFields } from '../src/remote.ts';
@@ -35,15 +35,15 @@ async function signIn(name: string): Promise<LinkClient> {
 
 test('a failure is one stable code beside its text', () => {
   const cases: Array<[unknown, string]> = [
-    [new OpenArtifactError('connect_failed', 'dev (https://x) is not reachable: fetch failed'), 'unreachable'],
-    [new OpenArtifactError('timeout', 'slow'), 'unreachable'],
-    [new OpenArtifactError('unauthorized', 'not signed in to dev'), 'signed_out'],
-    [new OpenArtifactError('conflict', 'taken', { status: 409 }), 'conflict'],
-    [new OpenArtifactError('server_failed', 'x', { status: 409 }), 'conflict'],
-    [new OpenArtifactError('too_large', 'big', { status: 413 }), 'too_large'],
-    [new OpenArtifactError('not_granted', 'no', { status: 403 }), 'refused'],
-    [new OpenArtifactError('bad_path', 'no', { status: 400 }), 'refused'],
-    [new OpenArtifactError('server_failed', 'boom', { status: 500 }), 'error'],
+    [new OpenArtifactsError('connect_failed', 'dev (https://x) is not reachable: fetch failed'), 'unreachable'],
+    [new OpenArtifactsError('timeout', 'slow'), 'unreachable'],
+    [new OpenArtifactsError('unauthorized', 'not signed in to dev'), 'signed_out'],
+    [new OpenArtifactsError('conflict', 'taken', { status: 409 }), 'conflict'],
+    [new OpenArtifactsError('server_failed', 'x', { status: 409 }), 'conflict'],
+    [new OpenArtifactsError('too_large', 'big', { status: 413 }), 'too_large'],
+    [new OpenArtifactsError('not_granted', 'no', { status: 403 }), 'refused'],
+    [new OpenArtifactsError('bad_path', 'no', { status: 400 }), 'refused'],
+    [new OpenArtifactsError('server_failed', 'boom', { status: 500 }), 'error'],
     // A connection lost while an answer was read is not wrapped: still the host out of reach.
     [new TypeError('terminated'), 'unreachable'],
     [Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }), 'unreachable'],
@@ -58,7 +58,7 @@ test('a failure is one stable code beside its text', () => {
 test('remote status in words: who, whether the host answers, and each artifact\'s sync state', () => {
   assert.match(remoteStatusText([]), /^No remotes\./);
   const base = { host: 'https://oa.example', user: { id: 'u1', name: 'Ada', email: 'ada@example.com' }, signedIn: true, connected: true, reachable: true, lastEventId: null, lastError: null, code: null };
-  const artifact = { url: 'open-artifact://artifact/art_1', title: 'Plan', view_url: 'https://oa.example/a/art_1', syncedAt: '2026-11-20T10:00:00Z', lastSyncAt: null, pending: [], lastError: null, code: null };
+  const artifact = { url: 'open-artifacts://artifact/art_1', title: 'Plan', view_url: 'https://oa.example/a/art_1', syncedAt: '2026-11-20T10:00:00Z', lastSyncAt: null, pending: [], lastError: null, code: null };
   const text = remoteStatusText([
     { ...base, name: 'work', artifacts: [{ ...artifact, id: 'art_1' }, { ...artifact, id: 'art_2', pending: ['a', 'b'], lastError: 'dev is not reachable', code: 'unreachable' }] },
     { ...base, name: 'old', signedIn: false, connected: false, lastError: 'not signed in to old', code: 'signed_out', artifacts: [] },
@@ -82,12 +82,12 @@ test('remote remove and automatic publishing with no site: sentences a person ca
   assert.equal(remoteRemovedText({ removed: 'home', unlinked: [], default: null }), 'Removed the site home: this computer no longer publishes or syncs there.');
   const off = remoteRemovedText({ removed: 'home', unlinked: ['art_1'], autoPublishOff: true, default: null });
   assert.match(off, /This artifact is local only now .*: art_1\./);
-  assert.match(off, /Automatic publishing went to that site, so it is now off.*open-artifact remote auto on/s);
+  assert.match(off, /Automatic publishing went to that site, so it is now off.*open-artifacts remote auto on/s);
   assert.match(remoteRemovedText({ removed: 'old', unlinked: [], default: 'work' }), /Publishing without --remote now uses work\./);
   const cloud = { publish: 'auto' as const, default: null, pending: [] };
-  assert.match(remoteStatusText([], cloud), /no site is connected, so new artifacts stay on this computer until one is: connect one with open-artifact remote add/);
+  assert.match(remoteStatusText([], cloud), /no site is connected, so new artifacts stay on this computer until one is: connect one with open-artifacts remote add/);
   const remote = { name: 'a', host: 'https://oa.example', user: null, signedIn: true, connected: true, reachable: true, lastEventId: null, lastError: null, code: null, artifacts: [] };
-  assert.match(remoteStatusText([remote, { ...remote, name: 'b' }], cloud), /no site is chosen for it, .*open-artifact remote default <name>, or turn it off with open-artifact remote auto off/);
+  assert.match(remoteStatusText([remote, { ...remote, name: 'b' }], cloud), /no site is chosen for it, .*open-artifacts remote default <name>, or turn it off with open-artifacts remote auto off/);
 });
 
 test('a host is https, or http only on this computer or a private network', () => {
@@ -100,7 +100,7 @@ test('a host is https, or http only on this computer or a private network', () =
   assert.equal(checkHost('http://oa.lan:4900'), 'http://oa.lan:4900');
   assert.equal(checkHost('http://artifacts.example.com', { insecureHttp: true }), 'http://artifacts.example.com');
   for (const bad of ['http://artifacts.example.com', 'http://8.8.8.8:4900', 'ftp://localhost', 'artifacts.example.com', 'https://kim:secret@example.com']) {
-    assert.throws(() => checkHost(bad), (error: OpenArtifactError) => error.code === 'invalid_argument', bad);
+    assert.throws(() => checkHost(bad), (error: OpenArtifactsError) => error.code === 'invalid_argument', bad);
   }
 });
 
@@ -161,11 +161,11 @@ test('device sign-in polls at the interval, waits longer after slow_down, and st
 test('a refused device sign-in fails with not_granted', async () => {
   const start = await linkDevice(host.url, { client: { name: 'test' } });
   host.devices.get(start.device_code)!.state = 'denied';
-  await assert.rejects(pollDeviceToken(host.url, start, { sleep: async () => undefined }), (error: OpenArtifactError) => error.code === 'not_granted');
+  await assert.rejects(pollDeviceToken(host.url, start, { sleep: async () => undefined }), (error: OpenArtifactsError) => error.code === 'not_granted');
 });
 
 test('a sign-in whose host cannot be reached fails with connect_failed', async () => {
-  await assert.rejects(linkDevice('http://127.0.0.1:9', { client: { name: 'test' } }), (error: OpenArtifactError) => error.code === 'connect_failed');
+  await assert.rejects(linkDevice('http://127.0.0.1:9', { client: { name: 'test' } }), (error: OpenArtifactsError) => error.code === 'connect_failed');
 });
 
 test('an access token the host refuses is refreshed once, however many calls wait for it', async () => {
@@ -194,10 +194,10 @@ test('an access token the host refuses is refreshed once, however many calls wai
 test('a refresh token the host no longer takes means: not signed in to <name>', async () => {
   const client = await signIn('dead');
   host.revokeRefreshTokens();
-  await assert.rejects(client.hello(), (error: OpenArtifactError) => {
+  await assert.rejects(client.hello(), (error: OpenArtifactsError) => {
     assert.equal(error.code, 'unauthorized');
     assert.equal(error.message, 'not signed in to dead');
-    assert.match(String(error.fix), /open-artifact remote add dead /);
+    assert.match(String(error.fix), /open-artifacts remote add dead /);
     return true;
   });
   assert.equal(remotes.get('dead')!.refreshToken, null);

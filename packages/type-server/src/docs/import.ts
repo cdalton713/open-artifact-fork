@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Block, blobRef, blockHref, blocksFromJson, DocAnchors, type DocState, type IdSource, imageInfo, newBlock, safeHref, shapeProblems, tabBlockHref, walk } from '@open-artifact/docs-core';
+import { type Block, blobRef, blockHref, blocksFromJson, DocAnchors, type DocState, type IdSource, imageInfo, newBlock, safeHref, shapeProblems, tabBlockHref, walk } from '@openartifactsai/docs-core';
 import { blobIdOf, putDocBlob } from './blobs.ts';
 import type { Changes } from './calls.ts';
 import { readDocx } from './import-docx.ts';

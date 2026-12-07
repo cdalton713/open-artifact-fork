@@ -6,7 +6,7 @@
  * their `href`.
  */
 
-import { tokenizeInlineMarkdown, type InlineToken } from '@open-artifact/whiteboard-core';
+import { tokenizeInlineMarkdown, type InlineToken } from '@openartifactsai/whiteboard-core';
 
 /** The clipboard type that carries a text's stored Markdown. */
 export const RICH_TEXT_CLIPBOARD_TYPE = 'application/x-whiteboard-text+markdown';

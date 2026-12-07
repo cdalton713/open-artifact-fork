@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { purgeExpiredTrash, parseTrashDays, DEFAULT_TRASH_DAYS } from '../src/core/catalog/catalog.ts';
 import { ConfigError } from '../src/core/config.ts';
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { makeApp, type TestApp } from './app-fixture.ts';
 
 /** Counts the catalog's statements (a batch counts once, as one D1 call). */
@@ -25,7 +25,7 @@ function countQueries(app: TestApp): () => number {
 }
 
 async function list(app: TestApp, cookie: string, trashed = false): Promise<ArtifactView[]> {
-  const response = await app.fetch(`/api/open-artifact.artifacts${trashed ? '?trashed=1' : ''}`, { cookie });
+  const response = await app.fetch(`/api/open-artifacts.artifacts${trashed ? '?trashed=1' : ''}`, { cookie });
   assert.equal(response.status, 200);
   return ((await response.json()) as { artifacts: ArtifactView[] }).artifacts;
 }
@@ -94,7 +94,7 @@ test('the artifact list costs the same number of queries for 1 artifact and for 
 
     // The trash list: the owner's own, as before.
     const trashedOne = many.find((v) => v.title === 'Mine 3')!;
-    assert.equal((await app.fetch('/api/open-artifact.artifacts.delete', { cookie: ada.cookie, body: { id: trashedOne.id } })).status, 200);
+    assert.equal((await app.fetch('/api/open-artifacts.artifacts.delete', { cookie: ada.cookie, body: { id: trashedOne.id } })).status, 200);
     const trash = await list(app, ada.cookie, true);
     assert.deepEqual(trash.map((v) => [v.title, v.role]), [['Mine 3', 'owner']]);
     assert.equal((await list(app, ada.cookie)).some((v) => v.id === trashedOne.id), false);
@@ -111,11 +111,11 @@ test('artifacts.purge: only the owner, only from the trash, bytes first then the
     const bob = await app.person('Bob');
     const board = await app.artifact(ada.user, { title: 'Old board' });
     await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: bob.user.id, role: 'editor', createdBy: ada.user.id });
-    const purge = (cookie: string, id = board.id) => app.fetch('/api/open-artifact.artifacts.purge', { cookie, body: { id } });
+    const purge = (cookie: string, id = board.id) => app.fetch('/api/open-artifacts.artifacts.purge', { cookie, body: { id } });
 
     // Not offered without the platform's deletion.
     assert.equal((await purge(ada.cookie)).status, 409, 'not in the trash yet');
-    assert.equal((await app.fetch('/api/open-artifact.artifacts.delete', { cookie: ada.cookie, body: { id: board.id } })).status, 200);
+    assert.equal((await app.fetch('/api/open-artifacts.artifacts.delete', { cookie: ada.cookie, body: { id: board.id } })).status, 200);
     assert.equal((await purge(ada.cookie)).status, 501, 'no removeArtifact on this platform');
 
     const removed: string[] = [];
@@ -138,7 +138,7 @@ test('artifacts.purge: only the owner, only from the trash, bytes first then the
 
     // A deletion that fails keeps the record (to try again).
     const second = await app.artifact(ada.user, { title: 'Second' });
-    await app.fetch('/api/open-artifact.artifacts.delete', { cookie: ada.cookie, body: { id: second.id } });
+    await app.fetch('/api/open-artifacts.artifacts.delete', { cookie: ada.cookie, body: { id: second.id } });
     app.ctx.removeArtifact = async () => {
       throw new Error('disk on fire');
     };

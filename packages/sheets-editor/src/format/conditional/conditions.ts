@@ -1,4 +1,4 @@
-import type { CellCondition, ColumnId, ColumnOfRecords, ConditionalFormatSuggestionsAnswer, KindOfAColumn, NumberOperand, RangeCorners, RuleInIds, Test } from '@open-artifact/sheets-core';
+import type { CellCondition, ColumnId, ColumnOfRecords, ConditionalFormatSuggestionsAnswer, KindOfAColumn, NumberOperand, RangeCorners, RuleInIds, Test } from '@openartifactsai/sheets-core';
 import type { ConditionChoice, OperandKind } from '../../messages/conditional-format.ts';
 import { measureOfColumn } from '../../words/column-holds.ts';
 /** The records around some cells, with each of their columns counted. */

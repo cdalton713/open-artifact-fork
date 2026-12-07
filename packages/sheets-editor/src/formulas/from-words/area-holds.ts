@@ -1,4 +1,4 @@
-import type { NumberFormatKind, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { NumberFormatKind, RowId, SheetId } from '@openartifactsai/sheets-core';
 import { cellValueOf, usersOfCell } from '../../model/cell-values.ts';
 import { numberFormatOfCell } from '../../model/workbook.ts';
 import type { CellId, SheetRead, WorkbookReads } from '../../model/workbook.ts';

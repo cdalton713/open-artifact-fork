@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Settings2 } from 'lucide-react';
-import { ToolButton } from '@open-artifact/editor-kit/react';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { togglePanel, usePanels } from '../panels/registry.ts';
 import { usePopupSide } from '../transport/placement.ts';
 import { useUi } from '../stores/ui.ts';

@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mimeOf } from '@open-artifact/type-server';
+import { mimeOf } from '@openartifactsai/type-server';
 import { ConfigError } from '../core/config.ts';
 import { UI_PATHS } from '../core/app/routes.ts';
 
@@ -25,7 +25,7 @@ export function uiDirOf(env: Record<string, string | undefined>): string {
         'OA_UI_DIR',
         given
           ? `${dir} has no ${page}/index.html: point it at a built dist/daemon.`
-          : `the Shell is not built (${join(dir, page, 'index.html')} is missing): run \`npm run build\` in the Open Artifact checkout first, or set OA_UI_DIR to a built dist/daemon.`,
+          : `the Shell is not built (${join(dir, page, 'index.html')} is missing): run \`npm run build\` in the Open Artifacts checkout first, or set OA_UI_DIR to a built dist/daemon.`,
       );
     }
   }

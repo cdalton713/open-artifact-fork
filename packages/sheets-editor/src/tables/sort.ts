@@ -17,7 +17,7 @@ import { cellShownText } from '../clipboard/text-escaping.ts';
 import { isColumnFiltered } from './filter-model.ts';
 import { isAreaWithin } from '../selection/several-ranges.ts';
 import { headedTableBoundsAtCell } from './table-to-sort.ts';
-import type { ColumnId, Edit, HorizontalAlignment, RowId, SheetId, SortDirection } from '@open-artifact/sheets-core';
+import type { ColumnId, Edit, HorizontalAlignment, RowId, SheetId, SortDirection } from '@openartifactsai/sheets-core';
 import type { CellId, SheetRead, WorkbookReads } from '../model/workbook.ts';
 import type { PageState, SortHoldsOfColumn } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';

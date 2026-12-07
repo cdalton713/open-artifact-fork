@@ -7,8 +7,8 @@
  * world coordinates (artboard origin added).
  */
 
-import { attributeValue, contains, elementChildren, elementPath, holdsText, styleMap, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
-import type { Rect } from '@open-artifact/design-core';
+import { attributeValue, contains, elementChildren, elementPath, holdsText, styleMap, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import type { Rect } from '@openartifactsai/design-core';
 import { combineSelection, flowDrop, marqueeHits, type FlowContext, type FlowDrop, type MarqueeCandidate } from '../lib/gestures.ts';
 import type { Address } from '../lib/ops.ts';
 import { useDocument } from '../state/document.ts';

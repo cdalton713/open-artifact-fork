@@ -1,19 +1,20 @@
 /**
- * The Shell's two postMessage protocols (`@open-artifact/protocol`'s
+ * The Shell's two postMessage protocols (`@openartifactsai/protocol`'s
  * `shell.ts`):
  *
- * - **chrome**, with the page in the `open-artifact-shell` frame: `chrome_hello` on
+ * - **chrome**, with the page in the `open-artifacts-shell` frame: `chrome_hello` on
  *   every load (with what the Shell draws: save state, page actions,
  *   export formats, the share notice), `chrome_report` back, `chrome_cmd`
  *   from the bar's buttons, `chrome_exports` for a v1 page's Export tab,
- *   `chrome_export` for what became of an `export_format`,
+ *   `chrome_export` for what became of an `export_format`, `chrome_rename`
+ *   for whether a `rename` was saved,
  *   `files_changed` (the frame reloads unless the page answers
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
  * - `frame_denied` from the page's server, when it refused the frame: the
  *   Shell asks for the page's address again once (`actions.ts`);
  * - **capability broker**, also with the page: `cap_want`/`cap` from the
- *   page's `window.openartifact`, run by `broker.ts` against the page's
+ *   page's `window.openartifacts`, run by `broker.ts` against the page's
  *   backend and answered with `cap_grant`/`cap_r`/`cap_ack`/`cap_ev`;
  * - **host**, with the app that embeds the Shell: `shell_hello` to `*` on
  *   load, `host_hello` back, then `shell_ready`, `new_session`,
@@ -22,33 +23,38 @@
  *   on each change) to the host's origin; the host may send `goto` with a
  *   place, and `host_hello` again when its theme changes. `host_hello` is
  *   taken only from an origin a connected adapter declared
- *   (`caps.open.origins`, read from `/api/open-artifact.embed` each time; a
+ *   (`caps.open.origins`, read from `/api/open-artifacts.embed` each time; a
  *   failed read keeps the last list read, and only the last hello counts);
  *   while no adapter declared any, any parent is taken as before but gets no
  *   prompt or comment text, links or saved files (`toHostMessage`). A Shell
  *   opened as a top-level view (`?oa_view=<ticket>`, no parent) speaks the
  *   same protocol through the daemon instead (`view-channel.ts`).
+ *
+ * The page and the host may be older than the rename (a type server on an older SDK, a host page on an older
+ * `harness-kit`): what goes to them carries the envelope under both keys, and what comes with `openArtifact` only is
+ * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
 import { copyGivenLink, frameDenied } from './actions.ts';
-import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@open-artifact/protocol';
-import type { ChromeCommand, ChromeExportItem, ChromeExportState, PageToShell, ShellToHost, ShellToPage } from '@open-artifact/protocol';
-import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, isShellMessage } from '@open-artifact/protocol';
-import { toast } from '@open-artifact/ui';
+import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
+import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
+import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
+import { toast } from '@openartifactsai/ui';
 import { mayComment, roleOf } from '../lib/cloud.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, actionOf, exportRequestId, frameDeniedReason,
-  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, sheetPageFragment, showsComments,
-  savedMessage, toHostMessage, type ExportEntry, type HostInfo,
+  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
+  savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { gotoCommand, placeOf } from './place.ts';
 import { onSamplePermission } from './sample-permission.ts';
 import { onSampleCall } from './site-sample.ts';
 import { useShell } from './store.ts';
+import { onTranslateStatus, onTranslateText, resetTranslation, startProbing } from './translate.ts';
 import { startViewChannel, viewSend } from './view-channel.ts';
 
 /** The `saved` message the host last got (JSON), so it hears only changes; `null` after a new `host_hello`. */
@@ -77,8 +83,10 @@ let leaving = false;
 /** Export requests waiting for `chrome_exports`, by id. */
 const exportsWaiting = new Map<string, (items: ChromeExportItem[]) => void>();
 let exportSeq = 0;
-/** `export_format` requests in flight, by request id: what the toast names. */
-const formatsWaiting = new Map<string, string>();
+/** `export_format` requests in flight, by request id: what the toast names, and whether it prints. */
+const formatsWaiting = new Map<string, { label: string; prints: boolean }>();
+/** `rename` requests waiting for `chrome_rename`, by request id. */
+const renamesWaiting = new Map<string, (state: ChromeRenameState) => void>();
 /** The declared-host list for each `host_hello`, in order (`lib/host-origins.ts`). */
 const helloHosts = hostsForHellos();
 /** The page's last reported place, for a host that says hello later or asks for an unknown one. */
@@ -89,7 +97,7 @@ let filesTimer: ReturnType<typeof setTimeout> | null = null;
 /** Writes the clipboard for the page, where this browser can. */
 const clipboardEnv = browserClipboard();
 const clipboard = clipboardEnv
-  ? createClipboardRelay(clipboardEnv, (id, error) => toPage({ openArtifact: 'clipboard_done', id, ...(error === undefined ? {} : { error }) }))
+  ? createClipboardRelay(clipboardEnv, (id, error) => toPage({ openArtifacts: 'clipboard_done', id, ...(error === undefined ? {} : { error }) }))
   : null;
 
 /** The Shell runs inside another window. */
@@ -110,6 +118,7 @@ function clearReadyTimers(): void {
 /** A new document is coming into the frame: forget the old one's report and, unless `cover` is false, cover it. */
 function beginNavigation(cover = true): void {
   clearReadyTimers();
+  resetTranslation();
   hasReport = loaded = shown = leaving = false;
   if (cover) useShell.getState().setFrameLoading();
   else useShell.getState().setReport({});
@@ -123,6 +132,11 @@ function showPage(): void {
   useShell.getState().setPageReady(true);
 }
 
+/** The page frame's size on screen, CSS pixels; `null` without a frame. */
+export function frameSize(): { width: number; height: number } | null {
+  return frame ? { width: frame.clientWidth, height: frame.clientHeight } : null;
+}
+
 /** Registers the page's frame (or `null` when it unmounts) and the origin it is served from. */
 export function attachFrame(element: HTMLIFrameElement | null, origin: string): void {
   if (frame === element && origin === pageOrigin) return;
@@ -131,6 +145,7 @@ export function attachFrame(element: HTMLIFrameElement | null, origin: string): 
   frame = element;
   pageOrigin = origin;
   if (element) beginNavigation();
+  else resetTranslation();
 }
 
 /**
@@ -164,22 +179,22 @@ function sendChromeHello(): void {
   const boot = useShell.getState().boot;
   const standaloneDesign = boot?.type === 'design' && boot.typeServer;
   const theme = useShell.getState().host?.theme;
-  toPage({ openArtifact: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
+  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
 }
 
 /** Sends a chrome message to the page. */
 export function toPage(message: ShellToPage): void {
-  frame?.contentWindow?.postMessage(message, pageOrigin);
+  frame?.contentWindow?.postMessage(withLegacyEnvelope(message), pageOrigin);
 }
 
 /** Sends a broker answer to the page (with transferables). */
 const toPageCap: PagePost = (message, transfer) => {
-  frame?.contentWindow?.postMessage(message, { targetOrigin: pageOrigin, ...(transfer ? { transfer } : {}) });
+  frame?.contentWindow?.postMessage(withLegacyEnvelope(message), { targetOrigin: pageOrigin, ...(transfer ? { transfer } : {}) });
 };
 
 /** Sends a `chrome_cmd` to the page. */
 export function command(cmd: ChromeCommand): void {
-  toPage({ openArtifact: 'chrome_cmd', ...cmd });
+  toPage({ openArtifacts: 'chrome_cmd', ...cmd });
 }
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
@@ -205,10 +220,37 @@ export function runAction(id: string): void {
 export function exportFormat(entry: ExportEntry): void {
   if (entry.disabled) return;
   const request = exportRequestId();
-  formatsWaiting.set(request, entry.label);
+  formatsWaiting.set(request, { label: entry.label, prints: entry.prints });
   // A page that never answers leaves nothing behind.
   setTimeout(() => formatsWaiting.delete(request), 15 * 60_000);
   command({ cmd: 'export_format', request, format: entry.format, ...(entry.variant ? { variant: entry.variant } : {}) });
+}
+
+/**
+ * Renames the artifact through its page (one that keeps its own title) and says whether the page saved the new title.
+ * A page that does not answer in time counts as having saved it when the title it reports by then is the new one.
+ */
+export function renameInPage(title: string): Promise<ChromeRenameState> {
+  const request = exportRequestId();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (renamesWaiting.delete(request)) resolve(unansweredRename(useShell.getState().report.title, title));
+    }, RENAME_TIMEOUT_MS);
+    renamesWaiting.set(request, (state) => {
+      clearTimeout(timer);
+      resolve(state);
+    });
+    command({ cmd: 'rename', title, request });
+  });
+}
+
+/** `chrome_rename`: settles the rename it answers. */
+function renameState(request: unknown, state: unknown): void {
+  if (typeof request !== 'string') return;
+  const settle = renamesWaiting.get(request);
+  if (!settle) return;
+  renamesWaiting.delete(request);
+  settle(renameAnswer(state));
 }
 
 const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed'>> = {
@@ -220,14 +262,16 @@ const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUn
 /** `chrome_export`: forgets finished requests and says why one did not run. */
 function exportState(request: unknown, state: unknown, reason: unknown): void {
   if (typeof request !== 'string') return;
-  const label = formatsWaiting.get(request);
-  if (label === undefined) return;
+  const waiting = formatsWaiting.get(request);
+  if (waiting === undefined) return;
   if (state === 'started') return;
   formatsWaiting.delete(request);
-  const key = EXPORT_FAILURE[state as ChromeExportState];
-  if (!key) return; // done; declined is the person's own choice
+  const failed = EXPORT_FAILURE[state as ChromeExportState];
+  if (!failed) return; // done; declined is the person's own choice
+  // Printing has one way to fail that matters to the person: the page was not ready for paper.
+  const key = waiting.prints && failed !== 'exportBusy' ? 'printNotReady' : failed;
   const detail = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 200) : '';
-  toast.add({ title: t(key, { label }), ...(detail ? { description: detail } : {}) });
+  toast.add({ title: t(key, { label: waiting.label }), ...(detail ? { description: detail } : {}) });
 }
 
 /** Reloads the page's frame. */
@@ -249,7 +293,7 @@ export function reloadPage(): void {
 /** The artifact's files changed on disk: tell the page, and reload it unless it says it applied them. */
 export function filesChanged(paths: string[]): void {
   if (!frame) return;
-  toPage({ openArtifact: 'files_changed', paths });
+  toPage({ openArtifacts: 'files_changed', paths });
   if (filesTimer) clearTimeout(filesTimer);
   filesTimer = setTimeout(() => {
     filesTimer = null;
@@ -267,13 +311,13 @@ export function toHost(message: ShellToHost): boolean {
   const out = toHostMessage(host, message);
   if (!out) return false;
   if (host.via === 'view') viewSend({ artifact: boot.url, ...out });
-  else window.parent.postMessage({ artifact: boot.url, ...out }, host.origin);
+  else window.parent.postMessage(withLegacyEnvelope({ artifact: boot.url, ...out }), host.origin);
   return true;
 }
 
 /** Opens an address outside the Shell: the declared host opens it by its own rules, else a new browser tab. */
 export function openExternal(url: string): void {
-  if (/^https?:\/\//i.test(url) && toHost({ openArtifact: 'open_external', url })) return;
+  if (/^https?:\/\//i.test(url) && toHost({ openArtifacts: 'open_external', url })) return;
   window.open(url, '_blank', 'noopener');
 }
 
@@ -290,9 +334,9 @@ function acceptHost(host: HostInfo): void {
   if (host.theme) sendChromeHello();
   const boot = store.boot;
   if (!boot) return;
-  const ready: ShellToHost = { openArtifact: 'shell_ready', artifact: boot.url };
+  const ready: ShellToHost = { openArtifacts: 'shell_ready', artifact: boot.url };
   if (host.via === 'view') viewSend(ready);
-  else window.parent.postMessage(ready, host.origin);
+  else window.parent.postMessage(withLegacyEnvelope(ready), host.origin);
   tellPlace();
   lastSaved = null;
   tellSaved();
@@ -317,7 +361,7 @@ function hostGoto(hash: unknown): void {
 
 function tellPlace(): void {
   const boot = useShell.getState().boot;
-  if (boot && place) toHost({ openArtifact: 'place', artifact: boot.url, hash: place });
+  if (boot && place) toHost({ openArtifacts: 'place', artifact: boot.url, hash: place });
 }
 
 function onPageMessage(message: PageToShell, event: MessageEvent): void {
@@ -327,7 +371,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     place = reported;
     tellPlace();
   }
-  switch (message.openArtifact) {
+  switch (message.openArtifacts) {
     case 'request_comment_mode':
       if (mayComment(roleOf(store.boot)) && showsComments(store.report) && typeof message.on === 'boolean') {
         const anchor = message.on && typeof message.anchor === 'string' ? message.anchor : undefined;
@@ -423,9 +467,18 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'chrome_export':
       exportState(message.request, message.state, message.reason);
       break;
+    case 'chrome_rename':
+      renameState(message.request, message.state);
+      break;
+    case 'translate_status':
+      if (message.status && typeof message.status === 'object') onTranslateStatus(message.status, message.fresh === true);
+      break;
+    case 'translate_text':
+      onTranslateText(message.id, message.texts);
+      break;
     case 'sample_permission': {
       const id = message.id;
-      void onSamplePermission(message.op, id, (state) => toPage({ openArtifact: 'sample_permission_r', id, state }));
+      void onSamplePermission(message.op, id, (state) => toPage({ openArtifacts: 'sample_permission_r', id, state }));
       break;
     }
     case 'sample_call':
@@ -445,20 +498,20 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
 }
 
 function onMessage(event: MessageEvent): void {
-  const message: unknown = event.data;
+  const message: unknown = adoptLegacyEnvelope(event.data);
   if (!isShellMessage(message)) return;
   if (frame && event.source === frame.contentWindow) {
     if (event.origin === pageOrigin) onPageMessage(message as PageToShell, event);
     return;
   }
   if (event.source !== window.parent || !embedded || viaView) return;
-  if (message.openArtifact === 'goto') {
+  if (message.openArtifacts === 'goto') {
     const host = useShell.getState().host;
     if (!host || host.via !== 'frame' || event.origin !== host.origin) return;
     hostGoto(message.hash);
     return;
   }
-  if (message.openArtifact !== 'host_hello') return;
+  if (message.openArtifacts !== 'host_hello') return;
   const origin = event.origin;
   // Only from an origin a connected adapter declared; while none declared any, as before but without texts.
   void helloHosts().then(({ hosts, latest }) => {
@@ -478,7 +531,7 @@ function onMessage(event: MessageEvent): void {
 /** A command from the adapter of this top-level view (through the daemon): its host, declared by its connection. */
 function onViewCommand(message: unknown): void {
   if (!isShellMessage(message)) return;
-  if (message.openArtifact === 'goto') {
+  if (message.openArtifacts === 'goto') {
     if (useShell.getState().host?.via === 'view') hostGoto(message.hash);
     return;
   }
@@ -519,14 +572,16 @@ export function startBridge(): () => void {
   window.addEventListener('blur', onBlur);
   window.addEventListener('beforeunload', onBeforeUnload);
   const boot = useShell.getState().boot;
-  const hello: ShellToHost | null = boot ? { openArtifact: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type } : null;
+  const hello: ShellToHost | null = boot ? { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type } : null;
   // A view the adapter opened (top-level, or framed by a host that cannot be declared): the same protocol through the
   // daemon. Only a Shell with a ticket or its key has one; any other framed Shell greets its parent.
   const stopView = boot && hello ? startViewChannel(boot.id, { onCommand: onViewCommand, onOpen: () => viewSend(hello) }) : null;
   viaView = stopView !== null;
-  if (embedded && hello && !viaView) window.parent.postMessage(hello, '*');
+  if (embedded && hello && !viaView) window.parent.postMessage(withLegacyEnvelope(hello), '*');
   // Exports the page's server saved: the declared host hears where.
-  setSavedFileListener((path) => void toHost({ openArtifact: 'saved_file', path }));
+  setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
+  // Asks the page what language it is in, for the bar's Translate.
+  const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).
   lastSaved = null;
   const stopSaved = useShell.subscribe((state, previous) => {
@@ -534,6 +589,7 @@ export function startBridge(): () => void {
   });
   return () => {
     stopSaved();
+    stopProbing();
     stopView?.();
     viaView = false;
     setSavedFileListener(null);

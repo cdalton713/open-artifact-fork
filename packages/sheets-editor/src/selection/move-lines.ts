@@ -1,4 +1,4 @@
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { IfQueued, PageContext, SheetChange } from '../state/event-reducer.ts';

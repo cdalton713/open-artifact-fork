@@ -1,5 +1,5 @@
-import type { JsonObject } from '@open-artifact/runtime/sheet-api';
-import type { ColumnId, EngineRecordedEdit } from '@open-artifact/sheets-core';
+import type { JsonObject } from '@openartifactsai/runtime/sheet-api';
+import type { ColumnId, EngineRecordedEdit } from '@openartifactsai/sheets-core';
 import { isRecord, isUint32, asArrayOrEmpty } from '../store/json.ts';
 import { answerOf, classifyStoreFailure, type StoreFailure } from '../store/requests.ts';
 import type { StoreCall, StoreOutcome } from '../store/sheet-stream.ts';

@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { isObject, type JsonObject } from '@open-artifact/sheets-core';
+import { isObject, type JsonObject } from '@openartifactsai/sheets-core';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 
 const execFileAsync = promisify(execFile);
@@ -79,7 +79,7 @@ describe('Sheets on the type server', () => {
   const secret = 'sheets-secret';
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-sheets-server-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-sheets-server-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'sheets'), { recursive: true });
     await writeFile(join(assets, 'editors', 'sheets', 'index.html'), '<!doctype html><title>Sheets</title>');
@@ -97,7 +97,7 @@ describe('Sheets on the type server', () => {
   });
 
   const action = async (name: string, args: unknown): Promise<{ status: number; body: JsonObject }> => {
-    const response = await fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+    const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, root, args }),
@@ -114,7 +114,7 @@ describe('Sheets on the type server', () => {
     assert.equal(session.stores.sheet, true);
     assert.equal(session.stores.comments, true);
     assert.equal(session.stores.history, undefined);
-    const listed = await (await fetch(new URL('/__open-artifact/actions', page), { headers: { authorization: `Bearer ${secret}` } })).json() as { actions: { name: string }[] };
+    const listed = await (await fetch(new URL('/__open-artifacts/actions', page), { headers: { authorization: `Bearer ${secret}` } })).json() as { actions: { name: string }[] };
     assert.deepEqual(listed.actions.map((a) => a.name).filter((name) => ['read', 'update', 'batch', 'widget', 'info', 'export'].includes(name)), ['read', 'update', 'batch', 'widget', 'info', 'export']);
   });
 
@@ -167,7 +167,7 @@ describe('Sheets on the type server', () => {
     const home = join(dir, 'home');
     await mkdir(home, { recursive: true });
     await writeFile(join(home, 'server.json'), JSON.stringify({ pid: process.pid, url: new URL('/', page).href, secret, version: 1 }));
-    const env = { ...process.env, OPEN_ARTIFACT_TYPE_SERVER_HOME: home };
+    const env = { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: home };
     const stream = streamOf(new URL('_api/events?client=p2', page));
     try {
       await stream.next((f) => f.name === 'sheet' && f.data.phase === 'snapshot');
@@ -189,7 +189,7 @@ describe('Sheets on the type server', () => {
 
   it('runs the commands on a folder no server holds', async () => {
     const other = join(dir, 'Other');
-    const env = { ...process.env, OPEN_ARTIFACT_TYPE_SERVER_HOME: join(dir, 'no-server') };
+    const env = { ...process.env, OPEN_ARTIFACTS_TYPE_SERVER_HOME: join(dir, 'no-server') };
     const run = (args: string[]) => execFileAsync(process.execPath, [CLI, ...args], { env });
     await run(['update', other, JSON.stringify({ base: 0, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['x']] }] })]);
     const info = await run(['info', other, '--json']);

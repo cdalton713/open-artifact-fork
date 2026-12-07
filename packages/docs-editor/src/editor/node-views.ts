@@ -1,5 +1,5 @@
 /** How the editor draws what plain DOM can't: check boxes, chips, pictures and blocks still being written. */
-import { type ChipLookup, chipText, shownDate, tabOfRef } from '@open-artifact/docs-core';
+import { type ChipLookup, chipText, shownDate, tabOfRef } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import { nameOfPerson, usePeopleNames } from '../app/people.ts';

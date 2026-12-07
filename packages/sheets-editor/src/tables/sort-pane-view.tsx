@@ -4,7 +4,7 @@ import { Switch } from '../kit/switch.tsx';
 import { Tooltip, TooltipGroup } from '../kit/tooltip.tsx';
 import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
-import type { ColumnId, SortDirection } from '@open-artifact/sheets-core';
+import type { ColumnId, SortDirection } from '@openartifactsai/sheets-core';
 import * as React from 'react';
 import { useCoarsePointer } from '../app/media-queries.ts';
 import {

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 import { createExtension } from '../extension/index.mjs';
 
 /** A ZCode extension context that records what the extension does. */
@@ -85,8 +85,8 @@ describe('zcode extension', () => {
     const { fake, list, sent } = await setUp({ send: () => ({ admission, delivery: 'started' }) });
     list.onList({ kind: 'snapshot', sessions: [row('s1')] });
     await until(() => attaches(fake).length === 1);
-    assert.deepEqual(await fake.wake({ session: 's1', text: '[Open Artifact]\nBigger, please' }), { status: 'delivered' });
-    assert.deepEqual(sent, [{ sessionId: 's1', prompt: '[Open Artifact]\nBigger, please' }]);
+    assert.deepEqual(await fake.wake({ session: 's1', text: '[Open Artifacts]\nBigger, please' }), { status: 'delivered' });
+    assert.deepEqual(sent, [{ sessionId: 's1', prompt: '[Open Artifacts]\nBigger, please' }]);
     admission = 'rejected';
     assert.deepEqual(await fake.wake({ session: 's1', text: 'again' }), { status: 'failed' });
   });
@@ -141,8 +141,8 @@ describe('zcode extension', () => {
     const extension = createExtension({ home: fake.home, reconnect: { minMs: 20, maxMs: 50 } });
     const z = fakeZcode({ send: () => ({ admission }) });
     stops.push(() => fake.close(), () => extension.deactivate());
-    fake.queueInbox('s1', { text: 'Waited', artifactId: 'a1', source: { kind: 'open-artifact.event', artifactId: 'a1', url: 'open-artifact://artifact/a1', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Waited' } });
-    fake.queueInbox('s2', { text: 'Lost', artifactId: 'a2', source: { kind: 'open-artifact.event', artifactId: 'a2', url: 'open-artifact://artifact/a2', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Lost' } });
+    fake.queueInbox('s1', { text: 'Waited', artifactId: 'a1', source: { kind: 'open-artifacts.event', artifactId: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Waited' } });
+    fake.queueInbox('s2', { text: 'Lost', artifactId: 'a2', source: { kind: 'open-artifacts.event', artifactId: 'a2', url: 'open-artifacts://artifact/a2', title: 'Deck', root: '', viewUrl: '', threads: [], requests: [], summary: 'Lost' } });
     extension.activate(z.ctx);
     z.list.onList({ kind: 'snapshot', sessions: [row('s1')] });
     await until(() => z.sent.length === 1);

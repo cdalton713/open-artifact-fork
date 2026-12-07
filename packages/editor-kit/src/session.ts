@@ -1,13 +1,13 @@
 /**
- * An editor's connection to its host: installs `window.openartifact` (unless
+ * An editor's connection to its host: installs `window.openartifacts` (unless
  * a host already did), resolves the capabilities the editor names, reads the
- * viewer and their role, and connects to the Open Artifact Shell framing the
+ * viewer and their role, and connects to the Open Artifacts Shell framing the
  * page. Each editor keeps its own `Session` shape (which capabilities it
  * needs, which one it cannot work without) and builds it from
  * {@link connectHost}. Pure (no DOM until called).
  */
 
-import { connectShell, createPageProvider, installRuntime, type CapabilityMap, type CapabilityName, type ShellConnection, type Viewer } from '@open-artifact/runtime';
+import { connectShell, createPageProvider, installRuntime, type CapabilityMap, type CapabilityName, type ShellConnection, type Viewer } from '@openartifactsai/runtime';
 import { roleAbilities, type RoleAbilities } from './roles.ts';
 
 /** The viewer a host that names no one gets: reads only. */
@@ -22,7 +22,7 @@ export interface HostConnection<N extends CapabilityName> {
   viewer: Viewer;
   /** What the viewer's role allows. */
   abilities: RoleAbilities;
-  /** The Open Artifact Shell framing this page, if any. */
+  /** The Open Artifacts Shell framing this page, if any. */
   shell: ShellConnection | null;
 }
 

@@ -15,7 +15,7 @@ export function packageOf(o: { id?: string; uid?: string; version?: string; netw
     version,
     description: 'Polls people answer on a page.',
     titleFrom: 'poll.json#/title',
-    ...(o.network ? { openArtifact: { network: o.network } } : {}),
+    ...(o.network ? { openArtifacts: { network: o.network } } : {}),
     ...o.manifest,
   };
   const html =

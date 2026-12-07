@@ -12,7 +12,7 @@
 
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import type { BoardElement, ElementId, StickerElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ElementId, StickerElement } from '@openartifactsai/whiteboard-core';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { notoEmojiArt, stickerEmoji } from './noto-emoji.ts';

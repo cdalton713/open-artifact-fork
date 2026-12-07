@@ -1,9 +1,9 @@
 /**
  * Pagination of Flow artboards. The paging itself (paper sizes, where pages are cut) lives in
- * `@open-artifact/export-kit`; this adds what an artboard entry says about its paper.
+ * `@openartifactsai/export-kit`; this adds what an artboard entry says about its paper.
  */
 
-import { PAPER, type Paper } from '@open-artifact/export-kit';
+import { PAPER, type Paper } from '@openartifactsai/export-kit';
 
 export {
   BREAK_MARGIN,
@@ -20,7 +20,7 @@ export {
   type PageSlice,
   type PaginateOptions,
   type Paper,
-} from '@open-artifact/export-kit';
+} from '@openartifactsai/export-kit';
 
 /** The paper of an artboard entry, when it paginates. */
 export function flowPaper(entry: { print?: unknown; paper?: unknown }): { paper: Paper; width: number; height: number } | null {

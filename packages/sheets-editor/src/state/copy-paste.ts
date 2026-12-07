@@ -1,4 +1,4 @@
-import type { CellBlock, CopiedWidgetNode, Edit, SheetId, TextThatNoCellShows } from '@open-artifact/sheets-core';
+import type { CellBlock, CopiedWidgetNode, Edit, SheetId, TextThatNoCellShows } from '@openartifactsai/sheets-core';
 import type { CellId, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { LineSizes, ScrollPosition } from '../model/line-sizes.ts';
 import type { CellArea } from '../selection/model.ts';

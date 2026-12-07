@@ -1,5 +1,5 @@
 /** The find bar's "Other tabs" row: which of the doc's other tabs have matches, and a list that opens one. */
-import { ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator } from '@open-artifact/editor-kit/react';
+import { ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator } from '@openartifactsai/editor-kit/react';
 import { ChevronDown } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';

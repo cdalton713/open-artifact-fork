@@ -12,7 +12,7 @@ import {
   styleMap,
   walkElements,
   type HtmlElement,
-} from '@open-artifact/dc';
+} from '@openartifactsai/dc';
 
 /** Attributes of an instance that are not props. */
 const NOT_PROPS = new Set(['name', 'style', 'class', 'key', 'data-label', 'hint-size', 'hint-placeholder-count', 'hint-placeholder-val']);

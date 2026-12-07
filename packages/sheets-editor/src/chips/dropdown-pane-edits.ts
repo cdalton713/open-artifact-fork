@@ -1,4 +1,4 @@
-import type { Color, StretchOfADropdown } from '@open-artifact/sheets-core';
+import type { Color, StretchOfADropdown } from '@openartifactsai/sheets-core';
 import { foldLabelCase, MAX_DROPDOWN_OPTIONS, isSameOptionLabel, MAX_OPTION_LABEL_LENGTH } from './dropdown-options.ts';
 import { colorForAddedOption, isDropdownDeliberatelyUncolored } from './dropdown-colors.ts';
 import { dropdownEditorOfPane } from '../state/queries.ts';

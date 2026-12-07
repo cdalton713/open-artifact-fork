@@ -83,9 +83,9 @@ import {
   type TableNode,
   type StylePatch,
   type ZMove,
-} from '@open-artifact/slides-core';
-import { announce } from '@open-artifact/editor-kit';
-import { isComposingKey, toast } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import { targetTable, type TableTarget } from '../lib/table-target.ts';
 import { cellAfterChange, clampCell, type TableChange } from '../lib/cell-reentry.ts';
 import { pushedPlace } from '../lib/pin-order.ts';

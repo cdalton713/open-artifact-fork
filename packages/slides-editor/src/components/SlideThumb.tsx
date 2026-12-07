@@ -10,7 +10,7 @@
  */
 
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@open-artifact/slides-core';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@openartifactsai/slides-core';
 import { useDeck } from '../state/deck.ts';
 import { SlideView, useElementSize, type RenderOptions } from '../render/SlideView.tsx';
 import { resolveSrc } from '../services/session.ts';
@@ -47,7 +47,7 @@ export const SlideThumb = memo(function SlideThumb({ slide, mode = 'thumb', clas
       ref={box}
       className={['relative w-full overflow-hidden bg-white', className].filter(Boolean).join(' ')}
       style={{ aspectRatio: `${SLIDE_WIDTH} / ${SLIDE_HEIGHT}` }}
-      data-open-artifact-thumb={managed ? (live ? 'live' : snapshot ? 'snapshot' : 'placeholder') : undefined}
+      data-open-artifacts-thumb={managed ? (live ? 'live' : snapshot ? 'snapshot' : 'placeholder') : undefined}
       onPointerEnter={managed ? () => hoverThumb(id, true) : undefined}
       onPointerLeave={managed ? () => hoverThumb(id, false) : undefined}
     >

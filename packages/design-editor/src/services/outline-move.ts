@@ -5,8 +5,8 @@
  */
 
 import { create } from 'zustand';
-import { elementPath } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { elementPath } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { JOIN_FAILED, joinMessages, type LooseObjects } from '../lib/join.ts';
 import { SOURCE_CHANGED, takesRows } from '../lib/outline-into.ts';
 import type { Address } from '../lib/ops.ts';

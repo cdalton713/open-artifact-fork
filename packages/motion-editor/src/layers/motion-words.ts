@@ -1,6 +1,6 @@
 /** What Animate says of a pick: the changes, each as the request says it, and the sentence that sums them up. Pure. */
 
-import type { LayerMotionChoice, LayerKind as RequestKind } from '@open-artifact/motion-core';
+import type { LayerMotionChoice, LayerKind as RequestKind } from '@openartifactsai/motion-core';
 import { makeEach, makeThis } from './words.ts';
 
 function joined(verbs: string[]): string {

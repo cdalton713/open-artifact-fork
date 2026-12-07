@@ -1,7 +1,7 @@
 /**
  * What each role may do on an artifact's page routes.
  *
- * The local type server (`@open-artifact/type-server`'s `sharing.ts`) and a
+ * The local type server (`@openartifactsai/type-server`'s `sharing.ts`) and a
  * cloud host both decide with this table, so a role means the same thing
  * wherever the page is served. Reads (`GET`) are everyone's; the table is
  * about write calls.

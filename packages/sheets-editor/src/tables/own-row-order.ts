@@ -27,7 +27,7 @@ import type {
   TableWithColumns,
   WentAlong,
   EngineWorkbookContents,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { SessionAnswerOf, SessionAnswers, WorkbookContentsWithBlocks } from '../engine/wasm-bindings.ts';
 import type { LineIndex, LineSpan, OwnRowOrder, RowOrderSide } from '../model/line-ids.ts';
 import type { SheetLayoutToRead } from '../model/workbook.ts';

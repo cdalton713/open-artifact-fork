@@ -1,5 +1,5 @@
 /**
- * The conformance script (design 12): `open-artifact doctor --harness <name> --session <id>` checks a running host
+ * The conformance script (design 12): `open-artifacts doctor --harness <name> --session <id>` checks a running host
  * against the integration table, one step at a time, as that host's session. Each step says `ok`, `warn`, `fail` or
  * `n/a`, with one line of what to do; `n/a` means the host did not declare that capability, or the step needs a
  * person or a real browser (it never says `ok` for what it could not see).
@@ -34,7 +34,7 @@
  *
  *     {
  *       "ok": boolean,                    // no finding is "fail"
- *       "home": string,                   // OPEN_ARTIFACT_HOME
+ *       "home": string,                   // OPEN_ARTIFACTS_HOME
  *       "harness": string | null,         // --harness
  *       "session": string | null,         // --session
  *       "findings": [                     // in run order; the setup checks first, then remote-types, then these
@@ -54,7 +54,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HarnessClient, api } from '@open-artifact/harness-kit';
+import { HarnessClient, api } from '@openartifactsai/harness-kit';
 import type {
   AdapterCaps,
   AdapterInfo,
@@ -65,7 +65,7 @@ import type {
   HelloResult,
   SessionMay,
   ToolCallResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { DoctorCheck, DoctorContext, DoctorFinding } from './doctor.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { files } from './paths.ts';
@@ -78,9 +78,9 @@ export const CONFORMANCE_STEPS = ['discovery', 'profile', 'session', 'tools', 'c
 export type ConformanceStep = (typeof CONFORMANCE_STEPS)[number];
 
 /** The title the test artifact gets. */
-export const CONFORMANCE_TITLE = 'open-artifact doctor test';
+export const CONFORMANCE_TITLE = 'open-artifacts doctor test';
 /** What the test wake says to the host's agent. */
-export const CONFORMANCE_WAKE_TEXT = 'open-artifact doctor is checking that a request from the page reaches you. Nothing to do: reply in one line that you got it.';
+export const CONFORMANCE_WAKE_TEXT = 'open-artifacts doctor is checking that a request from the page reaches you. Nothing to do: reply in one line that you got it.';
 /** The tools every host must list. */
 const TOOLS = ['Artifact', 'ArtifactData', 'ArtifactComments'];
 /** Types the test artifact prefers (small, no server of their own), then any local runnable one. */
@@ -90,7 +90,7 @@ const HOST_MS = 35_000;
 const CALL_MS = 15_000;
 const EVENT_MS = 5_000;
 
-const E2E = 'npm run e2e -- --only harness-compat (in the open-artifact repository) checks it with the reference host';
+const E2E = 'npm run e2e -- --only harness-compat (in the open-artifacts repository) checks it with the reference host';
 
 /** What the steps share during one run. */
 interface Run {
@@ -175,7 +175,7 @@ const discovery: DoctorCheck = {
     const run = runOf(context);
     if (!context.harness) {
       run.blocked = 'no --harness';
-      return { status: 'fail', message: 'Conformance discovery: --session needs --harness, the host\'s harness name', fix: 'Run open-artifact doctor --harness <name> --session <id>.' };
+      return { status: 'fail', message: 'Conformance discovery: --session needs --harness, the host\'s harness name', fix: 'Run open-artifacts doctor --harness <name> --session <id>.' };
     }
     run.state = await context.daemon();
     if (!run.state) {
@@ -185,7 +185,7 @@ const discovery: DoctorCheck = {
     run.client = new HarnessClient({
       harness: context.harness,
       caps: {},
-      hello: { kit: { name: 'open-artifact-doctor', version: (pkg as { version?: string }).version ?? '0.0.0' } },
+      hello: { kit: { name: 'open-artifacts-doctor', version: (pkg as { version?: string }).version ?? '0.0.0' } },
       autoStart: false,
       daemon: { home: context.home },
       reconnect: { minMs: 60_000, maxMs: 60_000 },
@@ -195,7 +195,7 @@ const discovery: DoctorCheck = {
       run.hello = await within(CALL_MS, 'hello', run.client.connect());
     } catch (error) {
       run.blocked = 'hello failed';
-      return { status: 'fail', message: `Conformance discovery: hello failed: ${message(error)}`, fix: 'Check daemon.json is readable and the daemon answers (open-artifact daemon status).' };
+      return { status: 'fail', message: `Conformance discovery: hello failed: ${message(error)}`, fix: 'Check daemon.json is readable and the daemon answers (open-artifacts daemon status).' };
     }
     const answer = await api<HarnessesResponse>(run.state, 'harnesses');
     const adapters = (answer.adapters ?? []).filter((a) => a.harness === context.harness && a.id !== run.hello!.connection);
@@ -225,18 +225,18 @@ const profileStep: DoctorCheck = {
     found.push(
       profile.source
         ? { status: 'ok', message: `Conformance profile: ${context.harness} (${profile.source}), agent "${profile.agentName}"; adapter caps: ${describeCaps(run.caps)}` }
-        : { status: 'warn', message: `Conformance profile: no profile of ${context.harness} (the defaults apply); adapter caps: ${describeCaps(run.caps)}`, fix: 'Send profile in hello (the kit does from createHarness options), or add one with open-artifact harness add.' },
+        : { status: 'warn', message: `Conformance profile: no profile of ${context.harness} (the defaults apply); adapter caps: ${describeCaps(run.caps)}`, fix: 'Send profile in hello (the kit does from createHarness options), or add one with open-artifacts harness add.' },
     );
     if (run.caps.sample && !run.hello?.features.includes('sample.create')) {
-      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sample, but the daemon does not list the feature sample.create', fix: 'Update the Open Artifact runtime this computer runs.' });
+      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sample, but the daemon does not list the feature sample.create', fix: 'Update the Open Artifacts runtime this computer runs.' });
     }
     if (run.caps.mcp === true && !run.hello?.features.includes('mcp.proxy')) {
-      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.mcp, but the daemon does not list the feature mcp.proxy', fix: 'Update the Open Artifact runtime this computer runs.' });
+      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.mcp, but the daemon does not list the feature mcp.proxy', fix: 'Update the Open Artifacts runtime this computer runs.' });
     }
     if (run.caps.sessions?.start !== true) {
       found.push(na('profile', 'the host does not take session.start (caps.sessions.start)', 'The person hands an artifact no session owns to one of its sessions that is online, or its agent adopts it.'));
     } else if (!run.hello?.features.includes('session.start')) {
-      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sessions.start, but the daemon does not list the feature session.start', fix: 'Update the Open Artifact runtime this computer runs.' });
+      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sessions.start, but the daemon does not list the feature session.start', fix: 'Update the Open Artifacts runtime this computer runs.' });
     } else {
       found.push(na('profile', 'the host starts a new session when the person picks it for an artifact no session owns (session.start)', 'Needs a person picking the app in an artifact\'s page; it is never sent by an agent or by doctor.'));
     }
@@ -244,14 +244,14 @@ const profileStep: DoctorCheck = {
       if (run.caps.sessions.start !== true) {
         found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sessions.models without caps.sessions.start, so it is never asked for its models', fix: 'Declare caps.sessions.start and answer session.start too, or leave sessions.models out.' });
       } else if (!run.hello?.features.includes('session.models')) {
-        found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sessions.models, but the daemon does not list the feature session.models', fix: 'Update the Open Artifact runtime this computer runs.' });
+        found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sessions.models, but the daemon does not list the feature session.models', fix: 'Update the Open Artifacts runtime this computer runs.' });
       } else {
         found.push(na('profile', 'the host lists the models a new session can run on, for the person to pick one (session.models)', 'Asked when a person is about to pick the app in an artifact\'s page; doctor does not send it.'));
       }
     }
     if (!run.caps.tools) found.push({ status: 'warn', message: 'Conformance profile: the adapter did not say how its agent reaches the tools (caps.tools)', fix: 'Say caps.tools: "native", "mcp" or "cli" in hello.' });
     const markers = profile.markers ?? [];
-    if (!markers.length) found.push(na('profile', 'the profile declares no session markers', 'Markers matter for an agent that runs open-artifact commands; a native-tools host needs none.'));
+    if (!markers.length) found.push(na('profile', 'the profile declares no session markers', 'Markers matter for an agent that runs open-artifacts commands; a native-tools host needs none.'));
     else {
       const set = markers.filter((m) => context.env[m]);
       found.push(
@@ -286,7 +286,7 @@ const sessionStep: DoctorCheck = {
         ? { status: 'ok', message: `Conformance session: ${context.session} attached through adapter ${holder.id}, ${entry.status}, workspace ${entry.workspace ?? '(none)'}` }
         : { status: 'warn', message: `Conformance session: ${context.session} is known but not live`, fix: 'Keep the adapter connection open while the session runs.' },
     ];
-    found.push(na('session', 'status follows the agent\'s turns (session.status running / idle)', 'Needs a real turn of the agent: watch the status in open-artifact doctor while it works.'));
+    found.push(na('session', 'status follows the agent\'s turns (session.status running / idle)', 'Needs a real turn of the agent: watch the status in open-artifacts doctor while it works.'));
     return found;
   },
 };
@@ -303,7 +303,7 @@ const toolsStep: DoctorCheck = {
     const missing = TOOLS.filter((n) => !names.has(n));
     if (missing.length) {
       run.blocked = 'the tools are missing';
-      return { status: 'fail', message: `Conformance tools: tools.list lacks ${missing.join(', ')}`, fix: 'Restart the daemon (open-artifact daemon stop) and reconnect the host.' };
+      return { status: 'fail', message: `Conformance tools: tools.list lacks ${missing.join(', ')}`, fix: 'Restart the daemon (open-artifacts daemon stop) and reconnect the host.' };
     }
     try {
       const types = ((await call(run, context, 'Artifact', { action: 'list', scope: 'types' })).types ?? []) as Array<{ id: string; type_url: string; runnable?: boolean; enabled?: boolean; remote?: boolean }>;
@@ -311,14 +311,14 @@ const toolsStep: DoctorCheck = {
       const type = PREFERRED_TYPES.map((id) => usable.find((t) => t.id === id)).find(Boolean) ?? usable[0];
       if (!type) {
         run.blocked = 'no local type to make a test artifact of';
-        return { status: 'fail', message: 'Conformance tools: no runnable local type is installed', fix: 'Reinstall Open Artifact (its built-in types are missing), or turn one on in settings.' };
+        return { status: 'fail', message: 'Conformance tools: no runnable local type is installed', fix: 'Reinstall Open Artifacts (its built-in types are missing), or turn one on in settings.' };
       }
       run.type = type.id;
       run.quickstart = await call(run, context, 'Artifact', { action: 'quickstart', type: type.id });
       const create = run.quickstart.create as Record<string, unknown> | undefined;
       if (!create?.type_url) throw new Error(`quickstart answered no create call for ${type.id}`);
       run.typeUrl = String(create.type_url);
-      run.folder = mkdtempSync(join(tmpdir(), 'open-artifact-doctor-'));
+      run.folder = mkdtempSync(join(tmpdir(), 'open-artifacts-doctor-'));
       const made = await call(run, context, 'Artifact', { ...create, title: CONFORMANCE_TITLE, folder: join(run.folder, 'artifact'), open: 'never' });
       const url = String(made.url ?? '');
       run.artifact = { url, id: url.split('/').pop() ?? '' };
@@ -348,10 +348,10 @@ const commandsStep: DoctorCheck = {
     try {
       const skill = await within(CALL_MS, 'skill.get', run.client!.request('skill.get', { command, ...(run.caps.tools ? { tools: run.caps.tools } : {}), agentName: run.caps.agentName ?? harnessProfile(context.harness!).agentName }));
       const problems = [skill.name !== command ? `name is ${skill.name}` : null, !skill.body.includes(`/${command}`) ? `the body never says /${command}` : null, !skill.etag ? 'no etag' : null].filter(Boolean);
-      found.push(problems.length ? { status: 'fail', message: `Conformance commands: skill.get for /${command}: ${problems.join('; ')}`, fix: 'Report this with the output of open-artifact doctor --json.' } : { status: 'ok', message: `Conformance commands: skill.get renders /${command} (${skill.body.length} characters, etag ${skill.etag.slice(0, 12)})` });
+      found.push(problems.length ? { status: 'fail', message: `Conformance commands: skill.get for /${command}: ${problems.join('; ')}`, fix: 'Report this with the output of open-artifacts doctor --json.' } : { status: 'ok', message: `Conformance commands: skill.get renders /${command} (${skill.body.length} characters, etag ${skill.etag.slice(0, 12)})` });
       if (run.caps.commands?.menu) {
         const menu = await within(CALL_MS, 'commands.list', run.client!.request('commands.list', { command }));
-        found.push(menu.commands.length ? { status: 'ok', message: `Conformance commands: commands.list gives ${menu.commands.length} entries for the menu` } : { status: 'warn', message: 'Conformance commands: commands.list is empty', fix: 'Check that types are installed and turned on (open-artifact types).' });
+        found.push(menu.commands.length ? { status: 'ok', message: `Conformance commands: commands.list gives ${menu.commands.length} entries for the menu` } : { status: 'warn', message: 'Conformance commands: commands.list is empty', fix: 'Check that types are installed and turned on (open-artifacts types).' });
       }
     } catch (error) {
       found.push({ status: 'fail', message: `Conformance commands: ${message(error)}`, fix: 'Check the daemon speaks skill.get (its hello features).' });
@@ -376,7 +376,7 @@ const openStep: DoctorCheck = {
       const ms = Date.now() - started;
       if (result.opened && !result.opened_in) found.push({ status: 'ok', message: `Conformance open: host.open answered opened in ${ms} ms` });
       else if (ms >= 29_000) found.push({ status: 'fail', message: `Conformance open: host.open did not answer within the daemon's 30 s`, fix: 'Answer host.open at once ({opened: true} once the page is shown, or {opened: false}); show the page after answering.' });
-      else found.push({ status: 'warn', message: `Conformance open: host.open answered not opened in ${ms} ms${result.opened_in === 'browser' ? ' (the daemon opened the browser instead)' : result.opened_in === 'desktop' ? ' (the daemon handed it to Open Artifact Desktop instead)' : ''}`, fix: 'Answer {opened: true} when the host shows the page; not opened is right only when the person declined.' });
+      else found.push({ status: 'warn', message: `Conformance open: host.open answered not opened in ${ms} ms${result.opened_in === 'browser' ? ' (the daemon opened the browser instead)' : result.opened_in === 'desktop' ? ' (the daemon handed it to Open Artifacts Desktop instead)' : result.opened_in === 'orca' ? ' (the daemon opened it in Orca instead)' : ''}`, fix: 'Answer {opened: true} when the host shows the page; not opened is right only when the person declined.' });
     } catch (error) {
       found.push({ status: 'fail', message: `Conformance open: ${message(error)}`, fix: 'Answer host.open within 30 s.' });
     }
@@ -444,7 +444,7 @@ const rulesStep: DoctorCheck = {
           const made = await call(run, context, 'Artifact', args, run.probe);
           if (typeof made.url === 'string' && refused.need === 'create') run.extra.push(made.url);
           if (refused.need === 'remove') run.artifact = null;
-          found.push({ status: 'fail', message: `Conformance rules: a ${refused.role} session was let ${refused.need}, which policy.roles refuses`, fix: 'Report this with the output of open-artifact doctor --json.' });
+          found.push({ status: 'fail', message: `Conformance rules: a ${refused.role} session was let ${refused.need}, which policy.roles refuses`, fix: 'Report this with the output of open-artifacts doctor --json.' });
         } catch (error) {
           found.push(codeOf(error) === 'not_granted' ? { status: 'ok', message: `Conformance rules: a ${refused.role} session may not ${refused.need} (not_granted)` } : { status: 'fail', message: `Conformance rules: the ${refused.role} probe failed otherwise: ${message(error)}`, fix: `See the daemon log (${files.daemonLog()}).` });
         }
@@ -496,7 +496,7 @@ const registrationStep: DoctorCheck = {
     const before = seen();
     let onWrite = false;
     try {
-      await call(run, context, 'Artifact', { action: 'publish', url: run.artifact.url, files: { 'doctor-probe.txt': `written by open-artifact doctor ${new Date().toISOString()}\n` } });
+      await call(run, context, 'Artifact', { action: 'publish', url: run.artifact.url, files: { 'doctor-probe.txt': `written by open-artifacts doctor ${new Date().toISOString()}\n` } });
       onWrite = await wait(before + 1);
     } catch (error) {
       found.push({ status: 'fail', message: `Conformance registration: writing to the test artifact failed: ${message(error)}`, fix: `See the daemon log (${files.daemonLog()}).` });

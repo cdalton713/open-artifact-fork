@@ -1,4 +1,4 @@
-import type { DropdownOption, Edit, Entry, NumberFormatKind } from '@open-artifact/sheets-core';
+import type { DropdownOption, Edit, Entry, NumberFormatKind } from '@openartifactsai/sheets-core';
 import type { GridLayout } from '../grid/layout.ts';
 import type { AreaSpansOnScreen } from '../grid/geometry.ts';
 import type { ReadsWithTextMeasurer } from './controller.ts';

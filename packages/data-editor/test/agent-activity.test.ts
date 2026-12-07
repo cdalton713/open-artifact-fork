@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { AgentCapability, AgentStatus } from '@open-artifact/runtime';
+import type { AgentCapability, AgentStatus } from '@openartifactsai/runtime';
 import { useAgentActivity, watchAgentActivity } from '../src/platform/agent-activity.ts';
 
 function fakeAgent(): { agent: AgentCapability; push: (status: AgentStatus) => void } {

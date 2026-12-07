@@ -1,4 +1,4 @@
-import type { Comparison } from '@open-artifact/sheets-core';
+import type { Comparison } from '@openartifactsai/sheets-core';
 import { phrasesMeaning } from './tokens.ts';
 import type { PhraseMeaning } from './tokens.ts';
 /** How a date phrase compares a cell with a day, and whether the day counts up to its end. */

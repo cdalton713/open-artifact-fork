@@ -9,8 +9,8 @@ One line per case on stdout; the first failure exits non-zero.
               host raise them; anything else a failed round; images refused
   wire        a refusal leaves bridge.py with its code as data.code
 
-With ``--serve`` it is instead a plugin over the real ``open-artifact harness --stdio`` (OPEN_ARTIFACT_CLI and
-OPEN_ARTIFACT_HOME from the caller), answering rounds with a fake ``ctx.llm`` until stdin ends.
+With ``--serve`` it is instead a plugin over the real ``open-artifacts harness --stdio`` (OPEN_ARTIFACTS_CLI and
+OPEN_ARTIFACTS_HOME from the caller), answering rounds with a fake ``ctx.llm`` until stdin ends.
 """
 import importlib.util
 import io
@@ -23,10 +23,10 @@ PLUGIN = Path(__file__).resolve().parent.parent
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("open_artifact_hermes", PLUGIN / "__init__.py",
+    spec = importlib.util.spec_from_file_location("open_artifacts_hermes", PLUGIN / "__init__.py",
                                                   submodule_search_locations=[str(PLUGIN)])
     module = importlib.util.module_from_spec(spec)
-    sys.modules["open_artifact_hermes"] = module
+    sys.modules["open_artifacts_hermes"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -169,7 +169,7 @@ def cases():
 
     def gate(messages, kw):
         if kw.get("model"):
-            raise PermissionError("Plugin 'open-artifact' cannot override the model")
+            raise PermissionError("Plugin 'open-artifacts' cannot override the model")
         return Result("ok", "main", None)
     llm = FakeLlm(gate)
     answer = adapter(Ctx(llm)).on_sample(round_)  # no has_capability: Hermes's gate decides

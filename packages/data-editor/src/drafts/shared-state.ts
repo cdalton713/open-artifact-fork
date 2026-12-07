@@ -16,7 +16,7 @@ import {
   type DraftComposition,
   type DraftDocs,
   type SharedDraftHead,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 
 /** What the publish control shows. */
 export type PublishShows =

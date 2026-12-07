@@ -1,5 +1,5 @@
-// A doc left open in the Shell while the daemon restarts, on a real daemon (`open-artifact daemon run`, from source, a
-// temporary OPEN_ARTIFACT_HOME on a free port) with the built Docs type, in Chrome.
+// A doc left open in the Shell while the daemon restarts, on a real daemon (`open-artifacts daemon run`, from source, a
+// temporary OPEN_ARTIFACTS_HOME on a free port) with the built Docs type, in Chrome.
 //
 // The restarted daemon starts the Docs server again on its old port, but that server does not have the old page open:
 // it answers the page's calls with `not_found`. Before, the page took that for a server it could not reach and kept
@@ -13,13 +13,13 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness, readDaemon } from '@open-artifact/harness-kit';
+import { createHarness, readDaemon } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function skip() {
@@ -67,7 +67,7 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
   /** The Docs server's address as the type list shows it. */
   const docsServer = async () => {
     const state = await readDaemon(ctx.home);
-    const listed = await (await fetch(`${state.url}/api/open-artifact.types`, { headers: { authorization: `Bearer ${state.token}` } })).json();
+    const listed = await (await fetch(`${state.url}/api/open-artifacts.types`, { headers: { authorization: `Bearer ${state.token}` } })).json();
     return listed.types.find(t => t.id === 'docs')?.server?.url ?? null;
   };
   /** The doc's first tab as markdown, as its server reads it. */
@@ -107,13 +107,13 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
     fs.cpSync(typePath('docs'), path.join(builtin, 'docs'), { recursive: true });
     ctx.env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: user,
-      OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: user,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete ctx.env[name];
     ctx.port = await freePort();
     ctx.kill = () => ctx.daemon?.exitCode === null && ctx.daemon.kill('SIGKILL');
     process.on('exit', ctx.kill);
@@ -134,7 +134,7 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
    * The page says it is out of date, and its Reload saves what was typed, once.
    */
   async function restartUnder(title, typed, whileDown) {
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/docs', title, open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/docs', title, open: 'never' });
     const created = await call({ action: 'call', url: made.url, name: 'create', args: { call: { name: title, doc: { markdown: `# ${title}\n\nWritten before the restart.` } } } });
     assert.equal(created.ok, true, JSON.stringify(created).slice(0, 500));
     const opened = await call({ action: 'open', url: made.url });

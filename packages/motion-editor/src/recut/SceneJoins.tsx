@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine } from 'lucide-react';
-import { MenuItem } from '@open-artifact/ui';
+import { MenuItem } from '@openartifactsai/ui';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 import type { SceneMenuContext } from '../timeline/scene-menu.ts';

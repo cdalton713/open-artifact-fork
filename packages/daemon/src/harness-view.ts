@@ -7,11 +7,11 @@
  * agent last read or wrote it (kept per artifact, not per session).
  *
  * `view/context` events are best effort: a local type server reports a change of the owner's context
- * (`POST /api/open-artifact.type.context`) and subscribed adapters hear of it at most once a {@link CONTEXT_EVENT_MS};
+ * (`POST /api/open-artifacts.type.context`) and subscribed adapters hear of it at most once a {@link CONTEXT_EVENT_MS};
  * a URL-entry type has no such channel, so for it the event may never come.
  */
 
-import { OpenArtifactError, artifactUrl, type SessionRef, type ViewContextResult, type ViewContextEvent } from '@open-artifact/protocol';
+import { OpenArtifactsError, artifactUrl, type SessionRef, type ViewContextResult, type ViewContextEvent } from '@openartifactsai/protocol';
 import { sessionKeyOf } from './store.ts';
 
 /** The methods this module answers. */
@@ -69,11 +69,11 @@ export class ViewContexts {
 
   /** `view.context` for `caller`: only the artifact's owner session reads it. */
   async read(url: string, caller: SessionRef): Promise<ViewContextResult> {
-    if (!this.source) throw new OpenArtifactError('unsupported', 'view.context is not ready.');
-    if (!url) throw new OpenArtifactError('invalid_argument', 'view.context needs url.');
+    if (!this.source) throw new OpenArtifactsError('unsupported', 'view.context is not ready.');
+    if (!url) throw new OpenArtifactsError('invalid_argument', 'view.context needs url.');
     const record = this.source.record(url);
     const owner = record.owner ? sessionKeyOf(record.owner) : null;
-    if (!owner || owner !== sessionKeyOf(caller)) throw new OpenArtifactError('not_granted', 'Only the session that owns the artifact reads its view context.');
+    if (!owner || owner !== sessionKeyOf(caller)) throw new OpenArtifactsError('not_granted', 'Only the session that owns the artifact reads its view context.');
     const changed = !!record.lastUserEditAt && (!record.agentSeenAt || record.lastUserEditAt > record.agentSeenAt);
     const out = await this.source.context(record);
     const body = out && typeof out === 'object' && !Array.isArray(out) ? (out as Record<string, unknown>) : null;

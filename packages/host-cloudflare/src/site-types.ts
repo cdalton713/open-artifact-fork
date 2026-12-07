@@ -37,7 +37,7 @@
  * {@link SiteTypeServices.skill} of it reads its package once and keeps what it finds. A version whose package is not
  * there whole keeps nothing (it is asked again next time).
  *
- * A download (`GET /api/open-artifact.types.package`, which someone signed out may ask for a `link` type) is streamed
+ * A download (`GET /api/open-artifacts.types.package`, which someone signed out may ask for a `link` type) is streamed
  * from D1 ({@link packageStream}): {@link READ_BATCH} chunks per query, read as the client takes them, hashed as they
  * pass; the last chunk is held back until the whole package's sha256 is the kept one, so a package that changed in D1
  * never arrives whole. `HEAD` reads only the head row.
@@ -59,14 +59,14 @@
 
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { ARCHIVE_CONTENT_TYPE, installedTypeCsp, OpenArtifactError, parseTitleFrom, readStaticDeclaration, titleInFile, TYPE_PUBLISHER_HEADER } from '@open-artifact/protocol';
-import { SITE_TYPE_SKILL_MAX, type SiteTypeServices, type SqlDriver } from '@open-artifact/host';
-import type { FrameFile, FrameTypeSource } from '@open-artifact/server-sdk/frame/env';
-import { checkTypePackage, type CheckedTypePackage } from '@open-artifact/server-sdk/type-package';
-import { unpackZipFile, ZipRefusal } from '@open-artifact/server-sdk/zip';
+import { ARCHIVE_CONTENT_TYPE, installedTypeCsp, OpenArtifactsError, parseTitleFrom, readStaticDeclaration, titleInFile, TYPE_PUBLISHER_HEADER, withLegacyHeaderNames } from '@openartifactsai/protocol';
+import { SITE_TYPE_SKILL_MAX, type SiteTypeServices, type SqlDriver } from '@openartifactsai/host';
+import type { FrameFile, FrameTypeSource } from '@openartifactsai/server-sdk/frame/env';
+import { checkTypePackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
+import { unpackZipFile, ZipRefusal } from '@openartifactsai/server-sdk/zip';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FrameClientFiles } from '@open-artifact/server-sdk/frame/env';
+import type { FrameClientFiles } from '@openartifactsai/server-sdk/frame/env';
 import type { RoomFrameTypes, SiteFrameType } from './frames.ts';
 import type { SyncStorage } from './fs/sql.ts';
 import { blobBinding, blobBytes } from './fs/backend.ts';
@@ -160,7 +160,7 @@ export async function siteTypeRows(driver: SqlDriver): Promise<SiteTypeRow[]> {
 /** The fingerprint of what a row serves (as on Node). */
 export const stampOf = (row: Pick<SiteTypeRow, 'uid' | 'version' | 'sha256'>): string => `${row.uid}@${row.version}:${row.sha256.slice(0, 16)}`;
 
-/** The CSP and `network` capability of a published type: its manifest's `openArtifact.network` (as on Node). */
+/** The CSP and `network` capability of a published type: its manifest's `openArtifacts.network` (as on Node). */
 export const policyOf = (row: Pick<SiteTypeRow, 'network'>): { contentSecurityPolicy: string; allowedNetworkOrigins: string[] } => ({
   contentSecurityPolicy: installedTypeCsp(row.network),
   allowedNetworkOrigins: [...row.network],
@@ -188,8 +188,8 @@ export function ensureTypeTables(driver: SqlDriver): Promise<void> {
 const mib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
 
 /** The refusal of a package over {@link CLOUDFLARE_TYPE_MAX_BYTES}. */
-export function tooLargePackage(bytes?: number): OpenArtifactError {
-  return new OpenArtifactError(
+export function tooLargePackage(bytes?: number): OpenArtifactsError {
+  return new OpenArtifactsError(
     'too_large',
     `The package is ${bytes === undefined ? 'larger than 16 MiB' : `${mib(bytes)} (${bytes} bytes)`}: a Cloudflare site keeps type packages of at most 16 MiB (a Node site takes more).`,
     { fix: 'Make the type smaller (its artifact-type/ files), or publish it to a Node site.', status: 413 },
@@ -221,7 +221,7 @@ export function packageStream(driver: SqlDriver, uid: string, version: string, h
   const hash = createHash('sha256');
   let from = 0;
   let at = 0;
-  const broken = (why: string): Error => new OpenArtifactError('server_failed', `The package of ${uid} ${version} is not whole on this site (${why}).`, { status: 500 });
+  const broken = (why: string): Error => new OpenArtifactsError('server_failed', `The package of ${uid} ${version} is not whole on this site (${why}).`, { status: 500 });
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
@@ -268,7 +268,8 @@ type FixedLength = new (length: number) => TransformStream<Uint8Array, Uint8Arra
  */
 export function packageDownload(row: Pick<SiteTypeRow, 'id' | 'version'>, head: PackageHead, method: string, publisher: string | null, body: () => ReadableStream<Uint8Array>): Response {
   const headers: Record<string, string> = {
-    ...(publisher ? { [TYPE_PUBLISHER_HEADER]: encodeURIComponent(publisher) } : {}),
+    // Under its older name too: a daemon from before the rename reads `x-open-artifact-type-publisher`.
+    ...(publisher ? withLegacyHeaderNames({ [TYPE_PUBLISHER_HEADER]: encodeURIComponent(publisher) }) : {}),
     'content-type': ARCHIVE_CONTENT_TYPE,
     'content-length': String(head.bytes),
     'content-disposition': `attachment; filename="${row.id}-${row.version}.oatype"`,
@@ -304,7 +305,7 @@ async function readPackage(driver: SqlDriver, uid: string, version: string, sha2
   return out;
 }
 
-const CHECKED = Symbol('open-artifact.cloudflare.site-type.checked');
+const CHECKED = Symbol('open-artifacts.cloudflare.site-type.checked');
 
 /** Every file of a package inflated once and checked (size, CRC), one at a time: refused as on Node. */
 async function checkUnpacks(bytes: Uint8Array, pkg: CheckedTypePackage): Promise<void> {
@@ -312,7 +313,7 @@ async function checkUnpacks(bytes: Uint8Array, pkg: CheckedTypePackage): Promise
     try {
       await unpackZipFile(bytes, file);
     } catch (error) {
-      if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `The package: ${error.message}`);
+      if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `The package: ${error.message}`);
       throw error;
     }
   }
@@ -362,12 +363,12 @@ export function cloudflareSiteTypeServices(options: CloudflareSiteTypesOptions):
     async read(bytes): Promise<SiteTypeCandidate> {
       if (bytes.byteLength > CLOUDFLARE_TYPE_MAX_BYTES) throw tooLargePackage(bytes.byteLength);
       const pkg = await checkTypePackage(bytes, 'The package', { idFix: 'Give the type another slug in its artifact-type.json.' });
-      const manifest = pkg.manifest as Record<string, unknown> & { entry?: unknown; openArtifact?: { style?: unknown } };
-      if (manifest.entry !== undefined) throw new OpenArtifactError('unsupported', `${pkg.id} has an entry (a server of its own): a site runs only types that are pages.`);
-      if (manifest.openArtifact?.style === 'page') throw new OpenArtifactError('unsupported', `${pkg.id} is a page type (openArtifact.style "page"): a site runs page artifacts as its own page type.`);
-      if (!pkg.declared) throw new OpenArtifactError('unsupported', `${pkg.id} has no index.html with a // artifact.json declaration: a site runs only types that are pages.`);
-      if (!SITE_TYPE_UID.test(pkg.uid)) throw new OpenArtifactError('invalid_argument', `The package's uid ${JSON.stringify(pkg.uid)} is not one a site keeps.`);
-      if (!SITE_TYPE_VERSION.test(pkg.version)) throw new OpenArtifactError('invalid_argument', `The package's version ${JSON.stringify(pkg.version)} is not one a site keeps.`);
+      const manifest = pkg.manifest as Record<string, unknown> & { entry?: unknown; openArtifacts?: { style?: unknown } };
+      if (manifest.entry !== undefined) throw new OpenArtifactsError('unsupported', `${pkg.id} has an entry (a server of its own): a site runs only types that are pages.`);
+      if (manifest.openArtifacts?.style === 'page') throw new OpenArtifactsError('unsupported', `${pkg.id} is a page type (openArtifacts.style "page"): a site runs page artifacts as its own page type.`);
+      if (!pkg.declared) throw new OpenArtifactsError('unsupported', `${pkg.id} has no index.html with a // artifact.json declaration: a site runs only types that are pages.`);
+      if (!SITE_TYPE_UID.test(pkg.uid)) throw new OpenArtifactsError('invalid_argument', `The package's uid ${JSON.stringify(pkg.uid)} is not one a site keeps.`);
+      if (!SITE_TYPE_VERSION.test(pkg.version)) throw new OpenArtifactsError('invalid_argument', `The package's version ${JSON.stringify(pkg.version)} is not one a site keeps.`);
       return {
         id: pkg.id,
         uid: pkg.uid,
@@ -485,17 +486,17 @@ export function siteTypeImportRules(rows: readonly SiteTypeRow[], builtIn: (type
       const uid = typeof marker?.typeUid === 'string' && marker.typeUid ? marker.typeUid : null;
       const row = byId.get(type);
       if (!row) {
-        throw new OpenArtifactError('type_missing', `The archive was made with the type ${type}${uid ? ` (uid ${uid})` : ''}, and this site has no published type ${uid ? 'with that id and uid' : 'with that id'}.`, {
-          fix: `Publish the type to this site first (open-artifact types publish ${type} --remote <site>), or publish the artifact with --with-type.`,
+        throw new OpenArtifactsError('type_missing', `The archive was made with the type ${type}${uid ? ` (uid ${uid})` : ''}, and this site has no published type ${uid ? 'with that id and uid' : 'with that id'}.`, {
+          fix: `Publish the type to this site first (open-artifacts types publish ${type} --remote <site>), or publish the artifact with --with-type.`,
         });
       }
-      if (!uid) throw new OpenArtifactError('type_mismatch', `The archive names the type ${type} without its uid, so it cannot be told from the type ${type} published here (uid ${row.uid}).`, { fix: "Publish it from the computer that made it: its .artifact.json there carries the type's uid." });
+      if (!uid) throw new OpenArtifactsError('type_mismatch', `The archive names the type ${type} without its uid, so it cannot be told from the type ${type} published here (uid ${row.uid}).`, { fix: "Publish it from the computer that made it: its .artifact.json there carries the type's uid." });
       if (uid !== row.uid) {
-        throw new OpenArtifactError('type_mismatch', `The archive was made with the type ${type} (uid ${uid}), but the type ${type} published on this site is another one (uid ${row.uid}).`, {
+        throw new OpenArtifactsError('type_mismatch', `The archive was made with the type ${type} (uid ${uid}), but the type ${type} published on this site is another one (uid ${row.uid}).`, {
           fix: 'Give one of the two types another id, then publish the type and the artifact again.',
         });
       }
-      if (row.unpublished) throw new OpenArtifactError('not_granted', `The type ${type} was unpublished from this site: it takes no new artifacts.`, { fix: `Publish the type again (open-artifact types publish ${type} --remote <site>), then publish the artifact.` });
+      if (row.unpublished) throw new OpenArtifactsError('not_granted', `The type ${type} was unpublished from this site: it takes no new artifacts.`, { fix: `Publish the type again (open-artifacts types publish ${type} --remote <site>), then publish the artifact.` });
     },
   };
 }

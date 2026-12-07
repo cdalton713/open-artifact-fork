@@ -1,5 +1,5 @@
 /** Protected sheets and ranges, who may edit them, the protection pane. */
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { ProtectedRange, Protection, ProtectionContents, Protects, SheetRead, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';
 import type { PageState } from './initial-state.ts';

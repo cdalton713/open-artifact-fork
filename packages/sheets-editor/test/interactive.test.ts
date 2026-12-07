@@ -14,7 +14,7 @@ import type { ChartInputs } from '../src/chart-frame/messages.ts';
 import { composeFrameDocument } from '../chart-frame-page.ts';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { chartModule } from '@open-artifact/sheets-core';
+import { chartModule } from '@openartifactsai/sheets-core';
 import { Cell, componentOfCode, handedToCode, ToldContext } from '../src/interactive-frame/code.ts';
 import { propsOfInteractive } from '../src/interactive-frame/elements.ts';
 

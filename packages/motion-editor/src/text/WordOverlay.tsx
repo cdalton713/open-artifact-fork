@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactElement } from 'react';
-import { Tip } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
-import type { TextBox } from '@open-artifact/motion-core';
+import { Tip } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
+import type { TextBox } from '@openartifactsai/motion-core';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useUi } from '../stores/ui.ts';
 import { useWorking } from '../stores/working.ts';

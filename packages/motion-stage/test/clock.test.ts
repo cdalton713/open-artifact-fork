@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FilmSeconds, PlaySeconds, ScoreData } from '@open-artifact/motion-core';
+import type { FilmSeconds, PlaySeconds, ScoreData } from '@openartifactsai/motion-core';
 import { filmParts, playedScore, plainClock, sceneClock } from '../src/runtime/recut.ts';
 import type { Chapter } from '../src/protocol.ts';
 

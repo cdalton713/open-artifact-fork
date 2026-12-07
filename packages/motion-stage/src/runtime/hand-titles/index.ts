@@ -3,7 +3,7 @@
  * sends it), drawn after each frame, and their sizes told to the page so it can put handles on them.
  */
 
-import type { FilmSeconds } from '@open-artifact/motion-core';
+import type { FilmSeconds } from '@openartifactsai/motion-core';
 import type { TitleBox } from '../../protocol.ts';
 import { film } from '../film.ts';
 import { fontFamilies } from '../fonts.ts';

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactElement } from 'react';
-import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@open-artifact/editor-kit/react';
-import { toWorldPoint, type Box, type PinPlace, type Point } from '@open-artifact/editor-kit';
-import type { CommentThread } from '@open-artifact/runtime';
+import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { toWorldPoint, type Box, type PinPlace, type Point } from '@openartifactsai/editor-kit';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { useFilmSize } from '../player/StageView.tsx';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

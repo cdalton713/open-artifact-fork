@@ -18,7 +18,7 @@ describe('pinHostTheme', () => {
     const root = fakeRoot();
     pinHostTheme(root, { scheme: 'dark', accent: '#FFEE00' });
     assert.equal(root.dataset.theme, 'dark');
-    assert.deepEqual(Object.fromEntries(root.props), { '--open-artifact-accent': '#ffee00', '--open-artifact-accent-fg': '#0b1220', '--open-artifact-accent-soft': '#ffee001f' });
+    assert.deepEqual(Object.fromEntries(root.props), { '--open-artifacts-accent': '#ffee00', '--open-artifacts-accent-fg': '#0b1220', '--open-artifacts-accent-soft': '#ffee001f' });
   });
 
   it('takes back the accent it set when a later theme has none, and keeps the scheme', () => {
@@ -34,12 +34,12 @@ describe('pinHostTheme', () => {
   it("never removes an accent the page set itself, and a missing or unknown theme changes nothing", () => {
     const root = fakeRoot();
     root.dataset.theme = 'dark';
-    root.props.set('--open-artifact-accent', '#123456');
+    root.props.set('--open-artifacts-accent', '#123456');
     pinHostTheme(root, { scheme: 'light' });
-    assert.equal(root.props.get('--open-artifact-accent'), '#123456', 'not pinned by a host theme, so not taken back');
+    assert.equal(root.props.get('--open-artifacts-accent'), '#123456', 'not pinned by a host theme, so not taken back');
     pinHostTheme(root, undefined);
     pinHostTheme(root, { scheme: 'system', accent: '#ffffff' });
     assert.equal(root.dataset.theme, 'light');
-    assert.equal(root.props.get('--open-artifact-accent'), '#123456');
+    assert.equal(root.props.get('--open-artifacts-accent'), '#123456');
   });
 });

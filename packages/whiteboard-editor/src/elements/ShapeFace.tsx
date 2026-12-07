@@ -2,7 +2,7 @@ import { memo, useId } from 'react';
 import {
   cylinderCapPathData, handDrawnShapeOutline, polygonCornerRadius, roundedPolygonPathData, shapeEdgeOverlay,
   shapeFillPaint, shapeOutlineColor, shapePathData, shapeStrokePaint, type ColorScheme, type ShapeElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { SHAPE_EDGE_WIDTH } from '../export/look.ts';
 
 /** The same ink outline, cylinder cap and inset edge used in the board export. */

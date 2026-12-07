@@ -1,6 +1,6 @@
 /** The top bar's Export menu: Word, PDF (Letter or A4), Markdown or HTML; a doc of several tabs then asks which. */
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeSubmenu } from '@open-artifact/editor-kit/react';
-import type { DocExportFormat, DocPaper } from '@open-artifact/runtime/doc-api';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
+import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
 import { Download } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { maybeSession } from '../app/session.ts';

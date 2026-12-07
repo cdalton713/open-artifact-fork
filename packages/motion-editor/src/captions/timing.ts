@@ -3,7 +3,7 @@
  * timeline as the scene plays (its length set by hand changes the rate). Pure, for the panel, the lane and the picture.
  */
 
-import { captionTimeInSource, captionTimeOnTimeline, type CaptionSpan, type SaidLine } from '@open-artifact/motion-core';
+import { captionTimeInSource, captionTimeOnTimeline, type CaptionSpan, type SaidLine } from '@openartifactsai/motion-core';
 
 /** A clip scene's video: the second it starts at, and its seconds per film second. */
 export interface ClipPlace {

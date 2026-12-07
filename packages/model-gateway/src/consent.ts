@@ -24,7 +24,7 @@
  */
 
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   SAMPLE_CONSENT_COOLDOWN_MS,
   SAMPLE_CONSENT_MAX_DISMISSALS,
   type GrantAskEvent,
@@ -36,7 +36,7 @@ import {
   type SampleLibraryEvent,
   type SampleStreamEvent,
   type SampleUsageRecord,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { cancelled, SampleFailure } from './failure.ts';
 import type { GatewayHost, ResolvedSource, SampleCallContext } from './gateway.ts';
 
@@ -236,25 +236,25 @@ export class ConsentHost implements GatewayHost {
     const ask = this.#asks.get(id);
     if (!ask) {
       // `not_found` for both: a Shell closes its dialog on it.
-      if (this.#closed.includes(id)) throw new OpenArtifactError('not_found', 'That question was answered already, or no call waits on it any more.');
-      throw new OpenArtifactError('not_found', `No question ${id || '(no ask id)'}.`);
+      if (this.#closed.includes(id)) throw new OpenArtifactsError('not_found', 'That question was answered already, or no call waits on it any more.');
+      throw new OpenArtifactsError('not_found', `No question ${id || '(no ask id)'}.`);
     }
-    if (typeof request.allow !== 'boolean') throw new OpenArtifactError('invalid_argument', 'allow: true or false.');
+    if (typeof request.allow !== 'boolean') throw new OpenArtifactsError('invalid_argument', 'allow: true or false.');
     const artifactId = ask.event.artifactId;
     if (request.allow) {
       const provider = typeof request.provider === 'string' && request.provider ? request.provider : ask.event.preselect;
-      if (!provider) throw new OpenArtifactError('invalid_argument', 'provider: the source chosen.');
+      if (!provider) throw new OpenArtifactsError('invalid_argument', 'provider: the source chosen.');
       // A source the person added in the dialog (after the question went out) is as good as one it offered.
       const choice = this.#choices().choices.find((c) => c.provider === provider);
-      if (choice && !choice.available) throw new OpenArtifactError('invalid_argument', `provider: ${choice.label} cannot answer now${choice.reason ? ` (${choice.reason})` : ''}.`);
+      if (choice && !choice.available) throw new OpenArtifactsError('invalid_argument', `provider: ${choice.label} cannot answer now${choice.reason ? ` (${choice.reason})` : ''}.`);
       const scope: GrantScope = request.scope ?? 'artifact';
-      if (scope !== 'artifact' && scope !== 'type' && scope !== 'all') throw new OpenArtifactError('invalid_argument', 'scope: artifact, type or all.');
+      if (scope !== 'artifact' && scope !== 'type' && scope !== 'all') throw new OpenArtifactsError('invalid_argument', 'scope: artifact, type or all.');
       // The waiters are all of this artifact: the first one's context names it for a Harness source.
       const context = [...ask.waiters][0]?.context;
       const source = this.#options.sourceOf(provider, context);
-      if (!source) throw new OpenArtifactError('invalid_argument', `provider: there is no model source ${provider}.`);
-      if (scope !== 'artifact' && !(ask.event.scopes ?? ALL_SCOPES).includes(scope)) throw new OpenArtifactError('invalid_argument', `scope: this artifact may be allowed by itself only here (${scope} is not offered).`);
-      if (scope !== 'artifact' && (source.artifactOnly || choice?.artifactOnly)) throw new OpenArtifactError('invalid_argument', `scope: ${choice?.label ?? provider} may be allowed for this artifact only, not for ${scope === 'all' ? 'every artifact' : 'every artifact of its type'}.`);
+      if (!source) throw new OpenArtifactsError('invalid_argument', `provider: there is no model source ${provider}.`);
+      if (scope !== 'artifact' && !(ask.event.scopes ?? ALL_SCOPES).includes(scope)) throw new OpenArtifactsError('invalid_argument', `scope: this artifact may be allowed by itself only here (${scope} is not offered).`);
+      if (scope !== 'artifact' && (source.artifactOnly || choice?.artifactOnly)) throw new OpenArtifactsError('invalid_argument', `scope: ${choice?.label ?? provider} may be allowed for this artifact only, not for ${scope === 'all' ? 'every artifact' : 'every artifact of its type'}.`);
       this.#options.grants.allow(scope, { artifactId, typeId: ask.typeId }, provider, ask.imagesDeclared, whoOf(source));
       // Asked and answered: the Shell need not say later that the page started unasked.
       this.#firstNoted.add(artifactId);

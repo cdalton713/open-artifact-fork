@@ -5,8 +5,8 @@
  * into every component preview.
  */
 
-import type { NormalizedTokens } from '@open-artifact/design-system-core';
-import { COMMON_SYSTEM_FONTS, googleFontStylesheetUrl, lookupGoogleFont } from '@open-artifact/ui';
+import type { NormalizedTokens } from '@openartifactsai/design-system-core';
+import { COMMON_SYSTEM_FONTS, googleFontStylesheetUrl, lookupGoogleFont } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { hostedCandidates } from '../lib/type-edit.ts';
 

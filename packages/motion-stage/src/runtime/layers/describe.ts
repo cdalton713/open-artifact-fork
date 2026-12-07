@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import type { LayerEffect, LayerKind, LayerLook, LayerMotion } from '../../protocol.ts';
 import { srect } from '../kit/geometry.ts';
 import type { StageRect } from '../kit/geometry.ts';

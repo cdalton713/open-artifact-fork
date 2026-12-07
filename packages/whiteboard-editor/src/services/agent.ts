@@ -5,8 +5,8 @@
  */
 
 import { create } from 'zustand';
-import { watchAgentStatus } from '@open-artifact/editor-kit';
-import type { AgentRequest, AgentSendResult, AgentStatus } from '@open-artifact/runtime';
+import { watchAgentStatus } from '@openartifactsai/editor-kit';
+import type { AgentRequest, AgentSendResult, AgentStatus } from '@openartifactsai/runtime';
 import { maybeSession } from './session.ts';
 import { boardScope } from './storage-scope.ts';
 

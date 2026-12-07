@@ -1,6 +1,6 @@
 /** When a scene card on the strip names its scene, and what it says. Pure. */
 
-import type { SceneState } from '@open-artifact/motion-stage';
+import type { SceneState } from '@openartifactsai/motion-stage';
 import { spokenSeconds } from '../transport/time-format.ts';
 import { formatSceneSeconds } from './timeline-math.ts';
 

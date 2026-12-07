@@ -45,7 +45,7 @@ export const BETA: readonly string[] = ['whiteboard', 'data', 'sheets', 'motion'
 
 export const svg = (size: number): CSSProperties => ({ display: 'block', width: size, height: size, flex: 'none' });
 
-/** The Open Artifact mark (as in `plugins/codex/assets/icon.svg`): two rounded squares in line, the front one over half of the one behind, a dot in the front one. */
+/** The Open Artifacts mark (as in `plugins/codex/assets/icon.svg`): two rounded squares in line, the front one over half of the one behind, a dot in the front one. */
 export function ArtifactsIcon({ size = 16 }: { size?: number }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={svg(size)}>
@@ -137,6 +137,10 @@ export function Icon({ d, size = 16, fill }: { d: ReactNode | string; size?: num
 }
 
 export const ICON = {
+  folder: 'M2 4.75A1.75 1.75 0 0 1 3.75 3h2.4c.4 0 .78.16 1.06.44l.9.9c.28.28.66.44 1.06.44h3.08A1.75 1.75 0 0 1 14 6.53v4.72A1.75 1.75 0 0 1 12.25 13h-8.5A1.75 1.75 0 0 1 2 11.25Z',
+  folderPlus: <><path d="M2 4.75A1.75 1.75 0 0 1 3.75 3h2.4c.4 0 .78.16 1.06.44l.9.9c.28.28.66.44 1.06.44h3.08A1.75 1.75 0 0 1 14 6.53v4.72A1.75 1.75 0 0 1 12.25 13h-8.5A1.75 1.75 0 0 1 2 11.25Z" /><path d="M8 7.25v3.5M6.25 9h3.5" /></>,
+  moveTo: 'M2.75 12.75V10.5a3.25 3.25 0 0 1 3.25-3.25h7.25M10.25 4.25l3 3-3 3',
+  caret: 'm4.75 6.5 3.25 3.25 3.25-3.25',
   search: <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>,
   clear: 'm4.5 4.5 7 7m0-7-7 7',
   filter: 'M2.5 4.5h11M4.5 8h7M6.5 11.5h3',
@@ -149,12 +153,24 @@ export const ICON = {
   rename: 'M10.5 3 13 5.5 5.5 13 2.5 13.5 3 10.5 10.5 3Z',
   link: 'M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.25-2.25a2.5 2.5 0 0 0-3.54-3.54L8.250 4.2M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.46 9a2.5 2.5 0 0 0 3.54 3.54l.75-.75',
   share: 'M8 2.5v7.5M5 5.25 8 2.5l3 2.75M3.5 8.5v4a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-4',
+  /** A link with an arrow coming in: import from a link. */
   trash: 'M2.75 4.25h10.5M6.25 4.25V3a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75v1.25M4 4.25l.6 8.6a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.6M6.75 7v4M9.25 7v4',
   info: <><circle cx="8" cy="8" r="6" /><path d="M8 7.5v3.25M8 5.25h.01" /></>,
   chevron: 'm6 3.5 4.5 4.5L6 12.5',
   tick: 'm3 8.5 3.25 3.25L13 4.75',
   globe: <><circle cx="8" cy="8" r="5.75" /><path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25Z" /></>,
   people: <><circle cx="6" cy="5.5" r="2.25" /><path d="M2 13c0-2.2 1.8-3.75 4-3.75S10 10.8 10 13M10.5 3.5a2.25 2.25 0 0 1 0 4M12 9.5c1.3.45 2.25 1.75 2.25 3.5" /></>,
+  // The settings view: its gear, its way back, its sections, and the actions in them.
+  gear: <><path d="M12.72 6.69 14.33 7.04 14.33 8.96 12.72 9.31 12.26 10.42 13.16 11.79 11.79 13.16 10.42 12.26 9.31 12.72 8.96 14.33 7.04 14.33 6.69 12.72 5.58 12.26 4.21 13.16 2.84 11.79 3.74 10.42 3.28 9.31 1.67 8.96 1.67 7.04 3.28 6.69 3.74 5.58 2.84 4.21 4.21 2.84 5.58 3.74 6.69 3.28 7.04 1.67 8.96 1.67 9.31 3.28 10.42 3.74 11.79 2.84 13.16 4.21 12.26 5.58Z" /><circle cx="8" cy="8" r="2" /></>,
+  back: 'M12.5 8h-9M7.5 4 3.5 8l4 4',
+  model: 'M7 2.5 8.25 5.75 11.5 7 8.25 8.25 7 11.5 5.75 8.25 2.5 7 5.75 5.75 7 2.5ZM12.25 10v3.5M10.5 11.75H14',
+  shield: <><path d="M8 1.75 13.25 3.75V7.5c0 3.1-2.2 5.6-5.25 6.75C4.95 13.1 2.75 10.6 2.75 7.5V3.75L8 1.75Z" /><path d="m5.75 7.75 1.5 1.5 3-3" /></>,
+  usage: 'M2.5 13.5h11M4.5 11V8.5M8 11V4M11.5 11V6.5',
+  types: <><path d="M8 1.75 13.75 4.9v6.2L8 14.25 2.25 11.1V4.9L8 1.75Z" /><path d="M2.25 4.9 8 8.05l5.75-3.15M8 8.05v6.2" /></>,
+  refresh: 'M13.25 8a5.25 5.25 0 1 1-1.54-3.71M13.25 2.5v3h-3',
+  download: 'M8 2.5v7.5M5 7.25l3 3 3-3M3 13.25h10',
+  key: <><circle cx="5.25" cy="10.75" r="2.75" /><path d="m7.2 8.8 6.05-6.05M10.75 5.25l1.75 1.75M12.25 3.75 14 5.5" /></>,
+  external: 'M9.5 2.5h4v4M13.5 2.5l-6 6M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3',
 };
 
 /** The card's picture of its type, with the artifact's title in it, until it has a thumbnail (or where none can be taken). */

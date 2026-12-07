@@ -11,14 +11,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type DaemonState, type ShareView, type ToolCallResult } from '@open-artifact/protocol';
+import { artifactIdOf, type DaemonState, type ShareView, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
 let typeServer: Server;
-/** What the fake type server was sent on `/__open-artifact/share`. */
+/** What the fake type server was sent on `/__open-artifacts/share`. */
 const posted: unknown[] = [];
 const ZIP = Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(64 * 1024, 7)]);
 
@@ -42,14 +42,14 @@ function fakeServer(): Promise<number> {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(body));
       };
-      if (url.pathname === '/sharer/__open-artifact/share') {
+      if (url.pathname === '/sharer/__open-artifacts/share') {
         if (req.method === 'POST') {
           posted.push(JSON.parse(raw));
           return send(200, view({ guests: [] }));
         }
         return send(200, view());
       }
-      if (url.pathname === '/sharer/__open-artifact/archive') {
+      if (url.pathname === '/sharer/__open-artifacts/archive') {
         if (req.headers.authorization) return send(400, { code: 'invalid_argument', message: 'a URL type has no secret' });
         if (url.searchParams.get('id') === null) return send(404, { code: 'not_found', message: 'no id' });
         res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="Card.zip"; filename*=UTF-8''Card.zip` });
@@ -66,7 +66,7 @@ function fakeServer(): Promise<number> {
 }
 
 function addType(id: string, entry: Record<string, unknown>): void {
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, id);
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: id, description: `The ${id} test type.`, entry }));
 }
@@ -76,7 +76,7 @@ before(async () => {
   // The page's base is the template's folder: the routes live under /sharer/ and /plain/.
   addType('sharer', { url: `http://127.0.0.1:${port}/sharer/{id}`, share: true });
   addType('plain', { url: `http://127.0.0.1:${port}/plain/{id}` });
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -85,16 +85,16 @@ after(() => {
   typeServer.close();
 });
 
-const caller = { harness: 'dsh', session: 'share-1', workspace: tempDir('open-artifact-ws-') };
+const caller = { harness: 'dsh', session: 'share-1', workspace: tempDir('open-artifacts-ws-') };
 
 async function create(type: string, title: string): Promise<string> {
-  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifact://type/${type}`, title }, caller });
+  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: `open-artifacts://type/${type}`, title }, caller });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   return artifactIdOf(String(made.url))!;
 }
 
 function library(route: string, init: RequestInit & { query?: Record<string, string> } = {}): Promise<Response> {
-  const url = new URL(`/api/open-artifact.${route}`, state.url);
+  const url = new URL(`/api/open-artifacts.${route}`, state.url);
   for (const [key, value] of Object.entries(init.query ?? {})) url.searchParams.set(key, value);
   return fetch(url, { ...init, headers: { Authorization: `Bearer ${state.token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) } });
 }
@@ -129,7 +129,7 @@ test("archive streams the type server's zip, and HEAD passes the headers", async
   assert.deepEqual(Buffer.from(await got.arrayBuffer()), ZIP);
 
   // Another site's page cannot read it: no CORS grant.
-  const cross = await fetch(new URL(`/api/open-artifact.artifact.archive?id=${id}`, state.url), { method: 'HEAD', headers: { Origin: 'http://elsewhere.example' } });
+  const cross = await fetch(new URL(`/api/open-artifacts.artifact.archive?id=${id}`, state.url), { method: 'HEAD', headers: { Origin: 'http://elsewhere.example' } });
   assert.equal(cross.headers.get('access-control-allow-origin'), null);
   assert.equal((await library('artifact.archive', { query: { id: 'art_nope' } })).status, 404);
 });

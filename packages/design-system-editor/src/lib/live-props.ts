@@ -4,7 +4,7 @@
  * bundle with them (re-rendering on each change, without a reload). Pure.
  */
 
-import type { PropInfo } from '@open-artifact/design-system-core';
+import type { PropInfo } from '@openartifactsai/design-system-core';
 
 /** The control of one prop. */
 export type PropControl =
@@ -113,13 +113,13 @@ export function initialProps(props: readonly PropInfo[]): Record<string, unknown
 /**
  * The frame's script: renders `window[namespace][component]` with the
  * props into `#root`, and again whenever the page posts
- * `{openArtifactProps: {...}}`. Reports failures as preview errors.
+ * `{openArtifactsProps: {...}}`. Reports failures as preview errors.
  */
 export function liveScript(namespace: string, component: string, props: Record<string, unknown>, id: string): string {
   const json = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c');
   return `<script>(function(){
 var ns=${json(namespace)},name=${json(component)},id=${json(id)},root=document.getElementById('root'),handle=null;
-function fail(m){try{parent.postMessage({openArtifactPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}
+function fail(m){try{parent.postMessage({openArtifactsPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}
 function render(p){
   var R=window.React,D=window.ReactDOM,lib=window[ns],C=lib&&lib[name];
   if(!R||!D){fail('React is not loaded: the system lists no React library.');return}
@@ -128,7 +128,7 @@ function render(p){
     if(D.createRoot){handle=handle||D.createRoot(root);handle.render(el)}else{D.render(el,root)}
   }catch(e){fail(e&&e.message||e)}
 }
-addEventListener('message',function(e){var d=e.data;if(e.source===parent&&d&&d.id===id&&d.openArtifactProps)render(d.openArtifactProps)});
+addEventListener('message',function(e){var d=e.data;if(e.source===parent&&d&&d.id===id&&d.openArtifactsProps)render(d.openArtifactsProps)});
 render(${json(props)});
 })();</script>`;
 }

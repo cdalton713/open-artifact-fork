@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PluginEntry, PluginKv } from '@open-artifact/host-plugin';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import type { PluginEntry, PluginKv } from '@openartifactsai/host-plugin';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { SignInError } from '../src/core/auth/errors.ts';
 import { newArtifactId } from '../src/core/catalog/catalog.ts';
 import { createPlugins, PluginConfigError, type CreatePluginsInput, type PluginServices } from '../src/core/plugins/index.ts';
@@ -54,7 +54,8 @@ function make(list: Array<{ plugin: unknown; entry?: Partial<PluginEntry> } | { 
   const services: PluginServices = {
     version: '0.12.3',
     appOrigin: ORIGIN,
-    users: { get: async () => null, findByEmail: async () => null },
+    users: { get: async () => null, findByEmail: async () => null, bySubject: async () => null, endSessions: async () => ({ sessions: 0, tokens: 0 }) },
+    usage: async () => ({ artifacts: 0, bytes: null }),
     artifacts: { get: async () => null, list: async () => ({ artifacts: [], next: null }) },
     invalidateAccess: (id) => void setup.invalidated.push(id),
     audit: async (entry) => void setup.audits.push(entry),
@@ -151,7 +152,7 @@ test('wrong shapes fail like errors: closed for auth, authz and guard', async ()
   assert.equal(await plugins.authenticate(new Request(`${ORIGIN}/`)), null);
   assert.deepEqual(await plugins.identity({ subject: 'ann' }, 'github'), { reject: 'This sign-in could not be checked just now. Try again in a moment.', plugin: 'odd' });
   assert.deepEqual(await plugins.role({ principal: ANN, artifact: row(), role: 'editor' }), { role: null, cacheSeconds: 0, failed: 'odd' });
-  await assert.rejects(plugins.guard('agent.ask', { principal: ANN, detail: { text: 'hi' } }), (e: unknown) => e instanceof OpenArtifactError && e.code === 'not_granted' && e.status === 403 && e.message === 'This could not be checked just now (odd). Try again in a moment.');
+  await assert.rejects(plugins.guard('agent.ask', { principal: ANN, detail: { text: 'hi' } }), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'not_granted' && e.status === 403 && e.message === 'This could not be checked just now (odd). Try again in a moment.');
   assert.deepEqual(logs, [
     'plugin odd: auth.authenticate failed (refused): answered wrongly: it answered something that is not an identity ({subject, email?, emailVerified?, name?, avatar?, groups?}) or null',
     "plugin odd: auth.identity failed (refused): answered wrongly: it changed the identity's subject, which it may not (it would sign the person in as someone else)",
@@ -279,7 +280,7 @@ test('guard: the first {deny} wins with its sentence as not_granted, and is audi
   const artifact = row();
   await assert.rejects(
     plugins.guard('artifact.import', { principal: ANN, artifact, detail: { type: null, bytes: 500, via: 'library' } }),
-    (e: unknown) => e instanceof OpenArtifactError && e.code === 'not_granted' && e.status === 403 && e.message === 'Archives over 100 bytes are not allowed here.',
+    (e: unknown) => e instanceof OpenArtifactsError && e.code === 'not_granted' && e.status === 403 && e.message === 'Archives over 100 bytes are not allowed here.',
   );
   await plugins.idle();
   assert.deepEqual(audits, [{ pluginId: 'size', action: 'plugin.denied', detail: { action: 'artifact.import', artifact: artifact.id } }]);

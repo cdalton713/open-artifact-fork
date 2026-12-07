@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filmSeconds, playSeconds, type LaidItem } from '@open-artifact/motion-core';
+import { filmSeconds, playSeconds, type LaidItem } from '@openartifactsai/motion-core';
 import { soundOutOfStep } from '../src/laid/model.ts';
 
 const part = (key: string | null, filmDur: number, playDur: number) => ({ key, filmDur: filmSeconds(filmDur), playDur: playSeconds(playDur) });

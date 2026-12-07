@@ -3,9 +3,9 @@
  * layer a pressed word's styles belong to, and where the bar goes. Pure.
  */
 
-import { flattenLayers } from '@open-artifact/motion-stage/layers';
-import type { LayerBox, LayerRow } from '@open-artifact/motion-stage/protocol';
-import type { TextBox } from '@open-artifact/motion-core';
+import { flattenLayers } from '@openartifactsai/motion-stage/layers';
+import type { LayerBox, LayerRow } from '@openartifactsai/motion-stage/protocol';
+import type { TextBox } from '@openartifactsai/motion-core';
 
 /** What decides whether the bar may show. */
 export interface TextBarGate {

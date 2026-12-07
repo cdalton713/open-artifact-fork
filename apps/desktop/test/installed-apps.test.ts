@@ -11,6 +11,8 @@ interface WorldOptions {
   platform?: NodeJS.Platform;
   checkpoint?: InstalledAppsOptions['checkpoint'];
   randomId?: () => string;
+  /** The install folder of before the rename is given to the ops and the installs (as the desktop app gives it). */
+  legacy?: boolean;
 }
 /**
  * "Install as app" without Electron and without signing: the names (installed-apps.mjs), the records and the states,
@@ -25,7 +27,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { macosOps } from '../src/installed-apps-macos.ts';
 import {
@@ -40,9 +42,16 @@ import {
   recordPathOf,
   uniqueName,
 } from '../src/installed-apps.ts';
+import { legacyInstallDirOf } from '../src/legacy.ts';
 import { artifactAppDir, bundleOfExecutable, checkArtifactApp, desktopSettingsDir, readArtifactApp, resolveArtifactAppProfile } from '../src/profile.ts';
 
 const roots: string[] = [];
+/**
+ * What an install does runs only on macOS: the world's ops are macOS's own (`plutil` and `xattr` on the package, and
+ * `plutil` to read an `Info.plist` back), and a package is placed by renaming it onto an empty folder of its name,
+ * which Windows refuses (EPERM). The names, the guards and the paths are checked everywhere.
+ */
+const INSTALLS = { skip: process.platform === 'darwin' ? false : "an install runs macOS's own tools (plutil, xattr) and renames a package onto an empty folder" };
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -51,13 +60,13 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleDisplayName</key><string>Open Artifact</string>
-  <key>CFBundleExecutable</key><string>Open Artifact</string>
+  <key>CFBundleDisplayName</key><string>Open Artifacts</string>
+  <key>CFBundleExecutable</key><string>Open Artifacts</string>
   <key>CFBundleIconFile</key><string>electron.icns</string>
   <key>CFBundleIdentifier</key><string>dev.openartifact.desktop</string>
-  <key>CFBundleName</key><string>Open Artifact</string>
+  <key>CFBundleName</key><string>Open Artifacts</string>
   <key>CFBundleShortVersionString</key><string>0.0.0</string>
-  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>open-artifact</string></array></dict></array>
+  <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>open-artifacts</string></array></dict></array>
   <key>ElectronAsarIntegrity</key><dict><key>Resources/app.asar</key><dict><key>algorithm</key><string>SHA256</string><key>hash</key><string>abc</string></dict></dict>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict>
@@ -67,7 +76,7 @@ const plistJson = (file: string) => JSON.parse(execFileSync('/usr/bin/plutil', [
 
 /**
  * A world of the test's own: a HOME with the template package (the "desktop app") and its type icons, an install
- * folder in HOME, an Open Artifact home with records, a library of artifacts, and the ops (macOS's real ones for
+ * folder in HOME, an Open Artifacts home with records, a library of artifacts, and the ops (macOS's real ones for
  * everything but the copy, which is a plain copy, and the signature, which is a file).
  */
 function world({
@@ -78,22 +87,25 @@ function world({
   platform = 'darwin',
   checkpoint,
   randomId,
+  legacy = false,
 }: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'oa-apps-')));
   roots.push(root);
   const userHome = join(root, 'home');
   const home = join(root, 'oa');
-  const template = join(root, 'dist', 'Open Artifact.app');
+  const template = join(root, 'dist', 'Open Artifacts.app');
   const icons = join(root, 'dist', 'app-icons');
   for (const dir of [userHome, home, join(template, 'Contents', 'MacOS'), join(template, 'Contents', 'Resources'), icons]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(template, 'Contents', 'Info.plist'), PLIST);
-  writeFileSync(join(template, 'Contents', 'MacOS', 'Open Artifact'), '#!/bin/sh\n');
+  writeFileSync(join(template, 'Contents', 'MacOS', 'Open Artifacts'), '#!/bin/sh\n');
   writeFileSync(join(template, 'Contents', 'Resources', 'electron.icns'), 'icon');
   for (const name of ['docs', 'default']) writeFileSync(join(icons, `${name}.icns`), `icon:${name}`);
   const installDir = installDirOf(userHome);
+  const legacyDir = legacyInstallDirOf(installDir);
+  const legacyDirs = legacy ? [legacyDir] : [];
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
-  const real = macosOps({ installDir, iconsDir: icons, testMode: true, log, userHome, accountHome: join(root, 'not-this') });
+  const real = macosOps({ installDir, legacyInstallDirs: legacyDirs, iconsDir: icons, testMode: true, log, userHome, accountHome: join(root, 'not-this') });
   const signed = new Set();
   const ops: AppOperations & { installDir: string } = {
     ...real,
@@ -134,7 +146,8 @@ function world({
     new InstalledApps({
       home,
       installDir,
-      template: { bundlePath: template, executable: join(template, 'Contents', 'MacOS', 'Open Artifact'), version: () => version },
+      legacyDirs,
+      template: { bundlePath: template, executable: join(template, 'Contents', 'MacOS', 'Open Artifacts'), version: () => version },
       packaged,
       platform,
       library,
@@ -144,7 +157,7 @@ function world({
       randomId: randomId ?? (() => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`),
       ...extra,
     });
-  return { root, userHome, home, template, icons, installDir, logs, ops, real, library, signed, forgotten, apps: make(), make };
+  return { root, userHome, home, template, icons, installDir, legacyDir, logs, ops, real, library, signed, forgotten, apps: make(), make };
 }
 const appsIn = (dir: string) =>
   existsSync(dir)
@@ -192,7 +205,7 @@ describe('install as app: names', () => {
 });
 
 describe('install as app: Info.plist and the package', () => {
-  it('only the display name, the bundle id and the icon change; the name, the executable and every other key stay', () => {
+  it('only the display name, the bundle id and the icon change; the name, the executable and every other key stay', INSTALLS, () => {
     const w = world();
     const bundle = join(w.installDir, '.staging', 'x.app');
     mkdirSync(join(bundle, 'Contents'), { recursive: true });
@@ -204,8 +217,8 @@ describe('install as app: Info.plist and the package', () => {
     assert.equal(after.CFBundleIdentifier, 'dev.openartifact.app.abc');
     assert.equal(after.CFBundleIconFile, 'AppIcon.icns');
     assert.equal(after.CFBundleURLTypes, undefined, 'a copy declares no URL scheme');
-    assert.equal(after.CFBundleName, 'Open Artifact');
-    assert.equal(after.CFBundleExecutable, 'Open Artifact');
+    assert.equal(after.CFBundleName, 'Open Artifacts');
+    assert.equal(after.CFBundleExecutable, 'Open Artifacts');
     const keep = { ...before };
     for (const key of ['CFBundleDisplayName', 'CFBundleIdentifier', 'CFBundleIconFile', 'CFBundleURLTypes']) delete keep[key];
     for (const [key, value] of Object.entries(keep)) assert.deepEqual(after[key], value, key);
@@ -219,18 +232,18 @@ describe('install as app: Info.plist and the package', () => {
     assert.throws(() => w.real.remove(join(w.installDir, '..', 'x.app')), /refused/);
     assert.throws(() => w.real.place(join(w.installDir, '.staging', 'a.app'), join(w.userHome, 'a.app')), /refused/);
     const outside = macosOps({
-      installDir: join(w.root, 'Applications', 'Open Artifact Apps'),
+      installDir: join(w.root, 'Applications', 'Open Artifacts Apps'),
       iconsDir: w.icons,
       testMode: true,
       userHome: w.userHome,
       accountHome: join(w.root, 'nobody'),
     });
-    assert.throws(() => outside.prepareDir(join(w.root, 'Applications', 'Open Artifact Apps', '.staging')), /not inside the home/);
+    assert.throws(() => outside.prepareDir(join(w.root, 'Applications', 'Open Artifacts Apps', '.staging')), /not inside the home/);
     const own = macosOps({ installDir: w.installDir, iconsDir: w.icons, testMode: true, userHome: w.userHome, accountHome: w.userHome });
     assert.throws(() => own.prepareDir(join(w.installDir, '.staging')), /HOME of its own/);
   });
 
-  it('places a package only where nothing is: not over a file, a package, or a name in another letter case', () => {
+  it('places a package only where nothing is: not over a file, a package, or a name in another letter case', INSTALLS, () => {
     const w = world();
     const staging = join(w.installDir, '.staging');
     w.real.prepareDir(staging);
@@ -246,7 +259,7 @@ describe('install as app: Info.plist and the package', () => {
     assert.ok(!existsSync(temp));
   });
 
-  it('a rename onto a folder that is not empty fails (what placing relies on)', () => {
+  it('a rename onto a folder that is not empty fails (what placing relies on)', INSTALLS, () => {
     const w = world();
     const a = join(w.root, 'a');
     const b = join(w.root, 'b');
@@ -280,7 +293,7 @@ describe('install as app: states and installs', () => {
     assert.deepEqual(await world({ artifacts: { r: { title: 'R', type: 'remote-thing' } } }).apps.state('r'), { state: 'unavailable', reason: 'remote-type' });
   });
 
-  it('available, then installed: the package, its Info.plist, icon and artifact-app.json, the record', async () => {
+  it('available, then installed: the package, its Info.plist, icon and artifact-app.json, the record', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     assert.deepEqual(await w.apps.state('a1'), { state: 'available', suggestedName: '季度复盘', needsCopy: false, installDir: w.installDir });
     const out = await w.apps.install('a1', { confirmedName: '季度复盘' });
@@ -294,7 +307,7 @@ describe('install as app: states and installs', () => {
     const info = plistJson(join(bundle, 'Contents', 'Info.plist'));
     assert.equal(info.CFBundleIdentifier, `${BUNDLE_ID_PREFIX}${out.state.installId}`);
     assert.equal(info.CFBundleDisplayName, '季度复盘');
-    assert.equal(info.CFBundleName, 'Open Artifact');
+    assert.equal(info.CFBundleName, 'Open Artifacts');
     assert.equal(readFileSync(join(bundle, 'Contents', 'Resources', 'AppIcon.icns'), 'utf8'), 'icon:docs');
     assert.deepEqual(w.real.readManifest(bundle), {
       schemaVersion: 1,
@@ -320,7 +333,7 @@ describe('install as app: states and installs', () => {
     assert.deepEqual(checkLaunch({ manifest: present(w.real.readManifest(bundle)), bundlePath: bundle }), { ok: true, record });
   });
 
-  it('a type with no icon of its own gets the default one', async () => {
+  it('a type with no icon of its own gets the default one', INSTALLS, async () => {
     const w = world({ artifacts: { b: { title: 'Board', type: 'whiteboard' } }, types: [{ id: 'whiteboard' }] });
     await w.apps.install('b');
     assert.equal(readFileSync(join(w.installDir, 'Board.app', 'Contents', 'Resources', 'AppIcon.icns'), 'utf8'), 'icon:default');
@@ -336,7 +349,7 @@ describe('install as app: states and installs', () => {
     assert.equal(readRecords(w.home).length, 0);
   });
 
-  it('two artifacts of one title: two apps, two bundle ids', async () => {
+  it('two artifacts of one title: two apps, two bundle ids', INSTALLS, async () => {
     const w = world({ artifacts: { a1: { title: 'Plan', type: 'docs' }, a2: { title: 'Plan', type: 'docs' } } });
     const one = await w.apps.install('a1');
     const two = await w.apps.install('a2');
@@ -346,7 +359,7 @@ describe('install as app: states and installs', () => {
     assert.equal(new Set(ids).size, 2);
   });
 
-  it("two installs of one artifact at once: one package, the second answers the first's", async () => {
+  it("two installs of one artifact at once: one package, the second answers the first's", INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const [a, b] = await Promise.all([w.apps.install('a1'), w.apps.install('a1')]);
     assert.deepEqual(appsIn(w.installDir), ['季度复盘.app']);
@@ -355,7 +368,7 @@ describe('install as app: states and installs', () => {
     assert.equal(b.reused, true);
   });
 
-  it('asked while it installs: installing', async () => {
+  it('asked while it installs: installing', INSTALLS, async () => {
     let release!: () => void;
     const gate = new Promise<void>((done) => (release = done));
     const w = world({ artifacts: docs, checkpoint: (step: string) => (step === 'signed' ? gate : undefined) });
@@ -366,7 +379,7 @@ describe('install as app: states and installs', () => {
     assert.ok((await running).state.state === 'installed');
   });
 
-  it('a package of that name appearing meanwhile: nothing is put over it, nothing of the install is left', async () => {
+  it('a package of that name appearing meanwhile: nothing is put over it, nothing of the install is left', INSTALLS, async () => {
     const w = world({
       artifacts: docs,
       checkpoint: (step: string) => {
@@ -382,7 +395,7 @@ describe('install as app: states and installs', () => {
     assert.equal(readRecords(w.home).length, 0);
   });
 
-  it('cannot be cloned there: needsCopy, and an install copies only when asked again with allowCopy', async () => {
+  it('cannot be cloned there: needsCopy, and an install copies only when asked again with allowCopy', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const ops = { ...w.ops, sameVolume: () => false, canClone: () => false };
     const apps = w.make({ ops });
@@ -401,14 +414,14 @@ describe('install as app: states and installs', () => {
     assert.equal(readRecords(w.home)[0].record.cloned, false);
   });
 
-  it('stale once the desktop app changed', async () => {
+  it('stale once the desktop app changed', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     await w.apps.install('a1');
     const later = w.make({ template: { bundlePath: w.template, executable: 'x', version: () => '2.0.0+0.15.0' } });
     assert.equal(appField(await later.state('a1'), 'stale').stale, true);
   });
 
-  it('a package removed in the Finder: needs repair (missing); Repair builds it again in its place, Remove Record forgets it', async () => {
+  it('a package removed in the Finder: needs repair (missing); Repair builds it again in its place, Remove Record forgets it', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     mkdirSync(artifactAppDir(w.home, appField(state, 'installId').installId), { recursive: true });
@@ -431,7 +444,7 @@ describe('install as app: states and installs', () => {
     assert.ok(!existsSync(artifactAppDir(w.home, appField(state, 'installId').installId)));
   });
 
-  it("a package in its place that is not the record's: needs repair, not repairable, nothing removed", async () => {
+  it("a package in its place that is not the record's: needs repair, not repairable, nothing removed", INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     const bundle = join(w.installDir, '季度复盘.app');
@@ -445,7 +458,7 @@ describe('install as app: states and installs', () => {
     assert.ok(existsSync(bundle));
   });
 
-  it('an uninstall cut short before its package went: installed again; after: the rest removed', async () => {
+  it('an uninstall cut short before its package went: installed again; after: the rest removed', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     const file = recordPathOf(w.home, appField(state, 'installId').installId);
@@ -462,7 +475,7 @@ describe('install as app: states and installs', () => {
     assert.deepEqual(w.forgotten, [record.bundleId]);
   });
 
-  it('open and reveal only the package its record names', async () => {
+  it('open and reveal only the package its record names', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     assert.deepEqual(await w.apps.open('a1', appField(state, 'installId').installId), { launch: 'skipped' });
@@ -472,7 +485,7 @@ describe('install as app: states and installs', () => {
   });
 });
 
-describe('install as app: an install cut short, then put right', () => {
+describe('install as app: an install cut short, then put right', INSTALLS, () => {
   /** An install that stops for good at `step` (the process went away there); then a new process looks. */
   const cutAt = async (step: string) => {
     const w = world({ artifacts: { a1: { title: 'Plan', type: 'docs' } }, checkpoint: (at: string) => (at === step ? new Promise(() => {}) : undefined) });
@@ -554,7 +567,7 @@ describe('install as app: an install cut short, then put right', () => {
   });
 });
 
-describe('install as app: the launch check', () => {
+describe('install as app: the launch check', INSTALLS, () => {
   it('no record, another artifact, not installed, another package: each refused with its reason', async () => {
     const w = world({ artifacts: { a1: { title: 'Plan', type: 'docs' } } });
     const { state } = await w.apps.install('a1');
@@ -573,7 +586,8 @@ describe('install as app: the launch check', () => {
 });
 
 describe('the single-artifact app: its file and its profile', () => {
-  const manifest = { schemaVersion: 1, installId: '00000000-0000-4000-8000-000000000001', artifactId: 'a1', home: '/tmp/oa', templateVersion: '1' };
+  // An absolute folder as this system writes one (`D:\tmp\oa` on Windows).
+  const manifest = { schemaVersion: 1, installId: '00000000-0000-4000-8000-000000000001', artifactId: 'a1', home: resolve('/tmp/oa'), templateVersion: '1' };
   const exists = () => true;
 
   it('no file (or a development run): the desktop app', () => {
@@ -612,49 +626,67 @@ describe('the single-artifact app: its file and its profile', () => {
     assert.match(checkArtifactApp(JSON.stringify(manifest), { exists: () => false }).problems[0], /home of this app is not there/);
   });
 
-  it("the home is the file's (never --home or OPEN_ARTIFACT_HOME), Electron's folders the app's own, no --open", () => {
+  it("the home is the file's (never --home or OPEN_ARTIFACTS_HOME), Electron's folders the app's own, no --open", () => {
     const profile = resolveArtifactAppProfile({
       manifest,
       argv: ['--home', '/tmp/other', '--open', 'b2', '--port', '4891', '--test-mode'],
-      env: { OPEN_ARTIFACT_HOME: '/tmp/env' },
+      env: { OPEN_ARTIFACTS_HOME: '/tmp/env' },
       packaged: true,
       userHome: '/Users/someone',
       accountHome: '/Users/someone',
     });
     assert.deepEqual(profile.problems, []);
-    assert.equal(profile.home, '/tmp/oa');
+    assert.equal(profile.home, manifest.home);
     assert.equal(profile.ignoredHome, '/tmp/other');
     assert.deepEqual(profile.open, []);
     assert.equal(profile.mode, 'artifact-app');
-    assert.equal(profile.paths.userData, '/tmp/oa/desktop/apps/00000000-0000-4000-8000-000000000001');
-    assert.equal(profile.paths.sessionData, '/tmp/oa/desktop/apps/00000000-0000-4000-8000-000000000001/session');
+    assert.equal(profile.paths.userData, join(manifest.home, 'desktop', 'apps', '00000000-0000-4000-8000-000000000001'));
+    assert.equal(profile.paths.sessionData, join(manifest.home, 'desktop', 'apps', '00000000-0000-4000-8000-000000000001', 'session'));
   });
 
   it("test mode keeps the desktop app's guards: a port of its own, never 4800, never the default home", () => {
-    const run = (argv: string[], home = '/tmp/oa') =>
+    const run = (argv: string[], home = manifest.home) =>
       resolveArtifactAppProfile({ manifest: { ...manifest, home }, argv, env: {}, packaged: true, userHome: '/Users/someone', accountHome: '/Users/someone' });
     assert.ok(run(['--test-mode']).problems.length);
     assert.ok(run(['--test-mode', '--port', '4800']).problems.length);
-    assert.ok(run(['--test-mode', '--port', '4891'], '/Users/someone/.agents/open-artifact').problems.length);
+    assert.ok(run(['--test-mode', '--port', '4891'], '/Users/someone/.agents/open-artifacts').problems.length);
     assert.deepEqual(run([]).problems, [], "the person's run: any home, the default port");
+    assert.ok(run(['--test-mode', '--port', '4891'], '/Users/someone/.agents/open-artifact').problems.length, 'the home before 0.23 is a default home too');
+  });
+
+  it('an app installed before 0.23 names the old home: its run finds the home where it is now; OPEN_ARTIFACT_HOME is ignored too', () => {
+    const asked: string[] = [];
+    const profile = resolveArtifactAppProfile({
+      manifest: { ...manifest, home: '/Users/someone/.agents/open-artifact' },
+      argv: [],
+      env: { OPEN_ARTIFACT_HOME: '/tmp/env' },
+      packaged: true,
+      userHome: '/Users/someone',
+      accountHome: '/Users/someone',
+      findHome: (userHome) => (asked.push(userHome), `${userHome}/.agents/open-artifacts`),
+    });
+    assert.deepEqual(profile.problems, []);
+    assert.deepEqual(asked, ['/Users/someone']);
+    assert.equal(profile.home, '/Users/someone/.agents/open-artifacts');
+    assert.equal(profile.ignoredHome, '/tmp/env');
   });
 
   it('the package of an executable, and where the desktop app keeps its settings', () => {
     assert.equal(
-      bundleOfExecutable('/Users/a/Applications/Open Artifact Apps/Plan.app/Contents/MacOS/Open Artifact'),
-      '/Users/a/Applications/Open Artifact Apps/Plan.app',
+      bundleOfExecutable('/Users/a/Applications/Open Artifacts Apps/Plan.app/Contents/MacOS/Open Artifacts'),
+      '/Users/a/Applications/Open Artifacts Apps/Plan.app',
     );
     assert.equal(bundleOfExecutable('/usr/local/bin/electron'), null);
-    assert.equal(desktopSettingsDir({ home: '/tmp/oa', guarded: true, defaultUserData: '/x' }), '/tmp/oa/desktop/user-data');
+    assert.equal(desktopSettingsDir({ home: '/tmp/oa', guarded: true, defaultUserData: '/x' }), join('/tmp/oa', 'desktop', 'user-data'));
     assert.equal(desktopSettingsDir({ home: '/tmp/oa', guarded: false, defaultUserData: '/x' }), '/x');
   });
 
   it("the install folder is in HOME's Applications", () => {
-    assert.equal(installDirOf('/Users/a'), '/Users/a/Applications/Open Artifact Apps');
+    assert.equal(installDirOf('/Users/a'), join('/Users/a', 'Applications', 'Open Artifacts Apps'));
   });
 });
 
-describe('install as app: renamed or moved in the Finder', () => {
+describe('install as app: renamed or moved in the Finder', INSTALLS, () => {
   const docs = { a1: { title: 'Plan', type: 'docs' } };
 
   it('renamed in the install folder: the record takes the package, its path and its name', async () => {
@@ -711,14 +743,14 @@ describe('install as app: renamed or moved in the Finder', () => {
   it('a record follows the desktop app when it moved (templatePath)', async () => {
     const w = world({ artifacts: docs });
     await w.apps.install('a1');
-    const moved = join(w.root, 'elsewhere', 'Open Artifact.app');
+    const moved = join(w.root, 'elsewhere', 'Open Artifacts.app');
     const later = w.make({ template: { bundlePath: moved, executable: 'x', version: () => '1.0.0+0.14.6' } });
     await later.reconcileAll();
     assert.equal(readRecords(w.home)[0].record.templatePath, moved);
   });
 });
 
-describe('install as app: uninstall', () => {
+describe('install as app: uninstall', INSTALLS, () => {
   const docs = { a1: { title: 'Plan', type: 'docs' } };
   /** A running app: `pid` alive until `quit()`; its `running.json` as the app writes it. */
   const fakeApp = (w: ReturnType<typeof world>, installId: string) => {
@@ -825,7 +857,7 @@ describe('install as app: uninstall', () => {
   });
 });
 
-describe('install as app: refresh and repair (a rebuild beside, then a swap)', () => {
+describe('install as app: refresh and repair (a rebuild beside, then a swap)', INSTALLS, () => {
   const docs = { a1: { title: 'Plan', type: 'docs' } };
   const v2 = (w: ReturnType<typeof world>, extra = {}) =>
     w.make({ template: { bundlePath: w.template, executable: 'x', version: () => '2.0.0+0.15.0' }, ...extra });
@@ -997,7 +1029,8 @@ describe('install as app: refresh and repair (a rebuild beside, then a swap)', (
 describe('install as app: the page address check (page-url.mjs)', () => {
   it('a path with Chinese, #, ? and % is its own page, however it is written', async () => {
     const { isPageAt, pageUrlOf } = await import('../src/page-url.ts');
-    const path = '/Users/x/Applications/Open Artifact Apps/计划 #2 50%?.app/Contents/Resources/app.asar/out/renderer/artifact-app/index.html';
+    // A path as this system writes one (`D:\Users\x\…` on Windows): the address is read back as a path.
+    const path = resolve('/Users/x/Applications/Open Artifacts Apps/计划 #2 50%?.app/Contents/Resources/app.asar/out/renderer/artifact-app/index.html');
     assert.equal(isPageAt(pageUrlOf(path), path), true);
     assert.equal(isPageAt(pageUrlOf(path).replace('%25', '%'), path), false, 'an unescaped % is not this address');
     assert.equal(isPageAt(`${pageUrlOf(path)}?x=1`, path), false);
@@ -1020,7 +1053,7 @@ describe("install as app: the daemon running from an app's package", () => {
       daemonHost: () => ({
         pid: 777,
         paths: inside
-          ? [join(bundle, 'Contents', 'MacOS', 'Open Artifact'), join(bundle, 'Contents', 'Resources', 'runtime')]
+          ? [join(bundle, 'Contents', 'MacOS', 'Open Artifacts'), join(bundle, 'Contents', 'Resources', 'runtime')]
           : [join(w.template, 'Contents', 'Resources', 'runtime')],
       }),
       releaseDaemon: async () => {
@@ -1031,7 +1064,7 @@ describe("install as app: the daemon running from an app's package", () => {
     };
   };
 
-  it('uninstall: the daemon is restarted from elsewhere first, then the package goes', async () => {
+  it('uninstall: the daemon is restarted from elsewhere first, then the package goes', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     const daemon = daemonIn(w, appField(state, 'bundlePath').bundlePath);
@@ -1042,7 +1075,7 @@ describe("install as app: the daemon running from an app's package", () => {
     assert.equal(readRecords(w.home).length, 0);
   });
 
-  it('uninstall: the restart refused (unsaved work), or the daemon still in the package after it: nothing moved, daemonInUse', async () => {
+  it('uninstall: the restart refused (unsaved work), or the daemon still in the package after it: nothing moved, daemonInUse', INSTALLS, async () => {
     for (const how of [{ release: false }, { stays: true }]) {
       const w = world({ artifacts: docs });
       const { state } = await w.apps.install('a1');
@@ -1057,7 +1090,7 @@ describe("install as app: the daemon running from an app's package", () => {
     }
   });
 
-  it('uninstall of another app: the daemon in the first one is not restarted', async () => {
+  it('uninstall of another app: the daemon in the first one is not restarted', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const one = (await w.apps.install('a1')).state;
     const two = (await w.apps.install('a2')).state;
@@ -1068,7 +1101,7 @@ describe("install as app: the daemon running from an app's package", () => {
     assert.deepEqual(appsIn(w.installDir), ['Plan.app']);
   });
 
-  it('refresh and repair: restarted first, then rebuilt; refused: the package and the record as they were, daemonInUse', async () => {
+  it('refresh and repair: restarted first, then rebuilt; refused: the package and the record as they were, daemonInUse', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     const ok = daemonIn(w, appField(state, 'bundlePath').bundlePath);
@@ -1098,7 +1131,7 @@ describe("install as app: the daemon running from an app's package", () => {
     assert.deepEqual(readdirSync(join(w2.installDir, '.staging')), []);
   });
 
-  it('refreshStale never restarts the daemon: an app it runs from is left, daemon-in-use', async () => {
+  it('refreshStale never restarts the daemon: an app it runs from is left, daemon-in-use', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const one = (await w.apps.install('a1')).state;
     const two = (await w.apps.install('a2')).state;
@@ -1123,9 +1156,9 @@ describe("install as app: the daemon running from an app's package", () => {
     const alive = (pid: number) => pid === 1001 || pid === 1002;
     assert.equal(daemonHost(w.home, { alive }), null, 'no daemon.json');
     write(join(w.home, 'daemon.json'), { pid: 1001, startedAt });
-    const exe = join(w.installDir, 'Plan.app', 'Contents', 'MacOS', 'Open Artifact');
+    const exe = join(w.installDir, 'Plan.app', 'Contents', 'MacOS', 'Open Artifacts');
     const runtime = join(w.installDir, 'Plan.app', 'Contents', 'Resources', 'runtime');
-    write(daemonHostFileOf(w.home), { pid: 1001, startedAt, exe, bin: join(runtime, 'scripts', 'open-artifact.mjs'), installId: 'x' });
+    write(daemonHostFileOf(w.home), { pid: 1001, startedAt, exe, bin: join(runtime, 'scripts', 'open-artifacts.mjs'), installId: 'x' });
     write(join(w.home, 'runtimes.json'), {
       runtimes: [
         { dir: '/old/runtime', version: '1.0.0', harness: 'daemon', seenAt: '2026-11-25T09:00:00.000Z' },
@@ -1136,7 +1169,7 @@ describe("install as app: the daemon running from an app's package", () => {
     const host = daemonHost(w.home, { alive });
     assert.deepEqual(
       [present(host).pid, present(host).paths, present(host).marker?.installId],
-      [1001, [exe, join(runtime, 'scripts', 'open-artifact.mjs'), runtime], 'x'],
+      [1001, [exe, join(runtime, 'scripts', 'open-artifacts.mjs'), runtime], 'x'],
     );
     assert.equal(daemonHostGone(host), true, 'those files are not there');
     // Only an installed app's package: files gone anywhere else (an agent's plugin updated under the daemon), with no
@@ -1156,7 +1189,7 @@ describe("install as app: the daemon running from an app's package", () => {
     assert.equal(daemonHost(w.home, { alive }), null);
   });
 
-  it('daemonInside: a path inside the package (also one gone from there), or the marker naming the install', async () => {
+  it('daemonInside: a path inside the package (also one gone from there), or the marker naming the install', INSTALLS, async () => {
     const w = world({ artifacts: docs });
     const { state } = await w.apps.install('a1');
     const record = readRecords(w.home)[0].record;
@@ -1203,9 +1236,136 @@ describe("install as app: an uninstalled app's preferences file", () => {
     // Not an id of the apps' own form.
     assert.equal(forgetPreferencesFile('com.apple.finder', options), 'skipped');
     assert.equal(forgetPreferencesFile('dev.openartifact.app.*', options), 'skipped');
+    // The apps' ids kept their form through the rename (`dev.openartifact.app.<id>`): the plural is not one of theirs.
+    assert.equal(forgetPreferencesFile(id.replace('dev.openartifact.', 'dev.openartifacts.'), options), 'skipped');
     assert.ok(existsSync(join(prefs, `${id}.plist`)));
     // Where macOS keeps them: CFFIXED_USER_HOME, else the account's home.
-    assert.equal(preferencesDirOf({ env: { CFFIXED_USER_HOME: '/x' }, accountHome: '/a' }), '/x/Library/Preferences');
-    assert.equal(preferencesDirOf({ env: {}, accountHome: '/a' }), '/a/Library/Preferences');
+    assert.equal(preferencesDirOf({ env: { CFFIXED_USER_HOME: '/x' }, accountHome: '/a' }), join('/x', 'Library', 'Preferences'));
+    assert.equal(preferencesDirOf({ env: {}, accountHome: '/a' }), join('/a', 'Library', 'Preferences'));
+  });
+});
+
+describe('install as app: the install folder of before the rename (~/Applications/Open Artifact Apps)', () => {
+  const docs = { a1: { title: 'Plan', type: 'docs' }, a2: { title: 'Notes', type: 'docs' } };
+  /** An app as 0.19.x installed it: its package in the folder of before, its record naming it there. */
+  async function installedBefore(w: ReturnType<typeof world>) {
+    const { state } = await w.apps.install('a1');
+    const installId = appField(state, 'installId').installId;
+    mkdirSync(w.legacyDir, { recursive: true });
+    renameSync(join(w.installDir, 'Plan.app'), join(w.legacyDir, 'Plan.app'));
+    rmSync(w.installDir, { recursive: true, force: true });
+    const [{ record }] = readRecords(w.home);
+    writeFileSync(recordPathOf(w.home, installId), JSON.stringify({ ...record, bundlePath: join(w.legacyDir, 'Plan.app') }));
+    return { installId, bundle: join(w.legacyDir, 'Plan.app') };
+  }
+
+  it('an app installed there stays there, installed; new installs go to the folder of now', INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    const { installId, bundle } = await installedBefore(w);
+    const now = await w.apps.state('a1');
+    assert.deepEqual([now.state, appField(now, 'installId').installId, appField(now, 'bundlePath').bundlePath], ['installed', installId, bundle]);
+    assert.equal(checkLaunch({ manifest: present(w.real.readManifest(bundle)), bundlePath: bundle }).ok, true);
+    const second = await w.apps.install('a2');
+    assert.equal(appField(second.state, 'bundlePath').bundlePath, join(w.installDir, 'Notes.app'));
+    assert.deepEqual([appsIn(w.legacyDir), appsIn(w.installDir)], [['Plan.app'], ['Notes.app']]);
+  });
+
+  it('renamed there, or moved to the folder of now in the Finder: claimed where it is', INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    await installedBefore(w);
+    renameSync(join(w.legacyDir, 'Plan.app'), join(w.legacyDir, 'My Plan.app'));
+    assert.equal(appField(await w.apps.state('a1'), 'bundlePath').bundlePath, join(w.legacyDir, 'My Plan.app'));
+    mkdirSync(w.installDir, { recursive: true });
+    renameSync(join(w.legacyDir, 'My Plan.app'), join(w.installDir, 'My Plan.app'));
+    const now = await w.apps.state('a1');
+    assert.deepEqual([now.state, appField(now, 'bundlePath').bundlePath], ['installed', join(w.installDir, 'My Plan.app')]);
+    // The folder of before holds no app any more: removed at the next start.
+    assert.ok(existsSync(w.legacyDir));
+    await w.apps.reconcileAll();
+    assert.ok(!existsSync(w.legacyDir));
+    assert.ok(w.logs.some((line) => line.includes(`${w.legacyDir} holds no app any more: removed`)));
+  });
+
+  it('refreshed (the desktop app changed) in that folder, through its own staging folder', INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    const { installId, bundle } = await installedBefore(w);
+    const apps = w.make({ template: { bundlePath: w.template, executable: 'x', version: () => '2.0.0+0.15.0' } });
+    assert.deepEqual(await apps.refreshStale(), { [installId]: 'refreshed' });
+    const [{ record }] = readRecords(w.home);
+    assert.deepEqual([record.phase, record.bundlePath, record.templateVersion], ['installed', bundle, '2.0.0+0.15.0']);
+    assert.equal(present(w.real.readManifest(bundle)).templateVersion, '2.0.0+0.15.0');
+    assert.deepEqual(readdirSync(join(w.legacyDir, '.staging')), []);
+    assert.ok(!existsSync(w.installDir), 'nothing made in the folder of now');
+    assert.deepEqual(appsIn(w.legacyDir), ['Plan.app']);
+  });
+
+  it('a rebuild cut short there is put right there (the old package back in its place)', INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    const { installId, bundle } = await installedBefore(w);
+    const apps = w.make({
+      template: { bundlePath: w.template, executable: 'x', version: () => '2.0.0+0.15.0' },
+      checkpoint: async (step) => {
+        if (step === 'rebuild-aside') throw new Error('cut short');
+      },
+    });
+    const out = await apps.refresh('a1', installId);
+    assert.equal(out.rebuilt, false);
+    const now = await w.apps.state('a1');
+    assert.deepEqual([now.state, appField(now, 'bundlePath').bundlePath], ['installed', bundle]);
+    assert.equal(present(w.real.readManifest(bundle)).templateVersion, '1.0.0+0.14.6');
+    assert.deepEqual(readdirSync(join(w.legacyDir, '.staging')), []);
+  });
+
+  it('uninstalled from there; the emptied folder goes at the next start, never one with anything else in it', INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    const { installId } = await installedBefore(w);
+    const out = await w.apps.uninstall('a1', installId);
+    assert.equal(out.removed, true, JSON.stringify(out));
+    assert.deepEqual(appsIn(w.legacyDir), []);
+    writeFileSync(join(w.legacyDir, 'notes.txt'), "the person's");
+    await w.apps.reconcileAll();
+    assert.ok(existsSync(join(w.legacyDir, 'notes.txt')));
+    rmSync(join(w.legacyDir, 'notes.txt'));
+    mkdirSync(join(w.legacyDir, '.staging'));
+    writeFileSync(join(w.legacyDir, '.DS_Store'), '');
+    await w.apps.reconcileAll();
+    assert.ok(!existsSync(w.legacyDir));
+  });
+
+  it("a record whose package is gone from there keeps the folder (Repair builds it there again)", INSTALLS, async () => {
+    const w = world({ artifacts: docs, legacy: true });
+    const { installId, bundle } = await installedBefore(w);
+    rmSync(bundle, { recursive: true });
+    const now = await w.apps.state('a1');
+    assert.deepEqual([now.state, appField(now, 'reason').reason], ['needsRepair', 'missing']);
+    await w.apps.reconcileAll();
+    assert.ok(existsSync(w.legacyDir));
+    const repaired = await w.apps.repair('a1', installId);
+    assert.equal(repaired.rebuilt, true, JSON.stringify(repaired));
+    assert.deepEqual(appsIn(w.legacyDir), ['Plan.app']);
+  });
+
+  it('the ops touch the folder of before only when given it, and remove only an empty one of before', () => {
+    const w = world({ artifacts: docs });
+    mkdirSync(join(w.legacyDir, 'X.app'), { recursive: true });
+    assert.throws(() => w.real.remove(join(w.legacyDir, 'X.app')), /not inside/);
+    assert.throws(() => w.real.removeEmptyFolder?.(w.legacyDir), /not an install folder of before/);
+    const given = macosOps({
+      installDir: w.installDir,
+      legacyInstallDirs: [w.legacyDir],
+      iconsDir: w.icons,
+      testMode: true,
+      userHome: w.userHome,
+      accountHome: join(w.root, 'not-this'),
+    });
+    assert.throws(() => given.removeEmptyFolder?.(w.installDir), /not an install folder of before/);
+    assert.equal(given.removeEmptyFolder?.(w.legacyDir), false, 'a package in it');
+    assert.ok(existsSync(join(w.legacyDir, 'X.app')));
+    given.remove(join(w.legacyDir, 'X.app'));
+    assert.equal(given.removeEmptyFolder?.(w.legacyDir), true);
+    assert.ok(!existsSync(w.legacyDir));
+    // Outside HOME, the folder of before refuses too.
+    const outside = macosOps({ installDir: w.installDir, legacyInstallDirs: [join(w.root, 'elsewhere')], iconsDir: w.icons, testMode: true, userHome: w.userHome, accountHome: join(w.root, 'not-this') });
+    assert.throws(() => outside.remove(join(w.installDir, 'X.app')), /not inside the home/);
   });
 });

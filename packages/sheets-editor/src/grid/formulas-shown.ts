@@ -1,7 +1,7 @@
 import { isCheckboxFormat, booleanOfValue } from '../chips/checkboxes.ts';
 import { cellValueOf, formulaTextOf } from '../model/cell-values.ts';
 import type { PageState } from '../state/initial-state.ts';
-import type { CellContents } from '@open-artifact/sheets-core';
+import type { CellContents } from '@openartifactsai/sheets-core';
 import type { CellId, CellOnShow, WorkbookReads } from '../model/workbook.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 /** A formula's cell as it is shown while formulas are: its formula's text, typed in. */

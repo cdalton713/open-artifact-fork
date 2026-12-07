@@ -13,8 +13,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runRounds, SampleFailure, type RoundRequest } from '@open-artifact/model-gateway';
-import type { HarnessGenerate, HarnessProfile } from '@open-artifact/protocol';
+import { runRounds, SampleFailure, type RoundRequest } from '@openartifactsai/model-gateway';
+import type { HarnessGenerate, HarnessProfile } from '@openartifactsai/protocol';
 import { addUserProfile, generateOf, harnessProfile, saveAdapterProfile, sanitizeAdapterProfile, shippedProfilesDir, validGenerate } from '../src/harness-profiles.ts';
 import { CLI_FAILURE_MESSAGES, childEnv, cliAvailable, cliNote, cliNoteCode, cliSources, createCliProvider, runCli, type CliRunOptions } from '../src/models/cli/index.ts';
 
@@ -22,7 +22,7 @@ const FAKE = join(import.meta.dirname, 'fixtures', 'fake-cli.mjs');
 
 /** A `generate` that runs the fake command line with `env` (and a report file it writes). */
 function fake(env: Record<string, string>, extra: Partial<HarnessGenerate> = {}): { generate: HarnessGenerate; report: () => Record<string, unknown> } {
-  const file = join(tempDir('open-artifact-cli-report-'), 'report.json');
+  const file = join(tempDir('open-artifacts-cli-report-'), 'report.json');
   return {
     generate: {
       command: [[process.execPath, FAKE]],
@@ -61,7 +61,7 @@ async function gone(pid: number, ms = 3000): Promise<boolean> {
 }
 
 test('a round streams deltas as they are printed, reports the model and exact usage, and passes arguments and stdin', async () => {
-  const tmpRoot = tempDir('open-artifact-cli-tmp-');
+  const tmpRoot = tempDir('open-artifacts-cli-tmp-');
   const { generate, report } = fake({
     FAKE_DELAY: '60',
     FAKE_LINES: JSON.stringify([
@@ -88,7 +88,7 @@ test('a round streams deltas as they are printed, reports the model and exact us
   assert.equal(got.stdin, 'Say ${model} hi');
   // An empty folder, removed afterwards.
   assert.deepEqual(got.files, []);
-  assert.ok(String(got.cwd).includes('open-artifact-cli-'));
+  assert.ok(String(got.cwd).includes('open-artifacts-cli-'));
   assert.equal(existsSync(String(got.cwd)), false);
   assert.deepEqual(readdirSync(tmpRoot), []);
 });
@@ -98,8 +98,8 @@ test('the environment is the small list plus the profile’s own: no keys, no se
   try {
     process.env.ANTHROPIC_API_KEY = 'sk-test';
     process.env.CLAUDECODE = '1';
-    process.env.OPEN_ARTIFACT_TEST_VALUE = 'from-daemon';
-    const env = childEnv({ command: 'x', args: [], input: 'stdin', output: 'text', isolation: 'no-tools', env: { EXTRA: '${env:OPEN_ARTIFACT_TEST_VALUE}', MISSING: '${env:OPEN_ARTIFACT_NOT_SET}' } });
+    process.env.OPEN_ARTIFACTS_TEST_VALUE = 'from-daemon';
+    const env = childEnv({ command: 'x', args: [], input: 'stdin', output: 'text', isolation: 'no-tools', env: { EXTRA: '${env:OPEN_ARTIFACTS_TEST_VALUE}', MISSING: '${env:OPEN_ARTIFACTS_NOT_SET}' } });
     assert.equal(env.HOME, process.env.HOME);
     assert.equal(env.PATH, process.env.PATH);
     assert.equal(env.NO_COLOR, '1');
@@ -107,14 +107,14 @@ test('the environment is the small list plus the profile’s own: no keys, no se
     assert.equal(env.MISSING, undefined);
     assert.equal(env.ANTHROPIC_API_KEY, undefined);
     assert.equal(env.CLAUDECODE, undefined);
-    assert.equal(env.OPEN_ARTIFACT_HOME, undefined);
+    assert.equal(env.OPEN_ARTIFACTS_HOME, undefined);
   } finally {
     process.env = saved;
   }
   const { generate, report } = fake({ FAKE_LINES: JSON.stringify([resultLine('ok')]) });
   await createCliProvider('fake', generate, { label: 'Fake' }).round(request(), () => undefined, new AbortController().signal);
   const names = report().env as string[];
-  assert.ok(!names.includes('OPEN_ARTIFACT_HOME'));
+  assert.ok(!names.includes('OPEN_ARTIFACTS_HOME'));
   assert.ok(names.includes('FAKE_REPORT'));
 });
 
@@ -172,7 +172,7 @@ test('a command that ends by itself takes along what it started in its group and
 const runOptions = (extra: Partial<CliRunOptions>): CliRunOptions => ({
   command: process.execPath,
   args: [],
-  cwd: tempDir('open-artifact-cli-run-'),
+  cwd: tempDir('open-artifacts-cli-run-'),
   env: process.env,
   signal: new AbortController().signal,
   timeoutMs: 10_000,
@@ -184,7 +184,7 @@ const runOptions = (extra: Partial<CliRunOptions>): CliRunOptions => ({
 });
 
 test('runCli: a signal cancelled before the start starts nothing', async () => {
-  const marker = join(tempDir('open-artifact-cli-aborted-'), 'started.txt');
+  const marker = join(tempDir('open-artifacts-cli-aborted-'), 'started.txt');
   const controller = new AbortController();
   controller.abort();
   const outcome = await runCli(runOptions({ args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')`], signal: controller.signal }));
@@ -283,7 +283,7 @@ test('a failing command line tells the page its code and fixed words; what it sa
     (error: SampleFailure) => error.code === 'rate_limited' && error.message === `Fake ${CLI_FAILURE_MESSAGES.rate_limited}` && error.detail === "You've hit your limit · resets 5pm",
   );
   // A command that cannot start: its path is the detail, not the message.
-  const missing: HarnessGenerate = { ...failing.generate, command: [[join(tempDir('open-artifact-cli-gone-'), 'not-executable')]] };
+  const missing: HarnessGenerate = { ...failing.generate, command: [[join(tempDir('open-artifacts-cli-gone-'), 'not-executable')]] };
   writeFileSync(missing.command[0]![0]!, 'not a program');
   chmodSync(missing.command[0]![0]!, 0o755);
   await assert.rejects(
@@ -370,7 +370,7 @@ test('generate is kept from shipped and the person’s profiles and never taken 
   assert.equal('generate' in reported.profile, false);
   // An adapter file edited by hand to carry one: ignored, and said.
   saveAdapterProfile(name, { title: 'Adapter' });
-  const file = join(process.env.OPEN_ARTIFACT_HOME!, 'harnesses', `${name}.json`);
+  const file = join(process.env.OPEN_ARTIFACTS_HOME!, 'harnesses', `${name}.json`);
   writeFileSync(file, JSON.stringify({ name, source: 'adapter', title: 'Adapter', generate: GOOD }));
   const logs: string[] = [];
   assert.equal(generateOf(name, (line) => logs.push(line)), null);
@@ -395,7 +395,7 @@ test('generate is kept from shipped and the person’s profiles and never taken 
 // ---- availability and sources --------------------------------------------------------------------------------------
 
 test('cliAvailable: an executable found on PATH or by path, cached briefly; a missing one says why', async () => {
-  const dir = tempDir('open-artifact-cli-bin-');
+  const dir = tempDir('open-artifacts-cli-bin-');
   // On Windows a name on PATH is found as its .exe.
   const tool = join(dir, process.platform === 'win32' ? 'mycli.exe' : 'mycli');
   writeFileSync(tool, '#!/bin/sh\n');

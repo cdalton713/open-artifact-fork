@@ -19,7 +19,7 @@
  */
 
 import { create } from 'zustand';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import {
   appendElement,
   arrowEndNextOffer,
@@ -34,7 +34,7 @@ import {
   type BoardElement,
   type ElementId,
   type NextItem,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { cancelBoardGesture, surfaceRef } from '../canvas/surface.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { isApplePlatform } from '../lib/tools.ts';

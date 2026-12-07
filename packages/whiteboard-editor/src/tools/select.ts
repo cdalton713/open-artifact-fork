@@ -40,7 +40,7 @@ import {
   type Box,
   type CarriedArrowEnds,
   type ElementId,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { Point, Rect } from '../lib/camera.ts';
 import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';

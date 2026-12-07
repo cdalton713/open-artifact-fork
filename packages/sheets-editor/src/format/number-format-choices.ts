@@ -1,4 +1,4 @@
-import type { NumberFormat, NumberFormatKind, PatternRefusal, SharedCellFormat, SheetId, ShownValue } from '@open-artifact/sheets-core';
+import type { NumberFormat, NumberFormatKind, PatternRefusal, SharedCellFormat, SheetId, ShownValue } from '@openartifactsai/sheets-core';
 import type { CellFormatChoiceName, NumberFormatGroup } from '../i18n/format-labels.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { LocalePatterns } from '../model/workbook.ts';

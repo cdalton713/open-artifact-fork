@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import { guardFileDrops } from '@open-artifact/editor-kit';
+import { guardFileDrops } from '@openartifactsai/editor-kit';
 import runtime from 'virtual:motion-stage-runtime';
 import { FilmEngine } from '../engine/film-engine.ts';
 import { setFilmEngine } from '../engine/engine-context.ts';

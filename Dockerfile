@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# The Open Artifact cloud host (`open-artifact-host serve`) in one image: one Node process, the artifacts as folders
+# The Open Artifacts cloud host (`open-artifacts-host serve`) in one image: one Node process, the artifacts as folders
 # and the catalog as a SQLite file on the /data volume. See packages/host/README.md.
 #
-#   docker build -t open-artifact-host .
-#   docker run -p 4900:4900 -v oa-data:/data --env-file .env open-artifact-host
+#   docker build -t open-artifacts-host .
+#   docker run -p 4900:4900 -v oa-data:/data --env-file .env open-artifacts-host
 #
 # Stage 1 builds the editors, the board runtime and the Shell; stage 2 carries only what the host runs: its workspace
 # packages as .ts source (Node strips the types), the built pages, the types' metadata and the production
@@ -32,14 +32,14 @@ RUN node scripts/build.mjs --only support \
  && test -f dist/daemon/shell/index.html -a -f dist/daemon/home/index.html -a -f dist/server/support.js -a -f dist/daemon/frame-host/client/shell.html
 RUN sh deploy/docker/stage.sh /out \
  && cd /out \
- && npm ci --omit=dev --omit=optional --no-audit --no-fund --workspace @open-artifact/host \
+ && npm ci --omit=dev --omit=optional --no-audit --no-fund --workspace @openartifactsai/host \
  && npm cache clean --force
 COPY LICENSE NOTICE /out/
 
 FROM ${NODE_IMAGE}
-LABEL org.opencontainers.image.title="Open Artifact host" \
-      org.opencontainers.image.description="Open Artifact on your own server: artifacts shared through the browser, with sign-in and roles." \
-      org.opencontainers.image.source="https://github.com/JimLiu/open-artifact" \
+LABEL org.opencontainers.image.title="Open Artifacts host" \
+      org.opencontainers.image.description="Open Artifacts on your own server: artifacts shared through the browser, with sign-in and roles." \
+      org.opencontainers.image.source="https://github.com/openartifactsai/open-artifacts" \
       org.opencontainers.image.licenses="Apache-2.0"
 ENV NODE_ENV=production \
     OA_DATA_DIR=/data \
@@ -54,7 +54,7 @@ USER node
 VOLUME /data
 EXPOSE 4900
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.OA_PORT||4900}/__open-artifact/health`).then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.OA_PORT||4900}/__open-artifacts/health`).then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 # main.ts stops the listeners, the type server and the catalog on SIGTERM, then exits.
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["node", "packages/host/src/node/main.ts"]

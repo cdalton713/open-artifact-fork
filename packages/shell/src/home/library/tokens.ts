@@ -1,6 +1,6 @@
 /**
- * The library page's tokens (`--oa-page-*`, `@open-artifact/library-page`'s README lists them), light and dark, the
- * same values Open Artifact Desktop gives its home page. `data-theme` on the root picks the dark ones.
+ * The library page's tokens (`--oa-page-*`, `@openartifactsai/library-page`'s README lists them), light and dark, the
+ * same values Open Artifacts Desktop gives its home page. `data-theme` on the root picks the dark ones.
  */
 
 /** Each token's light and dark value. */
@@ -13,6 +13,8 @@ export const PAGE_TOKENS: Readonly<Record<string, readonly [light: string, dark:
   '--oa-page-hover-bg': ['#f1f1f1', '#2a2a2c'],
   '--oa-page-accent': ['#2f5fe0', '#5b84f0'],
   '--oa-page-danger': ['#d1373b', '#f06a6e'],
+  '--oa-page-success': ['#1f8a4c', '#4cc38a'],
+  '--oa-page-warning': ['#b26b00', '#e0a43c'],
   '--oa-page-border-strong': ['#cfcfcf', '#4a4a4c'],
   '--oa-page-border': ['#e2e2e2', '#333335'],
   '--oa-page-border-floating': ['rgba(0,0,0,.14)', 'rgba(255,255,255,.14)'],

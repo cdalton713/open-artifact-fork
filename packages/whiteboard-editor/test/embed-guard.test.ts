@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import type { HtmlElement } from '@open-artifact/whiteboard-core';
+import type { HtmlElement } from '@openartifactsai/whiteboard-core';
 import {
   EMBED_CLIP_STYLE,
   EMBED_EXCUSE_MS,

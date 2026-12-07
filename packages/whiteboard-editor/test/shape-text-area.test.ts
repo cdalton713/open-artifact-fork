@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { shapeOutlineColor, shapeTextInsets, shapeTextLineCount, type ShapeElement } from '@open-artifact/whiteboard-core';
+import { shapeOutlineColor, shapeTextInsets, shapeTextLineCount, type ShapeElement } from '@openartifactsai/whiteboard-core';
 import { shapeTextAreaStyle } from '../src/elements/style.ts';
 
 const shape: ShapeElement = { type: 'shape', id: 's', kind: 'rect', color: 'blue', text: 'a b c d e f', x: 0, y: 0, w: 120, h: 60 };

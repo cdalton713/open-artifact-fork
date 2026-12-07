@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roleAbilities } from '@open-artifact/editor-kit';
-import { ArtifactError, createRuntime, type CapabilityMap, type CapabilityName, type DbCapability, type DbChangeEvent, type UserCapability } from '@open-artifact/runtime';
+import { roleAbilities } from '@openartifactsai/editor-kit';
+import { ArtifactError, createRuntime, type CapabilityMap, type CapabilityName, type DbCapability, type DbChangeEvent, type UserCapability } from '@openartifactsai/runtime';
 import { DISPLAY_INLINE_ATTR, displayMode, isFramedInlineView, isInlineDisplay, type DisplayView } from '../src/host/display-mode.ts';
 import { readOnlyReasonFor, viewOnlyProvider } from '../src/host/view-only.ts';
 import { EDITING_UNAVAILABLE, EMBEDDED_VIEW_ONLY, READ_ONLY_VIEWER } from '../src/host/words.ts';

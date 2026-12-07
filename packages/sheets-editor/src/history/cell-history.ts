@@ -1,4 +1,4 @@
-import type { ColumnId } from '@open-artifact/sheets-core';
+import type { ColumnId } from '@openartifactsai/sheets-core';
 import { ownRowOrderOfSheet, type OwnRowOrder } from '../model/line-ids.ts';
 import { rowNumberAsStored, columnLetters } from '../model/a1-references.ts';
 import { selectedArea, mergedAreaOrCellOf, isSameArea, activeAnchorCell, scrollToShowActiveCell, isSameCell } from '../selection/model.ts';

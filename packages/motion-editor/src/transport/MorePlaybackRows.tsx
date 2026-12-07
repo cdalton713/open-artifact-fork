@@ -6,13 +6,13 @@
 
 import { createElement, type ReactElement } from 'react';
 import { ChevronsDown, ChevronsUp, RotateCcw } from 'lucide-react';
-import { MenuCheckboxItem, MenuItem, MenuLabel } from '@open-artifact/ui';
+import { MenuCheckboxItem, MenuItem, MenuLabel } from '@openartifactsai/ui';
 import { restart, setLoop } from '../engine/actions.ts';
 import { selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { nudgedStripHeight, setStripHeight, stripMost, useStripHeight, shownStripHeight } from '../timeline/strip-height.ts';
 import { useStripForm } from '../timeline/strip-fit.ts';
-import { TIMELINE_SETTINGS } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { SHORTER_TIMELINE, TALLER_TIMELINE } from '../timeline/words.ts';
 import { useVersions } from '../versions/store.ts';
 import { MORE_GROUP, registerMoreItem } from './more.ts';

@@ -3,7 +3,7 @@
  * a `data:` URI is decoded. Bytes are kept by ref, so a film that changes only its code fetches nothing again.
  */
 
-import { BLOB_REFERENCE_PATTERN } from '@open-artifact/motion-core';
+import { BLOB_REFERENCE_PATTERN } from '@openartifactsai/motion-core';
 
 const MAX_KEPT = 200;
 const kept = new Map<string, Promise<ArrayBuffer | null>>();

@@ -10,12 +10,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Database, MessagesSquare, Pencil } from 'lucide-react';
-import { Card, ChromeButton, ChromeDivider } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider } from '@openartifactsai/editor-kit/react';
 import { ASK_AGENT_LABEL } from '../drafts/words.ts';
 import { intersectsVertically, type Box } from '../edit/geometry.ts';
 import { EDIT_PILL_LABEL, EDIT_PILL_TITLE, SELECTION_ACTIONS, SOURCE_INSPECT_LABEL } from '../edit/labels.ts';
 import { hasOpenOverlay } from '../edit/marks.tsx';
-import { getToolbarKeyTarget } from '@open-artifact/editor-kit';
+import { getToolbarKeyTarget } from '@openartifactsai/editor-kit';
 import { findWordsRange, getScrollContainer, getViewportRoom } from '../edit/pieces.ts';
 import {
   describeElementPoint,

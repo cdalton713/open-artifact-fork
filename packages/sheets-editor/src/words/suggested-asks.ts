@@ -1,4 +1,4 @@
-import type { ValueContents } from '@open-artifact/sheets-core';
+import type { ValueContents } from '@openartifactsai/sheets-core';
 import type { ColumnHolds, ColumnValueHeld, SuggestedAsk, SuggestedAskWhat, TableHolds } from '../state/initial-state.ts';
 import type { SortKeyOfColumn } from '../state/event-reducer.ts';
 import { filterOfEntries, filterEntry } from '../tables/filter-model.ts';

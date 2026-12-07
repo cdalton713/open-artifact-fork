@@ -2,7 +2,7 @@
 // SQLite, with a permissive host. For `wrangler dev -c wrangler.rooms.jsonc` only (e2e/cloudflare.test.mjs): NEVER
 // deploy it. The product Worker is wrangler.jsonc. Built by build.mjs into dist/rooms/.
 {
-  "name": "open-artifact-rooms-dev",
+  "name": "open-artifacts-rooms-dev",
   "main": "dist/rooms/worker.js",
   "compatibility_date": "2026-11-01",
   // nodejs_compat: node:http, node:stream, node:crypto… for the type server. enable_request_signal: request.signal
@@ -13,7 +13,7 @@
   // Only dist/rooms is uploaded as modules (the bundle and its wasm); the assets are the sibling dist/assets.
   "base_dir": "dist/rooms",
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": false }],
-  // dist/assets/_open-artifact/** (the editors, the Shell, support.js) is served by the platform without the Worker.
+  // dist/assets/_open-artifacts/** (the editors, the Shell, support.js) is served by the platform without the Worker.
   "assets": { "directory": "dist/assets", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none" },
   "durable_objects": { "bindings": [{ "name": "ARTIFACT", "class_name": "DevArtifactObject" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DevArtifactObject"] }]

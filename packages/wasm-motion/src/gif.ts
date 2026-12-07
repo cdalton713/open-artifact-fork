@@ -5,7 +5,7 @@
  * the same work in a Worker for a page.
  */
 
-import type { GifEncoder as WasmGifEncoder } from '../generated/open_artifact_motion.js';
+import type { GifEncoder as WasmGifEncoder } from '../generated/open_artifacts_motion.js';
 import { pixelBytes, videoModule, type RgbaPixels } from './module.ts';
 
 /** Options of a palette. */

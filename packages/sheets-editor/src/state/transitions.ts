@@ -1,4 +1,4 @@
-import type { CopiedWidgetNode, Edit, EngineCellTable, EngineRecordedEdit, IdRun, SheetId, TextThatNoCellShows } from '@open-artifact/sheets-core';
+import type { CopiedWidgetNode, Edit, EngineCellTable, EngineRecordedEdit, IdRun, SheetId, TextThatNoCellShows } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type { OfSitting } from '../store/workbook-sync.ts';
 import type { CallToRefresh } from '../tables/connected-table-refresh.ts';

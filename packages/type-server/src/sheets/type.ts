@@ -4,7 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { isObject } from '@open-artifact/sheets-core';
+import { isObject } from '@openartifactsai/sheets-core';
 import type { CheckFinding } from '../types.ts';
 import { DEFAULT_TITLE, EDITS_FILE, META_FILE } from './store.ts';
 

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SampleUsageRecord } from '@open-artifact/protocol';
+import type { SampleUsageRecord } from '@openartifactsai/protocol';
 import { ConsentHost, UsageBook, allowGrant, applyModelsSet, providerView, removeSource, revokeGrant, testSource } from '../src/index.ts';
 import { startFakeModel } from '../testing/fake-model.ts';
 

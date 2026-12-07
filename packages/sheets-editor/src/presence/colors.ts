@@ -1,4 +1,4 @@
-import { leastUsedPeerColor, normalizePeerColor, peerColorFor } from '@open-artifact/editor-kit';
+import { leastUsedPeerColor, normalizePeerColor, peerColorFor } from '@openartifactsai/editor-kit';
 
 export const SHEETS_NEVER_GIVEN_COLORS: readonly string[] = ['#d25f25', '#257de0'];
 

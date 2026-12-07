@@ -3,11 +3,11 @@
 // E2E_DIR       the folder holding the built types: artifact-types/ (default), or a copy of it (run.mjs --dir)
 // E2E_BROWSER=0 skip the Chrome checks
 // E2E_KEEP=1    keep the temporary folders (their paths are printed)
-// OPEN_ARTIFACT_DOWNLOADS  set to `folder` here unless you set it: see below
+// OPEN_ARTIFACTS_DOWNLOADS  set to `folder` here unless you set it: see below
 //
 // Every type is copied out of the tree into a temporary folder before it runs, as someone who installs the skill
 // would have it: outside this repository, so nothing resolves from its node_modules. Each test file gets a server
-// state folder of its own (OPEN_ARTIFACT_TYPE_SERVER_HOME) and a HOME of its own, so it never meets the server you use, nor
+// state folder of its own (OPEN_ARTIFACTS_TYPE_SERVER_HOME) and a HOME of its own, so it never meets the server you use, nor
 // another test file's, and downloads land in a folder the test reads.
 //
 import { execFileSync } from 'node:child_process';
@@ -24,11 +24,11 @@ export const target = path.resolve(process.env.E2E_DIR || path.join(repoRoot, 'a
 export const browserOff = process.env.E2E_BROWSER === '0';
 export const keep = process.env.E2E_KEEP === '1';
 
-// The tests are the person at the computer that runs Open Artifact, on a machine without a screen too (a container, a
+// The tests are the person at the computer that runs Open Artifacts, on a machine without a screen too (a container, a
 // server): a file a page exports is saved in that computer's Downloads folder, where the tests read it. Without this a
 // Shell on such a machine takes its browser for one on another device and hands it the file as a download. A suite that
 // tests that case starts its daemon without the variable (shell-away-export.test.mjs).
-process.env.OPEN_ARTIFACT_DOWNLOADS ??= 'folder';
+process.env.OPEN_ARTIFACTS_DOWNLOADS ??= 'folder';
 
 export const typePath = type => path.join(target, type);
 
@@ -46,7 +46,7 @@ const made = [];
 
 /** A new empty folder under the system's temp folder (its real path: macOS's /var is /private/var). */
 export function tmpDir(label) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `open-artifact-e2e-${label}-`)));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `open-artifacts-e2e-${label}-`)));
   made.push(dir);
   return dir;
 }
@@ -91,7 +91,7 @@ export function removeTmp() {
 }
 
 // A test file that is signalled (Ctrl-C, `timeout`, node --test cancelling it) runs no `after` hook. SIGKILL can't be
-// caught: after one, `pgrep -fl open-artifact-e2e` finds what is left.
+// caught: after one, `pgrep -fl open-artifacts-e2e` finds what is left.
 process.on('exit', removeTmp);
 // `on`, not `once`: node --test passes a signal on, and a second one must not end the process halfway through the clean-up.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(128 + os.constants.signals[signal]));

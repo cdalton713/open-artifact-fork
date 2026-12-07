@@ -1,9 +1,9 @@
 {
-  "name": "@open-artifact/runtime",
-  "version": "0.21.2",
+  "name": "@openartifactsai/runtime",
+  "version": "0.25.2",
   "private": true,
   "type": "module",
-  "description": "The window.openartifact page runtime: capability contracts, the local provider and the Shell protocol.",
+  "description": "The window.openartifacts page runtime: capability contracts, the local provider and the Shell protocol.",
   "exports": {
     ".": "./src/index.ts",
     "./capabilities": "./src/capabilities.ts",
@@ -11,10 +11,11 @@
     "./untrusted": "./src/untrusted.ts",
     "./sheet-api": "./src/sheet-api.ts",
     "./doc-api": "./src/doc-api.ts",
-    "./roles": "./src/roles.ts"
+    "./roles": "./src/roles.ts",
+    "./legacy-storage": "./src/legacy-storage.ts"
   },
   "dependencies": {
-    "@open-artifact/protocol": "0.21.2"
+    "@openartifactsai/protocol": "0.25.2"
   },
   "license": "Apache-2.0"
 }

@@ -1,8 +1,9 @@
 // End-to-end test of making an artifact without an agent, in Chrome: a real daemon (in this process, from source, in a
-// temporary home) and no agent session at all. The home page's "New" makes a blank doc, which opens in its editor
-// rather than the empty state with the hand-over prompt; an empty whiteboard made earlier opens on the empty state,
-// and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. Design stays
-// in the "make with an agent" group. What is sent from a blank doc no session owns waits, and a session that adopts it
+// temporary home) and no agent session at all. The home page's (the library page's) Docs tile makes a blank doc, which
+// opens in its editor rather than the empty state with the hand-over prompt, and its New button (+) lists the types
+// only, one of them making it as its tile does; an empty whiteboard made earlier opens on
+// the empty state, and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. The Design
+// tile makes an empty design, for an agent. What is sent from a blank doc no session owns waits, and a session that adopts it
 // later gets it; with a session online, the Ask pane hands the artifact to it and it gets the message at once. An empty
 // artifact is handed over on its own page, to a session online or to a connected app that starts a new one, with what
 // the person said it should be; the page shows once it is written, and the Ask pane opens by itself beside it. A message
@@ -16,14 +17,14 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
 /** The command line from source, as an agent's app runs it. */
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 /** The Shell framed the artifact's page, and the empty state is not shown. */
 const IN_EDITOR = "location.pathname.startsWith('/a/') && !!document.querySelector('iframe[name]') && !document.querySelector('[data-testid=empty-artifact]')";
 /** The Shell's save indicator: '' once nothing waits to be saved. */
@@ -46,7 +47,7 @@ function readTree(dir) {
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
-  for (const ui of ['shell', 'home']) {
+  for (const ui of ['shell', 'home', 'home/library']) {
     if (!fs.existsSync(path.join(repoRoot, 'dist', 'daemon', ui, 'index.html'))) return `the ${ui} page is not built (npm run build)`;
   }
   return false;
@@ -101,25 +102,21 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   /** Waits for the Shell to say everything is saved. */
   const saved = async page => assert.ok(await page.waitFor(`${SAVE_STATE} === ''`, 15000), `still saving: ${await page.evaluate(SAVE_STATE)}`);
 
+  /** The home page (the library page) once its type tiles are drawn. */
+  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('.oa-tile[data-type]')", ignore: [/favicon\.ico/] });
   /**
-   * The home page's New: picks `typeId` in the "start by hand" group, names it `title` and makes it. Resolves the page
-   * (in the editor, still open) and the new artifact's id, once it is checked as owned by nobody.
+   * The home page's tile for `typeId` (one its editor starts blank): makes an untitled one. Resolves the page (in the
+   * editor, still open) and the new artifact's id, once it is checked as owned by nobody.
    */
-  const newFromHome = async (typeId, title) => {
-    const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('[data-testid=new-artifact]:not([disabled])')", ignore: [/favicon\.ico/] });
+  const newFromHome = async (typeId) => {
+    const page = await loadHome();
     assert.deepEqual(page.problems, []);
-    await clickOn(page, '[data-testid=new-artifact]');
-    assert.ok(await page.waitFor("!!document.querySelector('[data-testid=create-form]')", 10000), 'the dialog opened');
-    assert.equal(await page.evaluate(`!!document.querySelector('[data-testid=create-group-blank] [data-type-id=${typeId}]')`), true, `${typeId} is in the "start by hand" group`);
-    await clickOn(page, `[data-testid=create-type][data-type-id=${typeId}]`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-testid=create-type][data-type-id=${typeId}]')?.getAttribute('aria-checked') === 'true'`, 5000), `${typeId} is chosen`);
-    await clickOn(page, '[data-testid=create-form] input[name=title]');
-    await page.type(title);
-    await clickOn(page, '[data-testid=create-form] button[type=submit]');
+    await clickOn(page, `.oa-tile[data-type=${typeId}]`);
     assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate("location.href + ' ' + (document.querySelector('[role=alert]')?.textContent ?? '') + (document.querySelector('[data-testid=empty-artifact]') ? ' (empty state)' : '')")}`);
     const id = await page.evaluate("location.pathname.split('/')[2]");
     const record = ctx.daemon.store.require(id);
     assert.equal(record.type, typeId);
+    assert.match(record.title, /^Untitled /);
     assert.equal(record.owner, null);
     assert.equal(record.createdBy, null);
     assert.ok(record.root.startsWith(ctx.workspace), record.root);
@@ -141,16 +138,16 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     ctx.home = path.join(tmp, 'home');
     ctx.workspace = path.join(tmp, 'home-workspace');
     fs.mkdirSync(ctx.home, { recursive: true });
-    // The home page creates in the home workspace: here, not ~/OpenArtifact.
+    // The home page creates in the home workspace: here, not ~/OpenArtifacts.
     fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify({ homeWorkspace: ctx.workspace }));
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_TRUST_PROJECTS']) delete process.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_TRUST_PROJECTS']) delete process.env[name];
     const port = await freePort();
     Object.assign(process.env, {
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: path.join(tmp, 'types'),
-      OPEN_ARTIFACT_INSTALLED_TYPES: path.join(tmp, 'installed-types'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
-      OPEN_ARTIFACT_PORT: String(port),
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_INSTALLED_TYPES: path.join(tmp, 'installed-types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+      OPEN_ARTIFACTS_PORT: String(port),
     });
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
     ctx.daemon = await startDaemon({ port, idleMs: 0, quiet: true, browse: null });
@@ -163,30 +160,57 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('New → Docs makes a blank doc and opens its editor, owned by nobody', T, async () => {
-    const { page, root } = await newFromHome('docs', 'Meeting notes');
+  it('the Docs tile makes a blank doc and opens its editor, owned by nobody; the Design tile makes an empty design', T, async () => {
+    const { page, root } = await newFromHome('docs');
     try {
       assert.ok(fs.existsSync(path.join(root, 'doc', 'doc.json')), 'the doc has its starting files');
     } finally {
       await page.close();
     }
-    // Design is offered too, in the "make with an agent" group.
-    const home = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('[data-testid=new-artifact]:not([disabled])')", ignore: [/favicon\.ico/] });
+    // Design is made for an agent: empty, on the page that hands it over.
+    const home = await loadHome();
     try {
-      await clickOn(home, '[data-testid=new-artifact]');
-      assert.ok(await home.waitFor("!!document.querySelector('[data-testid=create-form]')", 10000));
-      assert.equal(await home.evaluate("!!document.querySelector('[data-testid=create-group-agent] [data-type-id=design]')"), true);
+      await clickOn(home, '.oa-tile[data-type=design]');
+      assert.ok(await home.waitFor("location.pathname.startsWith('/a/') && !!document.querySelector('[data-testid=empty-artifact]')", 30000), `not the empty state: ${await home.evaluate('location.href')}`);
+      const design = ctx.daemon.store.require(await home.evaluate("location.pathname.split('/')[2]"));
+      assert.equal(design.type, 'design');
+      assert.equal(design.owner, null);
+      assert.deepEqual(home.problems, []);
     } finally {
       await home.close();
     }
   });
 
+  it('the New button at the end of the tab row lists Folder, the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
+    const page = await loadHome();
+    try {
+      assert.deepEqual(page.problems, []);
+      await clickOn(page, '.oa-tabbar .oa-tools .oa-tool[aria-label=New]');
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-menu [role=menuitem]')", 10000), 'the New menu opens');
+      const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid ?? b.textContent.trim())");
+      const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tile[data-type]')].map(b => b.dataset.type)");
+      assert.deepEqual(items, ['new-folder', ...tiles, 'import-link'], 'the menu is Folder, the types, as the tiles are, then Import from link');
+      // Two rules: after Folder, and between the types and Import from link.
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 2);
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule')[1].nextElementSibling.dataset.testid"), 'import-link');
+      await clickOn(page, '.oa-menu [role=menuitem][data-type=sheets]');
+      assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate('location.href')}`);
+      const record = ctx.daemon.store.require(await page.evaluate("location.pathname.split('/')[2]"));
+      assert.equal(record.type, 'sheets');
+      assert.match(record.title, /^Untitled /);
+      assert.equal(record.owner, null);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   // The way out of this stage, in a browser with no agent at all: make a doc, write in it, comment and send that to the
   // agent; it is all still there after a reload; a session that takes the doc later gets the comment, once.
-  it('no agent: New → Docs, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
+  it('no agent: the Docs tile, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
     const words = 'The ferry leaves at nine.';
     const comment = 'Say when the last one leaves';
-    const { page, id, root } = await newFromHome('docs', 'Ferry notes');
+    const { page, id, root } = await newFromHome('docs');
     try {
       // Write a line in the blank doc.
       await clickInFrame(page, "document.querySelector('.doc-text p')");
@@ -227,21 +251,21 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     assert.match(waiting[0].text, /^\[Artifact (comment|edit request) sent to agent\]/);
     // Later, a session adopts the doc: its result carries the comment, once.
     const caller = { harness: 'e2e-agent', session: 'takes-the-doc', workspace: ctx.workspace };
-    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifact://artifact/${id}` }, caller);
+    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, caller);
     assert.equal(adopted.error, undefined, JSON.stringify(adopted.error));
     assert.equal(adopted.messages?.length, 1, JSON.stringify(adopted.messages));
-    assert.match(adopted.messages[0], /^\[Open Artifact\] The person made .* it is yours now/);
+    assert.match(adopted.messages[0], /^\[Open Artifacts\] The person made .* it is yours now/);
     assert.match(adopted.messages[0], /\n\[Artifact (comment|edit request) sent to agent\]/);
     assert.ok(adopted.messages[0].includes(comment), adopted.messages[0]);
     assert.equal(waitingFor(id).length, 0);
     assert.equal((await ctx.daemon.tools.call('Artifact', { action: 'list' }, caller)).messages, undefined, 'not a second time');
     // What it reads is what the person wrote.
-    const threads = await ctx.daemon.tools.call('ArtifactComments', { action: 'read', url: `open-artifact://artifact/${id}` }, caller);
+    const threads = await ctx.daemon.tools.call('ArtifactComments', { action: 'read', url: `open-artifacts://artifact/${id}` }, caller);
     assert.ok(JSON.stringify(threads).includes(comment), JSON.stringify(threads).slice(0, 400));
   });
 
-  it('New → Sheets: a cell typed in the blank sheet is still there after a reload', T, async () => {
-    const { page, id, root } = await newFromHome('sheets', 'Exit budget');
+  it('the Sheets tile: a cell typed in the blank sheet is still there after a reload', T, async () => {
+    const { page, id, root } = await newFromHome('sheets');
     const text = 'Ferry fares';
     const cell = "document.querySelector('[role=gridcell]')";
     try {
@@ -266,8 +290,8 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     assert.equal(ctx.daemon.store.require(id).owner, null, 'editing by hand made nobody its owner');
   });
 
-  it('New → Slides: a slide added to the blank deck is still there after a reload', T, async () => {
-    const { page, id, root } = await newFromHome('slides', 'Exit deck');
+  it('the Slides tile: a slide added to the blank deck is still there after a reload', T, async () => {
+    const { page, id, root } = await newFromHome('slides');
     const deckFile = path.join(root, 'project', 'deck.json');
     const order = () => JSON.parse(fs.readFileSync(deckFile, 'utf8')).order ?? [];
     try {
@@ -285,7 +309,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
     const slideFile = path.join(root, 'project', 'slides', `${order()[0]}.html`);
     assert.ok(fs.existsSync(slideFile), `${slideFile} was written`);
-    const again = await reopen(id, `document.querySelectorAll('[data-open-artifact-thumbs] [data-slide-index]').length === 1`);
+    const again = await reopen(id, `document.querySelectorAll('[data-open-artifacts-thumbs] [data-slide-index]').length === 1`);
     try {
       assert.equal(order().length, 1);
       assert.deepEqual(again.problems, []);
@@ -297,7 +321,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
 
   it('an empty whiteboard opens on the empty state; Start blank opens its editor, and a note added there is kept', T, async () => {
     // Made empty, as artifacts.create without blank makes one (what New did before for every type).
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type: 'whiteboard', title: 'Retro' }),
@@ -355,7 +379,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   });
 
   it('a blank Design System: its welcome page\'s Start by hand goes to the Colors section', T, async () => {
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type: 'design-system', title: 'Brand', blank: true }),
@@ -378,7 +402,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
 
   /** A blank doc made the way the home page makes one: owned by nobody. */
   const blankDoc = async (title) => {
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type: 'docs', title, blank: true }),
@@ -413,7 +437,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     assert.match(waiting[0].text, /Add a summary at the top/);
     // Later, an agent session adopts it: the adopt's result carries the message, and only it.
     const caller = { harness: 'e2e-agent', session: 'adopts-later', workspace: ctx.workspace };
-    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifact://artifact/${id}` }, caller);
+    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, caller);
     assert.equal(adopted.error, undefined, JSON.stringify(adopted.error));
     assert.equal(adopted.messages?.length, 1, JSON.stringify(adopted.messages));
     assert.match(adopted.messages[0], /The person made .* it is yours now/);
@@ -423,7 +447,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   });
 
   it('a blank dashboard with no agent: a picked file is listed by name, Build says it waits, and a session that adopts it gets the request', T, async () => {
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type: 'data', title: 'Sales', blank: true }),
@@ -463,7 +487,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     assert.equal(waiting.length, 1, 'Build sent one request, and it waits in the unowned inbox');
     assert.match(waiting[0].text, /Build this dashboard as a Scrollyteller from the file I imported: "sales\.csv" at \/_blob\/[0-9a-f]{32} \(CSV\)/);
     const caller = { harness: 'e2e-agent', session: 'builds-the-dashboard', workspace: ctx.workspace };
-    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifact://artifact/${id}` }, caller);
+    const adopted = await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, caller);
     assert.equal(adopted.error, undefined, JSON.stringify(adopted.error));
     assert.equal(adopted.messages?.length, 1, JSON.stringify(adopted.messages));
     assert.match(adopted.messages[0], /Build this dashboard as a Scrollyteller/);
@@ -499,7 +523,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   const PANE = "!!document.querySelector('aside form textarea')";
   /** An empty artifact of `type` made the way the home page's "Start with a prompt" makes one: owned by nobody. */
   const emptyOf = async (type, title) => {
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type, title }),
@@ -532,7 +556,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       const polled = await ctx.daemon.harnesses.pollWait({ ...ref, timeoutMs: 10000 });
       assert.equal(polled.messages.length, 1, JSON.stringify(polled.messages));
       assert.match(polled.messages[0].text, /The person picked this session/);
-      assert.match(polled.messages[0].text, /Release notes for version 2\n\nTake over artifact open-artifact:\/\/artifact\//);
+      assert.match(polled.messages[0].text, /Release notes for version 2\n\nTake over artifact open-artifacts:\/\/artifact\//);
       assert.deepEqual(ctx.daemon.store.require(id).owner, ref);
       assert.equal(waitingFor(id).length, 0);
       // The page says the session has it; the pane's log shows what the person said, not the whole prompt.
@@ -541,7 +565,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       const logged = await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')");
       assert.equal(logged, 'Release notes for version 2');
       // The session writes it (here: the type's starting files): the page takes the empty state's place by itself.
-      const started = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.blank`, {
+      const started = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.blank`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
         body: JSON.stringify({ id }),
@@ -579,7 +603,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       await page.type('A poster for the spring launch');
       await clickOn(page, '[data-testid=empty-hand-over-button]');
       assert.ok(await until(() => starts.length === 1, 10000), 'the app was not asked to start a session');
-      assert.match(starts[0].text, /^A poster for the spring launch\n\nTake over artifact open-artifact:\/\/artifact\//);
+      assert.match(starts[0].text, /^A poster for the spring launch\n\nTake over artifact open-artifacts:\/\/artifact\//);
       assert.equal(starts[0].artifact.id, id);
       // The new session owns it, and the page says so.
       assert.ok(await until(() => ctx.daemon.store.require(id).owner?.session === 'started-1', 10000), JSON.stringify(ctx.daemon.store.require(id).owner));
@@ -716,7 +740,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // One argument list, never a shell: the model, the title and, after `--`, what the person said with the prompt.
       const args = app.args();
       assert.deepEqual(args.slice(0, 4), ['new-conversation', '--model=pro', '--title=Launcher poster', '--']);
-      assert.match(args[4], /^- a poster, started from a command\n\nTake over artifact open-artifact:\/\/artifact\//);
+      assert.match(args[4], /^- a poster, started from a command\n\nTake over artifact open-artifacts:\/\/artifact\//);
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned]')", 10000), 'the page does not say a session has it');
       assert.deepEqual(page.problems, []);
     } finally {
@@ -794,8 +818,8 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
         `else process.exit(2);\n`,
       { mode: 0o755 },
     );
-    const had = process.env.OPEN_ARTIFACT_PASEO;
-    process.env.OPEN_ARTIFACT_PASEO = script;
+    const had = process.env.OPEN_ARTIFACTS_PASEO;
+    process.env.OPEN_ARTIFACTS_PASEO = script;
     const id = await emptyOf('design', 'Paseo poster');
     const SESSION = "document.querySelector('[data-testid=empty-hand-over-session]')";
     const MODEL = "document.querySelector('[data-testid=empty-hand-over-model]')";
@@ -821,14 +845,14 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       const args = JSON.parse(fs.readFileSync(ran, 'utf8'));
       assert.deepEqual(args.slice(0, 7), ['run', '--no-wait', '--json', '--provider=claude', '--model=claude-opus-5-5', '--thinking=high', `--cwd=${ctx.daemon.store.require(id).root}`]);
       assert.deepEqual(args.slice(7, 9), ['--title=Paseo poster', '--']);
-      assert.match(args[9], /^- a poster, started in Paseo\n\nTake over artifact open-artifact:\/\/artifact\//);
+      assert.match(args[9], /^- a poster, started in Paseo\n\nTake over artifact open-artifacts:\/\/artifact\//);
       // Paseo says no session id: the new session takes the artifact over itself.
       assert.equal(ctx.daemon.store.require(id).owner, null);
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
-      if (had === undefined) delete process.env.OPEN_ARTIFACT_PASEO;
-      else process.env.OPEN_ARTIFACT_PASEO = had;
+      if (had === undefined) delete process.env.OPEN_ARTIFACTS_PASEO;
+      else process.env.OPEN_ARTIFACTS_PASEO = had;
     }
   });
 
@@ -876,7 +900,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // the empty artifact's prompt.
       const args = app.args();
       assert.deepEqual(args.slice(0, 3), ['new-conversation', '--title=Pane poster', '--']);
-      assert.match(args[3], /^A poster for the spring sale\n\nTake over artifact open-artifact:\/\/artifact\//);
+      assert.match(args[3], /^A poster for the spring sale\n\nTake over artifact open-artifacts:\/\/artifact\//);
       // The page says the session has it; the pane's picker stays, on that session now (the app can start another).
       assert.ok(await empty.waitFor(`!!document.querySelector('[data-testid=empty-artifact][data-owned]') && ${SESSION}?.value === 'stay'`, 10000), 'the page does not say a session has it');
       assert.equal(await empty.evaluate(`${SESSION}.options[0].textContent`), 'Pane Launcher · current session');
@@ -915,7 +939,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The app's command line got the session and one message: the artifact is theirs, and how to take it over.
       const args = JSON.parse(fs.readFileSync(ran, 'utf8'));
       assert.deepEqual(args.slice(0, 2), ['send-message', 'conv-earlier']);
-      assert.match(args[2], /^Open Artifact: the person handed you an artifact from its page\. Take over artifact open-artifact:\/\/artifact\/.*the messages sent from its page, then read it before you change it\./);
+      assert.match(args[2], /^Open Artifacts: the person handed you an artifact from its page\. Take over artifact open-artifacts:\/\/artifact\/.*the messages sent from its page, then read it before you change it\./);
       // What the person wrote waits in that session's inbox, for the turn that was started; nothing waits for nobody.
       const waiting = ctx.daemon.inbox.peek('e2e-nudgy:conv-earlier').filter((m) => m.artifactId === id);
       assert.equal(waiting.length, 1, JSON.stringify(waiting));
@@ -938,7 +962,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     const takes = { harness: 'e2e-agent', session: 'takes-it', workspace: ctx.workspace };
     const hasKey = ctx.daemon.harnesses.pollAttach(has).key;
     const takesKey = ctx.daemon.harnesses.pollAttach(takes).key;
-    const assigned = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.assign`, {
+    const assigned = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.assign`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ id, session: hasKey }),
@@ -977,7 +1001,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.ok(await until(() => ctx.daemon.store.require(id).owner?.session === 'launched-by-move', 15000), JSON.stringify(ctx.daemon.store.require(id).owner));
       const args = app.args();
       assert.deepEqual(args.slice(0, 3), ['new-conversation', '--title=Passed along', '--']);
-      assert.match(args[3], /^Take over artifact open-artifact:\/\/artifact\/.*then read it before you change it\./);
+      assert.match(args[3], /^Take over artifact open-artifacts:\/\/artifact\/.*then read it before you change it\./);
       assert.ok(await page.waitFor(`${SESSION}?.value === 'stay' && ${OPTIONS}.startsWith('Move Launcher · current session')`, 10000), await page.evaluate(OPTIONS));
       assert.deepEqual(page.problems, []);
     } finally {
@@ -1026,7 +1050,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   it('the owner session is away: the message waits, and shows as delivered once the session takes it', T, async () => {
     const id = await blankDoc('Away');
     const owner = { harness: 'e2e-agent', session: 'away-now', workspace: ctx.workspace };
-    await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifact://artifact/${id}` }, owner);
+    await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, owner);
     const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}?ask=1`, { ready: "!!document.querySelector('aside form textarea')", ignore: [/favicon\.ico/] });
     try {
       await sendFromPane(page, 'Add a summary at the top');
@@ -1044,7 +1068,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   });
 
   it('an empty design shows no Start blank: an agent builds it from what the person says it should be', T, async () => {
-    const made = await fetch(`${ctx.daemon.origin}/api/open-artifact.artifacts.create`, {
+    const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ctx.daemon.origin },
       body: JSON.stringify({ type: 'design', title: 'Landing' }),
@@ -1055,24 +1079,24 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The prompt alone tells the agent to ask what it should be: a pasted one with no subject is not a dead end.
       const PROMPT = "document.querySelector('[data-testid=empty-artifact-prompt]').value";
       const bare = await page.evaluate(PROMPT);
-      assert.match(bare, /^Take over artifact open-artifact:\/\/artifact\//);
+      assert.match(bare, /^Take over artifact open-artifacts:\/\/artifact\//);
       assert.match(bare, /ask the person in one short question what it should be, and build it once they answer\. /);
       // It ends telling an agent on another home (a development app's own) not to adopt the folder.
-      assert.match(bare, /If adopt answers that there is no such artifact, your Open Artifact uses another home than the app this message came from: do not adopt its folder/);
+      assert.match(bare, /If adopt answers that there is no such artifact, your Open Artifacts uses another home than the app this message came from: do not adopt its folder/);
       // Such an agent: the command line on a home of its own, with a daemon of its own, adopts what the prompt names.
       // It is told the artifact is another home's; nothing is made there, and the folder is left as the app made it.
-      const url = /^Take over artifact (open-artifact:\/\/artifact\/\S+)/.exec(bare)[1];
+      const url = /^Take over artifact (open-artifacts:\/\/artifact\/\S+)/.exec(bare)[1];
       const root = ctx.daemon.store.require(made.id).root;
       const marker = fs.readFileSync(path.join(root, '.artifact.json'), 'utf8');
       const other = path.join(tmpDir('home-new-other'), 'home');
       fs.mkdirSync(other, { recursive: true });
-      const otherEnv = { ...process.env, OPEN_ARTIFACT_HOME: other, OPEN_ARTIFACT_PORT: String(await freePort()), OPEN_ARTIFACT_HOME_WORKSPACE: path.join(other, 'workspace') };
+      const otherEnv = { ...process.env, OPEN_ARTIFACTS_HOME: other, OPEN_ARTIFACTS_PORT: String(await freePort()), OPEN_ARTIFACTS_HOME_WORKSPACE: path.join(other, 'workspace') };
       const oa = (...args) => spawnSync(process.execPath, [CLI, ...args], { env: otherEnv, encoding: 'utf8', timeout: 60000 });
       try {
         const adopted = oa('artifact', JSON.stringify({ action: 'adopt', url }), '--session', 'elsewhere');
         const answer = JSON.parse(adopted.stdout || adopted.stderr);
         assert.equal(answer.error?.code, 'not_found', adopted.stdout + adopted.stderr);
-        assert.match(answer.error.message, /the Open Artifact app it came from uses another home/);
+        assert.match(answer.error.message, /the Open Artifacts app it came from uses another home/);
         assert.match(answer.error.fix, /Do not adopt the artifact's folder/);
         assert.deepEqual(JSON.parse(oa('artifact', JSON.stringify({ action: 'list' }), '--session', 'elsewhere').stdout).artifacts ?? [], []);
         assert.equal(fs.readFileSync(path.join(root, '.artifact.json'), 'utf8'), marker, 'the folder keeps the app\'s marker');

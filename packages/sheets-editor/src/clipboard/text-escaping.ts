@@ -1,4 +1,4 @@
-import type { DecimalSignName } from '@open-artifact/sheets-core';
+import type { DecimalSignName } from '@openartifactsai/sheets-core';
 import type { CellOnShow } from '../model/workbook.ts';
 import type { ShownCell } from '../grid/formulas-shown.ts';
 import { cellValueOf } from '../model/cell-values.ts';

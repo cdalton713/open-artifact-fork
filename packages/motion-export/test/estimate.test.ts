@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError } from '../src/errors.ts';
 import { gifProbeTimes, gifSeconds, probeFrames, videoSeconds } from '../src/estimate.ts';
 import { createGifEstimator, gifMeasureOf } from '../src/gif/estimator.ts';

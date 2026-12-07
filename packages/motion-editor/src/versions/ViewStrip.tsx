@@ -1,9 +1,9 @@
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type WheelEvent } from 'react';
 import { Grid2x2, LoaderCircle, Plus, RectangleHorizontal } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { Menu, MenuItem, MenuSeparator, Tooltip } from '@open-artifact/ui';
-import { FILM_SHAPES, filmViewKey, sameFilmView, shapeIdOfSize, type FilmShape, type FilmShapeId, type FilmViewTile } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { Menu, MenuItem, MenuSeparator, Tooltip } from '@openartifactsai/ui';
+import { FILM_SHAPES, filmViewKey, sameFilmView, shapeIdOfSize, type FilmShape, type FilmShapeId, type FilmViewTile } from '@openartifactsai/motion-core';
 import { coolView, warmView } from '../ratios/warm.ts';
 import { addBlocked, askBlocked, askDifferentVersion, askRatios, askThreeVersions, deleteVersion, duplicateVersion } from './actions.ts';
 import { showView } from './lens.ts';

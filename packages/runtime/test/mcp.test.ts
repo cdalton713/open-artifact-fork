@@ -72,7 +72,7 @@ test('only the owner gets mcp', async () => {
 
 test('the Shell broker carries mcp, its timeout and its signal', async () => {
   assert.deepEqual([...BROKERED_METHODS.mcp].sort(), ['callTool', 'listTools']);
-  const posted: { openArtifact: string; id?: string; cap?: string; method?: string; args?: unknown[] }[] = [];
+  const posted: { openArtifacts: string; id?: string; cap?: string; method?: string; args?: unknown[] }[] = [];
   const handlers: ((event: MessageEvent) => void)[] = [];
   const parent = { postMessage: (message: (typeof posted)[number]) => posted.push(message) } as unknown as Window;
   const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -88,16 +88,16 @@ test('the Shell broker carries mcp, its timeout and its signal', async () => {
     };
     const pendingNs = provider.get('mcp') as Promise<McpCapability | null>;
     await new Promise((done) => setTimeout(done, 0));
-    answer({ openArtifact: 'cap_grant', cap: 'mcp', ok: true, gen: 0 });
+    answer({ openArtifacts: 'cap_grant', cap: 'mcp', ok: true, gen: 0 });
     const mcp = (await pendingNs)!;
     const call = mcp.callTool('files', 'read', { a: 1 }, { timeoutMs: 1000 });
-    const sent = posted.find((m) => m.openArtifact === 'cap')!;
+    const sent = posted.find((m) => m.openArtifacts === 'cap')!;
     assert.deepEqual([sent.cap, sent.method, sent.args], ['mcp', 'callTool', ['files', 'read', { a: 1 }, { timeoutMs: 1000 }]]);
-    answer({ openArtifact: 'cap_r', id: sent.id, error: { code: 'needs_reauth', message: 'log in again', retryable: false } });
+    answer({ openArtifacts: 'cap_r', id: sent.id, error: { code: 'needs_reauth', message: 'log in again', retryable: false } });
     await assert.rejects(call, (e: unknown) => isArtifactError(e, 'needs_reauth'));
     const controller = new AbortController();
     const cut = mcp.callTool('files', 'read', {}, { signal: controller.signal });
-    const second = posted.filter((m) => m.openArtifact === 'cap')[1]!;
+    const second = posted.filter((m) => m.openArtifacts === 'cap')[1]!;
     assert.equal((second.args as unknown[]).length, 3);
     controller.abort(new Error('gone'));
     await assert.rejects(cut, /gone/);

@@ -1,7 +1,7 @@
 /**
  * Doctor's checks of where artifacts go (`doctor-location.ts`): the location in effect and who chose it, whether an
- * app that keeps its agent to the working folder was told it may write the Open Artifact folder, a project's settings
- * file and what of it is not used, entries for projects that are gone, and the Open Artifact folder itself.
+ * app that keeps its agent to the working folder was told it may write the Open Artifacts folder, a project's settings
+ * file and what of it is not used, entries for projects that are gone, and the Open Artifacts folder itself.
  */
 import { TEST_HOME, tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
@@ -10,13 +10,13 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, test } from 'node:test';
-import { PROJECT_SETTINGS_FILE } from '@open-artifact/protocol';
+import { PROJECT_SETTINGS_FILE } from '@openartifactsai/protocol';
 import { runDoctor, type DoctorFinding, type DoctorReport } from '../src/doctor.ts';
 import { LOCATION_CHECKS } from '../src/doctor-location.ts';
 import { files } from '../src/paths.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
-const HOME_WS = process.env.OPEN_ARTIFACT_HOME_WORKSPACE!;
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
+const HOME_WS = process.env.OPEN_ARTIFACTS_HOME_WORKSPACE!;
 
 function repo(): string {
   const dir = tempDir('oa-doctor-repo-');
@@ -48,12 +48,12 @@ const wellFormed = (report: DoctorReport): void => {
 
 beforeEach(() => rmSync(files.settings(), { force: true }));
 
-test('with nothing set: the Open Artifact folder for an app without a profile, the workspace for one that keeps to it', async () => {
+test('with nothing set: the Open Artifacts folder for an app without a profile, the workspace for one that keeps to it', async () => {
   const top = repo();
   let report = await doctor({ workspace: top });
   assert.equal(report.ok, true);
   assert.deepEqual(report.counts, { ok: 3, warn: 0, fail: 0, 'n/a': 0 });
-  assert.equal(one(report, 'home-workspace').message, `Open Artifact folder ${HOME_WS}`);
+  assert.equal(one(report, 'home-workspace').message, `Open Artifacts folder ${HOME_WS}`);
   const where = one(report, 'artifacts-location');
   assert.equal(where.status, 'ok');
   assert.ok(where.message.includes(`an app without a profile in ${top}`));
@@ -142,7 +142,7 @@ test("a project's settings file: what it sets, what of it is not used, and the p
   let found = one(report, 'project-settings');
   assert.equal(found.status, 'warn');
   assert.match(found.message, /artifactsLocation workspace; not used: artifactsDir, trustedProjects, cloud/);
-  assert.match(found.fix!, /open-artifact config set/);
+  assert.match(found.fix!, /open-artifacts config set/);
   wellFormed(report);
 
   projectFile(top, '[1, 2');
@@ -184,7 +184,7 @@ test('entries for projects that are gone, or named by something that is no folde
   assert.match(one(await doctor({}), 'settings-projects').message, /is not an object/);
 });
 
-test('the Open Artifact folder: not made yet is fine, a file or a folder that cannot be written fails', async (t) => {
+test('the Open Artifacts folder: not made yet is fine, a file or a folder that cannot be written fails', async (t) => {
   const parent = tempDir('oa-doctor-homews-');
   userSettings({ homeWorkspace: join(parent, 'not', 'yet') });
   let report = await doctor({});
@@ -208,7 +208,7 @@ test('the Open Artifact folder: not made yet is fine, a file or a folder that ca
     const found = one(report, 'home-workspace');
     assert.equal(found.status, 'fail');
     assert.match(found.message, /is not writable/);
-    assert.match(found.fix!, /open-artifact config set homeWorkspace/);
+    assert.match(found.fix!, /open-artifacts config set homeWorkspace/);
     userSettings({ homeWorkspace: join(locked, 'inside') });
     assert.match(one(await doctor({}), 'home-workspace').message, /cannot be made/);
   } finally {
@@ -220,7 +220,7 @@ test('a daemon confined to workspaces: the workspace, whatever is set, and no pr
   const top = repo();
   projectFile(top, JSON.stringify({ artifactsLocation: 'home' }));
   userSettings({ artifactsLocation: 'home' });
-  const report = await doctor({ workspace: top, harness: 'claude-code', env: { OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY: '1' } });
+  const report = await doctor({ workspace: top, harness: 'claude-code', env: { OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY: '1' } });
   const where = one(report, 'artifacts-location');
   assert.equal(where.status, 'ok');
   assert.match(where.message, /keeps new artifacts in its workspace, under artifacts\/: this daemon is confined to workspaces/);
@@ -232,7 +232,7 @@ test('the command line: doctor answers for the folder it runs in, or --workspace
   projectFile(top, JSON.stringify({ artifactsLocation: 'workspace', nope: 1 }));
   const run = (args: string[], cwd: string): Promise<{ status: number | null; stdout: string }> =>
     new Promise((done) => {
-      const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...NO_APP_SETTINGS, OPEN_ARTIFACT_HOME: TEST_HOME } });
+      const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...NO_APP_SETTINGS, OPEN_ARTIFACTS_HOME: TEST_HOME } });
       let stdout = '';
       child.stdout.on('data', (chunk) => (stdout += chunk));
       child.on('close', (status) => done({ status, stdout }));

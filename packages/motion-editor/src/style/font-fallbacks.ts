@@ -1,5 +1,5 @@
-import { toast } from '@open-artifact/ui';
-import { MAX_FONT_CARD_ROWS, REFACED_MODULE, describeFontFallbacks, readRefacedSlotValues } from '@open-artifact/motion-core';
+import { toast } from '@openartifactsai/ui';
+import { MAX_FONT_CARD_ROWS, REFACED_MODULE, describeFontFallbacks, readRefacedSlotValues } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { fallbacksToTell, standInName } from './font-rows.ts';
 import { canWrite, recordText } from './record-io.ts';

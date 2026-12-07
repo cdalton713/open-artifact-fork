@@ -23,8 +23,8 @@
   // test can do it without a native file picker.
   (async () => {
     const status = document.getElementById('status');
-    const assets = await window.openArtifact.use('assets');
-    const downloads = await window.openArtifact.use('downloads');
+    const assets = await window.openArtifacts.use('assets');
+    const downloads = await window.openArtifacts.use('downloads');
     if (!assets || !downloads) { status.textContent = 'missing'; return; }
     const render = async () => {
       const { assets: list } = await assets.list();

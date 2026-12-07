@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Publishes the built skill (`skills/open-artifact/`, its vendored daemon included) to the repository the Skills CLI
- * installs it from (default `JimLiu/open-artifact-skills`):
+ * Publishes the built skill (`skills/open-artifacts/`, its vendored daemon included) to the repository the Skills CLI
+ * installs it from (default `openartifactsai/open-artifacts-skills`):
  *
- *   npx skills add JimLiu/open-artifact-skills -g
+ *   npx skills add openartifactsai/open-artifacts-skills -g
  *
  * The repository holds `README.md` (from `skills/README.md`), `LICENSE`, `NOTICE` and the skill at
- * `skills/open-artifact/`. The skill is not at the root: for a root SKILL.md the Skills CLI's snapshot install keeps
+ * `skills/open-artifacts/`. The skill is not at the root: for a root SKILL.md the Skills CLI's snapshot install keeps
  * that one file and drops `vendor/`. Each release commits the build and tags it `v<version>`.
  *
  *   node scripts/publish-skills-repo.mjs [--version x.y.z] [--build] [--dry-run] [--repo owner/name] [--branch main]
@@ -37,10 +37,10 @@ const arg = (name) => {
 };
 const log = (line) => console.log(`publish-skills-repo: ${line}`);
 
-const targetRepo = arg('repo') || process.env.SKILLS_REPO || 'JimLiu/open-artifact-skills';
+const targetRepo = arg('repo') || process.env.SKILLS_REPO || 'openartifactsai/open-artifacts-skills';
 const branch = arg('branch') || 'main';
 const dryRun = args.includes('--dry-run');
-const defaultSkill = join(repoRoot, 'skills', 'open-artifact');
+const defaultSkill = join(repoRoot, 'skills', 'open-artifacts');
 const skillDir = resolve(arg('from') || defaultSkill);
 const deployKey = process.env.SKILLS_DEPLOY_KEY || '';
 const token = process.env.SKILLS_REPO_TOKEN || '';
@@ -54,11 +54,11 @@ const remoteUrl =
 
 if (args.includes('--build') || !existsSync(join(skillDir, 'vendor', 'runtime.json'))) {
   if (arg('from')) throw new Error(`no built skill in ${skillDir}`);
-  log('building skills/open-artifact...');
+  log('building skills/open-artifacts...');
   const run = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'build-skill.mjs')], { stdio: 'inherit' });
   if (run.status !== 0) throw new Error('build-skill.mjs failed');
 }
-for (const file of ['SKILL.md', 'scripts/open-artifact.mjs', 'vendor/open-artifact.mjs', 'vendor/runtime.json']) {
+for (const file of ['SKILL.md', 'scripts/open-artifacts.mjs', 'vendor/open-artifacts.mjs', 'vendor/runtime.json']) {
   if (!existsSync(join(skillDir, file))) throw new Error(`missing skill file: ${join(skillDir, file)}`);
 }
 if (skillDir === defaultSkill) assertSkillVendorComplete(skillDir, { repo: repoRoot, label: 'publish-skills-repo' });
@@ -71,7 +71,7 @@ if (built !== version) {
 }
 const tag = `v${version}`;
 
-const scratch = mkdtempSync(join(tmpdir(), 'open-artifact-skills-'));
+const scratch = mkdtempSync(join(tmpdir(), 'open-artifacts-skills-'));
 const work = join(scratch, 'repo');
 const env = { ...process.env };
 const hide = (text) => (token ? String(text).replaceAll(token, '***') : String(text));
@@ -106,7 +106,7 @@ try {
     cpSync(from, join(work, file));
   }
   mkdirSync(join(work, 'skills'));
-  cpSync(skillDir, join(work, 'skills', 'open-artifact'), { recursive: true, filter: skip });
+  cpSync(skillDir, join(work, 'skills', 'open-artifacts'), { recursive: true, filter: skip });
 
   git(['add', '-A'], work);
   const status = git(['status', '--porcelain'], work).stdout.trim();

@@ -2,8 +2,8 @@
  * Comments on the doc: threads on words, cells and paragraphs, drawn beside the text or listed all together; replies,
  * reactions, @mentions (the agent's takes the thread to it), links to a thread, and their keys and toolbar buttons.
  */
-import { watchAgentStatus } from '@open-artifact/editor-kit';
-import type { Peer } from '@open-artifact/runtime';
+import { watchAgentStatus } from '@openartifactsai/editor-kit';
+import type { Peer } from '@openartifactsai/runtime';
 import { MessageSquarePlus, SmilePlus } from 'lucide-react';
 import { provideAction } from '../app/actions.ts';
 import { provideSelectionAction } from '../app/selection-actions.ts';
@@ -16,7 +16,7 @@ import { provideSuggestionReply } from '../suggest/reply.ts';
 import { commentOnSelection, commentOnSuggestion, revealThread, selectionCommentable } from './actions.ts';
 import { CommentsButton } from './CommentsButton.tsx';
 import { commentsPlugin, rangeAt } from './plugin.ts';
-import { CommentsRail } from './Rail.tsx';
+import { CommentsMargin, CommentsRail } from './Rail.tsx';
 import { SelectionReactionPicker } from './Reactions.tsx';
 import { startReads } from './reads.ts';
 import { RefusedDrafts } from './RefusedDrafts.tsx';
@@ -28,6 +28,7 @@ addEditorExtension({ plugins: () => [commentsPlugin()] });
 
 fillSlot('topBar', 'comments', CommentsButton, 30);
 fillSlot('rail', 'comments', CommentsRail, 10);
+fillSlot('margin', 'comments', CommentsMargin, 10);
 fillSlot('overlay', 'comment-reaction-picker', SelectionReactionPicker);
 fillSlot('float', 'refused-comments', RefusedDrafts, 40);
 

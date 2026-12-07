@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { legacyEnvName } from '../packages/harness-kit/src/legacy.ts';
 import { DEFAULT_HOME, expandHome, resolveProfile } from '../apps/desktop/src/profile.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,17 +14,18 @@ const log = (line) => console.log(`[desktop:dev] ${line}`);
 
 /**
  * The profile the launcher runs: `<repo>/.desktop-dev` on port 4890 by default, or with `--shared-home` the person's
- * own home (`~/.agents/open-artifact`) and whatever daemon serves it, named explicitly so a parent's
- * `OPEN_ARTIFACT_HOME` cannot point the app elsewhere.
+ * own home (`~/.agents/open-artifacts`, found where it is now: `findHome`, harness-kit's `resolveHome` unless a test
+ * passes its own) and whatever daemon serves it, named explicitly so a parent's `OPEN_ARTIFACTS_HOME` cannot point the
+ * app elsewhere.
  */
-export function developmentProfile(argv = []) {
+export function developmentProfile(argv = [], { findHome } = {}) {
   for (const name of ['home', 'port']) {
     const at = argv.lastIndexOf(`--${name}`);
     if (at >= 0 && (!argv[at + 1] || argv[at + 1].startsWith('--'))) throw new Error(`--${name} needs a value`);
   }
   const defaults = argv.includes('--shared-home') ? ['--home', expandHome(DEFAULT_HOME)] : ['--home', join(ROOT, '.desktop-dev'), '--port', '4890'];
   const args = [...defaults, ...argv];
-  const profile = resolveProfile({ argv: args, env: {} });
+  const profile = resolveProfile({ argv: args, env: {}, ...(findHome ? { findHome } : {}) });
   if (profile.problems.length) throw new Error(profile.problems.join('\n'));
   return { ...profile, args };
 }
@@ -37,7 +39,7 @@ export function changeKind(path) {
   if (/^packages\/(ui|library-page)\/src\//.test(path)) return null;
   if (/^packages\/[^/]+\/(src\/|bin\/|generated\/|package\.json$|vite[^/]*\.[cm]?ts$|[^/]+\.html$)/.test(path)) return 'runtime';
   if (/^artifact-types\/[^/]+\/(?!scripts\/)/.test(path)) return 'runtime';
-  if (/^skills\/open-artifact\/reference\//.test(path) || /^scripts\/(build|build-skill|vendor-types)\.mjs$/.test(path)) return 'runtime';
+  if (/^skills\/open-artifacts\/reference\//.test(path) || /^scripts\/(build|build-skill|vendor-types)\.mjs$/.test(path)) return 'runtime';
   return null;
 }
 
@@ -59,11 +61,25 @@ export function lockProfile(home) {
 }
 
 /**
- * What a change rebuilds: with `--shared-home`, a runtime change after the first build rebuilds Desktop only (the
- * daemon your agents use never runs this checkout's runtime), so other edits do not cost a full runtime build.
+ * Whether `path` is the command line's own source (`packages/daemon/`), which Desktop runs from the runtime it carries
+ * (`service.ts` `runCli`: Agent plugins' `agents …`, the runtime's `runtime status`), whatever the daemon is.
  */
-export function sharedRuntimeChange(kind, { sharedHome, runtimeBuilt }) {
+export function desktopRunsChange(path) {
+  return /^packages\/daemon\//.test(path.split(sep).join('/'));
+}
+
+/**
+ * What a change rebuilds: with `--shared-home`, a runtime change after the first build rebuilds Desktop only (the
+ * daemon your agents use never runs this checkout's runtime), so other edits do not cost a full runtime build. A change
+ * to the command line's own source (`commandLine`, {@link desktopRunsChange}) still rebuilds the runtime Desktop
+ * carries, since Desktop runs that command line itself.
+ */
+export function sharedRuntimeChange(kind, { sharedHome, runtimeBuilt, commandLine = false }) {
   if (kind !== 'runtime' || !sharedHome || !runtimeBuilt) return kind;
+  if (commandLine) {
+    log('Shared home: the command line Desktop runs (Agent plugins, runtime status) changed; rebuilding the runtime it carries, not the daemon your agents use.');
+    return 'runtime';
+  }
   log('Shared home: runtime changes do not reach the daemon your agents use; rebuilding Desktop only.');
   return 'desktop';
 }
@@ -83,7 +99,7 @@ export async function runDesktop(argv) {
     console.log(
       'Usage: npm run desktop -- [--home <dir>] [--port <n>] [--shared-home] [Electron app options]\n\n' +
         'Defaults: <repo>/.desktop-dev, port 4890. React/CSS updates in place; main/preload/runtime changes rebuild and restart.\n' +
-        '--shared-home: your own library (~/.agents/open-artifact) and the daemon your agents use; it is never stopped,\n' +
+        '--shared-home: your own library (~/.agents/open-artifacts) and the daemon your agents use; it is never stopped,\n' +
         'replaced or pinned, so runtime changes reach only a non-shared profile.',
     );
     return;
@@ -101,6 +117,8 @@ export async function runDesktop(argv) {
   let pending = null;
   let runtimeDirty = true;
   let runtimeBuilt = false;
+  // The command line's own source changed since the runtime was last built (see `desktopRunsChange`).
+  let commandLine = false;
   let timer;
   let stopping = false;
 
@@ -135,12 +153,15 @@ export async function runDesktop(argv) {
     abort.signal.throwIfAborted();
     const binary = createRequire(join(APP, 'package.json'))('electron');
     // A shared home's daemon is the person's: a daemon this run starts for it keeps their runtime updates.
-    const env = { ...process.env, OA_DESKTOP_RENDERER_URL: `${vite.resolvedUrls.local[0]}dev.html`, ...(profile.sharedHome ? {} : { OPEN_ARTIFACT_RUNTIME_UPDATE: 'off' }) };
-    if (profile.sharedHome) delete env.OPEN_ARTIFACT_RUNTIME_UPDATE;
+    const env = { ...process.env, OA_DESKTOP_RENDERER_URL: `${vite.resolvedUrls.local[0]}dev.html`, ...(profile.sharedHome ? {} : { OPEN_ARTIFACTS_RUNTIME_UPDATE: 'off' }) };
+    if (profile.sharedHome) for (const name of ['OPEN_ARTIFACTS_RUNTIME_UPDATE', legacyEnvName('OPEN_ARTIFACTS_RUNTIME_UPDATE')]) delete env[name];
     // Parent agent/plugin runtime paths must not override this checkout's bundled runtime.
-    for (const name of Object.keys(env)) if (name.startsWith('OPEN_ARTIFACT_') && /_(BIN|DIR|URL)$/.test(name)) delete env[name];
-    delete env.OPEN_ARTIFACT_BUILTIN_TYPES;
-    delete env.OPEN_ARTIFACT_HARNESS_PROFILES;
+    // By their names before 0.23 too (OPEN_ARTIFACT_*), which the app's daemon would take for the new ones.
+    for (const name of Object.keys(env)) if (/^OPEN_ARTIFACTS?_/.test(name) && /_(BIN|DIR|URL)$/.test(name)) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_HARNESS_PROFILES']) {
+      delete env[name];
+      delete env[legacyEnvName(name)];
+    }
     delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(binary, [APP, ...profile.args], { env, stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
     const instance = { child, expected: false, ended: false, quitting: null, exited: null, ready: null };
@@ -196,8 +217,9 @@ export async function runDesktop(argv) {
 
   async function rebuild(kind) {
     // A shared home's daemon never runs this checkout's runtime: after the first build, its inputs only matter to
-    // Desktop's own bundle (which compiles harness-kit, protocol and library-page from their sources).
-    kind = sharedRuntimeChange(kind, { sharedHome: profile.sharedHome, runtimeBuilt });
+    // Desktop's own bundle (which compiles harness-kit, protocol and library-page from their sources), and to the
+    // command line Desktop runs itself, which is rebuilt when its own source changed.
+    kind = sharedRuntimeChange(kind, { sharedHome: profile.sharedHome, runtimeBuilt, commandLine });
     if (kind === 'runtime') runtimeDirty = true;
     kind = runtimeDirty ? 'runtime' : kind;
     log(`Building ${kind === 'runtime' ? 'the local runtime and Desktop' : 'Desktop'}…`);
@@ -222,6 +244,7 @@ export async function runDesktop(argv) {
       if (!profile.sharedHome) pinDevelopmentRuntime(profile.home, JSON.parse(readFileSync(join(ROOT, 'packages/daemon/package.json'), 'utf8')).version);
       runtimeDirty = false;
       runtimeBuilt = true;
+      commandLine = false;
     }
     await launch();
     log('Ready. React/CSS: hot update; main/preload: restart; runtime: rebuild and restart. Ctrl+C to stop.');
@@ -265,13 +288,14 @@ export async function runDesktop(argv) {
         : `Profile: ${profile.home}; daemon port: ${profile.port}; renderer: ${vite.resolvedUrls.local[0]}dev.html`,
     );
     let initialized = false;
-    vite.watcher.add(['packages', 'artifact-types', 'scripts', 'apps/desktop/src', 'apps/desktop/scripts', 'apps/desktop/build.ts', 'skills/open-artifact/reference'].map((path) => join(ROOT, path)));
+    vite.watcher.add(['packages', 'artifact-types', 'scripts', 'apps/desktop/src', 'apps/desktop/scripts', 'apps/desktop/build.ts', 'skills/open-artifacts/reference'].map((path) => join(ROOT, path)));
     vite.watcher.on('all', (event, file) => {
       if (!['add', 'change', 'unlink'].includes(event) || abort.signal.aborted) return;
       const path = relative(ROOT, file);
       const kind = changeKind(path);
       if (!kind) return;
       log(`Changed ${path}`);
+      if (kind === 'runtime' && desktopRunsChange(path)) commandLine = true;
       pending = pending === 'runtime' || kind === 'runtime' ? 'runtime' : 'desktop';
       clearTimeout(timer);
       if (initialized) timer = setTimeout(() => { worker = worker.then(drain); }, 250);

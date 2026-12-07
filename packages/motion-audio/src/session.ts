@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds, ScoreMaster } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds, ScoreMaster } from '@openartifactsai/motion-core';
 import { createBandMix } from './band-mix.ts';
 import type { BandMix } from './band-mix.ts';
 import type { BandPlan } from './band-plan.ts';

@@ -1,4 +1,4 @@
-import type { StockKind } from '@open-artifact/sheets-core/stock-charts';
+import type { StockKind } from '@openartifactsai/sheets-core/stock-charts';
 import type { ChartCell, ChartInputs, ChartRow } from '../chart-frame/messages.ts';
 
 // Which kinds of chart suit which cells, and so which kinds the page can swap a chart to by itself, with no agent.

@@ -57,7 +57,7 @@ export function githubProvider(config: GithubConfig, fetcher: typeof fetch, endp
         const tokens = await fetchJson(fetcher, `${web}/login/oauth/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form.toString() });
         const accessToken = stringField(tokens, 'access_token');
         if (!accessToken) throw new Error(`no access token (${stringField(tokens, 'error') ?? 'unknown error'})`);
-        const headers = { authorization: `Bearer ${accessToken}`, accept: 'application/vnd.github+json', 'user-agent': 'open-artifact-host' };
+        const headers = { authorization: `Bearer ${accessToken}`, accept: 'application/vnd.github+json', 'user-agent': 'open-artifacts-host' };
         const user = await fetchJson(fetcher, `${api}/user`, { headers });
         const userId = typeof user === 'object' && user !== null ? (user as { id?: unknown }).id : undefined;
         if (typeof userId !== 'number' && typeof userId !== 'string') throw new Error('GET /user has no id');

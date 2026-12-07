@@ -8,9 +8,9 @@
  * data. Only what the viewer typed goes in as their own words.
  */
 
-import { fenceUntrusted, type AgentRequest, type AgentSendResult, type AgentStatus } from '@open-artifact/runtime';
-import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure, watchAgentStatus } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { fenceUntrusted, type AgentRequest, type AgentSendResult, type AgentStatus } from '@openartifactsai/runtime';
+import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure, watchAgentStatus } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { isDirty, useFiles } from '../state/files.ts';
 import { useView, type Focus } from '../state/view.ts';

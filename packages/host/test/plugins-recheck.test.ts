@@ -24,7 +24,7 @@ const ISSUER = 'https://login.corp.example';
 const proxy = (email: string): Record<string, string> => ({ 'x-forwarded-email': email, 'x-proxy-secret': SECRET });
 
 async function me(app: TestApp, headers: Record<string, string>): Promise<{ status: number; who: string | null; cookies: Record<string, string>; body: Record<string, unknown> }> {
-  const response = await app.fetch('/api/open-artifact.auth.me', { headers });
+  const response = await app.fetch('/api/open-artifacts.auth.me', { headers });
   const body = (await response.json()) as Record<string, unknown> & { principal?: { kind: string; email?: string } };
   return { status: response.status, who: body.principal?.kind === 'user' ? (body.principal.email ?? '?') : null, cookies: cookiesSet(response), body };
 }
@@ -143,7 +143,7 @@ test('one request asks the plugin once, however many times it is authenticated o
     assert.equal(asked, 1);
     const cookie = `oa_session=${first.cookies.oa_session}`;
     asked = 0;
-    const list = await app.fetch('/api/open-artifact.artifacts', { cookie, headers: proxy('ada@example.com') });
+    const list = await app.fetch('/api/open-artifacts.artifacts', { cookie, headers: proxy('ada@example.com') });
     assert.equal(list.status, 200);
     assert.equal(asked, 1);
     assert.equal(await sessionCount(app), 1);
@@ -192,19 +192,19 @@ test('a refused sign-up: the page says why, the API answers 401 with the reason,
     const page = await app.fetch('/', { headers: { ...legal, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', accept: 'text/html' } });
     assert.equal(page.status, 403);
     assert.match(await page.text(), /Your department does not use this site yet\./);
-    const api = await app.fetch('/api/open-artifact.artifacts', { headers: legal });
+    const api = await app.fetch('/api/open-artifacts.artifacts', { headers: legal });
     assert.equal(api.status, 401);
     const body = (await api.json()) as { code: string; reason: string; message: string };
     assert.equal(body.code, 'sign_in_refused');
     assert.equal(body.reason, 'plugin_refused');
     assert.match(body.message, /department/);
-    for (let i = 0; i < 3; i++) await app.fetch('/api/open-artifact.auth.me', { headers: legal });
+    for (let i = 0; i < 3; i++) await app.fetch('/api/open-artifacts.auth.me', { headers: legal });
     const refusals = await app.catalog.listAudit({ actionPrefix: 'auth.sign_in_refused' });
     assert.equal(refusals.filter((r) => r.action === 'auth.sign_in_refused').length, 1, 'once for this person within the hour');
 
     // The site's signup rule (no open signup here) refuses too: the reason is not_invited.
     const ann = { cookie: `corp_token=${mint({ sub: 'e1', email: 'ann@corp.example', department: 'design' })}` };
-    const refused = await closed.fetch('/api/open-artifact.artifacts', { headers: ann });
+    const refused = await closed.fetch('/api/open-artifacts.artifacts', { headers: ann });
     assert.equal(refused.status, 401);
     assert.equal(((await refused.json()) as { reason: string }).reason, 'not_invited');
     // The sign-in pages still answer (another method may work).

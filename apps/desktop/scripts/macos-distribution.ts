@@ -87,22 +87,22 @@ export async function distributeMac(app: string, version: string, config: Signin
   run('xcrun', ['stapler', 'staple', app]);
   run('xcrun', ['stapler', 'validate', app]);
   run('spctl', ['--assess', '--type', 'execute', '--verbose=4', app]);
-  const stem = `Open-Artifact-${version}-darwin-arm64`;
+  const stem = `Open-Artifacts-${version}-darwin-arm64`;
   const zip = join(output, `${stem}.zip`);
   run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip]);
   const extracted = join(work, 'extracted');
   mkdirSync(extracted);
   run('ditto', ['-x', '-k', zip, extracted]);
-  const extractedApp = join(extracted, 'Open Artifact.app');
+  const extractedApp = join(extracted, 'Open Artifacts.app');
   verifySignedApp(extractedApp, config, version, work);
   run('xcrun', ['stapler', 'validate', extractedApp]);
   run('spctl', ['--assess', '--type', 'execute', '--verbose=4', extractedApp]);
   const root = join(work, 'dmg-root');
   mkdirSync(root);
-  run('ditto', [extractedApp, join(root, 'Open Artifact.app')]);
+  run('ditto', [extractedApp, join(root, 'Open Artifacts.app')]);
   symlinkSync('/Applications', join(root, 'Applications'));
   const dmg = join(output, `${stem}.dmg`);
-  run('hdiutil', ['create', '-volname', `Open Artifact ${version}`, '-srcfolder', root, '-format', 'ULFO', dmg]);
+  run('hdiutil', ['create', '-volname', `Open Artifacts ${version}`, '-srcfolder', root, '-format', 'ULFO', dmg]);
   run('codesign', ['--sign', config.identity, '--timestamp', ...keychainArgs(config), dmg]);
   console.log('package: submitting signed DMG to Apple notarization');
   const dmgSubmission = notarize(dmg, config, work, 'dmg');
@@ -124,6 +124,8 @@ export async function distributeMac(app: string, version: string, config: Signin
     signingSha1: config.identity, teamId: config.team, notarized: true, appSubmission, dmgSubmission, files,
   };
   writeFileSync(join(output, 'release.json'), `${JSON.stringify(report, null, 2)}\n`);
+  // The feed, and while the bridge is on the update of the apps of before the rename (the same ZIP under their name and
+  // their feed: `legacy.ts`).
   await writeUpdateFeed(output, version, process.env.GITHUB_REPOSITORY ?? UPDATE_REPOSITORY);
   rmSync(work, { recursive: true, force: true });
   console.log(`package: signed and notarized ZIP, DMG and checksums in ${output}`);

@@ -4,7 +4,7 @@
  * load (a new `meta`) asks again.
  */
 
-import type { StageToHost } from '@open-artifact/motion-stage';
+import type { StageToHost } from '@openartifactsai/motion-stage';
 import { useComments } from '../comments/comments.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import { useFilm } from '../stores/film.ts';

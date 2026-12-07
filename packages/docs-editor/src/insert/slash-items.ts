@@ -1,8 +1,8 @@
 /**
- * What the slash menu (and the page bar's insert menu) puts in: headings, a table and a dropdown first, then the rest
+ * What the slash menu (and the foot toolbar's More menu) puts in: headings, a table and a dropdown first, then the rest
  * from A to Z, plus a code block in a named language and the dropdown templates when the query names them.
  */
-import { announce } from '@open-artifact/editor-kit';
+import { announce } from '@openartifactsai/editor-kit';
 import { setBlockType } from 'prosemirror-commands';
 import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

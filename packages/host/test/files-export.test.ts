@@ -1,5 +1,5 @@
 /**
- * What another host builds on: `createArtifactFiles` by its package path (`@open-artifact/host/files`, the Cloudflare
+ * What another host builds on: `createArtifactFiles` by its package path (`@openartifactsai/host/files`, the Cloudflare
  * room's import), and the Node rooms closing an idle artifact by default.
  */
 import assert from 'node:assert/strict';
@@ -7,12 +7,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createArtifactFiles } from '@open-artifact/host/files';
+import { createArtifactFiles } from '@openartifactsai/host/files';
 import { linkWriteRefusal } from '../src/node/files.ts';
 import { ROOM_IDLE_CLOSE_MS } from '../src/node/rooms.ts';
 
-test('`@open-artifact/host/files` reads and writes an artifact folder by archive path', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-files-export-'));
+test('`@openartifactsai/host/files` reads and writes an artifact folder by archive path', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-files-export-'));
   try {
     const root = join(dir, 'art_a');
     await mkdir(join(root, 'db', 'elements'), { recursive: true });
@@ -38,7 +38,7 @@ test('the Node rooms close an idle artifact by default', () => {
 // Artifact.publish refuses (quotes, control characters) must still sync, or the artifact stops syncing altogether.
 test('a Link push writes a file whose name has quotes, with the rest of its batch', { skip: process.platform === 'win32' ? 'a Windows file name cannot hold a double quote' : false }, async () => {
   assert.equal(linkWriteRefusal('notes/say "hi".txt'), null);
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-files-quoted-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-files-quoted-'));
   try {
     const root = join(dir, 'art_q');
     await mkdir(root, { recursive: true });

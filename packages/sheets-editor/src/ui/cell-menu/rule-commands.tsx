@@ -1,4 +1,4 @@
-import type { RuleInIds } from '@open-artifact/sheets-core';
+import type { RuleInIds } from '@openartifactsai/sheets-core';
 import type { MenuCommand, SearchableCommand } from '../search-menu/matching.ts';
 import type { ShownSuggestion } from '../../format/conditional/pane-state.ts';
 import { CONDITIONAL_FORMATTING_WORDS, wordsOfRuleEntry } from '../../messages/conditional-format.ts';

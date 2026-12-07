@@ -1,6 +1,6 @@
 /** What restoring a version does to the tab's open suggestions, as the restore dialog says it. */
-import { type DocState, proposalIds } from '@open-artifact/docs-core';
-import type { DocSuggestion } from '@open-artifact/runtime/doc-api';
+import { type DocState, proposalIds } from '@openartifactsai/docs-core';
+import type { DocSuggestion } from '@openartifactsai/runtime/doc-api';
 import { nameOfPerson } from '../app/people.ts';
 
 /** Said when the version restored could not be read to tell. */

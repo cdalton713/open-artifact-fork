@@ -2,7 +2,7 @@
  * PowerPoint export.
  *
  * Each slide is rendered offscreen and read back element by element (every
- * drawn element carries `data-open-artifact-path` and `data-open-artifact-kind`), so positions,
+ * drawn element carries `data-open-artifacts-path` and `data-open-artifacts-kind`), so positions,
  * sizes and text formatting are what the browser laid out, after text
  * fitting. Most things become native, editable objects:
  *
@@ -16,7 +16,7 @@
  * backgrounds. Anything that cannot carry over is recorded as an export note.
  */
 
-import { clipPathPoints, nodeAt, parseClipPath, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type ConnectorNode, type HeadKind, type ImageNode, type ShapeNode, type SlideNode } from '@open-artifact/slides-core';
+import { clipPathPoints, nodeAt, parseClipPath, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type ConnectorNode, type HeadKind, type ImageNode, type ShapeNode, type SlideNode } from '@openartifactsai/slides-core';
 import { connectorGeometry, connectorStroke, parseStroke, SHAPE_POLYGONS, type Point } from '../../render/geometry.ts';
 import { mountSlide, slidePicture, type MountedSlide } from '../capture.ts';
 import {
@@ -356,10 +356,10 @@ class SlideReader {
     const slide = this.entry.slide;
     // The last element drawn with its polygon clip: whatever it holds was drawn with it.
     let clipRoot: Element | undefined;
-    for (const el of Array.from(this.root.querySelectorAll('[data-open-artifact-kind]'))) {
+    for (const el of Array.from(this.root.querySelectorAll('[data-open-artifacts-kind]'))) {
       if (clipRoot?.contains(el)) continue;
-      const kind = el.getAttribute('data-open-artifact-kind') as SlideNode['kind'];
-      const node = nodeAt(slide, parsePathKey(el.getAttribute('data-open-artifact-path') ?? ''));
+      const kind = el.getAttribute('data-open-artifacts-kind') as SlideNode['kind'];
+      const node = nodeAt(slide, parsePathKey(el.getAttribute('data-open-artifacts-path') ?? ''));
       if (el.getClientRects().length === 0 || this.style(el).visibility !== 'visible') continue;
       const alpha = this.opacity(el);
       if (alpha <= 0.001) continue;
@@ -729,7 +729,7 @@ class SlideReader {
       listPadding = px(style.paddingLeft);
     } else {
       const gap = px(style.rowGap);
-      const blocks = Array.from(el.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute('data-open-artifact-block'));
+      const blocks = Array.from(el.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute('data-open-artifacts-block'));
       blocks.forEach((block, i) => {
         const added = block instanceof HTMLUListElement || block instanceof HTMLOListElement ? this.listParagraphs(block, alpha) : { paragraphs: [this.paragraph(block, alpha)], elements: [block] };
         const last = added.paragraphs[added.paragraphs.length - 1];

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Catalog, PluginConfigError, type HostConfig } from '@open-artifact/host';
+import { Catalog, PluginConfigError, type HostConfig } from '@openartifactsai/host';
 import { d1Driver, ensureMigrated } from '../src/d1.ts';
 import { HUB_CALL_HEADER, SiteHub } from '../src/hub.ts';
 import { bundledPluginList, missingModuleMessage, startCloudflarePlugins } from '../src/plugins.ts';

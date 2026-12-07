@@ -1,29 +1,73 @@
-# Open Artifact for Codex and ChatGPT desktop
+# Open Artifacts for Codex and ChatGPT desktop
 
 Slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films and design systems as folders of files that open in one local page where you view, edit
-and comment. Ask for `/open-artifact slides …`, `design …`, `whiteboard …`, `sheets …`, `data …`, `docs …`, `motion …` or `page …` (the skill is `open-artifact:open-artifact`).
+and comment. Ask for `/open-artifacts slides …`, `design …`, `whiteboard …`, `sheets …`, `data …`, `docs …`, `motion …` or `page …` (the skill is `open-artifacts:open-artifacts`).
 
 ## Install
 
-With Node.js 22.18+ installed, download `open-artifact-plugins.zip` from [GitHub Releases](https://github.com/JimLiu/open-artifact/releases)
-and extract it to a permanent location. Register the extracted folder using the [Codex CLI](https://developers.openai.com/codex/cli/):
+Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
+**Agent plugins** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
+downloaded:
 
 ```bash
-codex plugin marketplace add "/path/to/open-artifact-plugins"
+open-artifacts agents install codex
 ```
 
-Then install **Open Artifact** from `/plugins` in the Codex CLI or the Plugins tab of the Codex or ChatGPT desktop app
-(or `codex plugin add open-artifact@open-artifact`), and start a new session. Codex runs plugin hooks only once you
+This works for the Codex CLI and for the `codex` inside the ChatGPT desktop app. It uses `codex plugin marketplace
+add` and `codex plugin add` for you, from a folder it keeps in `<home>/agent-plugins/`. Then restart Codex and approve
+the plugin's hooks in `/hooks`. `open-artifacts agents list` shows the installed version and whether it needs an
+update. Node.js 22.18+ must be installed.
+
+Or install it from the plugin's repository with the [Codex CLI](https://developers.openai.com/codex/cli/). With
+Node.js 22.18+ installed, add the [prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-codex)
+as a marketplace. Nothing is downloaded by hand:
+
+```bash
+codex plugin marketplace add openartifactsai/open-artifacts-codex
+```
+
+Then install **Open Artifacts** from `/plugins` in the Codex CLI or the Plugins tab of the Codex or ChatGPT desktop app
+(or `codex plugin add open-artifacts@open-artifacts`), and start a new session. Codex runs plugin hooks only once you
 approve them in `/hooks` (again after each update); the tools work before that.
+
+Without network access to GitHub, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+extract it to a permanent location and register that folder instead:
+`codex plugin marketplace add "/path/to/open-artifacts-plugins"`.
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP. Restart the desktop app to refresh
-the plugin. You can also run `codex plugin add open-artifact@open-artifact` again. Start a new session after updating.
+From Open Artifacts: `open-artifacts agents update codex` (or **Update** in Desktop's **Agent plugins** in the sidebar;
+`agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then restart
+Codex and approve the hooks in `/hooks` again: Codex asks after every update. `agents uninstall codex` removes it. If
+the plugin was installed from the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree:
+Desktop asks, and the command needs `--replace`.
 
-If you originally registered a checkout's `dist/plugins` directory, run
-`codex plugin marketplace remove open-artifact` once, then follow the installation steps to register the extracted
-folder and install the plugin from there.
+From the repository, with Codex's own command:
+
+```bash
+codex plugin marketplace upgrade open-artifacts
+```
+
+This fetches the newest release and updates the installed plugin. Restart the desktop app to refresh the plugin, and
+start a new session.
+
+If you registered the extracted ZIP or a checkout's `dist/plugins` directory, run
+`codex plugin marketplace remove open-artifacts` once, then follow [Install](#install) to switch to the repository.
+To stay on the ZIP, replace the extracted folder at the same path with the one from the new ZIP and run
+`codex plugin add open-artifacts@open-artifacts` again.
+
+## Switching from `open-artifact`
+
+Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
+itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
+To switch, run `open-artifacts agents migrate codex` (Desktop: **Migrate**), which removes the old plugin and installs
+the new one. By hand, remove the old plugin and its catalog (or uninstall **Open Artifact** in `/plugins` or the
+Plugins tab), then follow [Install](#install):
+
+```bash
+codex plugin remove open-artifact@open-artifact
+codex plugin marketplace remove open-artifact
+```
 
 ## Where artifacts go
 
@@ -32,15 +76,15 @@ New artifacts go under the thread's folder (`artifacts/<slug>`). In a Git checko
 plugin's own folder, so the daemon looks the thread's folder up: from its hook, or from the thread's rollout file in
 `~/.codex/sessions` (`$CODEX_HOME`).
 
-To keep them under your own Open Artifact folder instead (`~/OpenArtifact/<project>/<slug>`), run
-`open-artifact config set artifactsLocation home` and let Codex write there: `codex --add-dir ~/OpenArtifact`, or
-`sandbox_workspace_write.writable_roots = ["/Users/you/OpenArtifact"]` in `config.toml` (without it, `workspace-write`
+To keep them under your own Open Artifacts folder instead (`~/OpenArtifacts/<project>/<slug>`), run
+`open-artifacts config set artifactsLocation home` and let Codex write there: `codex --add-dir ~/OpenArtifacts`, or
+`sandbox_workspace_write.writable_roots = ["/Users/you/OpenArtifacts"]` in `config.toml` (without it, `workspace-write`
 refuses the write). See [Settings](../../docs/settings.md).
 
 ## What it adds
 
 - `mcp.json`: the `Artifact`, `ArtifactData` and `ArtifactComments` tools (stdio, through the local daemon);
-- `skills/open-artifact/`: the skill, carrying the daemon;
+- `skills/open-artifacts/`: the skill, carrying the daemon;
 - `hooks/hooks.json`: SessionStart, UserPromptSubmit and Stop.
 
 ## Pages that ask a model
@@ -56,25 +100,25 @@ until you allow the page, and the Shell's AI models panel shows each artifact's 
 - Every tier answers with Codex's own default model. The answer arrives whole, not as it is written. Text only, no
   images; a page's tools are described to the model in text.
 - It is offered only when `codex` is on `PATH`, or the copy inside the ChatGPT desktop app is installed (or
-  `OPEN_ARTIFACT_CODEX_BIN` names the program). `open-artifact doctor --harness codex` says whether Codex can answer,
+  `OPEN_ARTIFACTS_CODEX_BIN` names the program). `open-artifacts doctor --harness codex` says whether Codex can answer,
   and by which way.
 
 This entry was checked against one captured run of `codex`.
 
 ## Publish to a server
 
-Codex gives a plugin's MCP server only a few variables of its own (`HOME`, `PATH`, `USER`, …), so `OPEN_ARTIFACT_*`
-variables in your shell do not reach Open Artifact. Put them in `~/.agents/open-artifact/preset.json` instead
-(`{ "OPEN_ARTIFACT_REMOTE": "https://artifacts.example.com" }`), or link a site yourself with
-`open-artifact remote add <name> <https://host>`. See [the plugins README](../README.md#use-a-server-instead-of-this-computer).
+Codex gives a plugin's MCP server only a few variables of its own (`HOME`, `PATH`, `USER`, …), so `OPEN_ARTIFACTS_*`
+variables in your shell do not reach Open Artifacts. Put them in `~/.agents/open-artifacts/preset.json` instead
+(`{ "OPEN_ARTIFACTS_REMOTE": "https://artifacts.example.com" }`), or link a site yourself with
+`open-artifacts remote add <name> <https://host>`. See [the plugins README](../README.md#use-a-server-instead-of-this-computer).
 
 ## Send to agent
 
 Comments sent from the page reach the thread that made the artifact at session start, with your next message, or,
 when they arrive while Codex works, by keeping its turn going (the Stop hook). Without the hooks they come with the
-thread's next Open Artifact tool call. While the thread is idle, the daemon queues a short message for it with
+thread's next Open Artifacts tool call. While the thread is idle, the daemon queues a short message for it with
 `codex queue --thread <id> --message …` (the `codex` the ChatGPT app carries, else the one on the `PATH`;
-`$OPEN_ARTIFACT_CODEX_BIN` names another). The desktop app runs a queued message as soon as the thread is idle (tried
+`$OPEN_ARTIFACTS_CODEX_BIN` names another). The desktop app runs a queued message as soon as the thread is idle (tried
 with a thread open in the ChatGPT app), which starts a turn that handles the comments. A thread run only from the
 command line (`codex exec`) gets it the next time it is resumed.
 

@@ -1,6 +1,6 @@
 /** The agent as the page shows it among the people here: whether it can be asked, and where it wrote last. */
-import { AGENT_SHOWN_MS } from '@open-artifact/editor-kit';
-import type { AgentCapability, DocCapability } from '@open-artifact/runtime';
+import { AGENT_SHOWN_MS } from '@openartifactsai/editor-kit';
+import type { AgentCapability, DocCapability } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 
 export interface AgentWrite {

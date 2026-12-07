@@ -3,8 +3,8 @@
  *
  * `installSkill` writes `<dir>/<command>/SKILL.md`: the daemon's rendering for this harness (`skill.get`) when it has
  * the feature, else the template this kit carries (without the installed types). The file says which runtime wrote it
- * (`generated-by: open-artifact <version>`) and its `etag`; it is written again only when the etag changes, and a file
- * Open Artifact did not write stays unless `force`. {@link keepSkillInstalled} runs it again after a reconnect to
+ * (`generated-by: open-artifacts <version>`) and its `etag`; it is written again only when the etag changes, and a file
+ * Open Artifacts did not write stays unless `force`. {@link keepSkillInstalled} runs it again after a reconnect to
  * another runtime. `commands` lists one command per installed type (`commands.list`): their starting prompts go into
  * the person's input box, never sent by themselves.
  */
@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  OpenArtifactError,
+  OpenArtifactsError,
   SKILL_ARGUMENT_HINT,
   SKILL_COMMAND,
   SKILL_COMMAND_NAME,
@@ -26,7 +26,7 @@ import {
   type CommandEntry,
   type SkillParams,
   type SkillResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { HarnessClient, HarnessConnectionState } from './client.ts';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -34,9 +34,9 @@ import pkg from '../package.json' with { type: 'json' };
 export interface InstallSkillOptions extends Omit<SkillParams, 'command'> {
   /** The folder the harness reads skills from (the skill goes in `<dir>/<command>/`). */
   dir: string;
-  /** The command, without the slash (default `open-artifact`). */
+  /** The command, without the slash (default `open-artifacts`). */
   command?: string;
-  /** Replace a SKILL.md there that Open Artifact did not write. */
+  /** Replace a SKILL.md there that Open Artifacts did not write. */
   force?: boolean;
 }
 
@@ -62,7 +62,7 @@ export function localSkill(options: Omit<InstallSkillOptions, 'dir' | 'force'>):
     ...(options.toolNames ? { toolNames: options.toolNames } : {}),
     ...(options.opens ? { opens: options.opens } : {}),
     // The kit's skill is not in the daemon's skill folder, so the command line is the one on the PATH.
-    cli: 'open-artifact',
+    cli: 'open-artifacts',
   };
   const body = `${renderSkillBody(render, options.form ?? 'full')}\n\n${skillTypesSection(null)}`;
   const description = skillDescription(render);
@@ -76,7 +76,7 @@ export function localSkill(options: Omit<InstallSkillOptions, 'dir' | 'force'>):
  */
 export async function renderSkill(client: HarnessClient | null, params: Omit<InstallSkillOptions, 'dir' | 'force'>): Promise<{ skill: SkillResult; source: InstallSkillResult['source'] }> {
   if (params.command !== undefined && !SKILL_COMMAND_NAME.test(params.command)) {
-    throw new OpenArtifactError('invalid_argument', 'command: lowercase letters, digits, - and _ (at most 32), without the slash.');
+    throw new OpenArtifactsError('invalid_argument', 'command: lowercase letters, digits, - and _ (at most 32), without the slash.');
   }
   if (client?.connected && client.features.includes('skill.get')) return { skill: await client.request('skill.get', params), source: 'daemon' };
   return { skill: localSkill(params), source: 'kit' };
@@ -91,7 +91,7 @@ export async function installSkill(client: HarnessClient | null, options: Instal
   if (existsSync(file)) {
     const text = readFileSync(file, 'utf8');
     if (!force && !skillFileKey(text, SKILL_GENERATED_BY)) {
-      throw new OpenArtifactError('conflict', `${file} was not written by Open Artifact: it stays.`, { fix: 'Pass force: true to replace it, or another dir or command.' });
+      throw new OpenArtifactsError('conflict', `${file} was not written by Open Artifacts: it stays.`, { fix: 'Pass force: true to replace it, or another dir or command.' });
     }
     if (skillFileKey(text, 'etag') === skill.etag) return { file, written: false, etag: skill.etag, version: skill.version, source };
   }
@@ -119,8 +119,8 @@ export async function keepSkillInstalled(
     if (now === last) return;
     last = now;
     installSkill(client, options).then(
-      (again) => again.written && log(`open-artifact: ${again.file} rewritten for runtime ${again.version}`),
-      (error: Error) => log(`open-artifact skill: ${error.message}`),
+      (again) => again.written && log(`open-artifacts: ${again.file} rewritten for runtime ${again.version}`),
+      (error: Error) => log(`open-artifacts skill: ${error.message}`),
     );
   });
   return { result, stop };

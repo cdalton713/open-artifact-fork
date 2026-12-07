@@ -9,8 +9,8 @@
 
 import { Check, Lightbulb, Sparkles, X } from 'lucide-react';
 import { useMemo, useRef } from 'react';
-import { elementBounds, unionBounds, type BoardElement, type Box } from '@open-artifact/whiteboard-core';
-import { cn } from '@open-artifact/ui';
+import { elementBounds, unionBounds, type BoardElement, type Box } from '@openartifactsai/whiteboard-core';
+import { cn } from '@openartifactsai/ui';
 import { boardToScreen } from '../lib/camera.ts';
 import { maybeSession } from '../services/session.ts';
 import { viewCenter } from '../services/navigation.ts';

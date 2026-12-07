@@ -4,10 +4,10 @@
  * this viewer's own folder under `data/users/<uid>/` included.
  */
 
-import { DASH_COLLECTION, DASH_META_PATH, DATASETS_COLLECTION, FILES_COLLECTION, USER_DATA_COLLECTION, type UnknownRecord } from '@open-artifact/data-core';
-import type { LiveCodec } from '@open-artifact/live-store';
-import { jsonValueDepth } from '@open-artifact/live-store/json';
-import { DB_LIMITS } from '@open-artifact/runtime/capabilities';
+import { DASH_COLLECTION, DASH_META_PATH, DATASETS_COLLECTION, FILES_COLLECTION, USER_DATA_COLLECTION, type UnknownRecord } from '@openartifactsai/data-core';
+import type { LiveCodec } from '@openartifactsai/live-store';
+import { jsonValueDepth } from '@openartifactsai/live-store/json';
+import { DB_LIMITS } from '@openartifactsai/runtime/capabilities';
 
 /** Documents by store path. */
 export type DataDocuments = ReadonlyMap<string, UnknownRecord>;

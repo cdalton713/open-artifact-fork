@@ -1,7 +1,7 @@
 /**
  * Working with the agent and other viewers: the view context published as
  * presence (what this viewer has on screen, through the shared presence
- * controller of `@open-artifact/editor-kit`), "Ask agent", "Ask agent to fix"
+ * controller of `@openartifactsai/editor-kit`), "Ask agent", "Ask agent to fix"
  * for held slides, the agent's working status, and following: a peer, the
  * agent (the slides it writes), or "Follow me" (everyone else follows this
  * viewer, and sees how many do).
@@ -23,10 +23,10 @@ import {
   slideTitle,
   validateViewContext,
   type SlidesViewContext,
-} from '@open-artifact/slides-core';
-import { fenceUntrusted, type AgentSendResult, type AgentStatus, type Peer } from '@open-artifact/runtime';
-import { ASK_TOO_LONG, agentResultMessage, askTooLong, createPresence, sendFailure, watchAgentStatus, type PeerView as KitPeerView } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { fenceUntrusted, type AgentSendResult, type AgentStatus, type Peer } from '@openartifactsai/runtime';
+import { ASK_TOO_LONG, agentResultMessage, askTooLong, createPresence, sendFailure, watchAgentStatus, type PeerView as KitPeerView } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { deckOrder, isDirty, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';

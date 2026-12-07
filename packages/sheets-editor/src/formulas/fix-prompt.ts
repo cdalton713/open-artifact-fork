@@ -7,7 +7,7 @@ import { areaToA1AsStored } from './from-words/where.ts';
 import { taggedJson } from '../format/conditional/agent-prompts.ts';
 import { SHEET_DATA_DESCRIPTION_BRIEF, blockAroundCell, formulaWritingRules, namesAddressesOutsideTables } from './agent-prompt.ts';
 import type { AgentPrompt } from '../format/conditional/agent-prompts.ts';
-import type { CellContents, DecimalSignName, ErrorValue, SheetId } from '@open-artifact/sheets-core';
+import type { CellContents, DecimalSignName, ErrorValue, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';
 import type { ErrorTell } from '../messages/formula-errors.ts';

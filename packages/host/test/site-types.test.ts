@@ -11,7 +11,7 @@ import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { installedTypeCsp, LINK_API_PREFIX, type LinkHello, type LinkTypeImportResult, type LinkTypesResult, type LinkTypeUnpublishResult } from '@open-artifact/protocol';
+import { installedTypeCsp, LINK_API_PREFIX, type LinkHello, type LinkTypeImportResult, type LinkTypesResult, type LinkTypeUnpublishResult } from '@openartifactsai/protocol';
 import { rawZip } from '../../server-sdk/test/zip-builder.ts';
 import { packageOf, UID } from './site-type-fixture.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
@@ -125,7 +125,7 @@ describe('reading a package for a site', () => {
   let dir: string;
   let services: ReturnType<ReturnType<typeof nodeSiteTypes>['services']>;
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-site-types-read-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-site-types-read-'));
     const catalog = await Catalog.open(openSqlite(':memory:'), { signingKeys: KEYS });
     services = nodeSiteTypes({ dataDir: dir, driver: catalog.driver }).services(() => undefined);
   });
@@ -150,7 +150,7 @@ describe('reading a package for a site', () => {
       ['a built-in id', packageOf({ id: 'slides' }), /built-in/],
       ['entry.start', packageOf({ manifest: { entry: { start: 'node server.js' } } }), /entry\.start/],
       ['a server of its own', packageOf({ manifest: { entry: 'index.html' } }), /entry/],
-      ['a page type', packageOf({ manifest: { openArtifact: { style: 'page' } } }), /page type/],
+      ['a page type', packageOf({ manifest: { openArtifacts: { style: 'page' } } }), /page type/],
       ['no declaration', packageOf({ html: '<!doctype html><p>no declaration</p>' }), /declaration/],
       ['no index.html', packageOf({ html: null }), /declaration|index\.html/],
       ['a declaration that runs code', packageOf({ html: '<script>\n// artifact.json\nvar key = "poll";\nvar capabilities = { db: fetch("/x") };\n// end\n</script>' }), /literal/],
@@ -224,10 +224,10 @@ describe('types on a Node site', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-site-types-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-site-types-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     const client = join(dir, 'client');
     await mkdir(client, { recursive: true });
@@ -255,7 +255,7 @@ describe('types on a Node site', () => {
 
   it('says it keeps types in hello, and who may publish', async () => {
     const hello = (await (await link('hello', { as: 'member' })).json()) as LinkHello;
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1 });
+    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 });
     assert.equal(hello.typesPublish, 'admins');
   });
 
@@ -313,6 +313,7 @@ describe('types on a Node site', () => {
     const { path, session } = await sessionOf(art, member);
     assert.match(path, /^\/page\/v1\./);
     assert.equal(session.me.isOwner, true);
+    assert.equal(session.outsideLinks, false, 'a published type\'s page: the shell opens no link to another site for it');
     const pageHost = new URL(session.contentOrigin as string).host;
     const index = await call(port, `/_f/${session.ver}/`, { host: pageHost });
     assert.equal(index.status, 200, index.body);

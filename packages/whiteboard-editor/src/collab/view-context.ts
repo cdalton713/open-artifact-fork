@@ -16,7 +16,7 @@ import {
   type Box,
   type Camera,
   type ElementMeasures,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { TextEditTarget } from '../state/selection.ts';
 import { findBoardIssues, type BoardIssue } from './board-issues.ts';
 

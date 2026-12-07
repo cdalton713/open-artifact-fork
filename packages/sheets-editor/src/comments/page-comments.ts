@@ -1,6 +1,6 @@
-import { createComments, openMessageCount, type RoleAbilities, type ShellBridge } from '@open-artifact/editor-kit';
-import type { AgentBadge } from '@open-artifact/editor-kit/react';
-import type { AgentStatus, CommentsCapability, CommentThread } from '@open-artifact/runtime';
+import { createComments, openMessageCount, type RoleAbilities, type ShellBridge } from '@openartifactsai/editor-kit';
+import type { AgentBadge } from '@openartifactsai/editor-kit/react';
+import type { AgentStatus, CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { isNonNullObject } from '../utils/objects.ts';
 import { PARKED_DRAFT } from './anchors.ts';

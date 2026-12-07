@@ -55,7 +55,7 @@ film wanted in several takes gets a single form, whose answer applies to all the
 ## The form
 
 Think little before it, a few hundred tokens at most: the form is short work. Write one short line ("A few quick picks,
-then I'll start."); if the film already exists, run `open-artifact asking <root>` (SKILL.md, "Say when you wait on
+then I'll start."); if the film already exists, run `open-artifacts asking <root>` (SKILL.md, "Say when you wait on
 them"); then make one call of the tool your app gives you for asking the person multiple-choice questions (it is named
 like `AskUserQuestion`, `ask_user_question` or `request_user_input`; a tool search may load it), with every question in
 that one call: **Style**, **Colors** and **Length**, leaving out a question the request already answers. Give each
@@ -140,7 +140,7 @@ these colors and no others; then the film takes those. Four options at most, in 
 
 **Design systems.** For each new film, check once and say nothing about it, regardless of subject or how brief the
 request is, unless the person declined them: `Artifact {action: "list", type: "design-system"}` under a host,
-`open-artifact list` standalone; empty or refused means none. Never ask about design systems in plain words: the options
+`open-artifacts list` standalone; empty or refused means none. Never ask about design systems in plain words: the options
 are the offer. Any the person named come first, then the list's order; only the list says which is a default, never a
 title. Read the colors of each system you offer, all in one go, as `reference/design-systems.md` says ("See what it
 holds"): the first theme, aliases resolved; refused, or no colors: no option. The option reads "Use" plus the system's

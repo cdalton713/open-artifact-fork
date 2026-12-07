@@ -8,7 +8,7 @@
 
 import { ExternalLink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { Rect } from '@open-artifact/design-core';
+import type { Rect } from '@openartifactsai/design-core';
 import { openableLink, shownLink } from '../lib/hover-link.ts';
 import { projectBox } from '../lib/overlay.ts';
 import { useLiveCamera } from '../services/camera-frame.ts';

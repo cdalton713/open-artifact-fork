@@ -3,7 +3,7 @@
  * and characters carry none. The editor's schema writes exactly these names, so `node.toJSON()` is a page doc and a
  * page doc is what the editor reads.
  */
-import { type Atom, type AtomType, type Block, type DocState, type Inline, isAtom, MARK_ORDER, type Marks, PARAGRAPH_STYLES, type Proposal, applyMark, sameMarks, sameProposal, STYLE_MARKS, TABLE_STYLES } from '@open-artifact/docs-core';
+import { type Atom, type AtomType, type Block, type DocState, type Inline, isAtom, MARK_ORDER, type Marks, PARAGRAPH_STYLES, type Proposal, applyMark, sameMarks, sameProposal, STYLE_MARKS, TABLE_STYLES } from '@openartifactsai/docs-core';
 
 export type PageAttrs = Record<string, unknown>;
 

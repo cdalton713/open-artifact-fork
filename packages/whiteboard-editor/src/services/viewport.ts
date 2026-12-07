@@ -8,7 +8,7 @@ import { CAMERA_GLIDE_MS, centerOn, fitRect, glideCameraAt, nextZoomStep, panBy,
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
 import { penOrPalmDown } from './palm-rejection.ts';
-import { wheelZooms } from '@open-artifact/editor-kit';
+import { wheelZooms } from '@openartifactsai/editor-kit';
 
 /** Wheel zoom factor of one wheel delta (pixels), clamped per event. */
 export function wheelZoomFactor(deltaY: number): number {

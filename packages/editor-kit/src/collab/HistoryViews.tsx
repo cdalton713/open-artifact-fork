@@ -12,7 +12,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { History, Loader2, RotateCcw, X } from 'lucide-react';
-import { Button, ConfirmDialog, HistoryPanel, isComposingKey } from '@open-artifact/ui';
+import { Button, ConfirmDialog, HistoryPanel, isComposingKey } from '@openartifactsai/ui';
 import type { HistoryController } from './history.ts';
 import type { Box, Camera } from './pins.ts';
 

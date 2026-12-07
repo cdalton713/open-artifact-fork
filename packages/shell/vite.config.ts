@@ -3,7 +3,7 @@
  * `dist/daemon/shell/`; `vite.home.config.ts` builds the home page (`/`)
  * into `dist/daemon/home/` from the same {@link pageConfig}.
  *
- * In dev (`vite -c …`), `/api` is proxied to the daemon at `OPEN_ARTIFACT_DAEMON_URL`
+ * In dev (`vite -c …`), `/api` is proxied to the daemon at `OPEN_ARTIFACTS_DAEMON_URL`
  * (default `http://127.0.0.1:4800`).
  */
 
@@ -19,7 +19,7 @@ const TARGET = 'es2022';
 export type DaemonPage = 'shell' | 'home';
 
 /** Where the Shell's `index.html` takes its pre-boot script. */
-const PREBOOT_SLOT = '<!--open-artifact:preboot-->';
+const PREBOOT_SLOT = '<!--open-artifacts:preboot-->';
 
 /**
  * Inlines `src/shell/preboot.ts` into the Shell's `index.html` as a classic script (it must run before the bundle,
@@ -27,7 +27,7 @@ const PREBOOT_SLOT = '<!--open-artifact:preboot-->';
  */
 function prebootScript(target: string): Plugin {
   return {
-    name: 'open-artifact-preboot',
+    name: 'open-artifacts-preboot',
     async transformIndexHtml(html) {
       if (!html.includes(PREBOOT_SLOT)) return html;
       const out = await build({
@@ -51,12 +51,12 @@ function prebootScript(target: string): Plugin {
   };
 }
 
-/** The Vite config of one daemon page: served under `/_open-artifact/<page>/`, built into `dist/daemon/<page>/`. */
+/** The Vite config of one daemon page: served under `/_open-artifacts/<page>/`, built into `dist/daemon/<page>/`. */
 export function pageConfig(page: DaemonPage): UserConfig {
-  const daemon = process.env.OPEN_ARTIFACT_DAEMON_URL ?? 'http://127.0.0.1:4800';
+  const daemon = process.env.OPEN_ARTIFACTS_DAEMON_URL ?? 'http://127.0.0.1:4800';
   return {
     root: fileURLToPath(new URL(`./src/${page}`, import.meta.url)),
-    base: `/_open-artifact/${page}/`,
+    base: `/_open-artifacts/${page}/`,
     plugins: [tailwindcss(), ...(page === 'shell' ? [prebootScript(TARGET)] : [])],
     server: {
       port: page === 'shell' ? 5180 : 5181,

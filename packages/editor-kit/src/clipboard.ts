@@ -1,11 +1,11 @@
 /**
  * Writing the system clipboard from an editor. Some browsers keep the
  * clipboard from framed pages whatever the frame's `allow` says; there the
- * Open Artifact Shell framing the editor writes instead (it may, right after
+ * Open Artifacts Shell framing the editor writes instead (it may, right after
  * a press in the frame). Pure (no DOM until called).
  */
 
-import type { ShellConnection } from '@open-artifact/runtime';
+import type { ShellConnection } from '@openartifactsai/runtime';
 
 /** The browser itself writes clipboard formats (images, HTML) here. */
 const browserWrites = (): boolean => typeof ClipboardItem !== 'undefined' && Boolean(globalThis.navigator?.clipboard?.write);

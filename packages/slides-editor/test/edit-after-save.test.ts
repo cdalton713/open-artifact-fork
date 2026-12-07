@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { parseDeckIndex, reorderNode, removeNodes, isFlatSlideHtml, type DeckIndex, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { parseDeckIndex, reorderNode, removeNodes, isFlatSlideHtml, type DeckIndex, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import { configureDeck, isDirty, saveBatch, useDeck } from '../src/state/deck.ts';
 
 /* Edits to a source slide after a save that moved its elements in the file. */

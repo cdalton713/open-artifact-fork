@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import {
   harnessProviderRef,
-  OpenArtifactError,
+  OpenArtifactsError,
   parseProviderRef,
   SAMPLE_STREAM_CONTENT_TYPE,
   type GrantChoice,
@@ -28,7 +28,7 @@ import {
   type TypeApiSampleRequest,
   type TypeApiSampleToolRequest,
   type UsageSummaryResponse,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import {
   listModels,
   ModelGateway,
@@ -37,7 +37,7 @@ import {
   toSampleFailure,
   type FetchLike,
   type ResolvedSource,
-} from '@open-artifact/model-gateway';
+} from '@openartifactsai/model-gateway';
 import { applyModelsSet, carryKey, keySource, labelOf, limitsOf, providerFrom, providerView, readModels, sourceName, writeModels } from './config.ts';
 import { ModelCatalog } from './cli/catalog.ts';
 import { ConsentHost, type DaemonCallContext } from './consent.ts';
@@ -249,7 +249,7 @@ export class ModelService {
    */
   async stream(artifact: SampleArtifact, body: Partial<TypeApiSampleRequest>, res: ServerResponse): Promise<void> {
     const view = typeof body.view === 'string' && body.view ? body.view.slice(0, 200) : '';
-    if (!view) throw new OpenArtifactError('invalid_argument', 'view: the id of the view that calls (a decline holds for it).');
+    if (!view) throw new OpenArtifactsError('invalid_argument', 'view: the id of the view that calls (a decline holds for it).');
     const options = body.options && typeof body.options === 'object' && !Array.isArray(body.options) ? body.options : {};
     const id = `smp_${randomBytes(12).toString('base64url')}`;
     const abort = new AbortController();
@@ -322,12 +322,12 @@ export class ModelService {
   tool(artifactId: string, body: Partial<TypeApiSampleToolRequest>): { ok: true } {
     const call = typeof body.sample === 'string' ? this.#calls.get(body.sample) : undefined;
     // Another artifact's call is as good as none.
-    if (!call || call.artifactId !== artifactId) throw new OpenArtifactError('not_found', `No running sample call ${String(body.sample)} of ${artifactId}.`);
-    if (!call.tools) throw new OpenArtifactError('conflict', `The call ${call.id} is not waiting for tool results.`);
-    if (body.round !== call.tools.round) throw new OpenArtifactError('conflict', `The call ${call.id} waits for the results of round ${call.tools.round}, not ${String(body.round)}.`);
+    if (!call || call.artifactId !== artifactId) throw new OpenArtifactsError('not_found', `No running sample call ${String(body.sample)} of ${artifactId}.`);
+    if (!call.tools) throw new OpenArtifactsError('conflict', `The call ${call.id} is not waiting for tool results.`);
+    if (body.round !== call.tools.round) throw new OpenArtifactsError('conflict', `The call ${call.id} waits for the results of round ${call.tools.round}, not ${String(body.round)}.`);
     const results = body.results;
     if (!Array.isArray(results) || results.some((r) => !r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.content !== 'string')) {
-      throw new OpenArtifactError('invalid_argument', 'results: a list of {id, content, isError?}, one per tool call of the round.');
+      throw new OpenArtifactsError('invalid_argument', 'results: a list of {id, content, isError?}, one per tool call of the round.');
     }
     call.tools.resolve(results.map((r) => ({ id: r.id, content: r.content, ...(r.isError === true ? { isError: true } : {}) })));
     return { ok: true };
@@ -376,7 +376,7 @@ export class ModelService {
    */
   async catalog(provider: unknown, refresh: boolean): Promise<ModelsCatalogResponse> {
     const ref = typeof provider === 'string' ? parseProviderRef(provider) : null;
-    if (!ref || ref.kind !== 'harness') throw new OpenArtifactError('invalid_argument', 'provider: harness:<name>, an agent app.');
+    if (!ref || ref.kind !== 'harness') throw new OpenArtifactsError('invalid_argument', 'provider: harness:<name>, an agent app.');
     const harnesses = this.#options.harnesses;
     await this.refreshHarnesses();
     const generate = harnesses?.cliOf(ref.harness)?.generate ?? generateOf(ref.harness);
@@ -411,9 +411,9 @@ export class ModelService {
       const before = name ? saved[name] : undefined;
       carryKey(config, before, body.provider);
     } else {
-      if (!name) throw new OpenArtifactError('invalid_argument', 'name (a saved source) or provider (one to try).');
+      if (!name) throw new OpenArtifactsError('invalid_argument', 'name (a saved source) or provider (one to try).');
       const found = saved[name];
-      if (!found) throw new OpenArtifactError('not_found', `No model source ${name}.`);
+      if (!found) throw new OpenArtifactsError('not_found', `No model source ${name}.`);
       config = found;
     }
     const signal = AbortSignal.timeout(TEST_MS);

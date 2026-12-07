@@ -11,6 +11,6 @@
   "intents": ["other", "web page", "webpage", "html page", "interactive page", "widget", "mini game", "explainer page", "页面", "网页", "小工具", "小游戏", "解释页"],
   "when": "The person wants a small interactive page that no other installed type fits: a widget or tool, a calculator, a mini game, an explainer page, a poll, checklist or sign-up sheet that remembers what people do on it.",
   "titleFrom": "index.html",
-  "engines": { "openArtifact": ">=1" },
-  "openArtifact": { "style": "page" }
+  "engines": { "openArtifacts": ">=1" },
+  "openArtifacts": { "style": "page" }
 }

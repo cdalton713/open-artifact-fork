@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { TIMELINE_SETTINGS } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { LoaderCircle } from 'lucide-react';
-import { AllComments, Announcer } from '@open-artifact/editor-kit/react';
+import { AllComments, Announcer } from '@openartifactsai/editor-kit/react';
 import { useAppPhase } from './app/start.ts';
 import { OPEN_FAILED, OPENING } from './app/words.ts';
 import { useAgentBadge } from './comments/CommentLayer.tsx';

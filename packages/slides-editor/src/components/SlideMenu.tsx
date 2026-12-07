@@ -5,7 +5,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, CopyPlus, Eye, EyeOff, Image, Link, ListPlus, MoreHorizontal, Plus, Scissors, Sparkles, Trash2 } from 'lucide-react';
-import { cn, Menu, MenuItem, MenuSeparator } from '@open-artifact/ui';
+import { cn, Menu, MenuItem, MenuSeparator } from '@openartifactsai/ui';
 import { useView } from '../state/view.ts';
 import { maybeSession } from '../services/session.ts';
 import { useDeck } from '../state/deck.ts';

@@ -5,7 +5,7 @@
  */
 
 import { useMemo } from 'react';
-import type { ColorSwatch } from '@open-artifact/ui';
+import type { ColorSwatch } from '@openartifactsai/ui';
 import {
   clampLoadedFontWeight,
   getLoadedFontCapabilities,
@@ -13,8 +13,8 @@ import {
   isEquivalentLoadedFontWeight,
   type RetouchProperty,
   type TextAlign,
-} from '@open-artifact/motion-core';
-import type { AskedLook, LayerRow, OwnTextStyle } from '@open-artifact/motion-stage/protocol';
+} from '@openartifactsai/motion-core';
+import type { AskedLook, LayerRow, OwnTextStyle } from '@openartifactsai/motion-stage/protocol';
 import { useFilmSize } from '../player/StageView.tsx';
 import { useFilm } from '../stores/film.ts';
 import { countsIn, isSetByHand, useFilmSwatches, useRetouchState } from './AppearanceGroup.tsx';

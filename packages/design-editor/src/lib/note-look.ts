@@ -7,7 +7,7 @@
  * DOM body instead, and the scene keeps only a clear box to hit.
  */
 
-import { cleanNoteCss, cropApplies, noteBorderDeclarations, noteCssValue, type CanvasNote, type NoteCss } from '@open-artifact/design-core';
+import { cleanNoteCss, cropApplies, noteBorderDeclarations, noteCssValue, type CanvasNote, type NoteCss } from '@openartifactsai/design-core';
 import { noteColor } from './notes.ts';
 import { radiusDeclarations, type Corners } from './board-draw.ts';
 

@@ -24,7 +24,7 @@ test('agent replies survive a Windows reader that temporarily denies replacement
   });
   const exited = once(reader, 'exit');
   const lines = createInterface({ input: reader.stdout });
-  const reply = (text: string) => host.runReserved('open-artifact.comments.reply', { thread_id: thread.id, text });
+  const reply = (text: string) => host.runReserved('open-artifacts.comments.reply', { thread_id: thread.id, text });
   try {
     const [signal] = await Promise.race([once(lines, 'line'), exited]);
     assert.equal(signal, 'locked');

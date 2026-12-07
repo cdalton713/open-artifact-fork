@@ -1,31 +1,31 @@
 /**
- * The Open Artifact daemon, as this server uses it: the Type API client
- * from `@open-artifact/server-sdk` plus never-throwing helpers.
+ * The Open Artifacts daemon, as this server uses it: the Type API client
+ * from `@openartifactsai/server-sdk` plus never-throwing helpers.
  *
  * When the server is started by a daemon (`entry.start` in
- * `artifact-type.json`), the daemon passes the `OPEN_ARTIFACT_*` variables
+ * `artifact-type.json`), the daemon passes the `OPEN_ARTIFACTS_*` variables
  * ({@link TypeServerEnv}). Requests from the page are then routed to the agent
- * that owns the artifact through `open-artifact.type.wake`, and page writes are reported
- * with `open-artifact.type.touch` so the daemon can tell people's edits from the agent's.
+ * that owns the artifact through `open-artifacts.type.wake`, and page writes are reported
+ * with `open-artifacts.type.touch` so the daemon can tell people's edits from the agent's.
  *
  * Without those variables the server runs standalone: there is no client
  * (`null`) and requests go to the artifact's local inbox.
  */
 
-import type { TypeApiWakeResult, TypeServerEnv, WakeRequestItem } from '@open-artifact/protocol';
-import { TypeApi, typeServerEnv, type TypeApiLike } from '@open-artifact/server-sdk';
+import type { TypeApiWakeResult, TypeServerEnv, WakeRequestItem } from '@openartifactsai/protocol';
+import { TypeApi, typeServerEnv, type TypeApiLike } from '@openartifactsai/server-sdk';
 
 export { typeServerEnv };
 
 /** The Type API client for `env`, or `null` when the server runs standalone. */
 export function daemonFromEnv(env: Partial<TypeServerEnv> = typeServerEnv()): TypeApi | null {
-  const api = new TypeApi({ url: env.OPEN_ARTIFACT_DAEMON_URL ?? null, token: env.OPEN_ARTIFACT_TYPE_TOKEN ?? null, timeoutMs: 10_000 });
+  const api = new TypeApi({ url: env.OPEN_ARTIFACTS_DAEMON_URL ?? null, token: env.OPEN_ARTIFACTS_TYPE_TOKEN ?? null, timeoutMs: 10_000 });
   return api.available ? api : null;
 }
 
-/** `OPEN_ARTIFACT_PORT` as a port number, or `undefined` when unset or `0`. */
+/** `OPEN_ARTIFACTS_PORT` as a port number, or `undefined` when unset or `0`. */
 export function envPort(env: Partial<TypeServerEnv> = typeServerEnv()): number | undefined {
-  const port = Number(env.OPEN_ARTIFACT_PORT);
+  const port = Number(env.OPEN_ARTIFACTS_PORT);
   return Number.isInteger(port) && port > 0 ? port : undefined;
 }
 

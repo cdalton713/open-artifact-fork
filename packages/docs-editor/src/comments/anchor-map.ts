@@ -3,7 +3,7 @@
  * character (or atom), so it follows the words through everyone's edits; a cell or an empty paragraph by its block id.
  * Each code point of text is one character of the model, each atom one item.
  */
-import type { Block, DocState } from '@open-artifact/docs-core';
+import type { Block, DocState } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 
 export interface PosRange {

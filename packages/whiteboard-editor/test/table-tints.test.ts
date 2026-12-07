@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { tableCellPaints, tableFromGrid, tableHeatPaint, type TableElement } from '@open-artifact/whiteboard-core';
+import { tableCellPaints, tableFromGrid, tableHeatPaint, type TableElement } from '@openartifactsai/whiteboard-core';
 import { tableTintDividers } from '../src/export/look.ts';
 import { HEAT_NEEDS_NUMBERS, TABLE_TINT_MESSAGES, heatChangeMessage, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../src/lib/table-heat.ts';
 

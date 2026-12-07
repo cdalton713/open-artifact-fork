@@ -27,12 +27,12 @@ import {
 } from '../src/index.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
-const SKILL_FILE = join(repo, 'skills', 'open-artifact', 'SKILL.md');
+const SKILL_FILE = join(repo, 'skills', 'open-artifacts', 'SKILL.md');
 
 test('skill: the default rendering is SKILL.md as committed, byte for byte', (t) => {
   let committed: string;
   try {
-    committed = execFileSync('git', ['show', 'HEAD:skills/open-artifact/SKILL.md'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    committed = execFileSync('git', ['show', 'HEAD:skills/open-artifacts/SKILL.md'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     t.skip('not a git checkout');
     return;
@@ -47,7 +47,7 @@ test('skill: the default rendering is the SKILL.md on disk (the build writes it)
 
 test('skill: {{command}} and the agent name reach every place', () => {
   const text = renderSkill({ command: 'artifact', agentName: 'Codex' });
-  assert.ok(!/`\/open-artifact[ `]/.test(text), 'no /open-artifact command left (the launcher path stays)');
+  assert.ok(!/`\/open-artifacts[ `]/.test(text), 'no /open-artifacts command left (the launcher path stays)');
   assert.ok(text.startsWith('---\nname: artifact\n'));
   assert.ok(text.includes('# Make an artifact: `/artifact <type> <what to make>`'));
   assert.ok(text.includes('"Send to Codex"'));
@@ -60,13 +60,17 @@ test('skill: {{command}} and the agent name reach every place', () => {
 test('skill: tools decide how calls are described', () => {
   const native = renderSkillBody({ tools: 'native' });
   assert.ok(native.includes('Use the `Artifact`, `ArtifactData` and `ArtifactComments` tools.'));
-  assert.ok(!native.includes('scripts/open-artifact.mjs'), 'no command line with native tools');
+  assert.ok(!native.includes('scripts/open-artifacts.mjs'), 'no command line with native tools');
   const mcp = renderSkillBody({ tools: 'mcp' });
   assert.ok(mcp.includes('MCP server'));
-  assert.ok(!mcp.includes('scripts/open-artifact.mjs'));
-  const cli = renderSkillBody({ tools: 'cli', cli: 'open-artifact' });
-  assert.ok(cli.includes("open-artifact artifact '{\"action\":\"list\",\"scope\":\"types\"}'"));
-  assert.ok(cli.includes('open-artifact open <url> --browser'));
+  assert.ok(!mcp.includes('scripts/open-artifacts.mjs'));
+  const cli = renderSkillBody({ tools: 'cli', cli: 'open-artifacts' });
+  assert.ok(cli.includes("open-artifacts artifact '{\"action\":\"list\",\"scope\":\"types\"}'"));
+  assert.ok(cli.includes('open-artifacts open <url> --browser'));
+  // Windows PowerShell and cmd drop the quotes inside an argument: the JSON goes by a file or stdin there.
+  assert.ok(cli.includes('pass `--file <path>` in its place (`-` reads it from stdin)'));
+  assert.ok(renderSkillBody({}).includes('`--file <path>`'), 'the command line otherwise says it too');
+  assert.ok(!renderSkillBody({ tools: 'native' }).includes('--file <path>'), 'tools only: no command line, no quotes to drop');
   assert.ok(!cli.includes('If you have the `Artifact`'), 'cli only: no tools bullet');
   const renamed = renderSkillBody({ tools: 'native', toolNames: { Artifact: 'oa_artifact', ArtifactData: 'oa_data', ArtifactComments: 'oa_comments' } });
   assert.ok(renamed.includes('The tools named `oa_artifact`, `oa_data` and `oa_comments`'));
@@ -82,7 +86,7 @@ test('skill: opens picks the show step', () => {
 test('skill: rules go first and win; confirm only changes wording', () => {
   const body = renderSkillBody({ rules: 'Never use emoji.\nKeep titles short.', host: 'Acme', confirm: ['remove', 'write'] });
   const rulesAt = body.indexOf("## Acme's rules");
-  assert.ok(rulesAt > 0 && rulesAt < body.indexOf('## How you call Open Artifact'), 'rules come before everything else');
+  assert.ok(rulesAt > 0 && rulesAt < body.indexOf('## How you call Open Artifacts'), 'rules come before everything else');
   assert.ok(body.includes('where they differ from anything below, follow them.'));
   assert.ok(body.includes('Never use emoji.\nKeep titles short.'));
   assert.ok(body.includes('the app will ask the person first'));
@@ -130,7 +134,7 @@ test('skill: the types section puts author text on one line, without tags', () =
 
 test('skill: an installed file says who wrote it and its etag', () => {
   const file = renderedSkillFile({ name: 'artifact', description: 'D', argumentHint: '<type>', body: '# Hi\n', version: '1.2.3', etag: 'abc' });
-  assert.equal(skillFileKey(file, SKILL_GENERATED_BY), 'open-artifact 1.2.3');
+  assert.equal(skillFileKey(file, SKILL_GENERATED_BY), 'open-artifacts 1.2.3');
   assert.equal(skillFileKey(file, 'etag'), 'abc');
   assert.equal(skillFileKey('# no front matter', 'etag'), null);
   assert.ok(file.endsWith('# Hi\n'));
@@ -184,15 +188,15 @@ test('prompt: offer: false leaves out the offers', () => {
   assert.ok(!agentPrompt({ types, offer: false }).includes('<offers>'));
 });
 
-test('skill: /open-artifact new-type points to the guide and the types commands', () => {
+test('skill: /open-artifacts new-type points to the guide and the types commands', () => {
   const full = renderSkillBody();
-  assert.ok(full.includes('## A new type: `/open-artifact new-type`'));
+  assert.ok(full.includes('## A new type: `/open-artifacts new-type`'));
   assert.ok(full.includes('reference/new-type.md'));
-  assert.ok(full.includes('`node <skill>/scripts/open-artifact.mjs types check <id>`'));
+  assert.ok(full.includes('`node <skill>/scripts/open-artifacts.mjs types check <id>`'));
   const native = renderSkillBody({ tools: 'native', command: 'artifact' });
   assert.ok(native.includes('## A new type: `/artifact new-type`'));
-  assert.ok(native.includes('`open-artifact types new <id>'), 'tools only: the open-artifact command, said as such');
-  assert.ok(!native.includes('scripts/open-artifact.mjs'));
+  assert.ok(native.includes('`open-artifacts types new <id>'), 'tools only: the open-artifacts command, said as such');
+  assert.ok(!native.includes('scripts/open-artifacts.mjs'));
   const entry = renderSkillBody({ tools: 'cli', cli: 'oa' }, 'entry');
   assert.ok(entry.includes('`oa types new <id>`') && entry.includes('`oa types check <id>`'));
   assert.ok(!/<oa>/.test(full + native + entry));

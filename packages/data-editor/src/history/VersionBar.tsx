@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { Card } from '@open-artifact/editor-kit/react';
-import { Button } from '@open-artifact/ui';
+import { Card } from '@openartifactsai/editor-kit/react';
+import { Button } from '@openartifactsai/ui';
 import { BACK_TO_LATEST_LABEL, viewingVersionMessage } from './describe.ts';
 import { openVersion, useVersionHistory } from './store.ts';
 

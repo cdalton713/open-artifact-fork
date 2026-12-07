@@ -13,9 +13,9 @@
  *   and its `comments_mode` / `comments_list` commands come here.
  */
 
-import { toast } from '@open-artifact/ui';
-import { isComposingKey } from '@open-artifact/ui/keys';
-import { createComments, openMessageCount } from '@open-artifact/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { isComposingKey } from '@openartifactsai/ui/keys';
+import { createComments, openMessageCount } from '@openartifactsai/editor-kit';
 import { maybeSession } from '../services/session.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
 import { setCommenting } from '../state/shown.ts';

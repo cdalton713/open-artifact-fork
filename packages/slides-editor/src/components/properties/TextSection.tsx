@@ -22,9 +22,9 @@ import {
   type FitMode,
   type SlideNode,
   type TextNode,
-} from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
-import { ChromeMenu, ChromeMenuItem } from '@open-artifact/editor-kit/react';
+} from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
+import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { useDeck } from '../../state/deck.ts';
 import { updateSelection } from '../../services/commands.ts';
 import {

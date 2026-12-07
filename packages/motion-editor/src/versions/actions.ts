@@ -3,9 +3,9 @@
  * Undo), and ask the agent for more versions or ratios.
  */
 
-import { announce, agentResultMessage, sendFailure } from '@open-artifact/editor-kit';
-import type { AgentSendResult } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import { announce, agentResultMessage, sendFailure } from '@openartifactsai/editor-kit';
+import type { AgentSendResult } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import {
   DIFFERENT_VERSION_START,
   MAIN_FILM_VIEW,
@@ -25,7 +25,7 @@ import {
   moreVersionsRequest,
   type FilmShape,
   type FilmShapeId,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { sendAgentRequest, type RequestOutcome } from '../agent/send.ts';
 import { REQUEST_SUBJECT } from '../agent/words.ts';
 import { storedFilmDocuments, writeStoredFilmDocuments } from '../host/live-film.ts';

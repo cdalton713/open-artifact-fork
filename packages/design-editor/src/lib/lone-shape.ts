@@ -5,7 +5,7 @@
  * stacks as the graphic.
  */
 
-import { attributeValue, elementChildren, parseStyle, type HtmlElement } from '@open-artifact/dc';
+import { attributeValue, elementChildren, parseStyle, type HtmlElement } from '@openartifactsai/dc';
 
 const SHAPE_TAGS = new Set(['path', 'line', 'circle', 'rect', 'ellipse', 'polygon', 'polyline']);
 

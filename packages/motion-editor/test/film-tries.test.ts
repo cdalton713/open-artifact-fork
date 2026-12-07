@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FilmModule } from '@open-artifact/motion-core';
+import type { FilmModule } from '@openartifactsai/motion-core';
 import { applyFilmRecords, failedTryNote, filmTryCodes, recordsHeld } from '../src/engine/applied-film.ts';
 
 const json = (name: string, value: unknown): FilmModule => ({ name, kind: 'json', text: JSON.stringify(value) });

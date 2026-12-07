@@ -4,7 +4,7 @@
  * at the end of what it just wrote. Places are found again whenever peers move or the tab's text changes under them;
  * the page's own edits just map them along.
  */
-import { AGENT_COLOR, inkOnPeerColor } from '@open-artifact/editor-kit';
+import { AGENT_COLOR, inkOnPeerColor } from '@openartifactsai/editor-kit';
 import type { Node as PMNode } from 'prosemirror-model';
 import { Plugin, PluginKey } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';

@@ -5,16 +5,20 @@ import type { ComponentType } from 'react';
 export type SlotName =
   /** Over the text, inside the scrolling page, positioned against `.doc-page`. */
   | 'layer'
-  /** Beside the page on the right, e.g. comments or history. */
+  /** Beside the page on the right, e.g. the comments list or history. */
   | 'rail'
+  /** Over the right side of the page's column, left of whatever 'rail' shows: the comments beside their words. */
+  | 'margin'
   /** Before the page, e.g. tabs shown on the left. */
   | 'aside'
   /** Over the scrolling area, fixed in place, e.g. the find bar. */
   | 'float'
   /** The top bar's controls, right of the name. */
   | 'topBar'
-  /** The bar under the top bar: the tab, fonts, width and insert controls. */
+  /** The cards at the top of the page: which tab is open (left), and how the page shows (right). On a phone, a bar. */
   | 'pageBar'
+  /** The toolbar at the foot of the page: fonts, inserts, More, and asking the agent. */
+  | 'foot'
   /** Dialogs and sheets, outside the layout. */
   | 'overlay';
 

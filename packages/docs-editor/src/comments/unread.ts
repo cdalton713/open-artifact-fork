@@ -2,7 +2,7 @@
  * Which threads have news for the viewer since they last looked, kept in this browser only: when they first opened the
  * doc here, when they last read each thread, and when they last looked at each tab's list. Times are milliseconds.
  */
-import type { CommentThread } from '@open-artifact/runtime';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { isOwn, isReactionThread } from './threads.ts';
 
 export interface Reads {

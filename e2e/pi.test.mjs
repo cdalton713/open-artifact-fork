@@ -1,16 +1,16 @@
 // Pi: the real `pi` command (on PATH) loading the extension in plugins/pi (`pi -e plugins/pi`), against a real daemon
-// (`open-artifact daemon run`, from source) in a temporary OPEN_ARTIFACT_HOME. The model is a scripted local endpoint
+// (`open-artifacts daemon run`, from source) in a temporary OPEN_ARTIFACTS_HOME. The model is a scripted local endpoint
 // (OpenAI chat completions, streamed) named in a models.json of a temporary Pi agent folder (PI_CODING_AGENT_DIR), so
 // nothing reaches the network, and the person's own Pi settings, sessions and sign-ins are not read.
 //
 //  (a) Print mode (`pi -p`): the model is offered Artifact, ArtifactData and ArtifactComments with the daemon's own
-//      schemas and has the Open Artifact prompt section in its system prompt; it calls Artifact {action: "list"}, the
+//      schemas and has the Open Artifacts prompt section in its system prompt; it calls Artifact {action: "list"}, the
 //      call reaches the daemon as the Pi session (the daemon lists harness `pi` with that session attached while the
 //      call runs), and the daemon's answer comes back as the tool result. The skill is written for Pi.
 //  (b) A daemon error: Artifact {action: "read"} of an artifact that does not exist comes back to the model as a
 //      failed tool result with the daemon's code. (Arguments the schema refuses never reach the daemon: Pi checks
 //      them against the daemon's schemas first.)
-//  (c) RPC mode (`pi --mode rpc`, kept running): `open-artifact doctor --harness pi --session <id> --json`, the
+//  (c) RPC mode (`pi --mode rpc`, kept running): `open-artifacts doctor --harness pi --session <id> --json`, the
 //      conformance script, passes every step; its wake (a request from the page, the owner's words) starts a Pi turn
 //      whose last message is a user message with the doctor's text.
 //
@@ -23,16 +23,16 @@ import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { api, readDaemon } from '@open-artifact/harness-kit';
-import { TOOL_DEFINITIONS } from '@open-artifact/protocol';
+import { api, readDaemon } from '@openartifactsai/harness-kit';
+import { TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { until } from './lib/http.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 // OA_E2E_PI_EXTENSION points the suite at another copy, such as the staged npm package installed in a folder.
 const EXTENSION = process.env.OA_E2E_PI_EXTENSION ? path.resolve(process.env.OA_E2E_PI_EXTENSION) : path.join(repoRoot, 'plugins', 'pi');
-const WAKE_TEXT = 'open-artifact doctor is checking';
+const WAKE_TEXT = 'open-artifacts doctor is checking';
 
 /** Why this suite cannot run here, or false. */
 function skipReason() {
@@ -157,7 +157,7 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
       }
       const asked = textOf(last.content);
       if (asked.includes('LIST')) return { tool: 'Artifact', args: { action: 'list' } };
-      if (asked.includes('BAD')) return { tool: 'Artifact', args: { action: 'read', url: 'open-artifact://artifact/no-such-artifact' } };
+      if (asked.includes('BAD')) return { tool: 'Artifact', args: { action: 'read', url: 'open-artifacts://artifact/no-such-artifact' } };
       return { text: 'Got it.' };
     });
     fs.writeFileSync(
@@ -176,19 +176,19 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
 
     ctx.env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: types,
-      OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WAKE_MERGE_MS: '20',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: types,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
       PI_CODING_AGENT_DIR: ctx.agentDir,
       PI_OFFLINE: '1',
       PI_SKIP_VERSION_CHECK: '1',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete ctx.env[name];
     // The extension connects to this daemon; with none running a tool call would start this one too.
-    ctx.env.OPEN_ARTIFACT_DAEMON_BIN = CLI;
+    ctx.env.OPEN_ARTIFACTS_DAEMON_BIN = CLI;
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(await freePort())], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -221,7 +221,7 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
       assert.ok(tool, `the model is not offered ${definition.name}`);
       assert.deepEqual(Object.keys(tool.function.parameters.properties ?? {}).sort(), Object.keys(definition.inputSchema.properties ?? {}).sort());
     }
-    assert.match(systemOf(first), /<open_artifact>[\s\S]*<\/open_artifact>/);
+    assert.match(systemOf(first), /<open_artifacts>[\s\S]*<\/open_artifacts>/);
 
     const results = toolResults(requests.at(-1));
     assert.equal(results.length, 1);
@@ -235,9 +235,9 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
     assert.ok(session, `no pi session for ${ctx.workspace}: ${JSON.stringify(listing.sessions)}`);
     assert.equal(session.status === 'running' || session.status === 'idle', true);
 
-    const skill = path.join(ctx.home, 'skills', 'pi', 'open-artifact', 'SKILL.md');
+    const skill = path.join(ctx.home, 'skills', 'pi', 'open-artifacts', 'SKILL.md');
     assert.ok(fs.existsSync(skill), 'the skill was not written for Pi');
-    assert.match(fs.readFileSync(skill, 'utf8'), /^name: open-artifact$/m);
+    assert.match(fs.readFileSync(skill, 'utf8'), /^name: open-artifacts$/m);
   });
 
   it('(b) a daemon error comes back to the model as a failed call', T, async () => {

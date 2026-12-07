@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { artifactUrl } from '@open-artifact/protocol';
+import { artifactUrl } from '@openartifactsai/protocol';
 import { createHarness, remoteGate, remotePolicyOf, type HarnessOptions, type OpenRequest, type RemotePageRequest } from '../src/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 

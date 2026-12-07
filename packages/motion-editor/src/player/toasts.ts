@@ -6,7 +6,7 @@
  */
 
 import { useEffect } from 'react';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { ONCE_TOAST_MS, TOAST_GAP_PX, onceEvery, toastFoot } from './toast-place.ts';
 
 const FOOT_VARIABLE = '--toast-foot';

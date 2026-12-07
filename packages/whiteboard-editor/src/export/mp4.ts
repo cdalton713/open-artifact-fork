@@ -13,13 +13,13 @@ import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } 
 import { drawBoardCanvas } from './paint.ts';
 import type { BoardPngInput } from './png.ts';
 
-type FramesVideoModule = typeof import('@open-artifact/motion-export/frames');
+type FramesVideoModule = typeof import('@openartifactsai/motion-export/frames');
 type EncoderMemory = ReturnType<FramesVideoModule['newEncoderMemory']>;
 
 let framesVideo: Promise<FramesVideoModule> | undefined;
 /** The video encoder, loaded once. */
 function loadFramesVideo(): Promise<FramesVideoModule> {
-  framesVideo ??= import('@open-artifact/motion-export/frames').catch((error: unknown) => {
+  framesVideo ??= import('@openartifactsai/motion-export/frames').catch((error: unknown) => {
     framesVideo = undefined;
     throw error;
   });

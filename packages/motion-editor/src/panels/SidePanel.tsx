@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { Tabs } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { Tabs } from '@openartifactsai/ui';
 import { useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
 import { givesWayTo, panelToggleAnnouncement, panelView } from './panel-view.ts';

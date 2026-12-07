@@ -6,7 +6,7 @@ preload (tokens.css, the fonts, bundle.css, bundle.js), caps and theme
 hand-off — that Overview shows above the brand book, so a system has a face
 the moment it opens. `Cover` is never listed as a component or given an
 `api/` card; keep its folder BARE all the same (no README.md or Cover.d.ts,
-not in the bundle header), so other readers don't take it for one. `open-artifact check`
+not in the bundle header), so other readers don't take it for one. `open-artifacts check`
 checks it like every preview; nothing renders it for you (with a built-in
 browser you can look at it on the page). Write it LAST, from what you built.
 

@@ -1,6 +1,6 @@
 /**
  * A doc as a page made for printing, and that page as a PDF, printed by Chromium: tagged, with an outline. The Chromium
- * is the user's own Chrome (`$OPEN_ARTIFACT_CHROME`, else the usual places, chrome.ts). With none, the page can open its
+ * is the user's own Chrome (`$OPEN_ARTIFACTS_CHROME`, else the usual places, chrome.ts). With none, the page can open its
  * browser's print dialog on this same HTML instead, and the CLI says what to do.
  *
  * The page is built from text and the doc's own pictures, inside it: everything is escaped, nothing loads from anywhere
@@ -44,7 +44,7 @@ import {
   storedBlockStyle,
   TEXT_COLORS,
   textColorOf,
-} from '@open-artifact/docs-core';
+} from '@openartifactsai/docs-core';
 import { findChrome, launchChrome } from './chrome.ts';
 
 /** Page margins, here and in the print call: the header and footer stand in them. */
@@ -327,13 +327,13 @@ const headerStyle = `font: 7pt ${KIND_FACES.sans.replaceAll('"', "'")}; color: #
 export async function renderPdf(source: ExportSource): Promise<{ bytes: Buffer; notes: ExportNote[]; pages?: number }> {
   const chrome = findChrome();
   if (!chrome) {
-    const given = process.env.OPEN_ARTIFACT_CHROME;
-    const fix = given ? `OPEN_ARTIFACT_CHROME is ${given}, which is no file.` : 'Install Google Chrome (or Chromium, Edge, Brave), or set OPEN_ARTIFACT_CHROME to its program.';
+    const given = process.env.OPEN_ARTIFACTS_CHROME;
+    const fix = given ? `OPEN_ARTIFACTS_CHROME is ${given}, which is no file.` : 'Install Google Chrome (or Chromium, Edge, Brave), or set OPEN_ARTIFACTS_CHROME to its program.';
     throw new ExportRefusal('no_chrome', `A PDF is printed by Chrome, and there is none here. ${fix} Or export as html and print that from any browser.`, 503);
   }
   const notes = new ExportNotes();
   const html = printHtml(source, notes);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifact-docs-print-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-docs-print-'));
   const file = path.join(dir, 'doc.html');
   fs.writeFileSync(file, html);
   const paper = PAPER_INCHES[source.paper];

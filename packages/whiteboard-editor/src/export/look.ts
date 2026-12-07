@@ -37,7 +37,7 @@ import {
   type TableCellPaint,
   type TableElement,
   type TextAlign,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 /* -------------------------------------------------------------------------- */
 /* Text                                                                       */

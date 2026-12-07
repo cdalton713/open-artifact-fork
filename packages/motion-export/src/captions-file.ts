@@ -1,4 +1,4 @@
-import { packZip } from '@open-artifact/wasm-export';
+import { packZip } from '@openartifactsai/wasm-export';
 import { exportFilename } from './filename.ts';
 import type { ExportedFile } from './types.ts';
 

@@ -9,7 +9,7 @@
  * check verifies as "round-trip stability".
  */
 
-import { escapeAttribute } from '@open-artifact/dc/html';
+import { escapeAttribute } from '@openartifactsai/dc/html';
 import { formatItemMargin, formatStyle } from './css/properties.ts';
 import type {
   BuildSpec,
@@ -128,7 +128,7 @@ function isGradientText(style: StyleMap): boolean {
 /** Options of {@link serializeSlide}. */
 export interface SerializeOptions {
   /**
-   * Write each node's source place (`NodeBase.origin`) as `data-open-artifact-src`: the
+   * Write each node's source place (`NodeBase.origin`) as `data-open-artifacts-src`: the
    * form `patchSourceSlide` compares, never a file's.
    */
   marks?: boolean;

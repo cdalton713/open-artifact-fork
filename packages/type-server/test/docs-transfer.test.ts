@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
-import type { DocFrame } from '@open-artifact/runtime/doc-api';
+import type { DocFrame } from '@openartifactsai/runtime/doc-api';
 import { birth, type DocPerson } from '../src/docs/calls.ts';
 import { readDocBlob } from '../src/docs/blobs.ts';
 import { findChrome } from '../src/docs/chrome.ts';
@@ -60,7 +60,7 @@ function unzip(bytes: Buffer): Map<string, Buffer> {
 }
 
 function makeDoc(markdown: string): { root: string; store: DocStore } {
-  const root = mkdtempSync(join(tmpdir(), 'open-artifact-docs-transfer-'));
+  const root = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-transfer-'));
   const made = birth(docDirOf(root), { name: 'Field notes', doc: { markdown } }, person);
   assert.equal(made.status, 200, JSON.stringify(made.body));
   return { root, store: DocStore.open(docDirOf(root)) };
@@ -102,7 +102,7 @@ describe('doc export', () => {
     assert.match(document, /<w:pStyle w:val="Heading1"\/>/);
     assert.ok(document.includes('Field notes'));
     assert.ok(document.includes('<w:pgSz w:w="11906" w:h="16838"/>'), 'A4');
-    assert.ok(zip.get('docProps/app.xml')!.toString('utf8').includes('<Application>Open Artifact Docs</Application>'));
+    assert.ok(zip.get('docProps/app.xml')!.toString('utf8').includes('<Application>Open Artifacts Docs</Application>'));
   });
 
   it('writes the print page', async () => {
@@ -183,7 +183,7 @@ describe('doc import', () => {
   });
 
   it('starts a doc from a file when the folder holds none, or adds a tab when it does', async () => {
-    const folder = mkdtempSync(join(tmpdir(), 'open-artifact-docs-folder-'));
+    const folder = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-folder-'));
     try {
       const file = join(folder, 'brief.txt');
       const first = await importIntoFolder({ root: folder, owner: person }, { file, bytes: Buffer.from('# Brief\n\nPlain text.\n') });
@@ -200,7 +200,7 @@ describe('doc import', () => {
     }
   });
 
-  it('prints a PDF and reads it back', { skip: findChrome() ? false : 'no Chrome here (set OPEN_ARTIFACT_CHROME)', timeout: 120_000 }, async () => {
+  it('prints a PDF and reads it back', { skip: findChrome() ? false : 'no Chrome here (set OPEN_ARTIFACTS_CHROME)', timeout: 120_000 }, async () => {
     const pdf = await exportDocFile(host.store, person, { format: 'pdf', tab: host.store.tabIds()[0]!, paper: 'letter' });
     assert.equal(pdf.mime, 'application/pdf');
     assert.equal(pdf.bytes.subarray(0, 5).toString('latin1'), '%PDF-');
@@ -233,7 +233,7 @@ describe('a long web link in every export', () => {
     assert.ok(rels.includes(`Target="${href}"`), 'Word');
   });
 
-  it('keeps the full address in a PDF', { skip: findChrome() ? false : 'no Chrome here (set OPEN_ARTIFACT_CHROME)', timeout: 120_000 }, async () => {
+  it('keeps the full address in a PDF', { skip: findChrome() ? false : 'no Chrome here (set OPEN_ARTIFACTS_CHROME)', timeout: 120_000 }, async () => {
     const pdf = (await exportDocFile(store, person, { format: 'pdf' })).bytes.toString('latin1');
     assert.ok(pdf.includes(href), 'the link annotation holds the whole address');
   });

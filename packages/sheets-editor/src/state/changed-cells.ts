@@ -1,5 +1,5 @@
 /** The side pane listing cells changed from their defaults across shown sheets. */
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { CellId, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from './initial-state.ts';
 import type { PageTransition } from './transitions.ts';

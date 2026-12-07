@@ -7,8 +7,8 @@
  */
 
 import { create } from 'zustand';
-import type { AgentCapability, AgentStatus } from '@open-artifact/runtime';
-import { watchAgentStatus } from '@open-artifact/editor-kit';
+import type { AgentCapability, AgentStatus } from '@openartifactsai/runtime';
+import { watchAgentStatus } from '@openartifactsai/editor-kit';
 
 export type AgentActivity = 'unknown' | 'working' | 'idle';
 

@@ -1,4 +1,4 @@
-import type { ParagraphList } from '@open-artifact/sheets-core';
+import type { ParagraphList } from '@openartifactsai/sheets-core';
 import type { TableImportedIntoSheetOffer } from '../state/initial-state.ts';
 import type { DuplicateRefusedNotice } from '../state/sheet-tabs.ts';
 import { translateMessage, localeForSheetFormatting } from '../i18n/messages.ts';

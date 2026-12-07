@@ -21,7 +21,7 @@ import {
   straightenPenTail,
   strokePointsToPath,
   type StrokeElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { addElements } from '../services/actions.ts';
 import { useCamera } from '../state/camera.ts';
 import { useTool } from '../state/tool.ts';

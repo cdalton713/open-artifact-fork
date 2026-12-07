@@ -6,8 +6,8 @@
  * one flat colour is marked blank, for the card to show a cover instead.
  */
 
-import type { PlaySeconds } from '@open-artifact/motion-core';
-import type { StageFilm } from '@open-artifact/motion-stage';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
+import type { StageFilm } from '@openartifactsai/motion-stage';
 import { StageController } from './stage-controller.ts';
 import { sceneStillRevision, stillRevisions, uniformPixels, type StillRevisions } from './still-revisions.ts';
 import { PREVIEW_STAGE_TITLE } from './words.ts';

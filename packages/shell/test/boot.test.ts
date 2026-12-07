@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ShellBoot } from '@open-artifact/protocol';
+import type { ShellBoot } from '@openartifactsai/protocol';
 import { ApiError, answerOf, createLibraryApi, type FetchLike } from '../src/lib/api.ts';
 import { BOOT_TIMEOUT_MS } from '../src/shell/preboot.ts';
 import { afterFrameDenied, finishedBoot, frameDeniedReason, pendingBoot, problemBoot, readyOnLoad } from '../src/shell/model.ts';
 
 const boot: ShellBoot = {
   id: 'art_1',
-  url: 'open-artifact://artifact/art_1',
+  url: 'open-artifacts://artifact/art_1',
   title: 'Deck',
   type: 'slides',
   typeTitle: 'Slides',
@@ -46,10 +46,12 @@ describe('the boot', () => {
 
 describe('the frame', () => {
   it('reads frame_denied and its reason', () => {
+    assert.equal(frameDeniedReason({ openArtifacts: 'frame_denied', reason: 'not_granted' }), 'not_granted');
+    assert.equal(frameDeniedReason({ openArtifacts: 'frame_denied', reason: 'not_open' }), 'not_open');
+    assert.equal(frameDeniedReason({ openArtifacts: 'frame_denied', reason: 'weird' }), 'not_open');
+    assert.equal(frameDeniedReason({ openArtifacts: 'chrome_report' }), null);
+    // A type server on an older SDK keys it `openArtifact` only.
     assert.equal(frameDeniedReason({ openArtifact: 'frame_denied', reason: 'not_granted' }), 'not_granted');
-    assert.equal(frameDeniedReason({ openArtifact: 'frame_denied', reason: 'not_open' }), 'not_open');
-    assert.equal(frameDeniedReason({ openArtifact: 'frame_denied', reason: 'weird' }), 'not_open');
-    assert.equal(frameDeniedReason({ openArtifact: 'chrome_report' }), null);
     assert.equal(frameDeniedReason(null), null);
   });
 
@@ -77,8 +79,8 @@ describe('artifacts.boot', () => {
     const api = createLibraryApi({ fetch });
     assert.deepEqual(await api.boot('art_1'), boot);
     await api.boot('art_1', { fresh: true });
-    assert.equal(calls[0]!.url, '/api/open-artifact.artifacts.boot?id=art_1');
-    assert.equal(calls[1]!.url, '/api/open-artifact.artifacts.boot?id=art_1&fresh=1');
+    assert.equal(calls[0]!.url, '/api/open-artifacts.artifacts.boot?id=art_1');
+    assert.equal(calls[1]!.url, '/api/open-artifacts.artifacts.boot?id=art_1&fresh=1');
     assert.equal(calls[0]!.init?.method, undefined);
     assert.equal(calls[0]!.init?.cache, 'no-store');
     assert.ok(BOOT_TIMEOUT_MS > 25_000);

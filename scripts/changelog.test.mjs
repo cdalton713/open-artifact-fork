@@ -1,6 +1,6 @@
 /**
  * `scripts/changelog.mjs`: the section reader, the Integrators rule's parts, and `--check` end to end against a small
- * git repository in a temporary folder (OPEN_ARTIFACT_CHANGELOG_ROOT).
+ * git repository in a temporary folder (OPEN_ARTIFACTS_CHANGELOG_ROOT).
  *
  * Run: node --test scripts/changelog.test.mjs
  */
@@ -61,7 +61,7 @@ describe('--check against a repository', () => {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), text);
   };
-  const check = (version) => spawnSync(process.execPath, [SCRIPT, '--check', version], { env: { ...process.env, OPEN_ARTIFACT_CHANGELOG_ROOT: root }, encoding: 'utf8' });
+  const check = (version) => spawnSync(process.execPath, [SCRIPT, '--check', version], { env: { ...process.env, OPEN_ARTIFACTS_CHANGELOG_ROOT: root }, encoding: 'utf8' });
   const entry = (version, body) => `# Changelog\n\n## [${version}] - 2026-11-22\n\n${body}\n\n## [0.14.0] - 2026-11-01\n\nFirst.\n`;
 
   git('init', '-q');
@@ -111,7 +111,7 @@ describe('--check against a repository', () => {
       execFileSync('git', ['clone', '-q', '--depth', '1', '--branch', 'v0.14.1', `file://${root}`, join(shallow, 'r')], { stdio: 'pipe' });
       // The tagged entry has Integrators; make one without it in the clone to see the rule is skipped, not passed.
       writeFileSync(join(shallow, 'r', 'CHANGELOG.md'), entry('0.14.1', 'Faster.'));
-      const run = spawnSync(process.execPath, [SCRIPT, '--check', 'v0.14.1'], { env: { ...process.env, OPEN_ARTIFACT_CHANGELOG_ROOT: join(shallow, 'r') }, encoding: 'utf8' });
+      const run = spawnSync(process.execPath, [SCRIPT, '--check', 'v0.14.1'], { env: { ...process.env, OPEN_ARTIFACTS_CHANGELOG_ROOT: join(shallow, 'r') }, encoding: 'utf8' });
       assert.equal(run.status, 0, run.stderr);
       assert.match(run.stderr, /shallow clone.*not checked.*fetch-depth: 0/);
     } finally {

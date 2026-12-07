@@ -1,5 +1,5 @@
 /**
- * header-auth: sign people in from a header that a proxy in front of Open Artifact sets (oauth2-proxy, an ingress
+ * header-auth: sign people in from a header that a proxy in front of Open Artifacts sets (oauth2-proxy, an ingress
  * with SSO, a corporate gateway).
  *
  * A header is only proof when nobody but the proxy can send it, so the plugin also wants one of:
@@ -7,7 +7,7 @@
  * - a JWT the proxy adds (`jwtHeader`), checked against the proxy's published keys (`jwksUrl`, `issuer`, `audience`).
  * With neither set, `validate` refuses the settings, so the host does not start with a header anyone could send.
  */
-import { timingSafeEqual, verifyJwt } from '@open-artifact/host-plugin';
+import { timingSafeEqual, verifyJwt } from '@openartifactsai/host-plugin';
 
 export default {
   id: 'header-auth',

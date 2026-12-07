@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 
 type Handler<E> = ((event: E) => void) | undefined;
 

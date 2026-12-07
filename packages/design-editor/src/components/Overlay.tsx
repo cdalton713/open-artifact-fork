@@ -11,10 +11,10 @@
  */
 
 import { Lock } from 'lucide-react';
-import { expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@open-artifact/design-core';
+import { expandNotesToGroups, groupItems, isLockedObject, unionRect, type Canvas as CanvasDoc, type Rect } from '@openartifactsai/design-core';
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import { parseDcDocument, tweakEntries, type BoardRect } from '@open-artifact/dc';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { parseDcDocument, tweakEntries, type BoardRect } from '@openartifactsai/dc';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView, type Camera, type HoverObject } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';

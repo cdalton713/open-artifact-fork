@@ -9,16 +9,16 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type ArtifactView, type DaemonState, type ShellBoot } from '@open-artifact/protocol';
+import { artifactIdOf, type ArtifactView, type DaemonState, type ShellBoot } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const home = tempDir('open-artifact-blank-ws-');
+const home = tempDir('open-artifacts-blank-ws-');
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -26,7 +26,7 @@ after(() => daemon.close());
 
 /** A JSON POST from the daemon's own page (same origin), as the home page and the Shell send. */
 async function post<T>(name: string, body: unknown): Promise<{ status: number; body: T }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify(body),
@@ -36,13 +36,13 @@ async function post<T>(name: string, body: unknown): Promise<{ status: number; b
 
 /** A GET of the Library API with the daemon's token. */
 async function get<T>(name: string): Promise<T> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, { headers: { authorization: `Bearer ${state.token}` } });
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, { headers: { authorization: `Bearer ${state.token}` } });
   assert.equal(response.status, 200, name);
   return (await response.json()) as T;
 }
 
 async function boot(id: string): Promise<ShellBoot> {
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.boot?id=${id}`);
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.boot?id=${id}`);
   assert.equal(response.status, 200);
   return (await response.json()) as ShellBoot;
 }
@@ -93,7 +93,7 @@ test('artifacts.create { blank: true } of a type that writes no starting files i
   const before = daemon.store.list().length;
   const folder = join(home, 'blank-refused');
   // A user frame type with marker files its (absent) server would write: nothing writes them.
-  const dir = join(process.env.OPEN_ARTIFACT_USER_TYPES!, 'marked');
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, 'marked');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'marked', description: 'A page type with a marker file.', detect: ['notes.json'] }));
   writeFileSync(join(dir, 'index.html'), '<!doctype html><title>marked</title>');
@@ -124,7 +124,7 @@ test('artifacts.blank: an empty artifact made earlier is started blank; its owne
 
 test('artifacts.blank keeps the owner of an empty artifact an agent made', { timeout: 60000 }, async () => {
   const caller = { harness: 'claude-code', session: 'blank-owner', workspace: home };
-  const made = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/slides', title: 'Theirs', folder: join(home, 'theirs'), open: 'never' }, caller);
+  const made = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Theirs', folder: join(home, 'theirs'), open: 'never' }, caller);
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const id = artifactIdOf(String(made.url))!;
   assert.equal((await boot(id)).empty, true);
@@ -148,7 +148,7 @@ test('a Page is never empty: blank or not, it opens as a page (nothing to write)
 test('artifacts.add: a folder with .artifact.json, and one known only by its marker files, join the library owned by nobody', { timeout: 60000 }, async () => {
   // One made elsewhere (an agent's session), then forgotten by this library: its folder keeps .artifact.json.
   const caller = { harness: 'claude-code', session: 'add-1', workspace: home };
-  const made = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/docs', title: 'Elsewhere', folder: join(home, 'elsewhere'), open: 'never' }, caller);
+  const made = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Elsewhere', folder: join(home, 'elsewhere'), open: 'never' }, caller);
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const root = String(made.root);
   daemon.store.remove(artifactIdOf(String(made.url))!);
@@ -171,7 +171,7 @@ test('artifacts.add: a folder with .artifact.json, and one known only by its mar
   assert.equal(daemon.store.require(detected.body.id).createdBy, null);
 
   // A folder the library has already: its artifact as it is, its owner kept.
-  const owned = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/docs', title: 'Owned', folder: join(home, 'owned'), open: 'never' }, caller);
+  const owned = await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title: 'Owned', folder: join(home, 'owned'), open: 'never' }, caller);
   const again = await post<ArtifactView>('artifacts.add', { folder: String(owned.root) });
   assert.equal(again.status, 200);
   assert.equal(again.body.id, artifactIdOf(String(owned.url)));
@@ -226,11 +226,11 @@ test('artifacts.relocate: the moved folder with the same id is taken; another ar
 
 test('the new routes take writes as artifacts.create does: from this origin as JSON, or with the token', async () => {
   for (const name of ['artifacts.create', 'artifacts.blank', 'artifacts.add', 'artifacts.relocate']) {
-    const foreign = await fetch(`${state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.example' }, body: '{}' });
+    const foreign = await fetch(`${state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.example' }, body: '{}' });
     assert.equal(foreign.status, 403, `${name} from another origin`);
-    const form = await fetch(`${state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'content-type': 'text/plain', origin: state.url }, body: '{}' });
+    const form = await fetch(`${state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'content-type': 'text/plain', origin: state.url }, body: '{}' });
     assert.equal(form.status, 403, `${name} not as JSON`);
-    const token = await fetch(`${state.url}/api/open-artifact.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` }, body: '{}' });
+    const token = await fetch(`${state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` }, body: '{}' });
     assert.notEqual(token.status, 403, `${name} with the token`);
   }
 });

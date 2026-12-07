@@ -15,7 +15,7 @@
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { iconStickerOf, svgToBase64DataUrl, type BoardElement } from '@open-artifact/whiteboard-core';
+import { iconStickerOf, svgToBase64DataUrl, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { emojiArtKey, notoEmojiArt, stickerEmoji } from '../lib/noto-emoji.ts';
 import { stickerIconComponent } from '../lib/sticker-icons.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';

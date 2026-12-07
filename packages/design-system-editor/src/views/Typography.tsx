@@ -8,8 +8,8 @@
 
 import { FolderPlus, Plus, Trash2, Upload } from 'lucide-react';
 import { useMemo, useRef, useState, type CSSProperties } from 'react';
-import { compileTokensCss, updateStyle, type NormalizedStyle, type NormalizedTokens, type RawTokens } from '@open-artifact/design-system-core';
-import { announceFromField, Button, prepareFieldAnnounce, CommitInput, Dialog, FontPicker, heldAtLimitMessage, IconButton, TextInput, type DesignSystemFont, type FontPick, isComposingKey } from '@open-artifact/ui';
+import { compileTokensCss, updateStyle, type NormalizedStyle, type NormalizedTokens, type RawTokens } from '@openartifactsai/design-system-core';
+import { announceFromField, Button, prepareFieldAnnounce, CommitInput, Dialog, FontPicker, heldAtLimitMessage, IconButton, TextInput, type DesignSystemFont, type FontPick, isComposingKey } from '@openartifactsai/ui';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';
 import { projectUrl } from '../lib/color.ts';

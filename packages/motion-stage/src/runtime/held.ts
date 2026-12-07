@@ -1,4 +1,4 @@
-import type { FilmSeconds } from '@open-artifact/motion-core';
+import type { FilmSeconds } from '@openartifactsai/motion-core';
 import { realNow, setFilmTime } from './determinism.ts';
 import { film, isThenable } from './film.ts';
 import { fxFrameBegins, fxPaintAt } from './fx/index.ts';

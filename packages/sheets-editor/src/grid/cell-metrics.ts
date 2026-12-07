@@ -1,4 +1,4 @@
-import type { HorizontalAlignment, ListLine, VerticalAlignment } from '@open-artifact/sheets-core';
+import type { HorizontalAlignment, ListLine, VerticalAlignment } from '@openartifactsai/sheets-core';
 import type { RowSizing } from '../model/workbook.ts';
 import type { SizedRun } from '../model/line-sizes.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';

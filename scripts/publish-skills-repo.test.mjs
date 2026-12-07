@@ -31,15 +31,15 @@ const bareRepo = (name) => {
 function skill(name, version) {
   const dir = join(root, name);
   for (const sub of ['scripts', 'vendor', join('vendor', 'node_modules', 'x')]) mkdirSync(join(dir, sub), { recursive: true });
-  writeFileSync(join(dir, 'SKILL.md'), '---\nname: open-artifact\ndescription: test\n---\n');
-  writeFileSync(join(dir, 'scripts', 'open-artifact.mjs'), '// shim\n');
-  writeFileSync(join(dir, 'vendor', 'open-artifact.mjs'), `export const version = '${version}';\n`);
+  writeFileSync(join(dir, 'SKILL.md'), '---\nname: open-artifacts\ndescription: test\n---\n');
+  writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), '// shim\n');
+  writeFileSync(join(dir, 'vendor', 'open-artifacts.mjs'), `export const version = '${version}';\n`);
   writeFileSync(join(dir, 'vendor', 'runtime.json'), JSON.stringify({ version }));
   writeFileSync(join(dir, 'vendor', 'node_modules', 'x', 'index.js'), '// left out\n');
   return dir;
 }
 
-test('puts the skill under skills/open-artifact with the README and license, tags it; a second run changes nothing', () => {
+test('puts the skill under skills/open-artifacts with the README and license, tags it; a second run changes nothing', () => {
   const { bare, remote } = bareRepo('repo.git');
   const from = skill('one', '1.2.3');
 
@@ -50,12 +50,12 @@ test('puts the skill under skills/open-artifact with the README and license, tag
     'LICENSE',
     'NOTICE',
     'README.md',
-    'skills/open-artifact/SKILL.md',
-    'skills/open-artifact/scripts/open-artifact.mjs',
-    'skills/open-artifact/vendor/open-artifact.mjs',
-    'skills/open-artifact/vendor/runtime.json',
+    'skills/open-artifacts/SKILL.md',
+    'skills/open-artifacts/scripts/open-artifacts.mjs',
+    'skills/open-artifacts/vendor/open-artifacts.mjs',
+    'skills/open-artifacts/vendor/runtime.json',
   ]);
-  assert.match(git(['show', 'v1.2.3:README.md'], bare), /npx skills add JimLiu\/open-artifact-skills/);
+  assert.match(git(['show', 'v1.2.3:README.md'], bare), /npx skills add openartifactsai\/open-artifacts-skills/);
 
   const again = publish(from, remote, '--version', '1.2.3');
   assert.equal(again.status, 0, again.stderr);
@@ -65,7 +65,7 @@ test('puts the skill under skills/open-artifact with the README and license, tag
 
   const next = publish(skill('two', '1.3.0'), remote);
   assert.equal(next.status, 0, next.stderr);
-  assert.equal(git(['show', 'v1.3.0:skills/open-artifact/vendor/open-artifact.mjs'], bare), "export const version = '1.3.0';");
+  assert.equal(git(['show', 'v1.3.0:skills/open-artifacts/vendor/open-artifacts.mjs'], bare), "export const version = '1.3.0';");
   assert.equal(git(['rev-list', '--count', 'main'], bare), '2');
 });
 

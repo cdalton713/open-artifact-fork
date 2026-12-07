@@ -12,7 +12,7 @@
  * inlined, `@import`s included; images, fonts and uploads become `data:` URLs.
  */
 
-import { supportScriptTag } from '@open-artifact/dc';
+import { supportScriptTag } from '@openartifactsai/dc';
 import { inlineCss, type CssSources } from './css-inline.ts';
 import { escapeTemplateBraces } from './css-scan.ts';
 

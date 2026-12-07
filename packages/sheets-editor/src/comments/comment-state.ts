@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { selectedAreaAsSeen, selectionInRowOrder } from '../presence/selections.ts';
 import { rangeSpansOnScreen, isSpanEndInSight, hitTestGrid } from '../grid/geometry.ts';
 import { isPointOnFillHandle } from '../selection/fill-handle.ts';

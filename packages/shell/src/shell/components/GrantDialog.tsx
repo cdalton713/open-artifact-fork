@@ -6,8 +6,8 @@
  * allows the page (as in Settings → Models), and "Don't allow" keeps nothing.
  */
 
-import type { GrantAskEvent, GrantScope, ModelsListResponse } from '@open-artifact/protocol';
-import { Button, Dialog, Menu, MenuItem, cn, isComposingKey } from '@open-artifact/ui';
+import type { GrantAskEvent, GrantScope, ModelsListResponse } from '@openartifactsai/protocol';
+import { Button, Dialog, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
 import { ChevronDown, Info, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { ModelSourceForm, type SavedSourceInfo } from '../../components/ModelSourceForm.tsx';

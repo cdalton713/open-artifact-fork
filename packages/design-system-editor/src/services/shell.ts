@@ -1,12 +1,12 @@
 /**
- * The bridge to an Open Artifact Shell framing this page: the editor
+ * The bridge to an Open Artifacts Shell framing this page: the editor
  * reports its agent status, save state, comments and history (the Shell
  * draws them) and tells the Shell it applies file changes itself (so the
  * Shell never reloads the frame under the viewer).
  */
 
-import { agentChrome, chromeReporter } from '@open-artifact/editor-kit';
-import type { ChromeReport } from '@open-artifact/runtime';
+import { agentChrome, chromeReporter } from '@openartifactsai/editor-kit';
+import type { ChromeReport } from '@openartifactsai/runtime';
 import { useFiles, type SaveState } from '../state/files.ts';
 import { session } from './session.ts';
 import { useAgent } from './agent.ts';

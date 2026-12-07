@@ -1,11 +1,11 @@
 // Harness compatibility: a host built from the reference host's modules (examples/harness-node: connectHarness,
-// ScriptedAgent, wakeHandler, registerTools) against a real daemon (`open-artifact daemon run`, from source) in a
-// temporary OPEN_ARTIFACT_HOME, with two user types: `note` (a static page) and `farstub` (a URL type at
+// ScriptedAgent, wakeHandler, registerTools) against a real daemon (`open-artifacts daemon run`, from source) in a
+// temporary OPEN_ARTIFACTS_HOME, with two user types: `note` (a static page) and `farstub` (a URL type at
 // `http://0.0.0.0:<port>/far/{id}`: remote, since 0.0.0.0 is not a loopback name, yet answered by a stub on this
 // computer). Two hosts connect: `compat-frame` frames the Shell from page origin A (`embed.mode: frame`,
 // `embed.remote: deny`) and `compat-view` shows top-level views (`embed.mode: view`, `embed.remote: allow`).
 //
-//  (a) `open-artifact doctor --harness compat-frame --session compat-1 --json` (the conformance script) passes every
+//  (a) `open-artifacts doctor --harness compat-frame --session compat-1 --json` (the conformance script) passes every
 //      step end to end, as a separate process; the host gets one host.open and one wake from the owner; the
 //      remote-type check warns that compat-frame denies the remote type and names the fallback.
 //  (b) In Chrome, frame cases (host pages on two 127.0.0.1 ports; each frames the Shell and answers `shell_hello`):
@@ -27,7 +27,7 @@
 //      `runtime status` as a registered runtime; nothing is logged as "not recorded". Skipped when plugins/dsh is not built.
 //
 // With --no-browser the Chrome cases are skipped (each says so) and the rest runs. The run against the two previous
-// minor versions of @open-artifact/harness-kit from npm has a place of its own at the end, skipped: the kit is not
+// minor versions of @openartifactsai/harness-kit from npm has a place of its own at the end, skipped: the kit is not
 // published yet.
 //
 import assert from 'node:assert/strict';
@@ -37,8 +37,8 @@ import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { api, createHarness, readDaemon } from '@open-artifact/harness-kit';
-import { MAX_ASK_BYTES, utf8Bytes } from '@open-artifact/protocol';
+import { api, createHarness, readDaemon } from '@openartifactsai/harness-kit';
+import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { ScriptedAgent } from '../examples/harness-node/agent.mjs';
 import { callerOf, connectHarness } from '../examples/harness-node/harness.mjs';
 import { registerTools } from '../examples/harness-node/tools.mjs';
@@ -48,7 +48,7 @@ import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SHELL_BUILT = path.join(repoRoot, 'dist', 'daemon', 'shell', 'index.html');
 const AGENT = 'Compat';
 
@@ -60,7 +60,7 @@ function noBrowser() {
 }
 const browserSkip = noBrowser();
 const DSH_PLUGIN = path.join(repoRoot, 'plugins', 'dsh');
-const dshSkip = fs.existsSync(path.join(DSH_PLUGIN, 'vendor', 'open-artifact.mjs')) ? false : 'plugins/dsh is not built (npm run build): no vendor/open-artifact.mjs';
+const dshSkip = fs.existsSync(path.join(DSH_PLUGIN, 'vendor', 'open-artifacts.mjs')) ? false : 'plugins/dsh is not built (npm run build): no vendor/open-artifacts.mjs';
 if (dshSkip) console.log(`# harness-compat: the DSH runtime case skipped: ${dshSkip}`);
 if (browserSkip) console.log(`# harness-compat: Chrome cases skipped: ${browserSkip}`);
 
@@ -125,15 +125,15 @@ const HOST_PAGE = `<!doctype html><meta charset="utf-8"><title>host</title>
   addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow) return;
     window.got.push({ origin: event.origin, data: event.data });
-    if (event.data && event.data.openArtifact === 'shell_hello') {
-      frame.contentWindow.postMessage({ openArtifact: 'host_hello', caps: {}, agentName: ${JSON.stringify(AGENT)}, protocol: event.data.protocol }, event.origin);
+    if (event.data && event.data.openArtifacts === 'shell_hello') {
+      frame.contentWindow.postMessage({ openArtifacts: 'host_hello', caps: {}, agentName: ${JSON.stringify(AGENT)}, protocol: event.data.protocol }, event.origin);
     }
   });
   frame.src = new URLSearchParams(location.search).get('shell');
 </script>`;
 
 /** What the host page has heard from the Shell so far, by message type. */
-const heard = page => page.evaluate('window.got.map(m => m.data && m.data.openArtifact)');
+const heard = page => page.evaluate('window.got.map(m => m.data && m.data.openArtifacts)');
 
 /** In the Shell's frame only: the middle of the element `selector` finds, or null. */
 const shellPoint = selector =>
@@ -176,7 +176,7 @@ describe('harness compatibility: the reference host against a real daemon', () =
     const stub = await serve((req, res) => {
       ctx.stubHits.push({ method: req.method, url: req.url, auth: req.headers.authorization });
       const p = new URL(req.url, 'http://x').pathname;
-      if (p.endsWith('/__open-artifact/health')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifact":1}');
+      if (p.endsWith('/__open-artifacts/health')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifacts":1}');
       res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>far</title><p>A page from another computer.</p>');
     });
     ctx.stub = stub.server;
@@ -198,14 +198,14 @@ describe('harness compatibility: the reference host against a real daemon', () =
 
     ctx.env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: types,
-      OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WAKE_MERGE_MS: '20',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: types,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WAKE_MERGE_MS: '20',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete ctx.env[name];
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(await freePort())], { env: ctx.env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -296,7 +296,7 @@ describe('harness compatibility: the reference host against a real daemon', () =
     assert.equal(ctx.frameWakes[0].source?.from?.kind, 'owner');
     const harnesses = await api(ctx.state, 'harnesses');
     assert.ok(JSON.stringify(harnesses).includes('compat-1'), 'the session is still known');
-    const left = (await api(ctx.state, 'artifacts')).artifacts?.filter(a => a.title?.startsWith('open-artifact doctor test')) ?? [];
+    const left = (await api(ctx.state, 'artifacts')).artifacts?.filter(a => a.title?.startsWith('open-artifacts doctor test')) ?? [];
     assert.deepEqual(left, [], 'doctor removed its test artifact');
     // The remote-type check: the stub answers, and compat-frame (deny) is warned with the fallback.
     const remote = report.findings.filter(f => f.id === 'remote-types');
@@ -351,7 +351,7 @@ describe('harness compatibility: the reference host against a real daemon', () =
     assert.equal(request.embedUrl, `${ctx.state.url}/a/${id}?oa_view=${request.view}`);
 
     // The claim, as the Shell makes it (no Origin header: a same-origin GET may send none).
-    const claim = `${ctx.state.url}/api/open-artifact.view?view=${encodeURIComponent(request.view)}&id=${id}`;
+    const claim = `${ctx.state.url}/api/open-artifacts.view?view=${encodeURIComponent(request.view)}&id=${id}`;
     const controller = new AbortController();
     const stream = await fetch(claim, { signal: controller.signal });
     assert.equal(stream.status, 200);
@@ -367,15 +367,15 @@ describe('harness compatibility: the reference host against a real daemon', () =
     assert.ok(key);
     assert.equal((await fetch(claim)).status, 404, 'the ticket is used once');
 
-    await ctx.view.shellCommand(request.view, { openArtifact: 'host_hello', caps: {}, agentName: 'Viewer' });
+    await ctx.view.shellCommand(request.view, { openArtifacts: 'host_hello', caps: {}, agentName: 'Viewer' });
     assert.ok(await read('host_hello'), `the command came down the stream: ${text}`);
-    const sent = await fetch(`${ctx.state.url}/api/open-artifact.view`, {
+    const sent = await fetch(`${ctx.state.url}/api/open-artifacts.view`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: ctx.state.url },
-      body: JSON.stringify({ view: request.view, key, event: { openArtifact: 'shell_ready', artifact: made.url } }),
+      body: JSON.stringify({ view: request.view, key, event: { openArtifacts: 'shell_ready', artifact: made.url } }),
     });
     assert.equal(sent.status, 200);
-    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifact === 'shell_ready'), 5000), 'shell.event reached the adapter');
+    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifacts === 'shell_ready'), 5000), 'shell.event reached the adapter');
     controller.abort();
   });
 
@@ -386,11 +386,11 @@ describe('harness compatibility: the reference host against a real daemon', () =
     const request = ctx.opened.view.find(r => r.url === made.url);
     assert.ok(request?.view && request.embedUrl.includes('oa_view='), JSON.stringify(request));
     const page = await ctx.browser.load(request.embedUrl, { ready: "document.querySelector('header') !== null" });
-    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifact === 'shell_hello'), 15000), 'the Shell said shell_hello through the view channel');
+    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifacts === 'shell_hello'), 15000), 'the Shell said shell_hello through the view channel');
     assert.equal(await page.evaluate(`new URLSearchParams(location.search).has('oa_view')`), false, 'the ticket left the address bar');
-    await ctx.view.shellCommand(request.view, { openArtifact: 'host_hello', caps: {}, agentName: 'Viewer' });
-    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifact === 'shell_ready'), 15000), 'the Shell took the command and its answer reached the adapter');
-    const again = await fetch(`${ctx.state.url}/api/open-artifact.view?view=${encodeURIComponent(request.view)}&id=${made.url.split('/').pop()}`);
+    await ctx.view.shellCommand(request.view, { openArtifacts: 'host_hello', caps: {}, agentName: 'Viewer' });
+    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifacts === 'shell_ready'), 15000), 'the Shell took the command and its answer reached the adapter');
+    const again = await fetch(`${ctx.state.url}/api/open-artifacts.view?view=${encodeURIComponent(request.view)}&id=${made.url.split('/').pop()}`);
     assert.equal(again.status, 404, 'the ticket is used once');
     await page.close();
   });
@@ -403,9 +403,9 @@ describe('harness compatibility: the reference host against a real daemon', () =
     assert.ok(request?.view && request.embedUrl.includes('oa_view='), JSON.stringify(request));
     // A host whose origin cannot be declared (a file:// app) frames the ticketed address.
     const page = await ctx.browser.load(`${ctx.originB}/?shell=${encodeURIComponent(request.embedUrl)}`, { ready: 'Array.isArray(window.got)' });
-    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifact === 'shell_hello'), 15000), 'the framed Shell said shell_hello through the view channel');
-    await ctx.view.shellCommand(request.view, { openArtifact: 'host_hello', caps: {}, agentName: 'Viewer' });
-    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifact === 'shell_ready'), 15000), 'the command reached the framed Shell and its answer the adapter');
+    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifacts === 'shell_hello'), 15000), 'the framed Shell said shell_hello through the view channel');
+    await ctx.view.shellCommand(request.view, { openArtifacts: 'host_hello', caps: {}, agentName: 'Viewer' });
+    assert.ok(await until(() => ctx.shellEvents.some(e => e.view === request.view && e.event.openArtifacts === 'shell_ready'), 15000), 'the command reached the framed Shell and its answer the adapter');
     assert.deepEqual(await heard(page), [], 'the parent page is not the host: it hears nothing');
     await page.close();
   });
@@ -415,8 +415,8 @@ describe('harness compatibility: the reference host against a real daemon', () =
     ctx.framed = await ctx.make(ctx.frameAgent, 'note', 'A framed note');
     const shell = `${ctx.state.url}/a/${ctx.framed.url.split('/').pop()}`;
     ctx.hostPage = origin => `${origin}/?shell=${encodeURIComponent(shell)}`;
-    const page = await ctx.browser.load(ctx.hostPage(ctx.originA), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifact === 'shell_hello')" });
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
+    const page = await ctx.browser.load(ctx.hostPage(ctx.originA), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifacts === 'shell_hello')" });
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
     const wakes = ctx.frameWakes.length;
     // Exactly MAX_ASK_BYTES in UTF-8 (the emoji is 4 bytes, 2 UTF-16 units); the draft is one byte over.
     const text = 'Make the heading blue 🟦'.padStart(MAX_ASK_BYTES - 2, 'x');
@@ -431,8 +431,8 @@ describe('harness compatibility: the reference host against a real daemon', () =
     const paneText = async () => (await page.evaluateAll("location.pathname.startsWith('/a/') ? document.querySelector('aside')?.innerText ?? '' : undefined")).find(text => typeof text === 'string') ?? '';
     assert.ok(await until(async () => (await paneText()).includes('Compat Frame'), 10000, 200), `the Ask pane does not name the harness by its title: ${JSON.stringify(await paneText())}`);
     assert.ok(!(await paneText()).includes('compat-frame'), 'the Ask pane shows the harness id');
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))} ${JSON.stringify(await page.evaluateAll("location.pathname.startsWith('/a/') ? [document.activeElement?.tagName, (document.querySelector('textarea')||{}).value, document.querySelector('aside [role=status]')?.textContent, document.querySelector('aside')?.innerText.slice(0,300)] : undefined"))} ${JSON.stringify(page.problems)}`);
-    const summon = await page.evaluate("window.got.find(m => m.data.openArtifact === 'comment_summon').data");
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))} ${JSON.stringify(await page.evaluateAll("location.pathname.startsWith('/a/') ? [document.activeElement?.tagName, (document.querySelector('textarea')||{}).value, document.querySelector('aside [role=status]')?.textContent, document.querySelector('aside')?.innerText.slice(0,300)] : undefined"))} ${JSON.stringify(page.problems)}`);
+    const summon = await page.evaluate("window.got.find(m => m.data.openArtifacts === 'comment_summon').data");
     assert.equal(summon.text, text);
     assert.ok(await until(() => ctx.frameWakes.length > wakes, 10000), 'the Ask woke the owner session');
     assert.equal(ctx.frameWakes[wakes].source.requests[0].text, text);
@@ -446,30 +446,30 @@ describe('harness compatibility: the reference host against a real daemon', () =
 
   it('(b) on the declared origin, a theme change whose list read fails keeps the host declared, and drops the old accent', { ...T, skip: browserSkip }, async () => {
     assert.ok(ctx.hostPage, 'the declared-origin case ran first');
-    const page = await ctx.browser.load(ctx.hostPage(ctx.originA), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifact === 'shell_hello')" });
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
+    const page = await ctx.browser.load(ctx.hostPage(ctx.originA), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifacts === 'shell_hello')" });
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
     // The host page sends host_hello again, as its theme changed (harness-kit's setTheme does the same).
-    const rehello = theme => page.evaluate(`(() => { const f = document.getElementById('shell'); f.contentWindow.postMessage({ openArtifact: 'host_hello', caps: {}, agentName: ${JSON.stringify(AGENT)}, theme: ${JSON.stringify(theme)} }, new URL(f.src).origin); return true; })()`);
-    const shellRoot = `location.pathname.startsWith('/a/') ? [document.documentElement.dataset.theme ?? null, ...${JSON.stringify(['--open-artifact-accent', '--open-artifact-accent-fg', '--open-artifact-accent-soft'])}.map(n => document.documentElement.style.getPropertyValue(n))] : undefined`;
+    const rehello = theme => page.evaluate(`(() => { const f = document.getElementById('shell'); f.contentWindow.postMessage({ openArtifacts: 'host_hello', caps: {}, agentName: ${JSON.stringify(AGENT)}, theme: ${JSON.stringify(theme)} }, new URL(f.src).origin); return true; })()`);
+    const shellRoot = `location.pathname.startsWith('/a/') ? [document.documentElement.dataset.theme ?? null, ...${JSON.stringify(['--open-artifacts-accent', '--open-artifacts-accent-fg', '--open-artifacts-accent-soft'])}.map(n => document.documentElement.style.getPropertyValue(n))] : undefined`;
     const rootIs = async want => until(async () => (await page.evaluateAll(shellRoot)).some(v => JSON.stringify(v) === JSON.stringify(want)), 10000, 200);
     await rehello({ scheme: 'dark', accent: '#ffee00' });
     assert.ok(await rootIs(['dark', '#ffee00', '#0b1220', '#ffee001f']), `the Shell follows the theme: ${JSON.stringify(await page.evaluateAll(shellRoot))}`);
     // The next read of the declared list fails (the daemon was slow): the Shell judges by the list it read last.
-    const failed = await page.evaluateAll(`location.pathname.startsWith('/a/') ? (() => { const real = window.fetch; window.fetch = (input, init) => String(input instanceof Request ? input.url : input).includes('open-artifact.embed') ? Promise.reject(new TypeError('offline')) : real(input, init); return true; })() : undefined`);
+    const failed = await page.evaluateAll(`location.pathname.startsWith('/a/') ? (() => { const real = window.fetch; window.fetch = (input, init) => String(input instanceof Request ? input.url : input).includes('open-artifacts.embed') ? Promise.reject(new TypeError('offline')) : real(input, init); return true; })() : undefined`);
     assert.ok(failed.includes(true), 'the list read was made to fail in the Shell');
     await rehello({ scheme: 'light' });
     assert.ok(await rootIs(['light', '', '', '']), `the new scheme, and the accent the old theme set is gone: ${JSON.stringify(await page.evaluateAll(shellRoot))}`);
     const text = 'Still the declared host';
     await askFromPage(page, text);
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))}`);
-    const summon = await page.evaluate("window.got.find(m => m.data.openArtifact === 'comment_summon').data");
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))}`);
+    const summon = await page.evaluate("window.got.find(m => m.data.openArtifacts === 'comment_summon').data");
     assert.equal(summon.text, text, 'a failed refresh did not make the declared host undeclared');
     await page.close();
   });
 
   it('(b) a page on another origin, while one is declared, gets nothing after shell_hello', { ...T, skip: browserSkip }, async () => {
     assert.ok(ctx.hostPage, 'the declared-origin case ran first');
-    const page = await ctx.browser.load(ctx.hostPage(ctx.originB), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifact === 'shell_hello')" });
+    const page = await ctx.browser.load(ctx.hostPage(ctx.originB), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifacts === 'shell_hello')" });
     const wakes = ctx.frameWakes.length;
     await askFromPage(page, 'This should not reach the host');
     // The Ask itself went through (the owner session was woken); only the host page heard nothing of it.
@@ -485,21 +485,21 @@ describe('harness compatibility: the reference host against a real daemon', () =
     ctx.frame.close();
     ctx.frame = null;
     assert.ok(await until(async () => (await api(ctx.state, 'embed')).hosts?.length === 0, 10000), 'no declared host origins left');
-    const page = await ctx.browser.load(ctx.hostPage(ctx.originB), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifact === 'shell_hello')" });
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
+    const page = await ctx.browser.load(ctx.hostPage(ctx.originB), { ready: "window.got && window.got.some(m => m.data && m.data.openArtifacts === 'shell_hello')" });
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'shell_ready')", 15000), `taken: ${JSON.stringify(await heard(page))}`);
     await askFromPage(page, 'Secret words for the agent only');
-    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifact === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))}`);
-    const summon = await page.evaluate("window.got.find(m => m.data.openArtifact === 'comment_summon').data");
+    assert.ok(await page.waitFor("window.got.some(m => m.data && m.data.openArtifacts === 'comment_summon')", 15000), `no comment_summon: ${JSON.stringify(await heard(page))}`);
+    const summon = await page.evaluate("window.got.find(m => m.data.openArtifacts === 'comment_summon').data");
     assert.equal(summon.text, '', 'an undeclared host gets no comment text');
     await page.close();
   });
 });
 
-// The same cases against the two previous minor versions of @open-artifact/harness-kit from npm (design 18.3). It
-// plugs in here: install `@open-artifact/harness-kit@~<minor>` for each of the two minors before this one into a
+// The same cases against the two previous minor versions of @openartifactsai/harness-kit from npm (design 18.3). It
+// plugs in here: install `@openartifactsai/harness-kit@~<minor>` for each of the two minors before this one into a
 // temporary folder, import its `createHarness` in place of the workspace kit (connectHarness takes it as an option
 // once that exists, or a copy of examples/harness-node/harness.mjs imports from that folder), and run the describe above
 // with it. Until the kit is published there is nothing to install, so it is skipped, saying so.
-describe('harness compatibility: the two previous minor versions of harness-kit from npm', { skip: 'not run: @open-artifact/harness-kit is not published to npm yet (and this run makes no network requests)' }, () => {
+describe('harness compatibility: the two previous minor versions of harness-kit from npm', { skip: 'not run: @openartifactsai/harness-kit is not published to npm yet (and this run makes no network requests)' }, () => {
   it('runs (a)-(d) with each of the two previous minors of the kit', () => {});
 });

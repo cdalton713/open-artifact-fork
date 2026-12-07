@@ -13,7 +13,7 @@
  */
 
 import { create } from 'zustand';
-import { emptyCanvas, mergeCanvas, normalizeCanvas, type Canvas } from '@open-artifact/design-core';
+import { emptyCanvas, mergeCanvas, normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
 import { applyOp, replayOps, type BoardOp, type OpResult } from '../lib/ops.ts';
 import {
   boardChanges,

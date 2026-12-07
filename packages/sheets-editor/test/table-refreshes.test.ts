@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SheetFrame, SheetSendRequest, SheetSendResponse } from '@open-artifact/runtime/sheet-api';
+import type { SheetFrame, SheetSendRequest, SheetSendResponse } from '@openartifactsai/runtime/sheet-api';
 import { createTableRefreshes, ROWS_AFTER_AGENT_STOPPED_MS, type TableNow, type TableRefreshAnswer, type TableRefreshAsked } from '../src/tables/connected-table-host.ts';
 
 const SHEET = 'sht_aaaaaaaaaa.0';

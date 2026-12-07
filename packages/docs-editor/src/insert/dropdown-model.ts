@@ -2,7 +2,7 @@
  * Dropdown lists as the chip menus edit them. A dropdown chip names its option by position, so options keep their
  * places: order is a separate number, a retired option stays with `disabled: true`, and new ones go at the end.
  */
-import type { DocEnum, DocEnumOption } from '@open-artifact/runtime/doc-api';
+import type { DocEnum, DocEnumOption } from '@openartifactsai/runtime/doc-api';
 
 export const DROPDOWN_COLORS = ['gray', 'sky', 'mineral', 'olive', 'pencil', 'poppy', 'fig', 'plum'] as const;
 

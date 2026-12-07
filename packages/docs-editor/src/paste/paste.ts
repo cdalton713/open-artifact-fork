@@ -2,7 +2,7 @@
  * Pasting: Markdown copied as plain text comes in as blocks (headings, lists, quotes, code, tables, links, emphasis),
  * and nothing over 1 MB is pasted at all, with a word saying why.
  */
-import { type Block, parseMarkdown } from '@open-artifact/docs-core';
+import { type Block, parseMarkdown } from '@openartifactsai/docs-core';
 import { Fragment, type ResolvedPos, Slice } from 'prosemirror-model';
 import { Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

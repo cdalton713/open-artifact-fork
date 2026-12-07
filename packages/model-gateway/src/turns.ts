@@ -1,6 +1,6 @@
 /** The page's input as a source reads it. */
 
-import type { SampleInput, SampleWireImage } from '@open-artifact/protocol';
+import type { SampleInput, SampleWireImage } from '@openartifactsai/protocol';
 import type { Turn } from './types.ts';
 
 /**

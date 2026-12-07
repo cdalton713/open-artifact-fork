@@ -1,6 +1,6 @@
 /** The keyboard shortcuts sheet: ⌘/ (or ?) and the More menu open it. */
-import { isApplePlatform } from '@open-artifact/editor-kit';
-import { Dialog } from '@open-artifact/ui';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { Dialog } from '@openartifactsai/ui';
 import { Fragment, type ReactNode } from 'react';
 import { setDocs, useDocs } from '../app/store.ts';
 import { SHORTCUT_GROUPS, type ShortcutRow, keyLabel } from './shortcuts.ts';

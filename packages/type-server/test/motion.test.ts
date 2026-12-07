@@ -66,7 +66,7 @@ describe('motion type', () => {
       const text = 'x'.repeat(195_000);
       for (let i = 0; i < 86; i++) await writeFile(join(root, 'db', 'modules', `m${i}.json`), JSON.stringify({ kind: 'text', text }));
       const host = new DbHost({ root, viewerName: 'Ada', emit: () => undefined, writesProblem: TYPES.motion.writesProblem! });
-      const write = (writes: unknown[]) => host.runReserved('open-artifact.db.write', { writes });
+      const write = (writes: unknown[]) => host.runReserved('open-artifacts.db.write', { writes });
       await assert.rejects(write([{ op: 'set', path: 'modules/more', data: { kind: 'text', text: 'y'.repeat(190_000) } }]), (error: unknown) => {
         assert.ok(error instanceof HttpError);
         assert.equal(error.status, 400);

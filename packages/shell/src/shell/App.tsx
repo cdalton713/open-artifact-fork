@@ -1,9 +1,9 @@
 /** The Shell: the bar over the artifact page, and the ask pane beside it. */
 
-import { SHELL_PARAMS } from '@open-artifact/protocol';
+import { SHELL_PARAMS } from '@openartifactsai/protocol';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect } from 'react';
-import { EmptyState } from '@open-artifact/ui';
+import { EmptyState } from '@openartifactsai/ui';
 import { t } from '../lib/i18n.ts';
 import { isCloud, ownsOnSite } from '../lib/cloud.ts';
 import { cloudMayExport, loadLibrary, openAskByItself, refreshArtifact, restoreSent, startEvents } from './actions.ts';

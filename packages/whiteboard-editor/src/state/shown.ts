@@ -16,7 +16,7 @@
  */
 
 import { create } from 'zustand';
-import type { BoardElement, ElementId } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { useBoard, useElement, type BoardState } from './board.ts';
 
 /** One element sliding into place: it starts drawn `dx`, `dy` board units away from where it is. */

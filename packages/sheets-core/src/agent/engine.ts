@@ -1,6 +1,6 @@
 /**
  * The workbook engine as the agent's code talks to it: requests and answers as plain objects. The engine itself
- * (`@open-artifact/wasm-sheets`) speaks JSON text; `engineOf` wraps it. Typed requests and answers can replace
+ * (`@openartifactsai/wasm-sheets`) speaks JSON text; `engineOf` wraps it. Typed requests and answers can replace
  * `EngineMessage` later without changing the callers' shape.
  */
 

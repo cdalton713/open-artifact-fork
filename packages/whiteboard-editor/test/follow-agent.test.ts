@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { followView } from '@open-artifact/editor-kit';
-import type { ArrowElement, BoardElement, NoteElement } from '@open-artifact/whiteboard-core';
+import { followView } from '@openartifactsai/editor-kit';
+import type { ArrowElement, BoardElement, NoteElement } from '@openartifactsai/whiteboard-core';
 import { FOLLOW_AGENT_ANNOUNCEMENTS, FOLLOW_AGENT_LABELS, followBoxes, followScreen, fromFollowCamera, isArrowKey, toFollowCamera } from '../src/lib/follow-agent.ts';
 
 const note = (id: string, x: number, extra: Partial<NoteElement> = {}): NoteElement => ({ type: 'note', id, x, y: 0, w: 100, h: 100, color: 'yellow', text: '', tilt: 0, ...extra });

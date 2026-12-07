@@ -1,6 +1,6 @@
 /**
  * The engine in Node: the module read from disk. A bundled CLI sets
- * `OPEN_ARTIFACT_SHEETS_WASM` (or ships the file as `sheets.wasm` beside
+ * `OPEN_ARTIFACTS_SHEETS_WASM` (or ships the file as `sheets.wasm` beside
  * itself); unbundled, it is read from `generated/`.
  */
 
@@ -10,10 +10,10 @@ import { instantiateSheetsEngine, type SheetsEngine } from './index.ts';
 
 export type { EngineSession, PackedCellBlock, SheetsEngine } from './index.ts';
 
-const FILE = 'open_artifact_sheets_bg.wasm';
+const FILE = 'open_artifacts_sheets_bg.wasm';
 
 function modulePath(): string {
-  const named = process.env.OPEN_ARTIFACT_SHEETS_WASM;
+  const named = process.env.OPEN_ARTIFACTS_SHEETS_WASM;
   if (named) return named;
   const beside = fileURLToPath(new URL('./sheets.wasm', import.meta.url));
   if (existsSync(beside)) return beside;

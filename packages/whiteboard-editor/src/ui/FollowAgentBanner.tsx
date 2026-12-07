@@ -7,8 +7,8 @@
 
 import type { ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from 'lucide-react';
-import type { Heading } from '@open-artifact/editor-kit';
-import { cn } from '@open-artifact/ui';
+import type { Heading } from '@openartifactsai/editor-kit';
+import { cn } from '@openartifactsai/ui';
 import { FOLLOW_AGENT_LABELS as WORDS } from '../lib/follow-agent.ts';
 import { dismissAgentWork, FOLLOW_AGENT_ATTRIBUTE, showAgentWork, stopFollowingAgent, useFollowAgent } from '../services/follow-agent.ts';
 import { useCamera } from '../state/camera.ts';

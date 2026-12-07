@@ -26,7 +26,7 @@ const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 /** How long the proxy holds the page API while the board opens. */
 const SLOW_MS = 800;
-/** The Shell's cap on `ready: false` (`CHROME_READY_TIMEOUT_MS` in @open-artifact/protocol). */
+/** The Shell's cap on `ready: false` (`CHROME_READY_TIMEOUT_MS` in @openartifactsai/protocol). */
 const READY_CAP_MS = 10_000;
 
 function skip() {

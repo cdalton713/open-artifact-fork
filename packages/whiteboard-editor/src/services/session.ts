@@ -1,12 +1,12 @@
 /**
- * The page's connection to its host: installs `window.openartifact` (unless
+ * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves every capability the board uses.
  *
  * Only `db` is required: a board is its document store. Everything else is
  * optional and its absence turns the matching feature off (no `comments`: no
  * comment mode; no `agent`: Ask is hidden; no `room`: no live cursors; no
  * `history`: no version history). What the viewer may do follows their role
- * (`roleAbilities`, `@open-artifact/editor-kit`): guests never get the owner's agent or host downloads.
+ * (`roleAbilities`, `@openartifactsai/editor-kit`): guests never get the owner's agent or host downloads.
  */
 
 import type {
@@ -19,8 +19,8 @@ import type {
   RoomCapability,
   ShellConnection,
   Viewer,
-} from '@open-artifact/runtime';
-import { connectHost, sessionSlot, type RoleAbilities } from '@open-artifact/editor-kit';
+} from '@openartifactsai/runtime';
+import { connectHost, sessionSlot, type RoleAbilities } from '@openartifactsai/editor-kit';
 
 /** Everything the board talks to. Missing capabilities are `null`. */
 export interface Session extends RoleAbilities {
@@ -36,7 +36,7 @@ export interface Session extends RoleAbilities {
   viewer: Viewer;
   /** This page's own peer id (`viewer.id` when there is no room). */
   peerId: string;
-  /** The Open Artifact Shell framing this page, if any. */
+  /** The Open Artifacts Shell framing this page, if any. */
   shell: ShellConnection | null;
 }
 

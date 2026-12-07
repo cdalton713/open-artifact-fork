@@ -9,14 +9,14 @@
  * Platform neutral.
  */
 
-import type { ArtifactRef, GuardDetails, PluginEventMap, PluginEventName } from '@open-artifact/host-plugin';
-import type { CloudSiteUi } from '@open-artifact/protocol';
+import type { ArtifactRef, GuardDetails, PluginEventMap, PluginEventName } from '@openartifactsai/host-plugin';
+import type { CloudSiteUi } from '@openartifactsai/protocol';
 import type { AuditRecord, ArtifactRow, Principal } from '../types.ts';
 import type { BaseCtx } from '../http.ts';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { actorOf, artifactRef, userInfo, type Plugins } from './registry.ts';
 import type { Catalog } from '../catalog/catalog.ts';
-import type { WakeRequestItem } from '@open-artifact/protocol';
+import type { WakeRequestItem } from '@openartifactsai/protocol';
 
 /** What a guard helper needs: the context's plugins (absent: no plugin runs). */
 type GuardCtx = Pick<BaseCtx, 'plugins'>;
@@ -26,16 +26,27 @@ type GuardCtx = Pick<BaseCtx, 'plugins'>;
  * A path added for an action must call that action's helper below.
  */
 export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>> = {
-  'artifact.create': ['POST /api/open-artifact.artifacts.import (after unpacking)', 'POST /api/open-artifact.link.import (a new id)', 'MCP Artifact publish (create)'],
-  'artifact.import': ['POST /api/open-artifact.artifacts.import'],
-  'artifact.delete': ['POST /api/open-artifact.artifacts.delete', 'POST /api/open-artifact.artifacts.purge', 'POST /api/open-artifact.link.unpublish', 'MCP Artifact delete'],
-  'artifact.export': ['GET /api/open-artifact.artifact.archive', 'GET /api/open-artifact.link.export'],
-  'share.change': ['POST /api/open-artifact.artifact.share'],
+  'artifact.create': ['POST /api/open-artifacts.artifacts.import (after unpacking)', 'POST /api/open-artifacts.link.import (a new id)', 'MCP Artifact publish (create)'],
+  'artifact.import': ['POST /api/open-artifacts.artifacts.import'],
+  'artifact.delete': ['POST /api/open-artifacts.artifacts.delete', 'POST /api/open-artifacts.artifacts.purge', 'POST /api/open-artifacts.link.unpublish', 'MCP Artifact delete'],
+  'artifact.export': ['GET /api/open-artifacts.artifact.archive', 'GET /api/open-artifacts.link.export'],
+  'share.change': [
+    'POST /api/open-artifacts.artifact.share',
+    'POST /api/open-artifacts.link.share',
+  ],
   'link.connect': ['POST /link/device (approve)'],
-  'link.publish': ['POST /api/open-artifact.link.import'],
-  'type.publish': ['POST /api/open-artifact.link.types.import'],
+  'link.publish': ['POST /api/open-artifacts.link.import'],
+  'type.publish': ['POST /api/open-artifacts.link.types.import'],
   'mcp.connect': ['POST /oauth/authorize (approve)'],
-  'agent.ask': ['POST /api/open-artifact.artifacts.ask'],
+  'agent.ask': ['POST /api/open-artifacts.artifacts.ask'],
+  'folder.share': [
+    'POST /api/open-artifacts.folder.share',
+    'POST /api/open-artifacts.link.folder.share',
+    'POST /api/open-artifacts.link.folders (access, when it makes the folder)',
+    'POST /api/open-artifacts.link.folders.stop',
+  ],
+  'folder.move': ['POST /api/open-artifacts.folders.move (a move that changes who can open it, once confirmed)', 'POST /api/open-artifacts.link.folders (a move that changes who can open it)'],
+  'folder.publish': ['POST /api/open-artifacts.link.folders'],
 };
 
 async function ask<A extends keyof GuardDetails>(ctx: GuardCtx, action: A, principal: Principal, artifact: ArtifactRow | undefined, detail: GuardDetails[A]): Promise<void> {
@@ -56,6 +67,9 @@ export const guards = {
   typePublish: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['type.publish']) => ask(ctx, 'type.publish', principal, undefined, detail),
   mcpConnect: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['mcp.connect']) => ask(ctx, 'mcp.connect', principal, undefined, detail),
   ask: (ctx: GuardCtx, principal: Principal, artifact: ArtifactRow, detail: GuardDetails['agent.ask']) => ask(ctx, 'agent.ask', principal, artifact, detail),
+  folderShare: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['folder.share']) => ask(ctx, 'folder.share', principal, undefined, detail),
+  folderMove: (ctx: GuardCtx, principal: Principal, artifact: ArtifactRow | undefined, detail: GuardDetails['folder.move']) => ask(ctx, 'folder.move', principal, artifact, detail),
+  folderPublish: (ctx: GuardCtx, principal: Principal, detail: GuardDetails['folder.publish']) => ask(ctx, 'folder.publish', principal, undefined, detail),
 };
 
 /**
@@ -67,7 +81,7 @@ export async function guardSentence(check: () => Promise<void>): Promise<string 
     await check();
     return null;
   } catch (error) {
-    if (error instanceof OpenArtifactError && error.code === 'not_granted') return error.message;
+    if (error instanceof OpenArtifactsError && error.code === 'not_granted') return error.message;
     throw error;
   }
 }

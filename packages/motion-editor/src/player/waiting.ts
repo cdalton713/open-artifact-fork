@@ -1,6 +1,6 @@
 /** What the player shows over (or instead of) the picture, and what the working bar says. Pure. */
 
-import { WORKING_SETTINGS, type SceneBuildSummary } from '@open-artifact/motion-core';
+import { WORKING_SETTINGS, type SceneBuildSummary } from '@openartifactsai/motion-core';
 import type { StagePhase, StageProblem } from '../stores/film.ts';
 import type { AgentActivity, AskedRequest, SyncState } from '../stores/working.ts';
 import * as words from './words.ts';

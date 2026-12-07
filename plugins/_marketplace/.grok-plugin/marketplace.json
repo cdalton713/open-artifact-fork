@@ -1,12 +1,12 @@
 {
-  "name": "open-artifact",
-  "description": "Open Artifact: decks, design canvases, whiteboards, spreadsheets, dashboards, docs, animated films and free pages you comment on, with comments sent back to the agent.",
+  "name": "open-artifacts",
+  "description": "Open Artifacts: decks, design canvases, whiteboards, spreadsheets, dashboards, docs, animated films and free pages you comment on, with comments sent back to the agent.",
   "owner": {
     "name": "Jim Liu 宝玉"
   },
   "plugins": [
     {
-      "name": "open-artifact",
+      "name": "open-artifacts",
       "description": "Decks, design canvases, whiteboards, spreadsheets, dashboards, docs, animated films and free pages you view, edit and comment on in one local page, with comments sent back to the agent.",
       "category": "productivity",
       "source": "./grok"

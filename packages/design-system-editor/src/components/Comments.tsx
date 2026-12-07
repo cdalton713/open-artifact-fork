@@ -7,9 +7,9 @@
 
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { CommentThread } from '@open-artifact/runtime';
-import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import type { CommentThread } from '@openartifactsai/runtime';
+import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import type { Focus } from '../state/view.ts';
 import { useAgent } from '../services/agent.ts';
 import { anchorLabel, parseAnchor, serializeAnchor, threadsByAnchor, type SystemAnchor } from '../lib/comment-anchors.ts';

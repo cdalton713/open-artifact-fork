@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import type { DocProject, DocSessionResponse } from '@open-artifact/runtime/doc-api';
+import type { DocProject, DocSessionResponse } from '@openartifactsai/runtime/doc-api';
 import { droppedNotice, rescueWords, TOO_LARGE_WORDS } from '../src/saving/words.ts';
 import { type PageNode, docToPage } from '../src/sync/page.ts';
 import { type TabSync, onUndoLost } from '../src/sync/tab-sync.ts';

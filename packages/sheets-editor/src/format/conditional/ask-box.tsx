@@ -7,7 +7,7 @@ import { Icon } from '../../kit/icon.tsx';
 import type { AskFieldStands } from '../../agent/agent-rows.tsx';
 import type { IconName } from '../../kit/icon.tsx';
 import type { TextLinkProps } from '../../kit/text-link.tsx';
-import type { Effect } from '@open-artifact/sheets-core';
+import type { Effect } from '@openartifactsai/sheets-core';
 import type { MessagePart } from '../../i18n/messages.ts';
 import { translateMessage } from '../../i18n/messages.ts';
 import { usePreloadWorkingMark } from '../../kit/agent-mark.tsx';
@@ -15,7 +15,7 @@ import { prefersReducedMotion } from '../../kit/platform.ts';
 import type { ConditionalFormatsOfPane } from '../../view/page-view.ts';
 import type { PANE_START_ATTRIBUTE } from '../../ui/side-pane/side-pane.tsx';
 import * as React from 'react';
-import { askTooLong } from '@open-artifact/editor-kit';
+import { askTooLong } from '@openartifactsai/editor-kit';
 import { MAX_ASK_WORDS_LENGTH, tooLongNoteOf } from '../../agent/ask-words.ts';
 import { cardRowFrameProps, CARD_ROW_HOVER_CLASSES } from '../../ui/card-rows.tsx';
 import {

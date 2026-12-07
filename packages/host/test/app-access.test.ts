@@ -1,7 +1,7 @@
 /**
- * Why someone has access: `GET /api/open-artifact.admin.access?artifact=&email=` (site admins signed in in a browser
+ * Why someone has access: `GET /api/open-artifacts.admin.access?artifact=&email=` (site admins signed in in a browser
  * only) answers the role and what decided it, the host's own rule then each permission plugin; and the Node host's
- * `open-artifact-host plugin role <artifact id> --as <email>` over the same data. Runs on both hosts (the Cloudflare
+ * `open-artifacts-host plugin role <artifact id> --as <email>` over the same data. Runs on both hosts (the Cloudflare
  * Worker behind this fixture through `site.test.ts`).
  */
 
@@ -80,8 +80,8 @@ test('admin.access: site admins only; the host\'s reason, each plugin\'s answer 
   }
 });
 
-test('open-artifact-host plugin role: the same answer in sentences or --json, the plugins from the site\'s list', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-access-'));
+test('open-artifacts-host plugin role: the same answer in sentences or --json, the plugins from the site\'s list', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-access-'));
   const env = {
     OA_DATA_DIR: join(dir, 'data'),
     OA_SIGNING_KEYS: 'e'.repeat(40),

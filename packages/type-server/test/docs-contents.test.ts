@@ -48,7 +48,7 @@ function entryOf(bytes: Buffer, wanted: string): string {
 describe('table of contents in exported files', () => {
   const roots: string[] = [];
   const storeOf = (markdown: string) => {
-    const root = mkdtempSync(join(tmpdir(), 'open-artifact-docs-contents-'));
+    const root = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-contents-'));
     roots.push(root);
     const made = birth(docDirOf(root), { name: 'Field notes', doc: { markdown } }, person);
     assert.equal(made.status, 200, JSON.stringify(made.body));

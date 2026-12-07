@@ -2,7 +2,7 @@ import { AgentMark, usePreloadWorkingMark } from '../kit/agent-mark.tsx';
 import { Icon, type IconName } from '../kit/icon.tsx';
 import { Shortcut } from '../kit/shortcut.tsx';
 import * as React from 'react';
-import { askTooLong } from '@open-artifact/editor-kit';
+import { askTooLong } from '@openartifactsai/editor-kit';
 import { MAX_ASK_WORDS_LENGTH, cleanAskWords, tooLongNoteOf } from '../agent/ask-words.ts';
 import type { ChartChangeStage } from './ask-to-change-chart.ts';
 import { ChartThumbnail } from './chart-thumbnail.tsx';

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { type DaemonState, type LibraryEvent, type SessionRef, type TypeApiPresence } from '@open-artifact/protocol';
+import { type DaemonState, type LibraryEvent, type SessionRef, type TypeApiPresence } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { RequestLedger, type LedgerEntry } from '../src/requests.ts';
@@ -115,15 +115,15 @@ test('quiet settles what a session took only when the daemon hears no turns of t
 
 let daemon: Daemon;
 let state: DaemonState;
-const workspace = tempDir('open-artifact-requests-ws-');
+const workspace = tempDir('open-artifacts-requests-ws-');
 const events: LibraryEvent[] = [];
 const stop = new AbortController();
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
-  const response = await fetch(`${state.url}/api/open-artifact.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
+  const response = await fetch(`${state.url}/api/open-artifacts.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
   void (async () => {
     const decoder = new TextDecoder();
     let buffer = '';
@@ -151,7 +151,7 @@ after(async () => {
 const session = (name: string, harness = 'ledger-app'): SessionRef => ({ harness, session: name, workspace });
 
 async function ask(id: string, text: string): Promise<{ via: string; id: string }> {
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.ask`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify({ id, text }),
@@ -161,7 +161,7 @@ async function ask(id: string, text: string): Promise<{ via: string; id: string 
 }
 
 async function presence(id: string): Promise<TypeApiPresence> {
-  const response = await fetch(`${state.url}/api/open-artifact.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
+  const response = await fetch(`${state.url}/api/open-artifacts.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
   return (await response.json()) as TypeApiPresence;
 }
 
@@ -217,7 +217,7 @@ test('a session known by its hooks: the hook that runs when the agent stops, wit
   const owner = session('hooked', 'ledger-hooks');
   const record = daemon.store.create({ root: join(workspace, `r-${++n}`), type: 'design', owner, title: 'Hooked' });
   const hook = async (event: string): Promise<string[]> => {
-    const response = await fetch(`${state.url}/api/open-artifact.hook`, {
+    const response = await fetch(`${state.url}/api/open-artifacts.hook`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ event, harness: owner.harness, session: owner.session, workspace, pids: [] }),

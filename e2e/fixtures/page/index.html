@@ -34,8 +34,8 @@
 </script>
 <output id="modules"></output>
 <script type="module">
-  import db from '/_/openartifact:db';
-  import use, { at } from '/_/openartifact:use';
+  import db from '/_/openartifacts:db';
+  import use, { at } from '/_/openartifacts:use';
   const output = document.getElementById('modules');
   try {
     const granted = await use('db');

@@ -3,8 +3,8 @@
  * version's documents as the film's, the film at another aspect ratio, and the page's writes sent where they belong.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import {
   MAIN_FILM_VIEW,
   ORPHAN_VERSION_WAIT_MS,
@@ -22,8 +22,8 @@ import {
   versionFilmDocuments,
   type FilmView,
   type FilmVersions,
-} from '@open-artifact/motion-core';
-import type { DocumentValue } from '@open-artifact/live-store';
+} from '@openartifactsai/motion-core';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import { clearUndo } from '../engine/undo.ts';
 import { videoFlags } from '../host/flags.ts';
 import { filmSource, setFilmLens, storedFilmDocuments, writeStoredFilmDocuments, type FilmDocuments, type FilmLens } from '../host/live-film.ts';

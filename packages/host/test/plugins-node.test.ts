@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it, test } from 'node:test';
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { HOME_BOOT_PLACEHOLDER, SHELL_BOOT_PLACEHOLDER } from '../src/core/app/pages.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { PluginConfigError } from '../src/core/plugins/config.ts';
@@ -25,7 +25,7 @@ import { changePluginList, loadSitePlugins, pluginListFile, readPluginListSource
 const EXAMPLES = fileURLToPath(new URL('../../../examples/host-plugins/', import.meta.url));
 
 async function tempDir(): Promise<string> {
-  return mkdtemp(join(tmpdir(), 'open-artifact-host-plugins-'));
+  return mkdtemp(join(tmpdir(), 'open-artifacts-host-plugins-'));
 }
 
 const PLUGIN_SOURCE = `export default { id: 'tiny', apiVersion: 1, name: 'Tiny', version: '1.2.3', on: { 'artifact.changed': () => undefined } };\n`;
@@ -81,7 +81,7 @@ describe('the plugin list and its modules', () => {
     try {
       await writeFile(join(dir, 'tiny.mjs'), PLUGIN_SOURCE);
       const file = join(dir, 'plugins.json');
-      const at = { cwd: dir, as: 'open-artifact-host' };
+      const at = { cwd: dir, as: 'open-artifacts-host' };
       const added = await changePluginList({}, dir, 'add', ['./tiny.mjs', '--config', '{"a":1}', '--optional', '--timeout-ms=2000', '--cache-seconds', '10'], at);
       assert.deepEqual(added.slice(0, 2), [`Added ./tiny.mjs to ${file}.`, RESTART_NOTE]);
       assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), [{ use: './tiny.mjs', config: { a: 1 }, optional: true, timeoutMs: 2000, cacheSeconds: 10 }]);
@@ -140,7 +140,7 @@ describe('the plugin list and its modules', () => {
       );
       const file = join(dir, 'plugins.json');
       await writeFile(file, JSON.stringify([{ use: './conf.mjs', config: { url: 'https://a.example' } }]));
-      const at = { as: 'open-artifact-host' };
+      const at = { as: 'open-artifacts-host' };
       const read = async (): Promise<Record<string, unknown>> => (JSON.parse(await readFile(file, 'utf8')) as Array<Record<string, unknown>>)[0]!;
       const said = await changePluginList({ TOKEN_VAR: 'x'.repeat(20) }, dir, 'set', ['conf', 'retries=3', 'on=true', 'tags=a, b', '--secret', 'token=TOKEN_VAR', '--timeout-ms', '9000', '--cache-seconds=20', '--optional'], at);
       assert.equal(said[0], `Set retries, on, tags, token, timeoutMs, cacheSeconds, optional of conf in ${file}.`);
@@ -278,7 +278,7 @@ describe('the five example plugins in a real Node host', () => {
    */
   const signIn = async (email: string): Promise<Record<string, string>> => {
     const token = jwt({ sub: email, email });
-    const me = await at('GET', '/api/open-artifact.auth.me', { 'x-proxy-jwt': token });
+    const me = await at('GET', '/api/open-artifacts.auth.me', { 'x-proxy-jwt': token });
     assert.equal(me.status, 200, me.body);
     const cookie = cookieOf(me);
     assert.ok(cookie, 'a session cookie');
@@ -341,16 +341,16 @@ describe('the five example plugins in a real Node host', () => {
   });
 
   it('header-auth signs a person in from a JWT the proxy signs (keys from its JWKS), and nobody from a bad one', async () => {
-    const me = await at('GET', '/api/open-artifact.auth.me', { 'x-proxy-jwt': jwt({ sub: 'ada@example.com', email: 'ada@example.com' }) });
+    const me = await at('GET', '/api/open-artifacts.auth.me', { 'x-proxy-jwt': jwt({ sub: 'ada@example.com', email: 'ada@example.com' }) });
     assert.equal(me.status, 200);
     assert.deepEqual((JSON.parse(me.body) as { principal: { kind: string; email: string } }).principal.email, 'ada@example.com');
     assert.ok(jwks.seen.length >= 1);
     const forged = jwt({ sub: 'x@example.com', email: 'x@example.com' }).replace(/\.[^.]+$/, `.${b64url(Buffer.alloc(64))}`);
-    const refused = await at('GET', '/api/open-artifact.auth.me', { 'x-proxy-jwt': forged });
+    const refused = await at('GET', '/api/open-artifacts.auth.me', { 'x-proxy-jwt': forged });
     assert.equal(cookieOf(refused), '');
     assert.equal((JSON.parse(refused.body) as { principal: { kind: string } }).principal.kind, 'anonymous');
     // A plain header without the JWT proves nothing.
-    const plain = await at('GET', '/api/open-artifact.auth.me', { 'x-forwarded-email': 'ceo@example.com' });
+    const plain = await at('GET', '/api/open-artifacts.auth.me', { 'x-forwarded-email': 'ceo@example.com' });
     assert.equal(cookieOf(plain), '');
   });
 
@@ -363,7 +363,7 @@ describe('the five example plugins in a real Node host', () => {
     const adaUser = await owner.findUserByEmail('ada@example.com');
     const board = await owner.createArtifact({ type: 'whiteboard', title: 'Plan', ownerUser: adaUser!.id });
     const roleOf = async (who: Record<string, string>): Promise<string | number> => {
-      const answer = await at('GET', `/api/open-artifact.artifact?id=${board.id}`, who);
+      const answer = await at('GET', `/api/open-artifacts.artifact?id=${board.id}`, who);
       return answer.status === 200 ? ((JSON.parse(answer.body) as ArtifactView).role ?? 'none') : answer.status;
     };
     assert.equal(await roleOf(ada), 'owner');
@@ -389,8 +389,8 @@ describe('the five example plugins in a real Node host', () => {
     const ada = await signIn('ada@example.com');
     const adaUser = await host.catalog.findUserByEmail('ada@example.com');
     const board = await host.catalog.createArtifact({ type: 'whiteboard', title: 'Roadmap', ownerUser: adaUser!.id });
-    assert.equal((await at('POST', '/api/open-artifact.artifacts.update', ada, { id: board.id, title: 'Roadmap 2' })).status, 200);
-    const shared = await at('POST', '/api/open-artifact.artifact.share', ada, { id: board.id, members: { 'email:zoe@example.com': 'commenter' } });
+    assert.equal((await at('POST', '/api/open-artifacts.artifacts.update', ada, { id: board.id, title: 'Roadmap 2' })).status, 200);
+    const shared = await at('POST', '/api/open-artifacts.artifact.share', ada, { id: board.id, members: { 'email:zoe@example.com': 'commenter' } });
     assert.equal(shared.status, 200, shared.body);
     await host.plugins!.idle();
     const events = hook.seen.map((s) => JSON.parse(s.body) as { event: string });
@@ -427,24 +427,24 @@ test('a list that cannot run stops startHost with every problem named', async ()
   }
 });
 
-test('a plugin copied anywhere imports @open-artifact/host-plugin (and /testing) without installing it: .mjs and .ts', async () => {
+test('a plugin copied anywhere imports @openartifactsai/host-plugin (and /testing) without installing it: .mjs and .ts', async () => {
   // A folder outside the repository, with no node_modules anywhere above it.
   const dir = await tempDir();
   try {
     await writeFile(
       join(dir, 'anywhere.mjs'),
-      `import { verifyJwt, timingSafeEqual } from '@open-artifact/host-plugin';\nimport { createPluginHarness } from '@open-artifact/host-plugin/testing';\n` +
+      `import { verifyJwt, timingSafeEqual } from '@openartifactsai/host-plugin';\nimport { createPluginHarness } from '@openartifactsai/host-plugin/testing';\n` +
         `export default { id: 'anywhere', apiVersion: 1, helpers: { verifyJwt, timingSafeEqual, createPluginHarness }, on: { 'artifact.changed': () => undefined } };\n`,
     );
     await writeFile(
       join(dir, 'typed.ts'),
-      `import { verifyJwt, type HostPlugin } from '@open-artifact/host-plugin';\n` +
+      `import { verifyJwt, type HostPlugin } from '@openartifactsai/host-plugin';\n` +
         `const plugin: HostPlugin & { helpers: { verifyJwt: typeof verifyJwt } } = { id: 'typed', apiVersion: 1, helpers: { verifyJwt }, on: { 'artifact.changed': () => undefined } };\nexport default plugin;\n`,
     );
     const { loaded } = await loadSitePlugins({ OA_PLUGINS: JSON.stringify([{ use: join(dir, 'anywhere.mjs') }, { use: join(dir, 'typed.ts') }]) }, join(dir, 'data'));
     assert.deepEqual(loaded.map((l) => l.loadError), [undefined, undefined]);
-    const api = await import('@open-artifact/host-plugin');
-    const testing = await import('@open-artifact/host-plugin/testing');
+    const api = await import('@openartifactsai/host-plugin');
+    const testing = await import('@openartifactsai/host-plugin/testing');
     const [mjs, ts] = loaded.map((l) => (l.plugin as { helpers: Record<string, unknown> }).helpers);
     assert.equal(mjs!.verifyJwt, api.verifyJwt, "the host's own copy");
     assert.equal(mjs!.createPluginHarness, testing.createPluginHarness);

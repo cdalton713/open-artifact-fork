@@ -9,7 +9,7 @@ import { installSlideStyles } from '../render/css.ts';
 /** Head elements carried over to a pop-up. */
 export const COPIED_HEAD = 'style, link[rel="stylesheet"]';
 
-const ROOT_ID = 'open-artifact-popup-root';
+const ROOT_ID = 'open-artifacts-popup-root';
 
 /** A pop-up's look and place. */
 export interface PopupSpec {

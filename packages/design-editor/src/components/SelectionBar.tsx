@@ -45,8 +45,8 @@ import {
   Underline,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { attributeValue, elementKind, hasDynamicStyle, isTextEditable, resolveElement, styleMap, type HtmlElement, type StylePatch, type TextFormat } from '@open-artifact/dc';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { attributeValue, elementKind, hasDynamicStyle, isTextEditable, resolveElement, styleMap, type HtmlElement, type StylePatch, type TextFormat } from '@openartifactsai/dc';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
@@ -59,7 +59,7 @@ import { KEEP_TEXT_EDIT, applyEditedTextLink, cancelEditedTextLink, commitTextEd
 import { cancelScale, commitScale, setScaleFactor, useScale } from '../services/scale.ts';
 import { parseScaleInput } from '../lib/scale.ts';
 import { BAR_MARGIN, barLeft, barLimit } from '../lib/bar-place.ts';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, TipButton, TipGroup, useFolded } from '@open-artifact/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, TipButton, TipGroup, useFolded } from '@openartifactsai/editor-kit/react';
 import { toggleSelectionLock, useDeleteLockedWhy, useLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { PColor, PIconButton, PInput, PSegments, PSelect, isTransparent, roundPx, toHex, withoutUnit } from './fields.tsx';
 import { BorderAlignButton } from './BorderAlign.tsx';
@@ -70,7 +70,7 @@ import { FILL_IS_TEXT, solidTextPatch } from '../lib/text-gradient.ts';
 import { loneShapeOf } from '../lib/lone-shape.ts';
 import { layerPaint, mixedPaintKinds, paintMixed, paintSelection } from '../services/paint.ts';
 import { addressCardKeys } from './address-card.ts';
-import { NOTE_COLORS, type CanvasNote, type NoteColor } from '@open-artifact/design-core';
+import { NOTE_COLORS, type CanvasNote, type NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteStroke } from '../lib/notes.ts';
 import { shapeFill } from '../lib/note-look.ts';
 import { NOTE_TEXT_COLOR } from '../lib/style-clipboard.ts';

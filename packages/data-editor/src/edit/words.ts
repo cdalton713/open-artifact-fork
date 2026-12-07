@@ -8,9 +8,9 @@
  */
 
 import type { ReactNode } from 'react';
-import { SOURCE_ATTRIBUTE } from '@open-artifact/data-core';
-import { isApplePlatform } from '@open-artifact/editor-kit';
-import { shortcutLetter } from '@open-artifact/ui/keys';
+import { SOURCE_ATTRIBUTE } from '@openartifactsai/data-core';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { shortcutLetter } from '@openartifactsai/ui/keys';
 import type { DraftEnded, DraftVisit, PageDraft } from './draft.ts';
 import {
   CHAPTER_NEEDS_WORDS,

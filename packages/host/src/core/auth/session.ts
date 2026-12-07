@@ -8,7 +8,12 @@
  * - {@link authenticate} looks at, in order: `Authorization: Bearer <access
  *   token>` (an agent, only where the caller takes agents: `{agents: true}`),
  *   the session cookie (a user), the artifact's guest cookie (decision 18;
- *   only when an artifact is named). A user session wins over a guest cookie.
+ *   only when an artifact is named), a library folder's guest cookie (only
+ *   when an artifact in that folder, at any depth, or the folder or one in it
+ *   is named; with both kinds, the link that gives more now wins). A user
+ *   session wins over a guest cookie.
+ *   With `OA_GUESTS=false` no guest cookie is read at all (an old one gives
+ *   nothing; its row stays, for its owner to remove).
  *   A credential that is expired, revoked, unknown or belongs to a disabled
  *   user counts as none, but the answer says so (`invalid`), so a Bearer
  *   caller can be answered 401.
@@ -30,9 +35,10 @@
  *   not ours there and is ignored.
  */
 
-import { contentHostLabel } from '@open-artifact/protocol';
+import { contentHostLabel, FOLDER_ID } from '@openartifactsai/protocol';
+import { capRole } from '../authz/roles.ts';
 import { httpError, parseCookies, serializeCookie, sessionCookie, type BaseCtx, type CookieOptions } from '../http.ts';
-import type { HostConfig, Principal, UserPrincipal, UserRecord } from '../types.ts';
+import type { GuestRecord, HostConfig, Principal, UserPrincipal, UserRecord } from '../types.ts';
 import { signInWith } from './accounts.ts';
 import { SignInError, type SignInFailure } from './errors.ts';
 import { providersOf, type ExternalIdentity } from './provider.ts';
@@ -120,7 +126,80 @@ export function guestCookie(config: Pick<HostConfig, 'appOrigin'>, artifactId: s
   return { name, options: { path: '/', secure, httpOnly: true, sameSite: 'Lax', maxAge: GUEST_COOKIE_MAX_AGE } };
 }
 
+/**
+ * The guest cookie of a library folder's link on the app origin: `oa_fguest_<fld-…>` (`__Host-` prefixed and `Secure`
+ * on https), as an artifact's ({@link guestCookie}). A request for the folder, a folder in it or an artifact in it at
+ * any depth carries it, and the guest is the folder's there (see {@link authenticate}).
+ */
+export function folderGuestCookie(config: Pick<HostConfig, 'appOrigin'>, folderId: string): { name: string; options: CookieOptions } {
+  if (!FOLDER_ID.test(folderId)) throw new TypeError(`Not a folder id: ${folderId}`);
+  const secure = config.appOrigin.startsWith('https:');
+  const name = `${secure ? '__Host-' : ''}oa_fguest_${folderId.replace('_', '-')}`;
+  return { name, options: { path: '/', secure, httpOnly: true, sameSite: 'Lax', maxAge: GUEST_COOKIE_MAX_AGE } };
+}
+
+/** A folder guest cookie's name → the folder id's characters after `fld_` (no match for any other cookie). */
+export const FOLDER_GUEST_COOKIE = /^(?:__Host-)?oa_fguest_fld-([0-9a-z]{10,40})$/;
+/** The most folder guest cookies one request is checked for (each is a lookup); the rest are not read. */
+export const MAX_FOLDER_GUEST_COOKIES = 16;
+
+const RANK = { viewer: 1, commenter: 2, editor: 3 } as const;
+
+/**
+ * How much a guest's link gives now (0: nothing): its role, capped at the site's maximum, while the link is on and
+ * its artifact is neither restricted nor in the trash, or its folder's general access is `link`.
+ */
+async function guestStanding(ctx: BaseCtx, guest: GuestRecord): Promise<number> {
+  if (FOLDER_ID.test(guest.artifactId)) {
+    const [link, folder] = await Promise.all([ctx.catalog.getFolderLink(guest.linkId), ctx.catalog.getFolder(guest.artifactId)]);
+    if (!link || !link.enabled || !folder || folder.generalAccess !== 'link') return 0;
+    return RANK[capRole(link.role, ctx.config.linkMaxRole) as keyof typeof RANK];
+  }
+  const [link, artifact] = await Promise.all([ctx.catalog.getLink(guest.linkId), ctx.catalog.getArtifact(guest.artifactId)]);
+  if (!link || !link.enabled || !artifact || artifact.trashedAt !== null || artifact.generalAccess === 'restricted') return 0;
+  return RANK[capRole(link.role, ctx.config.linkMaxRole) as keyof typeof RANK];
+}
+
+/**
+ * The guest of a folder on `chain` (a folder and the folders it is in), by the request's folder guest cookies: the
+ * one whose link gives the most now (null when none is). A cookie whose secret the site does not know is reported in
+ * `invalid`. The chain is read only when the request carries such a cookie.
+ */
+async function folderGuestOf(ctx: BaseCtx, cookies: Record<string, string>, chain: () => Promise<readonly string[]>, invalid: CredentialKind[]): Promise<GuestRecord | null> {
+  const guests: GuestRecord[] = [];
+  let checked = 0;
+  for (const [name, secret] of Object.entries(cookies)) {
+    const rest = FOLDER_GUEST_COOKIE.exec(name)?.[1];
+    if (!rest || !secret) continue;
+    if (++checked > MAX_FOLDER_GUEST_COOKIES) break;
+    const guest = await ctx.catalog.findGuestBySecret(secret);
+    if (guest && guest.artifactId === `fld_${rest}`) guests.push(guest);
+    else if (!invalid.includes('guest')) invalid.push('guest');
+  }
+  if (guests.length === 0) return null;
+  const on = new Set(await chain());
+  let best: GuestRecord | null = null;
+  let bestStanding = 0;
+  for (const guest of guests) {
+    if (!on.has(guest.artifactId)) continue;
+    const standing = await guestStanding(ctx, guest);
+    if (!best || standing > bestStanding) {
+      best = guest;
+      bestStanding = standing;
+    }
+  }
+  return best;
+}
+
 const ANONYMOUS: Principal = { kind: 'anonymous' };
+
+/**
+ * Whether the site lets people in through a share link by the name they give (`OA_GUESTS`, on unless `false`). Off,
+ * guest cookies are not read anywhere and a link sends someone not signed in to sign in.
+ */
+export function guestsOn(config: Pick<HostConfig, 'guests'>): boolean {
+  return config.guests !== false;
+}
 
 /** Whether a request carries an `Authorization: Bearer …` credential. */
 export function hasBearer(request: Request): boolean {
@@ -131,7 +210,7 @@ export function hasBearer(request: Request): boolean {
  * Who makes this request, with the details a caller needs to answer it (see the module comment). `agents`: this route
  * takes agent tokens (the Link API); without it a Bearer token is `invalid`, never an agent.
  */
-export async function authenticate(request: Request, ctx: BaseCtx, options: { artifactId?: string; agents?: boolean } = {}): Promise<Authentication> {
+export async function authenticate(request: Request, ctx: BaseCtx, options: { artifactId?: string; folderId?: string; agents?: boolean } = {}): Promise<Authentication> {
   const { catalog } = ctx;
   const now = ctx.now().getTime();
 
@@ -166,15 +245,37 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
   const invalid = [...signed.invalid];
   const refused = signed.refused ? { refused: signed.refused } : {};
 
-  if (options.artifactId) {
-    const secret = parseCookies(request.headers.get('cookie'))[guestCookie(ctx.config, options.artifactId).name];
-    if (secret) {
-      const guest = await catalog.findGuestBySecret(secret);
-      if (guest && guest.artifactId === options.artifactId) {
-        if (!guest.seenAt || now - Date.parse(guest.seenAt) >= SESSION_TOUCH_MS) await catalog.seeGuest(guest.id);
-        return { principal: { kind: 'guest', id: guest.id, name: guest.name, link: guest.linkId, artifact: guest.artifactId }, credential: 'guest', invalid, ...refused };
+  if ((options.artifactId || options.folderId) && guestsOn(ctx.config)) {
+    const cookies = parseCookies(request.headers.get('cookie'));
+    let chosen: GuestRecord | null = null;
+    const artifactId = options.artifactId;
+    if (artifactId) {
+      const secret = cookies[guestCookie(ctx.config, artifactId).name];
+      if (secret) {
+        const guest = await catalog.findGuestBySecret(secret);
+        if (guest && guest.artifactId === artifactId) chosen = guest;
+        else invalid.push('guest');
       }
-      invalid.push('guest');
+    }
+    // A guest of a folder the artifact (or folder) is in, at any depth, is a guest here too; with both, the link
+    // that gives more now wins.
+    const chain = async (): Promise<string[]> => {
+      const start = artifactId ? await catalog.artifactFolderId(artifactId) : options.folderId;
+      return start ? (await catalog.folderChain(start)).map((folder) => folder.id) : [];
+    };
+    const ofFolder = await folderGuestOf(ctx, cookies, chain, invalid);
+    if (ofFolder && (!chosen || (await guestStanding(ctx, ofFolder)) > (await guestStanding(ctx, chosen)))) chosen = ofFolder;
+    if (chosen) {
+      if (!chosen.seenAt || now - Date.parse(chosen.seenAt) >= SESSION_TOUCH_MS) await catalog.seeGuest(chosen.id);
+      const principal: Principal = {
+        kind: 'guest',
+        id: chosen.id,
+        name: chosen.name,
+        link: chosen.linkId,
+        artifact: chosen.artifactId,
+        ...(FOLDER_ID.test(chosen.artifactId) ? { folder: chosen.artifactId } : {}),
+      };
+      return { principal, credential: 'guest', invalid, ...refused };
     }
   }
 

@@ -12,7 +12,7 @@ import { DEFAULT_WAKE_LINE } from '../src/agents.mjs';
 import { createWorker } from '../src/worker.mjs';
 
 /** `npm test` preloads scripts/test-env.mjs, which sets this. */
-const inRepo = !!process.env.OPEN_ARTIFACT_HOME_WORKSPACE;
+const inRepo = !!process.env.OPEN_ARTIFACTS_HOME_WORKSPACE;
 
 let daemon;
 let kit;
@@ -20,11 +20,11 @@ let helpers;
 let sessionKeyOf;
 before(async () => {
   if (!inRepo) return;
-  kit = await import('@open-artifact/harness-kit');
+  kit = await import('@openartifactsai/harness-kit');
   helpers = await import('../../../packages/daemon/test/helpers.ts');
   ({ sessionKeyOf } = await import('../../../packages/daemon/src/store.ts'));
   const { startDaemon } = await import('../../../packages/daemon/src/daemon.ts');
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: helpers.tempDir('open-artifact-shell-'), homeDir: helpers.tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: helpers.tempDir('open-artifacts-shell-'), homeDir: helpers.tempDir('open-artifacts-no-home-') });
 });
 after(async () => {
   await daemon?.close();
@@ -41,7 +41,7 @@ async function until(check, ms = 5000) {
 test('two harnesses at once; a held message waits in the inbox and the idle Codex terminal gets the line', { skip: !inRepo && 'runs under npm test' }, async () => {
   const { api, createHarness, ensureDaemon, readDaemon } = kit;
   const { TEST_HOME, tempDir } = helpers;
-  const workspace = tempDir('open-artifact-orca-ws-');
+  const workspace = tempDir('open-artifacts-orca-ws-');
   const sent = [];
   const orca = {
     log: () => undefined,

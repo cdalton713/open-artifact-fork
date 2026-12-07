@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { parseA1AreaAsSeen, areaAsSeen, areasAsSeen } from '../model/a1-references.ts';
 import type { SheetSizeAndOrder } from '../model/a1-references.ts';
 import { unionOfAreas, selectionOfArea } from '../selection/model.ts';

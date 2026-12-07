@@ -21,9 +21,9 @@ import {
   Type,
   type LucideIcon,
 } from 'lucide-react';
-import { IconButton, cn } from '@open-artifact/ui';
-import { isLayerOnAt, type PlacedLayer } from '@open-artifact/motion-stage/layers';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+import { IconButton, cn } from '@openartifactsai/ui';
+import { isLayerOnAt, type PlacedLayer } from '@openartifactsai/motion-stage/layers';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { entryCounts } from './entry.ts';
 import { deselectLayer, pickLayer } from './reader.ts';
 import { rowEntry, setLayerProperty } from './retouch.ts';

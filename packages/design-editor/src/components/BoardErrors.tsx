@@ -12,10 +12,10 @@
 
 import { Copy, TriangleAlert, Wand2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, type CSSProperties, type MouseEvent, type SyntheticEvent } from 'react';
-import { boardsOnPage, type Canvas } from '@open-artifact/design-core';
-import { writeClipboardText } from '@open-artifact/editor-kit';
-import { ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@open-artifact/editor-kit/react';
-import { cn, toast } from '@open-artifact/ui';
+import { boardsOnPage, type Canvas } from '@openartifactsai/design-core';
+import { writeClipboardText } from '@openartifactsai/editor-kit';
+import { ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@openartifactsai/editor-kit/react';
+import { cn, toast } from '@openartifactsai/ui';
 import { boardProblems, closeNotice, errorCount, errorsLabel, reopenNotice, type BoardProblem } from '../lib/board-errors.ts';
 import { askAgentToFix, problemsKey } from '../services/agent.ts';
 import { session } from '../services/session.ts';

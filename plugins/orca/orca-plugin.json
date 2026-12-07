@@ -1,12 +1,12 @@
 {
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "open-artifact",
-  "name": "Open Artifact",
-  "version": "0.21.2",
+  "id": "open-artifacts",
+  "name": "Open Artifacts",
+  "version": "0.25.2",
   "description": "Live, editable, commentable artifacts (slides, designs, whiteboards, docs, dashboards) from the agents in your Orca terminals: pages open in Orca's browser, and comments reach the agent that made them.",
   "license": "Apache-2.0",
-  "repository": "https://github.com/JimLiu/open-artifact-orca",
+  "repository": "https://github.com/openartifactsai/open-artifacts-orca",
   "icon": "assets/icon.png",
   "engines": {
     "orca": ">=1.4.276"
@@ -16,7 +16,7 @@
     "panels": [
       {
         "id": "artifacts",
-        "title": "Open Artifact",
+        "title": "Open Artifacts",
         "icon": "layers",
         "entry": "panel/index.tsx",
         "ui": "components"
@@ -25,12 +25,12 @@
     "commands": [
       {
         "id": "showSidebar",
-        "title": "Open Artifact: Show artifacts",
+        "title": "Open Artifacts: Show artifacts",
         "action": "sidebar.right.toggle"
       },
       {
         "id": "nudgeWaiting",
-        "title": "Open Artifact: Ask idle agents to read their waiting messages"
+        "title": "Open Artifacts: Ask idle agents to read their waiting messages"
       }
     ],
     "statusBarItems": [
@@ -38,7 +38,7 @@
         "id": "waiting",
         "icon": "bell",
         "tone": "warning",
-        "tooltip": "Open Artifact: messages from artifact pages are waiting for an agent",
+        "tooltip": "Open Artifacts: messages from artifact pages are waiting for an agent",
         "command": "showSidebar"
       }
     ],
@@ -64,19 +64,19 @@
         "description": "The one line typed into an idle agent's terminal. Printable text, at most 200 characters; nothing from the page is ever typed.",
         "type": "string",
         "maxLength": 200,
-        "default": "Open Artifact: new messages from an artifact page are waiting. Handle them."
+        "default": "Open Artifacts: new messages from an artifact page are waiting. Handle them."
       },
       {
         "key": "agents",
         "title": "Agents",
-        "description": "Orca agent kinds this plugin speaks for, comma separated: claude, codex, cursor, copilot, antigravity. Each needs its own Open Artifact plugin installed.",
+        "description": "Orca agent kinds this plugin speaks for, comma separated: claude, codex, cursor, copilot, antigravity. Each needs its own Open Artifacts plugin installed.",
         "type": "string",
         "default": "claude,codex,cursor,copilot,antigravity"
       },
       {
         "key": "otherAgents",
         "title": "Other agents",
-        "description": "Also speak for agents with no Open Artifact plugin of their own (OpenCode, Gemini and others), which reach Open Artifact through an MCP server you add in Orca's Settings, MCP servers: open-artifact mcp --harness orca --session-env ORCA_PANE_KEY.",
+        "description": "Also speak for agents with no Open Artifacts plugin of their own (OpenCode, Gemini and others), which reach Open Artifacts through an MCP server you add in Orca's Settings, MCP servers: open-artifacts mcp --harness orca --session-env ORCA_PANE_KEY.",
         "type": "boolean",
         "default": false
       },

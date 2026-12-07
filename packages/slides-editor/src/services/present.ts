@@ -12,7 +12,7 @@
  * N + 1, as a pinned fragment does; the rest follow in document order.
  */
 
-import { isPinned, type BuildSpec, type Slide, type Transition } from '@open-artifact/slides-core';
+import { isPinned, type BuildSpec, type Slide, type Transition } from '@openartifactsai/slides-core';
 import type { BuildPhase } from '../render/SlideView.tsx';
 import { deckOrder, useDeck } from '../state/deck.ts';
 

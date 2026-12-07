@@ -9,8 +9,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
-import type { DocFrame } from '@open-artifact/runtime/doc-api';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import type { DocFrame } from '@openartifactsai/runtime/doc-api';
 import { runDocAction } from '../src/docs/actions.ts';
 import { birth } from '../src/docs/calls.ts';
 import { DocHost } from '../src/docs/host.ts';
@@ -25,7 +25,7 @@ const ACTIONS = new URL('../src/docs/actions.ts', import.meta.url).href;
 
 const dirs: string[] = [];
 function newDoc(): string {
-  const root = mkdtempSync(join(tmpdir(), 'open-artifact-docs-outside-'));
+  const root = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-outside-'));
   dirs.push(root);
   const made = birth(docDirOf(root), { name: 'Hiring plan', doc: { markdown: '# Hiring plan\n\nFirst paragraph from the start.' } }, owner);
   assert.equal(made.status, 200, JSON.stringify(made.body));

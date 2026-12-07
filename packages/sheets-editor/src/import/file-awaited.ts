@@ -1,6 +1,6 @@
 import { LIGHT_GRAY_HEX } from '../model/cell-format.ts';
 import { isModalOpen } from '../ui/find.ts';
-import type { LookOfAnImportedTable } from '@open-artifact/sheets-core';
+import type { LookOfAnImportedTable } from '@openartifactsai/sheets-core';
 import type { FileAwaited, Notice, PageState, UndoOffer } from '../state/initial-state.ts';
 import type { PageTransition } from '../state/transitions.ts';
 export function carryFileAwaited(state: PageState, transition: PageTransition): PageTransition {

@@ -1,4 +1,4 @@
-import { announce } from '@open-artifact/editor-kit';
+import { announce } from '@openartifactsai/editor-kit';
 import { useCameUp } from '../engine/came-up.ts';
 
 /** The longest a change waits for the picture before it is said anyway. */

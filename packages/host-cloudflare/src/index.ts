@@ -1,5 +1,5 @@
 /**
- * The Open Artifact cloud host on Cloudflare: the per-artifact room (a Durable Object running the type server over its
+ * The Open Artifacts cloud host on Cloudflare: the per-artifact room (a Durable Object running the type server over its
  * own SQLite), the bridges it uses, and the file system it runs on (`./fs`, which the bundle puts in place of
  * `node:fs`). The wrangler project is `deploy/cloudflare`.
  */

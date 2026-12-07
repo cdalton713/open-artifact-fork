@@ -9,7 +9,7 @@
 
 import type { ComponentType, ReactElement, ReactNode } from 'react';
 import { Bot } from 'lucide-react';
-import { Tooltip, cn } from '@open-artifact/ui';
+import { Tooltip, cn } from '@openartifactsai/ui';
 import { AGENT_COLOR, type PeerView } from './presence.ts';
 import { screenBox, type Box, type Camera } from './pins.ts';
 

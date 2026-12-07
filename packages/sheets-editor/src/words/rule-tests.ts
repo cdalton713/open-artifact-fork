@@ -1,4 +1,4 @@
-import type { CellCondition, CellConditionKind, ColumnId, NumberOperand, ValueAskedFor } from '@open-artifact/sheets-core';
+import type { CellCondition, CellConditionKind, ColumnId, NumberOperand, ValueAskedFor } from '@openartifactsai/sheets-core';
 import type { ColumnHolds, TableHolds } from '../state/initial-state.ts';
 import type { RowsAsked } from '../state/event-reducer.ts';
 import type { SignsOfNumbers } from '../model/workbook.ts';

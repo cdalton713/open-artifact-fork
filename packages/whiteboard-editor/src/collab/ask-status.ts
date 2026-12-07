@@ -13,8 +13,8 @@
  * Pure: no stores, no DOM, so the transitions are unit-tested.
  */
 
-import { draftedText } from '@open-artifact/editor-kit';
-import type { AgentSendResult } from '@open-artifact/runtime';
+import { draftedText } from '@openartifactsai/editor-kit';
+import type { AgentSendResult } from '@openartifactsai/runtime';
 
 /** Where a request stands. */
 export type AskStatus = 'sending' | 'queued' | 'delivered' | 'working' | 'done' | 'stopped' | 'failed';

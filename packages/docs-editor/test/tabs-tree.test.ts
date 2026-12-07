@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DocFile } from '@open-artifact/runtime/doc-api';
+import type { DocFile } from '@openartifactsai/runtime/doc-api';
 import {
   copyPlacement,
   deletePlan,

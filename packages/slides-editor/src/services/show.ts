@@ -5,8 +5,8 @@
  * (the Presenter watches it).
  */
 
-import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
 import { playMode, showWindowSize, windowBlockedToast, type PresentMode } from '../lib/present-start.ts';
 import { useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
@@ -36,7 +36,7 @@ export function showWindowOpen(): Window | null {
 function openShowWindow(): Window | null {
   const size = showWindowSize(SLIDE_WIDTH, SLIDE_HEIGHT);
   return openPopup({
-    name: 'open-artifact-slides-show',
+    name: 'open-artifacts-slides-show',
     features: `popup,width=${size.width},height=${size.height}`,
     title: useDeck.getState().title.trim() || 'Slide presentation',
     bodyClass: 'm-0 overflow-hidden bg-black',

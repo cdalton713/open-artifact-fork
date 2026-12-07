@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { announce } from '@open-artifact/editor-kit';
+import { announce } from '@openartifactsai/editor-kit';
 import { agentName } from '../stores/working.ts';
 import { waitsForYou } from './words.ts';
 

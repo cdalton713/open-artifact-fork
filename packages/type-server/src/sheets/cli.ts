@@ -23,8 +23,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import { AgentError, GUIDE_KIND, isObject, type Json, type JsonObject, SheetRefusalError, type SheetWalkthrough } from '@open-artifact/sheets-core';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { AgentError, GUIDE_KIND, isObject, type Json, type JsonObject, SheetRefusalError, type SheetWalkthrough } from '@openartifactsai/sheets-core';
 import { readMeta, SHEET_DIR, SheetStore } from './store.ts';
 
 export const SHEETS_COMMANDS = ['read', 'update', 'refresh', 'batch', 'widget', 'export', 'info'] as const;
@@ -107,7 +107,7 @@ export function isSheetsCommand(command: string): command is SheetsCommand {
   return (SHEETS_COMMANDS as readonly string[]).includes(command);
 }
 
-const usage = (...words: string[]): string => `open-artifact ${words.join(' ')}`;
+const usage = (...words: string[]): string => `open-artifacts ${words.join(' ')}`;
 
 /** Splits `--name value` flags (and bare `--name` switches) from the words. */
 function splitFlags(args: readonly string[], valued: readonly string[]): { words: string[]; flags: Map<string, string | true> } {

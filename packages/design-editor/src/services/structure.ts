@@ -7,8 +7,8 @@
  * layout back (`lib/layout-write-back.ts`), as one undo step.
  */
 
-import { attributeValue, elementChildren, elementPath, resolveElement, styleMap, type HtmlElement, type MeasuredBox, type StylePatch, type TemplateModel } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { attributeValue, elementChildren, elementPath, resolveElement, styleMap, type HtmlElement, type MeasuredBox, type StylePatch, type TemplateModel } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import {
   GROUP_REFUSALS,
   MOVE_UNMEASURED,

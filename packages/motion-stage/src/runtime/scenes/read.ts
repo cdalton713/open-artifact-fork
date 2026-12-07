@@ -1,4 +1,4 @@
-import { readSceneEnter, type SceneEnter } from '@open-artifact/motion-core';
+import { readSceneEnter, type SceneEnter } from '@openartifactsai/motion-core';
 
 export interface SceneEntry {
   id: string;

@@ -1,7 +1,7 @@
 /**
- * `@open-artifact/editor-kit`: the logic every artifact editor shares. This
+ * `@openartifactsai/editor-kit`: the logic every artifact editor shares. This
  * entry is pure TypeScript (no JSX), so node's test runner loads it; the
- * React views are in `@open-artifact/editor-kit/react`.
+ * React views are in `@openartifactsai/editor-kit/react`.
  */
 export * from './collab/comments.ts';
 export * from './collab/history.ts';

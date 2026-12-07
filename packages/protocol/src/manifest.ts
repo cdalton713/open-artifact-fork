@@ -19,7 +19,7 @@ export interface ManifestTemplate {
 
 /**
  * How the daemon starts a local type server: `command` with `args`, run in
- * the type folder, with `env` added to the `OPEN_ARTIFACT_*` variables.
+ * the type folder, with `env` added to the `OPEN_ARTIFACTS_*` variables.
  */
 export interface EntryStart {
   command: string;
@@ -28,15 +28,15 @@ export interface EntryStart {
 }
 
 /**
- * Which `/__open-artifact/*` routes a type server implements. Routes not declared are
+ * Which `/__open-artifacts/*` routes a type server implements. Routes not declared are
  * never called.
  */
 export interface EntryFlags {
-  /** `POST /__open-artifact/open` and `/__open-artifact/close`: the server opens one page per artifact. */
+  /** `POST /__open-artifacts/open` and `/__open-artifacts/close`: the server opens one page per artifact. */
   open?: boolean;
-  /** `POST /__open-artifact/share`: the server shares artifacts on the LAN. */
+  /** `POST /__open-artifacts/share`: the server shares artifacts on the LAN. */
   share?: boolean;
-  /** `POST /__open-artifact/actions/<name>`: the server answers the agent's `call` actions. */
+  /** `POST /__open-artifacts/actions/<name>`: the server answers the agent's `call` actions. */
   actions?: boolean;
 }
 
@@ -64,7 +64,7 @@ export interface ServerEntry extends EntryFlags {
  */
 export type ManifestEntry = string | UrlEntry | ServerEntry;
 
-/** Host-specific hints a type may add under `open-artifact`. Unknown keys are kept. */
+/** Host-specific hints a type may add under `open-artifacts`. Unknown keys are kept. */
 export interface ManifestHostHints {
   /** `project`: the artifact's content lives under {@link projectDir}. */
   style?: 'project' | (string & {});
@@ -101,7 +101,7 @@ export interface ArtifactTypeManifest {
   /** Stable id; defaults to the folder name. */
   slug?: string;
   /**
-   * A random id (a UUID) written once when the type is made (`open-artifact types new`): it tells two types of the
+   * A random id (a UUID) written once when the type is made (`open-artifacts types new`): it tells two types of the
    * same slug apart. An artifact records the uid of the type it was made with (`typeUid`), and is opened and written
    * only by a type of that uid.
    */
@@ -138,9 +138,9 @@ export interface ArtifactTypeManifest {
   /** Types this one needs installed (ids). */
   dependencies?: string[];
   entry?: ManifestEntry;
-  /** Required protocol version, e.g. `{ "openArtifact": ">=1" }`. */
-  engines?: { openArtifact?: string };
-  openArtifact?: ManifestHostHints;
+  /** Required protocol version, e.g. `{ "openArtifacts": ">=1" }`. */
+  engines?: { openArtifacts?: string };
+  openArtifacts?: ManifestHostHints;
 }
 
 /** The entry a daemon resolved from a manifest. */
@@ -157,8 +157,8 @@ export type ResolvedEntry =
 export type TypeRuntime = 'static' | 'url' | 'server' | 'frame';
 
 /**
- * Where a type was found. `installed`: a type package the person installed (`open-artifact types install`), kept in
- * `<OPEN_ARTIFACT_HOME>/types/`: never trusted to run its own server.
+ * Where a type was found. `installed`: a type package the person installed (`open-artifacts types install`), kept in
+ * `<OPEN_ARTIFACTS_HOME>/types/`: never trusted to run its own server.
  */
 export type TypeScope = 'project' | 'user' | 'extra' | 'installed' | 'builtin';
 
@@ -191,7 +191,7 @@ export function isLoopbackHost(hostname: string): boolean {
 
 /** Where a type's page lives, as types are described to agents, adapters and pages. */
 export interface TypeLocation {
-  /** The type's page and its `/__open-artifact/*` routes are on another computer (a URL entry that is not loopback). */
+  /** The type's page and its `/__open-artifacts/*` routes are on another computer (a URL entry that is not loopback). */
   remote: boolean;
   /** With `remote`: the origin they are on (`https://slides.example.com`). */
   origin?: string;

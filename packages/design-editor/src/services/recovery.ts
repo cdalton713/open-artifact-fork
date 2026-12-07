@@ -8,7 +8,7 @@
  */
 
 import { create } from 'zustand';
-import { normalizeCanvas, serializeCanvas } from '@open-artifact/design-core';
+import { normalizeCanvas, serializeCanvas } from '@openartifactsai/design-core';
 import { isDirty, useDocument } from '../state/document.ts';
 import { buildStash, stashDiff, stashPrompt, stashStorage, type Stash, type StashDiff } from '../lib/stash.ts';
 import { announce } from './announce.ts';
@@ -17,7 +17,7 @@ import { announce } from './announce.ts';
 const WRITE_DELAY = 1500;
 
 /** This design's stash (one design per editor page). */
-const stored = () => stashStorage(`open-artifact-design:recovery:${location.pathname}`);
+const stored = () => stashStorage(`open-artifacts-design:recovery:${location.pathname}`);
 
 interface RecoveryOffer {
   stash: Stash;

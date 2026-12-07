@@ -1,6 +1,6 @@
 /** What the page shows around the text: the doc, the open tab, who may do what, and which panels are open. */
-import { DOC_FONTS, type DocFont } from '@open-artifact/docs-core';
-import type { DocEnum, DocFile, DocProject, DocSuggestion } from '@open-artifact/runtime/doc-api';
+import { DOC_FONTS, type DocFont } from '@openartifactsai/docs-core';
+import type { DocEnum, DocFile, DocProject, DocSuggestion } from '@openartifactsai/runtime/doc-api';
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import type { SyncStatus } from '../sync/tab-sync.ts';
@@ -44,6 +44,8 @@ export interface DocsState {
   /** Each open tab's open suggestions. */
   suggestions: Record<string, DocSuggestion[]>;
   comments: CommentsView;
+  /** The comments list opened while comments were hidden: closing it hides them again. */
+  listOverHidden: boolean;
   history: boolean;
   find: FindMode;
   shortcuts: boolean;
@@ -62,6 +64,7 @@ export const useDocs = create<DocsState>(() => ({
   outdated: null,
   suggestions: {},
   comments: 'margin',
+  listOverHidden: false,
   history: false,
   find: 'closed',
   shortcuts: false,

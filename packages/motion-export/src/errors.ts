@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { words } from './words.ts';
 
 /** A frame the film could not draw. `hold`: the frame before stands in for it and the export goes on. */

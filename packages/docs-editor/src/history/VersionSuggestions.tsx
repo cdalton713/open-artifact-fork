@@ -3,9 +3,9 @@
  * where there is no room beside the text, behind a count button that opens them in a sheet. Nothing on them can be
  * decided or replied to: they show who suggested what, as the version stood.
  */
-import { TipButton } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
-import type { DocState } from '@open-artifact/docs-core';
+import { TipButton } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
+import type { DocState } from '@openartifactsai/docs-core';
 import { X } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDocs } from '../app/store.ts';

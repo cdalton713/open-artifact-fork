@@ -1,13 +1,13 @@
 /**
  * Doctor's checks of where artifacts go (`docs/settings.md`):
  *  - `artifacts-location`: where a session of the harness asked about, in the folder asked about, keeps new
- *    artifacts, and who chose that. When they go under the person's Open Artifact folder and the app is one that
+ *    artifacts, and who chose that. When they go under the person's Open Artifacts folder and the app is one that
  *    limits its agent to the working folder, whether the app was told it may write there (read from the app's own
  *    settings where they say so), with the setting to add;
  *  - `project-settings`: the settings file of the project the folder is in, the keys of it that are not used, and the
  *    person's own entry for the project;
  *  - `settings-projects`: the entries of `projects` in the person's settings whose folder is gone;
- *  - `home-workspace`: whether the Open Artifact folder can be written.
+ *  - `home-workspace`: whether the Open Artifacts folder can be written.
  *
  * Everything is read; nothing is made or changed, and no other app's settings are written.
  */
@@ -15,7 +15,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { HARNESS_NAME, PROJECT_SETTINGS_KEYS, type ArtifactsLocation, type ProjectSettings } from '@open-artifact/protocol';
+import { HARNESS_NAME, PROJECT_SETTINGS_KEYS, type ArtifactsLocation, type ProjectSettings } from '@openartifactsai/protocol';
 import type { DoctorCheck, DoctorFinding } from './doctor.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { files, samePath } from './paths.ts';
@@ -26,7 +26,7 @@ type Found = Omit<DoctorFinding, 'id'>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-const confined = (env: NodeJS.ProcessEnv): boolean => env.OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY === '1';
+const confined = (env: NodeJS.ProcessEnv): boolean => env.OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY === '1';
 
 /** `dir` is `folder` or inside it. */
 function within(dir: string, folder: string): boolean {
@@ -88,7 +88,7 @@ const WRITABLE: Record<string, { fix(dir: string): string; allowedIn?(dir: strin
     fix: (dir) => `Start Copilot CLI with copilot --add-dir ${dir} (doctor cannot see how it was started).`,
   },
   cursor: {
-    fix: () => 'cursor-agent refuses writes outside the working folder unless it runs with --force: keep artifacts in the workspace there (open-artifact config set artifactsLocation workspace).',
+    fix: () => 'cursor-agent refuses writes outside the working folder unless it runs with --force: keep artifacts in the workspace there (open-artifacts config set artifactsLocation workspace).',
   },
 };
 
@@ -111,7 +111,7 @@ const location: DoctorCheck = {
     const app = profile?.title ?? harness;
     const whose = `A session of ${app ?? 'an app without a profile'}${workspace ? ` in ${workspace}` : ''}`;
     if (confined(env)) {
-      return { status: 'ok', message: `${whose} keeps new artifacts in its workspace, under ${settings.artifactsDir || 'artifacts'}/: this daemon is confined to workspaces (OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1)` };
+      return { status: 'ok', message: `${whose} keeps new artifacts in its workspace, under ${settings.artifactsDir || 'artifacts'}/: this daemon is confined to workspaces (OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1)` };
     }
     let where: ArtifactsLocation;
     let source: SettingSource;
@@ -129,7 +129,7 @@ const location: DoctorCheck = {
     if (where === 'workspace') {
       return { status: 'ok', message: `${whose} keeps new artifacts in the workspace, ${folder ?? `<workspace>/${settings.artifactsDir || 'artifacts'}`}/<slug> (${why})` };
     }
-    const message = `${whose} keeps new artifacts under your Open Artifact folder, ${join(home, '<project>', '<slug>')} (${why})`;
+    const message = `${whose} keeps new artifacts under your Open Artifacts folder, ${join(home, '<project>', '<slug>')} (${why})`;
     const limit = harness && profile?.policy?.artifacts === 'workspace' ? WRITABLE[harness] : undefined;
     if (!limit) return { status: 'ok', message };
     const allowed = limit.allowedIn?.(home, workspace, env);
@@ -157,7 +157,7 @@ const projectSettings: DoctorCheck = {
       found.push({
         status: 'warn',
         message: `Project settings ${layers.file}: ${describe(layers.project)}; not used: ${layers.projectIgnored.join(', ')} (${only})`,
-        fix: `Remove ${layers.projectIgnored.length === 1 ? 'that key' : 'those keys'} from the file; your own settings go in ${files.settings()} (open-artifact config set).`,
+        fix: `Remove ${layers.projectIgnored.length === 1 ? 'that key' : 'those keys'} from the file; your own settings go in ${files.settings()} (open-artifacts config set).`,
       });
     } else found.push({ status: 'ok', message: `Project settings ${layers.file}: ${describe(layers.project)}` });
     if (layers.localKey !== null) {
@@ -182,7 +182,7 @@ const projectEntries: DoctorCheck = {
     const entries = savedSettings().projects;
     if (entries === undefined) return [];
     const file = files.settings();
-    if (!isObject(entries)) return [{ status: 'warn', message: `"projects" in ${file} is not an object: nothing of it is used`, fix: `Remove "projects" from ${file}; open-artifact config set <key> <value> --local writes it again.` }];
+    if (!isObject(entries)) return [{ status: 'warn', message: `"projects" in ${file} is not an object: nothing of it is used`, fix: `Remove "projects" from ${file}; open-artifacts config set <key> <value> --local writes it again.` }];
     const keys = Object.keys(entries);
     const unusable = keys.filter((key) => !projectPath(key));
     const gone = keys.filter((key) => {
@@ -197,7 +197,7 @@ const projectEntries: DoctorCheck = {
       found.push({
         status: 'warn',
         message: `"projects" in ${file} keeps settings for ${gone.length === 1 ? 'a folder that is' : `${gone.length} folders that are`} gone: ${gone.join(', ')}`,
-        fix: `Remove ${gone.length === 1 ? 'that entry' : 'those entries'} from "projects" in ${file}; in a project that moved, set it again with open-artifact config set <key> <value> --local.`,
+        fix: `Remove ${gone.length === 1 ? 'that entry' : 'those entries'} from "projects" in ${file}; in a project that moved, set it again with open-artifacts config set <key> <value> --local.`,
       });
     }
     const kept = keys.length - unusable.length - gone.length;
@@ -208,10 +208,10 @@ const projectEntries: DoctorCheck = {
 
 const homeWorkspace: DoctorCheck = {
   id: 'home-workspace',
-  title: 'Open Artifact folder',
+  title: 'Open Artifacts folder',
   run: (): Found => {
     const folder = resolve(loadSettings().homeWorkspace);
-    const fix = `Give your user write access to it, or choose another folder: open-artifact config set homeWorkspace <folder>.`;
+    const fix = `Give your user write access to it, or choose another folder: open-artifacts config set homeWorkspace <folder>.`;
     const writable = (dir: string): boolean => {
       try {
         accessSync(dir, constants.W_OK);
@@ -221,15 +221,15 @@ const homeWorkspace: DoctorCheck = {
       }
     };
     if (existsSync(folder)) {
-      if (!statSync(folder).isDirectory()) return { status: 'fail', message: `The Open Artifact folder ${folder} is not a folder`, fix: `Move that file away, or choose another folder: open-artifact config set homeWorkspace <folder>.` };
-      return writable(folder) ? { status: 'ok', message: `Open Artifact folder ${folder}` } : { status: 'fail', message: `The Open Artifact folder ${folder} is not writable`, fix };
+      if (!statSync(folder).isDirectory()) return { status: 'fail', message: `The Open Artifacts folder ${folder} is not a folder`, fix: `Move that file away, or choose another folder: open-artifacts config set homeWorkspace <folder>.` };
+      return writable(folder) ? { status: 'ok', message: `Open Artifacts folder ${folder}` } : { status: 'fail', message: `The Open Artifacts folder ${folder} is not writable`, fix };
     }
     // Not made yet: it is made with the first artifact kept there, in the nearest folder that exists.
     let parent = dirname(folder);
     while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent);
     return writable(parent)
-      ? { status: 'ok', message: `Open Artifact folder ${folder} (not made yet: the first artifact kept there makes it)` }
-      : { status: 'fail', message: `The Open Artifact folder ${folder} cannot be made: ${parent} is not writable`, fix };
+      ? { status: 'ok', message: `Open Artifacts folder ${folder} (not made yet: the first artifact kept there makes it)` }
+      : { status: 'fail', message: `The Open Artifacts folder ${folder} cannot be made: ${parent} is not writable`, fix };
   },
 };
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { patchStyle, styleMap } from '@open-artifact/dc';
+import { patchStyle, styleMap } from '@openartifactsai/dc';
 import { firstStopOf, GRADIENT_ACCENT, GRADIENT_DARK, initialGradient, mixColors, paintsText, solidTextPatch, textGradientOf, textGradientPatch } from '../src/lib/text-gradient.ts';
 
 describe('gradient text', () => {

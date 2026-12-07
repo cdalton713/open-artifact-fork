@@ -2,8 +2,8 @@
  * Deciding suggestions: accept, reject or withdraw one or all of them, take the last decision back, and move between
  * them. A decision is the page's own write through the tab's sync, so the text shows it at once.
  */
-import { announce } from '@open-artifact/editor-kit';
-import { proposalIds, proposalParts, suggestionAsOf } from '@open-artifact/docs-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { proposalIds, proposalParts, suggestionAsOf } from '@openartifactsai/docs-core';
 import { Selection } from 'prosemirror-state';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';

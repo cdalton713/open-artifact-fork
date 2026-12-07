@@ -3,7 +3,7 @@
  * being dragged on the stage without writing them, and makes each write an undo step.
  */
 
-import { errorToast, toast } from '@open-artifact/ui';
+import { errorToast, toast } from '@openartifactsai/ui';
 import {
   RETOUCHED_MODULE,
   serializeRetouchedRecord,
@@ -13,8 +13,8 @@ import {
   type RetouchProperty,
   type RetouchedRecord,
   type RetouchTarget,
-} from '@open-artifact/motion-core';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+} from '@openartifactsai/motion-core';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { filmEngine } from '../engine/engine-context.ts';
 import { pushUndo } from '../engine/undo.ts';
 import { writeFilmDocument } from '../host/live-film.ts';

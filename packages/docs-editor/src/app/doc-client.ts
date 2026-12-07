@@ -2,9 +2,9 @@
  * The page's side of the doc: its writing session, one sync per open tab, and the doc's name, tabs and dropdown lists
  * as the server announces them.
  */
-import type { DocState, Session as WriteSession } from '@open-artifact/docs-core';
-import { type DocCapability, isArtifactError } from '@open-artifact/runtime';
-import type { DocCallAnswer, DocEnum, DocFile, DocFrame, DocMember, DocProject, DocSessionResponse } from '@open-artifact/runtime/doc-api';
+import type { DocState, Session as WriteSession } from '@openartifactsai/docs-core';
+import { type DocCapability, isArtifactError } from '@openartifactsai/runtime';
+import type { DocCallAnswer, DocEnum, DocFile, DocFrame, DocMember, DocProject, DocSessionResponse } from '@openartifactsai/runtime/doc-api';
 import { TabBinding } from '../editor/binding.ts';
 import { type DocTransport, type ShadowCause, TabSync } from '../sync/tab-sync.ts';
 import { learnNames } from './people.ts';

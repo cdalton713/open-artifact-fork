@@ -4,7 +4,7 @@
  * which keeps this page in step with how the colors actually render.
  */
 
-import type { Rgb } from '@open-artifact/design-system-core';
+import type { Rgb } from '@openartifactsai/design-system-core';
 
 let context: CanvasRenderingContext2D | null = null;
 const cache = new Map<string, Rgb | null>();

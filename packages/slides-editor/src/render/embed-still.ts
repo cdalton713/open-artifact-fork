@@ -1,4 +1,4 @@
-import type { EmbedNode } from '@open-artifact/slides-core';
+import type { EmbedNode } from '@openartifactsai/slides-core';
 
 /** The CSP every embed page runs under: no network, inline code only. */
 export const EMBED_CSP =
@@ -121,7 +121,7 @@ export function mountEmbedStill(holder: HTMLElement, node: EmbedNode): () => voi
         holder.append(image);
       } else URL.revokeObjectURL(image.src);
       image.src = URL.createObjectURL(blob);
-      holder.classList.remove('open-artifact-embed-still');
+      holder.classList.remove('open-artifacts-embed-still');
       return true;
     }));
   }
@@ -132,12 +132,12 @@ export function mountEmbedStill(holder: HTMLElement, node: EmbedNode): () => voi
     request++;
     observer.disconnect();
     if (image) { URL.revokeObjectURL(image.src); image.remove(); }
-    holder.classList.add('open-artifact-embed-still');
+    holder.classList.add('open-artifacts-embed-still');
     pending.delete(holder);
   };
 }
 
 export async function embedStillsReady(root: HTMLElement): Promise<boolean[]> {
-  const holders = root.querySelectorAll<HTMLElement>('[data-open-artifact-kind="embed"]');
+  const holders = root.querySelectorAll<HTMLElement>('[data-open-artifacts-kind="embed"]');
   return Promise.all(Array.from(holders, holder => pending.get(holder) ?? false));
 }

@@ -1,5 +1,5 @@
 /** Asks before a past version replaces the tab's text. */
-import { ConfirmDialog } from '@open-artifact/ui';
+import { ConfirmDialog } from '@openartifactsai/ui';
 import { type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';
 import { FIRST_SAVED_RESTORE_NOTE, isFirstSaved } from './compare-target.ts';

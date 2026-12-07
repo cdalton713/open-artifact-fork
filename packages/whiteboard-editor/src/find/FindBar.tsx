@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useIdea } from '../collab/ideas.ts';
 import { focusBoardHome } from '../elements/embed-control.ts';

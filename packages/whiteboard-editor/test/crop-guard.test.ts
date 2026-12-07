@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Board, BoardElement, ImageElement } from '@open-artifact/whiteboard-core';
+import type { Board, BoardElement, ImageElement } from '@openartifactsai/whiteboard-core';
 import { CROP_IMAGE_CHANGED_ELSEWHERE, cropPictureChanged, cropTargetChanged } from '../src/selection/crop-guard.ts';
 
 const image: ImageElement = { type: 'image', id: 'i1', x: 0, y: 0, w: 400, h: 300, src: '/_blob/a' };

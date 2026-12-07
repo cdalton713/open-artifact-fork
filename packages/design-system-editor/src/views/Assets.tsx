@@ -6,8 +6,8 @@
 
 import { Copy, Download, FileIcon, Info, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type SyntheticEvent } from 'react';
-import { assetGroupKey, type AssetItem, type TileSize } from '@open-artifact/design-system-core';
-import { Button, ConfirmDialog, Dialog, IconButton, MenuItem, MenuSeparator, TextInput, cn, toast, isComposingKey } from '@open-artifact/ui';
+import { assetGroupKey, type AssetItem, type TileSize } from '@openartifactsai/design-system-core';
+import { Button, ConfirmDialog, Dialog, IconButton, MenuItem, MenuSeparator, TextInput, cn, toast, isComposingKey } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';

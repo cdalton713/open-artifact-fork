@@ -64,7 +64,7 @@ import {
   type TableElement,
   type TextAlign,
   type BoardTextSize,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { LayerMove } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, setKindForElements, setShapeFillMode, type BlockKind } from '../selection/kind-change.ts';
 import { changeBoard, useBoard, type ChangeOptions } from '../state/board.ts';

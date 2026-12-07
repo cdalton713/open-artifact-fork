@@ -5,7 +5,7 @@
  * and screen coordinates and the element under the pointer, never raw DOM.
  */
 
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
 import type { ToolName } from '../lib/tools.ts';

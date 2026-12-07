@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LINK_API_PREFIX, type LinkArtifactsResult } from '@open-artifact/protocol';
+import { LINK_API_PREFIX, type LinkArtifactsResult } from '@openartifactsai/protocol';
 import type { Catalog } from '../src/core/catalog/catalog.ts';
 import type { UserRecord } from '../src/core/types.ts';
 import { makeApp } from './app-fixture.ts';
@@ -45,7 +45,7 @@ test('the share panel costs the same number of queries for 1 member and for 10',
     for (const person of people) await app.catalog.upsertGrant({ artifactId: ten.id, subjectKind: 'user', subject: person.id, role: 'editor', createdBy: ada.user.id });
     const queries = countQueries(app.catalog);
     const panel = (id: string) => async () => {
-      const response = await app.fetch(`/api/open-artifact.artifact.share?id=${id}`, { cookie: ada.cookie });
+      const response = await app.fetch(`/api/open-artifacts.artifact.share?id=${id}`, { cookie: ada.cookie });
       assert.equal(response.status, 200, await response.clone().text());
       const body = JSON.stringify(await response.json());
       assert.ok(body.includes(people[0]!.name), 'the member is listed by name');
@@ -75,7 +75,7 @@ test('MCP share people and wakes cost the same number of queries for 1 and for 1
     const queries = countQueries(host.catalog);
 
     const share = (id: string, expected: number) => async () => {
-      const result = await host.tool(token, 'Artifact', { action: 'share', url: `open-artifact://artifact/${id}` });
+      const result = await host.tool(token, 'Artifact', { action: 'share', url: `open-artifacts://artifact/${id}` });
       assert.ok(!result.error, JSON.stringify(result));
       assert.equal((result.people as unknown[]).filter((p) => JSON.stringify(p).includes('Member')).length, expected);
     };
@@ -87,7 +87,7 @@ test('MCP share people and wakes cost the same number of queries for 1 and for 1
 
     const thread = { id: 'th1', status: 'open', messages: [{ from: 'Bo', text: 'Bigger title please', at: '2026-06-01T00:00:00.000Z' }] };
     const read = (id: string) => async () => {
-      const result = await host.tool(token, 'Artifact', { action: 'read', url: `open-artifact://artifact/${id}` });
+      const result = await host.tool(token, 'Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` });
       assert.ok(Array.isArray(result.messages) && result.messages.length > 0, JSON.stringify(result));
     };
     await host.catalog.appendOutbox({ artifactId: one.id, toUser: ada.user.id, kind: 'wake', payload: { threads: [thread] } });

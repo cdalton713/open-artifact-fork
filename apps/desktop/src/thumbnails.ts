@@ -16,13 +16,13 @@ import type { Log } from './types.ts';
  * a picture of the part that is the artifact (`captureRecipe`), and gives the page the JPEG to save. The page then
  * saves it with the version it was taken at.
  */
-import { captureRecipe } from '@open-artifact/library-page/library';
+import { areaScript, captureRecipe } from '@openartifactsai/library-page/library';
 import { BrowserWindow, session as electronSession, protocol } from 'electron';
 import { artifactIdOf, httpish, subframeAllowed } from './navigation.ts';
 
 export const THUMBNAIL_SCHEME = 'oa-thumbnail';
 /** The picture windows' storage: nothing kept, nothing shared with the tabs. */
-export const CAPTURE_PARTITION = 'open-artifact-thumbnails';
+export const CAPTURE_PARTITION = 'open-artifacts-thumbnails';
 /** The picture's width: twice a card's, for a Retina screen (as the DSH plugin takes them). */
 const WIDTH = 720;
 const QUALITY = 82;
@@ -69,18 +69,6 @@ function isFlat(image: NativeImage) {
     if (Math.abs(data[i] - data[0]) > 3 || Math.abs(data[i + 1] - data[1]) > 3 || Math.abs(data[i + 2] - data[2]) > 3) return false;
   }
   return true;
-}
-
-/** The expression that measures the artifact's area; null until it has drawn (as the DSH plugin measures it). */
-function measureScript(find: string) {
-  return `(() => {
-    const found = ${find};
-    if (!found) return null;
-    const r = found.getBoundingClientRect ? found.getBoundingClientRect() : found;
-    if (r.width < 80 || r.height < 60) return null;
-    const x = Math.max(0, r.x), y = Math.max(0, r.y);
-    return { x, y, width: Math.min(r.width, innerWidth - x), height: Math.min(r.height, innerHeight - y) };
-  })()`;
 }
 
 /** Takes pictures, one at a time, of preview pages. `allowlist`: the views' `OriginAllowlist`, for the page's frames. */
@@ -150,7 +138,7 @@ export class Photographer {
       contents.setFrameRate(15);
 
       await Promise.race([contents.loadURL(url).catch(() => undefined), sleep(LOAD_MS)]);
-      const measure = measureScript(recipe.find);
+      const measure = areaScript(recipe.find);
       let rect: Rectangle | null = null;
       const deadline = Date.now() + LOAD_MS;
       while (rect === null && Date.now() < deadline) {

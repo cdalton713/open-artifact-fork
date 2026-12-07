@@ -1,4 +1,4 @@
-import type { Edit, OptionInAnEditor, SheetId, StepGivenUpAnswer } from '@open-artifact/sheets-core';
+import type { Edit, OptionInAnEditor, SheetId, StepGivenUpAnswer } from '@openartifactsai/sheets-core';
 import type { CellId, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { LineSizes } from '../model/line-sizes.ts';
 import type { OwnRowOrder } from '../model/line-ids.ts';

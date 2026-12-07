@@ -6,7 +6,7 @@
  * comment mode or while an image is being cropped.
  */
 
-import { hitTestElement, isElementLocked, removeElements, type BoardElement, type ElementId, type StrokeElement } from '@open-artifact/whiteboard-core';
+import { hitTestElement, isElementLocked, removeElements, type BoardElement, type ElementId, type StrokeElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { announce, deletedMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, editContent } from '../services/actions.ts';

@@ -4,8 +4,8 @@
  * shape tray's order.
  */
 
-import { isApplePlatform } from '@open-artifact/editor-kit';
-import { SHAPE_KIND_LABELS, type ShapeKind } from '@open-artifact/whiteboard-core';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { SHAPE_KIND_LABELS, type ShapeKind } from '@openartifactsai/whiteboard-core';
 
 /** Every tool. `shape` carries a kind in {@link ToolPick}. */
 export type ToolName = 'select' | 'hand' | 'text' | 'note' | 'pen' | 'arrow' | 'sticker' | 'container' | 'shape' | 'table';
@@ -134,5 +134,5 @@ export function zoomShortcutOf(event: Pick<KeyboardEvent, 'code' | 'altKey' | 'c
   return event.code === 'Digit0' ? 'actual' : event.code === 'Digit1' ? 'board' : event.code === 'Digit2' ? 'selection' : undefined;
 }
 
-/** Platform key labels (`@open-artifact/editor-kit`). */
-export { isApplePlatform, modKey } from '@open-artifact/editor-kit';
+/** Platform key labels (`@openartifactsai/editor-kit`). */
+export { isApplePlatform, modKey } from '@openartifactsai/editor-kit';

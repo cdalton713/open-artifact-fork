@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/whiteboard-core`: the Whiteboard artifact model, shared by
+ * `@openartifactsai/whiteboard-core`: the Whiteboard artifact model, shared by
  * the editor page, the type server and agent-side checks. Pure TypeScript,
  * no DOM requirement (helpers that can use a DOM degrade without one, and
  * text measurement is injected).

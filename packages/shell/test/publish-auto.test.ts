@@ -60,7 +60,7 @@ describe('the default site', () => {
 });
 
 describe('publishing by itself', () => {
-  const pending = { id: 'art_1', url: 'open-artifact://artifact/art_1', title: 'Plan', remote: 'work', attempts: 0, lastError: null, code: null, nextAt: null };
+  const pending = { id: 'art_1', url: 'open-artifacts://artifact/art_1', title: 'Plan', remote: 'work', attempts: 0, lastError: null, code: null, nextAt: null };
 
   it('shows an artifact being published, then why it is still waiting', () => {
     assert.equal(autoView(cloud(), 'art_1'), null);
@@ -98,8 +98,8 @@ describe('publishing by itself', () => {
     assert.equal((await api.cloudSettings({ publish: 'manual' })).cloud.publish, 'manual');
     await api.cloudSettings({ default: 'work' });
     assert.deepEqual(calls.slice(1), [
-      { url: '/api/open-artifact.cloud.settings', method: 'POST', body: { publish: 'manual' } },
-      { url: '/api/open-artifact.cloud.settings', method: 'POST', body: { default: 'work' } },
+      { url: '/api/open-artifacts.cloud.settings', method: 'POST', body: { publish: 'manual' } },
+      { url: '/api/open-artifacts.cloud.settings', method: 'POST', body: { default: 'work' } },
     ]);
   });
 });

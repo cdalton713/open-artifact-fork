@@ -4,12 +4,12 @@
  * {@link writeFilmDocument}. Leaving or hiding the page sends what is waiting; the Shell is told the save state.
  */
 
-import type { ChromeCommand, ChromeReport } from '@open-artifact/runtime';
-import { createLiveStore, localStorageCache, LiveWriteError, type DocumentValue, type LiveCodec, type LiveSnapshot, type LiveStore, type SyncTransport } from '@open-artifact/live-store';
-import { jsonValueDepth } from '@open-artifact/live-store/json';
-import { DB_LIMITS } from '@open-artifact/runtime/capabilities';
-import { FILM_COLLECTIONS, FILM_META_PATH, FILM_SCRIPT_PATH, VERSION_COLLECTIONS, isReplaceOnlyPath, storeWriteRefusal } from '@open-artifact/motion-core';
-import { toast } from '@open-artifact/ui';
+import type { ChromeCommand, ChromeReport } from '@openartifactsai/runtime';
+import { createLiveStore, localStorageCache, LiveWriteError, type DocumentValue, type LiveCodec, type LiveSnapshot, type LiveStore, type SyncTransport } from '@openartifactsai/live-store';
+import { jsonValueDepth } from '@openartifactsai/live-store/json';
+import { DB_LIMITS } from '@openartifactsai/runtime/capabilities';
+import { FILM_COLLECTIONS, FILM_META_PATH, FILM_SCRIPT_PATH, VERSION_COLLECTIONS, isReplaceOnlyPath, storeWriteRefusal } from '@openartifactsai/motion-core';
+import { toast } from '@openartifactsai/ui';
 import { useWorking } from '../stores/working.ts';
 import { session } from './session.ts';
 import { onShellCommand, setShellReport, useShellDraws } from './shell.ts';

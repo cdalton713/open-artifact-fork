@@ -4,11 +4,11 @@
  * its slide and selects its element; the matched words on stage are
  * highlighted with the CSS Custom Highlight API where the browser has it.
  * There is no replace. The store and the highlighting are
- * `@open-artifact/editor-kit`.
+ * `@openartifactsai/editor-kit`.
  */
 
-import { nodeText, walkNodes, type NodePath, type Slide, type SlideNode } from '@open-artifact/slides-core';
-import { clearFindHighlights, createFind, highlightText } from '@open-artifact/editor-kit';
+import { nodeText, walkNodes, type NodePath, type Slide, type SlideNode } from '@openartifactsai/slides-core';
+import { clearFindHighlights, createFind, highlightText } from '@openartifactsai/editor-kit';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 
@@ -56,7 +56,7 @@ function reveal(match: FindMatch): void {
   useView.getState().select([match.path]);
 }
 
-/** The find bar's state (`createFind`, `@open-artifact/editor-kit`). */
+/** The find bar's state (`createFind`, `@openartifactsai/editor-kit`). */
 export const useFind = createFind<FindMatch>({
   search: findMatches,
   // Start at the first match on or after the current slide.
@@ -88,7 +88,7 @@ export function highlightMatches(root: HTMLElement | null, query: string, curren
     root,
     query,
     (parent) => {
-      const key = (parent.closest('[data-open-artifact-path]') as HTMLElement | null)?.dataset.openArtifactPath ?? '';
+      const key = (parent.closest('[data-open-artifacts-path]') as HTMLElement | null)?.dataset.openArtifactsPath ?? '';
       return { key, current: current !== undefined && key === current.pathKey };
     },
     current?.occurrence,

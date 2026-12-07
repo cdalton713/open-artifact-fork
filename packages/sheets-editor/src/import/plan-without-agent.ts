@@ -17,7 +17,7 @@ import {
 import { READING_DECIMAL_SIGNS, profileImportFile, profileImportColumn } from './file-profile.ts';
 import { dayMonthOrderOf, NEW_SHEET_DESTINATION, MAX_BROUGHT_DOWN_DECIMAL_PLACES } from './import-basics.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
-import type { ColumnReading, DateOrder, DecimalSign, FitOfAColumnReading } from '@open-artifact/sheets-core';
+import type { ColumnReading, DateOrder, DecimalSign, FitOfAColumnReading } from '@openartifactsai/sheets-core';
 import type { ImportFile, ImportPlan, ImportQuestion, ImportReadingWords } from '../state/initial-state.ts';
 import type { ImportReading } from '../state/event-reducer.ts';
 import type { DifferentText, ImportColumnProfile, ImportFileProfile } from './file-profile.ts';

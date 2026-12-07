@@ -9,7 +9,7 @@ const ROOT = { root: '', scope: 'user', trusted: true } as const;
 
 /** A type folder with the given index.html (and artifact-type.json, when given). */
 function typeFolder(id: string, html: string, manifest?: object): string {
-  const dir = join(tempDir('open-artifact-types-'), id);
+  const dir = join(tempDir('open-artifacts-types-'), id);
   mkdirSync(dir);
   writeFileSync(join(dir, 'index.html'), html);
   if (manifest) writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify(manifest));
@@ -32,12 +32,12 @@ test('an index.html with an inline // artifact.json block and no entry runs on f
   assert.match(bin, /server-sdk[/\\]bin[/\\]frame-host\.ts$/);
 });
 
-test('OPEN_ARTIFACT_FRAME_HOST names the bin', () => {
-  process.env.OPEN_ARTIFACT_FRAME_HOST = '/opt/frame-host.mjs';
+test('OPEN_ARTIFACTS_FRAME_HOST names the bin', () => {
+  process.env.OPEN_ARTIFACTS_FRAME_HOST = '/opt/frame-host.mjs';
   try {
     assert.equal(frameHostBin(), resolve('/opt/frame-host.mjs'));
   } finally {
-    delete process.env.OPEN_ARTIFACT_FRAME_HOST;
+    delete process.env.OPEN_ARTIFACTS_FRAME_HOST;
   }
 });
 

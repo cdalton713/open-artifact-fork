@@ -1,6 +1,6 @@
 /**
  * What the Shell page does before its bundle loads. `vite.config.ts` inlines {@link preboot} into `index.html` as a
- * classic script that runs right after the boot object (`window.__OPEN_ARTIFACT_BOOT__`):
+ * classic script that runs right after the boot object (`window.__OPEN_ARTIFACTS_BOOT__`):
  *
  * - the tab gets the artifact's title at once;
  * - a `pending` boot (the daemon answered before the page was open) has its finished boot asked for now, not once the
@@ -13,19 +13,19 @@
  * assumes little and never throws. No imports but types: the build bundles this file on its own.
  */
 
-import type { ShellBoot } from '@open-artifact/protocol';
+import type { ShellBoot } from '@openartifactsai/protocol';
 
 /** Where the daemon (or a type server) puts the boot object. */
-export const BOOT_GLOBAL = '__OPEN_ARTIFACT_BOOT__';
+export const BOOT_GLOBAL = '__OPEN_ARTIFACTS_BOOT__';
 /** The finished boot's request, started by the inline script: a {@link BootPrefetch}. */
-export const PREFETCH_GLOBAL = '__OPEN_ARTIFACT_BOOT_PREFETCH__';
+export const PREFETCH_GLOBAL = '__OPEN_ARTIFACTS_BOOT_PREFETCH__';
 /** The pre-boot watchdog: a {@link Watchdog}. */
-export const WATCHDOG_GLOBAL = '__OPEN_ARTIFACT_WATCHDOG__';
+export const WATCHDOG_GLOBAL = '__OPEN_ARTIFACTS_WATCHDOG__';
 /** The load phases so far, in ms since the navigation started: a read-only {@link Vitals} snapshot. */
-export const VITALS_GLOBAL = '__OPEN_ARTIFACT_VITALS__';
+export const VITALS_GLOBAL = '__OPEN_ARTIFACTS_VITALS__';
 
 /** `LIBRARY_ROUTES.boot` under the Library API (spelled out: this file imports no values). */
-export const BOOT_ROUTE = '/api/open-artifact.artifacts.boot';
+export const BOOT_ROUTE = '/api/open-artifacts.artifacts.boot';
 /** How long the finished boot may take: opening a page can start its type server (up to ~25 s). */
 export const BOOT_TIMEOUT_MS = 30_000;
 /** How long the page may stay without its app, counting only time the tab is visible. */

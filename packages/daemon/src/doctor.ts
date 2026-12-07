@@ -1,5 +1,5 @@
 /**
- * `open-artifact doctor [--harness <name>] [--session <id>] [--workspace <dir>] [--json]` (design 12): checks this computer's Open Artifact
+ * `open-artifacts doctor [--harness <name>] [--session <id>] [--workspace <dir>] [--json]` (design 12): checks this computer's Open Artifacts
  * setup and says, for each check, `ok`, `warn`, `fail` or `n/a` (the host did not declare that capability, or the step
  * needs a person or a real browser) with one line of what to do. Exits non-zero when any check fails. With
  * `--session`, the host's conformance steps run too (`doctor-conformance.ts`, which documents the `--json` shape).
@@ -9,9 +9,9 @@
  * or, at run time, by passing `checks` to {@link runDoctor}.
  */
 
-import { readDaemon } from '@open-artifact/harness-kit';
-import type { DaemonState } from '@open-artifact/protocol';
-import { openArtifactHome } from './paths.ts';
+import { readDaemon } from '@openartifactsai/harness-kit';
+import type { DaemonState } from '@openartifactsai/protocol';
+import { openArtifactsHome } from './paths.ts';
 
 export type DoctorStatus = 'ok' | 'warn' | 'fail' | 'n/a';
 
@@ -63,7 +63,7 @@ export async function runDoctor(options: { checks: readonly DoctorCheck[]; harne
   const env = options.env ?? process.env;
   let daemon: Promise<DaemonState | null> | null = null;
   const context: DoctorContext = {
-    home: openArtifactHome(),
+    home: openArtifactsHome(),
     harness: options.harness ?? null,
     session: options.session ?? null,
     workspace: options.workspace ?? null,
@@ -77,7 +77,7 @@ export async function runDoctor(options: { checks: readonly DoctorCheck[]; harne
       const found = await check.run(context);
       for (const finding of Array.isArray(found) ? found : [found]) findings.push({ id: check.id, ...finding });
     } catch (error) {
-      findings.push({ id: check.id, status: 'fail', message: `${check.title}: the check itself failed: ${(error as Error)?.message ?? error}`, fix: 'Report this with the output of open-artifact doctor --json.' });
+      findings.push({ id: check.id, status: 'fail', message: `${check.title}: the check itself failed: ${(error as Error)?.message ?? error}`, fix: 'Report this with the output of open-artifacts doctor --json.' });
     }
   }
   const counts: Record<DoctorStatus, number> = { ok: 0, warn: 0, fail: 0, 'n/a': 0 };

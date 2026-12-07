@@ -1,4 +1,4 @@
-import type { CellCondition, Color, Comparison, FormatOfACondition, Matches } from '@open-artifact/sheets-core';
+import type { CellCondition, Color, Comparison, FormatOfACondition, Matches } from '@openartifactsai/sheets-core';
 import type { MessagePart } from '../i18n/messages.ts';
 import { translateMessage, joinMessageParts } from '../i18n/messages.ts';
 

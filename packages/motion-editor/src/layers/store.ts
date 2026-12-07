@@ -4,8 +4,8 @@
  */
 
 import { create } from 'zustand';
-import { EMPTY_LAYER_MOTION_CHOICE, type LayerMotionChoice, type RetouchProperty } from '@open-artifact/motion-core';
-import type { AskedLook, LayersReport } from '@open-artifact/motion-stage/protocol';
+import { EMPTY_LAYER_MOTION_CHOICE, type LayerMotionChoice, type RetouchProperty } from '@openartifactsai/motion-core';
+import type { AskedLook, LayersReport } from '@openartifactsai/motion-stage/protocol';
 import type { SeenTarget } from './entry.ts';
 import type { LayerStretch } from './stretch.ts';
 

@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BOARD_CLIPBOARD_KIND, MAX_ELEMENT_SIZE, artifactClipboardHtml } from '@open-artifact/whiteboard-core';
+import { BOARD_CLIPBOARD_KIND, MAX_ELEMENT_SIZE, artifactClipboardHtml } from '@openartifactsai/whiteboard-core';
 import {
   INTERNAL_PASTE_ONLY_MESSAGE,
   PASTED_TEXT_WIDTH,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { elementChildren, parseDcDocument, parseTemplate, type HtmlElement } from '@open-artifact/dc';
+import { elementChildren, parseDcDocument, parseTemplate, type HtmlElement } from '@openartifactsai/dc';
 import { applyOp } from '../src/lib/ops.ts';
 import { flipTransform, parseTransform } from '../src/lib/transform.ts';
 import { parseScaleInput, pinnedStyle, scaleLengths, scaleStyle } from '../src/lib/scale.ts';

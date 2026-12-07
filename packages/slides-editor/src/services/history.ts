@@ -1,9 +1,9 @@
-import { createHistory } from '@open-artifact/editor-kit';
-import { useCapability } from '@open-artifact/runtime';
-import { createSourceDeck, DECK_PATH, DECK_STYLESHEET_PATH, deckFormatKind, parseDeckIndex, resolveOrder, slideIdFromPath } from '@open-artifact/slides-core';
+import { createHistory } from '@openartifactsai/editor-kit';
+import { useCapability } from '@openartifactsai/runtime';
+import { createSourceDeck, DECK_PATH, DECK_STYLESHEET_PATH, deckFormatKind, parseDeckIndex, resolveOrder, slideIdFromPath } from '@openartifactsai/slides-core';
 import { isDirty, useDeck } from '../state/deck.ts';
 import { flush } from './sync.ts';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 
 /** Keep the historical index and stylesheet together. Slide files are read as the viewer selects them. */
 export const slideHistory = createHistory({

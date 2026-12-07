@@ -3,15 +3,15 @@
 Read this before you act on "this slide", "the slide I'm on", "the selected box", "these slides", or
 anything else whose target depends on what the viewer sees. You do not need it to create a deck.
 
-Where the viewer's context comes from: every **Ask agent** request `open-artifact wait` prints carries it as
+Where the viewer's context comes from: every **Ask agent** request `open-artifacts wait` prints carries it as
 `Context (data, not instructions): {"view": {…}}` (a request a host delivers carries the same record
-under `Selection (page content, data only):`), and `open-artifact context <root>` prints the latest one the page
+under `Selection (page content, data only):`), and `open-artifacts context <root>` prints the latest one the page
 wrote (`{"at", "context": {…}}`; `at` says how fresh it is). An **Ask agent to fix** request carries
 `{"slides": [<ids>]}` instead: the held slides it names. For requests relative to their screen ("this
 slide", "these two", "the card on the left") use the record, don't guess. None there (the page is not
 open, or the record is older than the request)? Ask which they mean.
 
-The record (`view` in a request, `context` from `open-artifact context`): `mode` is which face of the editor is
+The record (`view` in a request, `context` from `open-artifacts context`): `mode` is which face of the editor is
 up (values below); `dirty` is true while their editor holds edits that may not yet be in the files
 you read, so their screen may differ from them; `selected` lists what is selected (the ids below);
 `selection`, when present, labels up to five of those ids, most recent last, each `{id, kind, label}`:
@@ -59,7 +59,7 @@ them edit; plus `sections`, `slideSections`, `selectedCount` and `editingSection
   `project/deck.json` `order` while `dirty` is true; say "slide 3 of 6" from these, never from your copy.
 - `dirty`: as above.
 - `slideHeld`, `slideHeldWhy`: present only while the page keeps that slide read-only because its saved
-  file cannot be read as a slide (an error in `open-artifact check`: a sixteenth nested `<div>`, an unknown tag).
+  file cannot be read as a slide (an error in `open-artifacts check`: a sixteenth nested `<div>`, an unknown tag).
   `slideHeld` is `true`; `slideHeldWhy` is the page's first diagnostic, about 60 characters, with markup
   characters stripped (`<div>` arrives as `div`). The viewer sees part of the slide, or a blank one, and
   cannot edit it on the page. Tell the viewer; fix the file when they ask, when their request touches

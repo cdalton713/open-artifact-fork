@@ -12,8 +12,8 @@
 
 import { ChevronDown, ChevronLeft, Download } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { boardsOnPage, pageOf } from '@open-artifact/design-core';
-import { cn, toast } from '@open-artifact/ui';
+import { boardsOnPage, pageOf } from '@openartifactsai/design-core';
+import { cn, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { SCREEN_WIDTHS, exportFormats, exportJob } from '../lib/export-formats.ts';
@@ -24,8 +24,8 @@ import { focusedFit, storedFit, storeFit } from '../lib/focused-fit.ts';
 import { BoardFrame } from './BoardFrame.tsx';
 import { ErrorNotice, useBoardProblems, useCanAskAgent } from './BoardErrors.tsx';
 import { noticeClosed } from '../lib/board-errors.ts';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, Tip, TipGroup, useShellDraw } from '@open-artifact/editor-kit/react';
-import { isTextField } from '@open-artifact/editor-kit';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, Tip, TipGroup, useShellDraw } from '@openartifactsai/editor-kit/react';
+import { isTextField } from '@openartifactsai/editor-kit';
 import { watchSwipes } from '../services/swipe.ts';
 import { useComments } from '../services/comments.ts';
 

@@ -5,8 +5,8 @@
  * film loads again.
  */
 
-import type { LayersReport } from '@open-artifact/motion-stage/protocol';
-import { playSeconds } from '@open-artifact/motion-core';
+import type { LayersReport } from '@openartifactsai/motion-stage/protocol';
+import { playSeconds } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
 import { filmEngine } from '../engine/engine-context.ts';
 import { useExport } from '../export/store.ts';

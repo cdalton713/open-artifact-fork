@@ -1,6 +1,6 @@
-import { encodePcmWave } from '@open-artifact/motion-audio';
-import { createMovWriter } from '@open-artifact/wasm-motion';
-import type { MovSound } from '@open-artifact/wasm-motion';
+import { encodePcmWave } from '@openartifactsai/motion-audio';
+import { createMovWriter } from '@openartifactsai/wasm-motion';
+import type { MovSound } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../errors.ts';
 import { renderExportFrames } from '../frames.ts';
 import type { SurfaceMaker } from '../gif/surface.ts';

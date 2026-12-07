@@ -3,7 +3,7 @@
  * the outlines of polygon shapes. Shared by the renderer and the PPTX export.
  */
 
-import type { ConnectorNode, Coord, Corner, HeadKind, Route, ShapeKind } from '@open-artifact/slides-core';
+import type { ConnectorNode, Coord, Corner, HeadKind, Route, ShapeKind } from '@openartifactsai/slides-core';
 
 /** A point in px. */
 export type Point = readonly [number, number];

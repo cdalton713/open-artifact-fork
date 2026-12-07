@@ -1,7 +1,7 @@
-import type { ClipSoundUse } from '@open-artifact/motion-core';
-import { loadFootage } from '@open-artifact/motion-audio';
-import type { Footage } from '@open-artifact/motion-audio';
-import { OFFLINE_DATA_ID, fromBase64, readOfflineData } from '@open-artifact/motion-stage';
+import type { ClipSoundUse } from '@openartifactsai/motion-core';
+import { loadFootage } from '@openartifactsai/motion-audio';
+import type { Footage } from '@openartifactsai/motion-audio';
+import { OFFLINE_DATA_ID, fromBase64, readOfflineData } from '@openartifactsai/motion-stage';
 
 /** The standalone page's video files by name: the bytes written into the page, or those of an inline `data:` address. */
 function videoFiles(): Map<string, { bytes?: ArrayBuffer; url?: string }> {

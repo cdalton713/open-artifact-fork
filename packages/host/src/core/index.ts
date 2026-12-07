@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/host`: the platform-neutral core of the Open Artifact cloud host.
+ * `@openartifactsai/host`: the platform-neutral core of the Open Artifacts cloud host.
  *
  * - `types.ts`: `Principal`, `HostConfig`, `SqlDriver` and the catalog's records.
  * - `http.ts`: handlers on Fetch `Request`/`Response`, a router, JSON and error answers, cookies, the same-origin check.
@@ -17,7 +17,7 @@
  * - `plugins/`: host plugins (decisions 47-53): the operator's list, the running registry, their key-value store, and
  *   the helpers the call sites use.
  *
- * Nothing here imports Node: it runs unchanged on Workers. The Node adapter is `@open-artifact/host/node`.
+ * Nothing here imports Node: it runs unchanged on Workers. The Node adapter is `@openartifactsai/host/node`.
  */
 export * from './types.ts';
 export * from './http.ts';

@@ -1,5 +1,5 @@
 /**
- * Places the agent asks to show (`open-artifact show`, the agent status's
+ * Places the agent asks to show (`open-artifacts show`, the agent status's
  * `shows`): the view turns to the place's page and frames it, or the
  * smallest element showing the given text inside one artboard, once its
  * frame has drawn it. Only while the view follows the agent (services/follow):
@@ -7,8 +7,8 @@
  * opens is not acted on.
  */
 
-import type { Rect } from '@open-artifact/design-core';
-import type { AgentView } from '@open-artifact/runtime';
+import type { Rect } from '@openartifactsai/design-core';
+import type { AgentView } from '@openartifactsai/runtime';
 import { useDocument } from '../state/document.ts';
 import { MIN_ZOOM, useView } from '../state/view.ts';
 import { boxOnCanvas, showCamera, showTarget, textHolder, tidyText, TEXT_RETRY_MS, TEXT_ROOM_BELOW, TEXT_SEARCH_MS, type TextTree } from '../lib/show-view.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { emptyCanvas } from '@open-artifact/design-core';
+import { emptyCanvas } from '@openartifactsai/design-core';
 import { snapshotSourceKey } from '../src/lib/snapshot-sources.ts';
 import { liveViewportEnabled, nearbyLiveBoards } from '../src/lib/scene.ts';
 

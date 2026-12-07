@@ -23,9 +23,9 @@
 
 ### Create a design canvas
 ```text
-/open-artifact design three landing page options for a specialty coffee roaster
-/open-artifact design mobile onboarding flow (4 screens) with interactive Play mode
-/open-artifact design an A4 conference poster using our brand design system
+/open-artifacts design three landing page options for a specialty coffee roaster
+/open-artifacts design mobile onboarding flow (4 screens) with interactive Play mode
+/open-artifacts design an A4 conference poster using our brand design system
 ```
 
 ### Edit, preview & export
@@ -52,28 +52,52 @@
 - **Deep links**: Append `#artboard-<name>`, `#play-<name>`, or `#page-<id>` to the artifact URL to jump straight to a board or page. `#play-<name>` opens an interactive artboard as a screen of Prototype view, and runs any other on the canvas.
 - **Export**: Use **Share → Export** for PNG, JPEG, PDF, Figma-ready HTML, or the entire project as a ZIP.
 
+### Bring a design over from claude.ai
+
+A design canvas made on claude.ai is written in this type's own format (`project/canvas.json` and `.dc.html` artboards), so Open Artifacts can make a local copy of it. On claude.ai, share the canvas with anyone who has the link and copy the link from its Share menu (`https://claude.ai/artifact/<id>`). Paste it to your agent ("import this: https://claude.ai/artifact/…"), or run:
+
+```bash
+open-artifacts import https://claude.ai/artifact/<id>                      # into your Open Artifacts folder
+open-artifacts import https://claude.ai/artifact/<id> --folder ./landing   # into a folder of your choice
+```
+
+Without an agent, paste the link into **Import from link…** in the home page's **+** menu (`open-artifacts open`; in
+Open Artifacts Desktop the tab bar's **+** menu, or **File > Import from Link…**) and choose **Make a copy**: the copy goes into your Open Artifacts folder and
+opens. When it leaves an upload out, the dialog says which before the copy opens, and **Open** opens it. Another kind
+of claude.ai artifact is refused in the dialog, which says how to bring a Claude doc over instead (below).
+
+- The copy is a new design artifact of this computer, named from the canvas's title; an agent opens it for you. Changing it changes nothing on claude.ai.
+- The canvas must be shared publicly, with anyone who has the link; otherwise the copy is refused (`not_found`). Ask its owner to share it that way.
+- What comes over: every file of the canvas's project (its artboards, `canvas.json`, installed design systems under `project/ds/`) and the uploads those files use (images, fonts, video), which become the copy's own uploads. An upload claude.ai no longer has is left out, and the answer names it.
+- What does not: comments, the artifact's stored data (claude.ai shows that only to people who are signed in), and claude.ai's own editor files.
+- Only design canvases copy this way: a slide deck, a design system or another kind of claude.ai artifact is refused (`unsupported`), and the answer says what it is.
+- A Claude doc cannot be copied from its link either: its text stays in Claude Docs, and its link shares only the viewer. The answer says so and how to bring it over instead: on claude.ai, export each tab from the doc's Export menu as Word (.docx) or Markdown (.md), then import the files into a doc here ([Docs](docs.md)); each file becomes a tab.
+- `https://claude.ai/code/artifact/<id>` and the canvas's content address (`https://<uuid>.frame.claudeusercontent.com/…`) work too; anything after `#` (such as `#page-…`) or `?` is ignored.
+- Nothing of yours is sent: no sign-in, no cookie. Any failure writes nothing. When claude.ai asks for a check that only a browser passes, the copy cannot be made just then (`download_failed`): try again later.
+
 ### Using a Gemini model?
 
-On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or another app), pair Design with Google's [`gemini-frontend-design`](https://github.com/google-gemini/demolab/blob/main/skills/gemini-frontend-design/SKILL.md) skill: it guides visual direction, color, typography, layout and motion, while the Design skill covers how the canvas is written. Open Artifact does not ship it; install it from [`google-gemini/demolab`](https://github.com/google-gemini/demolab) as that repository's README describes (for one skill: `npx skills add google-gemini/demolab --skill gemini-frontend-design`). Without it, the agent mentions the link once before it starts a design, so you can install it first, and goes on without it unless you say otherwise.
+On a Gemini model (in [Antigravity](../../plugins/antigravity/README.md) or another app), pair Design with Google's [`gemini-frontend-design`](https://github.com/google-gemini/demolab/blob/main/skills/gemini-frontend-design/SKILL.md) skill: it guides visual direction, color, typography, layout and motion, while the Design skill covers how the canvas is written. Open Artifacts does not ship it; install it from [`google-gemini/demolab`](https://github.com/google-gemini/demolab) as that repository's README describes (for one skill: `npx skills add google-gemini/demolab --skill gemini-frontend-design`). Without it, the agent mentions the link once before it starts a design, so you can install it first, and goes on without it unless you say otherwise.
 
 ## How to use (for agents)
 
-- **Type ID**: `design` (`type_url: "open-artifact://type/design"`)
+- **Type ID**: `design` (`type_url: "open-artifacts://type/design"`)
 - **Storage model**: Project files under `<root>/project/`:
   - `project/canvas.json` — index (`v: 3`, `createdOnFiles`, `title`, `launch`, `pages`, `boards`, `order`, `notes`, `designSystems`).
   - `project/<path>.dc.html` — one Design Component file per artboard (`Main.dc.html` as entry; frame `w`/`h` between 40 and 8000 px).
   - `project/ds/<folder>/` — copied design system `tokens.json`, `tokens.css`, component bundles, fonts, and assets.
 - **Limits**: Up to 512 files and 1 GB total per canvas; `canvas.json` under 1 MiB.
+- **From claude.ai**: a link to a design canvas shared publicly on claude.ai becomes a design artifact with `Artifact {action: "import", source: "https://claude.ai/artifact/<id>"}`; the result's `notes` name any upload left out ([Bring a design over from claude.ai](#bring-a-design-over-from-claudeai)).
 
 ### Workflow & commands
 
 | Task | Under daemon (MCP tools) | Standalone CLI (`artifact-types/design/scripts/cli.mjs`) |
 | --- | --- | --- |
-| Create | `Artifact {action: "publish", type_url: "open-artifact://type/design", title, open: "after_first_write"}` | `open-artifact open <root> --type design --title "<title>" --json` |
+| Create | `Artifact {action: "publish", type_url: "open-artifacts://type/design", title, open: "after_first_write"}` | `open-artifacts open <root> --type design --title "<title>" --json` |
 | Write artboards | Write `<root>/project/canvas.json` and `*.dc.html` with file tools (or `Artifact publish` with `if_match`) | Write directly under `<root>/project/` |
-| Upload assets | `Artifact {action: "call", url, name: "upload", args: {file: "<abs path>"}}` | `open-artifact upload <root> <file>...` |
-| Validate | `Artifact {action: "call", url, name: "check"}` | `open-artifact check <root>` |
-| Inspect selection | `Artifact {action: "call", url, name: "context"}` | `open-artifact context <root>` |
+| Upload assets | `Artifact {action: "call", url, name: "upload", args: {file: "<abs path>"}}` | `open-artifacts upload <root> <file>...` |
+| Validate | `Artifact {action: "call", url, name: "check"}` | `open-artifacts check <root>` |
+| Inspect selection | `Artifact {action: "call", url, name: "context"}` | `open-artifacts context <root>` |
 
 ### Key rules for agents
 1. Check for an existing `design-system` first. If using one with a component bundle (`window.<Ns>`), mount its real components rather than hand-coding look-alikes, and copy its files under `project/ds/<folder>/`.

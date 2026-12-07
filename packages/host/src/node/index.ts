@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/host/node`: the Node adapter of the cloud host.
+ * `@openartifactsai/host/node`: the Node adapter of the cloud host.
  *
  * - `sqlite.ts`: a `SqlDriver` over `node:sqlite`.
  * - `adapter.ts`: Node `http` ↔ Fetch `Request`/`Response`.
@@ -11,7 +11,7 @@
  * - `mcp.ts`: the remote MCP services over the rooms (installed types, new artifacts, files, actions).
  * - `host.ts`: the whole host started (`startHost`), and the app origin's services over the rooms.
  * - `tls-ask.ts`: the internal listener a proxy asks before it gets an on-demand certificate for a name.
- * - `main.ts`: the `open-artifact-host` command line (not exported: it runs).
+ * - `main.ts`: the `open-artifacts-host` command line (not exported: it runs).
  */
 export * from './sqlite.ts';
 export * from './adapter.ts';

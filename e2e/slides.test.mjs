@@ -12,18 +12,18 @@ import { browserOff, install, removeTmp, skipFor, tmpDir, typePath } from './lib
 import { until } from './lib/http.mjs';
 import { checkFoldCard } from './lib/editor.mjs';
 
-const rail = '[data-open-artifact-thumbs] [data-slide-index]';
+const rail = '[data-open-artifacts-thumbs] [data-slide-index]';
 const fileNames = ['cover', 'plan', 'end'];
 const browserSkip = browserOff || !findChrome();
-const inlineSlide = id => `document.querySelector('[data-open-artifact-inline-view] [data-open-artifact-slide="${id}"]')`;
+const inlineSlide = id => `document.querySelector('[data-open-artifacts-inline-view] [data-open-artifacts-slide="${id}"]')`;
 const inlinePager = `document.querySelector('nav[aria-label="Slides"]')`;
-const stageNode = at => `document.querySelector('[data-open-artifact-mode="edit"] [data-open-artifact-path="${at}"]')`;
+const stageNode = at => `document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-path="${at}"]')`;
 /** What the editor last read out to screen readers. */
 const announced = `document.querySelector('[role="status"][aria-atomic="true"]')?.textContent`;
 /** How many elements the stage shows selected (one frame each). */
-const selectedCount = `[...(document.querySelector('[data-open-artifact-overlay]')?.children ?? [])].filter(el => el.classList.contains('border-accent')).length`;
-const resizeHandles = `document.querySelectorAll('[data-open-artifact-overlay] [style*="resize"]').length`;
-const propertySections = `[...document.querySelectorAll('[data-open-artifact-properties] h3')].map(h => h.textContent)`;
+const selectedCount = `[...(document.querySelector('[data-open-artifacts-overlay]')?.children ?? [])].filter(el => el.classList.contains('border-accent')).length`;
+const resizeHandles = `document.querySelectorAll('[data-open-artifacts-overlay] [style*="resize"]').length`;
+const propertySections = `[...document.querySelectorAll('[data-open-artifacts-properties] h3')].map(h => h.textContent)`;
 const menuItem = label => `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
 const middle = (page, element) => page.evaluate(`(() => { const r = (${element}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
 
@@ -58,7 +58,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const { dir } = install(typePath('slides'));
     const home = tmpDir('slides-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('slides-state') });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('slides-state') });
     root = tmpDir('slides-deck');
     const project = path.join(root, 'project');
     fs.mkdirSync(path.join(project, 'slides'), { recursive: true });
@@ -109,7 +109,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     assert.match(await page.evaluate('location.hash'), /^#slide-.+/);
     const count = await page.evaluate('history.length');
     const go = async hash => page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
-    const showing = id => page.waitFor(`document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${id}"]')`);
+    const showing = id => page.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${id}"]')`);
     const point = await page.evaluate(`(() => {
       const box = document.querySelectorAll('${rail}')[1].getBoundingClientRect();
       return [box.x + box.width / 2, box.y + box.height / 2];
@@ -123,7 +123,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       fs.writeFileSync(index, JSON.stringify({ ...JSON.parse(original), order: ['end', 'cover', 'plan'] }));
       // Open the link in a fresh tab after the order changed on disk.
-      const reopened = await browser.load(url + link, { ready: 'document.querySelector(\'[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"]\')' });
+      const reopened = await browser.load(url + link, { ready: 'document.querySelector(\'[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"]\')' });
       try { assert.deepEqual(reopened.problems, []); } finally { await reopened.close(); }
     } finally {
       fs.writeFileSync(index, original);
@@ -144,17 +144,17 @@ describe('slides', { skip: skipFor('slides') }, () => {
     await page.press('ArrowRight');
     assert.ok(await page.waitFor("location.hash === '#slide-~plan'"));
     await page.evaluate("location.hash = '#slide-~end'");
-    assert.ok(await page.waitFor(`!document.querySelector('[aria-label="Presentation"]') && document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"]')`));
-    const reopened = await browser.load(url, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"]')` });
+    assert.ok(await page.waitFor(`!document.querySelector('[aria-label="Presentation"]') && document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"]')`));
+    const reopened = await browser.load(url, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"]')` });
     try { assert.deepEqual(reopened.problems, []); } finally { await reopened.close(); }
     await page.evaluate("location.hash = '#slide-1'");
-    assert.ok(await page.waitFor(`document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="cover"]')`));
+    assert.ok(await page.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="cover"]')`));
   });
 
   it('opens one slide on its own from a .only link, pages whole slides, and returns to the editor', { skip: browserSkip }, async () => {
     const only = `document.querySelector('[data-presenter-only]')`;
-    const alone = id => `${only}?.querySelector('[data-open-artifact-slide="${id}"]')`;
-    const editing = id => `!${only} && document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${id}"]')`;
+    const alone = id => `${only}?.querySelector('[data-open-artifacts-slide="${id}"]')`;
+    const editing = id => `!${only} && document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${id}"]')`;
     const viewer = await browser.load(url + '#slide-~cover.only', { ready: alone('cover') });
     try {
       assert.ok(await viewer.waitFor(`location.hash === '#slide-~cover.only.1.3' && /^Slide 1 of 3/.test(${only}.getAttribute('aria-label')) && ${only}.getAttribute('role') === 'group'`));
@@ -215,7 +215,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
   }
 
   it('downloads the current slide as PNG from the editor toolbar', { skip: browserSkip }, async () => {
-    const tab = await browser.load(url + '#slide-~plan', { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"]')` });
+    const tab = await browser.load(url + '#slide-~plan', { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"]')` });
     try {
       const before = new Set(fs.existsSync(downloads) ? fs.readdirSync(downloads) : []);
       await tab.click(...await middle(tab, `document.querySelector('button[aria-label="Download"]')`));
@@ -234,7 +234,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     for (const item of ['PDF', 'Web page']) {
       await chooseExport(item);
       await wrapped.evaluate(`window.lastExport = null; window.addEventListener('message', e => {
-        if (e.data?.openArtifact === 'chrome_export') window.lastExport = e.data.state;
+        if (e.data?.openArtifacts === 'chrome_export') window.lastExport = e.data.state;
       }, { signal: AbortSignal.timeout(5000) })`);
       const cancel = `[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')`;
       assert.ok(await wrapped.waitFor(cancel));
@@ -245,26 +245,26 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
   it('exports a navigable HTML deck with the same build order', { skip: browserSkip }, async () => {
     const file = await download('Web page', '.html', true);
-    const player = await browser.load(pathToFileURL(file).href, { ready: 'document.querySelector(".open-artifact-on")' });
+    const player = await browser.load(pathToFileURL(file).href, { ready: 'document.querySelector(".open-artifacts-on")' });
     try {
       const visible = `getComputedStyle([...document.querySelectorAll('p')].find(p => p.textContent === 'Details after a click')).visibility`;
       assert.equal(await player.evaluate(visible), 'hidden');
       await player.press('ArrowRight');
       assert.equal(await player.evaluate(visible), 'visible');
-      assert.equal(await player.evaluate('document.querySelector(".open-artifact-on").getAttribute("aria-label")'), 'Slide 1');
+      assert.equal(await player.evaluate('document.querySelector(".open-artifacts-on").getAttribute("aria-label")'), 'Slide 1');
       await player.press('ArrowRight');
       assert.equal(await player.evaluate('location.hash'), '#2');
       assert.ok(await player.waitFor("Number.parseFloat(document.querySelector('[data-count]')?.textContent) < 100"));
       assert.ok(await player.waitFor("document.querySelector('[data-count]')?.textContent === '100%'"));
       assert.match(await player.evaluate(`getComputedStyle(document.querySelector('[aria-label="Clipped photo"]')).clipPath`), /calc\(100% - 12px\)/);
       await player.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-      assert.ok(await player.waitFor("document.documentElement.classList.contains('open-artifact-reader')"));
+      assert.ok(await player.waitFor("document.documentElement.classList.contains('open-artifacts-reader')"));
       assert.equal(await player.evaluate(visible), 'visible');
-      const rectangles = await player.evaluate("Array.from(document.querySelectorAll('.open-artifact-frame'), el => { const r = el.getBoundingClientRect(); return [r.top, r.height, r.width]; })");
+      const rectangles = await player.evaluate("Array.from(document.querySelectorAll('.open-artifacts-frame'), el => { const r = el.getBoundingClientRect(); return [r.top, r.height, r.width]; })");
       assert.ok(rectangles.every(([, height, width]) => Math.abs(height - width * 3 / 4) < 1), JSON.stringify(rectangles));
       assert.ok(rectangles[2][0] > rectangles[1][0] && rectangles[1][0] > rectangles[0][0]);
       await player.cdp('Emulation.clearDeviceMetricsOverride');
-      assert.ok(await player.waitFor("!document.documentElement.classList.contains('open-artifact-reader')"));
+      assert.ok(await player.waitFor("!document.documentElement.classList.contains('open-artifacts-reader')"));
       assert.deepEqual(player.problems, []);
     } finally { await player.close(); }
   });
@@ -334,7 +334,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(await wrapped.waitFor(`document.querySelector('[role="dialog"]')?.textContent.includes('200 MB')`), 'the Best quality help does not give the limit');
     });
     const html = fs.readFileSync(file, 'utf8');
-    assert.doesNotMatch(html, /data:,open-artifact-file-/);
+    assert.doesNotMatch(html, /data:,open-artifacts-file-/);
     const sources = [...html.matchAll(/<img\b[^>]*?\ssrc="([^"]*)"/g)].map(match => match[1]);
     assert.ok(sources.length > 0, 'no picture in the page');
     assert.ok(sources.every(src => src.startsWith('data:image/')), sources.map(src => src.slice(0, 60)).join('\n'));
@@ -344,7 +344,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const file = path.join(root, 'project/slides/cover.html');
     const original = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, original.replace('季度回顾', 'Updated cover'));
-    const showing = text => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="cover"]')?.textContent.includes(${JSON.stringify(text)})`;
+    const showing = text => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="cover"]')?.textContent.includes(${JSON.stringify(text)})`;
     assert.ok(await page.waitFor(showing('Updated cover')));
     await page.evaluate(`document.querySelector('button[aria-label="Version history"]').click()`);
     const versions = '[role="dialog"] button[aria-expanded]';
@@ -369,7 +369,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const file = path.join(root, 'project/slides/plan.html');
     const original = fs.readFileSync(file, 'utf8');
     await page.evaluate("location.hash = '#slide-2'");
-    const heading = '[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"] h1';
+    const heading = '[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"] h1';
     assert.ok(await page.waitFor(`document.querySelector('${heading}')`));
     const point = await page.evaluate(`(() => {
       const box = document.querySelector('${heading}').getBoundingClientRect();
@@ -391,7 +391,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting')), 10000), 'wait wrote no heartbeat');
       await page.evaluate("location.hash = '#slide-3'");
-      const on = selector => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"] ${selector}')`;
+      const on = selector => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"] ${selector}')`;
       assert.ok(await page.waitFor(on('h1')));
       const pointAt = selector => page.evaluate(`(() => { const box = ${on(selector)}.getBoundingClientRect(); return [box.x + 12, box.y + box.height / 2]; })()`);
       await page.click(...await pointAt('h1'));
@@ -426,7 +426,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting')), 10000), 'wait wrote no heartbeat');
       await page.evaluate("location.hash = '#slide-3'");
-      const on = selector => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"] ${selector}')`;
+      const on = selector => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"] ${selector}')`;
       assert.ok(await page.waitFor(on('h1')));
       const box = await page.evaluate(`(() => { const box = ${on('h1')}.getBoundingClientRect(); return [box.x + 12, box.y + box.height / 2]; })()`);
       await page.click(...box);
@@ -464,7 +464,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const file = path.join(root, 'project/slides/plan.html');
     const original = fs.readFileSync(file, 'utf8');
     await page.evaluate("location.hash = '#slide-2'");
-    const line = `[...document.querySelectorAll('[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"] p')].find((p) => p.textContent === 'Read through the shared sheet.')`;
+    const line = `[...document.querySelectorAll('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"] p')].find((p) => p.textContent === 'Read through the shared sheet.')`;
     assert.ok(await page.waitFor(line));
     const point = await page.evaluate(`(() => {
       const box = (${line}).getBoundingClientRect();
@@ -494,14 +494,14 @@ describe('slides', { skip: skipFor('slides') }, () => {
     fs.writeFileSync(file, '<section id="end"><h1>Close</h1><p>Read <a href="https://example.com/docs">the guide</a> first.</p></section>');
     try {
       await page.evaluate("location.hash = '#slide-~end'");
-      const link = '[data-open-artifact-mode="edit"][data-open-artifact-slide="end"] a';
+      const link = '[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"] a';
       assert.ok(await page.waitFor(`document.querySelector('${link}')`));
       const point = await page.evaluate(`(() => {
         const box = document.querySelector('${link}').getBoundingClientRect();
         return [box.x + box.width / 2, box.y + box.height / 2];
       })()`);
       await page.clickTimes(...point, 2);
-      const card = '[data-open-artifact-link-card]';
+      const card = '[data-open-artifacts-link-card]';
       assert.ok(await page.waitFor(`document.querySelector('${card} [aria-label="Edit link"]')`), 'no card for the link');
       await page.press('Tab');
       assert.ok(await page.waitFor(`document.activeElement?.closest('${card}')`), 'Tab did not reach the card');
@@ -531,8 +531,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
     fs.writeFileSync(file, marked);
     try {
       await page.evaluate("location.hash = '#slide-~end'");
-      const line = `[...document.querySelectorAll('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"] p')].find(p => p.textContent === 'Plain line')`;
-      assert.ok(await page.waitFor(`(${line}) && document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"] svg circle')`));
+      const line = `[...document.querySelectorAll('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"] p')].find(p => p.textContent === 'Plain line')`;
+      assert.ok(await page.waitFor(`(${line}) && document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"] svg circle')`));
       await page.clickTimes(...(await middle(page, line)), 2);
       assert.ok(await page.waitFor('document.activeElement?.isContentEditable'));
       const mac = await page.evaluate("navigator.platform.includes('Mac')");
@@ -544,7 +544,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       fs.writeFileSync(file, original);
     }
     await page.evaluate("location.hash = '#slide-1'");
-    assert.ok(await page.waitFor(`document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="cover"]')`));
+    assert.ok(await page.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="cover"]')`));
   });
 
   it('uses the frame to comment on selected text and a dragged slide area', { skip: browserSkip }, async () => {
@@ -552,8 +552,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       const focused = "document.activeElement?.shadowRoot?.activeElement?.matches('textarea')";
       const point = await shell.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
-        const heading = frame.contentDocument.querySelector('[data-open-artifact-mode="edit"] h1');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
+        const heading = frame.contentDocument.querySelector('[data-open-artifacts-mode="edit"] h1');
         const outer = frame.getBoundingClientRect(), box = heading.getBoundingClientRect();
         return [outer.left + box.left + 16, outer.top + box.top + box.height / 2];
       })()`);
@@ -575,7 +575,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(heading.el);
 
       const start = await shell.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const outer = frame.getBoundingClientRect(), box = frame.contentDocument.querySelector('[data-comment-capture]').getBoundingClientRect();
         return [outer.left + box.left + box.width / 4, outer.top + box.top + box.height * 0.72];
       })()`);
@@ -601,12 +601,12 @@ describe('slides', { skip: skipFor('slides') }, () => {
   async function commentOn(base, slide, selector, text) {
     const shell = await browser.load(`${base}#slide-~${slide}`, { ready: "document.querySelector('[data-comments-button]')" });
     try {
-      const target = `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${slide}"] ${selector}')`;
+      const target = `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${slide}"] ${selector}')`;
       assert.ok(await shell.waitFor(target), `no ${selector} on ${slide}`);
       await shell.evaluate(`document.querySelector('[data-comments-button] button[aria-pressed]').click()`);
-      assert.ok(await shell.waitFor(`document.querySelector('iframe[name="open-artifact-shell"]').contentDocument.querySelector('[data-comment-capture]')`, 4000), 'comment mode did not start');
+      assert.ok(await shell.waitFor(`document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('[data-comment-capture]')`, 4000), 'comment mode did not start');
       const point = await shell.evaluate(`(() => {
-        const outer = document.querySelector('iframe[name="open-artifact-shell"]').getBoundingClientRect(), box = (${target}).getBoundingClientRect();
+        const outer = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(), box = (${target}).getBoundingClientRect();
         return [outer.left + box.left + box.width / 2, outer.top + box.top + box.height / 2];
       })()`);
       await shell.click(...point);
@@ -620,7 +620,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
   }
 
   it('names the list item a comment is dropped on, with its words', { skip: browserSkip }, async () => {
-    const thread = await commentOn(publicUrl, 'end', '[data-open-artifact-item="1"]', 'Check this step');
+    const thread = await commentOn(publicUrl, 'end', '[data-open-artifacts-item="1"]', 'Check this step');
     assert.match(thread.label, /List item 2/, thread.label);
     assert.match(thread.label, /Second step/, thread.label);
     assert.equal(thread.location?.listItem, 2, JSON.stringify(thread.location));
@@ -629,7 +629,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
   it('writes a comment on the whole deck from All comments, setting aside one begun on a slide until its pin is pressed', { skip: browserSkip }, async () => {
     const shell = await browser.load(`${publicUrl}#slide-~plan`, { ready: "document.querySelector('[data-comments-button]')", ignore: [/\/favicon\.ico$/] });
-    const doc = `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument`;
+    const doc = `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument`;
     // What the comment layers (shadow roots, in the deck's frame or over it) hold.
     const inLayers = (mark, selector) => `[...${doc}.querySelectorAll('[${mark}]'), ...document.querySelectorAll('[${mark}]')].flatMap((l) => [...(l.shadowRoot?.querySelectorAll('${selector}') ?? [])])`;
     const panel = `${inLayers('data-comments-panel-layer', '[data-comments-panel]')}[0]`;
@@ -640,13 +640,13 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const read = async (text) => (await (await fetch(new URL('_api/comments', publicUrl))).json()).threads.find((t) => t.messages.some((m) => m.text === text));
     const text = 'The deck runs long';
     try {
-      const heading = `${doc}?.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"] h1')`;
+      const heading = `${doc}?.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"] h1')`;
       assert.ok(await shell.waitFor(`${heading} && ${comment}`, 8000), 'the deck did not open with Comment');
       await shell.evaluate(`${comment}.click()`);
       assert.ok(await shell.waitFor(`${panel}?.querySelector('[data-comments-compose]') && ${doc}.querySelector('[data-comment-capture]')`, 5000), 'Comment did not open the panel with Add comment');
       // A comment begun on the heading, with words in it.
       const point = await shell.evaluate(`(() => {
-        const outer = document.querySelector('iframe[name="open-artifact-shell"]').getBoundingClientRect(), r = (${heading}).getBoundingClientRect();
+        const outer = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(), r = (${heading}).getBoundingClientRect();
         return [outer.left + r.left + r.width / 2, outer.top + r.top + r.height / 2];
       })()`);
       await shell.click(...point);
@@ -730,10 +730,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(await guest.waitFor(`document.querySelector('${comment}')`, 5000));
       await guest.evaluate(`document.querySelector('${comment}').click()`);
       assert.ok(await guest.waitFor(`document.querySelector('${comment}')?.getAttribute('aria-pressed') === 'true'`));
-      const target = '[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"]';
+      const target = '[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"]';
       assert.ok(await guest.waitFor(`document.querySelector('${target}')`));
       const point = await guest.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const outer = frame.getBoundingClientRect(), slide = frame.contentDocument.querySelector('${target}').getBoundingClientRect();
         return [outer.x + slide.x + slide.width / 2, outer.y + slide.y + slide.height / 2];
       })()`);
@@ -758,7 +758,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const copy = `[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Copy link')`;
       await guest.evaluate(copy + '.click()');
       assert.ok(await guest.waitFor(`window.copied === ${JSON.stringify(join.href)}`));
-      assert.equal(await guest.evaluate("window.__OPEN_ARTIFACT_BOOT__.typeServer.role"), 'commenter');
+      assert.equal(await guest.evaluate("window.__OPEN_ARTIFACTS_BOOT__.typeServer.role"), 'commenter');
       assert.equal(await guest.evaluate("fetch('_api/frame/share').then(r => r.status)"), 403);
 
       // Joining the read-only link must switch this browser from commenter to viewer.
@@ -769,7 +769,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(await guest.waitFor(`document.querySelector('${comment}')`, 5000));
       await guest.evaluate(`document.querySelector('${comment}').click()`);
       assert.ok(await guest.waitFor(`${list}?.textContent.includes('Check the plan with finance')`, 5000));
-      assert.equal(await guest.evaluate("window.__OPEN_ARTIFACT_BOOT__.typeServer.role"), 'viewer');
+      assert.equal(await guest.evaluate("window.__OPEN_ARTIFACTS_BOOT__.typeServer.role"), 'viewer');
       await guest.click(...point);
       assert.ok((await guest.evaluateAll("!!document.activeElement?.shadowRoot?.activeElement?.matches('textarea')")).every(focused => !focused));
     } finally { await guest?.close(); await owner?.close(); await server.stop(); }
@@ -777,10 +777,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
   it('opens a linked deck in the real Shell, keeps the frame and address bar in sync, and frames it inline', { skip: browserSkip }, async () => {
     const overrides = {
-      OPEN_ARTIFACT_HOME: tmpDir('slides-daemon'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('slides-shell-state'),
-      OPEN_ARTIFACT_USER_TYPES: tmpDir('slides-user-types'),
-      OPEN_ARTIFACT_BROWSER: 'none',
+      OPEN_ARTIFACTS_HOME: tmpDir('slides-daemon'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('slides-shell-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('slides-user-types'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
     };
     const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
     Object.assign(process.env, overrides);
@@ -791,13 +791,13 @@ describe('slides', { skip: skipFor('slides') }, () => {
       daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, builtinTypesDir: path.dirname(typePath('slides')) });
       const state = await readDaemon();
       const made = await api(state, 'tools.call', {
-        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifact://type/slides', title: 'Slide links' },
+        name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Slide links' },
         caller: { harness: 'e2e', session: 'slide-links', workspace: tmpDir('slides-workspace') },
       });
       assert.equal(made.error, undefined, JSON.stringify(made.error));
       const id = made.url.split('/').at(-1);
       fs.cpSync(path.join(root, 'project'), path.join(daemon.store.require(id).root, 'project'), { recursive: true });
-      const stage = slide => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${slide}"]')`;
+      const stage = slide => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${slide}"]')`;
       shell = await browser.load(state.url + '/a/' + id + '#slide-~plan', { ready: stage('plan') });
       assert.ok(await shell.waitFor(stage('plan')));
       const initial = await shell.evaluate('history.length');
@@ -853,10 +853,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const placing = await framing(`${state.url}/a/${id}#slide-~plan`, `window.places = [];
         addEventListener('message', event => {
           const message = event.data;
-          if (message?.openArtifact === 'shell_hello') event.source.postMessage({ openArtifact: 'host_hello', caps: {} }, event.origin);
-          if (message?.openArtifact === 'place') places.push(message.hash);
+          if (message?.openArtifacts === 'shell_hello') event.source.postMessage({ openArtifacts: 'host_hello', caps: {} }, event.origin);
+          if (message?.openArtifacts === 'place') places.push(message.hash);
         });
-        window.goto = hash => document.getElementById('framed').contentWindow.postMessage({ openArtifact: 'goto', hash }, '*');`);
+        window.goto = hash => document.getElementById('framed').contentWindow.postMessage({ openArtifacts: 'goto', hash }, '*');`);
       try {
         const hosted = await browser.load(placing.url, { ready: `window.places?.at(-1) === '#slide-~plan'` });
         try {
@@ -905,7 +905,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(await viewer.waitFor(`${inlineSlide('end')} && ${inlinePager}.querySelector('[aria-label="Next slide"]').disabled && /^Slide 3 of 3/.test(${inlinePager}.querySelector('[role="status"]').textContent)`));
       assert.deepEqual(files(), original);
       // An agent's change shows on the same slide, without reloading the page; a skipped slide leaves the pager.
-      await viewer.evaluateAll(`if (document.querySelector('[data-open-artifact-inline-view]')) window.inlineMarker = true`);
+      await viewer.evaluateAll(`if (document.querySelector('[data-open-artifacts-inline-view]')) window.inlineMarker = true`);
       fs.writeFileSync(path.join(project, 'slides/end.html'), '<section id="end"><h1>Thanks</h1></section>');
       assert.ok(await viewer.waitFor(`window.inlineMarker && ${inlineSlide('end')}?.textContent.includes('Thanks')`));
       fs.writeFileSync(path.join(project, 'slides/plan.html'), original['slides/plan.html'].replace('<section id="plan"', '<section id="plan" hidden'));
@@ -982,7 +982,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     assert.notEqual(checked.code, 0, 'check passed a drawing that holds an HTML tag');
     assert.match(checked.stdout + checked.stderr, /<svg> holds <img>/);
     const { url: deckUrl } = await run.json(['open', deck, '--json']);
-    const shown = await browser.load(new URL('index.html', deckUrl).href, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="bad"]')` });
+    const shown = await browser.load(new URL('index.html', deckUrl).href, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="bad"]')` });
     try {
       assert.ok(await shown.waitFor(`document.body.innerText.includes("This slide's file has errors")`), 'the slide is not held');
       // Give a broken-out <img> time to fail to load and fire its handler.
@@ -991,7 +991,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         ran: window.__ran ?? 0,
         handlers: document.querySelectorAll('[onerror]').length,
         titles: [...document.querySelectorAll('h1')].filter(h => h.textContent === 'Drawing').length,
-        drawings: document.querySelectorAll('[data-open-artifact-kind="svg"]').length,
+        drawings: document.querySelectorAll('[data-open-artifacts-kind="svg"]').length,
         images: document.querySelectorAll('img[src="x"]').length,
       })`);
       assert.equal(state.ran, 0, 'the drawing ran code');
@@ -1015,7 +1015,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       sections: {}, faces: {}, designSystems: [],
     }));
     const { url: deckUrl } = await run.json(['open', deck, '--json']);
-    const empty = `document.querySelector('[data-open-artifact-empty-deck]')`;
+    const empty = `document.querySelector('[data-open-artifacts-empty-deck]')`;
     const shown = await browser.load(new URL('index.html', deckUrl).href, { ready: empty });
     try {
       const layout = await shown.evaluate(`(() => {
@@ -1083,7 +1083,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     /** The deck in a tab of its own, on `slide`, with the shapes slide as written above (or as `written`). */
     async function openDeck(slide = 'shapes', written = SHAPES) {
       fs.writeFileSync(shapesFile(), written);
-      const tab = await browser.load(`${deckUrl}#slide-~${slide}`, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${slide}"] [data-open-artifact-path]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~${slide}`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${slide}"] [data-open-artifacts-path]')` });
       mac = await tab.evaluate("navigator.platform.includes('Mac')");
       return tab;
     }
@@ -1094,11 +1094,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const lockKey = (tab, held = 0) => chord(tab, 'L', 'KeyL', 76, { mod: true, shift: true, mac, held });
     const undoKey = tab => tab.press('z', { meta: mac, ctrl: !mac });
     const caption = stageNode(2);
-    const stage = `document.querySelector('[data-open-artifact-stage]')`;
-    const strip = `document.querySelector('[data-open-artifact-format-bar]')`;
+    const stage = `document.querySelector('[data-open-artifacts-stage]')`;
+    const strip = `document.querySelector('[data-open-artifacts-format-bar]')`;
     /** ⌘\: the properties panel off or on (remembered for the origin: tests that use it forget it after). */
     const propertiesKey = tab => chord(tab, '\\', 'Backslash', 220, { mod: true, mac });
-    const forgetView = tab => tab.evaluate(`localStorage.removeItem('open-artifact-slides:view')`).catch(() => {});
+    const forgetView = tab => tab.evaluate(`localStorage.removeItem('open-artifacts-slides:view')`).catch(() => {});
     /** The Space bar pressed down or let go, as a keyboard sends it (a press types a space where typing goes). */
     const space = (tab, down) => tab.cdp('Input.dispatchKeyEvent', down
       ? { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' }
@@ -1133,7 +1133,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await chord(tab, 'Delete', 'Delete', 46, { held: 2 });
         const notices = `[...document.querySelectorAll('[data-toast]')].filter(t => /unlock/i.test(t.textContent)).length`;
         assert.ok(await tab.waitFor(`${notices} === 1`));
-        assert.equal(await tab.evaluate(`document.querySelectorAll('[data-open-artifact-mode="edit"] [data-open-artifact-path]').length`), 3);
+        assert.equal(await tab.evaluate(`document.querySelectorAll('[data-open-artifacts-mode="edit"] [data-open-artifacts-path]').length`), 3);
         assert.equal(await tab.evaluate(notices), 1);
 
         // A drag that starts on it draws a selection box and leaves it where it is.
@@ -1244,13 +1244,13 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('outlines the table cell its menu acts on while the menu is open', async () => {
       const tab = await openDeck('grid');
       try {
-        const cell = `document.querySelector('[data-open-artifact-mode="edit"] [data-open-artifact-cell="1:0"]')`;
-        const outline = `document.querySelector('[data-open-artifact-menu-cell]')`;
+        const cell = `document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-cell="1:0"]')`;
+        const outline = `document.querySelector('[data-open-artifacts-menu-cell]')`;
         await tab.clickTimes(...(await middle(tab, cell)), 2);
         assert.ok(await tab.waitFor(`${cell}.isContentEditable`));
         assert.equal(await tab.evaluate(`Boolean(${outline})`), false);
         await tab.rightClick(...(await middle(tab, cell)));
-        assert.ok(await tab.waitFor(`${menuItem('Insert row above')} && ${outline}?.getAttribute('data-open-artifact-menu-cell') === '1:0'`));
+        assert.ok(await tab.waitFor(`${menuItem('Insert row above')} && ${outline}?.getAttribute('data-open-artifacts-menu-cell') === '1:0'`));
         const gap = await tab.evaluate(`(() => {
           const a = ${outline}.firstElementChild.getBoundingClientRect(), b = ${cell}.getBoundingClientRect();
           return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
@@ -1305,10 +1305,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
           await tab.press(key);
           assert.ok(await tab.waitFor(`${width} === ${expected}`), `${key} gave ${await tab.evaluate(width)}, not ${expected}`);
         }
-        assert.ok(await tab.waitFor(`Math.round(document.querySelector('[data-open-artifact-properties]').getBoundingClientRect().width) >= ${max - 2}`));
+        assert.ok(await tab.waitFor(`Math.round(document.querySelector('[data-open-artifacts-properties]').getBoundingClientRect().width) >= ${max - 2}`));
         assert.deepEqual(tab.problems, []);
       } finally {
-        await tab.evaluate(`localStorage.removeItem('open-artifact-slides:properties-width')`).catch(() => {});
+        await tab.evaluate(`localStorage.removeItem('open-artifacts-slides:properties-width')`).catch(() => {});
         await tab.close();
       }
     });
@@ -1388,7 +1388,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`${selectedCount} === 1`));
         assert.equal(await tab.evaluate(`Boolean(${strip})`), false, 'a format strip beside the properties panel');
         await propertiesKey(tab);
-        assert.ok(await tab.waitFor(`!document.querySelector('[data-open-artifact-properties]')`), '⌘\\ left the properties panel open');
+        assert.ok(await tab.waitFor(`!document.querySelector('[data-open-artifacts-properties]')`), '⌘\\ left the properties panel open');
         assert.ok(await tab.waitFor(strip), 'no format strip over the caption');
         const across = `(() => {
           const s = ${strip}.getBoundingClientRect(), c = (${caption}).getBoundingClientRect(), band = ${stage}.getBoundingClientRect();
@@ -1421,7 +1421,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor('innerWidth === 360'));
         await tab.click(...(await middle(tab, caption)));
         assert.ok(await tab.waitFor(`${selectedCount} === 1`));
-        if (await tab.evaluate(`Boolean(document.querySelector('[data-open-artifact-properties]'))`)) await propertiesKey(tab);
+        if (await tab.evaluate(`Boolean(document.querySelector('[data-open-artifacts-properties]'))`)) await propertiesKey(tab);
         assert.ok(await tab.waitFor(strip), 'no format strip over the caption');
         await checkFoldCard(tab, `${strip}?.querySelector('[role=toolbar]')`);
         assert.equal(await tab.evaluate(selectedCount), 1, 'Escape from the card kept the selection');
@@ -1439,11 +1439,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await selectBack(tab);
         assert.equal(await zoomIn(tab), true, 'zooming in left nothing to scroll');
         const scroll = () => tab.evaluate(`[${stage}.scrollLeft, ${stage}.scrollTop]`);
-        const frame = `[...document.querySelector('[data-open-artifact-overlay]').children].find(el => el.classList.contains('border-accent'))`;
+        const frame = `[...document.querySelector('[data-open-artifacts-overlay]').children].find(el => el.classList.contains('border-accent'))`;
         const offBack = `(() => { const f = (${frame}).getBoundingClientRect(), b = (${back}).getBoundingClientRect(); return Math.max(Math.abs(f.left - b.left), Math.abs(f.top - b.top)); })()`;
         assert.ok(await tab.evaluate(`${offBack} < 3`));
         await space(tab, true);
-        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifact-pan') === 'ready'`), 'Space held did not ready the stage for a drag');
+        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifacts-pan') === 'ready'`), 'Space held did not ready the stage for a drag');
         // Pressed on another element: the drag scrolls the stage toward where it has room (across, and down when it can).
         const [left, top] = await scroll();
         const room = await tab.evaluate(`${stage}.scrollHeight - ${stage}.clientHeight`);
@@ -1454,9 +1454,9 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(Math.abs(afterLeft - (left - dx)) <= 2 && Math.abs(afterTop - (top - dy)) <= 2, `scrolled from ${[left, top]} to ${[afterLeft, afterTop]} by ${[dx, dy]}`);
         assert.ok(await tab.waitFor(`${selectedCount} === 1 && ${offBack} < 3`), 'the drag changed the selection');
         assert.equal(shapes(), SHAPES);
-        assert.equal(await tab.evaluate(`${stage}.getAttribute('data-open-artifact-pan')`), 'ready');
+        assert.equal(await tab.evaluate(`${stage}.getAttribute('data-open-artifacts-pan')`), 'ready');
         await space(tab, false);
-        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifact-pan')`), 'letting go of Space left the stage ready to drag');
+        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifacts-pan')`), 'letting go of Space left the stage ready to drag');
 
         // In a field Space types a space.
         await chord(tab, 'f', 'KeyF', 70, { mod: true, mac });
@@ -1464,7 +1464,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`document.activeElement === ${find}`));
         await tab.type('Caption');
         await space(tab, true);
-        assert.equal(await tab.evaluate(`${stage}.hasAttribute('data-open-artifact-pan')`), false);
+        assert.equal(await tab.evaluate(`${stage}.hasAttribute('data-open-artifacts-pan')`), false);
         await space(tab, false);
         await tab.type('text');
         assert.equal(await tab.evaluate(`${find}.value`), 'Caption text');
@@ -1480,7 +1480,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       try {
         await selectBack(tab);
         assert.equal(await zoomIn(tab), true, 'zooming in left nothing to scroll');
-        const frame = `[...document.querySelector('[data-open-artifact-overlay]').children].find(el => el.classList.contains('border-accent'))`;
+        const frame = `[...document.querySelector('[data-open-artifacts-overlay]').children].find(el => el.classList.contains('border-accent'))`;
         const offBack = `(() => { const f = (${frame}).getBoundingClientRect(), b = (${back}).getBoundingClientRect(); return Math.max(Math.abs(f.left - b.left), Math.abs(f.top - b.top)); })()`;
         const left = await tab.evaluate(`${stage}.scrollLeft`);
         const dx = left > 150 ? 120 : -120;
@@ -1489,7 +1489,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         const mouse = (type, at, buttons) => tab.cdp('Input.dispatchMouseEvent', { type, x: at, y, button: 'middle', buttons, clickCount: 1 });
         await tab.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         await mouse('mousePressed', x, 4);
-        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifact-pan') === 'drag'`), 'the middle button did not start a drag of the stage');
+        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifacts-pan') === 'drag'`), 'the middle button did not start a drag of the stage');
         for (let n = 1; n <= 10; n++) {
           await mouse('mouseMoved', x + (dx * n) / 10, 4);
           await pause(16);
@@ -1497,7 +1497,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await mouse('mouseReleased', x + dx, 0);
         const after = await tab.evaluate(`${stage}.scrollLeft`);
         assert.ok(Math.abs(after - (left - dx)) <= 2, `scrolled from ${left} to ${after} by ${dx}`);
-        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifact-pan')`), 'the stage stayed in a drag after the button was let go');
+        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifacts-pan')`), 'the stage stayed in a drag after the button was let go');
         assert.ok(await tab.waitFor(`${selectedCount} === 1 && ${offBack} < 3`), 'the drag changed the selection');
         assert.equal(await tab.evaluate(`Boolean(document.querySelector('[role="menu"]'))`), false, 'a menu opened');
         assert.equal(shapes(), SHAPES);
@@ -1543,7 +1543,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.press('Escape');
         assert.ok(await tab.waitFor(`!document.querySelector('[role="dialog"]')`), 'the layout picker did not close');
         // The download button sits before Present, Properties and Zoom.
-        const row = `document.querySelector('[data-open-artifact-end-row]')`;
+        const row = `document.querySelector('[data-open-artifacts-end-row]')`;
         assert.deepEqual(await tab.evaluate(`[...${row}.querySelectorAll('button')].map(b => b.getAttribute('aria-label')).filter(l => ['Download', 'Present', 'Properties', 'Zoom'].includes(l))`), ['Download', 'Present', 'Properties', 'Zoom']);
         assert.notEqual(await tab.evaluate(`getComputedStyle(${row}).boxShadow`), 'none', 'the top-right controls are not on a card');
         const card = await tab.evaluate(box(row));
@@ -1570,11 +1570,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
     it('shows People here in a floating card matching the adjacent toolbar', async () => {
       const other = await openDeck();
-      const tab = await browser.load(`${deckUrl}#slide-~shapes`, { ready: `document.querySelector('[data-open-artifact-mode="edit"]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~shapes`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"]')` });
       try {
-        const people = `document.querySelector('[data-open-artifact-presence]')`;
+        const people = `document.querySelector('[data-open-artifacts-presence]')`;
         assert.ok(await tab.waitFor(`${people}?.querySelector('button[aria-label="People here and following"]')`, 8000), 'the second viewer did not show up');
-        const toolbar = `document.querySelector('[data-open-artifact-end-row]')`;
+        const toolbar = `document.querySelector('[data-open-artifacts-end-row]')`;
         const appearance = selector => tab.evaluate(`(() => {
           const el = ${selector}, style = getComputedStyle(el), box = el.getBoundingClientRect();
           return [style.backgroundColor, style.boxShadow, style.borderRadius, box.top, box.height];
@@ -1594,24 +1594,24 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
     it('fits a narrow window: the rail hides, Add slide and View move to a card over the stage, and Comment opens All comments beside the stage', async () => {
       const shell = await browser.load(`${deckPublic}#slide-~shapes`, { ready: "document.querySelector('[data-comments-button]')" });
-      const doc = `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument`;
+      const doc = `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument`;
       const box = sel => `(() => { const r = (${sel}).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`;
       const rail = `${doc}.querySelector('aside[aria-label="Slides"]')`;
-      const start = `${doc}.querySelector('[data-open-artifact-start-card]')`;
+      const start = `${doc}.querySelector('[data-open-artifacts-start-card]')`;
       const toolbar = `${doc}.querySelector('[role="toolbar"][aria-label="Insert"]')`;
       const comment = `${toolbar}.querySelector('button[aria-label="Comment"]')`;
       const panel = `(${doc}.querySelector('[data-comments-panel-layer]') ?? document.querySelector('[data-comments-panel-layer]'))?.shadowRoot?.querySelector('[data-comments-panel]')`;
       const size = width => shell.cdp('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
       try {
         await size(1400);
-        assert.ok(await shell.waitFor(`${doc}?.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="shapes"]') && ${rail} && ${comment}`, 8000), 'the deck did not open with the rail and Comment');
+        assert.ok(await shell.waitFor(`${doc}?.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="shapes"]') && ${rail} && ${comment}`, 8000), 'the deck did not open with the rail and Comment');
         assert.equal(await shell.evaluate(`!!${start}`), false, 'the top-left card shows beside the rail');
         // Comment turns comment mode on and opens the All comments panel; the stage narrows beside it.
         await shell.evaluate(`${comment}.click()`);
         assert.ok(await shell.waitFor(`${comment}.getAttribute('aria-pressed') === 'true' && ${panel}`, 5000), 'Comment did not open All comments');
-        const room = `${doc}.querySelector('[data-open-artifact-comments-room]')`;
+        const room = `${doc}.querySelector('[data-open-artifacts-comments-room]')`;
         assert.ok(await shell.waitFor(`${room} && ${room}.getBoundingClientRect().width > 250 && ${doc}.querySelector('main').getBoundingClientRect().right <= ${room}.getBoundingClientRect().left + 1`), 'the stage did not make room for the panel');
-        assert.equal(await shell.evaluate(`!!${doc}.querySelector('[data-open-artifact-properties]')`), false, 'the properties panel stayed under All comments');
+        assert.equal(await shell.evaluate(`!!${doc}.querySelector('[data-open-artifacts-properties]')`), false, 'the properties panel stayed under All comments');
         await shell.evaluate(`${comment}.click()`);
         assert.ok(await shell.waitFor(`${comment}.getAttribute('aria-pressed') !== 'true' && !${panel}`, 5000), 'Comment did not close All comments');
         // Narrower than 1008px: the rail hides, and Add slide and View move to a card at the top-left of the stage.
@@ -1642,15 +1642,15 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.click(...(await middle(tab, `document.querySelector('[aria-label="View"]')`)));
         assert.ok(await tab.waitFor(menuItem('Canvas')));
         await tab.evaluate(`${menuItem('Canvas')}.click()`);
-        const board = `document.querySelector('[data-open-artifact-canvas-engine]')`;
-        assert.ok(await tab.waitFor(`${board} && window.__openArtifactCanvasEngine?.().tiles > 0`, 10000), 'the Canvas view did not come up');
+        const board = `document.querySelector('[data-open-artifacts-canvas-engine]')`;
+        assert.ok(await tab.waitFor(`${board} && window.__openArtifactsCanvasEngine?.().tiles > 0`, 10000), 'the Canvas view did not come up');
         await pause(300);
-        const camera = () => tab.evaluate('window.__openArtifactCanvasEngine().camera');
+        const camera = () => tab.evaluate('window.__openArtifactsCanvasEngine().camera');
         const start = await camera();
         const [x, y] = await middle(tab, board);
         await tab.dragMouse([x, y], [x + 100, y + 50], { button: 'right' });
         // The camera is the board point at the view's corner: the board follows the pointer, so it goes the other way.
-        assert.ok(await tab.waitFor(`(c => Math.abs(c.x - ${start.x - 100 / start.zoom}) <= 2 && Math.abs(c.y - ${start.y - 50 / start.zoom}) <= 2)(window.__openArtifactCanvasEngine().camera)`, 5000),
+        assert.ok(await tab.waitFor(`(c => Math.abs(c.x - ${start.x - 100 / start.zoom}) <= 2 && Math.abs(c.y - ${start.y - 50 / start.zoom}) <= 2)(window.__openArtifactsCanvasEngine().camera)`, 5000),
           `the camera went from ${JSON.stringify(start)} to ${JSON.stringify(await camera())}`);
         await pause(300);
         assert.equal(await tab.evaluate(`Boolean(document.querySelector('[role="menu"]'))`), false, 'a menu opened');
@@ -1681,32 +1681,32 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.click(...(await middle(tab, `document.querySelector('[aria-label="View"]')`)));
         assert.ok(await tab.waitFor(menuItem('Canvas')));
         await tab.evaluate(`${menuItem('Canvas')}.click()`);
-        const board = `document.querySelector('[data-open-artifact-canvas-engine]')`;
-        assert.ok(await tab.waitFor(`${board} && window.__openArtifactCanvasEngine?.().tiles > 0`, 10000), 'the Canvas view did not come up');
+        const board = `document.querySelector('[data-open-artifacts-canvas-engine]')`;
+        assert.ok(await tab.waitFor(`${board} && window.__openArtifactsCanvasEngine?.().tiles > 0`, 10000), 'the Canvas view did not come up');
         await closed();
         await pause(300);
-        const camera = () => tab.evaluate('window.__openArtifactCanvasEngine().camera');
+        const camera = () => tab.evaluate('window.__openArtifactsCanvasEngine().camera');
         const [x, y] = await middle(tab, board);
         const wheel = deltaY => tab.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY });
         const pans = async () => {
           const before = await camera();
           await wheel(100);
-          assert.ok(await tab.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactCanvasEngine().camera)`, 5000),
+          assert.ok(await tab.waitFor(`(c => Math.abs(c.y - ${before.y}) > 1 && c.zoom === ${before.zoom})(window.__openArtifactsCanvasEngine().camera)`, 5000),
             `the wheel did not pan: ${JSON.stringify(before)} to ${JSON.stringify(await camera())}`);
         };
         await pans();
         await toggle();
-        assert.equal(await tab.evaluate(`localStorage.getItem('open-artifact-canvas-wheel-zoom')`), '1');
+        assert.equal(await tab.evaluate(`localStorage.getItem('open-artifacts-canvas-wheel-zoom')`), '1');
         const before = await camera();
         await wheel(-100);
-        assert.ok(await tab.waitFor(`window.__openArtifactCanvasEngine().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
+        assert.ok(await tab.waitFor(`window.__openArtifactsCanvasEngine().camera.zoom > ${before.zoom} + 0.01`, 5000), `the wheel did not zoom in: ${JSON.stringify(await camera())}`);
         const ratio = (await camera()).zoom / before.zoom;
         assert.ok(ratio <= 1.25 + 1e-6, `one notch zoomed by ${ratio}`);
         await toggle();
         await pans();
         assert.deepEqual(tab.problems, []);
       } finally {
-        await tab.evaluate(`localStorage.removeItem('open-artifact-canvas-wheel-zoom')`).catch(() => {});
+        await tab.evaluate(`localStorage.removeItem('open-artifacts-canvas-wheel-zoom')`).catch(() => {});
         await tab.close();
       }
     });
@@ -1716,7 +1716,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       try {
         await selectBack(tab);
         assert.equal(await zoomIn(tab), true, 'zooming in left nothing to scroll');
-        const frame = `[...document.querySelector('[data-open-artifact-overlay]').children].find(el => el.classList.contains('border-accent'))`;
+        const frame = `[...document.querySelector('[data-open-artifacts-overlay]').children].find(el => el.classList.contains('border-accent'))`;
         const offBack = `(() => { const f = (${frame}).getBoundingClientRect(), b = (${back}).getBoundingClientRect(); return Math.max(Math.abs(f.left - b.left), Math.abs(f.top - b.top)); })()`;
         const left = await tab.evaluate(`${stage}.scrollLeft`);
         const dx = left > 150 ? 120 : -120;
@@ -1725,7 +1725,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.dragMouse([x, y], [x + dx, y], { button: 'right' });
         const after = await tab.evaluate(`${stage}.scrollLeft`);
         assert.ok(Math.abs(after - (left - dx)) <= 2, `scrolled from ${left} to ${after} by ${dx}`);
-        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifact-pan')`), 'the stage stayed in a drag after the button was let go');
+        assert.ok(await tab.waitFor(`!${stage}.hasAttribute('data-open-artifacts-pan')`), 'the stage stayed in a drag after the button was let go');
         await pause(300);
         assert.ok(await tab.waitFor(`${selectedCount} === 1 && ${offBack} < 3`), 'the drag changed the selection');
         assert.equal(await tab.evaluate(`Boolean(document.querySelector('[role="menu"]'))`), false, 'a menu opened');
@@ -1749,11 +1749,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.evaluate(`(() => { const menu = document.createElement('div'); menu.setAttribute('role', 'menu'); menu.id = 'e2e-open-menu'; document.body.append(menu); })()`);
         await space(tab, true);
         await pause(100);
-        assert.equal(await tab.evaluate(`${stage}.hasAttribute('data-open-artifact-pan')`), false, 'Space readied a drag of the stage with a menu open');
+        assert.equal(await tab.evaluate(`${stage}.hasAttribute('data-open-artifacts-pan')`), false, 'Space readied a drag of the stage with a menu open');
         await space(tab, false);
         await tab.evaluate(`document.getElementById('e2e-open-menu').remove()`);
         await space(tab, true);
-        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifact-pan') === 'ready'`), 'Space did not ready the stage once the menu was gone');
+        assert.ok(await tab.waitFor(`${stage}.getAttribute('data-open-artifacts-pan') === 'ready'`), 'Space did not ready the stage once the menu was gone');
         await space(tab, false);
         assert.deepEqual(tab.problems, []);
       } finally {
@@ -1761,8 +1761,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
       }
     });
 
-    const scaleField = `document.querySelector('[data-open-artifact-scale] input')`;
-    const scaleOn = `Boolean(document.querySelector('[data-open-artifact-scale]'))`;
+    const scaleField = `document.querySelector('[data-open-artifacts-scale] input')`;
+    const scaleOn = `Boolean(document.querySelector('[data-open-artifacts-scale]'))`;
     const width = (tab, el) => tab.evaluate(`(${el}).getBoundingClientRect().width`);
     /** K as a keyboard sends it, typing a k wherever the focus lands: the Scale field must not get it. */
     const scaleKeyPress = async tab => {
@@ -1831,11 +1831,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`${menuItem('Scale…')}`));
         await tab.evaluate(`${menuItem('Scale…')}.click()`);
         assert.ok(await tab.waitFor(`document.activeElement === ${scaleField}`), 'Scale… did not bring up the Scale field');
-        const grips = await tab.evaluate(`document.querySelectorAll('[data-open-artifact-scale-grip]').length`);
+        const grips = await tab.evaluate(`document.querySelectorAll('[data-open-artifacts-scale-grip]').length`);
         assert.equal(grips, 8);
         const box = () => tab.evaluate(`(() => { const r = (${back}).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
         const [left, top, right, bottom] = await box();
-        const grip = await middle(tab, `document.querySelector('[data-open-artifact-scale-grip="nw"]')`);
+        const grip = await middle(tab, `document.querySelector('[data-open-artifacts-scale-grip="nw"]')`);
         // Pulled out by half the width: twice as large less half, about the bottom-right corner.
         await tab.dragMouse(grip, [grip[0] - (right - left) / 2, grip[1] - (bottom - top) / 2]);
         assert.ok(await tab.waitFor(`${scaleField}?.value === '150%'`), await tab.evaluate(`${scaleField}?.value`));
@@ -1884,7 +1884,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
     it('measures from the selection to the hovered element while Alt is held, with the format strip faded', async () => {
       const tab = await openDeck();
-      const distances = `[...document.querySelectorAll('[data-open-artifact-distance]')].map(el => el.getAttribute('data-open-artifact-distance'))`;
+      const distances = `[...document.querySelectorAll('[data-open-artifacts-distance]')].map(el => el.getAttribute('data-open-artifacts-distance'))`;
       try {
         await tab.click(...(await middle(tab, caption)));
         assert.ok(await tab.waitFor(`${selectedCount} === 1`));
@@ -1910,7 +1910,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('links the words selected while typing with ⌘K, and gives the text the focus back', async () => {
       const tab = await openDeck();
       try {
-        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifact-properties]')`));
+        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-properties]')`));
         await tab.clickTimes(...(await middle(tab, caption)), 2);
         assert.ok(await tab.waitFor('document.activeElement?.isContentEditable'));
         const pick = (word, collapse = false) => tab.evaluate(`(() => {
@@ -1956,7 +1956,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     });
 
     it('names the table cell a comment is dropped on, with its words', async () => {
-      const thread = await commentOn(deckPublic, 'grid', '[data-open-artifact-cell="1:0"]', 'Check this cell');
+      const thread = await commentOn(deckPublic, 'grid', '[data-open-artifacts-cell="1:0"]', 'Check this cell');
       assert.match(thread.label, /Row 2, column 1/, thread.label);
       assert.match(thread.label, /A2/, thread.label);
       assert.deepEqual(thread.location?.cell, { row: 2, column: 1 }, JSON.stringify(thread.location));
@@ -1966,10 +1966,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('keeps the focus on the page when a banner goes or the find bar closes', async () => {
       const first = await openDeck();
       // Unsaved changes from an earlier visit: the next one offers them back.
-      await first.evaluate(`localStorage.setItem('open-artifact-slides:recovery:' + location.pathname, ${JSON.stringify(JSON.stringify({ at: Date.now(), slides: { shapes: SHAPES.replace('Caption text', 'Unsaved caption') } }))})`);
+      await first.evaluate(`localStorage.setItem('open-artifacts-slides:recovery:' + location.pathname, ${JSON.stringify(JSON.stringify({ at: Date.now(), slides: { shapes: SHAPES.replace('Caption text', 'Unsaved caption') } }))})`);
       await first.close();
       const tab = await openDeck();
-      const forgetRecovery = () => tab.evaluate(`localStorage.removeItem('open-artifact-slides:recovery:' + location.pathname)`).catch(() => {});
+      const forgetRecovery = () => tab.evaluate(`localStorage.removeItem('open-artifacts-slides:recovery:' + location.pathname)`).catch(() => {});
       try {
         const discard = `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Discard')`;
         assert.ok(await tab.waitFor(discard), 'no banner offering the unsaved changes');
@@ -1998,14 +1998,14 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const tab = await openDeck('shapes', shadowed);
       try {
         await selectBack(tab);
-        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifact-properties] h3 > button[aria-expanded]')`), 'no heading holds a section button');
-        const remove = `document.querySelector('[data-open-artifact-properties] button[aria-label^="Remove"][aria-label$="shadow"]')`;
+        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-properties] h3 > button[aria-expanded]')`), 'no heading holds a section button');
+        const remove = `document.querySelector('[data-open-artifacts-properties] button[aria-label^="Remove"][aria-label$="shadow"]')`;
         assert.ok(await tab.waitFor(remove), 'no button removes the shadow');
         await tab.evaluate(`${remove}.focus()`);
         await tab.press('Enter');
         assert.ok(await until(() => !shapes().includes('box-shadow')), shapes());
         assert.ok(await tab.waitFor(`!${remove}`));
-        assert.ok(await tab.waitFor(`document.activeElement !== document.body && document.activeElement?.closest('[data-open-artifact-properties]')`, 2000),
+        assert.ok(await tab.waitFor(`document.activeElement !== document.body && document.activeElement?.closest('[data-open-artifacts-properties]')`, 2000),
           `the focus went to ${await tab.evaluate('document.activeElement?.outerHTML.slice(0, 120)')}`);
         assert.deepEqual(tab.problems, []);
       } finally {
@@ -2016,7 +2016,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
   describe('videos on a slide', { skip: browserSkip }, () => {
     let deck, deckUrl;
-    const present = id => `document.querySelector('[data-open-artifact-mode="present"][data-open-artifact-slide="${id}"]')`;
+    const present = id => `document.querySelector('[data-open-artifacts-mode="present"][data-open-artifacts-slide="${id}"]')`;
     const presenting = `document.querySelector('[aria-label="Presentation"]')`;
     /** The middle of `element` once it has stopped moving (the presentation eases in) and a click there reaches it. */
     const steadyMiddle = async (tab, element) => {
@@ -2074,15 +2074,15 @@ describe('slides', { skip: skipFor('slides') }, () => {
     });
 
     it('marks a video with a play sign on the stage and in the rail, and presents an uploaded clip with its play button and controls', async () => {
-      const tab = await browser.load(`${deckUrl}#slide-~clip`, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="clip"] [data-open-artifact-path]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~clip`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="clip"] [data-open-artifacts-path]')` });
       try {
-        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifact-mode="edit"] [data-open-artifact-clip-sign=""] .open-artifact-clip-button')`), 'no play sign over the clip on the stage');
-        assert.ok(await tab.waitFor(`document.querySelectorAll('[data-open-artifact-thumbs] [data-open-artifact-clip-sign="small"]').length === 2`), 'no play sign on the videos in the rail');
+        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-clip-sign=""] .open-artifacts-clip-button')`), 'no play sign over the clip on the stage');
+        assert.ok(await tab.waitFor(`document.querySelectorAll('[data-open-artifacts-thumbs] [data-open-artifacts-clip-sign="small"]').length === 2`), 'no play sign on the videos in the rail');
         const mac = await tab.evaluate("navigator.platform.includes('Mac')");
         await tab.press('Enter', { meta: mac, ctrl: !mac });
         const clip = `${present('clip')}?.querySelector('video')`;
         assert.ok(await tab.waitFor(`${presenting} && ${clip} && !${clip}.paused && ${clip}.currentTime > 0`, 8000), 'the clip did not start with its slide');
-        const controls = `${present('clip')}.querySelector('[data-open-artifact-clip-controls]')`;
+        const controls = `${present('clip')}.querySelector('[data-open-artifacts-clip-controls]')`;
         const bar = `${controls}.querySelector('[role="group"][aria-label="Video"]')`;
         const labels = `[...${bar}.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))`;
         assert.deepEqual(await tab.evaluate(labels), ['Restart', 'Pause', 'Unmute']);
@@ -2115,7 +2115,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     });
 
     it('presents a hosted video as its still and a play button, and loads the player, playing, with the page origin as referrer once clicked', async () => {
-      const tab = await browser.load(`${deckUrl}#slide-~link`, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="link"] [data-open-artifact-path]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~link`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="link"] [data-open-artifacts-path]')` });
       try {
         // The player itself is not loaded here: the frame is noted and emptied as it is added.
         await tab.evaluate(`window.players = []; new MutationObserver(() => {
@@ -2160,7 +2160,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       // A file changed on disk: the agent is at work, and the outline still lists a slide it has not written.
       fs.writeFileSync(slideFile('first'), '<section id="first"><h1>First slide</h1></section>');
-      assert.ok(await shell.waitFor(`document.querySelector('[data-open-artifact-mode="edit"] h1')?.textContent === 'First slide'`));
+      assert.ok(await shell.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"] h1')?.textContent === 'First slide'`));
       await chooseExport('PDF', shell);
       const warning = `document.querySelector('[role="dialog"] [data-testid="slides-download-warning"]')`;
       const buttons = `[...document.querySelectorAll('[role="dialog"] button')].map(b => b.textContent.trim())`;
@@ -2197,7 +2197,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     return { deck, slideFile, slideHtml, write, order: () => JSON.parse(fs.readFileSync(path.join(project, 'deck.json'), 'utf8')).order };
   }
   /** The page number each slide of the rail shows, in rail order: `one:1 two:2`. */
-  const railNumbers = `[...document.querySelectorAll('${rail}')].map(item => { const slide = item.querySelector('[data-open-artifact-slide]') ?? item; return (slide.getAttribute('data-open-artifact-slide') ?? '?') + ':' + (/Page (\\d+)/.exec(slide.textContent)?.[1] ?? '-'); }).join(' ')`;
+  const railNumbers = `[...document.querySelectorAll('${rail}')].map(item => { const slide = item.querySelector('[data-open-artifacts-slide]') ?? item; return (slide.getAttribute('data-open-artifacts-slide') ?? '?') + ':' + (/Page (\\d+)/.exec(slide.textContent)?.[1] ?? '-'); }).join(' ')`;
   const showsNumbers = async (tab, expected, why) => assert.ok(await tab.waitFor(`${railNumbers} === ${JSON.stringify(expected)}`, 15000), `${why}: ${(await tab.evaluateAll(railNumbers)).find(Boolean)}`);
   /** Picks `label` from the menu of the rail's slide `at`. */
   const railMenu = async (tab, at, label) => {
@@ -2225,7 +2225,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       await showsNumbers(tab, 'one:1 two:2 three:3 four:4', 'the slide after one that came late');
       // The stage shows the number too.
       await tab.evaluate(`location.hash = '#slide-~four'`);
-      assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="four"]')?.textContent.includes('Page 4')`), 'the stage shows another number');
+      assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="four"]')?.textContent.includes('Page 4')`), 'the stage shows another number');
       fs.rmSync(slideFile('one'));
       await showsNumbers(tab, 'two:1 three:2 four:3', 'the slides after one that was deleted');
       // A page that loads the deck whole reads the same numbers, and nothing was written back.
@@ -2248,7 +2248,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const { deck, slideFile, slideHtml, order } = numberedDeck('slides-renumbering', ['one', 'two', 'three'], ['one', 'two', 'three']);
     const { url: deckPublic } = await run.json(['open', deck, '--json']);
     const tab = await browser.load(new URL('index.html', deckPublic).href + '#slide-~three', { ready: `document.querySelectorAll('${rail}').length === 3` });
-    const stage = id => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${id}"]')`;
+    const stage = id => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${id}"]')`;
     const text = id => fs.readFileSync(slideFile(id), 'utf8');
     try {
       await showsNumbers(tab, 'one:1 two:2 three:3', 'the deck as written');
@@ -2487,7 +2487,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         }
       };
     })()`;
-    const heading = `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="one"] h1')`;
+    const heading = `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="one"] h1')`;
     try {
       await tab.cdp('Page.addScriptToEvaluateOnNewDocument', { source: watch });
       await tab.cdp('Page.reload', {});
@@ -2524,12 +2524,12 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const MINE = '<section id="two"><h1>Second, unsaved</h1></section>';
     let deck, deckUrl;
     const slideFile = id => path.join(deck, 'project/slides', id + '.html');
-    const stashKey = `'open-artifact-slides:recovery:' + location.pathname`;
+    const stashKey = `'open-artifacts-slides:recovery:' + location.pathname`;
     const banner = `[...document.querySelectorAll('[role="status"]')].find(el => /unsaved edits|unsaved changes/.test(el.textContent))`;
     /** The offer's sentence (the banner without its buttons). */
     const bannerText = `((${banner})?.querySelector(':scope > span.flex-1')?.textContent ?? '')`;
     const button = label => `[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(label)})`;
-    const onStage = `document.activeElement?.matches('[data-open-artifact-stage]') === true`;
+    const onStage = `document.activeElement?.matches('[data-open-artifacts-stage]') === true`;
 
     before(async () => {
       deck = tmpDir('slides-recovery');
@@ -2553,7 +2553,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const loadedAt = await tab.evaluate('performance.timeOrigin');
       await tab.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `${store}${script}` });
       await tab.cdp('Page.reload', {});
-      assert.ok(await tab.waitFor(`window === top && performance.timeOrigin !== ${loadedAt} && document.querySelectorAll('${rail}').length === 2 && document.querySelector('[data-open-artifact-mode="edit"] h1')`, 15000), 'the reloaded deck did not draw');
+      assert.ok(await tab.waitFor(`window === top && performance.timeOrigin !== ${loadedAt} && document.querySelectorAll('${rail}').length === 2 && document.querySelector('[data-open-artifacts-mode="edit"] h1')`, 15000), 'the reloaded deck did not draw');
       return tab;
     }
     const stashed = tab => tab.evaluate(`localStorage.getItem(${stashKey}) !== null`);
@@ -2680,7 +2680,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     let deck, deckUrl, mac;
     const boxesFile = () => path.join(deck, 'project/slides/boxes.html');
     const boxes = () => fs.readFileSync(boxesFile(), 'utf8');
-    const panel = `document.querySelector('[data-open-artifact-properties]')`;
+    const panel = `document.querySelector('[data-open-artifacts-properties]')`;
     const active = 'document.activeElement';
     const shadowField = `${panel}?.querySelector('button[aria-label*="shadow: "]')`;
     const shadowPopup = `document.querySelector('[role="dialog"]:has(input[aria-label="Horizontal offset"])')`;
@@ -2701,7 +2701,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     /** The deck in a tab of its own, as written above, with the element at `at` selected. */
     async function openSelected(at) {
       fs.writeFileSync(boxesFile(), BOXES);
-      const tab = await browser.load(`${deckUrl}#slide-~boxes`, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="boxes"] [data-open-artifact-path]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~boxes`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="boxes"] [data-open-artifacts-path]')` });
       mac = await tab.evaluate("navigator.platform.includes('Mac')");
       await tab.click(...(await middle(tab, stageNode(at))));
       assert.ok(await tab.waitFor(`${selectedCount} === 1 && ${propertySections}.includes('Appearance')`), 'the element was not selected');
@@ -2789,7 +2789,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.type('00aa00');
         await tab.press('Enter');
         assert.ok(await until(() => /background:#00aa00/i.test(boxes())), boxes());
-        assert.ok(await tab.waitFor(`${active} === ${hex} && ${active}.hasAttribute('data-open-artifact-scrubbed') && ${active}.selectionStart === 0 && ${active}.selectionEnd === ${active}.value.length`), `the focus went to ${await label(tab)}`);
+        assert.ok(await tab.waitFor(`${active} === ${hex} && ${active}.hasAttribute('data-open-artifacts-scrubbed') && ${active}.selectionStart === 0 && ${active}.selectionEnd === ${active}.value.length`), `the focus went to ${await label(tab)}`);
         await tab.press('z', { meta: mac, ctrl: !mac });
         assert.ok(await until(() => /background:#cc3333;/i.test(boxes())), boxes());
         assert.ok(await tab.evaluate(`${active} === ${hex}`), 'the undo took the focus from the field');
@@ -2803,7 +2803,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const tab = await openSelected(0);
       const thumb = `${panel}.querySelector('[aria-label="Opacity slider"]')`;
       // The slider's root: the outermost box of its own that carries an orientation (the thumb carries one too).
-      const slider = `(() => { let root = null; for (let el = ${thumb}; el && !el.matches('[data-open-artifact-properties]'); el = el.parentElement) if (el.hasAttribute('data-orientation')) root = el; return root; })()`;
+      const slider = `(() => { let root = null; for (let el = ${thumb}; el && !el.matches('[data-open-artifacts-properties]'); el = el.parentElement) if (el.hasAttribute('data-orientation')) root = el; return root; })()`;
       try {
         if (!mac) {
           t.skip('Control-click is a context click only on a Mac');
@@ -2855,7 +2855,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     async function openDeck(slide = 'shapes') {
       fs.writeFileSync(file('shapes'), SHAPES);
       fs.writeFileSync(file('grid'), GRID);
-      const tab = await browser.load(`${deckUrl}#slide-~${slide}`, { ready: `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${slide}"] [data-open-artifact-path]')` });
+      const tab = await browser.load(`${deckUrl}#slide-~${slide}`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${slide}"] [data-open-artifacts-path]')` });
       mac = await tab.evaluate("navigator.platform.includes('Mac')");
       return tab;
     }
@@ -2900,7 +2900,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('goes back into the cell after Insert row above from a cell menu opened with Shift+F10', async () => {
       const tab = await openDeck('grid');
       try {
-        const cell = `document.querySelector('[data-open-artifact-mode="edit"] [data-open-artifact-cell="1:0"]')`;
+        const cell = `document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-cell="1:0"]')`;
         await tab.clickTimes(...(await middle(tab, cell)), 2);
         assert.ok(await tab.waitFor(`${cell}.isContentEditable`));
         await chord(tab, 'F10', 'F10', 121, { shift: true });
@@ -2908,8 +2908,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.evaluate(`${menuItem('Insert row above')}.click()`);
         assert.ok(await until(() => read('grid').match(/<tr/g).length === 3), read('grid'));
         // The cell moved down a row with the new one above it, and it is being typed in again.
-        const editing = `document.activeElement?.closest('[data-open-artifact-cell]')`;
-        assert.ok(await tab.waitFor(`${editing}?.getAttribute('data-open-artifact-cell') === '2:0' && ${editing}.isContentEditable`), 'the cell was not entered again');
+        const editing = `document.activeElement?.closest('[data-open-artifacts-cell]')`;
+        assert.ok(await tab.waitFor(`${editing}?.getAttribute('data-open-artifacts-cell') === '2:0' && ${editing}.isContentEditable`), 'the cell was not entered again');
         await tab.type('Z');
         await tab.press('Escape');
         assert.ok(await until(() => read('grid').includes('>A2Z<')), read('grid'));
@@ -2942,15 +2942,15 @@ describe('slides', { skip: skipFor('slides') }, () => {
     async function commenting() {
       fs.writeFileSync(file('shapes'), SHAPES);
       const shell = await browser.load(`${deckPublic}#slide-~shapes`, { ready: "document.querySelector('[data-comments-button]')", ignore: [/\/favicon\.ico$/] });
-      const doc = `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument`;
-      assert.ok(await shell.waitFor(`${doc}?.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="shapes"] [data-open-artifact-path]')`, 8000));
+      const doc = `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument`;
+      assert.ok(await shell.waitFor(`${doc}?.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="shapes"] [data-open-artifacts-path]')`, 8000));
       await shell.evaluate(`document.querySelector('[data-comments-button] button[aria-pressed]').click()`);
-      assert.ok(await shell.waitFor(`${doc}.querySelectorAll('[data-open-artifact-comment-target]').length >= 4`, 4000), 'comment mode showed no keyboard targets');
+      assert.ok(await shell.waitFor(`${doc}.querySelectorAll('[data-open-artifacts-comment-target]').length >= 4`, 4000), 'comment mode showed no keyboard targets');
       const fields = `[...${doc}.querySelectorAll('[data-comment-layer]'), ...document.querySelectorAll('[data-comment-layer]')].flatMap(l => [...(l.shadowRoot?.querySelectorAll('textarea') ?? [])])`;
       const focusTarget = n => shell.evaluate(`(() => {
-        const frame = document.querySelector('iframe[name="open-artifact-shell"]');
+        const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         frame.contentWindow.focus();
-        const target = frame.contentDocument.querySelectorAll('[data-open-artifact-comment-target]')[${n}];
+        const target = frame.contentDocument.querySelectorAll('[data-open-artifacts-comment-target]')[${n}];
         target.focus();
         return frame.contentDocument.activeElement === target;
       })()`);
@@ -2965,7 +2965,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       for (const [key, n, text] of [['Enter', 0, 'Whole slide by keyboard'], ['Space', 1, 'Red box by keyboard']]) {
         const { shell, doc, fields, focusTarget } = await commenting();
         try {
-          const target = `${doc}.querySelectorAll('[data-open-artifact-comment-target]')[${n}]`;
+          const target = `${doc}.querySelectorAll('[data-open-artifacts-comment-target]')[${n}]`;
           assert.equal(await shell.evaluate(`${target}.getAttribute('role')`), 'button');
           if (n === 0) {
             assert.match(await shell.evaluate(`${target}.getAttribute('aria-label')`), /^Comment on Slide 1/);
@@ -2997,7 +2997,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('drags the zoomed stage while Space is held in comment mode, and comments on nothing', async () => {
       const { shell, doc, fields, focusTarget } = await commenting();
       try {
-        const stage = `${doc}.querySelector('[data-open-artifact-stage]')`;
+        const stage = `${doc}.querySelector('[data-open-artifacts-stage]')`;
         assert.ok(await focusTarget(0));
         const wide = `${stage}.scrollWidth > ${stage}.clientWidth + 300`;
         for (let n = 0; n < 8 && !(await shell.evaluate(wide)); n++) {
@@ -3007,23 +3007,23 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await shell.evaluate(wide), 'zooming in left nothing to scroll');
         assert.ok(await focusTarget(0));
         await space(shell, true);
-        assert.ok(await shell.waitFor(`${stage}.getAttribute('data-open-artifact-pan') === 'ready'`), 'Space held did not ready the stage for a drag');
+        assert.ok(await shell.waitFor(`${stage}.getAttribute('data-open-artifacts-pan') === 'ready'`), 'Space held did not ready the stage for a drag');
         const left = await shell.evaluate(`${stage}.scrollLeft`);
         const dx = left > 150 ? 120 : -120;
         const from = await shell.evaluate(`(() => {
-          const outer = document.querySelector('iframe[name="open-artifact-shell"]').getBoundingClientRect(), r = (${stage}).getBoundingClientRect();
+          const outer = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(), r = (${stage}).getBoundingClientRect();
           return [outer.left + r.left + r.width / 2, outer.top + r.top + r.height / 2];
         })()`);
         await shell.dragMouse(from, [from[0] + dx, from[1]]);
         const moved = await shell.evaluate(`${stage}.scrollLeft`);
         assert.ok(Math.abs(moved - (left - dx)) <= 2, `scrolled from ${left} to ${moved} by ${dx}`);
         await space(shell, false);
-        assert.ok(await shell.waitFor(`!${stage}.hasAttribute('data-open-artifact-pan')`));
+        assert.ok(await shell.waitFor(`!${stage}.hasAttribute('data-open-artifacts-pan')`));
         await pause(300);
         assert.equal(await shell.evaluate(`${fields}.length`), 0, 'the drag or the release opened a comment');
         assert.deepEqual(shell.problems, []);
       } finally {
-        await shell.evaluate(`localStorage.removeItem('open-artifact-slides:view')`).catch(() => {});
+        await shell.evaluate(`localStorage.removeItem('open-artifacts-slides:view')`).catch(() => {});
         await shell.close();
       }
     });
@@ -3057,8 +3057,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
   });
 
   describe('presenting', { skip: browserSkip }, () => {
-    const NOTES_KEY = 'open-artifact.slides.speakerNotes';
-    const presentButton = `document.querySelector('[data-open-artifact-end-row] button[aria-label="Present"]')`;
+    const NOTES_KEY = 'open-artifacts.slides.speakerNotes';
+    const presentButton = `document.querySelector('[data-open-artifacts-end-row] button[aria-label="Present"]')`;
     const show = `document.querySelector('[role="dialog"][aria-label="Presentation"]')`;
     const controls = `document.querySelector('[data-presenter-controls]')`;
     const controlsUp = `${controls}?.classList.contains('opacity-100')`;
@@ -3068,7 +3068,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const checked = `${notesItem}?.getAttribute('aria-checked') === 'true' && Boolean(${notesItem}.querySelector('.lucide-check'))`;
     const tipSaying = text => `[...document.querySelectorAll('[data-side]')].some(el => el.textContent.startsWith(${JSON.stringify(text)}))`;
     const toastSaying = text => `[...document.querySelectorAll('[data-toast]')].some(t => t.textContent.includes(${JSON.stringify(text)}))`;
-    const onShow = id => `document.querySelector('[role="dialog"][aria-label="Presentation"] [data-open-artifact-mode="present"][data-open-artifact-slide="${id}"]')`;
+    const onShow = id => `document.querySelector('[role="dialog"][aria-label="Presentation"] [data-open-artifacts-mode="present"][data-open-artifacts-slide="${id}"]')`;
     /** Counts full-screen requests and keeps the windows the page opens (`window.__opened`, `window.__openArgs`). */
     const watch = `(() => {
       window.__fullscreenAsks = 0;
@@ -3225,9 +3225,9 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('turns followers’ slides with the show, and a show of one’s own stops following', async () => {
       const leader = await openTab();
       const follower = await openTab();
-      const people = `document.querySelector('[data-open-artifact-presence] button[aria-label="People here and following"]')`;
+      const people = `document.querySelector('[data-open-artifacts-presence] button[aria-label="People here and following"]')`;
       const banner = `[...document.querySelectorAll('[role="status"]')].some(el => el.textContent.startsWith('Following '))`;
-      const editing = id => `document.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="${id}"]')`;
+      const editing = id => `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="${id}"]')`;
       // Keys and menus go to the tab in front.
       const front = tab => tab.cdp('Page.bringToFront', {});
       // A yes or no (an element found cannot come back over the wire).
@@ -3265,7 +3265,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await front(follower);
         await exitShow(follower);
         // The slide last seen is kept for the deck: the next cases open it at its first slide.
-        await leader.evaluate(`Object.keys(localStorage).filter(k => k.startsWith('open-artifact-slides:position:')).forEach(k => localStorage.removeItem(k))`);
+        await leader.evaluate(`Object.keys(localStorage).filter(k => k.startsWith('open-artifacts-slides:position:')).forEach(k => localStorage.removeItem(k))`);
         assert.deepEqual(leader.problems, []);
         assert.deepEqual(follower.problems, []);
       } finally {
@@ -3327,7 +3327,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     it('plays a New window show in its own window, with this page as the speaker view', async () => {
       const tab = await openTab();
       const speaker = `document.querySelector('[role="dialog"][aria-label="Slide presentation"]')`;
-      const inWindow = id => `window.__opened?.document.querySelector('[data-open-artifact-mode="present"][data-open-artifact-slide="${id}"]')`;
+      const inWindow = id => `window.__opened?.document.querySelector('[data-open-artifacts-mode="present"][data-open-artifacts-slide="${id}"]')`;
       try {
         await choose(tab, 'New window');
         assert.ok(await tab.waitFor(`${speaker} && ${inWindow('cover')}`, 5000), 'no speaker view here and show there');
@@ -3357,23 +3357,23 @@ describe('slides', { skip: skipFor('slides') }, () => {
 
     it('says the draft comment is here on landing on its slide', async () => {
       const shell = await browser.load(`${publicUrl}#slide-~plan`, { ready: "document.querySelector('[data-comments-button]')", ignore: [/\/favicon\.ico$/] });
-      const doc = `document.querySelector('iframe[name="open-artifact-shell"]').contentDocument`;
+      const doc = `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument`;
       const fields = `[...${doc}.querySelectorAll('[data-comment-layer]'), ...document.querySelectorAll('[data-comment-layer]')].flatMap((l) => [...(l.shadowRoot?.querySelectorAll('textarea') ?? [])])`;
       const comment = `${doc}.querySelector('[role="toolbar"][aria-label="Insert"] button[aria-label="Comment"]')`;
       const heard = `${doc}.querySelector('[role="status"][aria-atomic="true"]')?.textContent`;
-      const go = hash => shell.evaluate(`document.querySelector('iframe[name="open-artifact-shell"]').contentWindow.location.hash = ${JSON.stringify(hash)}`);
+      const go = hash => shell.evaluate(`document.querySelector('iframe[name="open-artifacts-shell"]').contentWindow.location.hash = ${JSON.stringify(hash)}`);
       try {
-        const heading = `${doc}?.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="plan"] h1')`;
+        const heading = `${doc}?.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="plan"] h1')`;
         assert.ok(await shell.waitFor(`${heading} && ${comment}`, 8000), 'the deck did not open with Comment');
         await shell.evaluate(`${comment}.click()`);
         const point = await shell.evaluate(`(() => {
-          const outer = document.querySelector('iframe[name="open-artifact-shell"]').getBoundingClientRect(), r = (${heading}).getBoundingClientRect();
+          const outer = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(), r = (${heading}).getBoundingClientRect();
           return [outer.left + r.left + r.width / 2, outer.top + r.top + r.height / 2];
         })()`);
         await shell.click(...point);
         assert.ok(await shell.waitFor(`${fields}.length === 1`, 4000), 'no comment field after the click');
         await go('#slide-~end');
-        assert.ok(await shell.waitFor(`${doc}.querySelector('[data-open-artifact-mode="edit"][data-open-artifact-slide="end"]')`, 4000));
+        assert.ok(await shell.waitFor(`${doc}.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="end"]')`, 4000));
         assert.notEqual(await shell.evaluate(heard), 'Slide 3 of 3: Close. Your draft comment is here.');
         await go('#slide-~plan');
         assert.ok(await shell.waitFor(`${heard} === 'Slide 2 of 3: Plan. Your draft comment is here.'`, 4000), `heard: ${await shell.evaluate(heard)}`);

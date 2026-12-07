@@ -1,4 +1,4 @@
-import type { SharedCellFormat } from '@open-artifact/sheets-core';
+import type { SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { CellArea } from './model.ts';

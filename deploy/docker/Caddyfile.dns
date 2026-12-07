@@ -1,4 +1,4 @@
-# Caddy in front of the Open Artifact host with one wildcard certificate for every content host (*.CONTENT_DOMAIN),
+# Caddy in front of the Open Artifacts host with one wildcard certificate for every content host (*.CONTENT_DOMAIN),
 # obtained by the DNS-01 challenge through your DNS provider's API. Used by compose.dns.yaml, which builds a Caddy with
 # the provider's plugin (caddy/Dockerfile).
 #

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BAND_AIR, BAND_DRUMS, BAND_EFFECTS, BAND_PITCHED, bandInstrument, filmSeconds, isKnownBandName } from '@open-artifact/motion-core';
-import type { ScoreEvent } from '@open-artifact/motion-core';
+import { BAND_AIR, BAND_DRUMS, BAND_EFFECTS, BAND_PITCHED, bandInstrument, filmSeconds, isKnownBandName } from '@openartifactsai/motion-core';
+import type { ScoreEvent } from '@openartifactsai/motion-core';
 import { toMidi } from '../src/midi.ts';
 import { resolveBandPatch, takeAt } from '../src/synth/band.ts';
 import { voiceOf } from '../src/synth/voice.ts';

@@ -8,7 +8,7 @@
  * - An identical call made while the first runs shares its answer as it streams.
  */
 
-import { SAMPLE_CACHE_DEFAULT_MS, type SampleCallResult, type ModelEffort, type SampleInput, type SampleModelTier, type SampleWireImage } from '@open-artifact/protocol';
+import { SAMPLE_CACHE_DEFAULT_MS, type SampleCallResult, type ModelEffort, type SampleInput, type SampleModelTier, type SampleWireImage } from '@openartifactsai/protocol';
 import { cancelled, SampleFailure, toSampleFailure } from './failure.ts';
 
 /** What makes two calls the same. */

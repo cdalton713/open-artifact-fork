@@ -1,5 +1,5 @@
 import type { StagePhase } from '../stores/film.ts';
-import { filmViewKey, sameFilmView, type FilmSize, type FilmView } from '@open-artifact/motion-core';
+import { filmViewKey, sameFilmView, type FilmSize, type FilmView } from '@openartifactsai/motion-core';
 import type { StripModel } from './model.ts';
 
 /** A board's picture is this tall at 100%. */

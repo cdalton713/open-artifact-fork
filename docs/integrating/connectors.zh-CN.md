@@ -4,7 +4,7 @@
 
 作品页面可以调用 MCP 服务器的工具（页面能力 `mcp`）。应答的服务器有两种：
 
-- **这台电脑的连接器**：`~/.agents/open-artifact/connectors.json` 里写的服务器。daemon 自己启动它们、和它们通信；页面用键名指明（`sales`）。
+- **这台电脑的连接器**：`~/.agents/open-artifacts/connectors.json` 里写的服务器。daemon 自己启动它们、和它们通信；页面用键名指明（`sales`）。
 - **你的应用的服务器**：你的 Agent 应用已经连上的 MCP 服务器。页面写成 `host:<名字>`（`host:github`），daemon 请你的适配器去执行调用。
 
 读完这一篇，你的应用就能把自己的服务器借出去。你只回答两种请求：工具清单，和一次工具调用。其余都由 daemon 负责：页面的声明、用户的许可、对可能改动数据的调用的确认、计数，以及页面里的缓存和轮询订阅。
@@ -32,7 +32,7 @@ Agent 发布页面时，页面声明它用到的服务器和工具：
 给 `createHarness` 传 `mcp`。名字都不带 `host:` 前缀。
 
 ```js
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 
 const oa = await createHarness({
   harness: 'my-agent',
@@ -89,11 +89,11 @@ daemon 发来 `mcp.cancel`（页面不等了：页面自己的 `signal`、视图
 
 ## 测试
 
-kit 的假 daemon（`@open-artifact/harness-kit/testing`）用 `mcpCall(params)` 发一次调用：`result` 解析为你的回答，你拒绝时它被拒绝，`cancel()` 会发 `mcp.cancel`。
+kit 的假 daemon（`@openartifactsai/harness-kit/testing`）用 `mcpCall(params)` 发一次调用：`result` 解析为你的回答，你拒绝时它被拒绝，`cancel()` 会发 `mcp.cancel`。
 
 ```js
 const call = fake.mcpCall({ id: 'c1', server: 'notes', tool: 'add_note', arguments: { text: 'Hi' }, artifactId: 'a1' });
 assert.deepEqual((await call.result).structuredContent, { added: 'Hi', count: 1 });
 ```
 
-`open-artifact doctor --harness <名字> --session <id>` 会把你的 caps 列为 `mcp (lends its servers)`；caps 声明了 `mcp` 但 daemon 没有 `mcp.proxy` 时会给出警告。
+`open-artifacts doctor --harness <名字> --session <id>` 会把你的 caps 列为 `mcp (lends its servers)`；caps 声明了 `mcp` 但 daemon 没有 `mcp.proxy` 时会给出警告。

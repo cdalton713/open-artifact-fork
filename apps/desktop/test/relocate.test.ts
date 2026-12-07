@@ -2,7 +2,7 @@ import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
 import type { TestProfile } from './lib/env.ts';
 /**
- * An artifact whose folder was moved outside Open Artifact:
+ * An artifact whose folder was moved outside Open Artifacts:
  *
  * - The library still lists it (`folderMissing: true`). Its tab shows "The folder of this artifact cannot be found" with the
  *   folder the library had, Relocate… and Remove from Library; no Shell is loaded for it.

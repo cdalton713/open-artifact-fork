@@ -5,7 +5,7 @@
 
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { reconcileSections, sectionGroups, sectionsOf, type SectionGroup } from '@open-artifact/slides-core';
+import { reconcileSections, sectionGroups, sectionsOf, type SectionGroup } from '@openartifactsai/slides-core';
 import { useComments, openCounts } from '../services/comments.ts';
 import { usePresence, type PeerView } from '../services/agent.ts';
 import { deckOrder, useDeck } from './deck.ts';

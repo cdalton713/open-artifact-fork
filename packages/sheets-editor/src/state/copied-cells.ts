@@ -1,4 +1,4 @@
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { CopiedCells, PageState } from './initial-state.ts';
 import type { PageEvent } from './event-reducer.ts';
 import type { PageEffect } from './transitions.ts';

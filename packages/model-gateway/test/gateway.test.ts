@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import type { SampleUsageRecord, SampleWireOptions } from '@open-artifact/protocol';
+import type { SampleUsageRecord, SampleWireOptions } from '@openartifactsai/protocol';
 import { createKeyProvider, ModelGateway, SampleFailure, type GatewayCall, type GatewayHost, type ModelProvider, type ResolvedSource } from '../src/index.ts';
 import { startFakeModel, type FakeModelServer } from '../testing/fake-model.ts';
 

@@ -5,28 +5,36 @@
  * - every write (not `GET`/`HEAD`/`OPTIONS`) must come from the app origin itself (`assertSameOrigin`, decision 22);
  * - an agent's `Authorization: Bearer` token is taken only by the Link API ({@link takesAgentToken}); on every other
  *   route (the browser's: a session or guest cookie) it is refused with a 401, never read as an anonymous visit;
- * - an error a browser navigates to on a page path (`/`, `/a/*`, `/s/*`, `/t/*`, `/auth/*`) is a page, not JSON;
+ * - an error a browser navigates to on a page path (`/`, `/a/*`, `/f/*`, `/s/*`, `/t/*`, `/auth/*`) is a page, not JSON;
  * - every answer carries `nosniff`, `X-Frame-Options: DENY`, `frame-ancestors 'none'` and a Referrer-Policy, and a
  *   CSP that loads nothing unless the route set its own (the Shell and home pages, the sign-in pages);
  * - request bodies are capped per route (JSON writes 64 KiB, an uploaded archive {@link IMPORT_MAX_BYTES});
  * - a request that carries one of the app's cookies twice (cookie tossing from a sibling host) is handled without
  *   them, its sessions ended and the copies deleted ({@link guardAppOrigin}).
  *
+ * `GET /.well-known/open-artifacts` (the site's discovery document, `discovery.ts`) is answered before all of this: public,
+ * no cookie read or set.
+ *
  * A site's plugins answer `/plugins/<id>/…` ({@link answerPluginRoute}) before any of this: their routes take a
  * webhook's own `Authorization` header, and a route the plugin did not mark `public` refuses a write from another
  * origin; the security headers and a body cap ({@link PLUGIN_ROUTE_MAX_BYTES}) apply to them too.
  */
 
-import { LINK_API_PREFIX } from '@open-artifact/protocol';
+import { LINK_API_PREFIX } from '@openartifactsai/protocol';
 import { authRoutes, signInRefusedAnswer } from '../auth/routes.ts';
+import { signInMethodsProblem } from '../config.ts';
 import { authenticate, hasBearer } from '../auth/session.ts';
 import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
-import { LINK_SCOPE } from '../link/services.ts';
+import { LINK_SCOPE, LINK_SHARE_SCOPE } from '../link/services.ts';
 import { assertSameOrigin, errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
+import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
 import { asPageWhenNavigating } from './error-page.ts';
+import { folderShareRoutes } from './folder-share.ts';
+import { folderRoutes } from './folders.ts';
 import { libraryRoutes } from './library.ts';
+import { folderPageRoutes } from './folder-page.ts';
 import { pageRoutes } from './pages.ts';
 import { signedIn } from './views.ts';
 import { guardAppOrigin, withAppHeaders } from './security.ts';
@@ -66,17 +74,17 @@ export async function answerPluginRoute(request: Request, ctx: BaseCtx): Promise
 }
 
 /** The site's plugins as the list has them (`{plugins: PluginDescription[]}`; settings by name, never values). */
-export const ADMIN_PLUGINS_PATH = '/api/open-artifact.admin.plugins';
+export const ADMIN_PLUGINS_PATH = '/api/open-artifacts.admin.plugins';
 
 /**
  * Why a person has the role they have on an artifact (`?artifact=<id>&email=<address>`): the host's own rule and each
  * permission plugin's answer, as {@link explainAccess} gives them. Someone who never signed in is answered as they
  * would be once they do.
  */
-export const ADMIN_ACCESS_PATH = '/api/open-artifact.admin.access';
+export const ADMIN_ACCESS_PATH = '/api/open-artifacts.admin.access';
 
 /** Where the built Shell and home page are served (as the daemon serves them). */
-export const UI_PATHS = { shell: '/_open-artifact/shell/', home: '/_open-artifact/home/' } as const;
+export const UI_PATHS = { shell: '/_open-artifacts/shell/', home: '/_open-artifacts/home/' } as const;
 
 /**
  * The site admin's API, on both hosts: {@link ADMIN_PLUGINS_PATH}, {@link ADMIN_ACCESS_PATH} and {@link ADMIN_AUDIT_PATH} (`audit.ts`). Site
@@ -112,12 +120,15 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   const router = new Router<AppCtx>();
   authRoutes(router, options.providers);
   pageRoutes(router);
+  folderPageRoutes(router);
   libraryRoutes(router);
+  folderRoutes(router);
   shareRoutes(router);
+  folderShareRoutes(router);
   linkRoutes(router);
   eventRoutes(router);
   adminPluginRoutes(router);
-  router.get('/_open-artifact/*', async (request, ctx) => {
+  router.get('/_open-artifacts/*', async (request, ctx) => {
     const pathname = new URL(request.url).pathname;
     const file = await ctx.uiFile(pathname, request);
     if (!file) throw httpError('not_found', `No file ${pathname}.`, { status: 404 });
@@ -136,14 +147,15 @@ export function takesAgentToken(pathname: string): boolean {
 
 /**
  * The 401 for an agent token sent to a route that is the browser's. It says which kind of token came (looked up by its
- * hash) and where that kind works: a Link token (a computer linked with `open-artifact remote add`) only on the Link
+ * hash) and where that kind works: a Link token (a computer linked with `open-artifacts remote add`) only on the Link
  * API, an MCP token (an MCP client's OAuth sign-in) only on `/mcp`; a token the site does not know, neither.
  */
 export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'catalog'>): Promise<Response> {
   const presented = /^Bearer\s+(\S+)/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1];
   const record = presented ? await ctx.catalog.findAgentTokenByAccess(presented).catch(() => undefined) : undefined;
   const link = record?.scopes.includes(LINK_SCOPE) ?? false;
-  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE) ?? false;
+  // A Link token's own scopes (`link`, `share`) do not make it an MCP token; any other scope is an MCP one.
+  const mcp = record?.scopes.some((scope) => scope !== LINK_SCOPE && scope !== LINK_SHARE_SCOPE) ?? false;
   const browser = 'This route takes a signed-in browser (or a share link\'s guest), with no Authorization header.';
   let message: string;
   let fix: string;
@@ -151,11 +163,11 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
     message = `The Bearer token sent is an agent token for the Link API (${LINK_API_PREFIX}*) and /mcp: it works only there. ${browser}`;
     fix = 'Send no Authorization header here: sign in in a browser, or use the Link API or /mcp with this token.';
   } else if (link) {
-    message = `The Bearer token sent is a Link token (a computer linked with \`open-artifact remote add\`): it works only on the Link API (${LINK_API_PREFIX}*), not here and not on /mcp. ${browser}`;
+    message = `The Bearer token sent is a Link token (a computer linked with \`open-artifacts remote add\`): it works only on the Link API (${LINK_API_PREFIX}*), not here and not on /mcp. ${browser}`;
     fix = 'Use it on the Link API only (the daemon does); for /mcp, connect the MCP client to /mcp so it signs in with OAuth and gets an MCP token.';
   } else if (mcp) {
     message = `The Bearer token sent is an MCP token (from an MCP client's OAuth sign-in): it works only on /mcp, not here and not on the Link API. ${browser}`;
-    fix = 'Use it on /mcp only; to publish from a computer, link it with `open-artifact remote add`.';
+    fix = 'Use it on /mcp only; to publish from a computer, link it with `open-artifacts remote add`.';
   } else {
     message = `The Bearer token sent is not one this site knows now (revoked, expired, or from another site). ${browser}`;
     fix = 'Send no Authorization header here: sign in in a browser. Link tokens work on the Link API only, MCP tokens on /mcp only.';
@@ -169,7 +181,7 @@ export async function agentTokenRefused(request: Request, ctx: Pick<BaseCtx, 'ca
 /** The app origin's handler: {@link appRouter} behind the origin rules of the module comment. */
 export function createAppHandler(options: { providers?: ProviderDeps; router?: Router<AppCtx> } = {}): Handler<AppCtx> {
   const router = options.router ?? appRouter(options);
-  return guardAppOrigin<AppCtx>(async (request, ctx) => {
+  const guarded = guardAppOrigin<AppCtx>(async (request, ctx) => {
     let response: Response;
     const plugin = await answerPluginRoute(request, ctx);
     if (plugin) return plugin;
@@ -188,4 +200,12 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     }
     return withAppHeaders(await asPageWhenNavigating(request, response), ctx.config);
   });
+  // The site's discovery document is public and cookie-free: answered ahead of the app's rules and its cookie guard.
+  return async (request, ctx) => {
+    // `OA_AUTH=[]` and no plugin that signs anyone in: a site nobody could enter says so on every request (the Node
+    // host refuses to start on it; this is where a Worker, which starts per request, reports it).
+    const problem = signInMethodsProblem(ctx.config, ctx.plugins);
+    if (problem) return new Response(`Open Artifacts is not configured: OA_AUTH: ${problem}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    return isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx);
+  };
 }

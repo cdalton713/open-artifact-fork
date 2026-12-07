@@ -6,7 +6,7 @@
  * import these before the board has loaded.
  */
 
-import { addInk, type HexColor } from '@open-artifact/whiteboard-core';
+import { addInk, type HexColor } from '@openartifactsai/whiteboard-core';
 import { changeBoard } from '../state/board.ts';
 
 /** What undo needs from the history service. */

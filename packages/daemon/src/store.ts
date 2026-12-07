@@ -1,6 +1,6 @@
 /**
  * The artifact library: one record per artifact in
- * `<open-artifact home>/artifacts/<id>.json` (protocol `ArtifactRecord`), and a
+ * `<open-artifacts home>/artifacts/<id>.json` (protocol `ArtifactRecord`), and a
  * `.artifact.json` marker in each artifact folder.
  */
 
@@ -10,20 +10,25 @@ import { existsSync, readdirSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   ARTIFACT_ID,
-  OpenArtifactError,
+  OpenArtifactsError,
   artifactIdOf,
   sessionKey,
   type ArtifactMarker,
   type ArtifactRecord,
   type SessionRef,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { ensureDir, files, homeRootProblem, readJson, writeJson } from './paths.ts';
-import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 
-/** A new artifact id: `art_` + base36 time + 16 random hex digits. */
-export function newArtifactId(): string {
+/** The part of a new id after its prefix: base36 time + 16 random hex digits. */
+export function newIdSuffix(): string {
   const time = Date.now().toString(36).padStart(9, '0');
-  return `art_${time}${randomBytes(8).toString('hex')}`;
+  return `${time}${randomBytes(8).toString('hex')}`;
+}
+
+/** A new artifact id: `art_` + {@link newIdSuffix}. */
+export function newArtifactId(): string {
+  return `art_${newIdSuffix()}`;
 }
 
 /** A folder name from a title: lower case, ASCII letters, digits and CJK, dashes between. */
@@ -93,6 +98,8 @@ export interface CreateRecord {
   title?: string;
   /** A page artifact's declared capabilities ({@link ArtifactRecord.capabilities}). */
   capabilities?: Record<string, unknown> | null;
+  /** The library folder to file it in ({@link ArtifactRecord.folderId}); the caller checks it is there. */
+  folderId?: string | null;
 }
 
 /** The records of every artifact. Emits `changed` after each write. */
@@ -127,8 +134,8 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     const id = artifactIdOf(urlOrId);
     const record = id ? this.get(id) : null;
     if (!record) {
-      throw new OpenArtifactError('not_found', `No artifact ${JSON.stringify(urlOrId)}.`, {
-        fix: 'Use the url Artifact returned when it was made (open-artifact://artifact/<id>).',
+      throw new OpenArtifactsError('not_found', `No artifact ${JSON.stringify(urlOrId)}.`, {
+        fix: 'Use the url Artifact returned when it was made (open-artifacts://artifact/<id>).',
       });
     }
     return record;
@@ -171,10 +178,10 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     const now = new Date().toISOString();
     const owner = fields.owner ?? null;
     const identity = fields.workspaceDirectory;
-    if (this.enforceWorkspaceDirectories && !identity) throw new OpenArtifactError('not_granted', 'An authorized workspace is required.');
+    if (this.enforceWorkspaceDirectories && !identity) throw new OpenArtifactsError('not_granted', 'An authorized workspace is required.');
     const workspace = identity ? new WorkspaceDirectory(identity.root, identity) : undefined;
     const homeProblem = homeRootProblem(workspace?.resolve(fields.root) ?? resolve(fields.root));
-    if (homeProblem) throw new OpenArtifactError('invalid_argument', homeProblem);
+    if (homeProblem) throw new OpenArtifactsError('invalid_argument', homeProblem);
     const record: ArtifactRecord = {
       id: newArtifactId(),
       root: workspace?.resolve(fields.root) ?? resolve(fields.root),
@@ -194,6 +201,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       lastUserEditAt: null,
       ...(fields.typeUid ? { typeUid: fields.typeUid } : {}),
       ...(fields.capabilities ? { capabilities: fields.capabilities } : {}),
+      ...(fields.folderId ? { folderId: fields.folderId } : {}),
     };
     ensureDir(record.root);
     const marker: ArtifactMarker = {
@@ -215,7 +223,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
    */
   setCapabilities(id: string, capabilities: Record<string, unknown> | null): ArtifactRecord {
     const record = this.get(id);
-    if (!record) throw new OpenArtifactError('not_found', `No artifact ${id}.`);
+    if (!record) throw new OpenArtifactsError('not_found', `No artifact ${id}.`);
     const folder = new WorkspaceDirectory(this.authorizedRoot(record));
     const marker = folder.readJson<Record<string, unknown> | null>('.artifact.json', null) ?? { type: record.type, id: record.id, release: record.typeRelease };
     const { capabilities: _old, ...rest } = marker;
@@ -232,7 +240,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
   authorizedRoot(record: ArtifactRecord): string {
     const identity = record.workspaceDirectory;
     if (!identity) {
-      if (this.enforceWorkspaceDirectories) throw new OpenArtifactError('not_granted', 'This artifact needs an authorized workspace.');
+      if (this.enforceWorkspaceDirectories) throw new OpenArtifactsError('not_granted', 'This artifact needs an authorized workspace.');
       return record.root;
     }
     return new WorkspaceDirectory(identity.root, identity).resolve(record.root);
@@ -241,10 +249,10 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
   /** Merges `patch` into a record; `updatedAt` moves unless the patch sets it. */
   update(id: string, patch: Partial<ArtifactRecord>): ArtifactRecord {
     const record = this.get(id);
-    if (!record) throw new OpenArtifactError('not_found', `No artifact ${id}.`);
+    if (!record) throw new OpenArtifactsError('not_found', `No artifact ${id}.`);
     if (patch.root && patch.root !== record.root) {
       const homeProblem = homeRootProblem(patch.root);
-      if (homeProblem) throw new OpenArtifactError('invalid_argument', homeProblem);
+      if (homeProblem) throw new OpenArtifactsError('invalid_argument', homeProblem);
     }
     const next = this.save({ ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() });
     // Said here, the one place an owner changes, so nothing that follows an artifact depends on each caller saying it.
@@ -261,6 +269,21 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     const record = this.get(id);
     if (record) this.emit('changed', record);
     return record;
+  }
+
+  /** A record in the trash (taken out of the list by {@link remove}), or `null`. */
+  trashed(id: string | null | undefined): ArtifactRecord | null {
+    if (!id || !ARTIFACT_ID.test(id)) return null;
+    return readJson<ArtifactRecord | null>(join(files.trash(), `${id}.json`), null);
+  }
+
+  /** Merges `patch` into a record in the trash (its share ended meanwhile); nothing is emitted, it is in no list. */
+  updateTrashed(id: string, patch: Partial<ArtifactRecord>): ArtifactRecord | null {
+    const record = this.trashed(id);
+    if (!record) return null;
+    const next = { ...record, ...patch };
+    writeJson(join(files.trash(), `${id}.json`), next);
+    return next;
   }
 
   /** Forgets a record (to the trash); the folder stays where it is, it is the person's. */

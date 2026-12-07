@@ -1,10 +1,10 @@
 import { doesChartKindSuitRows, isNumberValuedCell, isYearValuedCell } from './chart-kind-fit.ts';
 export { doesChartKindSuitRows, isNumberValuedCell, isYearValuedCell };
-import type { WidgetRequest } from '@open-artifact/runtime/sheet-api';
+import type { WidgetRequest } from '@openartifactsai/runtime/sheet-api';
 import { answerOf, isRetryableFailure, refusalOf } from '../store/requests.ts';
 import { isRecord } from '../store/json.ts';
 import type { StoreCall, StoreOutcome } from '../store/sheet-stream.ts';
-import { stockKindOfAnyProgram } from '@open-artifact/sheets-core/stock-charts';
+import { stockKindOfAnyProgram } from '@openartifactsai/sheets-core/stock-charts';
 import type { StockKind } from './stock-programs.ts';
 import type { ChartEditAsked } from '../state/event-reducer.ts';
 import type { ChartEditOutcome } from '../state/controller.ts';

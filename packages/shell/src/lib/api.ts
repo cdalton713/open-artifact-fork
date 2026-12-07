@@ -1,5 +1,5 @@
 /**
- * Typed helpers for the daemon's Library API (`/api/open-artifact.*`), as the Shell and
+ * Typed helpers for the daemon's Library API (`/api/open-artifacts.*`), as the Shell and
  * the home page call it from the daemon's own origin: reads are `GET`,
  * writes are `POST` with a JSON body (same-origin writes need no token).
  */
@@ -7,11 +7,10 @@
 import {
   LIBRARY_ROUTES,
   SAMPLE_LIBRARY_ROUTES,
+  SHARES_ROUTES,
+  SITES_ROUTES,
   type ArtifactDetail,
   type ArtifactView,
-  FOLDER_ROUTES,
-  type LibraryFolder,
-  type LibraryFoldersResponse,
   type AskRequest,
   type AssignArtifactResult,
   type SessionModelsResult,
@@ -27,17 +26,28 @@ import {
   type ModelsSetRequest,
   type ModelsTestRequest,
   type ModelsTestResult,
-  type OpenArtifactErrorCode,
+  type OpenArtifactsErrorCode,
   type RuntimeStatus,
   type RuntimeUpdateResult,
+  type ShareFacts,
   type ShareRequest,
+  type ShareSettingsRequest,
+  type ShareStartRequest,
   type ShareView,
+  type SharesView,
+  type SiteProbe,
+  type SiteSignInResult,
+  type SiteSignInStart,
+  type SitesView,
+  type SyncMode,
   type ShellBoot,
   type TypesNewRequest,
   type TypesNewResponse,
   type TypesResponse,
   type TypePackagePreview,
   type TypesSettingResponse,
+  type ThumbnailPickRequest,
+  type ThumbnailViewRequest,
   type UpdateArtifactRequest,
   type UsageSummaryResponse,
   type WebShareAccountView,
@@ -47,7 +57,7 @@ import {
   type WebShareStatusView,
   type WebShareUser,
   WEB_SHARE_ROUTES,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
 import type { CloudInfo, ConnectStart, ConnectWait, PublishResult, RemoteInfo, RemotesAnswer } from './publish.ts';
 import { browserEnv, sharedStream, type SharedStreamEnv } from './shared-events.ts';
@@ -55,7 +65,7 @@ import { browserEnv, sharedStream, type SharedStreamEnv } from './shared-events.
 /** A failed Library API call: the daemon's `{ code, message, fix? }` and the HTTP status. */
 export class ApiError extends Error {
   /** The protocol error code (`not_found`, `unsupported`…). */
-  readonly code: OpenArtifactErrorCode;
+  readonly code: OpenArtifactsErrorCode;
   /** HTTP status of the answer (0 when the request did not reach the daemon). */
   readonly status: number;
   /** What the caller can do about it, when the daemon said. */
@@ -63,7 +73,7 @@ export class ApiError extends Error {
   /** What the daemon sent beside the code (`current`): a share service refusal's limit, value, `retry_after`… */
   readonly current: (WebShareErrorDetail & Record<string, unknown>) | undefined;
 
-  constructor(code: OpenArtifactErrorCode, message: string, status: number, fix?: string, current?: Record<string, unknown>) {
+  constructor(code: OpenArtifactsErrorCode, message: string, status: number, fix?: string, current?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
@@ -77,9 +87,9 @@ export class ApiError extends Error {
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 /**
- * `POST /api/open-artifact.artifacts.ask`'s answer: how the message reached the owner
+ * `POST /api/open-artifacts.artifacts.ask`'s answer: how the message reached the owner
  * session (`live` or `wait`: delivered; `inbox`: waits for its next turn).
- * Not in `@open-artifact/protocol` yet.
+ * Not in `@openartifactsai/protocol` yet.
  */
 export interface AskResult {
   via: 'live' | 'wait' | 'inbox' | (string & {});
@@ -88,7 +98,7 @@ export interface AskResult {
   id?: string;
 }
 
-/** `POST /api/open-artifact.artifacts.delete`'s answer. Not in `@open-artifact/protocol` yet. */
+/** `POST /api/open-artifacts.artifacts.delete`'s answer. Not in `@openartifactsai/protocol` yet. */
 export interface DeleteResult {
   deleted: string;
   /** The folder, which stays on disk. */
@@ -100,7 +110,7 @@ export interface DeleteResult {
   webShare?: { url: string; manage: string };
 }
 
-/** `POST /api/open-artifact.artifacts.open`'s answer (used by the Shell's dev boot). Not in `@open-artifact/protocol` yet. */
+/** `POST /api/open-artifacts.artifacts.open`'s answer (used by the Shell's dev boot). Not in `@openartifactsai/protocol` yet. */
 export interface OpenResult {
   view_url: string;
   page: string;
@@ -143,18 +153,14 @@ export interface LibraryApi {
   create(request: CreateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.blank`: an empty artifact's type server writes its starting files. */
   blank(id: string): Promise<ArtifactView>;
-  /** `POST artifacts.update`: rename, pin, or (a cloud host) move into a folder. */
+  /** `POST artifacts.update`: rename or pin. */
   update(request: UpdateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.duplicate`: the copy. */
   duplicate(id: string, name?: string): Promise<ArtifactView>;
-  /** A cloud host (this fork): `GET folders`, the site's library folders. */
-  folders(): Promise<LibraryFolder[]>;
-  /** A cloud host (this fork): `POST folders.create`. */
-  createFolder(name: string): Promise<LibraryFolder>;
-  /** A cloud host (this fork): `POST folders.rename`. */
-  renameFolder(id: string, name: string): Promise<LibraryFolder>;
-  /** A cloud host (this fork): `POST folders.delete`; its artifacts are left in no folder. */
-  deleteFolder(id: string): Promise<{ deleted: string }>;
+  /** `POST artifacts.thumbnail.pick`: the thumbnail the person chose (a JPEG `data:` URL), or with `null` the captured one again. */
+  pickThumbnail(id: string, picture: string | null): Promise<ArtifactView>;
+  /** `POST artifacts.thumbnail.view`: a PNG of the artifact's page at the person's view size and place. */
+  thumbnailView(request: ThumbnailViewRequest): Promise<Blob>;
   /** `POST artifacts.delete`: drops the record, keeps the folder. */
   remove(id: string): Promise<DeleteResult>;
   /** `POST artifacts.restore`: brings back a record just deleted (on a cloud host: takes it out of the trash). */
@@ -258,6 +264,37 @@ export interface LibraryApi {
   webShareSettings(id: string, patch: { auto?: boolean; allow_copy?: boolean }): Promise<WebShareStatusView>;
   /** `POST webshare.refresh`: reads the share from the service again (stopped elsewhere, taken down…). */
   webShareRefresh(id: string): Promise<WebShareStatusView>;
+  /** `GET sites`: the sites artifacts are shared to, in their fixed order (`fresh` reads each one again). */
+  sites(fresh?: boolean): Promise<SitesView>;
+  /** `POST sites.probe`: what the site at an address offers, before it is added. */
+  siteProbe(url: string, insecureHttp?: boolean): Promise<SiteProbe>;
+  /** `POST sites.add`: adds a site and starts signing in there; the panel opens the approval page itself. */
+  siteAdd(url: string, name?: string, insecureHttp?: boolean): Promise<SiteSignInStart>;
+  /** `POST sites.signin`: starts signing in to a site already there; the panel opens the approval page itself. */
+  siteSignIn(site: string, sync?: SyncMode): Promise<SiteSignInStart>;
+  /** `POST sites.add.wait`: waits up to `ms` for a sign-in started by either; a refusal or a code that ran out is thrown. */
+  siteSignInWait(site: string, ms: number): Promise<SiteSignInResult>;
+  /** `POST sites.add.cancel`: stops waiting (a site added just now and never signed in is taken off again). */
+  siteSignInCancel(site: string): Promise<{ cancelled: boolean }>;
+  /** `POST sites.signout`: forgets this computer's sign-in there (what is shared stays). */
+  siteSignOut(site: string): Promise<SitesView>;
+  /** `GET shares?id=`: the artifact's share on each site, and what each card needs. */
+  shares(id: string): Promise<SharesView>;
+  /** `GET shares.facts`: what the confirmation before a first share to a site says. */
+  shareFacts(id: string, site: string, sync?: SyncMode): Promise<ShareFacts>;
+  /** `POST shares.start`: shares it to a site (a person's choice). */
+  shareStart(request: ShareStartRequest): Promise<SharesView>;
+  /** `POST shares.update`: a new revision now (`snapshot`), a sync now (`live`). */
+  shareUpdate(id: string, site: string): Promise<SharesView>;
+  /** `POST shares.settings`: a share's switches, or its access, links and people where this panel changes them. */
+  shareSettings(request: ShareSettingsRequest): Promise<SharesView>;
+  /**
+   * `POST shares.stop`: stops sharing there (a site turned off too). `keepInFolders`: an artifact in shared folders
+   * loses only its own link and stays in them.
+   */
+  shareStop(id: string, site: string, keepInFolders?: boolean): Promise<SharesView>;
+  /** `POST shares.refresh`: reads the share from its site again. */
+  shareRefresh(id: string, site: string): Promise<SharesView>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -321,7 +358,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
   const base = (options.base ?? '').replace(/\/$/, '');
   const doFetch: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const url = (route: string, query?: Record<string, string>): string =>
-    `${base}/api/open-artifact.${route}${query ? `?${new URLSearchParams(query)}` : ''}`;
+    `${base}/api/open-artifacts.${route}${query ? `?${new URLSearchParams(query)}` : ''}`;
 
   async function call<T>(route: string, request: { query?: Record<string, string>; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
     const init: RequestInit =
@@ -339,6 +376,15 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
       throw new ApiError('connect_failed', error instanceof Error ? error.message : String(error), 0);
     }
     return answerOf<T>(response);
+  }
+
+  /** A request whose answer is not JSON (a picture). */
+  async function send(address: string, init: RequestInit): Promise<Response> {
+    try {
+      return await doFetch(address, init);
+    } catch (error) {
+      throw new ApiError('connect_failed', error instanceof Error ? error.message : String(error), 0);
+    }
   }
 
   return {
@@ -365,13 +411,12 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     blank: (id) => call<ArtifactView>(LIBRARY_ROUTES.blank, { body: { id } }),
     update: (request) => call<ArtifactView>(LIBRARY_ROUTES.update, { body: request }),
     duplicate: (id, name) => call<ArtifactView>(LIBRARY_ROUTES.duplicate, { body: { id, ...(name && { name }) } }),
-    async folders() {
-      const out = await call<Partial<LibraryFoldersResponse>>(FOLDER_ROUTES.folders);
-      return Array.isArray(out.folders) ? out.folders : [];
+    pickThumbnail: (id, picture) => call<ArtifactView>(LIBRARY_ROUTES.thumbnailPick, { body: { id, picture } satisfies ThumbnailPickRequest }),
+    async thumbnailView(request) {
+      const response = await send(url(LIBRARY_ROUTES.thumbnailView), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+      if (!response.ok) return answerOf<never>(response);
+      return response.blob();
     },
-    createFolder: (name) => call<LibraryFolder>(FOLDER_ROUTES.create, { body: { name } }),
-    renameFolder: (id, name) => call<LibraryFolder>(FOLDER_ROUTES.rename, { body: { id, name } }),
-    deleteFolder: (id) => call<{ deleted: string }>(FOLDER_ROUTES.delete, { body: { id } }),
     remove: (id) => call<DeleteResult>(LIBRARY_ROUTES.delete, { body: { id } }),
     restore: (id) => call<ArtifactView>(LIBRARY_ROUTES.restore, { body: { id } }),
     async trashed() {
@@ -438,6 +483,21 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     webShareStop: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.stop, { body: { id } }),
     webShareSettings: (id, patch) => call<WebShareStatusView>(WEB_SHARE_ROUTES.settings, { body: { id, ...patch } }),
     webShareRefresh: (id) => call<WebShareStatusView>(WEB_SHARE_ROUTES.refresh, { body: { id } }),
+    sites: (fresh) => call<SitesView>(SITES_ROUTES.list, fresh ? { query: { fresh: '1' } } : {}),
+    siteProbe: (address, insecureHttp) => call<SiteProbe>(SITES_ROUTES.probe, { body: { url: address, ...(insecureHttp ? { insecureHttp: true } : {}) } }),
+    siteAdd: (address, name, insecureHttp) =>
+      call<SiteSignInStart>(SITES_ROUTES.add, { body: { url: address, browse: false, ...(name ? { name } : {}), ...(insecureHttp ? { insecureHttp: true } : {}) } }),
+    siteSignIn: (site, sync) => call<SiteSignInStart>(SITES_ROUTES.signIn, { body: { site, browse: false, ...(sync ? { sync } : {}) } }),
+    siteSignInWait: (site, ms) => call<SiteSignInResult>(SITES_ROUTES.addWait, { body: { site, ms } }),
+    siteSignInCancel: (site) => call<{ cancelled: boolean }>(SITES_ROUTES.addCancel, { body: { site } }),
+    siteSignOut: (site) => call<SitesView>(SITES_ROUTES.signOut, { body: { site } }),
+    shares: (id) => call<SharesView>(SHARES_ROUTES.get, { query: { id } }),
+    shareFacts: (id, site, sync) => call<ShareFacts>(SHARES_ROUTES.facts, { query: { id, site, ...(sync ? { sync } : {}) }, timeoutMs: 60_000 }),
+    shareStart: (request) => call<SharesView>(SHARES_ROUTES.start, { body: request }),
+    shareUpdate: (id, site) => call<SharesView>(SHARES_ROUTES.update, { body: { id, site } }),
+    shareSettings: (request) => call<SharesView>(SHARES_ROUTES.settings, { body: request }),
+    shareStop: (id, site, keepInFolders) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site, ...(keepInFolders ? { keepInFolders: true } : {}) } }),
+    shareRefresh: (id, site) => call<SharesView>(SHARES_ROUTES.refresh, { body: { id, site } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),
@@ -455,9 +515,9 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const EVENT_TYPES = new Set(['artifacts/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account']);
+const EVENT_TYPES = new Set(['artifacts/changed', 'folders/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account']);
 
-/** One `data:` line of `/api/open-artifact.events` → the event, or `null` when it is not one. */
+/** One `data:` line of `/api/open-artifacts.events` → the event, or `null` when it is not one. */
 export function parseLibraryEvent(data: string): LibraryEvent | null {
   try {
     const value: unknown = JSON.parse(data);
@@ -476,7 +536,7 @@ export type EventSourceLike = new (url: string) => {
 };
 
 /**
- * Listens to the daemon's event stream (`GET /api/open-artifact.events`). Returns a
+ * Listens to the daemon's event stream (`GET /api/open-artifacts.events`). Returns a
  * function that stops listening. The pages of this origin share one stream
  * (shared-events.ts), so they do not use up the browser's six connections to
  * the daemon; a given `EventSource`, or a browser without Web Locks, gets a

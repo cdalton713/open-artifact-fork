@@ -20,7 +20,7 @@ export interface ServersOptions {
 }
 export type ServersView = ReturnType<Servers['view']>;
 /**
- * The servers (the Open Artifact sites this computer is connected to) as the home page's switcher shows them, and the
+ * The servers (the Open Artifacts sites this computer is connected to) as the home page's switcher shows them, and the
  * person's changes to them: every one a call of the daemon's own routes, with its token, in this process. The settings
  * are the daemon's (shared by every app on this computer: `remote …` on the command line, the agent apps' plugins);
  * this app keeps no copy of them, only whether it asked once about automatic publishing (its own settings).
@@ -42,7 +42,7 @@ export type ServersView = ReturnType<Servers['view']>;
  *
  * The page gets display data only: names, addresses, the account's name, states; never a token.
  */
-import { LIBRARY_ROUTES } from '@open-artifact/protocol';
+import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
 
 /** How often the list is read while connected, ms. */
 export const POLL_MS = 3000;
@@ -163,7 +163,7 @@ export class Servers {
       defaultName: this.cloud.default,
       publish: this.cloud.publish === 'auto' ? 'auto' : 'manual',
       presetProblem: this.presetProblem,
-      // A preset (a plugin's server setting, OPEN_ARTIFACT_REMOTE, preset.json) added a server that is not the default
+      // A preset (a plugin's server setting, OPEN_ARTIFACTS_REMOTE, preset.json) added a server that is not the default
       // now: the person's choice won; said so the switcher does not seem to have done nothing.
       presetOther: preset ? { name: preset.name, host: preset.host } : null,
       adding: this.adding,

@@ -3,7 +3,7 @@ import { Button } from '../kit/button.tsx';
 import { Icon } from '../kit/icon.tsx';
 import { OverflowTooltip, Tooltip, TooltipGroup } from '../kit/tooltip.tsx';
 import * as React from 'react';
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import type { PopoverPopupProps } from '../kit/popover.tsx';
 import type { MessagePart } from '../i18n/messages.ts';
 import type { SortFilterCardListProps, SortFilterCard } from './sort-filter-card.tsx';

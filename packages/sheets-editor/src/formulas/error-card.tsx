@@ -15,7 +15,7 @@ import { preventMouseDownDefault } from '../ui/dom-events.ts';
 import { swallowRestOfPress } from '../ui/press-swallow.ts';
 import type { SheetController } from '../state/controller.ts';
 import type { PagePoint } from '../comments/page-comments.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type { PageEvent } from '../state/event-reducer.ts';
 import type { ChatWithAgent } from '../agent/chat-with-agent.ts';

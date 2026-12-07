@@ -1,6 +1,6 @@
 import type { FileCursor, LoadOutcome } from './requests.ts';
 import type { WorkbookStore } from './workbook-node.ts';
-import type { Json } from '@open-artifact/runtime/sheet-api';
+import type { Json } from '@openartifactsai/runtime/sheet-api';
 
 /** A page of a load, as the engine takes it (`receiveLinesOfLoad`): `next` is where the next page starts. */
 export interface LoadPage {

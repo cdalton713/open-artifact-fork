@@ -1,5 +1,5 @@
 /** The notice owed after a reload that came before all edits were saved (reload-notice.ts): check that nothing is missing. */
-import { IconButton } from '@open-artifact/ui';
+import { IconButton } from '@openartifactsai/ui';
 import { CircleAlert, X } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';

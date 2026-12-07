@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { actionsOfType, TYPES, type TypeName } from '@open-artifact/type-server';
+import { actionsOfType, TYPES, type TypeName } from '@openartifactsai/type-server';
 import { LINK_REFUSED_ACTIONS } from '../src/core/link/routes.ts';
 import { mcpActionsOf } from '../src/node/mcp.ts';
 

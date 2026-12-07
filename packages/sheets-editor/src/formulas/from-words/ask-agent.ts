@@ -15,7 +15,7 @@ import { isSameJsonValue } from '../../model/same-json.ts';
 import { formulasInAnswer } from '../fix-prompt.ts';
 import { findFormulaReferences, resolveFormulaReference } from '../references.ts';
 import { tokenizeFormulaText, upperCaseAsciiLetters } from '../tokenizer.ts';
-import type { DecimalSignName, ValueContents } from '@open-artifact/sheets-core';
+import type { DecimalSignName, ValueContents } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../../model/workbook.ts';
 import type {
   FormulaAsked,

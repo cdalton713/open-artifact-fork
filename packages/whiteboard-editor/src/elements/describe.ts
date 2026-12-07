@@ -34,7 +34,7 @@ import {
   type ElementId,
   type ElementMeasures,
   type ElementsById,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 /** Name of the list of board items. */
 export const BOARD_ITEMS_LIST_LABEL = 'Board items';

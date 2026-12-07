@@ -10,7 +10,7 @@
  */
 
 import { create } from 'zustand';
-import type { ArrowSide, ElementId, InkColor, SnapGuide } from '@open-artifact/whiteboard-core';
+import type { ArrowSide, ElementId, InkColor, SnapGuide } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 
 /** A transform the selection is going through. */

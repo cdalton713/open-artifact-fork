@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { VoiceoverLine } from '@open-artifact/motion-audio';
+import type { VoiceoverLine } from '@openartifactsai/motion-audio';
 import { keepTypedFor, lineKeys, withTyped, type TypedWords } from './lines.ts';
 
 export interface VoiceoverState {

@@ -3,7 +3,7 @@
  * readers and commenters only those actions. It hides for a picture or cells (their own bars draw), while text is
  * composed or a selection is being drawn, and while the link box is open.
  */
-import { Card, ChromeDivider, ToolButton } from '@open-artifact/editor-kit/react';
+import { Card, ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
 import type { EditorState } from 'prosemirror-state';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

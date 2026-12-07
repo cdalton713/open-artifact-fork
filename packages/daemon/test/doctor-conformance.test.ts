@@ -16,8 +16,8 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createHarness, type Harness, type OpenRequest } from '@open-artifact/harness-kit';
-import type { DaemonState, WakeDeliverParams } from '@open-artifact/protocol';
+import { createHarness, type Harness, type OpenRequest } from '@openartifactsai/harness-kit';
+import type { DaemonState, WakeDeliverParams } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { doctorText, runDoctor, type DoctorReport } from '../src/doctor.ts';
@@ -29,7 +29,7 @@ let daemon: Daemon;
 let state: DaemonState;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -58,7 +58,7 @@ test('a host that declares everything passes every step, and doctor leaves nothi
     wake: (params) => (woken.push(params), 'delivered'),
   });
   try {
-    const workspace = tempDir('open-artifact-ws-');
+    const workspace = tempDir('open-artifacts-ws-');
     await host.attach({ session: 'full-1', workspace });
     const report = await runDoctor({ checks: CONFORMANCE_CHECKS, harness: 'fullapp', session: 'full-1' });
     const text = doctorText(report);
@@ -81,11 +81,11 @@ test('a host that declares everything passes every step, and doctor leaves nothi
     assert.equal(woken[0]!.source?.from?.kind, 'owner');
     assert.equal(leftovers().length, 0, 'the test artifact is gone');
     // The host keeps its session: doctor never attached it.
-    const sessions = (await (await fetch(`${state.url}/api/open-artifact.harnesses`, { headers: { Authorization: `Bearer ${state.token}` } })).json()) as { sessions: Array<{ session: string; live: boolean }>; adapters: Array<{ harness: string; sessions: string[] }> };
+    const sessions = (await (await fetch(`${state.url}/api/open-artifacts.harnesses`, { headers: { Authorization: `Bearer ${state.token}` } })).json()) as { sessions: Array<{ session: string; live: boolean }>; adapters: Array<{ harness: string; sessions: string[] }> };
     assert.equal(sessions.sessions.find((s) => s.session === 'full-1')?.live, true);
     assert.equal(sessions.adapters.filter((a) => a.harness === 'fullapp').length, 1, 'doctor\'s own connection is closed');
     // An absolute path: `/…`, or `C:\…` on Windows.
-    const folder = /removed .*?((?:\/|[A-Za-z]:\\)\S*open-artifact-doctor-\S+)/.exec(steps(report, 'cleanup')[0]!.message)?.[1];
+    const folder = /removed .*?((?:\/|[A-Za-z]:\\)\S*open-artifacts-doctor-\S+)/.exec(steps(report, 'cleanup')[0]!.message)?.[1];
     assert.ok(folder && !existsSync(folder), `the temporary folder is gone: ${steps(report, 'cleanup')[0]!.message}`);
   } finally {
     host.close();
@@ -95,7 +95,7 @@ test('a host that declares everything passes every step, and doctor leaves nothi
 test('a host that declares only tools: open, wake, commands and rules are n/a with the reason', async () => {
   const host = await createHarness({ harness: 'bareapp', home: TEST_HOME, autoStart: false, caps: { tools: 'cli' } });
   try {
-    await host.attach({ session: 'bare-1', workspace: tempDir('open-artifact-ws-') });
+    await host.attach({ session: 'bare-1', workspace: tempDir('open-artifacts-ws-') });
     const report = await runDoctor({ checks: CONFORMANCE_CHECKS, harness: 'bareapp', session: 'bare-1' });
     assert.equal(report.ok, true, doctorText(report));
     for (const step of ['open', 'wake', 'commands', 'rules']) {
@@ -112,7 +112,7 @@ test('a host that declares only tools: open, wake, commands and rules are n/a wi
 test('a failing step fails and cleanup still removes the test artifact; a missing session makes nothing', async () => {
   const host = await createHarness({ harness: 'badwake', home: TEST_HOME, autoStart: false, caps: { wake: { resume: true } }, wake: () => 'failed' });
   try {
-    await host.attach({ session: 'bad-1', workspace: tempDir('open-artifact-ws-') });
+    await host.attach({ session: 'bad-1', workspace: tempDir('open-artifacts-ws-') });
     const report = await runDoctor({ checks: CONFORMANCE_CHECKS, harness: 'badwake', session: 'bad-1' });
     assert.equal(report.ok, false, doctorText(report));
     assert.equal(verdict(report, 'wake'), 'fail');
@@ -144,8 +144,11 @@ test('remote types: reachable, actions listed, deny warned with the fallback, un
     req.on('end', () => {
       const path = new URL(req.url ?? '/', 'http://x').pathname;
       got.push({ method: req.method ?? '', path, auth: req.headers.authorization, body });
-      if (path === '/r/__open-artifact/health') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"openArtifact":1}');
-      if (path === '/r/__open-artifact/actions') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"actions":[{"name":"stamp","title":"Stamp","effect":"read"}]}');
+      if (path === '/r/__open-artifacts/health') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"openArtifacts":1}');
+      if (path === '/r/__open-artifacts/actions') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"actions":[{"name":"stamp","title":"Stamp","effect":"read"}]}');
+      // A type server built before 0.23: only the older paths.
+      if (path === '/o/__open-artifact/health') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"openArtifact":1}');
+      if (path === '/o/__open-artifact/actions') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"actions":[{"name":"stamp","title":"Stamp","effect":"read"}]}');
       res.writeHead(404).end();
     });
   });
@@ -157,21 +160,24 @@ test('remote types: reachable, actions listed, deny warned with the fallback, un
   const downPort = (closed.address() as { port: number }).port;
   await new Promise<void>((done) => closed.close(() => done()));
 
-  const types = process.env.OPEN_ARTIFACT_USER_TYPES!;
+  const types = process.env.OPEN_ARTIFACTS_USER_TYPES!;
   const add = (id: string, entry: unknown) => {
     mkdirSync(join(types, id), { recursive: true });
     writeFileSync(join(types, id, 'artifact-type.json'), JSON.stringify({ name: id, description: `${id} remote`, entry }));
   };
   add('farfar', { url: `http://0.0.0.0:${port}/r/{id}`, open: true, actions: true });
   add('gonegone', { url: `http://0.0.0.0:${downPort}/g/{id}`, open: true });
+  add('oldfar', { url: `http://0.0.0.0:${port}/o/{id}`, open: true, actions: true });
   const host = await createHarness({ harness: 'denyapp', home: TEST_HOME, autoStart: false, embed: { origins: ['http://127.0.0.1:2'], remote: 'deny' }, open: () => true });
   try {
     await host.ready();
     const report = await runDoctor({ checks: REMOTE_CHECKS, harness: 'denyapp' });
     const lines = report.findings.map((f) => `${f.status} ${f.message}`);
     assert.ok(lines.some((l) => /^ok Remote type farfar \(http:\/\/0\.0\.0\.0:\d+\) answers/.test(l)), lines.join('\n'));
-    assert.ok(lines.some((l) => /^ok Remote type farfar: \/r\/__open-artifact\/actions lists 1 action$/.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^ok Remote type farfar: \/r\/__open-artifacts\/actions lists 1 action$/.test(l)), lines.join('\n'));
     assert.ok(lines.some((l) => /^fail Remote type gonegone .* could not be reached/.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^ok Remote type oldfar \(http:\/\/0\.0\.0\.0:\d+\) answers \(\/o\/__open-artifacts\/health 200\)$/.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^ok Remote type oldfar: \/o\/__open-artifacts\/actions lists 1 action$/.test(l)), lines.join('\n'));
     const deny = report.findings.find((f) => f.status === 'warn' && /farfar/.test(f.message));
     assert.match(deny?.message ?? '', /embed\.remote deny.*they open in the link/);
     assert.equal(report.ok, false);
@@ -188,6 +194,7 @@ test('remote types: reachable, actions listed, deny warned with the fallback, un
     host.close();
     rmSync(join(types, 'farfar'), { recursive: true, force: true });
     rmSync(join(types, 'gonegone'), { recursive: true, force: true });
+    rmSync(join(types, 'oldfar'), { recursive: true, force: true });
     stub.close();
   }
   const none = await runDoctor({ checks: REMOTE_CHECKS });

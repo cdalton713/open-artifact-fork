@@ -1,6 +1,6 @@
 import { LoaderCircle, MessageSquare, TriangleAlert, X } from 'lucide-react';
 import { useRef, type ReactElement } from 'react';
-import { Button, IconButton } from '@open-artifact/ui';
+import { Button, IconButton } from '@openartifactsai/ui';
 import { ASK_AGENT_LABEL, PAGE_FIXING_TEXT, PAGE_NEEDS_FIX_TEXT } from '../page/check.ts';
 import { useDismissFocusLanding } from './dismiss-focus.ts';
 

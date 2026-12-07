@@ -5,7 +5,7 @@
  * shapes grow to fit the marked text where there is room, as after typing.
  */
 
-import { autoFitPatchWithRoom, isElementLocked, TEXT_CUT_NOTICE } from '@open-artifact/whiteboard-core';
+import { autoFitPatchWithRoom, isElementLocked, TEXT_CUT_NOTICE } from '@openartifactsai/whiteboard-core';
 import { markDisabledReason, richTextTargets, toggleMarkAcross, type TextMark } from '../elements/mark-across.ts';
 import { updateElements } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';

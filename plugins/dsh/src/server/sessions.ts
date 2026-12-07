@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, relative } from 'node:path';
-import type { SessionModelChoice, SessionModelsResult } from '@open-artifact/protocol';
+import type { SessionModelChoice, SessionModelsResult } from '@openartifactsai/protocol';
 import type { DshModelCatalog, DshModelSelection, DshSessionController, DshWorkspace } from './dsh.ts';
 
 /** The id a model goes by in `session.models` and comes back with in `session.start`: its provider route and its name. */

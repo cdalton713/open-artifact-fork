@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emptyCanvas, type Canvas } from '@open-artifact/design-core';
+import { emptyCanvas, type Canvas } from '@openartifactsai/design-core';
 import { allLoose, inPlaceCentre, joinMessages, joinTargetAt } from '../src/lib/join.ts';
 
 const canvas = (): Canvas => ({

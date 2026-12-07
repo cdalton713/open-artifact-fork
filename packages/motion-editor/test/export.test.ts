@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FILM_SHAPES, playSeconds } from '@open-artifact/motion-core';
-import { ArtifactError } from '@open-artifact/runtime';
+import { FILM_SHAPES, playSeconds } from '@openartifactsai/motion-core';
+import { ArtifactError } from '@openartifactsai/runtime';
 import { HOST_SAVE_MAX_BYTES, SAVE_RETRY_PAUSE_MS, deliveryRoute, saveRefused, saveWithRetry } from '../src/export/deliver.ts';
 import { StageFrameError, StageGoneError } from '../src/engine/frame-errors.ts';
 import { frameFailure } from '../src/export/frame-source.ts';

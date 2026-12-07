@@ -3,7 +3,7 @@ import { areasOfRuleRanges } from './descriptions.ts';
 import { isInSpan } from '../../grid/geometry.ts';
 import { cellValueOf } from '../../model/cell-values.ts';
 import { cellColorsOfFormat, colorScaleCellColors, colorScaleStepAt } from '../cell-colors.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { GivenFormatsLookup, WholeCellFormat } from '../../model/cell-format.ts';
 import type { CellId, FormatsGiven, WorkbookReads } from '../../model/workbook.ts';
 import type { CellPosition } from '../../selection/model.ts';

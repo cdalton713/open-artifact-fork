@@ -5,9 +5,9 @@
 
 import { useRef, type ReactElement } from 'react';
 import { ArrowUpRight, Circle, Image, Minus, Shapes, Square, Video } from 'lucide-react';
-import { Menu, MenuItem, MenuSeparator } from '@open-artifact/ui';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import type { LaidShape } from '@open-artifact/motion-core';
+import { Menu, MenuItem, MenuSeparator } from '@openartifactsai/ui';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import type { LaidShape } from '@openartifactsai/motion-core';
 import { useFloatingTools } from '../timeline/strip-fit.ts';
 import { usePopupSide } from '../transport/placement.ts';
 import { useToolbarPlace } from '../transport/Transport.tsx';

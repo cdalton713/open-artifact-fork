@@ -1,3 +1,4 @@
+import { LEGACY_SCHEME } from './legacy.ts';
 import { onThisComputer } from './offline.ts';
 export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { action: 'open-tab'; id: string } | { action: 'external'; url: string };
 /**
@@ -17,7 +18,7 @@ export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { acti
  * - an http(s) address elsewhere: handed to the system browser;
  * - anything else: blocked.
  *
- * The sites this computer is connected to (`remotes`: Open Artifact servers an artifact is published to) are a list of
+ * The sites this computer is connected to (`remotes`: Open Artifacts servers an artifact is published to) are a list of
  * their own (`setServers`, refreshed with the list), never part of the local allowlist: a local view (the daemon's
  * partition) never loads a site's page, and a site's page is shown only in a view of the servers' partition
  * (`tabs.ts`). In such a view (`decideServer`):
@@ -220,10 +221,13 @@ export function subframeAllowed(address: string, allowlist: OriginAllowlist, fra
 }
 
 
-/** `open-artifact://artifact/<id>`, `/a/<id>` or a bare id → the id. */
+/** The start of an artifact's link, of the scheme or of the one before the rename (`links.ts` takes the whole link). */
+const ARTIFACT_LINK_START = new RegExp(`^(?:open-artifacts|${LEGACY_SCHEME}):\\/\\/artifact\\/([^/?#]+)`);
+
+/** `open-artifacts://artifact/<id>` (or `open-artifact://`, the scheme of before the rename), `/a/<id>` or a bare id → the id. */
 export function artifactIdOf(ref: unknown) {
   const text = String(ref ?? '').trim();
-  const link = /^open-artifact:\/\/artifact\/([^/?#]+)/.exec(text);
+  const link = ARTIFACT_LINK_START.exec(text);
   if (link) return decodeURIComponent(link[1]);
   const shell = /\/a\/([^/?#]+)/.exec(text);
   if (/^https?:\/\//.test(text) && shell) return decodeURIComponent(shell[1]);

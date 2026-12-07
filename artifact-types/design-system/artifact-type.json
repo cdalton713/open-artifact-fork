@@ -13,5 +13,5 @@
     "actions": true
   },
   "detect": ["project/design-system.json"],
-  "openArtifact": { "style": "project", "projectDir": "project", "store": null, "comments": true }
+  "openArtifacts": { "style": "project", "projectDir": "project", "store": null, "comments": true }
 }

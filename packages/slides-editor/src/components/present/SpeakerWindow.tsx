@@ -11,8 +11,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@open-artifact/slides-core';
-import { Button, IconButton, cn } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@openartifactsai/slides-core';
+import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { useDeck } from '../../state/deck.ts';
 import { buildPhases, buildSteps } from '../../services/present.ts';
 import { resolveSrc } from '../../services/session.ts';
@@ -34,7 +34,7 @@ export interface ShowClock {
  * null when the browser blocked it.
  */
 export function openSpeakerPopup(): Window | null {
-  return openPopup({ name: 'open-artifact-slides-speaker', features: 'popup,width=1100,height=720', title: 'Speaker notes', bodyClass: 'm-0 bg-canvas text-fg antialiased' });
+  return openPopup({ name: 'open-artifacts-slides-speaker', features: 'popup,width=1100,height=720', title: 'Speaker notes', bodyClass: 'm-0 bg-canvas text-fg antialiased' });
 }
 
 /** Keeps a pop-up's typefaces in step with the deck, and copies styles the editor adds later (lazy CSS) into it. */
@@ -48,7 +48,7 @@ export function usePopupStyles(popup: Window | null): void {
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
-          if (node instanceof Element && node.matches(COPIED_HEAD) && !node.hasAttribute('data-open-artifact-face')) popup.document.head.appendChild(popup.document.importNode(node, true));
+          if (node instanceof Element && node.matches(COPIED_HEAD) && !node.hasAttribute('data-open-artifacts-face')) popup.document.head.appendChild(popup.document.importNode(node, true));
         }
       }
     });

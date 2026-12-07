@@ -9,7 +9,7 @@
  * they move.
  */
 
-import { LIVE_MESSAGES, hasFlowingArrow } from '@open-artifact/whiteboard-core';
+import { LIVE_MESSAGES, hasFlowingArrow } from '@openartifactsai/whiteboard-core';
 import { ChevronDown, CloudOff, Loader2, Lock, MessageCircle, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MAX_ZOOM, ZOOM_PRESETS, zoomPercent } from '../lib/camera.ts';
@@ -17,8 +17,8 @@ import { modKey } from '../lib/tools.ts';
 import { redo, undo } from '../services/commands.ts';
 import { useShellDraws } from '../services/shell.ts';
 import { fitBoard, fitSelection, goToSection, titledSections } from '../services/navigation.ts';
-import { readOnlyLabel } from '@open-artifact/editor-kit';
-import { useWheelZooms, WheelZoomMenuItem } from '@open-artifact/editor-kit/react';
+import { readOnlyLabel } from '@openartifactsai/editor-kit';
+import { useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { maybeSession } from '../services/session.ts';
 import { zoomStep, zoomTo } from '../services/viewport.ts';
 import { useBoard } from '../state/board.ts';

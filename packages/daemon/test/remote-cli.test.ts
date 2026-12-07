@@ -1,8 +1,8 @@
 /**
- * The `open-artifact` command line against the real host: `remote add` (the browser is not opened; the person approves
+ * The `open-artifacts` command line against the real host: `remote add` (the browser is not opened; the person approves
  * through the host's approval route), `remote list`, `remote status`, `publish` by id and by folder, `unpublish` and
- * `remote remove`. The CLI runs as its own process (`bin/open-artifact.ts`) and finds this process's daemon through
- * the temporary `OPEN_ARTIFACT_HOME` the test helpers set.
+ * `remote remove`. The CLI runs as its own process (`bin/open-artifacts.ts`) and finds this process's daemon through
+ * the temporary `OPEN_ARTIFACTS_HOME` the test helpers set.
  */
 
 import { tempDir, TEST_HOME, until } from './helpers.ts';
@@ -12,17 +12,17 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type DaemonState, type ToolCallResult } from '@open-artifact/protocol';
+import { artifactIdOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import type { UserRecord } from '../../host/src/core/types.ts';
 import { api, readDaemon } from '../src/client.ts';
 import { saveSettings } from '../src/settings.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { startRealHost, type RealHost } from './real-host.ts';
 
-process.env.OPEN_ARTIFACT_LINK_RETRY_MS = '100';
+process.env.OPEN_ARTIFACTS_LINK_RETRY_MS = '100';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
-const caller = { harness: 'dsh', session: 'cli-1', workspace: tempDir('open-artifact-ws-') };
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
+const caller = { harness: 'dsh', session: 'cli-1', workspace: tempDir('open-artifacts-ws-') };
 
 let real: RealHost;
 let ada: UserRecord;
@@ -45,7 +45,7 @@ interface Run {
 function cli(args: string[], onStderr?: (text: string) => void, env: Record<string, string> = {}): Promise<Run> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
-      env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, OPEN_ARTIFACT_BROWSER: 'none', ...env },
+      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -67,7 +67,7 @@ function cli(args: string[], onStderr?: (text: string) => void, env: Record<stri
 const tool = (name: string, args: Record<string, unknown>): Promise<ToolCallResult> => api<ToolCallResult>(state, 'tools.call', { name, arguments: args, caller });
 
 async function whiteboard(title: string): Promise<{ id: string; root: string }> {
-  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title });
+  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const id = artifactIdOf(String(made.url))!;
   return { id, root: daemon.store.require(id).root };
@@ -76,7 +76,7 @@ async function whiteboard(title: string): Promise<{ id: string; root: string }> 
 before(async () => {
   real = await startRealHost();
   ({ user: ada, cookie: adaCookie } = await real.person('Ada', 'ada@example.com'));
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   // The browser: recorded, never really opened.
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: `${shellDir}/no-home`, browse: (url) => (browsed.push(url), true) });
   state = (await readDaemon())!;
@@ -138,7 +138,7 @@ test('remote list and remote status show the signed-in remote', async () => {
 });
 
 /** The refusal's two lines: what was not done, and the sentence an agent acts on. */
-const REFUSED = /is the person's decision, and this command runs inside an agent session \((\S+): (\w+) is set\), so it was not done\.\nAsk the person to .+, or to run `open-artifact .+` in their own terminal\.\n$/;
+const REFUSED = /is the person's decision, and this command runs inside an agent session \((\S+): (\w+) is set\), so it was not done\.\nAsk the person to .+, or to run `open-artifacts .+` in their own terminal\.\n$/;
 
 test('inside an agent session publish, unpublish and the remote changes are refused, with what to do instead', async () => {
   const board = await whiteboard('Agent tried');
@@ -191,8 +191,8 @@ test('agentMayPublish on a remote lets an agent session publish and unpublish th
     run = await cli(['unpublish', board.id], undefined, { CODEX_THREAD_ID: 'thread-7' });
     assert.equal(run.code, 0, run.stderr);
     const log = readFileSync(join(TEST_HOME, 'logs', 'daemon.log'), 'utf8');
-    assert.match(log, new RegExp(`audit: published ${board.id} to cloud, asked by the open-artifact command line inside the agent session codex session thread-7, route artifacts\\.publish`));
-    assert.match(log, new RegExp(`audit: unpublished ${board.id} from cloud, asked by the open-artifact command line inside the agent session codex session thread-7`));
+    assert.match(log, new RegExp(`audit: published ${board.id} to cloud, asked by the open-artifacts command line inside the agent session codex session thread-7, route artifacts\\.publish`));
+    assert.match(log, new RegExp(`audit: unpublished ${board.id} from cloud, asked by the open-artifacts command line inside the agent session codex session thread-7`));
   } finally {
     saveSettings({ remotes: {} });
   }
@@ -202,13 +202,13 @@ test('the only remote cannot stop being the default: clearing it says why and wh
   const run = await cli(['remote', 'default', '--clear']);
   assert.equal(run.code, 1);
   assert.match(run.stderr, /cloud is the only remote, so it is always the default/);
-  assert.match(run.stderr, /open-artifact remote auto off/);
+  assert.match(run.stderr, /open-artifacts remote auto off/);
   const list = await cli(['remote', 'list']);
   assert.match(list.stdout, /	default$/m);
 });
 
 test('a dashboard with live queries published without a terminal goes up without its rows, and says how to add them', async () => {
-  const root = join(tempDir('open-artifact-dash-'), 'sales-and-signups');
+  const root = join(tempDir('open-artifacts-dash-'), 'sales-and-signups');
   cpSync(fileURLToPath(new URL('../../../test-artifacts/data/sales-and-signups', import.meta.url)), root, { recursive: true });
   const id = daemon.store.create({ root, type: 'data', title: 'Sales and signups' }).id;
   // The test's pipes are not a terminal: no question, no rows.
@@ -216,7 +216,7 @@ test('a dashboard with live queries published without a terminal goes up without
   assert.equal(run.code, 0, run.stderr);
   const lines = run.stdout.trim().split('\n');
   assert.equal(lines[0], `Published to cloud: ${real.app}/a/${id}`);
-  assert.match(lines[1] ?? '', new RegExp(`^Its live data was not published: .+\\("Publish its data"\\) or with \`open-artifact publish ${id}\` in their own terminal, which asks\\.$`));
+  assert.match(lines[1] ?? '', new RegExp(`^Its live data was not published: .+\\("Publish its data"\\) or with \`open-artifacts publish ${id}\` in their own terminal, which asks\\.$`));
   assert.notEqual(daemon.store.require(id).dataPublish, true);
   // Publishing it again (already published, no site named) is fine and still leaves the rows out.
   run = await cli(['publish', id]);
@@ -240,16 +240,16 @@ test('publish by id and by folder, unpublish, then remote remove (refused while 
 
   // A folder that holds an artifact the daemon does not know yet (a doc copied in, never adopted) is added, then
   // published; its title is the doc's own name, not the folder's.
-  const loose = join(tempDir('open-artifact-loose-'), 'docs-browser-qa');
+  const loose = join(tempDir('open-artifacts-loose-'), 'docs-browser-qa');
   cpSync(fileURLToPath(new URL('../../../test-artifacts/docs/browser-qa', import.meta.url)), loose, { recursive: true });
   run = await cli(['publish', loose]);
   assert.equal(run.code, 0, run.stderr);
   const added = daemon.store.byRoot(loose);
   assert.ok(added, 'the folder was not added');
-  assert.equal(run.stdout.trim(), `Added ${loose} as open-artifact://artifact/${added.id} (docs, "Docs Browser QA").\nPublished to cloud: ${real.app}/a/${added.id}`);
+  assert.equal(run.stdout.trim(), `Added ${loose} as open-artifacts://artifact/${added.id} (docs, "Docs Browser QA").\nPublished to cloud: ${real.app}/a/${added.id}`);
   assert.equal((await real.host.catalog.getArtifact(added.id))?.title, 'Docs Browser QA');
   // A folder that holds no artifact is refused as before, with how to make it one.
-  const plain = tempDir('open-artifact-plain-');
+  const plain = tempDir('open-artifacts-plain-');
   writeFileSync(join(plain, 'notes.txt'), 'not an artifact');
   run = await cli(['publish', plain]);
   assert.equal(run.code, 1);
@@ -262,7 +262,7 @@ test('publish by id and by folder, unpublish, then remote remove (refused while 
 
   run = await cli(['unpublish', byId.id]);
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, new RegExp(`^Unpublished open-artifact://artifact/${byId.id}; it opens at ${state.url}`));
+  assert.match(run.stdout, new RegExp(`^Unpublished open-artifacts://artifact/${byId.id}; it opens at ${state.url}`));
   assert.ok((await real.host.catalog.getArtifact(byId.id))?.trashedAt);
 
   run = await cli(['remote', 'remove', 'cloud']);

@@ -6,9 +6,9 @@
 
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Check, X } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { isComposingKey } from '@open-artifact/ui';
-import { Card, ChromeButton, ChromeDivider, Tip } from '@open-artifact/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
+import { isComposingKey } from '@openartifactsai/ui';
+import { Card, ChromeButton, ChromeDivider, Tip } from '@openartifactsai/editor-kit/react';
 import { formatScale, parseScaleInput, scaleInRange, stepScale } from '../lib/scale.ts';
 import { undoRedoKey } from '../lib/shortcut-keys.ts';
 import { undo } from '../services/commands.ts';

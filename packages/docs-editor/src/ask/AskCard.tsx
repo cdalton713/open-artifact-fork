@@ -1,6 +1,6 @@
 /** The ask prompts: one under the line where Ask Agent was picked from the @ menu, one docked under an empty doc. */
-import { ChromeButton } from '@open-artifact/editor-kit/react';
-import { isComposingKey } from '@open-artifact/ui';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
+import { isComposingKey } from '@openartifactsai/ui';
 import { ArrowUp, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { useDocs } from '../app/store.ts';
@@ -14,7 +14,7 @@ import { canAskInText, closeAsk, sendAsk } from './actions.ts';
 import { askSpotOf } from './spot.ts';
 import { setDraft, useAsk } from './store.ts';
 
-function useAskOffered(): boolean {
+export function useAskOffered(): boolean {
   useCommentUi(state => state.agent);
   useDocs(state => state.writable);
   useSuggestMode(state => state.suggesting);
@@ -118,7 +118,7 @@ export function EmptyDocAsk(): ReactNode {
     });
   };
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-4" data-testid="ask-dock">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+var(--doc-foot,0px))] z-30 flex justify-center px-4" data-testid="ask-dock">
       <div className="pointer-events-auto flex w-full max-w-[560px] flex-col gap-2">
         <div className={CARD}>
           <AskField entry="empty" field={field} />

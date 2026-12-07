@@ -3,7 +3,7 @@
 //   --help → check (a good artifact passes, a broken one fails) → open → open again reuses the server → an empty
 //   folder is scaffolded → the page and its files load → a save the page makes reaches the disk, a stale one is
 //   refused as a conflict, one from another origin or outside project/ is refused → a request from the page reaches
-//   `wait` → `wait --timeout` ends quietly → upload → status → serve in the foreground → in the Open Artifact Shell
+//   `wait` → `wait --timeout` ends quietly → upload → status → serve in the foreground → in the Open Artifacts Shell
 //   → the page opens in Chrome with no errors and asks no outside host, publishes its view context, follows a change
 //   on disk → a second folder (and the other type) joins the same server → stop.
 //
@@ -134,7 +134,7 @@ export const api = (url, route) => new URL(`_api/${route}`, url).href;
 export async function readFile(url, rel) {
   const res = await fetch(`${api(url, 'file')}?path=${encodeURIComponent(rel)}`);
   assert.equal(res.status, 200, `${rel}: HTTP ${res.status}`);
-  return { text: await res.text(), sha: res.headers.get('x-open-artifact-sha256') ?? res.headers.get('x-sha256') };
+  return { text: await res.text(), sha: res.headers.get('x-open-artifacts-sha256') ?? res.headers.get('x-sha256') };
 }
 
 /** Publish `files` ({path: text}) the way the page does, with `ifMatch` from `matches` ({path: sha}) when given. */
@@ -208,7 +208,7 @@ export function editorSuite(spec) {
     it('--help prints the usage, and an unknown command fails', T, async () => {
       const r = await ctx.cli.run(['--help']);
       assert.equal(r.code, 0, r.stderr);
-      assert.match(r.stdout, /open-artifact-type-server <command>/);
+      assert.match(r.stdout, /open-artifacts-type-server <command>/);
       for (const command of ['open', 'check', 'generate', 'upload', 'list', 'wait', 'context', 'status', 'stop', 'serve']) assert.match(r.stdout, new RegExp(`^  ${command}\\b`, 'm'), `the usage leaves out ${command}`);
       const bad = await ctx.cli.run(['frobnicate']);
       assert.equal(bad.code, 1, bad.stdout);
@@ -407,20 +407,20 @@ export function editorSuite(spec) {
 
     it('serve runs a server in the foreground, for a daemon, and it goes with the process', T, async () => {
       const secret = 'e2e-secret';
-      const served = await ctx.cli.start(['serve', '--type', spec.type, '--port', '0'], { env: { OPEN_ARTIFACT_SECRET: secret } });
+      const served = await ctx.cli.start(['serve', '--type', spec.type, '--port', '0'], { env: { OPEN_ARTIFACTS_SECRET: secret } });
       try {
         const ready = JSON.parse(served.line);
-        assert.equal(ready.openArtifact, 'ready', served.line);
+        assert.equal(ready.openArtifacts, 'ready', served.line);
         assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-        assert.equal(await (await fetch(ready.url)).text(), 'Open Artifact type server\n');
-        assert.equal((await fetch(new URL('__open-artifact/health', ready.url))).status, 401, 'health answers without the secret');
+        assert.equal(await (await fetch(ready.url)).text(), 'Open Artifacts type server\n');
+        assert.equal((await fetch(new URL('__open-artifacts/health', ready.url))).status, 401, 'health answers without the secret');
         const auth = { authorization: `Bearer ${secret}` };
-        const health = await expectStatus(await fetch(new URL('__open-artifact/health', ready.url), { headers: auth }), 200);
-        assert.equal(health.openArtifact, 1);
+        const health = await expectStatus(await fetch(new URL('__open-artifacts/health', ready.url), { headers: auth }), 200);
+        assert.equal(health.openArtifacts, 1);
         assert.deepEqual(health.types, [spec.type]);
-        const opened = await expectStatus(await fetch(new URL('__open-artifact/open', ready.url), { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ root: ctx.root }) }), 200);
+        const opened = await expectStatus(await fetch(new URL('__open-artifacts/open', ready.url), { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ root: ctx.root }) }), 200);
         assert.equal((await fetch(opened.url)).status, 200, 'the page the daemon opened does not answer');
-        const checked = await expectStatus(await fetch(new URL('__open-artifact/actions/check', ready.url), { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ id: opened.id }) }), 200);
+        const checked = await expectStatus(await fetch(new URL('__open-artifacts/actions/check', ready.url), { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ id: opened.id }) }), 200);
         assert.equal(checked.check.problems, 0, JSON.stringify(checked));
         // A foreground server is not the one `open` uses.
         assert.equal(serverRecord(ctx).pid, ctx.pid, 'serve took over the recorded server');
@@ -512,7 +512,7 @@ async function setUp(ctx) {
   ctx.home = path.join(tmpDir(`${spec.type}-state`), 'state');
   ctx.userHome = tmpDir(`${spec.type}-home`);
   ctx.downloads = path.join(ctx.userHome, 'Downloads');
-  ctx.cli = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: ctx.home, HOME: ctx.userHome, OPEN_ARTIFACT_USER: 'E2E' });
+  ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: ctx.home, HOME: ctx.userHome, OPEN_ARTIFACTS_USER: 'E2E' });
   ctx.root = path.join(tmpDir(`${spec.type}-root`), 'artifact');
   fs.mkdirSync(ctx.root);
   await spec.make(ctx, ctx.root);
@@ -606,16 +606,16 @@ function agentCases(ctx) {
 }
 
 /**
- * In the Open Artifact Shell (a page that frames the editor, `open --shell <origin>` puts `open_artifact_shell` in its address),
+ * In the Open Artifacts Shell (a page that frames the editor, `open --shell <origin>` puts `open_artifacts_shell` in its address),
  * the page reports to the Shell (`chrome_report`), answers its hello and commands, and says it applies file changes
  * itself, so the Shell never reloads the frame under the viewer.
  */
 function shellCase(ctx) {
-  it('in the Open Artifact Shell the page reports its state and takes the Shell’s messages', { timeout: 120000, skip: chromeSkip() }, async () => {
+  it('in the Open Artifacts Shell the page reports its state and takes the Shell’s messages', { timeout: 120000, skip: chromeSkip() }, async () => {
     const { root } = await ctx.openNew('shell');
     const out = await ctx.cli.json(['open', root, '--shell', ctx.origin, '--json']);
-    assert.equal(new URL(out.url).searchParams.get('open_artifact_shell'), ctx.origin);
-    assert.equal(new URL(out.page_url).search, '', 'the page address without the Shell carries open_artifact_shell');
+    assert.equal(new URL(out.url).searchParams.get('open_artifacts_shell'), ctx.origin);
+    assert.equal(new URL(out.page_url).search, '', 'the page address without the Shell carries open_artifacts_shell');
     let page;
     try {
       // The server's own root (plain text, no CSP) stands in for the Shell's page, on the same origin.
@@ -629,7 +629,7 @@ function shellCase(ctx) {
         f.style.cssText = 'border:0;width:1200px;height:800px';
         document.body.append(f);
       })()`);
-      const reports = `window.__messages.filter(m => m?.openArtifact === 'chrome_report')`;
+      const reports = `window.__messages.filter(m => m?.openArtifacts === 'chrome_report')`;
       assert.ok(await page.waitFor(`${reports}.length > 0`, 20000), 'the page sent the Shell no report');
       const first = await page.evaluate(`${reports}[0]`);
       assert.equal(typeof first.protocol, 'number', JSON.stringify(first));
@@ -637,10 +637,10 @@ function shellCase(ctx) {
       assert.equal(first.report.agent?.available, false, JSON.stringify(first));
       const post = message => page.evaluate(`document.querySelector('iframe').contentWindow.postMessage(${JSON.stringify(message)}, location.origin)`);
       const count = await page.evaluate(`${reports}.length`);
-      await post({ openArtifact: 'chrome_hello' });
+      await post({ openArtifacts: 'chrome_hello' });
       assert.ok(await page.waitFor(`${reports}.length > ${count}`, 5000), 'the page did not answer chrome_hello');
-      await post({ openArtifact: 'chrome_cmd', cmd: 'exports', id: 7 });
-      assert.ok(await page.waitFor(`window.__messages.some(m => m?.openArtifact === 'chrome_exports' && m.id === 7 && Array.isArray(m.items))`, 5000), 'the page did not answer the exports command');
+      await post({ openArtifacts: 'chrome_cmd', cmd: 'exports', id: 7 });
+      assert.ok(await page.waitFor(`window.__messages.some(m => m?.openArtifacts === 'chrome_exports' && m.id === 7 && Array.isArray(m.items))`, 5000), 'the page did not answer the exports command');
       if (ctx.spec.type === 'design') {
         // The page declares its exports; the Shell draws them in its Export tab and sends export_format back.
         const last = await page.evaluate(`${reports}.at(-1).report`);
@@ -648,15 +648,15 @@ function shellCase(ctx) {
         assert.deepEqual(last.formats.find(f => f.format === 'pdf').variants.map(v => v.id), ['current', 'all'], JSON.stringify(last));
         // Nothing is selected, so "Selected artboard" is not offered now; an unknown format never is.
         for (const [request, format, variant] of [['e2eSelectedArtboard01', 'pdf', 'current'], ['e2eUnknownFormat0001', 'pptx', undefined]]) {
-          await post({ openArtifact: 'chrome_cmd', cmd: 'export_format', request, format, ...(variant ? { variant } : {}) });
+          await post({ openArtifacts: 'chrome_cmd', cmd: 'export_format', request, format, ...(variant ? { variant } : {}) });
           assert.ok(
-            await page.waitFor(`window.__messages.some(m => m?.openArtifact === 'chrome_export' && m.request === ${JSON.stringify(request)} && m.state === 'unsupported')`, 5000),
-            `${format}:${variant} was not answered unsupported: ${JSON.stringify(await page.evaluate(`window.__messages.filter(m => m?.openArtifact === 'chrome_export')`))}`,
+            await page.waitFor(`window.__messages.some(m => m?.openArtifacts === 'chrome_export' && m.request === ${JSON.stringify(request)} && m.state === 'unsupported')`, 5000),
+            `${format}:${variant} was not answered unsupported: ${JSON.stringify(await page.evaluate(`window.__messages.filter(m => m?.openArtifacts === 'chrome_export')`))}`,
           );
         }
       }
-      await post({ openArtifact: 'files_changed', paths: ['project/x'] });
-      assert.ok(await page.waitFor(`window.__messages.some(m => m?.openArtifact === 'files_changed_ok')`, 5000), 'the page did not take the file change itself');
+      await post({ openArtifacts: 'files_changed', paths: ['project/x'] });
+      assert.ok(await page.waitFor(`window.__messages.some(m => m?.openArtifacts === 'files_changed_ok')`, 5000), 'the page did not take the file change itself');
       // An agent that starts waiting shows in the Shell's header.
       const w = await startWait(ctx, root, 30);
       try {
@@ -667,7 +667,7 @@ function shellCase(ctx) {
       }
       // Messages from another origin are not taken.
       const before = await page.evaluate(`${reports}.length`);
-      await page.evaluate(`document.querySelector('iframe').contentWindow.postMessage({ openArtifact: 'chrome_hello' }, '*')`);
+      await page.evaluate(`document.querySelector('iframe').contentWindow.postMessage({ openArtifacts: 'chrome_hello' }, '*')`);
       // The stand-in Shell page is the server's plain-text root, which has no favicon.
       assert.deepEqual(page.problems.filter(p => !p.endsWith('/favicon.ico')), [], 'problems in the framed page');
       assert.ok((await page.evaluate(`${reports}.length`)) > before, 'the page ignored a same-origin hello');

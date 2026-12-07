@@ -13,6 +13,8 @@
   --oa-page-hover-bg: #f1f1f1;
   --oa-page-accent: #2f5fe0;
   --oa-page-danger: #d1373b;
+  --oa-page-success: #1d8a3a;
+  --oa-page-warning: #b7791f;
   --oa-page-border-strong: #cfcfcf;
   --oa-page-border: #e2e2e2;
   --oa-page-border-floating: rgba(0, 0, 0, 0.14);
@@ -43,8 +45,6 @@
   --warn: #b7791f;
   --notice-bg: #fff6e0;
   --notice-text: #5a4a12;
-  --segment-bg: #ededed;
-  --segment-on: #ffffff;
   --switch-off: #b9b9b9;
   --dark-button: #1a1a1a;
   --dark-button-text: #ffffff;
@@ -61,6 +61,8 @@
   --oa-page-hover-bg: #2a2a2c;
   --oa-page-accent: #5b84f0;
   --oa-page-danger: #f06a6e;
+  --oa-page-success: #3fb760;
+  --oa-page-warning: #e0a84a;
   --oa-page-border-strong: #4a4a4c;
   --oa-page-border: #333335;
   --oa-page-border-floating: rgba(255, 255, 255, 0.14);
@@ -89,8 +91,6 @@
   --warn: #e0a84a;
   --notice-bg: #3a3220;
   --notice-text: #e8d9a8;
-  --segment-bg: #1c1c1e;
-  --segment-on: #48484a;
   --switch-off: #5a5a5c;
   --dark-button: #ececea;
   --dark-button-text: #1c1c1e;
@@ -109,9 +109,19 @@ body,
 body {
   background: var(--oa-page-bg);
   color: var(--oa-page-text-primary);
-  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', system-ui, sans-serif;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+/*
+ * Windows draws classic scroll bars (arrow buttons, a wide grey gutter) where macOS lays thin ones over the page: thin
+ * ones in the look's colours here too. No specificity, so a list that hides its bar (`scrollbar-width: none`) still does.
+ */
+:where(:root[data-platform='win32']) {
+  scrollbar-color: color-mix(in srgb, var(--oa-page-text-secondary) 40%, transparent) transparent;
+}
+:where(:root[data-platform='win32'] *) {
+  scrollbar-width: thin;
 }
 button {
   font: inherit;
@@ -267,6 +277,12 @@ button.section-head {
 }
 :root[data-theme='dark'] .artifact-row .type-glyph {
   color: var(--oa-tint);
+}
+/* A pinned library folder: the folder glyph, in the labels' quieter colour (it is not an artifact of a type). */
+.folder-row .folder-glyph {
+  color: var(--side-label);
+  display: flex;
+  flex: none;
 }
 .row-title {
   min-width: 0;
@@ -629,6 +645,12 @@ button.section-head {
 .service-dot[data-state='failed'] {
   background: var(--oa-page-danger);
 }
+/* Settings → Service & updates: the service's dot before its line. */
+.settings-service-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 
 /* ---- the service panel ---- */
 .service-panel {
@@ -790,7 +812,7 @@ button.section-head {
   min-width: 0;
 }
 
-/* ---- the settings dialog ---- */
+/* ---- the dialogs' frame (the update window, the servers switcher's rows) ---- */
 .settings-dialog {
   width: min(720px, 100%);
   max-height: 100%;
@@ -817,65 +839,11 @@ button.section-head {
 .settings-head .button-primary {
   height: 32px;
 }
-.settings-body {
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.settings-section + .settings-section {
-  padding-top: 16px;
-  border-top: 1px solid var(--oa-page-border);
-}
-.settings-section h3 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--oa-page-text-tertiary);
-}
 .settings-row {
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: 14px;
-}
-.segmented {
-  display: flex;
-  padding: 2px;
-  border-radius: 9px;
-  background: var(--segment-bg);
-}
-.segmented button {
-  height: 28px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  font-size: 13px;
-  cursor: default;
-}
-.segmented button[aria-checked='true'] {
-  background: var(--segment-on);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.1);
-}
-.segmented button:disabled {
-  opacity: 0.55;
-}
-.select {
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--oa-page-border-strong);
-  border-radius: 8px;
-  background: var(--dialog-bg);
-  font: inherit;
-  font-size: 13px;
-  color: var(--oa-page-text-primary);
 }
 .switch {
   position: relative;
@@ -909,7 +877,7 @@ button.section-head {
   opacity: 0.6;
 }
 
-/* The sidebar's right-click menu on an artifact row: Open, Show in Finder, Move To…. It stays inside the sidebar
+/* The sidebar's right-click menu on an artifact row: Open, Show in Finder, Move files to…. It stays inside the sidebar
    (an artifact's view is drawn over anything past it). */
 .row-menu {
   position: fixed;
@@ -1262,4 +1230,498 @@ button.section-head {
   max-height: 180px;
   overflow: auto;
   font-size: 12px;
+}
+
+/* The sidebar's Agent apps: a dot while a plugin in an agent app or a copy of the skill can be updated. */
+.nav-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--oa-page-accent);
+}
+
+/* The Agent apps page (AgentApps.tsx): the library page's heading and width, the settings view's own blocks. */
+.agents-page-heading {
+  margin-bottom: 4px;
+}
+/* The title takes the keyboard when the page opens, as a folder's title does: no ring. */
+.agents-page-heading h1:focus {
+  outline: none;
+}
+.agents-page-sub {
+  margin: 0 0 24px;
+  color: var(--oa-page-text-tertiary);
+  font-size: 14px;
+  line-height: 20px;
+}
+.agents-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.agents-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+.agents-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.agents-node .oa-set-btn {
+  height: 22px;
+  padding: 0 6px;
+}
+.agents-more {
+  width: 28px;
+  height: 28px;
+}
+.agents-menu-item[data-danger='true'] {
+  color: var(--oa-page-danger);
+}
+.agents-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+.agents-toggle:focus-visible {
+  outline: var(--oa-page-focus-ring-width) solid var(--oa-page-focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.agents-chevron {
+  transform: rotate(-90deg);
+  transition: transform 0.15s;
+}
+.agents-toggle[aria-expanded='true'] .agents-chevron {
+  transform: none;
+}
+.agents-target {
+  width: 260px;
+  max-width: 100%;
+}
+.agents-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-snippet {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 160px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--oa-page-hover-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre;
+  user-select: text;
+}
+/* Where an app or a copy is: a pill beside its name, coloured by what it asks for (or what is under way on it). */
+.agents-badge {
+  --agents-tone: var(--oa-page-text-tertiary);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agents-tone) 12%, transparent);
+  color: var(--agents-tone);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  user-select: none;
+}
+.agents-badge[data-tone='success'] {
+  --agents-tone: var(--oa-set-success);
+}
+.agents-badge[data-tone='warning'] {
+  --agents-tone: var(--oa-set-warning);
+}
+.agents-badge[data-tone='danger'] {
+  --agents-tone: var(--oa-page-danger);
+}
+.agents-badge[data-tone='info'],
+.agents-badge[data-tone='busy'] {
+  --agents-tone: var(--oa-page-accent);
+}
+.agents-badge[data-tone='neutral'] {
+  background: var(--oa-page-hover-bg);
+}
+.agents-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agents-badge[data-tone='neutral'] .agents-badge-dot {
+  width: 5px;
+  height: 5px;
+  background: none;
+  box-shadow: inset 0 0 0 1.2px currentColor;
+}
+.agents-badge .oa-spinner {
+  width: 9px;
+  height: 9px;
+  border-width: 1.3px;
+}
+/* Update (and Migrate) is orange, like the "Update available" badge beside it, so it is told from Install's blue at a
+   glance. A deeper orange than the badge's amber, so white text on it reads as well as on the blue (4.5:1 light). */
+.agents-page {
+  --agents-update-bg: #c2570c;
+}
+:root[data-theme='dark'] .agents-page {
+  --agents-update-bg: #cf6d17;
+}
+.agents-page .agents-row .oa-set-btn[data-variant='primary'][data-tone='warning']:not(:disabled) {
+  background: var(--agents-update-bg);
+  color: #fff;
+}
+/* A row and what is said under it; a thin bar runs along its foot while something is under way on it. */
+.agents-item {
+  position: relative;
+  min-width: 0;
+}
+.agents-item > .agents-result {
+  margin: -2px 16px 12px;
+}
+.agents-item:has(> .agents-place) > .agents-result {
+  margin-left: 30px;
+}
+.agents-progress {
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--oa-page-accent) 14%, transparent);
+}
+.agents-progress span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 32%;
+  border-radius: 2px;
+  background: var(--oa-page-accent);
+  animation: agents-progress 1.3s ease-in-out infinite;
+}
+@keyframes agents-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-progress span {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+.agents-heading-note {
+  padding: 12px 16px;
+}
+/* How an action went: green when done, red when not, with a mark, the words, and Close. */
+.agents-result {
+  --agents-tone: var(--oa-set-success);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 8px 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--agents-tone) 9%, transparent);
+}
+.agents-result[data-ok='false'] {
+  --agents-tone: var(--oa-page-danger);
+}
+.agents-result[data-ok='false']:has(> .agents-result-head .oa-set-note[data-tone='warning']) {
+  --agents-tone: var(--oa-set-warning);
+}
+.agents-result-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.agents-result-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--agents-tone);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.agents-result .oa-set-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.agents-dismiss {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  color: var(--oa-page-text-tertiary);
+}
+.agents-result .agents-next,
+.agents-result .agents-failed-step,
+.agents-result .agents-batch {
+  margin-left: 24px;
+}
+.agents-copy svg {
+  margin-right: 4px;
+}
+.agents-copy[data-copied='true'] {
+  color: var(--oa-set-success);
+}
+.agents-next {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--oa-page-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-failed-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.agents-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+}
+.agents-command .oa-set-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-command .oa-set-btn {
+  height: 24px;
+  padding: 0 6px;
+}
+.agents-tail summary {
+  color: var(--oa-page-text-tertiary);
+  font-size: 12px;
+  cursor: default;
+}
+.agents-tail pre {
+  max-height: 200px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--oa-page-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agents-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 0;
+  padding-left: 22px;
+  overflow-y: auto;
+  color: var(--oa-page-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.agents-prepare {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.agents-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.agents-form .oa-set-select {
+  width: 100%;
+}
+/* The folders linked to a project's copy: a check for each, then a field to add another. */
+.agents-links {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agents-links legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.agents-checks {
+  display: flex;
+  flex-direction: column;
+  border: 0.5px solid var(--oa-page-border);
+  border-radius: 8px;
+}
+.agents-checks:empty {
+  display: none;
+}
+.agents-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
+  color: var(--oa-page-text-primary);
+  font-size: 13px;
+}
+.agents-check + .agents-check {
+  border-top: 0.5px solid var(--oa-page-border);
+}
+.agents-check input[type='checkbox'] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--oa-page-accent);
+}
+.agents-check .agents-path {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.agents-check-owner {
+  color: var(--oa-page-text-tertiary);
+  font-size: 12px;
+}
+.agents-check .agents-dismiss {
+  margin-left: auto;
+}
+.agents-add-dir {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.agents-add-dir .oa-set-input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+/* The MCP server entry: what it is for, its format, where it goes, and the entry with Copy at its corner. */
+.agents-mcp-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+.agents-mcp-body > .oa-set-segmented {
+  align-self: flex-start;
+}
+.agents-mcp-body .oa-set-hint {
+  margin: 0;
+}
+.agents-mcp-hint {
+  color: var(--oa-page-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-mcp-snippet {
+  position: relative;
+  min-width: 0;
+}
+.agents-mcp-snippet .agents-snippet {
+  max-height: 240px;
+  margin: 0;
+  padding: 10px 92px 10px 12px;
+  font-size: 11.5px;
+  line-height: 17px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.agents-mcp-snippet .agents-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--oa-page-bg);
+}
+.agents-group-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.agents-group-action .oa-set-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The skill's places: a heading row for the global folders and one for the projects, each place under it. */
+.agents-subhead .oa-set-label {
+  font-weight: 600;
+}
+.agents-place .oa-set-row-text {
+  padding-left: 14px;
+}
+.agents-place .oa-set-row-control {
+  flex: none;
+}
+.agents-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 19px;
+}
+.agents-batch li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.agents-batch-said {
+  color: var(--oa-page-text-secondary);
+}
+.agents-batch-said[data-tone='danger'] {
+  color: var(--oa-page-danger);
 }

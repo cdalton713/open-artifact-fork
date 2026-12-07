@@ -1,5 +1,5 @@
-// Where the owner's export goes, on a real daemon (`open-artifact daemon run`, from source, a temporary
-// OPEN_ARTIFACT_HOME and HOME on a free port) with the built Slides type, in Chrome: the Shell's Export tab, the same
+// Where the owner's export goes, on a real daemon (`open-artifacts daemon run`, from source, a temporary
+// OPEN_ARTIFACTS_HOME and HOME on a free port) with the built Slides type, in Chrome: the Shell's Export tab, the same
 // row, twice.
 //
 // 0.19.1 saved every export in the Downloads folder of the computer that runs the daemon. Right for the person at that
@@ -10,7 +10,7 @@
 //      downloads nothing.
 //  (b) A browser that says it runs on another system (so it cannot be on that computer): the same row gives the
 //      browser's own download, and nothing more lands in the computer's folder.
-//  (c) The daemon told `OPEN_ARTIFACT_DOWNLOADS=browser`: the browser downloads on the daemon's own system too (for
+//  (c) The daemon told `OPEN_ARTIFACTS_DOWNLOADS=browser`: the browser downloads on the daemon's own system too (for
 //      the same system on both ends of a tunnel, where nothing tells the two apart).
 //
 import assert from 'node:assert/strict';
@@ -19,14 +19,14 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { filesIn, kindOf, nextDownload, noDownload } from './lib/downloads.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** A browser on a system the daemon's computer is not: Windows, or a Mac when the daemon runs on Windows. */
@@ -72,17 +72,17 @@ async function start(name, extraEnv = {}) {
     ...process.env,
     HOME: userHome,
     USERPROFILE: userHome,
-    OPEN_ARTIFACT_HOME: ctx.home,
-    OPEN_ARTIFACT_USER_TYPES: user,
-    OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-    OPEN_ARTIFACT_BROWSER: 'none',
-    OPEN_ARTIFACT_IDLE_MS: '0',
+    OPEN_ARTIFACTS_HOME: ctx.home,
+    OPEN_ARTIFACTS_USER_TYPES: user,
+    OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+    OPEN_ARTIFACTS_BROWSER: 'none',
+    OPEN_ARTIFACTS_IDLE_MS: '0',
     // A computer with a screen, on a CI machine without one too: (a) and (c) are the person at the computer.
     DISPLAY: process.env.DISPLAY || ':0',
     ...extraEnv,
   };
-  for (const key of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete env[key];
-  if (!('OPEN_ARTIFACT_DOWNLOADS' in extraEnv)) delete env.OPEN_ARTIFACT_DOWNLOADS;
+  for (const key of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete env[key];
+  if (!('OPEN_ARTIFACTS_DOWNLOADS' in extraEnv)) delete env.OPEN_ARTIFACTS_DOWNLOADS;
   const port = await freePort();
   assert.notEqual(port, 4800);
   ctx.daemonOut = '';
@@ -102,7 +102,7 @@ async function start(name, extraEnv = {}) {
     assert.equal(result.error, undefined, `${args.action}: ${JSON.stringify(result.error)}`);
     return result;
   };
-  const made = await call({ action: 'publish', type_url: 'open-artifact://type/slides', title: 'Away deck', open: 'never' });
+  const made = await call({ action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Away deck', open: 'never' });
   ctx.viewUrl = (await call({ action: 'open', url: made.url })).view_url;
   const deckFile = path.join(made.root, 'project', 'deck.json');
   assert.ok(await until(() => fs.existsSync(deckFile), 15000), 'the server scaffolds the deck');
@@ -123,7 +123,7 @@ async function start(name, extraEnv = {}) {
 /** Opens the deck's Shell and starts "Current slide as image" from its Export tab. */
 async function exportImage(browser, viewUrl, userAgent) {
   const page = await browser.load(viewUrl, { ready: "document.querySelector('iframe')", ...(userAgent ? { userAgent } : {}) });
-  assert.ok(await until(() => framed(page, `document.querySelector('[data-open-artifact-mode="edit"] h1') ? true : undefined`), 20000), 'the slide did not show');
+  assert.ok(await until(() => framed(page, `document.querySelector('[data-open-artifacts-mode="edit"] h1') ? true : undefined`), 20000), 'the slide did not show');
   await page.evaluate(`document.querySelector('header button[aria-label="Share"]').click()`);
   const exportTab = `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Export')`;
   assert.ok(await page.waitFor(exportTab, 4000), await page.evaluate('document.body.innerText'));
@@ -182,8 +182,8 @@ describe("where the owner's export goes: the computer's folder, or the browser a
     }
   });
 
-  it('(c) OPEN_ARTIFACT_DOWNLOADS=browser: the browser downloads on the same system too', T, async () => {
-    ctx.told = await start('told', { OPEN_ARTIFACT_DOWNLOADS: 'browser' });
+  it('(c) OPEN_ARTIFACTS_DOWNLOADS=browser: the browser downloads on the same system too', T, async () => {
+    ctx.told = await start('told', { OPEN_ARTIFACTS_DOWNLOADS: 'browser' });
     const page = await exportImage(ctx.browser, ctx.told.viewUrl);
     try {
       const file = await nextDownload(ctx.dl, ctx.seen, 30000);

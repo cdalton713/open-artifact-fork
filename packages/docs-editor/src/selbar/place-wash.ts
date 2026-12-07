@@ -1,5 +1,5 @@
 /** Opening a link to words in a block washes the words, and outlines their block, for a moment. */
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import { type EditorState, Plugin, PluginKey } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { rangeOfIds } from '../comments/anchor-map.ts';

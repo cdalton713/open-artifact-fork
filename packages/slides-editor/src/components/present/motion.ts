@@ -8,14 +8,14 @@
  */
 
 import { useLayoutEffect, useMemo, type RefObject } from 'react';
-import type { Slide, SlideNode } from '@open-artifact/slides-core';
+import type { Slide, SlideNode } from '@openartifactsai/slides-core';
 import { currentSourceDeck } from '../../state/deck.ts';
 import { BUILD_MS } from '../../render/css.ts';
 import { elementMotion, readMotionRules } from '../../services/motion.ts';
 import { countUp } from '../../services/count-player.ts';
 import { prefersReducedMotion } from './transitions.ts';
 
-const DECK_STYLE_ID = 'open-artifact-deck-motion';
+const DECK_STYLE_ID = 'open-artifacts-deck-motion';
 
 let readRules: { rules: readonly string[]; read: ReturnType<typeof readMotionRules> } | undefined;
 
@@ -37,13 +37,13 @@ function deckMotion(doc: Document): ReturnType<typeof readMotionRules> {
 /** The drawn elements of a slide's nodes by origin (0: the slide itself). */
 function elementsByOrigin(box: HTMLElement, slide: Slide): Map<number, { element: HTMLElement; node?: SlideNode }> {
   const out = new Map<number, { element: HTMLElement; node?: SlideNode }>();
-  const root = box.querySelector<HTMLElement>('[data-open-artifact-slide]');
+  const root = box.querySelector<HTMLElement>('[data-open-artifacts-slide]');
   if (root) out.set(0, { element: root });
   const walk = (nodes: readonly SlideNode[], path: number[]): void => {
     nodes.forEach((node, i) => {
       const here = [...path, i];
       if (node.origin !== undefined) {
-        const element = box.querySelector<HTMLElement>(`[data-open-artifact-path="${here.join('.')}"]`);
+        const element = box.querySelector<HTMLElement>(`[data-open-artifacts-path="${here.join('.')}"]`);
         if (element) out.set(node.origin, { element, node });
       }
       const children = (node as { children?: unknown }).children;
@@ -70,7 +70,7 @@ export function useSlideMotion(box: RefObject<HTMLElement | null>, slide: Slide,
     const elements = elementsByOrigin(container, slide);
     const stops: Array<() => void> = [];
     let entranceCss = '';
-    const prefix = `open-artifact-start-${Math.random().toString(36).slice(2, 8)}`;
+    const prefix = `open-artifacts-start-${Math.random().toString(36).slice(2, 8)}`;
     const origins = new Set([...Object.keys(motion.elements), ...Object.keys(motion.starting)].map(Number));
     for (const origin of origins) {
       const found = elements.get(origin);

@@ -6,7 +6,7 @@
  */
 
 /** Marks a keyboard target of comment mode. */
-export const COMMENT_TARGET = 'data-open-artifact-comment-target';
+export const COMMENT_TARGET = 'data-open-artifacts-comment-target';
 
 /** How far in from an element's top-right corner a keyboard comment is placed, at most. */
 const POINT_INSET = 16;

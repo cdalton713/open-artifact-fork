@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { after, describe, it, mock } from 'node:test';
-import { type AgentRequest } from '@open-artifact/runtime/capabilities';
-import { engineOf, isObject, type Json, SheetRefusalError, type SheetFrame, tableFileOf } from '@open-artifact/sheets-core';
-import { sheetsEngine } from '@open-artifact/wasm-sheets/node';
+import { type AgentRequest } from '@openartifactsai/runtime/capabilities';
+import { engineOf, isObject, type Json, SheetRefusalError, type SheetFrame, tableFileOf } from '@openartifactsai/sheets-core';
+import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import { runSheetsCommand } from '../src/sheets/cli.ts';
 import { REFRESH_WAIT_MS, SHEET_DIR, SheetStore, type Viewer } from '../src/sheets/store.ts';
 

@@ -6,10 +6,10 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { DEFAULT_DASHBOARD_TITLE } from '@open-artifact/data-core';
+import { DEFAULT_DASHBOARD_TITLE } from '@openartifactsai/data-core';
 import { LoaderCircle } from 'lucide-react';
-import { Announcer } from '@open-artifact/editor-kit/react';
-import { EmptyState } from '@open-artifact/ui';
+import { Announcer } from '@openartifactsai/editor-kit/react';
+import { EmptyState } from '@openartifactsai/ui';
 import { AskBox } from './ask/AskBox.tsx';
 import { SourcesNotice } from './data/SourcesNotice.tsx';
 import { maybeDataEngine } from './data/engine.ts';

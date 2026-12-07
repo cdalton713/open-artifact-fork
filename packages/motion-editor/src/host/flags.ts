@@ -1,7 +1,7 @@
-import { readVideoFlags, type VideoFlags } from '@open-artifact/motion-core';
+import { readVideoFlags, type VideoFlags } from '@openartifactsai/motion-core';
 
 /** Where a developer turns a feature off in this browser: `{"movExport": false}`. */
-export const VIDEO_FLAGS_STORAGE_KEY = 'open-artifact.video.flags';
+export const VIDEO_FLAGS_STORAGE_KEY = 'open-artifacts.video.flags';
 
 function storedFlags(): string | null {
   try {

@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CaretInEntryPlaced } from '../editor/entry-boxes.ts';
 import type { GridPoint } from '../grid/geometry.ts';
 import type { KeyStep } from '../keys/key-acts.ts';

@@ -5,8 +5,8 @@
  * other cards keep their stills. Pure.
  */
 
-import { sceneIdOfModule } from '@open-artifact/motion-core';
-import type { StageFilm } from '@open-artifact/motion-stage';
+import { sceneIdOfModule } from '@openartifactsai/motion-core';
+import type { StageFilm } from '@openartifactsai/motion-stage';
 
 /** FNV-1a over the text, as eight hex digits. */
 export function hashText(text: string): string {

@@ -1,8 +1,9 @@
 /**
  * The release notes: CHANGELOG.md read into releases, for the page's "What's new" and its changelog. A host's server
- * reads its copy (the DSH plugin's: plugins/dsh/src/server/changelog.ts; Open Artifact Desktop's main process:
- * apps/desktop/src/changelog.ts) and answers with them, asking the web ({@link fetchReleaseNotes}) for a release it
- * has no copy of; the page draws them (src/changelog.tsx). No Node or DOM code here.
+ * reads its copy (the DSH plugin's: plugins/dsh/src/server/changelog.ts; Open Artifacts Desktop's main process:
+ * apps/desktop/src/changelog.ts; the daemon's library page: packages/daemon/src/changelog.ts) and answers with them,
+ * asking the web ({@link fetchReleaseNotes}) for a release it has no copy of; the page draws them (src/changelog.tsx).
+ * No Node or DOM code here.
  *
  * CHANGELOG.md is written by hand to one form (AGENTS.md, Releasing):
  *
@@ -106,7 +107,7 @@ const LOOKUP_MS = 8_000;
 
 /** Where the repository keeps a release's CHANGELOG.md, by its `v<version>` tag: a CDN's copy, then GitHub's own. */
 export function repositoryChangelogSources(version: string): string[] {
-  return [`https://cdn.jsdelivr.net/gh/JimLiu/open-artifact@v${version}/CHANGELOG.md`, `https://raw.githubusercontent.com/JimLiu/open-artifact/v${version}/CHANGELOG.md`];
+  return [`https://cdn.jsdelivr.net/gh/openartifactsai/open-artifacts@v${version}/CHANGELOG.md`, `https://raw.githubusercontent.com/openartifactsai/open-artifacts/v${version}/CHANGELOG.md`];
 }
 
 /**

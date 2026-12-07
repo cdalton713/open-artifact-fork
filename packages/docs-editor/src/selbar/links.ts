@@ -1,5 +1,5 @@
 /** The link box's state, and what opening, following, copying, setting and removing a link does. */
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
 import { create } from 'zustand';

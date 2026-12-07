@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -269,12 +270,55 @@ describe('MCP client over Streamable HTTP', () => {
   });
 });
 
+/** Runs `run` with `dir` as the person's home folder (`os.homedir()`: `HOME`, `USERPROFILE` on Windows). */
+function withUserHome<T>(dir: string, run: () => T): T {
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = dir;
+  process.env.USERPROFILE = dir;
+  try {
+    return run();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 describe('connectors.json', () => {
   it('lives beside settings.json, or where the environment says', () => {
     // Absolute paths of this computer (on Windows, /tmp/oa is D:\tmp\oa).
-    assert.equal(connectorsFile({ OPEN_ARTIFACT_HOME: '/tmp/oa' }), join(resolve('/tmp/oa'), 'connectors.json'));
-    assert.equal(connectorsFile({ OPEN_ARTIFACT_CONNECTORS: '/etc/c.json', OPEN_ARTIFACT_HOME: '/tmp/oa' }), resolve('/etc/c.json'));
-    assert.match(connectorsFile({}), /[\\/]\.agents[\\/]open-artifact[\\/]connectors\.json$/);
+    assert.equal(connectorsFile({ OPEN_ARTIFACTS_HOME: '/tmp/oa' }), join(resolve('/tmp/oa'), 'connectors.json'));
+    assert.equal(connectorsFile({ OPEN_ARTIFACTS_CONNECTORS: '/etc/c.json', OPEN_ARTIFACTS_HOME: '/tmp/oa' }), resolve('/etc/c.json'));
+    const user = mkdtempSync(join(tmpdir(), 'oa-connectors-home-'));
+    try {
+      withUserHome(user, () => assert.equal(connectorsFile({}), join(user, '.agents', 'open-artifacts', 'connectors.json')));
+    } finally {
+      rmSync(user, { recursive: true, force: true });
+    }
+  });
+
+  it('reads the names from before 0.23: the variables, and the old home while it is a folder', () => {
+    assert.equal(connectorsFile({ OPEN_ARTIFACT_HOME: '/tmp/old' }), join(resolve('/tmp/old'), 'connectors.json'));
+    assert.equal(connectorsFile({ OPEN_ARTIFACT_CONNECTORS: '/etc/old.json', OPEN_ARTIFACTS_HOME: '/tmp/oa' }), resolve('/etc/old.json'));
+    assert.equal(connectorsFile({ OPEN_ARTIFACTS_HOME: '/tmp/oa', OPEN_ARTIFACT_HOME: '/tmp/old' }), join(resolve('/tmp/oa'), 'connectors.json'));
+    const user = mkdtempSync(join(tmpdir(), 'oa-connectors-legacy-'));
+    try {
+      const legacy = join(user, '.agents', 'open-artifact');
+      const current = join(user, '.agents', 'open-artifacts');
+      mkdirSync(legacy, { recursive: true });
+      // A daemon that has not moved the old home (or keeps it, both being there) uses it.
+      withUserHome(user, () => assert.equal(connectorsFile({}), join(legacy, 'connectors.json')));
+      mkdirSync(current);
+      withUserHome(user, () => assert.equal(connectorsFile({}), join(legacy, 'connectors.json')));
+      // Moved: the old place is a link to the new home.
+      rmSync(current, { recursive: true });
+      renameSync(legacy, current);
+      symlinkSync(current, legacy, process.platform === 'win32' ? 'junction' : 'dir');
+      withUserHome(user, () => assert.equal(connectorsFile({}), join(current, 'connectors.json')));
+    } finally {
+      rmSync(user, { recursive: true, force: true });
+    }
   });
 
   it('reads stdio and HTTP servers, with variables, and says what is wrong with the rest', () => {
@@ -299,7 +343,7 @@ describe('connectors.json', () => {
   });
 
   it('lists servers, reloads the file when it changes, and stops what went', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'open-artifact-connectors-'));
+    const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-connectors-'));
     const file = join(dir, 'connectors.json');
     const host = new ConnectorsHost({ file });
     try {
@@ -348,7 +392,7 @@ describe('the mcp page routes', () => {
     fetch(new URL('_api/mcp/call', page), { ...init, method: 'POST', headers: { 'content-type': 'application/json', ...((init.headers as Record<string, string>) ?? {}) }, body: JSON.stringify(body) });
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-mcp-routes-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-mcp-routes-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><title>Whiteboard</title>');
@@ -413,7 +457,7 @@ describe('the mcp page routes', () => {
   });
 
   it('refuses guests, whatever their role', async () => {
-    const share = await fetch(new URL('/__open-artifact/share', page), {
+    const share = await fetch(new URL('/__open-artifacts/share', page), {
       method: 'POST',
       headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
       body: JSON.stringify({ id, lan: true }),

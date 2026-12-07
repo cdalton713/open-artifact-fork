@@ -25,7 +25,7 @@ import {
   type HarnessStartModelsFrom,
   type SessionModelsResult,
   type SessionStarterInfo,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { START_MODEL_ID, harnessProfile, modelsFromUrlAllowed, profiledHarnesses, startOf } from './harness-profiles.ts';
 import { appHome, commandEnv, liveEnvFile, nudgeProgram } from './nudge.ts';
 

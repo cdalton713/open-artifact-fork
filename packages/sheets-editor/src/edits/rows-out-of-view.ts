@@ -1,4 +1,4 @@
-import type { Edit, EditKind, SheetId, RowId, ColumnId } from '@open-artifact/sheets-core';
+import type { Edit, EditKind, SheetId, RowId, ColumnId } from '@openartifactsai/sheets-core';
 import { selectedArea, mergedAreaOrCellOf } from '../selection/model.ts';
 import { withNoEffects } from '../state/transitions.ts';
 import { shownRowRunsOfSpan, spansLeftByOwnFilters } from '../model/cell-blocks.ts';

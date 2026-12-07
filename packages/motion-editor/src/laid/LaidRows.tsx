@@ -8,7 +8,7 @@
 
 import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
 import { AudioLines, Undo2 } from 'lucide-react';
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import {
   laidItemsOffTimeline,
   laidSpan,
@@ -20,7 +20,7 @@ import {
   type LaidItem,
   type LaidLayer,
   type LaidPart,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
 import { pause, seekTo } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';

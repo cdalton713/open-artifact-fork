@@ -3,7 +3,7 @@
  * it answers, when the job is cancelled, or when it goes quiet for too long.
  */
 
-import { looksLikeVideoFile } from '@open-artifact/motion-core';
+import { looksLikeVideoFile } from '@openartifactsai/motion-core';
 import type { VideoJob, VideoJobAnswer } from './jobs.ts';
 import { VIDEO_PART_PROBLEMS, VideoPartError, type VideoFileFacts, type VideoPart } from './problem.ts';
 
@@ -24,7 +24,7 @@ export interface VideoWorkerPort {
 
 export type StartVideoWorker = () => VideoWorkerPort;
 
-const startBundledWorker: StartVideoWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifact-video' });
+const startBundledWorker: StartVideoWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'open-artifacts-video' });
 
 /** Whether this browser can run the video worker at all: workers and a video encoder. */
 export function videoWorkerAvailable(): boolean {

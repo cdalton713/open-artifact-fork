@@ -1,4 +1,4 @@
-import type { FilmSeconds } from '@open-artifact/motion-core';
+import type { FilmSeconds } from '@openartifactsai/motion-core';
 import { frameSeed, rng } from './kit/random.ts';
 
 /*

@@ -33,7 +33,7 @@
 
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, ArrowUpRight, Check, CircleDot, Crop, Ellipsis, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
 import { forwardRef, isValidElement, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { FoldDivider, FoldGroup, FoldToolbar } from '@open-artifact/editor-kit/react';
+import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
   INK_COLOR_NAMES,
   NOTE_COLORS,
@@ -76,9 +76,9 @@ import {
   type TableAxis,
   type TableElement,
   type TextAlign,
-} from '@open-artifact/whiteboard-core';
-import { ScrubNumberField } from '@open-artifact/ui';
-import { isComposingKey } from '@open-artifact/ui/keys';
+} from '@openartifactsai/whiteboard-core';
+import { ScrubNumberField } from '@openartifactsai/ui';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { linkDisplayUrl } from '../elements/links.ts';
 import { openLink } from '../services/link-card.ts';

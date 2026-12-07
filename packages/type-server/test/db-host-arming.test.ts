@@ -19,7 +19,7 @@ describe('db host: a change made while the watch is armed', () => {
   let dir: string;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-db-arming-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-db-arming-'));
     await mkdir(join(dir, 'db', 'elements'), { recursive: true });
   });
 

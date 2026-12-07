@@ -4,11 +4,11 @@
   "agentName": "Copilot",
   "level": "L2",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "mcp": {
     "command": "node",
     "args": [
-      "${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
       "mcp",
       "--harness",
       "copilot"
@@ -23,7 +23,7 @@
   "hookDialect": "copilot",
   "generate": {
     "command": [
-      "${env:OPEN_ARTIFACT_COPILOT_BIN}",
+      "${env:OPEN_ARTIFACTS_COPILOT_BIN}",
       "copilot"
     ],
     "args": [
@@ -37,7 +37,7 @@
       "json",
       "--stream",
       "on",
-      "--available-tools=open_artifact_no_tools",
+      "--available-tools=open_artifacts_no_tools",
       "--deny-tool=shell",
       "--deny-tool=write",
       "--deny-tool=read",
@@ -80,7 +80,7 @@
     "tools": "mcp",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     }
   },

@@ -19,12 +19,12 @@ import {
   type NodePath,
   type Rect,
   type Slide,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 
 /** The element drawn for a path, inside a slide root. */
 export function elementOf(root: HTMLElement, path: NodePath | string): HTMLElement | null {
   const key = typeof path === 'string' ? path : pathKey(path);
-  return root.querySelector<HTMLElement>(`[data-open-artifact-path="${CSS.escape(key)}"]`);
+  return root.querySelector<HTMLElement>(`[data-open-artifacts-path="${CSS.escape(key)}"]`);
 }
 
 /** An element's box in slide coordinates (its axis-aligned bounds when rotated). */

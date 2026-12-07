@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import * as ReactDOM from 'react-dom';
 import { Popover } from '@base-ui/react/popover';
 import { type CalendarDate, type DateValue, toCalendarDate } from '@internationalized/date';

@@ -163,7 +163,7 @@ export function decodeAssetKey(key: string): string {
   }
 }
 
-/** Also recognizes older Open Artifact indexes that used literal group keys. */
+/** Also recognizes older Open Artifacts indexes that used literal group keys. */
 export function assetGroupKey(groups: Record<string, AssetGroup>, name: string): string {
   return Object.keys(groups).find((key) => (groups[key]?.name ?? decodeAssetKey(key)) === name) ?? assetKey(name);
 }

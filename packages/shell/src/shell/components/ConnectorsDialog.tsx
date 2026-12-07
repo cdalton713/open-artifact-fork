@@ -5,8 +5,8 @@
  * it without an answer: the call fails, and the page may ask again.
  */
 
-import type { McpAskEvent } from '@open-artifact/protocol';
-import { Button, Dialog } from '@open-artifact/ui';
+import type { McpAskEvent } from '@openartifactsai/protocol';
+import { Button, Dialog } from '@openartifactsai/ui';
 import { Plug, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { REMEMBER_LABELS, answerMcp, argumentsSummary, argumentsText, connectorsServed, mt, nextAsks, onMcpEvents, pendingMcpAsks, type McpAnswer } from '../mcp-connectors.ts';

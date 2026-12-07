@@ -4,7 +4,7 @@
  * upload, and a drop of pictures alone is left to it. Dropped anywhere else on the page, the window takes it, so the
  * browser does not leave the doc to show the file. Only editors import.
  */
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { Plugin } from 'prosemirror-state';
 import { useEffect } from 'react';
 import { getDocs } from '../app/store.ts';

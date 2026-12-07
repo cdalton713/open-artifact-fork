@@ -15,7 +15,7 @@
  * browser's own undo history while editing.
  */
 
-import { MAX_LIST_INDENT_LEVEL, isLinkableHref, linkEditCost, linkableTextSpans, type TextProfile } from '@open-artifact/whiteboard-core';
+import { MAX_LIST_INDENT_LEVEL, isLinkableHref, linkEditCost, linkableTextSpans, type TextProfile } from '@openartifactsai/whiteboard-core';
 import {
   BLOCK_TAG_PATTERN,
   BOLD_ELEMENT_SELECTOR,

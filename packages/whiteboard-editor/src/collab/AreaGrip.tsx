@@ -7,7 +7,7 @@
  */
 
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import type { Box } from '@open-artifact/whiteboard-core';
+import type { Box } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, screenToBoard, type Point } from '../lib/camera.ts';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';

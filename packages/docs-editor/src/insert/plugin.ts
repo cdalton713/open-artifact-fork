@@ -4,7 +4,7 @@
  * editor's own.
  */
 import type { Node as PMNode } from 'prosemirror-model';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { type EditorState, NodeSelection, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { getDocs } from '../app/store.ts';

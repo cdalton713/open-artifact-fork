@@ -1,5 +1,5 @@
-import type { Parameters } from '@open-artifact/data-core';
-import { DRAFTS_COLLECTION, SOURCE_ATTRIBUTE } from '@open-artifact/data-core';
+import type { Parameters } from '@openartifactsai/data-core';
+import { DRAFTS_COLLECTION, SOURCE_ATTRIBUTE } from '@openartifactsai/data-core';
 import { MAX_RUN_REPORT_BYTES, escapedJsonByteSize } from './runs.ts';
 import { DERIVED_SOURCE_ATTRIBUTE } from './sources.ts';
 
@@ -27,7 +27,7 @@ export interface ShownView {
   version?: number;
 }
 
-/** The prefix of an earlier version's `showing`: `history/<n>`, the `n` that `open-artifact history` lists. */
+/** The prefix of an earlier version's `showing`: `history/<n>`, the `n` that `open-artifacts history` lists. */
 export const HISTORY_SHOWING_PREFIX = 'history/';
 
 /**

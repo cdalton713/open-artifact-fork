@@ -1,4 +1,4 @@
-import type { NotCarriedOver } from '@open-artifact/sheets-core';
+import type { NotCarriedOver } from '@openartifactsai/sheets-core';
 import { Dialog } from '../kit/dialog.tsx';
 import type { DialogPopupProps } from '../kit/dialog.tsx';
 import { Icon } from '../kit/icon.tsx';

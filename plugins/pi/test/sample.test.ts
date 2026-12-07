@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@open-artifact/harness-kit/testing';
-import { openArtifact } from '../src/extension.ts';
+import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
+import { openArtifacts } from '../src/extension.ts';
 import type { PiAssistantMessage, PiContext, PiExtensionAPI, PiLlmContext, PiModel, PiStreamEvent, PiStreamOptions } from '../src/pi.ts';
 
 const SONNET: PiModel = { id: 'claude-sonnet', provider: 'anthropic', api: 'anthropic-messages', input: ['text', 'image'], reasoning: true, maxTokens: 64_000 };
@@ -100,7 +100,7 @@ async function started(model: PiModel | null = SONNET, withRegistry = true): Pro
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const fake = fakeRegistry([SONNET, MINI]);
   const pi = fakePi(cwd, model ?? undefined, withRegistry ? fake.registry : undefined);
-  openArtifact({ home: daemon.home, runtime: null })(pi.api);
+  openArtifacts({ home: daemon.home, runtime: null })(pi.api);
   cleanup.push(() => pi.emit('session_shutdown', { reason: 'quit' }));
   await pi.emit('session_start', { reason: 'startup' });
   await daemon.waitFor('session.attach');

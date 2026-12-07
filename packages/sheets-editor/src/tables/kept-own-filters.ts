@@ -1,4 +1,4 @@
-import type { Asked, ColumnOfATable, EngineCellTable, Filter, KindOfAColumn, RoleOfRows } from '@open-artifact/sheets-core';
+import type { Asked, ColumnOfATable, EngineCellTable, Filter, KindOfAColumn, RoleOfRows } from '@openartifactsai/sheets-core';
 import { ownFiltersToKeep } from './own-filter-actions.ts';
 import type { OwnFilterToKeep } from './own-filter-actions.ts';
 import type { FilterLine, FilterTerm } from './filter-model.ts';

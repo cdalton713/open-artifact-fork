@@ -9,8 +9,8 @@
 import { imageLook, NOTE_BORDER_WIDTH, noteOpacity, reactStyle, shapeLook, shapeRadius } from '../lib/note-look.ts';
 import { NotePicture } from './NotePicture.tsx';
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import type { CanvasNote } from '@open-artifact/design-core';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import type { CanvasNote } from '@openartifactsai/design-core';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { observeNoteSize } from '../services/engine.ts';

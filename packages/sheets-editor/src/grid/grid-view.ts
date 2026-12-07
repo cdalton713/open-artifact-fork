@@ -202,7 +202,7 @@ import { doesEntryReadSigns } from '../editor/start-entry.ts';
 import { workingCardRoom } from '../agent/turn-of-agent.ts';
 import { newMovedCellsParts, movedCellsCopy, windowOfLines } from './moved-cells-copy.ts';
 import type { SelectionHandle } from '../kit/selection-frame.tsx';
-import type { CellContents, ColumnId, RowId } from '@open-artifact/sheets-core';
+import type { CellContents, ColumnId, RowId } from '@openartifactsai/sheets-core';
 import type { ChangeJoinedInMark, FontMark, OwnFilter, PageState } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer, ShiftOfView } from '../state/controller.ts';
 import type { PointerPressed } from '../state/event-reducer.ts';

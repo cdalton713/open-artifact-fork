@@ -1,4 +1,4 @@
-import type { Comparison } from '@open-artifact/sheets-core';
+import type { Comparison } from '@openartifactsai/sheets-core';
 import { ruleTestSummary, ruleColumnWords, ruleColumnName } from '../messages/conditional-format.ts';
 import { translateMessage } from '../i18n/messages.ts';
 import { QUICK_FILTER_COUNT } from './own-filter-list.ts';

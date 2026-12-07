@@ -1,4 +1,4 @@
-import type { CellContents, EngineRun, Mark, Paragraph } from '@open-artifact/sheets-core';
+import type { CellContents, EngineRun, Mark, Paragraph } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { LinkPart } from '../grid/grid-drawing.tsx';

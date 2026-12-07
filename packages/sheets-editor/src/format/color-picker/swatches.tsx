@@ -1,5 +1,5 @@
 import { Tooltip, TooltipGroup } from '../../kit/tooltip.tsx';
-import type { Color } from '@open-artifact/sheets-core';
+import type { Color } from '@openartifactsai/sheets-core';
 import * as React from 'react';
 import { NO_COLOR, GRAYSCALE_COLORS, STANDARD_HUE_COLORS, colorsEqual } from '../../model/colors.ts';
 import { swallowRestOfPress } from '../../ui/press-swallow.ts';

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactElement } from 'react';
 import { RotateCcw } from 'lucide-react';
-import type { VoiceoverLine } from '@open-artifact/motion-audio';
-import { VOICE_SETTINGS } from '@open-artifact/motion-core';
-import { announce } from '@open-artifact/editor-kit';
-import { Button, IconButton, ScrubNumberField, Section, Tooltip, cn, isComposingKey } from '@open-artifact/ui';
+import type { VoiceoverLine } from '@openartifactsai/motion-audio';
+import { VOICE_SETTINGS } from '@openartifactsai/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { Button, IconButton, ScrubNumberField, Section, Tooltip, cn, isComposingKey } from '@openartifactsai/ui';
 import { seekTo } from '../engine/actions.ts';
 import { useComments } from '../comments/comments.ts';
 import { usePlayback } from '../stores/playback.ts';

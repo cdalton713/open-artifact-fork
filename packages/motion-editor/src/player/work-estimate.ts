@@ -4,7 +4,7 @@
  * Pure: the working bar feeds it the scene count and the time.
  */
 
-import { TIME_LEFT_SETTINGS } from '@open-artifact/motion-core';
+import { TIME_LEFT_SETTINGS } from '@openartifactsai/motion-core';
 
 export type WorkWhat = 'making' | 'finalizing';
 

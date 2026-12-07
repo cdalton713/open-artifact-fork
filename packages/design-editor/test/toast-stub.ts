@@ -1,5 +1,5 @@
 /**
- * Stands in for `@open-artifact/ui` in tests of services that show toasts
+ * Stands in for `@openartifactsai/ui` in tests of services that show toasts
  * (its components are `.tsx`, which the test runner does not load): the
  * toasts they add are kept for the test to read.
  */

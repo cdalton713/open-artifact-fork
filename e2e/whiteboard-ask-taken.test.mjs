@@ -1,5 +1,5 @@
 // A request sent with Ask on a whiteboard while its owner session cannot take it at once, on a real daemon
-// (`open-artifact daemon run`, from source, a temporary OPEN_ARTIFACT_HOME on a free port) with the built Whiteboard
+// (`open-artifacts daemon run`, from source, a temporary OPEN_ARTIFACTS_HOME on a free port) with the built Whiteboard
 // type, in the Shell, in Chrome. The session is attached with `harness-kit`; its adapter holds what it is sent (it
 // starts the turn itself), so the request waits in the session's inbox.
 //
@@ -16,12 +16,12 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const AGENT = 'Holder';
 const WORDS = 'Group the notes by theme';
@@ -79,13 +79,13 @@ describe('a whiteboard request the owner session took from its inbox', { skip: s
     fs.cpSync(typePath('whiteboard'), path.join(builtin, 'whiteboard'), { recursive: true });
     const env = {
       ...process.env,
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: user,
-      OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: user,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete env[name];
     const port = await freePort();
     assert.notEqual(port, 4800);
     ctx.daemonOut = '';
@@ -116,7 +116,7 @@ describe('a whiteboard request the owner session took from its inbox', { skip: s
   });
 
   it('(a) is queued, (b) sent once the turn takes it, (c) and done when the turn ends, with no claim on the board', { timeout: 120000 }, async () => {
-    const made = await call({ action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Held board', open: 'never' });
+    const made = await call({ action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Held board', open: 'never' });
     const note = { type: 'note', x: 0, y: 0, text: 'Ship on Tuesday', color: 'yellow' };
     await call({ action: 'publish', url: made.url, files: { 'db/board/meta.json': JSON.stringify({ v: 1, title: 'Held board', order: ['n1'] }), 'db/elements/n1.json': JSON.stringify(note) } });
     const opened = await call({ action: 'open', url: made.url });

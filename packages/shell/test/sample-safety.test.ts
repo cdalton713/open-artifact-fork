@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { GrantAskEvent, GrantChoice } from '@open-artifact/protocol';
+import type { GrantAskEvent, GrantChoice } from '@openartifactsai/protocol';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
 import { allowScopes, choiceRows, choicesOfModels, initialChoice, noteText } from '../src/shell/grant.ts';
 import { argumentsSummary, argumentsText } from '../src/shell/mcp-connectors.ts';

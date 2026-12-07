@@ -1,4 +1,4 @@
-import { sanitizeSingleLine, type JsonValue } from '@open-artifact/data-core';
+import { sanitizeSingleLine, type JsonValue } from '@openartifactsai/data-core';
 
 /** JSON with object keys sorted, so equal values give equal text; `undefined` for what JSON can't hold. */
 export function stableStringify(value: unknown): string | undefined {

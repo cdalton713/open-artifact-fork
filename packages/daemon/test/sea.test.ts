@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { daemonStartPlan, rankRuntimes, runtimeCandidates, runtimeInfo, sharedRuntimesOf } from '@open-artifact/harness-kit';
+import { daemonStartPlan, rankRuntimes, runtimeCandidates, runtimeInfo, sharedRuntimesOf } from '@openartifactsai/harness-kit';
 import { tempDir } from './helpers.ts';
 import { makeRuntime, runtimeTarball, sri } from './runtime-fixtures.ts';
 import { ensureUnpacked, scriptArgument, type EmbeddedRuntime } from '../src/sea.ts';
@@ -39,14 +39,14 @@ test('sea: a script argument runs as node would; a command does not', () => {
 test('sea: the embedded runtime is unpacked once, checked, into the shared folder, and is an ordinary runtime there', () => {
   const home = tempDir();
   const payload = runtimeTarball('7.1.0');
-  const first = ensureUnpacked(embedded(payload), { home, executable: '/apps/open-artifact' });
+  const first = ensureUnpacked(embedded(payload), { home, executable: '/apps/open-artifacts' });
   assert.deepEqual(first, { dir: join(sharedRuntimesOf(home), '7.1.0'), state: 'unpacked' });
   assert.equal(runtimeInfo(first.dir)?.version, '7.1.0');
   const record = JSON.parse(readFileSync(join(first.dir, '.install.json'), 'utf8'));
   assert.equal(record.integrity, sri(payload));
-  assert.equal(record.executable, '/apps/open-artifact');
+  assert.equal(record.executable, '/apps/open-artifacts');
   // Windows keeps no execute bits.
-  if (process.platform !== 'win32') assert.equal(statSync(join(first.dir, 'scripts', 'open-artifact.mjs')).mode & 0o111, 0o111);
+  if (process.platform !== 'win32') assert.equal(statSync(join(first.dir, 'scripts', 'open-artifacts.mjs')).mode & 0o111, 0o111);
   // No staging folder is left; the second run finds it.
   assert.deepEqual(sharedNames(home), ['7.1.0']);
   assert.equal(ensureUnpacked(embedded(payload), { home }).state, 'present');
@@ -75,7 +75,7 @@ test('sea: the same version from npm is kept; another payload an executable unpa
   makeRuntime(target, '7.1.0');
   writeFileSync(join(target, '.install.json'), JSON.stringify({ version: '7.1.0', integrity: 'sha512-fromnpm', registry: 'https://registry.npmjs.org/' }));
   assert.deepEqual(ensureUnpacked(embedded(runtimeTarball('7.1.0')), { home }), { dir: target, state: 'kept' });
-  assert.match(readFileSync(join(target, 'scripts', 'open-artifact.mjs'), 'utf8'), /runtime 7\.1\.0/);
+  assert.match(readFileSync(join(target, 'scripts', 'open-artifacts.mjs'), 'utf8'), /runtime 7\.1\.0/);
 
   const other = tempDir();
   ensureUnpacked(embedded(runtimeTarball('7.1.0')), { home: other, executable: '/old/build' });
@@ -91,35 +91,35 @@ test('sea: build-sea packs a folder the runtime reads back, long paths and modes
   mkdirSync(join(dir, ...long.split('/').slice(0, -1)), { recursive: true });
   writeFileSync(join(dir, long), 'deep');
   mkdirSync(join(dir, 'scripts'));
-  writeFileSync(join(dir, 'scripts', 'open-artifact.mjs'), 'run');
-  chmodSync(join(dir, 'scripts', 'open-artifact.mjs'), 0o755);
+  writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), 'run');
+  chmodSync(join(dir, 'scripts', 'open-artifacts.mjs'), 0o755);
   mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
   writeFileSync(join(dir, 'node_modules', 'x', 'index.js'), 'left out');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '7.1.0' }));
   const entries = readTarball(packFolder(dir));
-  assert.deepEqual(entries.map((e) => e.path).sort(), ['package.json', 'scripts/open-artifact.mjs', long].sort());
+  assert.deepEqual(entries.map((e) => e.path).sort(), ['package.json', 'scripts/open-artifacts.mjs', long].sort());
   assert.equal(entries.find((e) => e.path === long)?.data.toString(), 'deep');
   // chmod cannot set an execute bit on Windows, so the file is packed as any other there.
-  assert.equal(entries.find((e) => e.path === 'scripts/open-artifact.mjs')?.mode, process.platform === 'win32' ? 0o644 : 0o755);
+  assert.equal(entries.find((e) => e.path === 'scripts/open-artifacts.mjs')?.mode, process.platform === 'win32' ? 0o644 : 0o755);
   assert.equal(entries.find((e) => e.path === 'package.json')?.mode, 0o644);
 });
 
 test('sea: a runtime whose engines.node this Node does not meet is not chosen to start the daemon', () => {
   const home = tempDir();
   const newer = makeRuntime(join(sharedRuntimesOf(home), '9.0.0'), '9.0.0');
-  writeFileSync(join(newer, 'package.json'), JSON.stringify({ name: '@open-artifact/cli', version: '9.0.0', engines: { node: '>=999' } }));
+  writeFileSync(join(newer, 'package.json'), JSON.stringify({ name: '@openartifactsai/cli', version: '9.0.0', engines: { node: '>=999' } }));
   makeRuntime(join(sharedRuntimesOf(home), '8.0.0'), '8.0.0');
   const ranked = rankRuntimes(runtimeCandidates(home), { protocols: { min: 1, max: 1 } });
   assert.deepEqual(ranked.map((c) => c.version), ['8.0.0']);
-  assert.equal(daemonStartPlan({ home, env: { OPEN_ARTIFACT_HOME: home }, protocols: { min: 1, max: 1 } }).tries[0]?.version, '8.0.0');
+  assert.equal(daemonStartPlan({ home, env: { OPEN_ARTIFACTS_HOME: home }, protocols: { min: 1, max: 1 } }).tries[0]?.version, '8.0.0');
 });
 
 test('scripts an agent is told to run start with the program actually running: node, or the executable itself', () => {
   assert.equal(scriptRunner({ execPath: '/usr/local/bin/node', sea: false, electron: false }), 'node');
   assert.equal(scriptRunner({ execPath: 'C:\\Program Files\\nodejs\\node.exe', sea: false, electron: false }), 'node');
   assert.equal(scriptRunner({ execPath: '/Applications/Agent.app/Contents/MacOS/Agent', sea: false, electron: true }), 'node');
-  assert.equal(scriptRunner({ execPath: '/opt/oa/open-artifact', sea: true, electron: false }), '/opt/oa/open-artifact');
-  assert.equal(scriptRunner({ execPath: '/Users/a b/oa/open-artifact', sea: true, electron: false }), '"/Users/a b/oa/open-artifact"');
+  assert.equal(scriptRunner({ execPath: '/opt/oa/open-artifacts', sea: true, electron: false }), '/opt/oa/open-artifacts');
+  assert.equal(scriptRunner({ execPath: '/Users/a b/oa/open-artifacts', sea: true, electron: false }), '"/Users/a b/oa/open-artifacts"');
   // A runtime named something else than node (not inside the executable) is still the program to name.
   assert.equal(scriptRunner({ execPath: '/opt/node22/bin/node22', sea: false, electron: false }), '/opt/node22/bin/node22');
   assert.equal(shellWord('/a/b'), '/a/b');
@@ -128,5 +128,5 @@ test('scripts an agent is told to run start with the program actually running: n
   // Under the test's own Node.js, the text stays as it always was.
   assert.equal(scriptRunner(), 'node');
   // A path with a backslash (any Windows path) is quoted.
-  assert.match(runtimeCli(fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url))), /^(node (".*open-artifact\.mjs"|.*open-artifact\.mjs)|open-artifact)$/);
+  assert.match(runtimeCli(fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url))), /^(node (".*open-artifacts\.mjs"|.*open-artifacts\.mjs)|open-artifacts)$/);
 });

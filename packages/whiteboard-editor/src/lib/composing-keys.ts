@@ -10,7 +10,7 @@
  * Pure DOM: unit-tested with plain event targets.
  */
 
-import { isComposingKey, type ComposingLike } from '@open-artifact/ui/keys';
+import { isComposingKey, type ComposingLike } from '@openartifactsai/ui/keys';
 
 /** The keys an input method may be using. */
 export const COMPOSING_KEYS: ReadonlySet<string> = new Set(['Enter', 'Escape', 'Tab']);

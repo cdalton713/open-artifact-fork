@@ -13,6 +13,7 @@ import { checkBoardDocuments } from '../src/check.ts';
 import { artifactClipboardHtml, boardClipboardPayload, boardClipboardCopy, parseArtifactClipboardHtml } from '../src/clipboard.ts';
 import { duplicateSelection, linkCardFromPaste, pasteElements } from '../src/edits.ts';
 import { artifactAddressOfUrl, artifactAddressParts, elementAnchorId, normalizeImageHref, normalizeLinkHref } from '../src/links.ts';
+import { TEXT_LINK_PATTERN } from '../src/text/inline-markdown.ts';
 import { parseBoardContent } from '../src/normalize.ts';
 import { MAX_BOARD_ELEMENTS, type BoardContent, type BoardElement, type ContainerElement, type LinkElement, type NoteElement, type TableElement } from '../src/schema.ts';
 import { markdownLinkUrls } from '../src/text/inline-markdown.ts';
@@ -32,18 +33,27 @@ describe('links to elements of the board', () => {
     assert.equal(elementAnchorId('#element=..'), undefined);
     assert.equal(elementAnchorId('#e12'), undefined);
     assert.equal(normalizeLinkHref(' #element=e12 '), '#element=e12');
-    assert.equal(normalizeLinkHref(`open-artifact://artifact/${OTHER}#slide-3`), `open-artifact://artifact/${OTHER}#slide-3`);
-    assert.equal(normalizeLinkHref(`open-artifact://artifact/${OTHER}#element=a b`), undefined);
+    assert.equal(normalizeLinkHref(`open-artifacts://artifact/${OTHER}#slide-3`), `open-artifacts://artifact/${OTHER}#slide-3`);
+    assert.equal(normalizeLinkHref(`open-artifacts://artifact/${OTHER}#element=a b`), undefined);
     assert.equal(normalizeImageHref('#element=n1'), '#element=n1');
     assert.equal(normalizeLinkHref('javascript:alert(1)'), undefined);
+    assert.deepEqual(artifactAddressParts(`open-artifacts://artifact/${OTHER}#element=e3`), { artifact: OTHER, place: '#element=e3' });
+  });
+
+  it('reads an open-artifact:// address from before the rename and writes it the new way', () => {
     assert.deepEqual(artifactAddressParts(`open-artifact://artifact/${OTHER}#element=e3`), { artifact: OTHER, place: '#element=e3' });
+    assert.equal(normalizeLinkHref(`open-artifact://artifact/${OTHER}#slide-3`), `open-artifacts://artifact/${OTHER}#slide-3`);
+    assert.equal(normalizeImageHref(`open-artifact://artifact/${OTHER}`), `open-artifacts://artifact/${OTHER}`);
+    assert.ok(TEXT_LINK_PATTERN.test(`open-artifact://artifact/${OTHER}#element=e3`));
+    assert.ok(TEXT_LINK_PATTERN.test(`open-artifacts://artifact/${OTHER}`));
+    assert.equal(normalizeLinkHref(`open-artifactss://artifact/${OTHER}`), undefined);
   });
 
   it('turns a Shell page URL into the address it stands for, on the Shell only', () => {
     const shell = 'http://127.0.0.1:4800';
-    assert.equal(artifactAddressOfUrl(`${shell}/a/${OTHER}`, [shell]), `open-artifact://artifact/${OTHER}`);
-    assert.equal(artifactAddressOfUrl(`${shell}/a/${BOARD}#element=e4`, [shell]), `open-artifact://artifact/${BOARD}#element=e4`);
-    assert.equal(artifactAddressOfUrl(`${shell}/a/${OTHER}#it's`, [shell]), `open-artifact://artifact/${OTHER}`);
+    assert.equal(artifactAddressOfUrl(`${shell}/a/${OTHER}`, [shell]), `open-artifacts://artifact/${OTHER}`);
+    assert.equal(artifactAddressOfUrl(`${shell}/a/${BOARD}#element=e4`, [shell]), `open-artifacts://artifact/${BOARD}#element=e4`);
+    assert.equal(artifactAddressOfUrl(`${shell}/a/${OTHER}#it's`, [shell]), `open-artifacts://artifact/${OTHER}`);
     assert.equal(artifactAddressOfUrl(`https://example.com/a/${OTHER}`, [shell]), undefined);
     assert.equal(artifactAddressOfUrl(`${shell}/a/${OTHER}?x=1`, [shell]), undefined);
     assert.equal(artifactAddressOfUrl(`${shell}/a/not-an-id`, [shell]), undefined);
@@ -51,8 +61,8 @@ describe('links to elements of the board', () => {
 
   it('finds the element of this board a link points at', () => {
     assert.equal(linkedElementId('#element=n1'), 'n1');
-    assert.equal(linkedElementId(`open-artifact://artifact/${BOARD}#element=n1`, BOARD), 'n1');
-    assert.equal(linkedElementId(`open-artifact://artifact/${OTHER}#element=n1`, BOARD), undefined);
+    assert.equal(linkedElementId(`open-artifacts://artifact/${BOARD}#element=n1`, BOARD), 'n1');
+    assert.equal(linkedElementId(`open-artifacts://artifact/${OTHER}#element=n1`, BOARD), undefined);
     assert.equal(linkedElementId('https://example.com/#element=n1', BOARD), undefined);
   });
 
@@ -77,7 +87,7 @@ describe('links to elements of the board', () => {
     assert.deepEqual(linkCardFace(card('l1', '#element=s1', 'Old title'), byId), { title: 'Payments', subtitle: 'Section · On this board', anchored: 's1', gone: false });
     assert.deepEqual(linkCardFace(card('l2', '#element=gone', 'Old title'), byId), { title: 'Old title', subtitle: 'Not on this board', anchored: 'gone', gone: true });
     assert.equal(linkCardFace(card('l3', '#element=gone'), byId).title, 'Missing item');
-    assert.equal(linkCardFace(card('l4', `open-artifact://artifact/${OTHER}`, 'Deck'), byId).title, 'Deck');
+    assert.equal(linkCardFace(card('l4', `open-artifacts://artifact/${OTHER}`, 'Deck'), byId).title, 'Deck');
   });
 
   it('warns about a link to an element that is not on the board, and one to itself', () => {
@@ -113,13 +123,13 @@ describe('copies keep their links pointing where they should', () => {
     const same = relinkCopies([note('n', '[x](#element=keep)')], map, { from: BOARD, here: BOARD })[0] as NoteElement;
     assert.equal(same.text, '[x](#element=keep)');
     const elsewhere = relinkCopies([note('n', '[x](#element=keep)')], map, { from: BOARD, here: OTHER })[0] as NoteElement;
-    assert.equal(elsewhere.text, `[x](open-artifact://artifact/${BOARD}#element=keep)`);
+    assert.equal(elsewhere.text, `[x](open-artifacts://artifact/${BOARD}#element=keep)`);
     const unknown = relinkCopies([card('c', '#element=keep')], map, {})[0] as LinkElement;
     assert.equal(unknown.href, '#element=keep');
   });
 
   it('turns a link to the destination board through its address into a plain element link', () => {
-    const [copy] = relinkCopies([card('c', `open-artifact://artifact/${OTHER}#element=n9`)], map, { from: BOARD, here: OTHER });
+    const [copy] = relinkCopies([card('c', `open-artifacts://artifact/${OTHER}#element=n9`)], map, { from: BOARD, here: OTHER });
     assert.equal((copy as LinkElement).href, '#element=n9');
   });
 

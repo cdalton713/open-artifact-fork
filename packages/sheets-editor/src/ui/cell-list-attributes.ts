@@ -1,4 +1,4 @@
-import type { ListLine } from '@open-artifact/sheets-core';
+import type { ListLine } from '@openartifactsai/sheets-core';
 import { isListLevel } from '../editor/text-looks.ts';
 import type { LineOfAList } from '../model/cell-values.ts';
 export function romanNumeralOf(number: number): string {

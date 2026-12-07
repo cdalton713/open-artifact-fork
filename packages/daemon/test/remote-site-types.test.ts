@@ -10,7 +10,7 @@ import { tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { LIBRARY_ROUTES, artifactIdOf, type DaemonState, type ShellBoot, type ToolCallResult, type TypePackagePreview, type TypesPublishResponse, type TypesUnpublishResponse } from '@open-artifact/protocol';
+import { LIBRARY_ROUTES, artifactIdOf, type DaemonState, type ShellBoot, type ToolCallResult, type TypePackagePreview, type TypesPublishResponse, type TypesUnpublishResponse } from '@openartifactsai/protocol';
 import { readFileSync } from 'node:fs';
 import { newArtifactId } from '../../host/src/core/catalog/catalog.ts';
 import { previewText } from '../src/type-packages.ts';
@@ -20,8 +20,8 @@ import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { call, startRealHost, type RealHost } from './real-host.ts';
 
-process.env.OPEN_ARTIFACT_LINK_RETRY_MS = '100';
-process.env.OPEN_ARTIFACT_LINK_RESCAN_MS = '0';
+process.env.OPEN_ARTIFACTS_LINK_RETRY_MS = '100';
+process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS = '0';
 
 let real: RealHost;
 let other: RealHost | undefined;
@@ -31,9 +31,9 @@ let adaCookie: string;
 let daemon: Daemon;
 let state: DaemonState;
 
-const shellDir = tempDir('open-artifact-shell-');
-const caller = { harness: 'dsh', session: 'types-1', workspace: tempDir('open-artifact-ws-') };
-const AGENT = { 'X-Open-Artifact-Agent': 'dsh session types-1' };
+const shellDir = tempDir('open-artifacts-shell-');
+const caller = { harness: 'dsh', session: 'types-1', workspace: tempDir('open-artifacts-ws-') };
+const AGENT = { 'X-Open-Artifacts-Agent': 'dsh session types-1' };
 
 type Refusal = { code?: string; message?: string; fix?: string };
 
@@ -61,7 +61,7 @@ const tool = (name: string, args: Record<string, unknown>): Promise<ToolCallResu
 async function typeAndArtifact(id: string): Promise<string> {
   const made = await api<Refusal & { id?: string }>(state, LIBRARY_ROUTES.typesNew, { id, scope: 'user', name: `Poll ${id}` });
   assert.equal(made.code, undefined, JSON.stringify(made));
-  const art = await tool('Artifact', { action: 'publish', type_url: `open-artifact://type/${id}`, title: `A ${id}` });
+  const art = await tool('Artifact', { action: 'publish', type_url: `open-artifacts://type/${id}`, title: `A ${id}` });
   assert.equal(art.error, undefined, JSON.stringify(art.error));
   return artifactIdOf(String(art.url))!;
 }
@@ -73,7 +73,7 @@ test('an artifact of a type the site does not have is refused, naming the type a
   const out = await api<Refusal>(state, 'artifacts.publish', { id: poll, remote: 'cloud' });
   assert.equal(out.code, 'type_missing', JSON.stringify(out));
   assert.match(out.message ?? '', /poll/);
-  assert.match(out.fix ?? '', /open-artifact types publish poll --remote cloud/);
+  assert.match(out.fix ?? '', /open-artifacts types publish poll --remote cloud/);
   assert.match(out.fix ?? '', /--with-type/);
   assert.equal(await host.catalog.getArtifact(poll), undefined, 'nothing was kept on the site');
 });
@@ -107,7 +107,7 @@ test('types publish packs the type and puts it in the site’s catalog; the arti
   assert.equal(published.view_url, `${real.app}/a/${poll}`);
   assert.equal((await host.catalog.getArtifact(poll))?.type, 'poll');
   // The site runs it on its frame engine: the Shell frames the page host's address, which carries no page token.
-  const answer = await call(real.port, 'GET', `${real.app}/api/open-artifact.artifacts.boot?id=${poll}`, { cookie: adaCookie });
+  const answer = await call(real.port, 'GET', `${real.app}/api/open-artifacts.artifacts.boot?id=${poll}`, { cookie: adaCookie });
   assert.equal(answer.status, 200, answer.body);
   const boot = JSON.parse(answer.body) as ShellBoot;
   assert.ok(boot.pageUrl, 'a page address');
@@ -145,7 +145,7 @@ test('types unpublish delists a type its artifacts still use; they keep opening'
   assert.equal(out.artifacts, 1);
   await until(() => host.rooms.siteTypes?.row('poll')?.unpublished === true);
   // A new artifact of it is refused now, naming how to publish the type again.
-  const second = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/poll', title: 'Another poll' });
+  const second = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/poll', title: 'Another poll' });
   const id = artifactIdOf(String(second.url))!;
   const refused = await api<Refusal>(state, 'artifacts.publish', { id, remote: 'cloud' });
   assert.equal(refused.code, 'not_granted', JSON.stringify(refused));
@@ -153,7 +153,7 @@ test('types unpublish delists a type its artifacts still use; they keep opening'
 });
 
 test('a page artifact\'s capabilities travel both ways with the real host', async () => {
-  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title: 'Real page', open: 'never', capabilities: { db: true } });
+  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Real page', open: 'never', capabilities: { db: true } });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const id = artifactIdOf(String(made.url))!;
   await tool('Artifact', { action: 'publish', url: made.url, files: { 'index.html': '<!doctype html><title>Real page</title><p>hi</p>' } });
@@ -180,7 +180,7 @@ test('an artifact the site makes of a published type (as its MCP does) records i
   assert.equal(marker.type, 'tally');
   assert.equal(marker.typeUid, row.uid);
   assert.equal(marker.typeSource, `${real.app}/t/tally`);
-  const answer = await call(real.port, 'GET', `${real.app}/api/open-artifact.artifacts.boot?id=${id}`, { cookie: adaCookie });
+  const answer = await call(real.port, 'GET', `${real.app}/api/open-artifacts.artifacts.boot?id=${id}`, { cookie: adaCookie });
   assert.equal(answer.status, 200, answer.body);
   const boot = JSON.parse(answer.body) as ShellBoot;
   assert.match(new URL(boot.pageUrl!).pathname, /^\/page\//, 'served as a page of its type');
@@ -211,7 +211,7 @@ test('types install <site>/t/<id> through the remote of that site: the consent n
   assert.equal(done.source, page);
   assert.equal(daemon.types.get('tally-site')?.scope, 'installed');
   // An artifact of the installed type, made here.
-  const art = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/tally-site', title: 'From the site' });
+  const art = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/tally-site', title: 'From the site' });
   assert.equal(art.error, undefined, JSON.stringify(art.error));
   // types update reads it again from the page's site, as it was installed.
   const update = await api<TypePackagePreview & Refusal>(state, LIBRARY_ROUTES.typesUpdate, { id: 'tally-site' });
@@ -253,5 +253,5 @@ test('from a site this computer is not signed in to: a link type at its public a
   const signIn = await api<Refusal>(state, LIBRARY_ROUTES.typesPreview, { url: `${other.app}/t/poll` });
   assert.equal(signIn.code, 'unauthorized', JSON.stringify(signIn));
   assert.match(signIn.message ?? '', /asks you to sign in/);
-  assert.match(signIn.fix ?? '', new RegExp(`open-artifact remote add <name> ${other.app.replace(/[.]/g, '\\.')}`));
+  assert.match(signIn.fix ?? '', new RegExp(`open-artifacts remote add <name> ${other.app.replace(/[.]/g, '\\.')}`));
 });

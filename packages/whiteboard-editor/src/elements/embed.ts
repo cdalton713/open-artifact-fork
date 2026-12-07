@@ -37,7 +37,7 @@
  * embed's page; Escape always goes through and ends the entry.
  */
 
-import { MAX_HTML_STATE_CHARS } from '@open-artifact/whiteboard-core';
+import { MAX_HTML_STATE_CHARS } from '@openartifactsai/whiteboard-core';
 
 /** The Content Security Policy of every embed: inline code only, nothing from the network. */
 export const EMBED_CSP = [

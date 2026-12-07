@@ -6,9 +6,9 @@
 
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlertTriangle, EyeOff, ListPlus, MessageCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
-import { LIMITS, normalizeDescription, slideTitle, type SectionEntry } from '@open-artifact/slides-core';
-import { IconButton, Menu, MenuItem, cn, isComposingKey } from '@open-artifact/ui';
-import { MOD } from '@open-artifact/editor-kit';
+import { LIMITS, normalizeDescription, slideTitle, type SectionEntry } from '@openartifactsai/slides-core';
+import { IconButton, Menu, MenuItem, cn, isComposingKey } from '@openartifactsai/ui';
+import { MOD } from '@openartifactsai/editor-kit';
 import { useDeck } from '../../state/deck.ts';
 import { useView } from '../../state/view.ts';
 import type { PeerView } from '../../services/agent.ts';

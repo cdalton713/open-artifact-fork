@@ -1,5 +1,5 @@
 /** The edits the toolbar, menus and keys make. */
-import { PARAGRAPH_STYLES } from '@open-artifact/docs-core';
+import { PARAGRAPH_STYLES } from '@openartifactsai/docs-core';
 import { chainCommands, exitCode, lift, setBlockType, splitBlockAs, toggleMark, wrapIn } from 'prosemirror-commands';
 import { type Attrs, Fragment, type MarkType, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model';
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list';

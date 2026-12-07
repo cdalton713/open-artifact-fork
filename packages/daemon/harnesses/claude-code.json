@@ -4,11 +4,11 @@
   "agentName": "Claude",
   "level": "L2",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "mcp": {
     "command": "node",
     "args": [
-      "${CLAUDE_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+      "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
       "mcp",
       "--harness",
       "claude-code"
@@ -27,7 +27,7 @@
   "hookDialect": "claude-code",
   "generate": {
     "command": [
-      "${env:OPEN_ARTIFACT_CLAUDE_BIN}",
+      "${env:OPEN_ARTIFACTS_CLAUDE_BIN}",
       "claude"
     ],
     "args": [
@@ -81,7 +81,7 @@
     "tools": "mcp",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     }
   },

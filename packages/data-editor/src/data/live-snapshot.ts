@@ -10,7 +10,7 @@
  */
 
 import { create } from 'zustand';
-import type { DbCapability, DbChangeEvent } from '@open-artifact/runtime';
+import type { DbCapability, DbChangeEvent } from '@openartifactsai/runtime';
 import {
   LIVE_SNAPSHOT_ANSWERS,
   LIVE_SNAPSHOT_PATH,
@@ -22,7 +22,7 @@ import {
   type LiveSnapshotStatus,
   type McpToolResult,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import type { McpToolClient } from './mcp.ts';
 
 /** How a refresh the page asked for stands. */

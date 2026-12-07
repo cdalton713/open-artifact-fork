@@ -10,7 +10,7 @@ import type { ChangelogReader } from './api.ts';
 import { releasesBetween, type ReleaseNotes } from './library/changelog.ts';
 import { isNewer } from './library/routes.ts';
 
-const SEEN_KEY = 'open-artifact.changelog.seen';
+const SEEN_KEY = 'open-artifacts.changelog.seen';
 
 export interface ChangelogState {
   /** The version installed; empty until the route answered. */

@@ -29,7 +29,7 @@ export interface TestHost {
 }
 
 export async function makeHost(env: Record<string, string> = {}, deps: ProviderDeps = {}): Promise<TestHost> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-auth-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-auth-'));
   const driver = openSqlite(join(dir, 'catalog.db'));
   const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY, ...env });
   let clock = new Date('2026-06-01T00:00:00.000Z');

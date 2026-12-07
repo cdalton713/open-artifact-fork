@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactUrl, taskMessage, type DaemonState, type SessionRef, type TypeApiPresence } from '@open-artifact/protocol';
+import { artifactUrl, taskMessage, type DaemonState, type SessionRef, type TypeApiPresence } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -22,11 +22,11 @@ import { UNOWNED_KEY, WakeRouter } from '../src/wake.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const workspace = tempDir('open-artifact-owner-moves-ws-');
+const workspace = tempDir('open-artifacts-owner-moves-ws-');
 let n = 0;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -39,7 +39,7 @@ const texts = (messages: unknown): string[] => (Array.isArray(messages) ? (messa
 /** An artifact of a session that is not there (never seen by this daemon), and one request from its page that waits for it. */
 async function waitingFor(owner: SessionRef, words: string): Promise<string> {
   const record = daemon.store.create({ root: join(workspace, `a-${++n}`), type: 'design', owner, title: `Moves ${n}` });
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.ask`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify({ id: record.id, text: words }),
@@ -51,7 +51,7 @@ async function waitingFor(owner: SessionRef, words: string): Promise<string> {
 
 /** What the artifact's page hears of its agent. */
 async function presence(id: string): Promise<TypeApiPresence> {
-  const response = await fetch(`${state.url}/api/open-artifact.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
+  const response = await fetch(`${state.url}/api/open-artifacts.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
   return (await response.json()) as TypeApiPresence;
 }
 
@@ -110,8 +110,8 @@ test('only the wakes of that artifact move; with no owner they wait in the unown
   new WakeRouter({ store, inbox, live: () => null, viewUrl: () => 'v', log: () => {}, emit: (e) => events.push(e.type === 'wake/state' ? `${e.artifactId}:${e.via}` : e.type) });
   const a = session('router-a');
   const b = session('router-b');
-  const record = store.create({ root: join(tempDir('open-artifact-owner-moves-'), 'r'), type: 'design', owner: a, title: 'Router' });
-  const other = store.create({ root: join(tempDir('open-artifact-owner-moves-'), 'o'), type: 'design', owner: a, title: 'Other' });
+  const record = store.create({ root: join(tempDir('open-artifacts-owner-moves-'), 'r'), type: 'design', owner: a, title: 'Router' });
+  const other = store.create({ root: join(tempDir('open-artifacts-owner-moves-'), 'o'), type: 'design', owner: a, title: 'Other' });
   inbox.append(keyOf(a), { kind: 'wake', text: 'first', artifactId: record.id, artifact: artifactUrl(record.id) });
   inbox.append(keyOf(a), { kind: 'wake', text: 'of another artifact', artifactId: other.id });
   inbox.append(keyOf(a), {
@@ -145,7 +145,7 @@ test('an open wait of the new owner takes what moves at once, and an adapter han
   new WakeRouter({ store, inbox, live: () => null, viewUrl: () => 'v', log: () => {} });
   const a = session('wait-a');
   const b = session('wait-b');
-  const record = store.create({ root: join(tempDir('open-artifact-owner-moves-'), 'w'), type: 'design', owner: a, title: 'Waited' });
+  const record = store.create({ root: join(tempDir('open-artifacts-owner-moves-'), 'w'), type: 'design', owner: a, title: 'Waited' });
   inbox.append(keyOf(a), { kind: 'wake', text: 'for whoever has it', artifactId: record.id });
   const waited = inbox.wait(keyOf(b), 5000);
   store.update(record.id, { owner: b });

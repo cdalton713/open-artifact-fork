@@ -1,6 +1,6 @@
 /**
  * The Motion type as the server sees it: a db-backed type whose content is the
- * film's documents under `db/` (see `@open-artifact/motion-core`).
+ * film's documents under `db/` (see `@openartifactsai/motion-core`).
  *
  * ```
  * db/film/meta.json              {v: 1, title, updatedAt}     the marker
@@ -22,7 +22,7 @@ import {
   validateVideoViewContext,
   videoWritesProblem,
   type SyntaxProblem,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { parse } from 'acorn';

@@ -20,13 +20,13 @@ import {
   type TableNode,
   type TextBoxNode,
   type TextNode,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 import { toReactStyle, withItemMargin } from '../render/css.ts';
 import { useTextFit } from '../render/fit.ts';
 import { RunsView, useRenderOptions } from '../render/SlideView.tsx';
 import { blocksToHtml, indentItems, itemsToHtml, readBlocks, readItems, readRuns, runsToHtml } from '../lib/richtext.ts';
-import { isComposingKey } from '@open-artifact/ui';
-import { isApplePlatform } from '@open-artifact/editor-kit';
+import { isComposingKey } from '@openartifactsai/ui';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { linkAround, linkMissed } from '../lib/editor-link.ts';
 import { isLinkKey } from '../lib/shortcut-keys.ts';
 import { useUi } from '../state/ui.ts';
@@ -227,7 +227,7 @@ export function editorHasMark(command: 'bold' | 'italic' | 'underline'): boolean
 }
 
 /** Marks the card of the link the caret is in (`TextLinkCard`). */
-export const LINK_CARD = 'data-open-artifact-link-card';
+export const LINK_CARD = 'data-open-artifacts-link-card';
 
 /** Moves the focus to the link card, when one is showing. */
 function focusLinkCard(): boolean {
@@ -238,7 +238,7 @@ function focusLinkCard(): boolean {
 
 /** True when a focus change stays within the editing session (format bar, its popovers, the link card). */
 function staysInSession(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest(`[data-open-artifact-format-bar],[${LINK_CARD}]`));
+  return target instanceof Element && Boolean(target.closest(`[data-open-artifacts-format-bar],[${LINK_CARD}]`));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -265,7 +265,7 @@ function readNode(node: SlideNode, el: HTMLElement, cell?: readonly [number, num
     case 'table': {
       if (!cell) return null;
       // The cell's own editor is the cell.
-      const mark = `[data-open-artifact-cell="${cell[0]}:${cell[1]}"]`;
+      const mark = `[data-open-artifacts-cell="${cell[0]}:${cell[1]}"]`;
       const target = el.matches(mark) ? el : el.querySelector<HTMLElement>(mark);
       const current = node.rows[cell[0]]?.cells[cell[1]];
       if (!target || !current) return null;
@@ -473,7 +473,7 @@ const editableProps = {
   contentEditable: true,
   suppressContentEditableWarning: true,
   spellCheck: true,
-  'data-open-artifact-editing': '',
+  'data-open-artifacts-editing': '',
 } as const;
 
 function TextNodeEditor(props: TextEditorProps & { node: TextNode }): ReactNode {
@@ -485,7 +485,7 @@ function TextNodeEditor(props: TextEditorProps & { node: TextNode }): ReactNode 
   useTextFit(ref, node.fit, [node]);
   const Tag = node.tag;
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc });
-  return <Tag ref={ref as RefObject<HTMLHeadingElement>} className="open-artifact-text" data-open-artifact-path={pathKey(path)} data-open-artifact-kind="text" style={style} {...editableProps} />;
+  return <Tag ref={ref as RefObject<HTMLHeadingElement>} className="open-artifacts-text" data-open-artifacts-path={pathKey(path)} data-open-artifacts-kind="text" style={style} {...editableProps} />;
 }
 
 function ListEditor(props: TextEditorProps & { node: ListNode }): ReactNode {
@@ -495,7 +495,7 @@ function ListEditor(props: TextEditorProps & { node: ListNode }): ReactNode {
   useEditable(ref, props, () => itemsToHtml(node), { lineBreakOnEnter: false, placeholder: false });
   useTextFit(ref, node.fit, [node]);
   const Tag = node.tag;
-  return <Tag ref={ref as RefObject<never>} className="open-artifact-list" data-open-artifact-path={pathKey(path)} data-open-artifact-kind="list" style={withItemMargin(toReactStyle(node.style, { resolveUrl: options.resolveSrc }), node.itemMargin)} start={node.start} reversed={node.reversed} {...editableProps} />;
+  return <Tag ref={ref as RefObject<never>} className="open-artifacts-list" data-open-artifacts-path={pathKey(path)} data-open-artifacts-kind="list" style={withItemMargin(toReactStyle(node.style, { resolveUrl: options.resolveSrc }), node.itemMargin)} start={node.start} reversed={node.reversed} {...editableProps} />;
 }
 
 function TextBoxEditor(props: TextEditorProps & { node: TextBoxNode }): ReactNode {
@@ -506,8 +506,8 @@ function TextBoxEditor(props: TextEditorProps & { node: TextBoxNode }): ReactNod
   useEditable(ref, props, () => blocksToHtml(node.blocks), { lineBreakOnEnter: false, placeholder });
   useTextFit(ref, node.fit, [node]);
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc }) as CSSProperties & Record<string, string | number>;
-  if (node.indent !== undefined) style['--open-artifact-indent'] = `${node.indent}px`;
-  return <div ref={ref} className="open-artifact-textbox" data-open-artifact-path={pathKey(path)} data-open-artifact-kind="textbox" style={style} {...editableProps} />;
+  if (node.indent !== undefined) style['--open-artifacts-indent'] = `${node.indent}px`;
+  return <div ref={ref} className="open-artifacts-textbox" data-open-artifacts-path={pathKey(path)} data-open-artifacts-kind="textbox" style={style} {...editableProps} />;
 }
 
 /** One table cell being typed into. */
@@ -517,7 +517,7 @@ function CellEditor(props: TextEditorProps & { node: TableNode; cell: readonly [
   const data = node.rows[cell[0]]!.cells[cell[1]]!;
   useEditable(ref, props, () => runsToHtml(data.runs), { lineBreakOnEnter: true, placeholder: false });
   const Cell = data.tag;
-  return <Cell ref={ref} data-open-artifact-cell={`${cell[0]}:${cell[1]}`} style={toReactStyle(data.style)} {...editableProps} />;
+  return <Cell ref={ref} data-open-artifacts-cell={`${cell[0]}:${cell[1]}`} style={toReactStyle(data.style)} {...editableProps} />;
 }
 
 function TableEditor(props: TextEditorProps & { node: TableNode }): ReactNode {
@@ -526,8 +526,8 @@ function TableEditor(props: TextEditorProps & { node: TableNode }): ReactNode {
   const options = useRenderOptions();
   useTextFit(ref, node.fit, [node]);
   return (
-    <div ref={ref} className="open-artifact-tablebox" data-open-artifact-path={pathKey(path)} data-open-artifact-kind="table" style={toReactStyle(node.style, { resolveUrl: options.resolveSrc })}>
-      <table className="open-artifact-table">
+    <div ref={ref} className="open-artifacts-tablebox" data-open-artifacts-path={pathKey(path)} data-open-artifacts-kind="table" style={toReactStyle(node.style, { resolveUrl: options.resolveSrc })}>
+      <table className="open-artifacts-table">
         <tbody>
           {node.rows.map((row, r) => (
             <tr key={r} style={toReactStyle(row.style)}>
@@ -538,7 +538,7 @@ function TableEditor(props: TextEditorProps & { node: TableNode }): ReactNode {
                 }
                 const Cell = c.tag;
                 return (
-                  <Cell key={`view-${r}-${k}`} data-open-artifact-cell={`${r}:${k}`} style={toReactStyle(c.style)}>
+                  <Cell key={`view-${r}-${k}`} data-open-artifacts-cell={`${r}:${k}`} style={toReactStyle(c.style)}>
                     <RunsView runs={c.runs} linkable={false} />
                   </Cell>
                 );

@@ -54,7 +54,7 @@ import type {
   ImportReadingWords,
 } from '../state/initial-state.ts';
 import type { ImportReading } from '../state/event-reducer.ts';
-import type { DateOrder, NumberAloneIs } from '@open-artifact/sheets-core';
+import type { DateOrder, NumberAloneIs } from '@openartifactsai/sheets-core';
 /** A reply of the agent, read as JSON: an object whose members are still to be checked. */
 export type AnswerObject = Record<string, unknown>;
 /** How decimal places past what can be shown are taken: brought down to the most, or left for the check to refuse. */

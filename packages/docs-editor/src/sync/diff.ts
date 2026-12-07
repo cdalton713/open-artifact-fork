@@ -8,7 +8,7 @@
  * split's tail, a join's words). Whatever the steps can't reach is written as a replacement of the top-level blocks
  * that differ.
  */
-import { type Block, type DocState, isStyleMark, Refusal, type Session, STYLE_MARKS, ancestors, applyOps, findBlock, proposalIds, walk } from '@open-artifact/docs-core';
+import { type Block, type DocState, isStyleMark, Refusal, type Session, STYLE_MARKS, ancestors, applyOps, findBlock, proposalIds, walk } from '@openartifactsai/docs-core';
 import {
   type PageAttrs,
   type PageItem,

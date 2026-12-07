@@ -109,9 +109,9 @@ From the repo root, with `S` set to a scratch folder and `CLI="node dist/server/
    `dist/server/editors/motion`).
 2. Open a new film:
    ```
-   OPEN_ARTIFACT_TYPE_SERVER_HOME=$S/state OPEN_ARTIFACT_USER=Smoke $CLI open $S/film --type motion --json
+   OPEN_ARTIFACTS_TYPE_SERVER_HOME=$S/state OPEN_ARTIFACTS_USER=Smoke $CLI open $S/film --type motion --json
    ```
-   It prints the page URL. Every later command uses the same `OPEN_ARTIFACT_TYPE_SERVER_HOME`.
+   It prints the page URL. Every later command uses the same `OPEN_ARTIFACTS_TYPE_SERVER_HOME`.
 3. Write a two-scene film (`artifact-types/motion/reference/rough-cut.md`) with `$CLI write-db $S/film writes.json`,
    where `writes.json` is `[{op:'set', path, data}…]`:
    - `film/meta` is `{v:1, title, updatedAt}`.
@@ -142,8 +142,8 @@ From the repo root, with `S` set to a scratch folder and `CLI="node dist/server/
    - `$CLI comment-reply $S/film <thread> "Thanks"` shows on the page within a few seconds.
    - Escape closes the popover; a second Escape leaves comment mode.
 9. Inline view: on the open page, add an `<iframe>` whose `src` is the page URL plus `#view-inline`. In the frame,
-   `<html>` has `data-display-inline`, `openartifact.use('user')` answers role `viewer`, a `db.write` rejects with
+   `<html>` has `data-display-inline`, `openartifacts.use('user')` answers role `viewer`, a `db.write` rejects with
    `not_granted`, `comments`, `agent`, `room`, `assets` and `downloads` are `null`, there is no Comments button, Mod+Z
    is not taken, and a CLI `write-db` still shows. The top-level page, even with `#view-inline` on its address, edits
    as before.
-10. Stop: `OPEN_ARTIFACT_TYPE_SERVER_HOME=$S/state $CLI stop`.
+10. Stop: `OPEN_ARTIFACTS_TYPE_SERVER_HOME=$S/state $CLI stop`.

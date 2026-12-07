@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Dataset, DatasetRun, Table } from '@open-artifact/data-core';
+import type { Dataset, DatasetRun, Table } from '@openartifactsai/data-core';
 import { getCertificationWords } from '../src/sources/certified.ts';
 import { describeCalculationArguments, getFunctionParameterNames, splitCalculationCodeArguments } from '../src/sources/calc-args.ts';
 import {

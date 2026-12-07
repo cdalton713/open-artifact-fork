@@ -3,7 +3,7 @@
  *
  * Routing, by Host:
  *
- * - `GET|HEAD /__open-artifact/health` on any host: the health check (once the catalog answers a query).
+ * - `GET|HEAD /__open-artifacts/health` on any host: the health check (once the catalog answers a query).
  * - A content host (`<label>.content…`): the artifact's object (`ROOMS.idFromName(id)`), with the artifact named in
  *   `ARTIFACT_HEADER`. No cookie goes in and none comes out (decision 6). An id the catalog does not know is answered
  *   404 here, so a made-up host name creates no object.
@@ -15,7 +15,7 @@
  * - Any other host (a wildcard route sends every name of the zone here, `login.example.com` too; a `workers.dev` name
  *   that is not the app origin's): 421, plain text, no cookie, in every mode.
  *
- * The platform serves `/_open-artifact/**` from static assets before the Worker runs (the editors, the Shell's and home
+ * The platform serves `/_open-artifacts/**` from static assets before the Worker runs (the editors, the Shell's and home
  * page's files, `support.js`). What still reaches the Worker under it: a file the assets do not have (404, as on
  * Node), and the two page templates (`run_worker_first`), which are answered 404 here because the pages are served
  * with their boot at `/` and `/a/<id>`.
@@ -35,7 +35,7 @@
  * {@link SiteServices} lets a test add routes or a handler asked first.
  */
 
-import { SHELL_PARAMS, SITE_TYPE_ROUTES, siteTypePagePath, type DaemonHealth } from '@open-artifact/protocol';
+import { SHELL_PARAMS, SITE_TYPE_ROUTES, adoptLegacyFetchPath, siteTypePagePath, withLegacyMarker, type DaemonHealth } from '@openartifactsai/protocol';
 import {
   AccessCache,
   authRoutes,
@@ -61,6 +61,9 @@ import {
   purgeExpiredTrash,
   Router,
   shareRoutes,
+  folderRoutes,
+  folderShareRoutes,
+  folderPageRoutes,
   signPageToken,
   json,
   emitEvent,
@@ -77,7 +80,7 @@ import {
   type Handler,
   type HostConfig,
   type ProviderDeps,
-} from '@open-artifact/host';
+} from '@openartifactsai/host';
 import type { ExecutionContext, ProductEnv } from './bindings.ts';
 import { parseCloudflareConfig, isLocalHostName, stringVars } from './config.ts';
 import { d1Driver, ensureMigrated, type D1Counters, type D1Driver } from './d1.ts';
@@ -89,16 +92,18 @@ import { ARTIFACT_HEADER } from './room.ts';
 import { startCloudflarePlugins, type PluginModules } from './plugins.ts';
 import { PAGE_TITLE, PAGE_TYPE, sitePagesOf, type FrameBuild, type PageNetwork } from './frames.ts';
 import { cloudflareSiteTypeServices, packageDownload, packageHead, packageStream, siteTypeRow, siteTypeRows, type SiteTypeRow } from './site-types.ts';
-import type { SiteTypeServices } from '@open-artifact/host';
+import type { SiteTypeServices } from '@openartifactsai/host';
 
 /** The health check's path (as the Node host). */
-export const HEALTH_PATH = '/__open-artifact/health';
+export const HEALTH_PATH = '/__open-artifacts/health';
 /** Costs of this isolate, the hub and one artifact's object (`?id=`), with `OA_DEBUG_STATS=1` on a localhost app origin. */
-export const STATS_PATH = '/__open-artifact/stats';
+export const STATS_PATH = '/__open-artifacts/stats';
+/** How long `refreshAccessMany` waits before it asks the hub again after a failure, ms. */
+export const REFRESH_AGAIN_MS = 1_000;
 /** The largest uploaded archive the Cloudflare host takes, bytes (see the module comment). */
 export const CLOUDFLARE_IMPORT_MAX_BYTES = 32 * 1024 * 1024;
 /** The Library's import route. */
-export const IMPORT_PATH = '/api/open-artifact.artifacts.import';
+export const IMPORT_PATH = '/api/open-artifacts.artifacts.import';
 /** How long an artifact id found in the catalog is remembered by an isolate (for content-host routing), ms. */
 const KNOWN_MS = 60_000;
 /** How long an isolate keeps a published type's row (the Library's type title, the site's MCP), ms. */
@@ -120,7 +125,7 @@ export interface SiteBuild {
   /** The built Shell's and home page's `index.html` (with their boot placeholders). */
   shellHtml: string;
   homeHtml: string;
-  /** The file bundled as `open-artifact:plugins` (`OA_PLUGINS_MODULE`, or `deploy/cloudflare/plugins.mjs`). */
+  /** The file bundled as `open-artifacts:plugins` (`OA_PLUGINS_MODULE`, or `deploy/cloudflare/plugins.mjs`). */
   pluginsModule?: string;
   /** The frame engine's types (`page`) and where its browser files are in the static assets; none: no page runs. */
   frames?: FrameBuild;
@@ -139,7 +144,7 @@ export interface SiteOptions {
   now?: () => Date;
   /** The `fetch` of the client metadata fetcher (tests stub it; default the global one). */
   mcpFetch?: (url: string, init: RequestInit) => Promise<Response>;
-  /** The bundled plugin modules (`open-artifact:plugins`), matched to `OA_PLUGINS` by `use`. None: no plugin runs. */
+  /** The bundled plugin modules (`open-artifacts:plugins`), matched to `OA_PLUGINS` by `use`. None: no plugin runs. */
   pluginModules?: PluginModules;
 }
 
@@ -154,12 +159,15 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   const router = new Router<AppCtx>();
   authRoutes(router, options.providers);
   pageRoutes(router);
+  folderPageRoutes(router);
   // The import route with this host's cap on the body, then the core's (registered first, it is matched first).
   const library = new Router<AppCtx>();
   libraryRoutes(library);
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
+  folderRoutes(router);
   shareRoutes(router);
+  folderShareRoutes(router);
   linkRoutes(router);
   connectedAppRoutes(router);
   cloudflareLinkRoutes(router, site);
@@ -177,7 +185,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
     siteTypeRoutes(router);
   }
   router.get(EVENTS_PATH, async (request) => site.hub.stream(request));
-  router.get('/_open-artifact/*', async (request, ctx) => {
+  router.get('/_open-artifacts/*', async (request, ctx) => {
     const pathname = new URL(request.url).pathname;
     const file = await ctx.uiFile(pathname, request);
     if (!file) throw httpError('not_found', `No file ${pathname}.`, { status: 404 });
@@ -357,6 +365,28 @@ export class Site {
         this.access.invalidate(id);
         await this.room(id).refresh();
       },
+      // Many at once: one call to the hub, which queues a refresh of each live room and makes them from its alarm
+      // (`hub.ts`). One that fails is tried once more after the answer
+      // (`waitUntil`, {@link REFRESH_AGAIN_MS} later), then logged as a warning: every next request is judged afresh,
+      // and a room checks its own access again before a request when 30 s have passed (`revalidate` in `room-host.ts`).
+      refreshAccessMany: async (ids) => {
+        for (const id of ids) this.access.invalidate(id);
+        const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+        try {
+          await this.hub.refreshMany(ids);
+        } catch (first) {
+          exec.waitUntil(
+            (async () => {
+              await new Promise((done) => setTimeout(done, REFRESH_AGAIN_MS));
+              try {
+                await this.hub.refreshMany(ids);
+              } catch (again) {
+                this.#log(`warning: open pages of ${ids.length} artifact(s) were not told their access changed (the site hub failed twice: ${message(first)}; ${message(again)}); each room's own check drops what it must on its next request`);
+              }
+            })(),
+          );
+        }
+      },
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {
         const artifact = await catalog.getArtifact(id);
@@ -401,8 +431,10 @@ export class Site {
   /** The Worker's `fetch`. */
   async fetch(request: Request, exec: ExecutionContext): Promise<Response> {
     if (this.configError) {
-      return new Response(`Open Artifact is not configured: ${this.configError.message}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      return new Response(`Open Artifacts is not configured: ${this.configError.message}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
+    // A daemon or page from before the rename asks `/api/open-artifact.*`, `/__open-artifact/*`, `/_open-artifact/*`.
+    request = adoptLegacyFetchPath(request);
     const url = new URL(request.url);
     // A browser never sends the Worker's own call headers on.
     if (request.headers.has(ROOM_CALL_HEADER) || request.headers.has(HUB_CALL_HEADER) || request.headers.has(ARTIFACT_HEADER)) {
@@ -427,7 +459,7 @@ export class Site {
     else response = await this.#app(request, exec);
     if (this.#statsOn()) {
       const after = this.driver.counters();
-      response = withHeader(response, 'x-open-artifact-d1', `queries=${after.queries - before.queries};read=${after.rowsRead - before.rowsRead};written=${after.rowsWritten - before.rowsWritten}`);
+      response = withHeader(response, 'x-open-artifacts-d1', `queries=${after.queries - before.queries};read=${after.rowsRead - before.rowsRead};written=${after.rowsWritten - before.rowsWritten}`);
     }
     return response;
   }
@@ -457,7 +489,7 @@ export class Site {
 
   async #health(request: Request): Promise<Response> {
     let status = 200;
-    let body: DaemonHealth | { openArtifact: 1; version: string; code: string; message: string } = { openArtifact: 1, version: this.build.version };
+    let body: DaemonHealth | { openArtifacts: 1; version: string; code: string; message: string } = { openArtifacts: 1, version: this.build.version };
     try {
       await this.ready();
       await this.driver.get('SELECT 1 AS ok');
@@ -465,7 +497,8 @@ export class Site {
       status = 503;
       body = { ...body, code: 'unavailable', message: `The catalog does not answer: ${error instanceof Error ? error.message : String(error)}` };
     }
-    return new Response(request.method === 'HEAD' ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+    return new Response(request.method === 'HEAD' ? null : JSON.stringify(withLegacyMarker(body)), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
   /** Whether the catalog knows the artifact (found ids are remembered a minute: the object checks access anyway). */

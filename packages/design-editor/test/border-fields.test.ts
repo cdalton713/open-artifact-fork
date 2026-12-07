@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { patchStyle, styleMap } from '@open-artifact/dc';
+import { patchStyle, styleMap } from '@openartifactsai/dc';
 import { borderColorPatch, borderSidesPatch, borderStyleOf, borderStylePatch, borderWidthPatch, borderWidthsOf } from '../src/lib/border-fields.ts';
 
 const apply = (style: string, patch: (inline: Record<string, string>) => Record<string, string | null>) => patchStyle(style, patch(styleMap(style)));

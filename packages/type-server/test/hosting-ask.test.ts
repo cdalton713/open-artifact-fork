@@ -10,8 +10,8 @@ import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { TypeApiPresence, TypeApiWakeResult } from '@open-artifact/protocol';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
+import type { TypeApiPresence, TypeApiWakeResult } from '@openartifactsai/protocol';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { createTypeServer, type TypeApiLike, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 
 type WakeBody = Parameters<TypeApiLike['wake']>[1];
@@ -62,7 +62,7 @@ describe('hosted mode: asking the agent', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-hosting-ask-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-hosting-ask-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><title>whiteboard</title>');

@@ -2,7 +2,7 @@
  * What a suggestion does, in one short sentence for its card: "Add “…”", "Delete paragraph", "Replace “…” with “…”",
  * "Format: Bold “…”". Pure: it reads the tab's model and nothing else.
  */
-import { isAtom, isContents, MARK_ORDER, type AtomType, type Block, type DocState, type Inline, type MarkName, type Marks } from '@open-artifact/docs-core';
+import { isAtom, isContents, MARK_ORDER, type AtomType, type Block, type DocState, type Inline, type MarkName, type Marks } from '@openartifactsai/docs-core';
 
 /** A piece of a sentence: plain words, or a quote of the doc's words (drawn in “…”). */
 export interface SentencePart {

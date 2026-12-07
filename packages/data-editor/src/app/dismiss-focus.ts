@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { isFocusLost } from '../sources/focus.ts';
 
 /** How the Dismiss button was pressed. */

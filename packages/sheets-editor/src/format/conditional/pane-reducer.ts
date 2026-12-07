@@ -47,7 +47,7 @@ import { conditionalRulesOfPane } from '../../state/queries.ts';
 import { areasOfRuleRanges, describeRules, describeRule } from './descriptions.ts';
 import { areasToA1AsStored } from '../../formulas/from-words/where.ts';
 import { ownRowOrderOfSheet } from '../../model/line-ids.ts';
-import type { ConditionalFormatAsIf, ConditionalFormatSuggestion, Edit, Matches, RangeCorners, RowId, RuleInIds } from '@open-artifact/sheets-core';
+import type { ConditionalFormatAsIf, ConditionalFormatSuggestion, Edit, Matches, RangeCorners, RowId, RuleInIds } from '@openartifactsai/sheets-core';
 import type { FormatsGiven, WorkbookReads } from '../../model/workbook.ts';
 import type { CellArea } from '../../selection/model.ts';
 import type { PageEffect, PageTransition } from '../../state/transitions.ts';

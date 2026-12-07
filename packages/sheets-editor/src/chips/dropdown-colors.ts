@@ -1,4 +1,4 @@
-import type { Color, Hue, Shade } from '@open-artifact/sheets-core';
+import type { Color, Hue, Shade } from '@openartifactsai/sheets-core';
 import { NO_COLOR, colorsEqual } from '../model/colors.ts';
 /** A hue a label calls for, or `none` for a label that calls for no color at all. */
 export type HueOfLabel = Hue | 'none';

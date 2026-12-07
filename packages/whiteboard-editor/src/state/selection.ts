@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import type { Rect } from '../lib/camera.ts';
 
 /** What text is being edited in place. */

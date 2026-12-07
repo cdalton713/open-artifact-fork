@@ -1,4 +1,4 @@
-import type { CellContents } from '@open-artifact/sheets-core';
+import type { CellContents } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { FormulaShownAsText } from '../grid/formulas-shown.ts';
 import type { StoredFormulaToken } from '../formulas/tokenizer.ts';

@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { Clapperboard, Film, ImageIcon, Trash2 } from 'lucide-react';
-import { isPhotoSceneId, splitGoesOn } from '@open-artifact/motion-core';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { MenuItem } from '@open-artifact/ui';
+import { isPhotoSceneId, splitGoesOn } from '@openartifactsai/motion-core';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { MenuItem } from '@openartifactsai/ui';
 import type { SceneMenuContext } from '../timeline/scene-menu.ts';
 import { useWorking } from '../stores/working.ts';
 import { toolbarPlace, usePopupSide, useToolbarWidths } from '../transport/placement.ts';

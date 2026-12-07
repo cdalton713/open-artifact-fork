@@ -5,15 +5,15 @@
  * - `inbox/<time>-<id>.json`: requests from the page ("Send to agent",
  *   "Ask agent to fix") that no agent has taken yet;
  * - `done/`: requests an agent took, kept for reference (newest 50);
- * - `waiting`: touched every few seconds by `open-artifact wait` while an agent
+ * - `waiting`: touched every few seconds by `open-artifacts wait` while an agent
  *   is waiting; its mtime tells the page an agent is listening;
  * - `view-context.json`: what the viewer has on screen, written on every
- *   presence update, read by `open-artifact context`;
- * - `asking`: written by `open-artifact asking` when the agent asks the person
+ *   presence update, read by `open-artifacts context`;
+ * - `asking`: written by `open-artifacts asking` when the agent asks the person
  *   something; until the agent reads, writes or waits again, the page shows
  *   that its work waits on them.
  *
- * When a daemon is present, requests are routed through `open-artifact.type.wake` first
+ * When a daemon is present, requests are routed through `open-artifacts.type.wake` first
  * and only fall back to the inbox when the daemon cannot deliver them.
  */
 
@@ -21,11 +21,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { AgentDelivery, AgentRequest, AgentSendResult, AgentStatus } from '@open-artifact/runtime/capabilities';
-import { sanitizeUntrusted } from '@open-artifact/runtime/untrusted';
-import { normalizeSelectionSnapshot, normalizeUserText, type ArtifactRequest, type RequestState, type SelectionSnapshot, type WakeSender } from '@open-artifact/protocol';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import type { TypeApiLike } from '@open-artifact/server-sdk';
+import type { AgentDelivery, AgentRequest, AgentSendResult, AgentStatus } from '@openartifactsai/runtime/capabilities';
+import { sanitizeUntrusted } from '@openartifactsai/runtime/untrusted';
+import { normalizeSelectionSnapshot, normalizeUserText, type ArtifactRequest, type RequestState, type SelectionSnapshot, type WakeSender } from '@openartifactsai/protocol';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import type { TypeApiLike } from '@openartifactsai/server-sdk';
 import { wakeRequests } from './daemon.ts';
 import { writeAtomic } from './store.ts';
 

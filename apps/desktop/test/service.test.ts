@@ -1,5 +1,5 @@
-import type { Harness } from '@open-artifact/harness-kit';
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { Harness } from '@openartifactsai/harness-kit';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import type { RuntimeView } from '../src/runtime.ts';
 import type { ServiceView } from '../src/service.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
@@ -112,7 +112,7 @@ describe('the service panel', () => {
     const rows = await run<string[]>(
       `[...document.querySelectorAll('[data-testid=service-apps] [data-harness]')].map((r) => r.dataset.harness + ':' + r.dataset.self)`,
     );
-    assert.deepEqual(rows, ['open-artifact-desktop:true']);
+    assert.deepEqual(rows, ['open-artifacts-desktop:true']);
 
     // The view is the daemon's, field by field.
     const seen = await service();
@@ -189,7 +189,11 @@ describe('the service panel', () => {
     );
     assert.ok(await until(async () => (await tabOf(doc.id))?.status === 'ready', 30_000), js(await tabOf(doc.id)));
     const view = await app.view(doc.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not come back');
+    // The new daemon starts the Docs server again for the first page that asks: a busy machine (a CI runner) takes a while.
+    assert.ok(
+      await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 60_000),
+      `the doc editor did not come back; frames: ${(await view.frames().catch(() => [])).map((f) => f.url).join(' | ')}\n${app.lines.slice(-12).join('\n')}`,
+    );
   });
 
   it('Stop asks first; then it stays stopped (no reconnecting by itself) until Start', T, async () => {

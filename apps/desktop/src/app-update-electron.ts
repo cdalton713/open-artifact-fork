@@ -8,7 +8,7 @@ import { downloadUpdateZip, nativeUpdateServer } from './app-update-download.ts'
 /** Chromium networking follows the system proxy, as in BaoCut. All remote endpoints are derived in the main process. */
 async function fetchJson(url: string, signal: AbortSignal) {
   const response = await net.fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), cache: 'no-store', headers: {
-    Accept: 'application/json', 'User-Agent': `Open-Artifact-Desktop/${app.getVersion()}`,
+    Accept: 'application/json', 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}`,
   } });
   if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
   if (!response.body) throw new Error('Empty GitHub response');
@@ -40,7 +40,7 @@ export function electronAppUpdates(options: Pick<AppUpdateDeps, 'preferences' | 
       const info = feed.releases[0]!.updateTo;
       const archive = await downloadUpdateZip(info, {
         cache: join(app.getPath('userData'), 'updates'), signal, progress,
-        fetch: (url, init) => net.fetch(url, { ...init, headers: { 'User-Agent': `Open-Artifact-Desktop/${app.getVersion()}` } }),
+        fetch: (url, init) => net.fetch(url, { ...init, headers: { 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}` } }),
       });
       const server = await nativeUpdateServer(archive, info, signal);
       autoUpdater.setFeedURL({ url: server.url, serverType: 'json' });

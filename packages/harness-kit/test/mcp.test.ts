@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { HARNESS_FEATURES, RPC_ERRORS } from '@open-artifact/protocol';
+import { HARNESS_FEATURES, RPC_ERRORS } from '@openartifactsai/protocol';
 import { createHarness, type Harness, type HarnessOptions, type McpOptions } from '../src/index.ts';
 import { startFakeDaemon, type FakeCallError, type FakeDaemon } from '../src/testing.ts';
 

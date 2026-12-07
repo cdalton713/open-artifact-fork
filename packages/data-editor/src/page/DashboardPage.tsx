@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
-import type { DashboardContent } from '@open-artifact/data-core';
-import { DASHBOARD_ENTRY_FILENAME } from '@open-artifact/data-core';
+import type { DashboardContent } from '@openartifactsai/data-core';
+import { DASHBOARD_ENTRY_FILENAME } from '@openartifactsai/data-core';
 import { dataEngine, type DataEngine } from '../data/engine.ts';
 import { applyStoredLook } from './look.ts';
 import { DASHBOARD_ROOT_ID, mountDashboardPage, type PageHandle, type PageSnapshot } from './runtime.ts';

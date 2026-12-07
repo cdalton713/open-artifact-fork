@@ -2,8 +2,8 @@
  * The stretch of the film the layers are read over: the scene (or chapter) the playhead is in, as played. Pure.
  */
 
-import type { ClockPart } from '@open-artifact/motion-core';
-import type { SceneReport } from '@open-artifact/motion-stage/protocol';
+import type { ClockPart } from '@openartifactsai/motion-core';
+import type { SceneReport } from '@openartifactsai/motion-stage/protocol';
 
 export interface LayerStretch {
   /** Its ends, as played. */

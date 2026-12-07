@@ -5,8 +5,8 @@
 
 import { LoaderCircle } from 'lucide-react';
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import type { DashboardLook, LookTheme } from '@open-artifact/data-core';
-import { Button } from '@open-artifact/ui';
+import type { DashboardLook, LookTheme } from '@openartifactsai/data-core';
+import { Button } from '@openartifactsai/ui';
 import { useDraftFlow } from '../drafts/flow.ts';
 import { RemixPanel } from '../drafts/RemixPanel.tsx';
 import { useCanAskAgent } from '../drafts/request.ts';

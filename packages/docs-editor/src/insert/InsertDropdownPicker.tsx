@@ -1,5 +1,5 @@
 /** "Insert dropdown": one of the doc's lists, a new one, or one from a template, put in at the caret as a chip. */
-import type { DocEnum } from '@open-artifact/runtime/doc-api';
+import type { DocEnum } from '@openartifactsai/runtime/doc-api';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useDocs } from '../app/store.ts';

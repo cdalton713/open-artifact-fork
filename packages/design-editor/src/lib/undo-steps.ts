@@ -8,7 +8,7 @@
  * before its first change; closing the step turns that into one entry.
  */
 
-import type { Canvas } from '@open-artifact/design-core';
+import type { Canvas } from '@openartifactsai/design-core';
 import type { BoardOp } from './ops.ts';
 
 /** An artboard file as undo sees it. */

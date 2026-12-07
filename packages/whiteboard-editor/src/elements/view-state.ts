@@ -14,7 +14,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 
 /** The element layer's view state (see the module comment). */
 export interface ElementViewState {

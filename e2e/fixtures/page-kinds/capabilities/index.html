@@ -10,7 +10,7 @@
   // Every use() answer, and what a call on each declared-but-not-served capability rejects with. sample is served
   // (page-sample.test.mjs drives it): a malformed call is refused by the page's runtime, with no dialog.
   (async () => {
-    const oa = window.openArtifact;
+    const oa = window.openArtifacts;
     const code = (p) => Promise.resolve().then(p).then(() => 'resolved', (e) => e && e.code);
     const report = {};
     for (const name of ['db', 'assets', 'mcp', 'sample', 'tts', 'paste', 'bogus', 'user', 'room']) report[name] = (await oa.use(name)) === null ? null : 'namespace';

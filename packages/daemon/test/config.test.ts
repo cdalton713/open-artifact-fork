@@ -1,5 +1,5 @@
 /**
- * `open-artifact config`: setting and removing a plain setting in the person's file, a project's file and the person's
+ * `open-artifacts config`: setting and removing a plain setting in the person's file, a project's file and the person's
  * entry for a project; what is in effect and who set it; the daemon's route (the person's only); the command line.
  */
 import { tempDir, TEST_HOME } from './helpers.ts';
@@ -9,14 +9,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { PROJECT_SETTINGS_FILE, type ConfigListResponse, type ConfigSetResponse, type DaemonState, type ToolCallResult } from '@open-artifact/protocol';
+import { PROJECT_SETTINGS_FILE, type ConfigListResponse, type ConfigSetResponse, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { configList, configSet } from '../src/config.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
-const HOME_WS = process.env.OPEN_ARTIFACT_HOME_WORKSPACE!;
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
+const HOME_WS = process.env.OPEN_ARTIFACTS_HOME_WORKSPACE!;
 
 function repo(): string {
   const dir = tempDir('oa-config-repo-');
@@ -149,13 +149,13 @@ describe('the daemon and the command line', () => {
   let state: DaemonState;
 
   before(async () => {
-    daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+    daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
     state = (await readDaemon())!;
   });
   after(() => daemon.close());
 
   const post = (body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
-    fetch(`${state.url}/api/open-artifact.config.set`, {
+    fetch(`${state.url}/api/open-artifacts.config.set`, {
       method: 'POST',
       headers: { authorization: `Bearer ${state.token}`, 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
@@ -169,7 +169,7 @@ describe('the daemon and the command line', () => {
   function cli(args: string[], env: Record<string, string> = {}): Promise<Run> {
     return new Promise((resolvePromise, reject) => {
       const child = spawn(process.execPath, [BIN, ...args], {
-        env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, OPEN_ARTIFACT_BROWSER: 'none', ...env },
+        env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none', ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let stdout = '';
@@ -188,7 +188,7 @@ describe('the daemon and the command line', () => {
   test('config.set is the person\'s: refused inside an agent\'s session and from another origin, and the daemon uses what was set at once', async () => {
     const top = repo();
     const body = { key: 'artifactsLocation', value: 'workspace', scope: 'local', workspace: top };
-    const fromAgent = await post(body, { 'x-open-artifact-agent': 'claude-code:abc' });
+    const fromAgent = await post(body, { 'x-open-artifacts-agent': 'claude-code:abc' });
     assert.equal(fromAgent.status, 403);
     assert.equal(((await fromAgent.json()) as { code: string }).code, 'not_granted');
     assert.equal((await post(body, { origin: 'http://art.frame.localhost:1' })).status, 403);
@@ -200,7 +200,7 @@ describe('the daemon and the command line', () => {
     assert.equal(((await done.json()) as ConfigSetResponse).project, top);
     const made = await api<ToolCallResult>(state, 'tools.call', {
       name: 'Artifact',
-      arguments: { action: 'publish', type_url: 'open-artifact://type/design', title: 'Config deck', open: 'never' },
+      arguments: { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Config deck', open: 'never' },
       caller: { harness: 'mcp', session: 'config-1', workspace: top },
     });
     assert.equal(made.error, undefined, JSON.stringify(made.error));

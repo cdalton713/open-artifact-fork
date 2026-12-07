@@ -1,10 +1,13 @@
 /**
  * The browser half's pure parts: the chat cards' reading of a wake message, the Shell views, and the plugin's own words
- * (the page's are `@open-artifact/library-page`'s).
+ * (the page's are `@openartifactsai/library-page`'s).
  */
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import { WAKE_SOURCE_KIND } from '@open-artifact/protocol';
+import { afterEach, describe, it } from 'node:test';
+import { errorCode, errorPreview } from '@openartifactsai/library-page/library';
+import { httpApi, httpFolders } from '../src/client/api.ts';
+import { PATHS } from '../src/shared/routes.ts';
+import { LEGACY_WAKE_SOURCE_KIND, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import { cardData, isShellMessage, isWakeEvent, selectionOf, threadUrl } from '../src/client/cards.ts';
 import { MAX_VIEWS, ShellViews } from '../src/client/host-open.ts';
 import { promptFor } from '../src/client/page-host.ts';
@@ -31,6 +34,8 @@ describe('cards', () => {
     assert.equal(isWakeEvent(event), true);
     assert.equal(isWakeEvent({ ...event, surfaceOp: 'replace' }), false);
     assert.equal(isWakeEvent({ ...event, data: { source: { kind: 'other' } } }), false);
+    // A chat's history from before the rename holds the older kind.
+    assert.equal(isWakeEvent({ ...event, data: { ...event.data, source: { ...event.data.source, kind: LEGACY_WAKE_SOURCE_KIND } } }), true);
   });
 
   it('reads the threads and requests that can be drawn', () => {
@@ -133,15 +138,15 @@ describe('ShellViews', () => {
     // The host's answer goes out at once: the Shell may have said hello before the tab was there.
     assert.equal(sent.length, 1);
     assert.equal(sent[0]![0], 'v1');
-    assert.equal((sent[0]![1] as { openArtifact: string }).openArtifact, 'host_hello');
+    assert.equal((sent[0]![1] as { openArtifacts: string }).openArtifacts, 'host_hello');
     assert.deepEqual((sent[0]![1] as { caps: unknown }).caps, { sessions: true, toolbar: true });
     assert.equal((sent[0]![1] as { agentName: string }).agentName, 'DSH');
 
-    views.event({ view: 'v1', session: 's1', event: { openArtifact: 'new_session', prompt: 'Tighten it', artifact: 'open-artifact://artifact/a1' } as never });
-    views.event({ view: 'v1', session: 's1', event: { openArtifact: 'open_session', session: null, harness: 'dsh' } as never });
-    views.event({ view: 'v1', session: 's1', event: { openArtifact: 'comment_summon', text: 'Bigger' } as never });
+    views.event({ view: 'v1', session: 's1', event: { openArtifacts: 'new_session', prompt: 'Tighten it', artifact: 'open-artifacts://artifact/a1' } as never });
+    views.event({ view: 'v1', session: 's1', event: { openArtifacts: 'open_session', session: null, harness: 'dsh' } as never });
+    views.event({ view: 'v1', session: 's1', event: { openArtifacts: 'comment_summon', text: 'Bigger' } as never });
     // Another view's messages are not this one's.
-    views.event({ view: 'v2', session: 's1', event: { openArtifact: 'new_session', prompt: 'x', artifact: 'open-artifact://artifact/a1' } as never });
+    views.event({ view: 'v2', session: 's1', event: { openArtifacts: 'new_session', prompt: 'x', artifact: 'open-artifacts://artifact/a1' } as never });
     assert.deepEqual(calls, [
       ['start', undefined, { prompt: 'Tighten it', whenDraftExists: 'append' }],
       ['open', 's1'],
@@ -176,7 +181,71 @@ describe('words', () => {
   it("starts a new session's input with the skill word, the type and its sentence", () => {
     const t = dshTranslator(undefined);
     assert.ok(dshEn['prompt.motion'] && dshZh['prompt.motion']);
-    assert.equal(promptFor('motion', 'Motion', t), `/open-artifact motion ${dshEn['prompt.motion']}`);
-    assert.equal(promptFor('poster', 'Poster', t), `/open-artifact poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
+    assert.equal(promptFor('motion', 'Motion', t), `/open-artifacts motion ${dshEn['prompt.motion']}`);
+    assert.equal(promptFor('poster', 'Poster', t), `/open-artifacts poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
+    assert.equal(promptFor('motion', 'Motion', t, null), `/open-artifacts motion ${dshEn['prompt.motion']}`, 'no folder: as before');
+  });
+
+  it("made from a library folder's page, tells the agent to pass library_folder, before the sentence the person finishes", () => {
+    const folder = 'fld_00000000001234567890';
+    const en = promptFor('motion', 'Motion', dshTranslator(undefined), folder);
+    assert.equal(en, `/open-artifacts motion (When you create it, pass library_folder: "${folder}" to file it in this library folder.) ${dshEn['prompt.motion']}`);
+    const zh = promptFor('docs', 'Docs', dshTranslator((key) => (dshZh as Record<string, string>)[key] ?? key), folder);
+    assert.equal(zh, `/open-artifacts docs （新建时传 library_folder: "${folder}"，放进作品库的这个文件夹。） ${dshZh['prompt.docs']}`);
+    assert.ok(en.endsWith(dshEn['prompt.motion']) && zh.endsWith(dshZh['prompt.docs']));
+  });
+});
+
+describe('folder calls', () => {
+  const realFetch = globalThis.fetch;
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const stub = (status: number, body: unknown) => {
+    calls.length = 0;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), ...(init ? { init } : {}) });
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+  };
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('is on the page api and posts what a folder call needs', async () => {
+    assert.equal(httpApi.folders, httpFolders);
+    stub(200, { id: 'fld_aaaaaaaaaa' });
+    await httpFolders.create('Work', null);
+    await httpFolders.update('fld_aaaaaaaaaa', { pinned: true }, '3');
+    await httpFolders.remove('fld_aaaaaaaaaa', { contents: 'up' });
+    await httpFolders.move({ kind: 'artifact', id: 'a1' }, null, 'fld_aaaaaaaaaa');
+    assert.deepEqual(calls.map((c) => c.url.replace(/\?$/, '')), [PATHS.foldersCreate, PATHS.foldersUpdate, PATHS.foldersDelete, PATHS.foldersMove].map((p) => p.slice(1)));
+    assert.deepEqual(calls.map((c) => JSON.parse(String(c.init!.body))), [
+      { name: 'Work', parentId: null },
+      { id: 'fld_aaaaaaaaaa', pinned: true, etag: '3' },
+      { id: 'fld_aaaaaaaaaa', contents: 'up' },
+      { kind: 'artifact', id: 'a1', to: null, from: 'fld_aaaaaaaaaa' },
+    ]);
+  });
+
+  it("sends a move's digest and publish, a folder's source, and a folder route by name", async () => {
+    stub(200, { id: 'fld_aaaaaaaaaa' });
+    await httpFolders.create('deck', null, { source: { kind: 'project', project: '/p' }, follow: 'suggest' });
+    await httpFolders.move({ kind: 'artifact', id: 'a1' }, 'fld_aaaaaaaaaa', undefined, { confirm: 'd1', publish: true });
+    await httpFolders.call!('folders.share.status', { query: { id: 'fld_aaaaaaaaaa' } });
+    assert.deepEqual(calls.map((c) => JSON.parse(String(c.init!.body))), [
+      { name: 'deck', parentId: null, source: { kind: 'project', project: '/p' }, follow: 'suggest' },
+      { kind: 'artifact', id: 'a1', to: 'fld_aaaaaaaaaa', confirm: 'd1', publish: true },
+      { query: { id: 'fld_aaaaaaaaaa' } },
+    ]);
+    assert.equal(calls[2]!.url, `${PATHS.folderCall.slice(1)}?route=folders.share.status`);
+  });
+
+  it("throws a move's preview with its code", async () => {
+    stub(409, { error: 'Confirm.', code: 'move_preview_required', preview: { digest: 'd1' } });
+    await assert.rejects(httpFolders.move({ kind: 'artifact', id: 'a1' }, null), (error: unknown) => errorCode(error) === 'move_preview_required' && errorPreview(error)?.digest === 'd1');
+  });
+
+  it("throws the daemon's code on a refusal", async () => {
+    stub(409, { error: 'Full.', code: 'folder_full' });
+    await assert.rejects(httpFolders.create('x', null), (error: unknown) => errorCode(error) === 'folder_full' && (error as Error).message === 'Full.');
   });
 });

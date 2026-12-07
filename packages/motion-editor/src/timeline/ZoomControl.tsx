@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { ToolButton } from '@open-artifact/editor-kit/react';
-import { SliderInput } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { ToolButton } from '@openartifactsai/editor-kit/react';
+import { SliderInput } from '@openartifactsai/ui';
 import { selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { anchorShare, keepView, mostZoom, sliderShare, WHOLE_VIEW, zoomAtShare, zoomedIn, zoomedOut, zoomViewBy, useTimelineView, type TimelineView } from './view.ts';

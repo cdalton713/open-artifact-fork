@@ -1,12 +1,12 @@
 /**
  * The Design's comment layers: the shared capture layer and pins
- * (`@open-artifact/editor-kit`, CommentViews.tsx) wired to the canvas: its camera, its current
+ * (`@openartifactsai/editor-kit`, CommentViews.tsx) wired to the canvas: its camera, its current
  * page, and what lies under a point (an element of an artboard, an
  * artboard, a note, or the empty canvas).
  */
 
 import { useCallback, useEffect, type ReactNode } from 'react';
-import { CommentCapture as SharedCapture, CommentPins as SharedPins } from '@open-artifact/editor-kit/react';
+import { CommentCapture as SharedCapture, CommentPins as SharedPins } from '@openartifactsai/editor-kit/react';
 import type { DesignAnchor } from '../../lib/comment-anchors.ts';
 import { useDocument } from '../../state/document.ts';
 import { useView } from '../../state/view.ts';

@@ -7,12 +7,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { LINK_API_PREFIX, OpenArtifactError, type LinkEvent } from '@open-artifact/protocol';
-import { isTypeName, readArtifactTitle } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, OpenArtifactsError, type LinkEvent } from '@openartifactsai/protocol';
+import { isTypeName, readArtifactTitle } from '@openartifactsai/type-server';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
 import { Router, sessionCookie, type BaseCtx } from '../src/core/http.ts';
+import { pluginServices, startSitePlugins } from '../src/core/plugins/index.ts';
 import { LinkPresenceCounter } from '../src/core/link/presence.ts';
 import { linkApiRoutes } from '../src/core/link/routes.ts';
 import { startLinkFeed } from '../src/core/link/outbox.ts';
@@ -41,7 +42,7 @@ export interface LinkHost {
   advance(ms: number): void;
   /** A request to the Link routes; `token` sends `Authorization: Bearer`. */
   fetch(path: string, init?: { method?: string; token?: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; cookie?: string; origin?: string | null }): Promise<Response>;
-  /** `POST /api/open-artifact.link.<name>` with a JSON body. */
+  /** `POST /api/open-artifacts.link.<name>` with a JSON body. */
   call(name: string, token: string, body?: unknown): Promise<Response>;
   person(name: string): Promise<{ user: UserRecord; cookie: string }>;
   /** A Link token for a user, issued directly. */
@@ -51,12 +52,24 @@ export interface LinkHost {
   close(): Promise<void>;
 }
 
-export async function makeLinkHost(options: { action?: LinkServices['action']; deviceRate?: { limit: number; windowMs: number }; pages?: LinkServices['pages'] } = {}): Promise<LinkHost> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-link-'));
+export async function makeLinkHost(
+  options: {
+    action?: LinkServices['action'];
+    deviceRate?: { limit: number; windowMs: number };
+    pages?: LinkServices['pages'];
+    /** Sharing from the linked computer (`link.share`); left out, the host offers none. */
+    share?: LinkServices['share'];
+    /** Settings, as the host reads them from its environment (`OA_SITE_NAME`, `OA_LINK_MAX_ROLE`, …). */
+    env?: Record<string, string>;
+    /** Host plugins to run (each `{plugin}`, its `use` its id). */
+    plugins?: Array<{ plugin: unknown; config?: Record<string, unknown> }>;
+  } = {},
+): Promise<LinkHost> {
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-link-'));
   const dataDir = join(dir, 'data');
   await mkdir(join(dataDir, 'artifacts'), { recursive: true });
   const driver = openSqlite(join(dir, 'catalog.db'));
-  const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY });
+  const config = parseConfig({ OA_SIGNING_KEYS: SIGNING_KEY, ...options.env });
   let clock = new Date('2026-06-01T00:00:00.000Z');
   const now = (): Date => clock;
   const catalog = await Catalog.open(driver, { signingKeys: config.signingKeys, now });
@@ -81,9 +94,9 @@ export async function makeLinkHost(options: { action?: LinkServices['action']; d
       try {
         parsed = JSON.parse(new TextDecoder().decode(bytes)) as typeof parsed;
       } catch {
-        throw new OpenArtifactError('invalid_archive', 'Not a zip.', { status: 400 });
+        throw new OpenArtifactsError('invalid_archive', 'Not a zip.', { status: 400 });
       }
-      if (parsed.bad) throw new OpenArtifactError('not_artifact', 'Not an artifact archive.', { status: 400 });
+      if (parsed.bad) throw new OpenArtifactsError('not_artifact', 'Not an artifact archive.', { status: 400 });
       for (const [path, text] of Object.entries(parsed.files ?? { 'index.html': '<h1>hi</h1>' })) {
         await mkdir(dirname(join(rootOf(id), path)), { recursive: true });
         await writeFile(join(rootOf(id), path), text);
@@ -101,7 +114,7 @@ export async function makeLinkHost(options: { action?: LinkServices['action']; d
       options.action ??
       (async (id, name, args) => {
         actions.push({ id, name, args });
-        if (name === 'nope') throw new OpenArtifactError('method_not_found', `No action ${name}.`, { status: 404 });
+        if (name === 'nope') throw new OpenArtifactsError('method_not_found', `No action ${name}.`, { status: 404 });
         return { ok: true, name };
       }),
     contentTitle: async (id, type) => (isTypeName(type) ? (await readArtifactTitle(rootOf(id), type)) || undefined : undefined),
@@ -112,9 +125,17 @@ export async function makeLinkHost(options: { action?: LinkServices['action']; d
     events,
     version: '0.0.0-test',
     ...(options.pages ? { pages: options.pages } : {}),
+    ...(options.share ? { share: options.share } : {}),
   };
   const stopFeed = startLinkFeed({ catalog, events, log: (line) => logs.push(line) });
-  const ctx: BaseCtx = { config, catalog, now, log: (line) => logs.push(line) };
+  const started = startSitePlugins({
+    loaded: (options.plugins ?? []).map(({ plugin, ...rest }) => ({ entry: { use: (plugin as { id?: string }).id ?? 'plugin', ...rest }, plugin })),
+    env: options.env ?? {},
+    catalog,
+    log: (line) => logs.push(line),
+    services: pluginServices({ catalog, config, version: '0.0.0-test', invalidateAccess: async () => undefined }),
+  });
+  const ctx: BaseCtx = { config, catalog, now, log: (line) => logs.push(line), ...(started.active ? { plugins: started.active } : {}) };
   const router = linkApiRoutes(new Router(), services, options.deviceRate ? { deviceRate: options.deviceRate } : {});
   const session = sessionCookie(config).name;
 

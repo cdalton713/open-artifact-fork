@@ -1,1 +1,1 @@
-export * from '@open-artifact/live-store/engine';
+export * from '@openartifactsai/live-store/engine';

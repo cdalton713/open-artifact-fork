@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { normalizeElement, type BoardElement, type StrokeElement } from '@open-artifact/whiteboard-core';
+import { normalizeElement, type BoardElement, type StrokeElement } from '@openartifactsai/whiteboard-core';
 import { snapKnobTurn } from '../src/selection/transform.ts';
 import { strokesSwept } from '../src/tools/eraser.ts';
 import { insidePolygon, lassoPick, lassoSamples, lassoTakes } from '../src/tools/lasso.ts';

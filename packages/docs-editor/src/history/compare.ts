@@ -12,7 +12,7 @@
  * added one; one list, table, quote, code block or embed dropped where one of another kind went in reads as replaced by
  * it. A block both versions hold in another order is a move.
  */
-import { type Block, type DocState, type Inline, type Marks, isAtom, isContents, isContentsLanguage, isText } from '@open-artifact/docs-core';
+import { type Block, type DocState, type Inline, type Marks, isAtom, isContents, isContentsLanguage, isText } from '@openartifactsai/docs-core';
 
 export type ChangeOp = 'ins' | 'del';
 

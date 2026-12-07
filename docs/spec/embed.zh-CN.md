@@ -2,7 +2,7 @@
 
 [English](embed.md)
 
-本页列出作品的 Shell（或首页）与显示它的应用之间的消息，以及 `@open-artifact/harness-kit/embed` 的 API。类型在 `packages/protocol/src/shell.ts`（`HostToShell`、`ShellToHost`、`HomeToHost`）。要知道怎么用它们，读[在你的界面里显示页面](../integrating/embedding.zh-CN.md)。
+本页列出作品的 Shell（或首页）与显示它的应用之间的消息，以及 `@openartifactsai/harness-kit/embed` 的 API。类型在 `packages/protocol/src/shell.ts`（`HostToShell`、`ShellToHost`、`HomeToHost`）。要知道怎么用它们，读[在你的界面里显示页面](../integrating/embedding.zh-CN.md)。
 
 ## 通道
 
@@ -11,7 +11,9 @@
 | 框架 | 在你的页面和 Shell 的 iframe 之间用 `window.postMessage`。Shell 把 `shell_hello` 发给 `*`；之后的每条消息都只发给宿主的源。 |
 | 顶层视图 | 经由 daemon。以 `?oa_view=<ticket>` 加载的 Shell 认领票据；它说的话以 `shell.event` 到达你的适配器；你用 `shell.command` 回答。源无法声明的宿主（`file://` 页面）可以在自己的 iframe 里加载带票据的地址：这个 Shell 同样经由 daemon 通信，不向父框架打招呼，也不听父框架的消息。 |
 
-每条消息都是一个对象，用键 `openArtifact` 给出它的名字。宿主协议版本：`1`（`HOST_PROTOCOL`）。文本字段截断到 8000 个字符（`MAX_HOST_TEXT`）。
+每条消息都是一个对象，用键 `openArtifacts` 给出它的名字。宿主协议版本：`1`（`HOST_PROTOCOL`）。文本字段截断到 8000 个字符（`MAX_HOST_TEXT`）。
+
+改名前（0.22 及以前）这个键是 `openArtifact`。Shell、首页和 kit 发消息时两个键都带，收到只有 `openArtifact` 的消息也当作有 `openArtifacts` 来读，所以用旧版 kit 的宿主和新版 Shell（或反过来）仍能互相听懂。请写 `openArtifacts`；改名前的 Shell 也可能把作品写成 `open-artifact://artifact/<id>`。
 
 ## 宿主 → Shell
 
@@ -20,7 +22,7 @@
 | `host_hello` | `caps`（`sessions?`、`toolbar?`、`artifacts?`、`switcher?`）、`agentName?`、`harness?`、`protocol?`、`theme?`（`scheme`、`accent?`）、`destinations?`（`id`、`label`；最多 8 个）、`library?`（`harness?`、`workspace?`） | 对 `shell_hello` 或 `home_hello` 的回答；主题变化时再发一次（不带 `accent` 的主题会收回之前主题设的 accent） |
 | `goto` | `hash` | 显示这个位置；Shell 用 `place` 回答 |
 
-`caps.sessions`：你能新建和打开会话。`caps.toolbar`：你画自己的工具栏，所以 Shell 隐藏它的关闭按钮。`caps.switcher`：你的应用自己列出和切换作品，所以 Shell 的标题菜单里没有“Switch artifact”（连同“All artifacts”）。`caps.artifacts`（仅首页）：点击作品发送 `open_artifact`，而不是跳转。`library`（仅首页）：只列出该 harness 的作品（按所属会话的 harness），或该目录的作品：所属会话在这个目录里工作，作品的文件夹在它之下，或者作品是为包含这个目录、或位于这个目录之内的项目创建的（所以放在用户 Open Artifact 文件夹里的作品，仍然列在它的项目下）。
+`caps.sessions`：你能新建和打开会话。`caps.toolbar`：你画自己的工具栏，所以 Shell 隐藏它的关闭按钮。`caps.switcher`：你的应用自己列出和切换作品，所以 Shell 的标题菜单里没有“Switch artifact”（连同“All artifacts”）。`caps.artifacts`（仅首页）：点击作品发送 `open_artifact`，而不是跳转。`library`（仅首页）：只列出该 harness 的作品（按所属会话的 harness），或该目录的作品：所属会话在这个目录里工作，作品的文件夹在它之下，或者作品是为包含这个目录、或位于这个目录之内的项目创建的（所以放在用户 Open Artifacts 文件夹里的作品，仍然列在它的项目下）。
 
 ## Shell → 宿主
 
@@ -54,15 +56,15 @@
 
 ## 作品页面 → Shell：初始视图与保存
 
-页面通过 `@open-artifact/runtime` 的 `connectShell()` 连接调用 `report(...)`，发送 `ChromeReport`（chrome 协议 1）。这些报告在作品页面与 Shell 之间传递，与上面的宿主消息分开。
+页面通过 `@openartifactsai/runtime` 的 `connectShell()` 连接调用 `report(...)`，发送 `ChromeReport`（chrome 协议 1）。这些报告在作品页面与 Shell 之间传递，与上面的宿主消息分开。
 
 - `ready: false` 让 Shell 在初始视图上保留加载遮罩。在框架加载前发送，视图恢复后再发送 `ready: true`。省略 `ready` 也会显示页面。文档一旦显示，后续的 `false` 报告不能再次遮住它；即使页面始终没有就绪，Shell 也会在 `CHROME_READY_TIMEOUT_MS`（10 秒）后移除遮罩。
 - `saved: 'saving'` 包括仍在等待防抖写入的编辑。Shell 只在持续 500 毫秒后显示“Saving…”。保存失败才使用 `saved: 'unsaved'`；没有保存状态可报告时省略 `saved`。
-- `shellArtifactId()` 和 `ShellConnection.artifactId` 读取框架页面 URL 中稳定的 `open_artifact_id`；不在 Shell 内或没有 id 时返回 `null`。用它作为页面记忆状态的键，避免使用每次刷新都会更换令牌的云端页面路径；它不是授权凭据。
+- `shellArtifactId()` 和 `ShellConnection.artifactId` 读取框架页面 URL 中稳定的 `open_artifacts_id`；不在 Shell 内或没有 id 时返回 `null`。用它作为页面记忆状态的键，避免使用每次刷新都会更换令牌的云端页面路径；它不是授权凭据。
 
 ## 谁是已声明宿主
 
-Shell 读取 `GET /api/open-artifact.embed`（`hosts`：已连接适配器在 `caps.open.origins` 里声明的源），并判断发送 `host_hello` 的源：
+Shell 读取 `GET /api/open-artifacts.embed`（`hosts`：已连接适配器在 `caps.open.origins` 里声明的源），并判断发送 `host_hello` 的源：
 
 | 判定 | 条件 | 效果 |
 | --- | --- | --- |
@@ -123,17 +125,33 @@ Shell 读取 `GET /api/open-artifact.embed`（`hosts`：已连接适配器在 `c
 
 | 字段 | |
 | --- | --- |
-| `brand?` | `{ label, href, logoUrl? }`：左边的“首页”链接（同一标签页打开）。没有 `logoUrl`：显示 Open Artifact 标志。`href` 和 `logoUrl` 必须是 `https:`/`http:` 地址或本源上的路径，`label` 1–120 个字符；否则不显示品牌 |
-| `updatedAt?` | ISO 8601：“更新于 27 分钟前”，完整日期和时间作为提示；解析不了的时间不显示 |
+| `brand?` | `{ label, href, logoUrl? }`：左边的首页链接，一个与顶栏按钮同样大小的图标（同一标签页打开）。没有 `logoUrl`：显示房子图标。`label` 是它的无障碍名称和悬停提示，不显示在旁边。`href` 和 `logoUrl` 必须是 `https:`/`http:` 地址或本源上的路径，`label` 1–120 个字符；否则不显示这个链接 |
+| `updatedAt?` | ISO 8601：标题菜单的第一行“更新于 27 分钟前”（不是菜单项，不获得焦点），完整日期和时间作为提示；解析不了的时间不显示 |
 
 `setSnapshotActions({ main?, menu? })` 设置顶栏在启动数据之外提供的内容；再调一次会把两者都换掉（正在运行的操作不再跟踪，按钮回到空闲）。不是快照视图时不起作用。
 
 | 字段 | |
 | --- | --- |
 | `main?` | `{ label, icon, run({ progress }) }`，或 `null`：主操作。`run` 可以返回 promise；运行期间按钮处于忙碌状态（`aria-busy`，显示“处理中…”或最后一次 `progress(text)`），再按不起作用；结束后回到空闲，抛错或 reject 时进入失败状态（显示错误信息，没有则显示“没有成功，再试一次”），再按一次会重新运行 |
-| `menu?` | “更多”菜单的行，按顺序：`{ label, icon?, href }`（一个 `<a>`，`target="_blank"`，`rel="noopener noreferrer nofollow"`；地址不安全的行会被去掉）或 `{ label, icon?, run() }`。为空：没有菜单 |
+| `menu?` | 点标题打开的菜单里、更新时间那一行下面的行，按顺序：`{ label, icon?, href }`（一个 `<a>`，`target="_blank"`，`rel="noopener noreferrer nofollow"`；地址不安全的行会被去掉）、`{ label, icon?, run() }`，或 `{ separator: true }`（只保留在两行之间的）。既没有行也没有 `updatedAt` 时，标题是纯文本 |
 
-供测试用的数据属性：`header[data-shell-snapshot]`、`[data-shell-snapshot-brand]`、`[data-shell-title]`、`[data-shell-snapshot-readonly]`、`time[data-shell-snapshot-updated]`、`[data-shell-snapshot-main="idle|busy|failed"]`、`[data-shell-snapshot-more]`。
+顶栏从左到右：首页链接、标题、“只读”（淡色文字，窄屏上只留给读屏软件），右边是主操作。标题是带下拉箭头的按钮，在下方打开菜单，与标题左端对齐；Escape 关闭菜单并把焦点还给标题，方向键在各行之间移动。
+
+供测试用的数据属性：`header[data-shell-snapshot]`、`a[data-shell-snapshot-brand]`、`[data-shell-title]`（标题按钮，没有菜单时是纯文本；它的文字就是标题）、`button[data-shell-snapshot-menu]`（同一个按钮）、`time[data-shell-snapshot-updated]`（在打开的菜单里）、`[data-shell-snapshot-readonly]`、`[data-shell-snapshot-main="idle|busy|failed"]`。
+
+## 页面保存的详情
+
+给自己挂载 Shell 的 `App`、用类型服务器启动数据的页面（[做法](../integrating/embedding.zh-CN.md#在类型服务器自己的-shell-里编辑详情)），在 `packages/shell/src/shell/details-host.ts`。`setDetailsHost(host)` 告诉 Shell 页面怎么保存作品的详情；再调用一次就替换掉之前设的，`null` 去掉详情卡。对背后有作品库的 Shell 不起作用。
+
+| 字段 | |
+| --- | --- |
+| `thumbnail?` | 一开始显示的缩略图：`<img>` 能加载的地址，没有就是 `null` |
+| `thumbnailPicked?` | 这张缩略图是在编辑详情里选的（会显示“使用原图”） |
+| `rename?(title)` | 保存新标题（去掉首尾空白，1–200 个字符）。没有：编辑详情里没有标题。文档的标题总是由它的页面改，页面没存上的改名也算保存失败 |
+| `pickThumbnail?(picture)` | 保存选好的缩略图（1200×630 的 JPEG `data:` URL），或者用 `null` 回到页面自己的那张；返回 `{ thumbnail, thumbnailPicked }`，即现在显示的。没有：编辑详情里没有缩略图，标题菜单里也没有“编辑缩略图” |
+| `viewPicture?({ width, height, hash? })` | 当前视图按这个尺寸（CSS 像素）和位置拍的 PNG：“使用当前视图”。没有：不提供 |
+
+回调抛错或 reject 就是保存失败：编辑详情会提示并保持打开，给它的内容不会显示出来。除前两个字段外什么都没给时，没有详情卡。
 
 ## 远程页面
 

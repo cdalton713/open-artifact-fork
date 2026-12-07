@@ -1,10 +1,13 @@
 // End-to-end test that an artifact's Durable Object goes quiet (decision 30), on the product Worker under
 // `wrangler dev` with `OA_DEBUG_STATS=1`: the room's SQLite counters and the isolate's live timers are read from
-// `/__open-artifact/stats?id=`.
+// `/__open-artifacts/stats?id=`.
 //
 // (a) With one page connected (an event stream, then a WebSocket) and nothing happening for 60 s, the only live timers
 //     are the connections' keep-alives, and the room reads and writes no rows. (Before the type server's events mode,
-//     the DbHost rescanned every document every 10 s and the agent status was polled every 3 s.)
+//     the DbHost rescanned every document every 10 s and the agent status was polled every 3 s.) An event stream keeps
+//     the object in memory: the same instance, no SQL. A WebSocket is hibernatable, and the object must hibernate in
+//     those 60 s: the stats read after them come from a new instance (`instance.id`) that took the socket over and
+//     wrote no row doing so (its counters start at 0, so the rows it read are its boot, not the idle time).
 // (b) After the last page leaves and `OA_ROOM_IDLE_CLOSE_MS` passes, the room reports nothing open and the isolate no
 //     live timer at all: the state in which Cloudflare may evict the object.
 // (c) A request after that opens the artifact again, with every write made before.
@@ -66,22 +69,22 @@ async function site(label, vars = {}) {
       OA_ROOM_IDLE_CLOSE_MS: String(IDLE_CLOSE_MS),
       ...vars,
     },
-    ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+    ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
   });
   const user = { id: `usr_e2e${randomBytes(6).toString('hex')}`, token: randomBytes(32).toString('base64url') };
   const now = new Date().toISOString();
   const later = new Date(Date.now() + 86400_000).toISOString();
   d1(s.state, `INSERT INTO users (id, name, email, email_verified, site_role, created_at) VALUES (${[user.id, 'Ida Idle', 'ida@example.com', 1, 'member', now].map(sqlValue).join(', ')}); INSERT INTO sessions (id_hash, user_id, created_at, seen_at, expires_at) VALUES (${[tokenHash(user.token), user.id, now, now, later].map(sqlValue).join(', ')});`);
   s.as = (route, init = {}) => fetch(`${s.app}${route}`, { ...init, headers: { cookie: `oa_session=${user.token}`, ...(init.headers ?? {}) } });
-  const imported = await s.as('/api/open-artifact.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE) });
+  const imported = await s.as('/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE) });
   assert.equal(imported.status, 201, await imported.clone().text());
   s.id = (await imported.json()).id;
-  const boot = await (await s.as(`/api/open-artifact.artifacts.boot?id=${s.id}`)).json();
+  const boot = await (await s.as(`/api/open-artifacts.artifacts.boot?id=${s.id}`)).json();
   s.page = boot.pageUrl;
   assert.match(s.page, /^http:\/\/.*\.content\.localhost:\d+\/whiteboard\/[^/]+\/$/);
   s.origin = new URL(s.page).origin;
   s.stats = async () => {
-    const res = await fetch(`${s.app}/__open-artifact/stats?id=${s.id}`);
+    const res = await fetch(`${s.app}/__open-artifacts/stats?id=${s.id}`);
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.ok(body.room && !body.room.error, JSON.stringify(body.room));
@@ -142,32 +145,49 @@ describe('cloudflare: an artifact\'s object goes quiet', { skip: skip() }, () =>
     // An event stream (what a page falls back to) and a WebSocket (what pages use): one at a time.
     for (const kind of ['event stream', 'WebSocket']) {
       const page = kind === 'event stream' ? await eventStream(s, 'quiet-sse') : await socket(s, 'quiet-ws');
-      assert.ok(await until(async () => (await s.stats()).connections === 1, 10000, 200), `${kind}: not connected`);
-      await sleep(3000); // let the first status, peers and scans settle
-      const first = await s.stats();
-      await sleep(QUIET_MS);
-      const last = await s.stats();
-      const sql = delta(first.storage, last.storage);
-      const timers = last.isolate.timers;
-      console.log(`# cloudflare-idle: ${kind}, ${QUIET_MS / 1000} s idle: SQL ${JSON.stringify(sql)}; live timers:\n${describeTimers(timers).replace(/^/gm, '#   ')}`);
-      assert.deepEqual(sql, { statements: 0, rowsRead: 0, rowsWritten: 0 }, `${kind}: the room used SQL while idle (before: ${JSON.stringify({ storage: first.storage, open: first.open, connections: first.connections })}; after: ${JSON.stringify({ storage: last.storage, open: last.open, connections: last.connections })})`);
-      // Only the connection's keep-alives: for an event stream, the bridge's heartbeat and the type server's own; for a
-      // WebSocket, none (the platform keeps it alive).
-      const allowed = kind === 'event stream' ? new Set([1000, SSE_KEEPALIVE_MS]) : new Set();
-      const others = timers.filter(t => !(t.kind === 'interval' && allowed.has(t.ms)));
-      assert.deepEqual(others, [], `${kind}: timers that are not keep-alives:\n${describeTimers(others)}`);
-      assert.equal(last.open, 1, `${kind}: the artifact should be open while a page is`);
-      page.close();
+      try {
+        assert.ok(await until(async () => (await s.stats()).connections === 1, 10000, 200), `${kind}: not connected`);
+        await sleep(3000); // let the first status, peers and scans settle
+        const first = await s.stats();
+        await sleep(QUIET_MS);
+        const last = await s.stats();
+        const sql = delta(first.storage, last.storage);
+        const timers = last.isolate.timers;
+        const slept = last.instance.id !== first.instance.id;
+        console.log(`# cloudflare-idle: ${kind}, ${QUIET_MS / 1000} s idle: ${slept ? `hibernated (a new instance took ${last.instance.resumedSockets} socket(s) over; its own SQL ${JSON.stringify({ statements: last.storage.statements, rowsRead: last.storage.rowsRead, rowsWritten: last.storage.rowsWritten })})` : `same instance, SQL ${JSON.stringify(sql)}`}; live timers:\n${describeTimers(timers).replace(/^/gm, '#   ')}`);
+        const seen = `before: ${JSON.stringify({ instance: first.instance, storage: first.storage, open: first.open, connections: first.connections })}; after: ${JSON.stringify({ instance: last.instance, storage: last.storage, open: last.open, connections: last.connections })}`;
+        if (kind === 'event stream') {
+          assert.equal(slept, false, `an event stream cannot hibernate, yet the object was made again (${seen})`);
+          assert.deepEqual(sql, { statements: 0, rowsRead: 0, rowsWritten: 0 }, `${kind}: the room used SQL while idle (${seen})`);
+        } else {
+          // The feature itself: the object slept with the page connected, and woke with it.
+          assert.ok(slept, `the object did not hibernate in ${QUIET_MS / 1000} s with only a WebSocket open (${seen})`);
+          assert.equal(last.instance.resumedSockets, 1, `the new instance did not take the socket over (${seen})`);
+          assert.equal(last.storage.rowsWritten, 0, `waking wrote rows (${seen})`);
+          assert.equal(last.connections, 1);
+        }
+        // Only the connection's keep-alives: for an event stream, the bridge's heartbeat and the type server's own; for a
+        // WebSocket, none (the platform keeps it alive).
+        const allowed = kind === 'event stream' ? new Set([1000, SSE_KEEPALIVE_MS]) : new Set();
+        const others = timers.filter(t => !(t.kind === 'interval' && allowed.has(t.ms)));
+        assert.deepEqual(others, [], `${kind}: timers that are not keep-alives:\n${describeTimers(others)}`);
+        assert.equal(last.open, 1, `${kind}: the artifact should be open while a page is`);
+      } finally {
+        page.close();
+      }
       assert.ok(await until(async () => (await s.stats()).connections === 0, 10000, 200), `${kind}: the page that left is still counted`);
     }
   });
 
   it('(b) closes the artifact after the last page leaves and stops every timer, (c) opens it again with nothing lost', T, async () => {
     const page = await socket(s, 'close-ws');
-    assert.ok(await until(async () => (await s.stats()).connections === 1, 10000, 200));
-    // A write right before the page leaves.
-    await s.write('close-ws', 'kept-note');
-    page.close();
+    try {
+      assert.ok(await until(async () => (await s.stats()).connections === 1, 10000, 200));
+      // A write right before the page leaves.
+      await s.write('close-ws', 'kept-note');
+    } finally {
+      page.close();
+    }
     const left = Date.now();
     const closed = await until(async () => {
       const stats = await s.stats();

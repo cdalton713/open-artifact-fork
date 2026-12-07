@@ -5,11 +5,11 @@
 
 import { Bold, Check, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListChecks, ListOrdered, Pencil, Quote, Strikethrough } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
-import { Button, IconButton, cn, isComposingKey } from '@open-artifact/ui';
+import { Button, IconButton, cn, isComposingKey } from '@openartifactsai/ui';
 import { markdownOf } from '../lib/markdown-dom.ts';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { resolveProjectLink } from '../lib/color.ts';
-import { MOD, isApplePlatform } from '@open-artifact/editor-kit';
+import { MOD, isApplePlatform } from '@openartifactsai/editor-kit';
 import { FORMAT_KEYS, applyBlock, applyInline, continueOnEnter, indentList, type BlockFormat, type InlineFormat, type TextEdit } from '../lib/markdown-edit.ts';
 import { isWebLink } from '../lib/link-card.ts';
 import { useComments } from '../services/comments.ts';

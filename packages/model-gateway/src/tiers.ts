@@ -9,7 +9,7 @@
  *   `modelTierApplied` is `default` and `modelApplied` absent either way.
  */
 
-import { MODEL_TIERS, type ModelTier, type SampleModelTier, type TierModels } from '@open-artifact/protocol';
+import { MODEL_TIERS, type ModelTier, type SampleModelTier, type TierModels } from '@openartifactsai/protocol';
 
 /** What {@link resolveTierModel} reads of a source. */
 export interface TierSource {

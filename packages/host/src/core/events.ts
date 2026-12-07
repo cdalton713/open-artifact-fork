@@ -7,7 +7,7 @@
  * `onError`).
  */
 
-import type { RequestState } from '@open-artifact/protocol';
+import type { RequestState } from '@openartifactsai/protocol';
 
 /** The events and their payloads. */
 export interface HostEventMap {
@@ -17,6 +17,12 @@ export interface HostEventMap {
   'artifact-changed': { id: string; author?: string; capabilities?: Record<string, unknown> };
   /** Who may open the artifact changed (grants, links, general access). */
   'access-changed': { id: string };
+  /**
+   * A library folder was made, renamed, moved, shared or deleted, or someone joined it through its link (`id`: the
+   * folder). The streams of signed-in people are told to read their folders again; an artifact filed elsewhere comes
+   * as `artifact-changed`.
+   */
+  'folders-changed': { id: string };
   /** A user's outbox has a new entry for their agent. */
   outbox: { userId: string };
   /** A user's linked computer connected or went away (the first Link stream opened, or the last one closed). */

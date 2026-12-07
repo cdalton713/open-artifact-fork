@@ -46,8 +46,8 @@ import {
   Underline,
   Unlink,
 } from 'lucide-react';
-import { LIMITS, isSafeHref, isTextual, nodeHasMark, nodeUniformLink, resizeTable, setListKind, setNodeMark, tableColumns, toggleNodeMark, type NodePath, type SlideNode, type TableNode } from '@open-artifact/slides-core';
-import { Popover, cn, isComposingKey } from '@open-artifact/ui';
+import { LIMITS, isSafeHref, isTextual, nodeHasMark, nodeUniformLink, resizeTable, setListKind, setNodeMark, tableColumns, toggleNodeMark, type NodePath, type SlideNode, type TableNode } from '@openartifactsai/slides-core';
+import { Popover, cn, isComposingKey } from '@openartifactsai/ui';
 import { useSelectedNodes } from '../state/selection.ts';
 import { useUi } from '../state/ui.ts';
 import { useView } from '../state/view.ts';
@@ -65,8 +65,8 @@ import { Button, NumberInput, TextInput } from './properties/kit.tsx';
 import { updateTable } from './properties/ContentSections.tsx';
 import { useTextStyleMenu } from './properties/shared.tsx';
 import { CHROME_CARD, CHROME_INSET } from './StageChrome.tsx';
-import { isApplePlatform } from '@open-artifact/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, useFolded, type FoldBand } from '@open-artifact/editor-kit/react';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, useFolded, type FoldBand } from '@openartifactsai/editor-kit/react';
 
 /** Height of the strip, px. */
 const STRIP_HEIGHT = 40;
@@ -163,10 +163,10 @@ function sameAnchor(a: Anchor | null, b: Anchor | null): boolean {
 
 /** Measures the selected elements (or the editor) against the stage. */
 function measureAnchor(paths: readonly NodePath[]): Anchor | null {
-  const stage = document.querySelector<HTMLElement>('[data-open-artifact-stage]');
+  const stage = document.querySelector<HTMLElement>('[data-open-artifacts-stage]');
   if (!stage) return null;
   const editor = activeEditor();
-  const elements = editor ? [editor] : paths.map((p) => stage.querySelector<HTMLElement>(`[data-open-artifact-path="${p.join('.')}"]`)).filter((el): el is HTMLElement => el !== null);
+  const elements = editor ? [editor] : paths.map((p) => stage.querySelector<HTMLElement>(`[data-open-artifacts-path="${p.join('.')}"]`)).filter((el): el is HTMLElement => el !== null);
   if (elements.length === 0) return null;
   let left = Infinity;
   let right = -Infinity;
@@ -218,7 +218,7 @@ function stripHeld(strip: HTMLElement | null, touched: boolean): boolean {
   if (!strip) return false;
   if (touched || strip.matches(':hover') || hasOpenOverlay()) return true;
   // Menus and popovers render outside the strip but carry its attribute.
-  return document.hasFocus() && Boolean(document.activeElement?.closest('[data-open-artifact-format-bar]'));
+  return document.hasFocus() && Boolean(document.activeElement?.closest('[data-open-artifacts-format-bar]'));
 }
 
 /**
@@ -335,7 +335,7 @@ function FormatStrip(): ReactNode {
   return (
     <div
       ref={strip}
-      data-open-artifact-format-bar
+      data-open-artifacts-format-bar
       data-measuring={measuring || undefined}
       className="pointer-events-none fixed z-30 flex"
       style={{ left, top, maxWidth: band.right - band.left - 16 }}
@@ -610,7 +610,7 @@ function TextColor({ value }: { value: string | null }): ReactNode {
         </ChromeButton>
       }
     >
-      <div data-open-artifact-format-bar className="w-60">
+      <div data-open-artifacts-format-bar className="w-60">
         <ColorPanel
           value={value}
           groups={groups}
@@ -658,7 +658,7 @@ function LinkFields({ node, onDone }: { node: SlideNode | null; onDone: () => vo
     onDone();
   };
   return (
-    <div data-open-artifact-format-bar className="flex w-72 flex-col gap-2">
+    <div data-open-artifacts-format-bar className="flex w-72 flex-col gap-2">
       <TextInput
         autoFocus
         aria-label="Link address"

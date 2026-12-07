@@ -3,7 +3,7 @@
  * the export Worker.
  */
 
-import { optimizePng } from '@open-artifact/wasm-export';
+import { optimizePng } from '@openartifactsai/wasm-export';
 import { mountSlide, slidePicture } from '../capture.ts';
 import { noteStills, type ExportJob } from './job.ts';
 

@@ -4,8 +4,8 @@
  * it. A daemon too old to answer those routes hands the calls to a host of the type server's own.
  */
 
-import type { McpToolResult } from '@open-artifact/runtime/capabilities';
-import type { TypeApiMcpCallRequest, TypeApiMcpToolsResponse } from '@open-artifact/protocol/page-mcp';
+import type { McpToolResult } from '@openartifactsai/runtime/capabilities';
+import type { TypeApiMcpCallRequest, TypeApiMcpToolsResponse } from '@openartifactsai/protocol/page-mcp';
 import { connectorsFile, type ConnectorServerEntry, type ConnectorsHost } from './connectors.ts';
 import { McpError, type McpRequestControl } from './mcp-client.ts';
 
@@ -40,7 +40,7 @@ function connectorError(error: unknown): McpError {
   const message = error instanceof Error ? error.message : String(error);
   const retryable = (error as { retryable?: unknown } | null)?.retryable === true;
   if (code === 'server_not_connected' || code === 'needs_reauth' || code === 'not_granted' || code === 'rate_limited' || code === 'upstream_error') return new McpError(code, message, retryable);
-  return new McpError('upstream_error', `The Open Artifact daemon could not run the connector call: ${message}`, true);
+  return new McpError('upstream_error', `The Open Artifacts daemon could not run the connector call: ${message}`, true);
 }
 
 /** Connectors through the daemon; {@link fallback} when the daemon does not know the routes (`not_found`). */

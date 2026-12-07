@@ -40,7 +40,7 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   the same `--name` stays. That remakes the stylesheet, and a person's
   sheet is no exception: its old self moves aside whole first (Move
   aside, below). `tokens.css` is generated: the open page rewrites it on
-  every save, and `open-artifact generate <root>` writes it (line 1
+  every save, and `open-artifacts generate <root>` writes it (line 1
   `/* <title> — generated from tokens.json */`, laid out as `format.md`'s
   "tokens.css as compiled") whenever no page is open — run it at the end of
   a clean-up; never write it by hand. Where a system's components wrap themselves in an element the
@@ -48,11 +48,11 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   values still go into `tokens.json`, remove nothing, and tell the user
   an edit on the page will not change those previews.
 - **No stale `manifest.json`.** It is generated from the index: a clean-up
-  never edits it; `open-artifact generate` (or the page's next save) rewrites it, dropping
+  never edits it; `open-artifacts generate` (or the page's next save) rewrites it, dropping
   paths that are gone.
 - **Move aside what a person made.** A clean-up deletes only two
   RECORDS: `project/migration-map.json` and `project/publish-progress.json`
-  (and lets `open-artifact generate` rewrite `project/manifest.json`); a file of one of those names at
+  (and lets `open-artifacts generate` rewrite `project/manifest.json`); a file of one of those names at
   any other path is a person's. Any other file leaves its path only by a
   MOVE: `mv` (paths quoted) to a free path (no file there, no
   other file moving there), the bytes unchanged — never retyped.
@@ -79,7 +79,7 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   also cut each section titled “… (generated — do not edit)”, together
   with the `---` line over it: those were written by an older tool, and
   the usage block takes their place, naming the files where they now
-  are (the page's next save writes it, or `open-artifact generate` when
+  are (the page's next save writes it, or `open-artifacts generate` when
   no page is open). Cut or reword nothing else. Leave no file that stays linking a path
   you emptied; a migration's own notes under `assets/notes/` (or
   `docs/`) are neither moved nor re-pointed.

@@ -13,7 +13,7 @@ import {
   type HueScheme,
   type PixelTally,
   type RecolorSample,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { snapshotPixels } from '../engine/snapshot-pixels.ts';
 import { buildStageFilm, type AssetReader } from '../engine/stage-film.ts';
 import type { StylePreviewStage } from './preview-stage.ts';

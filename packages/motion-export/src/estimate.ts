@@ -1,5 +1,5 @@
-import { playSeconds } from '@open-artifact/motion-core';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError, FrameStallError, isAborted } from './errors.ts';
 import { GIF_EXTRA_PROBE_FRACTIONS, GIF_PROBE_FRACTIONS } from './gif/estimator.ts';
 import type { GifEstimator, GifMeasure } from './gif/estimator.ts';

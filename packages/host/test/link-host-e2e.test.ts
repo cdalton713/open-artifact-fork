@@ -20,8 +20,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
-import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkDeviceStart, type LinkFilesResult, type LinkHello, type LinkManifest, type LinkToken } from '@open-artifact/protocol';
-import { archiveEntries, writeZip } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkDeviceStart, type LinkFilesResult, type LinkHello, type LinkManifest, type LinkToken } from '@openartifactsai/protocol';
+import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { APP_MAX_BODY_BYTES, appRouter, createAppHandler, type AppCtx } from '../src/core/app/index.ts';
 import type { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
@@ -75,9 +75,43 @@ function pageSocket(port: number, url: string, origin: string): Promise<{ socket
   });
 }
 
+/**
+ * Servers made by `make` listening at one port on 127.0.0.1 and on ::1, each address exactly (127.0.0.1 alone where
+ * there is no IPv6), so both `localhost` (whichever address it resolves to) and {@link call}'s 127.0.0.1 reach them.
+ *
+ * Not one server on every interface (`listen(0)`): a port another program listens on at 127.0.0.1 alone may be given
+ * to it all the same, and what is sent to 127.0.0.1 then reaches that program. 2026-12-04, macOS: the first request
+ * sent to 127.0.0.1 here was answered 404 by a desktop app, and once by a headless Chrome of another test run. An exact
+ * address is never given out twice, and nobody can listen on it after: the port's loopback addresses are these servers'.
+ */
+async function listenOnLoopback(make: () => Server): Promise<{ port: number; servers: Server[] }> {
+  const listen = (server: Server, port: number, address: string): Promise<NodeJS.ErrnoException | null> =>
+    new Promise((done) => {
+      server.once('error', done);
+      server.listen(port, address, () => {
+        server.off('error', done);
+        done(null);
+      });
+    });
+  for (let attempt = 1; ; attempt++) {
+    const v4 = make();
+    const refused = await listen(v4, 0, '127.0.0.1');
+    if (refused) throw refused;
+    const { port } = v4.address() as AddressInfo;
+    const v6 = make();
+    const taken = await listen(v6, port, '::1');
+    if (!taken) return { port, servers: [v4, v6] };
+    if (taken.code === 'EADDRNOTAVAIL' || taken.code === 'EAFNOSUPPORT') return { port, servers: [v4] };
+    // Another program listens on ::1 at that port: another port.
+    await new Promise<void>((done) => v4.close(() => done()));
+    if (attempt === 20) throw taken;
+  }
+}
+
 describe('Link on a Node host, end to end', () => {
   let dir: string;
-  let server: Server;
+  /** The server, on 127.0.0.1 and on ::1 ({@link listenOnLoopback}). */
+  let servers: Server[] = [];
   let port: number;
   let app: string;
   let config: HostConfig;
@@ -99,28 +133,29 @@ describe('Link on a Node host, end to end', () => {
     fetch(link(name), { method: 'POST', headers: bearer(token, { 'content-type': 'application/json' }), body: JSON.stringify(body) });
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-link-e2e-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-link-e2e-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard', 'assets'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head><script src="./assets/index-Ab12Cd34.js"></script></head><body></body></html>');
     await writeFile(join(assets, 'editors', 'whiteboard', 'assets', 'index-Ab12Cd34.js'), '/* editor */');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     const uiDir = join(dir, 'ui');
     await mkdir(join(uiDir, 'shell'), { recursive: true });
     await mkdir(join(uiDir, 'home'), { recursive: true });
 
-    // The server first (on every interface, so `localhost` reaches it either way): its port is in the origins.
+    // The server first (on both loopback addresses, so `localhost` reaches it either way): its port is in the origins.
     let route: ReturnType<typeof dispatchByHost> | null = null;
-    server = createServer({ requestTimeout: 0 }, (req, res) => (route ? route.request(req, res) : res.writeHead(503).end()));
-    server.on('upgrade', (req, socket, head) => {
-      upgraded.add(socket);
-      socket.on('close', () => upgraded.delete(socket));
-      route?.upgrade(req, socket, head);
-    });
-    await new Promise<void>((done) => server.listen(0, done));
-    port = (server.address() as AddressInfo).port;
+    ({ port, servers } = await listenOnLoopback(() => {
+      const server = createServer({ requestTimeout: 0 }, (req, res) => (route ? route.request(req, res) : res.writeHead(503).end()));
+      server.on('upgrade', (req, socket, head) => {
+        upgraded.add(socket);
+        socket.on('close', () => upgraded.delete(socket));
+        route?.upgrade(req, socket, head);
+      });
+      return server;
+    }));
     app = `http://localhost:${port}`;
     config = parseConfig({ OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`, OA_SIGNING_KEYS: 'e'.repeat(40), OA_OWNER_KEY: 'owner-key-for-the-link-e2e-0123456789' });
 
@@ -148,8 +183,8 @@ describe('Link on a Node host, end to end', () => {
     stopLink?.();
     // A test that failed before step 10 leaves the page's socket open.
     for (const socket of upgraded) socket.destroy();
-    server.closeAllConnections();
-    await new Promise<void>((done) => server.close(() => done()));
+    for (const server of servers) server.closeAllConnections();
+    await Promise.all(servers.map((server) => new Promise<void>((done) => server.close(() => done()))));
     await rooms.stop();
     driver.close();
     await rm(dir, { recursive: true, force: true });
@@ -179,6 +214,9 @@ describe('Link on a Node host, end to end', () => {
     const hello = (await (await fetch(link('hello'), { headers: bearer(access) })).json()) as LinkHello;
     assert.equal(hello.user.id, ada.id);
     assert.equal(hello.version, HOST_VERSION);
+    // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+    assert.equal(hello.openArtifacts, 1);
+    assert.equal((hello as unknown as { openArtifact?: number }).openArtifact, 1);
 
     // 2. Publish: a real archive under a fresh id.
     const chunks: Buffer[] = [];
@@ -210,7 +248,7 @@ describe('Link on a Node host, end to end', () => {
     assert.equal((await rooms.typeApi.presence(id)).presence, 'online');
     // The Shell hears it too (its Library stream gets `artifacts/changed`) and reads the agent from the artifact.
     assert.deepEqual(agentChanges, [ada.id]);
-    const detail = (await (await fetch(`${app}/api/open-artifact.artifact?id=${id}`, { headers: { cookie } })).json()) as { agent?: { state: string } };
+    const detail = (await (await fetch(`${app}/api/open-artifacts.artifact?id=${id}`, { headers: { cookie } })).json()) as { agent?: { state: string } };
     assert.equal(detail.agent?.state, 'online');
 
     // A page is open (its socket starts the room's watcher).
@@ -248,13 +286,17 @@ describe('Link on a Node host, end to end', () => {
     // 8. Actions through call: a comment and its reply, a db write; a host-unsupported action is refused.
     const created = await call(port, 'POST', `${page.pageUrl}_api/comments/create`, { input: { anchor: '{"element":"linkpushed"}', label: 'Note', text: 'Looks good' } });
     assert.equal(created.status, 200, created.body);
-    const threads = (await (await post('call', access, { id, action: 'open-artifact.comments.read', args: {} })).json()) as { threads: Array<{ id: string }> };
+    const threads = (await (await post('call', access, { id, action: 'open-artifacts.comments.read', args: {} })).json()) as { threads: Array<{ id: string }> };
     assert.ok(threads.threads.length >= 1);
-    response = await post('call', access, { id, action: 'open-artifact.comments.reply', args: { thread_id: threads.threads[0]!.id, text: 'Done' } });
+    response = await post('call', access, { id, action: 'open-artifacts.comments.reply', args: { thread_id: threads.threads[0]!.id, text: 'Done' } });
     assert.equal(response.status, 200, await response.clone().text());
-    response = await post('call', access, { id, action: 'open-artifact.db.write', args: { writes: [{ op: 'set', path: 'elements/bycall', data: { type: 'note', x: 5, y: 5, text: 'By call', color: 'green' } }] } });
+    response = await post('call', access, { id, action: 'open-artifacts.db.write', args: { writes: [{ op: 'set', path: 'elements/bycall', data: { type: 'note', x: 5, y: 5, text: 'By call', color: 'green' } }] } });
     assert.equal(response.status, 200, await response.clone().text());
     assert.match(await readFile(join(rooms.rootOf(id), 'db', 'elements', 'bycall.json'), 'utf8'), /By call/);
+    // A daemon from before the rename names the reserved actions the older way.
+    response = await post('call', access, { id, action: 'open-artifact.db.write', args: { writes: [{ op: 'set', path: 'elements/byoldcall', data: { type: 'note', x: 9, y: 9, text: 'By older call', color: 'green' } }] } });
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(await readFile(join(rooms.rootOf(id), 'db', 'elements', 'byoldcall.json'), 'utf8'), /By older call/);
     response = await post('call', access, { id, action: 'upload', args: { file: '/etc/hosts' } });
     assert.equal(response.status, 400);
     assert.equal(((await response.json()) as { code: string }).code, 'unsupported');

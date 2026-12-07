@@ -25,7 +25,7 @@ A round is a fresh model call. It is not a turn of the session that owns the art
 Pass `sample` to `createHarness`. `caps` is what `hello` declares as `caps.sample`; `run` answers one round.
 
 ```js
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 
 const oa = await createHarness({
   harness: 'my-agent',
@@ -128,7 +128,7 @@ Rounds of different calls, and of different artifacts, run at the same time: eac
 The kit's fake daemon plays the daemon's side: `fake.sample(params)` sends `sample.create` and collects its deltas.
 
 ```js
-import { startFakeDaemon } from '@open-artifact/harness-kit/testing';
+import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const fake = await startFakeDaemon();
 const oa = await createHarness({ harness: 'my-agent', home: fake.home, autoStart: false, sample });
@@ -163,7 +163,7 @@ adapter → {"jsonrpc":"2.0","id":"d7","result":{"text":"Hello","stop":"end","mo
 A cancel is `{"jsonrpc":"2.0","method":"sample.cancel","params":{"id":"r1"}}`, after which you send nothing for `r1`. A
 refusal is `{"jsonrpc":"2.0","id":"d7","error":{"code":-32000,"message":"…","data":{"code":"rate_limited","message":"…"}}}`.
 
-Over the stdio bridge (`open-artifact harness --stdio`) the messages are the same: declare `caps.sample` in your
+Over the stdio bridge (`open-artifacts harness --stdio`) the messages are the same: declare `caps.sample` in your
 `hello`, answer `sample.create`, send `sample.delta` notifications, and stop on `sample.cancel`.
 
 A stdio host can answer a round whole: send no `sample.delta`, return only `text` and `stop: "end"`, and declare no
@@ -179,7 +179,7 @@ The daemon lists each agent app once as a model source, by the best way it has n
 2. **MCP sampling**: an MCP client that declares `sampling` in `initialize` is sent `sampling/createMessage`. The
    daemon gives such a client its own `Mcp-Session-Id`; the client opens `GET /mcp` with it (`Accept:
    text/event-stream`), the daemon writes its requests there, and the client POSTs its answers with the same session
-   id. `open-artifact mcp` does this for the stdio client it bridges. The round's turns become `messages`, its system
+   id. `open-artifacts mcp` does this for the stdio client it bridges. The round's turns become `messages`, its system
    text `systemPrompt`, its tier `modelPreferences` (hints and priorities), with `includeContext: "none"`. There is no
    streaming (the answer arrives in one piece), the usage counts calls only unless the client reports tokens, and the
    page's tools are sent as tool blocks only when the client declared `sampling.tools` (the daemon asks for them in
@@ -196,5 +196,5 @@ The daemon lists each agent app once as a model source, by the best way it has n
    only the code and fixed words (for example `upstream_error` and "Codex failed to answer."); the program's
    own words go to the daemon log and to the usage record's detail, never to the page.
 
-`open-artifact doctor --harness <name>` says which way your app answers by, or why it cannot. It only looks; it never
+`open-artifacts doctor --harness <name>` says which way your app answers by, or why it cannot. It only looks; it never
 runs a model.

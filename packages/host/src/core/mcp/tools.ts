@@ -55,11 +55,11 @@ import {
   type ToolCallResult,
   type WakeRequestItem,
   type WakeThread,
-} from '@open-artifact/protocol';
+  isReservedActionName,
+} from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
-import { folderOp } from '../app/folders.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { newArtifactId } from '../catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
@@ -67,7 +67,7 @@ import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
 import { httpError, type BaseCtx } from '../http.ts';
 import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
-import { folderRequestOf, type FolderOpRequest, type LinkWrite } from '@open-artifact/protocol';
+import type { LinkWrite } from '@openartifactsai/protocol';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, OutboxRecord } from '../types.ts';
 import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
@@ -137,11 +137,12 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from',
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
-  'Here Open Artifact runs on a server, not on your computer:',
+  'Here Open Artifacts runs on a server, not on your computer:',
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
   `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
+  '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
 ].join('\n');
 
 /**
@@ -244,7 +245,7 @@ function argsShape(schema: Record<string, unknown> | undefined): string {
   return `, args: {${shown.join(', ')}${props.length > 8 ? ', ...' : ''}}`;
 }
 
-/** A thread as the reserved `open-artifact.comments.read` gives it (the fields the rules use). */
+/** A thread as the reserved `open-artifacts.comments.read` gives it (the fields the rules use). */
 interface AgentThread {
   id: string;
   agent?: unknown;
@@ -425,7 +426,7 @@ export class HostTools {
   /** The artifact `url` names, when the person may open it and this call may do `what` there. */
   async #reach(url: unknown, floor: ArtifactRole, scope: McpScope, what: string): Promise<Access> {
     const id = this.#idOf(url);
-    if (!id) throw invalid('url: the artifact, open-artifact://artifact/<id>.', 'Artifact {action: "list"} lists the artifacts you can open.');
+    if (!id) throw invalid('url: the artifact, open-artifacts://artifact/<id>.', 'Artifact {action: "list"} lists the artifacts you can open.');
     const access = await this.#s.access.role(id, { kind: 'agent', id: this.#agent.id });
     if (!access || access.artifact.trashedAt !== null) throw httpError('not_found', 'No such artifact, or it is not shared with you.');
     this.#reached = access.artifact.type;
@@ -497,29 +498,17 @@ export class HostTools {
         emitEvent(this.#ctx, 'artifact.trashed', eventBase(artifact, this.#agent));
         return { deleted: artifactUrl(artifact.id), note: 'It is in the trash: the owner can restore it from the home page.' };
       }
-      case 'folder':
-        return this.#folder(args);
       case 'adopt':
         throw httpError('unsupported', 'adopt is not available on a hosted server: there is no folder of yours to take over here.', {
           fix: 'Artifact {action: "list"} lists the artifacts you can open; publish to one of them by its url.',
         });
+      case 'import':
+        throw httpError('unsupported', 'import is not available on a hosted server: a copy of an artifact shared to the web is made on the computer of the person who wants it.', {
+          fix: 'Tell the person to paste the link into an agent app with Open Artifacts on their own computer.',
+        });
       default:
         throw invalid(`Unknown action ${String(action)}.`);
     }
-  }
-
-  /**
-   * The site's library folders (this fork, FORK.md): `folder {op, …}` as {@link FolderOpRequest}, with the artifact
-   * given as `url`. Listing needs `artifacts.read`; every change `artifacts.write`; a move the artifact's owner or an
-   * editor.
-   */
-  async #folder(args: ArtifactArgs): Promise<ToolCallResult> {
-    const op = args.op;
-    this.#scope(op === 'list' ? 'artifacts.read' : 'artifacts.write', op === 'list' ? 'list folders' : 'change folders');
-    const request: FolderOpRequest = { ...folderRequestOf(args), ...(op === 'move' ? { id: this.#idOf(args.url) ?? '' } : {}) };
-    const actor = { kind: 'agent' as const, id: this.#agent.id, userId: this.#agent.user.id };
-    const result = await folderOp({ catalog: this.#ctx.catalog, events: this.#s.events }, actor, request, async () => (await this.#reach(args.url, 'editor', 'artifacts.write', 'move it into a folder')).artifact);
-    return 'id' in result ? { url: artifactUrl(result.id), folder: result.folder } : result;
   }
 
   /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}), which every type has. */
@@ -658,7 +647,7 @@ export class HostTools {
     if (scope !== 'mine' && scope !== 'all') throw invalid('scope: all (yours and those shared with you, the default here), mine or types.');
     this.#scope('artifacts.read', 'list artifacts');
     const typeId = args.type === undefined || args.type === '' ? null : typeIdOf(args.type);
-    if (args.type && !typeId) throw invalid('type: a type id or open-artifact://type/<id>.');
+    if (args.type && !typeId) throw invalid('type: a type id or open-artifacts://type/<id>.');
     const query = String(args.query ?? '').trim().toLowerCase();
     const limit = Math.min(LIST_MAX, Math.max(1, Math.floor(Number(args.limit)) || LIST_LIMIT));
     const offset = args.cursor === undefined || args.cursor === '' ? 0 : Number(args.cursor);
@@ -721,7 +710,7 @@ export class HostTools {
     this.#scope('artifacts.write', 'make artifacts');
     const typeId = typeIdOf(args.type_url);
     if (!typeId) {
-      throw invalid('publish needs type_url (open-artifact://type/<id>) to create, or url to write to an artifact.', 'Call Artifact {action: "quickstart", intent} first; it returns the type_url.');
+      throw invalid('publish needs type_url (open-artifacts://type/<id>) to create, or url to write to an artifact.', 'Call Artifact {action: "quickstart", intent} first; it returns the type_url.');
     }
     const installed = this.#s.types.get(typeId);
     const published = installed ? null : await this.#publishedType(typeId);
@@ -982,7 +971,7 @@ export class HostTools {
 
   async #readType(url: string): Promise<ToolCallResult> {
     const typeId = typeIdOf(url);
-    if (!typeId) throw invalid('type_url: open-artifact://type/<id>.');
+    if (!typeId) throw invalid('type_url: open-artifacts://type/<id>.');
     const installed = this.#s.types.get(typeId);
     const published = installed ? null : await this.#publishedType(typeId);
     const type = installed ?? published?.info;
@@ -1042,7 +1031,7 @@ export class HostTools {
 
   async #callOp(args: ArtifactArgs): Promise<ToolCallResult> {
     const name = args.name;
-    if (typeof name !== 'string' || !ACTION_NAME.test(name) || name.startsWith('open-artifact.')) {
+    if (typeof name !== 'string' || !ACTION_NAME.test(name) || isReservedActionName(name)) {
       throw invalid("call needs name, one of the type's actions.", 'Artifact {action: "read", url} lists them.');
     }
     const given = args.args ?? {};
@@ -1132,7 +1121,7 @@ export class HostTools {
       if (etags) await this.#store.saw(this.#agent.id, id, etags);
     };
     const write = async (writes: Record<string, unknown>[]): Promise<ToolCallResult> => {
-      const out = await db('open-artifact.db.write', { writes, require_if_match: true });
+      const out = await db('open-artifacts.db.write', { writes, require_if_match: true });
       await after();
       const results = Array.isArray(out.writes) ? (out.writes as Record<string, unknown>[]) : [];
       const shaKnown = results.every((r) => r.op === 'delete' || typeof r.sha256 === 'string');
@@ -1151,7 +1140,7 @@ export class HostTools {
           if (args.cursor) read.cursor = args.cursor;
         }
         if (action === 'query') read.query = { where: args.where ?? [], ...(args.order_by ? { orderBy: args.order_by } : {}) };
-        const out = await db('open-artifact.db.read', read);
+        const out = await db('open-artifacts.db.read', read);
         const notes: string[] = [];
         const docs = Array.isArray(out.docs) ? (out.docs as Record<string, unknown>[]) : null;
         if (action === 'query' && docs && out.query !== true) notes.push(DATA_QUERY_IGNORED_NOTE);
@@ -1216,7 +1205,7 @@ export class HostTools {
     const url = artifactUrl(artifact.id);
     let tracked = false;
     const allThreads = async (): Promise<AgentThread[] | null> => {
-      const out = await comments('open-artifact.comments.read', { all: true });
+      const out = await comments('open-artifacts.comments.read', { all: true });
       tracked = out.sent_tracked === true;
       return Array.isArray(out.threads) ? (out.threads as AgentThread[]) : null;
     };
@@ -1225,9 +1214,9 @@ export class HostTools {
     switch (args.action) {
       case 'read': {
         const since = args.since !== undefined && args.since !== '' ? sinceOf(args.since) : null;
-        if (!args.thread_id && since === null) return { url, ...(await comments('open-artifact.comments.read', { all: !!args.all })) };
+        if (!args.thread_id && since === null) return { url, ...(await comments('open-artifacts.comments.read', { all: !!args.all })) };
         const all = await allThreads();
-        if (!all && !args.thread_id) return comments('open-artifact.comments.read', { all: !!args.all });
+        if (!all && !args.thread_id) return comments('open-artifacts.comments.read', { all: !!args.all });
         let threads = args.thread_id ? [findCommentThread(all ?? [], args.thread_id)] : all ?? [];
         if (!args.thread_id && !args.all) {
           threads = threads.filter((t) => t.status !== 'resolved');
@@ -1245,14 +1234,14 @@ export class HostTools {
         if (!args.acknowledge_duplicate && typeof last?.text === 'string' && last.text.trim() === args.text.trim()) {
           throw httpError('duplicate', 'This is the same as your last reply in this thread: nothing was sent.', { fix: DUPLICATE_FIX });
         }
-        return { url, replied: true, ...(await comments('open-artifact.comments.reply', { thread_id: thread.id, text: args.text, resolve: !!args.resolve })) };
+        return { url, replied: true, ...(await comments('open-artifacts.comments.reply', { thread_id: thread.id, text: args.text, resolve: !!args.resolve })) };
       }
       case 'resolve':
       case 'reopen': {
         if (!args.thread_id) throw invalid(`${args.action} needs thread_id.`);
         const thread = await threadOf(args.thread_id);
         if (notSent(thread)) return { url, thread_id: thread.id, changed: false, note: NOT_SENT_NOTE };
-        return { url, changed: true, ...(await comments('open-artifact.comments.resolve', { thread_id: thread.id, reopen: args.action === 'reopen' })) };
+        return { url, changed: true, ...(await comments('open-artifacts.comments.resolve', { thread_id: thread.id, reopen: args.action === 'reopen' })) };
       }
       default:
         throw invalid('action: read, reply, resolve, reopen or wait.');

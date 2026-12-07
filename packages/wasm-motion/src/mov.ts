@@ -5,7 +5,7 @@
  * hands back the file as parts in order.
  */
 
-import type { MovEncoder as WasmMovEncoder } from '../generated/open_artifact_motion.js';
+import type { MovEncoder as WasmMovEncoder } from '../generated/open_artifacts_motion.js';
 import { pixelBytes, videoModule, type RgbaPixels } from './module.ts';
 
 /**

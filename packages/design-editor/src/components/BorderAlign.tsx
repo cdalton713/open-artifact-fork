@@ -4,7 +4,7 @@
  * reason when the border can't be aligned.
  */
 
-import { styleMap, type HtmlElement } from '@open-artifact/dc';
+import { styleMap, type HtmlElement } from '@openartifactsai/dc';
 import { alignSelectedBorder } from '../services/border-align.ts';
 import { alignmentName, alignRefusal, nextAlignment, readAlignment, type BorderAlignment } from '../lib/border-align.ts';
 import { PTipButton } from './fields.tsx';

@@ -12,6 +12,7 @@
  */
 
 import type { SqlDriver } from './driver.ts';
+import { dropForkFolders } from './fork-bridge.ts';
 
 export interface Migration {
   version: number;
@@ -339,20 +340,81 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
-    // Fork-only (FORK.md): a high version that upstream's own numbers will not reach, so a later upstream migration
-    // is never taken as already applied. The site's library folders (flat, site-wide, names unique on the site), and
-    // which one holds each artifact (`artifacts.folder_id`, one or none). Deleting a folder empties the column only.
-    version: 1001,
-    name: 'fork-library-folders',
+    version: 14,
+    name: 'library-folders',
+    // Library folders (`catalog/folders.ts`): each person's tree, one owner a tree (a folder made by an editor in
+    // someone else's folder is the tree owner's; `created_by` says who made it), and an artifact's place in it
+    // (`artifacts.folder_id`). Who may open a folder has tables of its own, shaped as the artifact's `grants`, `links`
+    // and link members (decision 20), so no query over those three by `artifact_id` changes; what is in a folder
+    // inherits them. Pins are per person, as an artifact's are.
     statements: [
       `CREATE TABLE folders (
         id TEXT PRIMARY KEY,
-        name TEXT NOT NULL UNIQUE,
+        owner_user TEXT NOT NULL,
         created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        name TEXT NOT NULL,
+        parent_id TEXT,
+        general_access TEXT NOT NULL DEFAULT 'restricted',
+        description TEXT,
+        etag INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       )`,
+      'CREATE INDEX folders_owner ON folders (owner_user)',
+      'CREATE INDEX folders_parent ON folders (parent_id)',
       'ALTER TABLE artifacts ADD COLUMN folder_id TEXT',
       'CREATE INDEX artifacts_folder ON artifacts (folder_id)',
+      `CREATE TABLE folder_grants (
+        folder_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        role TEXT NOT NULL,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        PRIMARY KEY (folder_id, subject_kind, subject)
+      )`,
+      'CREATE INDEX folder_grants_subject ON folder_grants (subject_kind, subject)',
+      `CREATE TABLE folder_links (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_enc TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        UNIQUE (folder_id, role)
+      )`,
+      `CREATE TABLE folder_guests (
+        link_id TEXT NOT NULL,
+        folder_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        joined_at TEXT NOT NULL,
+        PRIMARY KEY (link_id, user_id)
+      )`,
+      // A person's folder links are read by person on every list; a folder's by folder when it is shared or deleted.
+      'CREATE INDEX folder_guests_user ON folder_guests (user_id)',
+      'CREATE INDEX folder_guests_folder ON folder_guests (folder_id)',
+      `CREATE TABLE folder_pins (
+        user_id TEXT NOT NULL,
+        folder_id TEXT NOT NULL,
+        pinned_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, folder_id)
+      )`,
+      'CREATE INDEX folder_pins_folder ON folder_pins (folder_id)',
+    ],
+  },
+  {
+    version: 15,
+    name: 'folder-home-link',
+    // A folder's home page (an artifact directly in it; none when that artifact leaves it, goes to the trash or is
+    // deleted), and the key under which a computer put it there through the Link (`link.folders`): the computer's
+    // folder id, unique in its owner's tree. An anonymous guest of a folder's link is a row of `guests` whose
+    // `artifact_id` is the folder's id and whose `link_id` is the folder link's: no new table.
+    statements: [
+      'ALTER TABLE folders ADD COLUMN home_artifact TEXT',
+      'ALTER TABLE folders ADD COLUMN link_key TEXT',
+      'CREATE UNIQUE INDEX folders_link_key ON folders (owner_user, link_key)',
     ],
   },
 ];
@@ -362,6 +424,7 @@ export async function migrate(driver: SqlDriver, migrations: readonly Migration[
   await driver.run('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
   const rows = await driver.all<{ version: number }>('SELECT version FROM schema_migrations');
   const applied = new Set(rows.map((row) => Number(row.version)));
+  await dropForkFolders(driver, applied); // fork only (FORK.md)
   const done: number[] = [];
   for (const migration of [...migrations].sort((a, b) => a.version - b.version)) {
     if (applied.has(migration.version)) continue;

@@ -1,4 +1,4 @@
-import type { ClipSoundUse, PlaySeconds } from '@open-artifact/motion-core';
+import type { ClipSoundUse, PlaySeconds } from '@openartifactsai/motion-core';
 import type { NarrationReport, PlayedScore } from '../protocol.ts';
 
 /**

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseTemplate } from '@open-artifact/dc';
+import { parseTemplate } from '@openartifactsai/dc';
 import { coveredBoards, coveredNote, describeArea, type AreaAnchor } from '../src/lib/comment-area.ts';
 import { anchorDetail, anchorHighlight, areaAnchor, parseAnchor, pinWorld, resolveAnchor, serializeAnchor, type PinContext } from '../src/lib/comment-anchors.ts';
 

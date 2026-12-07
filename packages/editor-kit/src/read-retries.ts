@@ -4,7 +4,7 @@
  * point where so much is failing that waiting longer is pointless.
  */
 
-import { isArtifactError } from '@open-artifact/runtime';
+import { isArtifactError } from '@openartifactsai/runtime';
 
 /** The numbers a load reads by. */
 export interface ReadPolicy {

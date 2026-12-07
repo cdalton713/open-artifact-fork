@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { KV_LIMITS } from '@open-artifact/host-plugin/contract';
+import { KV_LIMITS } from '@openartifactsai/host-plugin/contract';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { createPluginKv, deletePluginKv, purgeExpiredPluginKv } from '../src/core/plugins/kv.ts';
 import { openSqlite, type SqliteDriver } from '../src/node/sqlite.ts';
@@ -17,7 +17,7 @@ const advance = (ms: number): void => {
 };
 
 before(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-plugin-kv-'));
+  dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-plugin-kv-'));
   driver = openSqlite(join(dir, 'catalog.db'));
   await Catalog.open(driver, { signingKeys: ['k'.repeat(32)], now });
 });

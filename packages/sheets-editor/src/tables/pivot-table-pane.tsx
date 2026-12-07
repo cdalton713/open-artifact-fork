@@ -39,7 +39,7 @@ import {
   pivotTableMessages,
   pivotTotalLabel,
 } from './pivot-table-messages.tsx';
-import type { ColumnId, PivotAxis, PivotOrder, PivotPeriod } from '@open-artifact/sheets-core';
+import type { ColumnId, PivotAxis, PivotOrder, PivotPeriod } from '@openartifactsai/sheets-core';
 import type { CaretTarget } from './own-filter-bar-view.tsx';
 import type {
   DrawnPivotTablePane,

@@ -5,10 +5,10 @@
  * notes, when asked for, follow each slide on pages of their own.
  */
 
-import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle } from '@open-artifact/slides-core';
-import { buildPdf, type PdfPage, type PdfTextRun } from '@open-artifact/wasm-export';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle } from '@openartifactsai/slides-core';
+import { buildPdf, type PdfPage, type PdfTextRun } from '@openartifactsai/wasm-export';
 import { linkAreas, mountSlide, slidePicture, textLines } from '../capture.ts';
-import { canvasBlob } from '@open-artifact/export-kit';
+import { canvasBlob } from '@openartifactsai/export-kit';
 import { BROWSER_LIMIT } from './files.ts';
 import { OverLimit, projectedBytes, type QualityStep } from './budget.ts';
 import { breathe, noteStills, type ExportJob, type ExportSlide } from './job.ts';

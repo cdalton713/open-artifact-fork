@@ -11,7 +11,7 @@
  * (`trashDays` in the home boot: 0 keeps them until their owner deletes them).
  */
 
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import type { Said } from './upload.ts';
 
 /** An artifact as the trash list shows it, with the trash time when the host gives one (`ArtifactView.trashedAt`). */

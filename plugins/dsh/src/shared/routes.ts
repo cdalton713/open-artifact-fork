@@ -1,13 +1,13 @@
 /**
  * What the plugin's Host routes (src/server/routes.ts) and the Artifacts page (src/client) share: the route paths, and
  * the plugin's own shapes (its update, the host.open requests). The routes carry the page's calls to the daemon's
- * Library API with its token and answer in the page's shapes, which are `@open-artifact/library-page/library`'s
+ * Library API with its token and answer in the page's shapes, which are `@openartifactsai/library-page/library`'s
  * (re-exported here). No Node or DOM code here, so both bundles can import it.
  */
-export { isNewer, type ArtifactList, type DeleteAnswer, type OpenAnswer, type PageArtifact, type TypeTile } from '@open-artifact/library-page/library';
+export { isNewer, type ArtifactList, type DeleteAnswer, type ImportedArtifact, type OpenAnswer, type PageArtifact, type TypeTile } from '@openartifactsai/library-page/library';
 
 /** The prefix of every route the page calls. */
-export const ROUTE_BASE = '/api/open-artifact.artifacts';
+export const ROUTE_BASE = '/api/open-artifacts.artifacts';
 
 /** The Host routes, by what they do. */
 export const PATHS = Object.freeze({
@@ -38,8 +38,40 @@ export const PATHS = Object.freeze({
   shellCommand: `${ROUTE_BASE}.shell-command`,
   /** GET: whether this plugin has a newer release on its registry ({@link UpdateCheck}). */
   updates: `${ROUTE_BASE}.updates`,
-  /** GET `?upcoming=1`: the release notes of the version installed and the ones before it, and with `upcoming` of a newer release offered (`ChangelogAnswer`, `@open-artifact/library-page/library`). */
+  /** GET `?upcoming=1`: the release notes of the version installed and the ones before it, and with `upcoming` of a newer release offered (`ChangelogAnswer`, `@openartifactsai/library-page/library`). */
   changelog: `${ROUTE_BASE}.changelog`,
+  /**
+   * POST `?route=<name>` with `{ query?, body? }`: one of the settings view's daemon routes (`SETTINGS_ROUTES`,
+   * `@openartifactsai/library-page/library`), forwarded with the method the table gives; the daemon's JSON answer.
+   */
+  settings: `${ROUTE_BASE}.settings`,
+  /**
+   * POST with `{ url }`: a copy of an artifact shared to the web or of a design canvas shared on claude.ai, from its
+   * link, made where the daemon puts new ones (`artifacts.import`); the copy in the page shape, with the daemon's
+   * `notes` when it left something out ({@link ImportedArtifact}). A failure has the daemon's `code`.
+   */
+  importLink: `${ROUTE_BASE}.import-link`,
+  /** GET: the library's folders and the limits (`FolderList`, `@openartifactsai/library-page/library`). */
+  folders: `${ROUTE_BASE}.folders`,
+  /**
+   * POST with `{ name, parentId?, description?, source?, follow?, artifacts? }`: a new folder (`PageFolder`). A failure
+   * has the daemon's `code`.
+   */
+  foldersCreate: `${ROUTE_BASE}.folders-create`,
+  /** POST with `{ id, name?, pinned?, description?, home?, follow?, etag? }`: changes a folder (`PageFolder`). */
+  foldersUpdate: `${ROUTE_BASE}.folders-update`,
+  /** POST with `{ id, etag?, contents? }`: deletes a folder (`contents: 'up'` moves what it holds to its parent first). */
+  foldersDelete: `${ROUTE_BASE}.folders-delete`,
+  /**
+   * POST with `{ kind, id, to, from?, confirm?, publish? }`: moves an artifact or a folder into a folder, or to the top
+   * level (`to: null`). A move that changes a shared folder answers `move_preview_required` with its `preview` first.
+   */
+  foldersMove: `${ROUTE_BASE}.folders-move`,
+  /**
+   * POST `?route=<name>` with `{ query?, body? }`: one of a folder's suggestion and sharing routes (`FOLDER_ROUTES`,
+   * `@openartifactsai/library-page/library`), forwarded with the method the table gives; the daemon's JSON answer.
+   */
+  folderCall: `${ROUTE_BASE}.folder-call`,
 });
 
 /** This plugin's newer release, which the browser half installs over it. */

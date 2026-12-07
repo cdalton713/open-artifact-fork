@@ -12,7 +12,7 @@ import { areaToA1AsStored } from '../formulas/from-words/where.ts';
 import { areaRefBetween } from '../model/workbook.ts';
 import { queueEdit, IF_QUEUED_DEFAULTS } from '../model/edit-effects.ts';
 import { openMenuAtActiveCell } from '../ui/menu.ts';
-import type { ColumnId, SheetId, SortDirection } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId, SortDirection } from '@openartifactsai/sheets-core';
 import type { PageState, SortHoldsOfColumn } from '../state/initial-state.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';

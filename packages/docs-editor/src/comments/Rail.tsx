@@ -5,8 +5,8 @@
  * reaction is its own chip, in the column or by the line's marker, and opens no card. The column lies over the page's
  * right side, which leaves it room, so the page's scrollbar stays at the edge of the window.
  */
-import type { CommentThread } from '@open-artifact/runtime';
-import { cn } from '@open-artifact/ui';
+import type { CommentThread } from '@openartifactsai/runtime';
+import { cn } from '@openartifactsai/ui';
 import type { EditorView } from 'prosemirror-view';
 import { ListChecks, MessageSquare } from 'lucide-react';
 import { type ReactNode, type WheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +15,7 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
+import { marginFloor } from '../margin/floor.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
 import { CommentList } from './CommentList.tsx';
 import { cancelComposer } from './actions.ts';
@@ -28,15 +29,21 @@ import { isReactionThread } from './threads.ts';
 const COLUMN_WIDTH = 320;
 const MARKER_HEIGHT = 26;
 
+/** The comments list beside the page, while it is open. */
 export function CommentsRail(): ReactNode {
+  const view = useDocs(state => state.comments);
+  const available = docComments.store(state => state.available);
+  return available && view === 'all' ? <CommentList /> : null;
+}
+
+/** The comments beside their words while the list is shut: a column over the page's right side, or on a phone a sheet. */
+export function CommentsMargin(): ReactNode {
   const view = useDocs(state => state.comments);
   const tab = useDocs(state => state.activeTab);
   const available = docComments.store(state => state.available);
   const room = useMarginRoom();
   const phone = useMedia(PHONE_QUERY, false);
-  if (!available) return null;
-  if (view === 'all') return <CommentList />;
-  if (view === 'hidden' || !tab) return null;
+  if (!available || view !== 'margin' || !tab) return null;
   return phone ? <CommentSheet tab={tab} /> : <Margin tab={tab} room={room} />;
 }
 
@@ -219,7 +226,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     let next: Map<string, number>;
     const reactions = new Set(items.flatMap(item => (item.thread && isReactionThread(item.thread) ? [item.id] : [])));
     if (room) {
-      next = stackCards(anchored, focus);
+      next = stackCards(anchored, focus, marginFloor(page));
       setMarkers(before => (before.length ? [] : before));
     } else {
       const rows = markerRows(anchored.filter(item => item.id !== NEW_THREAD));

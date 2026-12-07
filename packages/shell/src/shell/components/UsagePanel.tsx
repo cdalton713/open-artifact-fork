@@ -9,8 +9,8 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Ban, Info, LoaderCircle, Sparkles } from 'lucide-react';
-import { Button, Dialog, SelectInput, cn } from '@open-artifact/ui';
-import type { SampleUsageTotals } from '@open-artifact/protocol';
+import { Button, Dialog, SelectInput, cn } from '@openartifactsai/ui';
+import type { SampleUsageTotals } from '@openartifactsai/protocol';
 import { errorText } from '../../lib/api.ts';
 import { harnessChoiceSummary } from '../../lib/model-picker.ts';
 import { models as modelRoutes } from '../../lib/models-backend.ts';
@@ -148,6 +148,7 @@ export function UsagePanel() {
       description={t('aiModelsSub')}
       footer={
         <>
+          {/* Settings → Models on a local daemon's home page (the library page), the Models tab on a cloud host's. */}
           <Button size="lg" onClick={() => (location.href = '/#models')}>
             {t('usageModelSettings')}
           </Button>

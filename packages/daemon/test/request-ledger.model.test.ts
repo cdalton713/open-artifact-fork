@@ -24,20 +24,20 @@ import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactUrl, wakeItemsOf, type DaemonState, type InboxMessage, type SessionRef, type TypeApiPresence } from '@open-artifact/protocol';
+import { artifactUrl, wakeItemsOf, type DaemonState, type InboxMessage, type SessionRef, type TypeApiPresence } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { sessionKeyOf } from '../src/store.ts';
 import { UNOWNED_KEY } from '../src/wake.ts';
 
 // A short merge window: more wakes are routed while something else moves.
-process.env.OPEN_ARTIFACT_WAKE_MERGE_MS = '2';
+process.env.OPEN_ARTIFACTS_WAKE_MERGE_MS = '2';
 
 let daemon: Daemon;
 let state: DaemonState;
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -65,7 +65,7 @@ interface Sent {
 
 /** One run: its sessions, artifacts, what was sent and who holds what. */
 class World {
-  readonly workspace = tempDir('open-artifact-model-ws-');
+  readonly workspace = tempDir('open-artifacts-model-ws-');
   readonly rand: () => number;
   readonly log: string[] = [];
   /** Sessions whose adapter polls: they say when a turn starts and ends. */
@@ -129,7 +129,7 @@ class World {
     this.log.push(`send ${token} -> ${artifactId}`);
     this.sending.push(
       (async () => {
-        const response = await fetch(`${state.url}/api/open-artifact.artifacts.ask`, {
+        const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', origin: state.url },
           body: JSON.stringify({ id: artifactId, text: `Please ${token}` }),
@@ -186,7 +186,7 @@ class World {
 
   async hook(session: SessionRef, event = 'UserPromptSubmit'): Promise<void> {
     this.log.push(`hook ${event} ${session.session}`);
-    const response = await fetch(`${state.url}/api/open-artifact.hook`, {
+    const response = await fetch(`${state.url}/api/open-artifacts.hook`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ ...this.params(session), pids: [], event }),
@@ -227,7 +227,7 @@ class World {
     const id = this.artifacts.find((a) => !daemon.store.get(a)?.owner);
     if (!id || !this.attached.has(key)) return;
     this.log.push(`assign ${id} to ${session.session}`);
-    const response = await fetch(`${state.url}/api/open-artifact.artifacts.assign`, {
+    const response = await fetch(`${state.url}/api/open-artifacts.artifacts.assign`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: state.url },
       body: JSON.stringify({ id, session: key }),
@@ -320,7 +320,7 @@ class World {
     }
     // 4. What the page hears.
     for (const id of this.artifacts) {
-      const response = await fetch(`${state.url}/api/open-artifact.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
+      const response = await fetch(`${state.url}/api/open-artifacts.type.presence?id=${id}`, { headers: { Authorization: `Bearer ${daemon.typeToken('design')}` } });
       const presence = (await response.json()) as TypeApiPresence;
       const waiting = [...inboxes.values()].flat().filter((m) => m.artifactId === id).flatMap((m) => wakeItemsOf(m)).length;
       if (presence.waiting !== waiting) this.fail(`the page of ${id} hears ${presence.waiting} waiting; ${waiting} wait in the inboxes`);
@@ -352,8 +352,8 @@ class World {
   }
 }
 
-const SEEDS = Number(process.env.OPEN_ARTIFACT_MODEL_SEEDS) || 40;
-const FIRST = Number(process.env.OPEN_ARTIFACT_MODEL_SEED) || 1;
+const SEEDS = Number(process.env.OPEN_ARTIFACTS_MODEL_SEEDS) || 40;
+const FIRST = Number(process.env.OPEN_ARTIFACTS_MODEL_SEED) || 1;
 
 test(`requests stay in one place, with their artifact's owner, and the ledger says where (${SEEDS} random runs)`, async () => {
   let sent = 0;

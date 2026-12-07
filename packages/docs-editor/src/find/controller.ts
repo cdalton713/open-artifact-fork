@@ -2,8 +2,8 @@
  * What the find bar does to the editor shown now: searches it, steps through the matches, replaces them and lands on
  * one when it closes. The editor's matches live in its state (plugin.ts); the bar's words in its store (store.ts).
  */
-import { chipText, isChipKind } from '@open-artifact/docs-core';
-import { stepIndex } from '@open-artifact/editor-kit';
+import { chipText, isChipKind } from '@openartifactsai/docs-core';
+import { stepIndex } from '@openartifactsai/editor-kit';
 import { redo, undo } from 'prosemirror-history';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

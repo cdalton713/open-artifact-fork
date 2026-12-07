@@ -1,4 +1,4 @@
-import type { SortDirection } from '@open-artifact/sheets-core';
+import type { SortDirection } from '@openartifactsai/sheets-core';
 import type { SortHoldsOfColumn, SuggestedAskWhat } from '../state/initial-state.ts';
 import type { SaidOfFilterItem, SaidOfSortColumn } from './own-filters.ts';
 import { sortOrderLabel } from '../i18n/grid-action-labels.ts';

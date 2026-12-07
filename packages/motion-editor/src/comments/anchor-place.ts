@@ -12,8 +12,8 @@ import {
   type AnchorClock,
   type CommentAnchor,
   type FilmSeconds,
-} from '@open-artifact/motion-core';
-import type { Camera, Point } from '@open-artifact/editor-kit';
+} from '@openartifactsai/motion-core';
+import type { Camera, Point } from '@openartifactsai/editor-kit';
 import type { PlayerBox } from '../stores/ui.ts';
 
 /** A comment's anchor; `film` is the whole animation (a thread whose anchor did not read). */

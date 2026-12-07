@@ -3,7 +3,7 @@
  * runtime (`window.__dc` inside the frame) by path.
  */
 
-import type { BoardApi } from '@open-artifact/dc';
+import type { BoardApi } from '@openartifactsai/dc';
 
 const frames = new Map<string, HTMLIFrameElement>();
 

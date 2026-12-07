@@ -21,8 +21,8 @@
 
 import { Copy, Send, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { MAX_ASK_BYTES, utf8Bytes } from '@open-artifact/protocol';
-import { Button, IconButton, isComposingKey } from '@open-artifact/ui';
+import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
+import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';

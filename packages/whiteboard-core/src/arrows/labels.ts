@@ -8,12 +8,12 @@
  * estimate needs no DOM.
  *
  * Heads, wrapping and placement run in WebAssembly
- * (`crates/open-artifact-wb-geom/src/labels.rs`): words go in as their widths and
+ * (`crates/open-artifacts-wb-geom/src/labels.rs`): words go in as their widths and
  * come back as ranges. Measuring, the elbow placement cache and the
  * board lookups stay here.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { decodePoints, encodePoints } from '../geom-codec.ts';
 import { arrowHeads, type ArrowElement, type ArrowHeadKind } from '../schema.ts';
 import { drawArrowsInLines } from '../text/text-arrows.ts';

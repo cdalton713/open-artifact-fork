@@ -7,7 +7,7 @@ import { create } from 'zustand';
 
 /** How many recent stickers the picker shows. */
 export const RECENT_STICKERS_LIMIT = 7;
-const STORAGE_KEY = 'open-artifact-whiteboard-recent-stickers';
+const STORAGE_KEY = 'open-artifacts-whiteboard-recent-stickers';
 
 function load(): string[] {
   try {

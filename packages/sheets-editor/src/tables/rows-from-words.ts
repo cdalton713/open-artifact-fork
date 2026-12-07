@@ -11,7 +11,7 @@ import { cleanTextForAgent, isPromptDataTooLong } from '../agent/prompt-text.ts'
 import { taggedJson } from '../format/conditional/agent-prompts.ts';
 import { isNonNullObject } from '../utils/objects.ts';
 import { filterOfEntries } from './filter-model.ts';
-import type { Asked, CellCondition, Comparison, DecimalSignName, NumberOperand, SortDirection, ValueAskedFor } from '@open-artifact/sheets-core';
+import type { Asked, CellCondition, Comparison, DecimalSignName, NumberOperand, SortDirection, ValueAskedFor } from '@openartifactsai/sheets-core';
 import type { LimitsOfConditionalFormats } from '../model/workbook.ts';
 import type { SerialRangeCondition } from '../model/date-serials.ts';
 import type { AgentPrompt } from '../format/conditional/agent-prompts.ts';

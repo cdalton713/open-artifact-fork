@@ -6,7 +6,7 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import {
   EMPTY_LAID_RECORD,
   LAID_MODULE,
@@ -23,7 +23,7 @@ import {
   type LaidPart,
   type LaidRecord,
   type TitleInk,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import { pushUndo } from '../engine/undo.ts';

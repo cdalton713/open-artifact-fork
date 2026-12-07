@@ -2,8 +2,8 @@
  * The bar over a cell selection: Comment and React on the cells (when the page offers them), merge, split, colour,
  * delete rows or columns, and the rest of the cell menu.
  */
-import { announce } from '@open-artifact/editor-kit';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ToolButton } from '@open-artifact/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ToolButton } from '@openartifactsai/editor-kit/react';
 import { Ellipsis, Palette } from 'lucide-react';
 import type { EditorState } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';

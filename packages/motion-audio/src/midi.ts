@@ -8,7 +8,7 @@
  * effects and air beds have no notes to write and are left out.
  */
 
-import type { DrumName, FxName, PatchName, ScoreData } from '@open-artifact/motion-core';
+import type { DrumName, FxName, PatchName, ScoreData } from '@openartifactsai/motion-core';
 import { MAX_EVENT_SECONDS } from './played-score.ts';
 import { soundExtent } from './synth/presets.ts';
 import { voiceOf } from './synth/voice.ts';

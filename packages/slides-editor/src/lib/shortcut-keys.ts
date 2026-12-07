@@ -3,8 +3,8 @@
  * layout: undo / redo, linking text and the stacking-order keys.
  */
 
-import type { ZMove } from '@open-artifact/slides-core';
-import { shortcutLetter, type ShortcutKeyLike } from '@open-artifact/ui/keys';
+import type { ZMove } from '@openartifactsai/slides-core';
+import { shortcutLetter, type ShortcutKeyLike } from '@openartifactsai/ui/keys';
 
 /** The fields of a keydown these functions read. */
 export interface ModifiedKey extends ShortcutKeyLike {

@@ -18,7 +18,7 @@
  */
 
 import { create } from 'zustand';
-import { type ElementId, type HtmlElement } from '@open-artifact/whiteboard-core';
+import { type ElementId, type HtmlElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
 import { useSelection } from '../state/selection.ts';
 import { canRunEmbedAgain, embedRefusal, EMBED_RUNS_AGAIN_MESSAGE, type EmbedStopReason } from './embed.ts';

@@ -2,7 +2,7 @@
  * Crop mode: the whole picture over the text, the part kept framed and the rest dimmed. Each edge of the frame
  * drags; Enter (or Done, or a click elsewhere) keeps the crop, Escape cancels it, Reset frames the whole picture.
  */
-import { Card, ChromeButton } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton } from '@openartifactsai/editor-kit/react';
 import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef } from 'react';
 import { useEditor } from '../editor/format.ts';
 import { applyCrop, cancelCrop, findTarget, setCropRect } from './actions.ts';

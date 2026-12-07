@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { DesignViewContext } from '@open-artifact/design-core';
+import type { DesignViewContext } from '@openartifactsai/design-core';
 import { designSelectionSnapshot } from '../src/lib/selection-snapshot.ts';
 
 const context = (over: Partial<DesignViewContext>): DesignViewContext => ({ selected: [], selectedArtboards: [], pageName: 'Home', ...over }) as DesignViewContext;

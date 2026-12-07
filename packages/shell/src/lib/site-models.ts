@@ -9,7 +9,7 @@
  * the page, the inner shell or the site's server. Signing out forgets the account's key sources.
  */
 
-import type { SiteSampleConfig } from '@open-artifact/protocol';
+import type { SiteSampleConfig } from '@openartifactsai/protocol';
 
 /** The `localStorage` keys, before the account. */
 export const SITE_KEYS = Object.freeze({ models: 'oa.models.v1:', grants: 'oa.grants.v1:', usage: 'oa.usage.v1:' });

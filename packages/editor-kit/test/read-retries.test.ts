@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ArtifactError } from '@open-artifact/runtime';
+import { ArtifactError } from '@openartifactsai/runtime';
 import { READ_POLICY, createLoadReader, createReadTally, isAccessRefused, isServerFailure, spreadWait } from '../src/read-retries.ts';
 
 describe('load read retries', () => {

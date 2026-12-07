@@ -16,7 +16,7 @@ import {
   type ElementId,
   type ElementMeasures,
   type SnapGuide,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { Rect } from '../lib/camera.ts';
 import type { GuideLine } from '../selection/store.ts';
 

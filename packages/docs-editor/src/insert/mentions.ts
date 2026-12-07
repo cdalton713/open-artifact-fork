@@ -1,5 +1,5 @@
 /** What `@` finds: people, the agent, dates, the doc's tabs and its dropdowns. */
-import type { DocEnum, DocFile } from '@open-artifact/runtime/doc-api';
+import type { DocEnum, DocFile } from '@openartifactsai/runtime/doc-api';
 import type { EditorView } from 'prosemirror-view';
 import { orderedTabs } from '../app/store.ts';
 import { insertDate, insertDropdownChip, insertMention } from './chips.ts';

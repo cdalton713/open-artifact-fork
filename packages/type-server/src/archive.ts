@@ -4,7 +4,7 @@
  * unzipped anywhere, it opens again with `open <folder>`. Node built-ins only.
  *
  * What goes in the zip and how it is written (`archiveKeeps`, `archiveEntries`, `writeZip`, `sendArchive`) is in
- * `@open-artifact/server-sdk/zip`, shared with frame-host and the daemon, and re-exported here; the import of an
+ * `@openartifactsai/server-sdk/zip`, shared with frame-host and the daemon, and re-exported here; the import of an
  * artifact archive, which knows the artifact types, stays here.
  */
 
@@ -26,7 +26,7 @@ import {
   ZipRefusal,
   type CheckedZipFile,
   type ZipEntry,
-} from '@open-artifact/server-sdk/zip';
+} from '@openartifactsai/server-sdk/zip';
 import { HttpError } from './http.ts';
 import { MAX_FILE_BYTES } from './store.ts';
 
@@ -41,7 +41,7 @@ export {
   writeArchive,
   writeZip,
   type ArchiveEntry,
-} from '@open-artifact/server-sdk/zip';
+} from '@openartifactsai/server-sdk/zip';
 
 const MAX_ENTRIES = 0xffff;
 const MAX_BYTES = 0xffffffff;

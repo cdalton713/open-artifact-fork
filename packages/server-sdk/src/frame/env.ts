@@ -10,7 +10,7 @@
  * and core.ts, never local.ts.
  */
 
-import type { SampleLimits, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@open-artifact/protocol';
+import type { SampleLimits, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { AgentHook } from '../serve.ts';
 import type { TypeApi } from '../daemon.ts';
@@ -109,7 +109,7 @@ export interface FrameOrigins {
   frameSrc: string;
   /**
    * The outer Shells (origins) the inner shell may speak the chrome protocol with besides a loopback one, when the
-   * `open_artifact_shell` parameter names one of them (a site: its app origin). Absent: loopback only.
+   * `open_artifacts_shell` parameter names one of them (a site: its app origin). Absent: loopback only.
    */
   outer?: readonly string[];
 }
@@ -232,6 +232,13 @@ export interface FrameEnv {
   watch: ((on: FrameWatchHandlers) => { close(): void }) | null;
   /** Whether the type's page is restricted (CSP + `sandbox`). A site always says yes. */
   restricted: boolean;
+  /**
+   * Whether the shell opens what the page hands it after the person's click: a link to another site in a new tab, an
+   * email or phone link in its app. False for a type somebody else wrote (installed, a project not trusted yet, a type
+   * published to a site): its page reaches the sites its manifest lists and nothing else, so the shell does not go
+   * anywhere else for it. Absent: true.
+   */
+  outsideLinks?: boolean;
   /** Sent on every response of the page's origin; null: none. */
   contentSecurityPolicy: string | null;
   /** External origins the host granted to this type. Omitting the grant exposes an empty list to the page. */
@@ -245,7 +252,7 @@ export interface FrameEnv {
    * workspace-confined daemon, the artifact's workspace; checks a path and returns it (or throws). None: anywhere.
    */
   imports?: { resolve(path: string): string } | undefined;
-  /** Whether pages relay their console errors (`OPEN_ARTIFACT_FRAME_DEBUG` locally). */
+  /** Whether pages relay their console errors (`OPEN_ARTIFACTS_FRAME_DEBUG` locally). */
   debug(): boolean;
   /** The daemon (this computer), or null. */
   daemon: FrameDaemon | null;

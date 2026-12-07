@@ -8,7 +8,7 @@
  */
 
 import { create } from 'zustand';
-import type { ConnectorShareMark } from '@open-artifact/data-core';
+import type { ConnectorShareMark } from '@openartifactsai/data-core';
 import { useDocument } from '../state/document.ts';
 
 /* ---- words ------------------------------------------------------------------------------------------------------- */

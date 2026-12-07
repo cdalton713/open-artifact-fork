@@ -92,7 +92,7 @@ describe('frame-host', () => {
   const wakes: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
 
   before(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'open-artifact-frame-'));
+    tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-'));
     typeDir = join(tmp, 'type');
     writeFixtureType(typeDir);
     root = join(tmp, 'artifact');
@@ -110,13 +110,13 @@ describe('frame-host', () => {
         const url = new URL(req.url ?? '/', 'http://x');
         res.setHeader('Content-Type', 'application/json');
         if (req.headers.authorization !== 'Bearer type-token') return res.writeHead(401).end('{}');
-        if (url.pathname === '/api/open-artifact.type.wake') {
+        if (url.pathname === '/api/open-artifacts.type.wake') {
           wakes.push(body);
           return res.end(JSON.stringify({ status: 'delivered', via: 'hook' }));
         }
-        if (url.pathname === '/api/open-artifact.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
-        if (url.pathname === '/api/open-artifact.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
-        if (url.pathname === '/api/open-artifact.type.touch') return res.end('{}');
+        if (url.pathname === '/api/open-artifacts.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.touch') return res.end('{}');
         res.writeHead(404).end('{}');
       });
     });
@@ -143,9 +143,9 @@ describe('frame-host', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  const openArtifact = (name: string, body?: unknown): Promise<Reply> => http(port, { method: body ? 'POST' : 'GET', path: `/__open-artifact/${name}`, headers: { Authorization: `Bearer ${SECRET}` }, body });
+  const openArtifacts = (name: string, body?: unknown): Promise<Reply> => http(port, { method: body ? 'POST' : 'GET', path: `/__open-artifacts/${name}`, headers: { Authorization: `Bearer ${SECRET}` }, body });
   const action = async (name: string, args: unknown): Promise<any> => {
-    const r = await openArtifact(`actions/${name}`, { id: ID, args });
+    const r = await openArtifacts(`actions/${name}`, { id: ID, args });
     assert.equal(r.status, 200, r.text);
     return r.json;
   };
@@ -158,16 +158,16 @@ describe('frame-host', () => {
   };
   const content = (path: string, id = ID): Promise<Reply> => http(port, { path, host: `${id}.frame.localhost:${port}` });
 
-  it('/__open-artifact/open mounts the artifact at an inner shell page', async () => {
-    const denied = await http(port, { method: 'POST', path: '/__open-artifact/open', body: { id: ID, root } });
+  it('/__open-artifacts/open mounts the artifact at an inner shell page', async () => {
+    const denied = await http(port, { method: 'POST', path: '/__open-artifacts/open', body: { id: ID, root } });
     assert.equal(denied.status, 401);
-    const r = await openArtifact('open', { id: ID, root, title: 'Frame test' });
+    const r = await openArtifacts('open', { id: ID, root, title: 'Frame test' });
     assert.equal(r.status, 200, r.text);
     const url = new URL(r.json.url);
     assert.match(url.pathname, /^\/f\/[A-Za-z0-9_-]{20,}\/$/);
     page = url.pathname;
     assert.ok(site instanceof FrameSite);
-    const actions = await openArtifact('actions');
+    const actions = await openArtifacts('actions');
     assert.deepEqual(
       actions.json.actions.map((a: { name: string }) => a.name),
       ['info'],
@@ -221,13 +221,13 @@ describe('frame-host', () => {
     assert.equal(idx.status, 200);
     const head = idx.text.indexOf('<head>');
     const preamble = idx.text.indexOf('window.__FRAME_PREAMBLE');
-    const runtime = idx.text.indexOf('/_runtime/open-artifact-frame.js');
+    const runtime = idx.text.indexOf('/_runtime/open-artifacts-frame.js');
     assert.equal(preamble, head + '<head>'.length + '<script>'.length, 'injected right after <head>');
     assert.ok(runtime > preamble && runtime < idx.text.indexOf('// artifact.json'), "before the page's own scripts");
     assert.match(idx.text, new RegExp(`"origins":\\["http://127\\.0\\.0\\.1:${port}"\\]`));
     // Every ancestor counts for frame-ancestors, the app around the Shell too (file://, app://): none is sent.
     assert.doesNotMatch(String(idx.headers['content-security-policy'] ?? ''), /frame-ancestors/);
-    const js = await content('/_runtime/open-artifact-frame.js');
+    const js = await content('/_runtime/open-artifacts-frame.js');
     assert.equal(js.status, 200);
     assert.match(String(js.headers['content-type']), /javascript/);
     assert.match(js.text, /__frame_cap_rewired/);
@@ -249,7 +249,7 @@ describe('frame-host', () => {
   });
 
   it('db: an agent write through the action reads back, and the page sees it', async () => {
-    const w = await action('open-artifact.db.write', {
+    const w = await action('open-artifacts.db.write', {
       writes: [
         { op: 'set', path: 'notes/a', data: { title: 'A', n: 2 } },
         { op: 'update', collection: 'notes', doc_id: 'seed', data: { m: 3 } },
@@ -262,21 +262,21 @@ describe('frame-host', () => {
         ['update', 'notes/seed'],
       ],
     );
-    assert.deepEqual(await action('open-artifact.db.read', { path: 'notes/a' }), { path: 'notes/a', exists: true, sha256: docSha256({ title: 'A', n: 2 }), data: { title: 'A', n: 2 } });
+    assert.deepEqual(await action('open-artifacts.db.read', { path: 'notes/a' }), { path: 'notes/a', exists: true, sha256: docSha256({ title: 'A', n: 2 }), data: { title: 'A', n: 2 } });
     // An if_match that no longer holds: 409 conflict, with the document as it is now.
-    const stale = await openArtifact('actions/open-artifact.db.write', { id: ID, args: { writes: [{ op: 'set', path: 'notes/a', data: { n: 9 }, if_match: docSha256({ old: true }) }] } });
+    const stale = await openArtifacts('actions/open-artifacts.db.write', { id: ID, args: { writes: [{ op: 'set', path: 'notes/a', data: { n: 9 }, if_match: docSha256({ old: true }) }] } });
     assert.equal(stale.status, 409);
     assert.equal(stale.json.code, 'conflict');
     assert.deepEqual(stale.json.current['notes/a'].data, { title: 'A', n: 2 });
     assert.match(stale.json.fix, /if_match/);
-    const coll = await action('open-artifact.db.read', { path: 'notes' });
+    const coll = await action('open-artifacts.db.read', { path: 'notes' });
     assert.deepEqual(
       coll.docs.map((d: { id: string }) => d.id),
       ['a', 'seed'],
     );
     assert.deepEqual(coll.docs[1].data, { n: 1, m: 3 });
-    assert.equal((await action('open-artifact.db.read', {})).documents.length, 2);
-    assert.equal((await openArtifact('actions/open-artifact.db.write', { id: ID, args: { writes: [{ op: 'set', path: 'notes', data: {} }] } })).status, 400);
+    assert.equal((await action('open-artifacts.db.read', {})).documents.length, 2);
+    assert.equal((await openArtifacts('actions/open-artifacts.db.write', { id: ID, args: { writes: [{ op: 'set', path: 'notes', data: {} }] } })).status, 400);
     const viaPage = await capCall('db', 'query', { path: 'notes', spec: { where: [{ field: 'n', op: '>=', value: 2 }], orderBy: { field: 'n', dir: 'desc' } } });
     assert.deepEqual(
       viaPage.result.docs.map((d: { id: string }) => d.id),
@@ -327,10 +327,10 @@ describe('frame-host', () => {
     const stored = JSON.parse(readFileSync(join(root, 'comments.json'), 'utf8'));
     assert.equal(stored.version, 1);
     assert.equal(stored.threads[0].messages[0].author.kind, 'user');
-    const reply = await action('open-artifact.comments.reply', { thread_id: threadId, text: 'Done.', resolve: false });
+    const reply = await action('open-artifacts.comments.reply', { thread_id: threadId, text: 'Done.', resolve: false });
     assert.equal(reply.thread.messages.at(-1).from, 'agent');
     assert.equal(reply.thread.agent.status, 'replied');
-    const read = await action('open-artifact.comments.read', { all: false });
+    const read = await action('open-artifacts.comments.read', { all: false });
     assert.equal(read.threads.length, 1);
     assert.equal(read.threads[0].where, 'Slide 1');
     assert.deepEqual(
@@ -345,14 +345,15 @@ describe('frame-host', () => {
     assert.equal(wakes[0].id, ID);
     assert.equal(wakes[0].threads[0].id, threadId);
     assert.equal(wakes[0].threads[0].messages.at(-1).text, 'Also the title');
-    assert.equal(wakes[0].threads[0].pageContext, 'The selected item is the header');
+    // A page that still sends a note: it reaches neither the agent nor the saved thread.
+    assert.ok(!JSON.stringify(wakes[0]).includes('The selected item is the header'));
     assert.ok(!readFileSync(join(root, 'comments.json'), 'utf8').includes('The selected item is the header'));
-    assert.equal((await action('open-artifact.comments.read', {})).threads[0].agent.status, 'delivered');
+    assert.equal((await action('open-artifacts.comments.read', {})).threads[0].agent.status, 'delivered');
 
-    const resolved = await action('open-artifact.comments.resolve', { thread_id: threadId, reopen: false });
+    const resolved = await action('open-artifacts.comments.resolve', { thread_id: threadId, reopen: false });
     assert.equal(resolved.thread.status, 'resolved');
-    assert.equal((await action('open-artifact.comments.read', { all: false })).threads.length, 0);
-    assert.equal((await action('open-artifact.comments.read', { all: true })).threads.length, 1);
+    assert.equal((await action('open-artifacts.comments.read', { all: false })).threads.length, 0);
+    assert.equal((await action('open-artifacts.comments.read', { all: true })).threads.length, 1);
   });
 
   it("comments: a person's message can assign its thread, and the page reads who", async () => {
@@ -458,7 +459,7 @@ describe('frame-host', () => {
   it('info action, and closing unmounts', async () => {
     const info = await action('info', {});
     assert.ok(info.info.files.some((f: { path: string }) => f.path === 'project/hello.txt'));
-    const closed = await openArtifact('close', { id: ID });
+    const closed = await openArtifacts('close', { id: ID });
     assert.equal(closed.json.closed, true);
     assert.equal((await content('/_f/v/')).status, 404);
   });
@@ -476,7 +477,7 @@ describe('frame-host units', () => {
 
   it('db merge, queries, leases', () => {
     assert.deepEqual(mergePatch({ a: { b: 1, c: 2 }, d: [1] }, { a: { c: { __delete__: true }, e: 3 }, d: [2] }), { a: { b: 1, e: 3 }, d: [2] });
-    const dir = mkdtempSync(join(tmpdir(), 'open-artifact-frame-db-'));
+    const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-db-'));
     try {
       const db = new DbStore(dir);
       db.set('c/x', { n: 1, tags: ['a'] });
@@ -498,7 +499,7 @@ describe('frame-host units', () => {
   });
 
   it('db agent view: sha256, paging, queries, if_match and str_replace', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'open-artifact-frame-db-'));
+    const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-db-'));
     try {
       const db = new DbStore(dir);
       for (const [id, n] of [['a', 1], ['b', 2], ['c', 3]] as const) db.set(`c/${id}`, { n, body: `Doc ${id}. The end.` });
@@ -556,27 +557,27 @@ describe('frame-host units', () => {
 
 describe('frame-host bin', () => {
   it('prints the ready line for a declared type, and exits 2 for a folder without one', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'open-artifact-frame-bin-'));
+    const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-bin-'));
     try {
       writeFixtureType(join(dir, 'type'));
-      const env = { ...process.env, OPEN_ARTIFACT_PORT: '0', OPEN_ARTIFACT_TYPE: 'fixture', OPEN_ARTIFACT_SECRET: 'bin-secret', OPEN_ARTIFACT_DAEMON_URL: '', OPEN_ARTIFACT_TYPE_TOKEN: '' };
-      const child = spawn(process.execPath, ['--no-warnings', BIN], { env: { ...env, OPEN_ARTIFACT_TYPE_DIR: join(dir, 'type') }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const env = { ...process.env, OPEN_ARTIFACTS_PORT: '0', OPEN_ARTIFACTS_TYPE: 'fixture', OPEN_ARTIFACTS_SECRET: 'bin-secret', OPEN_ARTIFACTS_DAEMON_URL: '', OPEN_ARTIFACTS_TYPE_TOKEN: '' };
+      const child = spawn(process.execPath, ['--no-warnings', BIN], { env: { ...env, OPEN_ARTIFACTS_TYPE_DIR: join(dir, 'type') }, stdio: ['ignore', 'pipe', 'pipe'] });
       try {
         const line = await new Promise<string>((resolve, reject) => {
           createInterface({ input: child.stdout }).once('line', resolve);
           child.once('exit', (code) => reject(new Error(`exited with ${code}`)));
           setTimeout(() => reject(new Error('no ready line')), 10_000).unref();
         });
-        const ready = JSON.parse(line) as { openArtifact: string; url: string };
-        assert.equal(ready.openArtifact, 'ready');
-        const health = await fetch(new URL('__open-artifact/health', ready.url), { headers: { authorization: 'Bearer bin-secret' } });
+        const ready = JSON.parse(line) as { openArtifacts: string; url: string };
+        assert.equal(ready.openArtifacts, 'ready');
+        const health = await fetch(new URL('__open-artifacts/health', ready.url), { headers: { authorization: 'Bearer bin-secret' } });
         assert.equal(((await health.json()) as { type: string }).type, 'fixture');
       } finally {
         child.kill('SIGTERM');
       }
       mkdirSync(join(dir, 'plain'));
       writeFileSync(join(dir, 'plain', 'index.html'), '<!doctype html><p>no declaration</p>');
-      const plain = spawn(process.execPath, ['--no-warnings', BIN], { env: { ...env, OPEN_ARTIFACT_TYPE_DIR: join(dir, 'plain') }, stdio: 'ignore' });
+      const plain = spawn(process.execPath, ['--no-warnings', BIN], { env: { ...env, OPEN_ARTIFACTS_TYPE_DIR: join(dir, 'plain') }, stdio: 'ignore' });
       assert.equal(await new Promise((r) => plain.once('exit', r)), 2);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -13,7 +13,7 @@ import { repoRoot } from './target.mjs';
 export const DEPLOY = path.join(repoRoot, 'deploy', 'cloudflare');
 export const WRANGLER = path.join(DEPLOY, 'node_modules', '.bin', 'wrangler');
 /** The product Worker's D1 database name (`wrangler.jsonc`). */
-export const D1_NAME = 'open-artifact';
+export const D1_NAME = 'open-artifacts';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -143,7 +143,7 @@ export async function zipFolder(dir) {
 
 /** The D1 counts the Worker reports on an answer with `OA_DEBUG_STATS=1`: `{ queries, read, written }`, or null. */
 export function d1Cost(response) {
-  const header = response.headers.get('x-open-artifact-d1');
+  const header = response.headers.get('x-open-artifacts-d1');
   if (!header) return null;
   return Object.fromEntries(header.split(';').map(part => part.split('=')).map(([k, v]) => [k, Number(v)]));
 }

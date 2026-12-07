@@ -18,7 +18,7 @@ import { createServer, request, type IncomingHttpHeaders, type Server } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it, test } from 'node:test';
-import { installedTypeCsp } from '@open-artifact/protocol';
+import { installedTypeCsp } from '@openartifactsai/protocol';
 import { archiveEntries, importArchive, writeZip } from '../../type-server/src/archive.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
@@ -223,10 +223,10 @@ describe('page artifacts on the site', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-page-frames-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-page-frames-'));
     assets = join(dir, 'assets');
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     client = join(dir, 'client');
     await mkdir(client, { recursive: true });
@@ -314,6 +314,7 @@ describe('page artifacts on the site', () => {
       assert.equal(session.me.isOwner, owner, role);
       assert.equal(session.me.canEdit, edits, role);
       assert.equal(session.me.id, who.id);
+      assert.equal('outsideLinks' in session, false, 'the site\'s own page type: links open in a new tab');
       assert.equal(session.comments.available, comments, role);
       assert.deepEqual(session.outerOrigins, [config.appOrigin]);
       const host = new URL(session.contentOrigin as string).host;
@@ -547,7 +548,7 @@ describe('page artifacts on the site', () => {
 });
 
 test('an archive is taken as a page by its .artifact.json only when the caller runs pages', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-page-import-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-page-import-'));
   try {
     const src = join(dir, 'src');
     await mkdir(join(src, 'db', 'votes'), { recursive: true });
@@ -576,7 +577,7 @@ test('the site MCP lists the page type only where pages run', () => {
 });
 
 test('single-origin mode runs no pages: the hello does not offer them', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-page-same-site-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-page-same-site-'));
   try {
     await mkdir(join(dir, 'assets', 'editors'), { recursive: true });
     const config = parseConfig({ OA_APP_ORIGIN: 'http://app.oa.localhost:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa.localhost:4900', OA_CONTENT_SAME_SITE: 'true', OA_SIGNING_KEYS: 'k'.repeat(40), OA_OWNER_KEY: 'o'.repeat(30) });

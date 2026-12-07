@@ -1,21 +1,21 @@
 {
   "mcpServers": {
-    "open-artifact": {
+    "open-artifacts": {
       "type": "stdio",
       "command": "node",
       "args": [
-        "${CURSOR_PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+        "${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
         "mcp",
         "--harness",
         "cursor"
       ],
       "env": {
-        "OPEN_ARTIFACT_PLUGIN_REMOTE": "${OPEN_ARTIFACT_SERVER}",
-        "OPEN_ARTIFACT_REMOTE": "${env:OPEN_ARTIFACT_REMOTE}",
-        "OPEN_ARTIFACT_REMOTE_NAME": "${env:OPEN_ARTIFACT_REMOTE_NAME}",
-        "OPEN_ARTIFACT_REMOTE_TOKEN": "${env:OPEN_ARTIFACT_REMOTE_TOKEN}",
-        "OPEN_ARTIFACT_PUBLISH": "${env:OPEN_ARTIFACT_PUBLISH}",
-        "OPEN_ARTIFACT_REMOTE_INSECURE_HTTP": "${env:OPEN_ARTIFACT_REMOTE_INSECURE_HTTP}"
+        "OPEN_ARTIFACTS_PLUGIN_REMOTE": "${OPEN_ARTIFACTS_SERVER}",
+        "OPEN_ARTIFACTS_REMOTE": "${env:OPEN_ARTIFACTS_REMOTE}",
+        "OPEN_ARTIFACTS_REMOTE_NAME": "${env:OPEN_ARTIFACTS_REMOTE_NAME}",
+        "OPEN_ARTIFACTS_REMOTE_TOKEN": "${env:OPEN_ARTIFACTS_REMOTE_TOKEN}",
+        "OPEN_ARTIFACTS_PUBLISH": "${env:OPEN_ARTIFACTS_PUBLISH}",
+        "OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP": "${env:OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP}"
       }
     }
   }

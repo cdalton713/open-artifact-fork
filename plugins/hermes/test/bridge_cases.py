@@ -3,6 +3,7 @@
   stale-exit  an old bridge process that ends fails only the requests sent to it, not its replacement's
   stuck-write a child that stops reading its stdin: a write gives up within its deadline and the child is killed
   tree-kill   (Windows) killing a bridge started through the shell ends the bridge too, but not the daemon
+  legacy-home the daemon's pid is read from the home before 0.23 (its variable, or the folder while it is not a link)
 """
 import importlib.util
 import json
@@ -60,6 +61,37 @@ if took > 10 or child.poll() is None:
 print("stuck-write ok", flush=True)
 
 
+def legacy_home():
+    user = Path(tempfile.mkdtemp(prefix="oa-hermes-legacy-"))
+    try:
+        env = {"HOME": str(user), "USERPROFILE": str(user)}
+        old = user / ".agents" / "open-artifact"
+        new = user / ".agents" / "open-artifacts"
+        old.mkdir(parents=True)
+        (old / "daemon.json").write_text(json.dumps({"pid": 4242}), encoding="utf-8")
+        if bridge._daemon_pid(env) != 4242:
+            fail("legacy-home: the old home was not read")
+        named = user / "named"
+        named.mkdir()
+        (named / "daemon.json").write_text(json.dumps({"pid": 77}), encoding="utf-8")
+        if bridge._daemon_pid({**env, "OPEN_ARTIFACT_HOME": str(named)}) != 77:
+            fail("legacy-home: OPEN_ARTIFACT_HOME was not read")
+        if bridge._daemon_pid({**env, "OPEN_ARTIFACTS_HOME": str(new), "OPEN_ARTIFACT_HOME": str(named)}) is not None:
+            fail("legacy-home: OPEN_ARTIFACTS_HOME did not come first")
+        if os.name != "nt":  # a link needs a privilege there; the daemon leaves a junction, covered by its own tests
+            old.rename(new)
+            old.symlink_to(new, target_is_directory=True)
+            (new / "daemon.json").write_text(json.dumps({"pid": 99}), encoding="utf-8")
+            if bridge._daemon_pid(env) != 99:
+                fail("legacy-home: the new home was not read once the old one is a link")
+    finally:
+        shutil.rmtree(user, ignore_errors=True)
+    print("legacy-home ok", flush=True)
+
+
+legacy_home()
+
+
 def tree_kill():
     """Windows: the bridge started through the shell (cmd -> bridge -> daemon). Killing it ends the bridge below the
     shell and spares the daemon named in daemon.json. The stand-ins also end once their flag file is gone."""
@@ -93,7 +125,7 @@ def tree_kill():
             fail("tree-kill: cannot open the stand-ins %s" % pids)
         (home / "daemon.json").write_text(json.dumps({"pid": pids[1]}))
         bridge.Bridge("x", {}, {}, lambda method, params: None,
-                      env={**os.environ, "OPEN_ARTIFACT_HOME": str(home)})._kill(shell)
+                      env={**os.environ, "OPEN_ARTIFACTS_HOME": str(home)})._kill(shell)
         if kernel.WaitForSingleObject(handles[0], 5000) != 0:
             fail("tree-kill: the bridge below the shell is still running")
         if kernel.WaitForSingleObject(handles[1], 0) == 0:

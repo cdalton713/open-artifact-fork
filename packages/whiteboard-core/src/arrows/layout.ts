@@ -9,7 +9,7 @@
  * (the element's unrotated box, including measured heights), so this
  * module needs no DOM and no geometry module.
  *
- * The layout runs in WebAssembly (`crates/open-artifact-wb-geom/src/arrow_layout.rs`).
+ * The layout runs in WebAssembly (`crates/open-artifacts-wb-geom/src/arrow_layout.rs`).
  * A board is encoded once per board map and resolver (element types,
  * shape sizes, rotations and the layout boxes arrow ends need) and kept on
  * the WebAssembly side; its plans and the geometry of all its arrows are
@@ -17,7 +17,7 @@
  * are replaced, never mutated, so the caches stay valid.
  */
 
-import { wbGeom, type WbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom, type WbGeom } from '@openartifactsai/wasm-wb-geom';
 import { elementTurn, type ArrowElement, type ArrowSide, type BoardElement, type ElementId } from '../schema.ts';
 import type { LineSegment } from '../shape-paths.ts';
 import { SIDE_ORDER, decodePoints, encodePoints, kindCode, sideCode } from '../geom-codec.ts';
@@ -212,7 +212,7 @@ export function maxArrowEndOffset(end: ArrowEndGeometry, side: ArrowSide): numbe
 
 type GeomBoard = InstanceType<WbGeom['GeomBoard']>;
 
-/** An arrow as the 15-number record of `crates/open-artifact-wb-geom/src/wasm/arrow_layout.rs`, plus its bend values. */
+/** An arrow as the 15-number record of `crates/open-artifacts-wb-geom/src/wasm/arrow_layout.rs`, plus its bend values. */
 interface EncodedArrow {
   record: Float64Array;
   bends: Float64Array;

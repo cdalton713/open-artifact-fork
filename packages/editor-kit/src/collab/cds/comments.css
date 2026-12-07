@@ -1,5 +1,5 @@
 /*
- * The comments UI's stylesheet: Open Artifact's own tokens and component rules for the comment pins, thread cards,
+ * The comments UI's stylesheet: Open Artifacts' own tokens and component rules for the comment pins, thread cards,
  * composer, menus and list (cds/*.tsx, CommentViews.tsx, CommentList.tsx).
  *
  * Those views draw in a shadow root (layer.tsx), so this sheet is all the styling they get. It is compiled with the

@@ -1,6 +1,6 @@
 /** Refresh data: how long the page reuses its sources' results before loading them again. */
 
-import { DASHBOARD_UPDATE_INTERVALS, getUpdatesIntervalMs, type DashboardUpdateSetting, type DashboardUpdates } from '@open-artifact/data-core';
+import { DASHBOARD_UPDATE_INTERVALS, getUpdatesIntervalMs, type DashboardUpdateSetting, type DashboardUpdates } from '@openartifactsai/data-core';
 import { plural } from './words.ts';
 
 export const DASHBOARD_UPDATE_LABELS: Readonly<Record<DashboardUpdates, string>> = {

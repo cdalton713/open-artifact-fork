@@ -75,7 +75,7 @@ function snapshot(dir: string): Record<string, string> {
 }
 
 describe('frame-host against a hostile page', () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'open-artifact-frame-hostile-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-hostile-'));
   const typeDir = join(tmp, 'type');
   const outside = join(tmp, 'outside');
   const root = join(tmp, 'artifact');
@@ -133,7 +133,7 @@ describe('frame-host against a hostile page', () => {
       ['art_hostile00001', root],
       ['art_hostile00002', root2],
     ] as const) {
-      const r = await http(port, { method: 'POST', path: '/__open-artifact/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root: dir, title: 'Hostile' } });
+      const r = await http(port, { method: 'POST', path: '/__open-artifacts/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root: dir, title: 'Hostile' } });
       assert.equal(r.status, 200, r.text);
       pages[id] = new URL(r.json.url).pathname;
     }

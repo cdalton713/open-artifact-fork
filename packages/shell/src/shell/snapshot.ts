@@ -1,15 +1,16 @@
 /**
  * The snapshot view: the Shell showing a read-only snapshot of an artifact to anyone with a link
- * ({@link ShellBoot.snapshot}). The boot carries the static part of the bar (the brand link, when the snapshot was
+ * ({@link ShellBoot.snapshot}). The boot carries the static part of the bar (the home link, when the snapshot was
  * updated); the page that mounts the Shell adds its actions here with {@link setSnapshotActions}: at most one main
- * action (a labelled button that can report progress and failure) and a "more" menu of links and actions.
+ * action (a labelled button that can report progress and failure) and the rows of the menu the title opens (links,
+ * actions and separators, under the line that says when the snapshot was updated).
  *
  * Only that page can set them: they are data and callbacks in this module, never a message a framed editor or an
  * artifact could send. Pure apart from its small store, so it runs under `node --test`.
  */
 
 import type { ReactNode } from 'react';
-import type { ShellBoot, ShellSnapshot } from '@open-artifact/protocol';
+import type { ShellBoot, ShellSnapshot } from '@openartifactsai/protocol';
 import { create } from 'zustand';
 import { ago } from '../lib/format.ts';
 import { locale, translate, localeOf, type MessageKey } from '../lib/i18n.ts';
@@ -34,16 +35,21 @@ export interface SnapshotMainAction {
   run(action: SnapshotActionRun): void | Promise<void>;
 }
 
-/** A row of the snapshot view's "more" menu: a link (opened in a new tab) or an action. */
+/** A row of the menu the snapshot view's title opens: a link (opened in a new tab), an action, or a separator. */
 export type SnapshotMenuItem =
   | { label: string; icon?: ReactNode; href: string }
-  | { label: string; icon?: ReactNode; run(): void };
+  | { label: string; icon?: ReactNode; run(): void }
+  | { separator: true };
 
 /** What the embedding page adds to the snapshot view's bar ({@link setSnapshotActions}). */
 export interface SnapshotActions {
   /** The main action; absent or null: none. */
   main?: SnapshotMainAction | null;
-  /** The "more" menu's rows, in order; empty or absent: no menu. A link whose address is not safe is left out. */
+  /**
+   * The title menu's rows, in order, under the line that says when the snapshot was updated; empty or absent: only
+   * that line (and no menu at all without it). A link whose address is not safe is left out, and so is a separator
+   * at the start, at the end or next to another.
+   */
   menu?: readonly SnapshotMenuItem[];
 }
 
@@ -152,17 +158,36 @@ export function bootAsKept(boot: ShellBoot): ShellBoot {
   return { ...boot, typeServer: { role: 'viewer' } };
 }
 
-/** The menu rows the bar draws: labelled, and a link only to a safe address. */
+/**
+ * The menu rows the bar draws: labelled, a link only to a safe address, and a separator only between two rows (none
+ * at the start, at the end or next to another).
+ */
 export function menuRows(menu: readonly SnapshotMenuItem[] | undefined): SnapshotMenuItem[] {
   const rows: SnapshotMenuItem[] = [];
+  let separate = false;
   for (const item of menu ?? []) {
-    const label = labelOf(item?.label);
+    if (!item || typeof item !== 'object') continue;
+    if ('separator' in item && item.separator === true) {
+      separate = rows.length > 0;
+      continue;
+    }
+    const label = labelOf((item as { label?: unknown }).label);
     if (!label) continue;
+    let row: SnapshotMenuItem | null = null;
     if ('href' in item) {
-      if (safeAddress(item.href)) rows.push({ label, icon: item.icon, href: item.href });
-    } else if (typeof item.run === 'function') rows.push({ label, icon: item.icon, run: item.run });
+      if (safeAddress(item.href)) row = { label, icon: item.icon, href: item.href };
+    } else if ('run' in item && typeof item.run === 'function') row = { label, icon: item.icon, run: item.run };
+    if (!row) continue;
+    if (separate) rows.push({ separator: true });
+    separate = false;
+    rows.push(row);
   }
   return rows;
+}
+
+/** Whether a row is a separator. */
+export function isSeparator(item: SnapshotMenuItem): item is { separator: true } {
+  return 'separator' in item && item.separator === true;
 }
 
 // ---- when it was updated -------------------------------------------------------------------------------------------
@@ -202,7 +227,7 @@ export const useSnapshot = create<SnapshotStore>()(() => ({ main: null, menu: []
 let generation = 0;
 
 /**
- * Sets what the snapshot view's bar offers beyond its boot: the main action and the "more" menu. Called by the page
+ * Sets what the snapshot view's bar offers beyond its boot: the main action and the title menu's rows. Called by the page
  * that mounts the Shell, before or after it renders; called again, it replaces both (a main action that was running
  * is let go, and the button is idle). No effect on a bar that is not a snapshot view.
  */

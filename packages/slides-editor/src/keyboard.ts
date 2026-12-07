@@ -40,7 +40,7 @@
 
 import { useDeck } from './state/deck.ts';
 import { useUi } from './state/ui.ts';
-import { nextZoomStep } from '@open-artifact/canvas-engine/camera';
+import { nextZoomStep } from '@openartifactsai/canvas-engine/camera';
 import { maxStageScale, stageScale, useView } from './state/view.ts';
 import { clipboardRegion } from './services/clipboard.ts';
 import {
@@ -83,9 +83,9 @@ import { keepsOwnUndo } from './lib/typed-in.ts';
 import { isCopySlideLinkKey } from './lib/slide-link.ts';
 import { isLockShortcut, refusedWhenLocked } from './lib/locks.ts';
 import { commandLetter, holdsLayerKeyInField, layerMoveKey, undoRedoKey } from './lib/shortcut-keys.ts';
-import { isApplePlatform } from '@open-artifact/editor-kit';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { REVEAL_FOCUS_EVENT, ZOOM_STEP_EVENT } from './lib/reveal.ts';
-import { isComposingKey, shortcutLetter } from '@open-artifact/ui';
+import { isComposingKey, shortcutLetter } from '@openartifactsai/ui';
 import { hasOpenOverlay } from './lib/open-overlay.ts';
 import { isSpaceKey } from './lib/space-pan.ts';
 import { holdSpace, installStageKeys } from './services/stage-keys.ts';
@@ -129,7 +129,7 @@ function spaceIsElsewhere(event: KeyboardEvent): boolean {
   if (!(view.mode === 'edit' || view.canvasEdit)) return true;
   const el = event.target instanceof Element ? event.target : null;
   // `main` holds the stage: the focus lands there when a banner it was on is dismissed.
-  return !(el === null || el === document.body || el === document.documentElement || el.tagName === 'MAIN' || el.closest('[data-open-artifact-stage]'));
+  return !(el === null || el === document.body || el === document.documentElement || el.tagName === 'MAIN' || el.closest('[data-open-artifacts-stage]'));
 }
 
 /** Zooms the stage one step in (1) or out (-1); what was in view stays in view. */
@@ -149,7 +149,7 @@ function revealFocus(): void {
 
 /** Columns of the grid view on screen (it publishes them on its scroller), else 1. */
 function gridColumns(): number {
-  const value = Number(document.querySelector<HTMLElement>('[data-open-artifact-grid-columns]')?.dataset.openArtifactGridColumns);
+  const value = Number(document.querySelector<HTMLElement>('[data-open-artifacts-grid-columns]')?.dataset.openArtifactsGridColumns);
   return value > 0 ? value : 1;
 }
 
@@ -183,7 +183,7 @@ export function installKeyboard(): () => void {
       event.preventDefault();
       view.toggle('findOpen', true);
       // Already open: the bar takes focus again.
-      window.dispatchEvent(new Event('open-artifact-slides:focus-find'));
+      window.dispatchEvent(new Event('open-artifacts-slides:focus-find'));
       return;
     }
     if ((findOpen && command === 'g') || key === 'F3') {
@@ -391,7 +391,7 @@ export function installKeyboard(): () => void {
         return;
       case 'F6': {
         event.preventDefault();
-        const bar = document.querySelector<HTMLElement>('[data-open-artifact-format-bar] button, [data-open-artifact-format-bar] input');
+        const bar = document.querySelector<HTMLElement>('[data-open-artifacts-format-bar] button, [data-open-artifacts-format-bar] input');
         bar?.focus();
         return;
       }

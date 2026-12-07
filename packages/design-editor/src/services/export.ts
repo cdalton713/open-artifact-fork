@@ -13,19 +13,19 @@
  * Preview-width PNGs use the width selected in the focused view.
  *
  * Packing (PNG re-compression, PDF assembly, zip) runs in the export Worker
- * (`@open-artifact/wasm-export`), so only rendering each artboard happens
+ * (`@openartifactsai/wasm-export`), so only rendering each artboard happens
  * on the page's thread.
  *
  * The Shell's Export tab runs the same exports ({@link runJob}); the formats
  * it lists come from `lib/export-formats.ts`.
  */
 
-import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, type BoardBoot } from '@open-artifact/dc';
-import { boardsOnPage, pageOf, type BoardEntry } from '@open-artifact/design-core';
-import { saveFile } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { contentBottom, groupLines, maxCaptureScale } from '@open-artifact/export-kit';
-import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@open-artifact/wasm-export';
+import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, type BoardBoot } from '@openartifactsai/dc';
+import { boardsOnPage, pageOf, type BoardEntry } from '@openartifactsai/design-core';
+import { saveFile } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { contentBottom, groupLines, maxCaptureScale } from '@openartifactsai/export-kit';
+import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
 import { ExportFonts } from '../lib/export-fonts.ts';
 import { blankTail, blankTailNotice, type BlankTail } from '../lib/export-notices.ts';
 import { FAILED, INCOMPLETE, keptInProjectZip, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';

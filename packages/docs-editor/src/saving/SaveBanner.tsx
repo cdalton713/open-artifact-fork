@@ -5,7 +5,7 @@
  * A page that is out of date offers a reload, which saves what waits when this browser kept it. Over it, while an owner has the doc locked, who locked it;
  * under it, after a reload that came before all edits were saved, a word to check that nothing is missing.
  */
-import { Button, Dialog, toast } from '@open-artifact/ui';
+import { Button, Dialog, toast } from '@openartifactsai/ui';
 import { CircleAlert, Lock, WifiOff } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { maybeDocClient } from '../app/doc-client.ts';

@@ -21,7 +21,7 @@ import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installedTypeCsp } from '@open-artifact/protocol';
+import { installedTypeCsp } from '@openartifactsai/protocol';
 import { testStorage, type TestStorage } from './sqlite.ts';
 import { fakeD1 } from './d1-fake.ts';
 
@@ -47,12 +47,12 @@ registerHooks({
   },
 });
 
-type Host = typeof import('@open-artifact/host');
+type Host = typeof import('@openartifactsai/host');
 type Rooms = typeof import('../src/room.ts');
 type RoomHosts = typeof import('../src/room-host.ts');
 type Frames = typeof import('../src/frames.ts');
 type D1 = typeof import('../src/d1.ts');
-type Archive = typeof import('@open-artifact/type-server');
+type Archive = typeof import('@openartifactsai/type-server');
 let core: Host;
 let rooms: Rooms;
 let roomHosts: RoomHosts;
@@ -76,7 +76,7 @@ function frameBuild(): import('../src/frames.ts').FrameBuild {
   walk(join(pageType, 'artifact-type'));
   return {
     types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'test0000test0000', manifest: JSON.parse(readFileSync(join(pageType, 'artifact-type.json'), 'utf8')), skill: 'Write index.html.', indexHtml: null, files, page: true }],
-    client: { base: '/_open-artifact/frame/test0000test0000/', files: CLIENT },
+    client: { base: '/_open-artifacts/frame/test0000test0000/', files: CLIENT },
   };
 }
 
@@ -85,13 +85,13 @@ const assets = {
   async fetch(request: Request): Promise<Response> {
     const path = decodeURIComponent(new URL(request.url).pathname);
     fetched.push(path);
-    const client = /^\/_open-artifact\/frame\/test0000test0000\/(.+)$/.exec(path);
+    const client = /^\/_open-artifacts\/frame\/test0000test0000\/(.+)$/.exec(path);
     if (client) {
       const name = client[1]!;
       if (!CLIENT.includes(name)) return new Response(null, { status: 404 });
       return new Response(name === 'shell.html' ? '<!doctype html><title>inner shell</title><script src="./shell.js"></script>' : `/* ${name} */`);
     }
-    const file = join(editors, path.replace(/^\/_open-artifact\//, ''));
+    const file = join(editors, path.replace(/^\/_open-artifacts\//, ''));
     if (!file.startsWith(editors) || !existsSync(file) || statSync(file).isDirectory()) return new Response(null, { status: 404 });
     return new Response(readFileSync(file));
   },
@@ -134,8 +134,8 @@ interface Answer {
 }
 
 describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => {
-  let config: import('@open-artifact/host').HostConfig;
-  let catalog: import('@open-artifact/host').Catalog;
+  let config: import('@openartifactsai/host').HostConfig;
+  let catalog: import('@openartifactsai/host').Catalog;
   const emitted: Array<{ name: string; payload: unknown }> = [];
   const hub = {
     async emit(name: string, payload: unknown) {
@@ -145,10 +145,10 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       return false;
     },
   };
-  type Principal = import('@open-artifact/host').Principal;
-  type ArtifactRow = import('@open-artifact/host').ArtifactRow;
-  type ArtifactRole = import('@open-artifact/host').ArtifactRole;
-  type UserRecord = import('@open-artifact/host').UserRecord;
+  type Principal = import('@openartifactsai/host').Principal;
+  type ArtifactRow = import('@openartifactsai/host').ArtifactRow;
+  type ArtifactRole = import('@openartifactsai/host').ArtifactRole;
+  type UserRecord = import('@openartifactsai/host').UserRecord;
   let ada: UserRecord, bob: UserRecord, cam: UserRecord, eve: UserRecord;
   let page: ArtifactRow, other: ArtifactRow, board: ArtifactRow;
   let guest: Principal;
@@ -195,7 +195,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const answer = await room.fetch(new Request(`http://${host}${path}`, { method: init.method ?? 'GET', headers: { [rooms.ARTIFACT_HEADER]: artifact.id, ...headers }, ...(init.body ? { body: init.body } : {}) }));
     return { status: answer.status, headers: answer.headers, body: await answer.text() };
   };
-  const shellPath = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole, claims: Partial<import('@open-artifact/host').PageTokenClaims> = {}): Promise<string> => {
+  const shellPath = async (artifact: ArtifactRow, principal: Principal, role: ArtifactRole, claims: Partial<import('@openartifactsai/host').PageTokenClaims> = {}): Promise<string> => {
     const token = await core.signPageToken({ ...core.pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), ...claims }, KEYS);
     return `/page/${encodeURIComponent(token)}/`;
   };
@@ -210,12 +210,12 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   };
 
   before(async () => {
-    core = await import('@open-artifact/host');
+    core = await import('@openartifactsai/host');
     rooms = await import('../src/room.ts');
     roomHosts = await import('../src/room-host.ts');
     frames = await import('../src/frames.ts');
     d1 = await import('../src/d1.ts');
-    archive = await import('@open-artifact/type-server');
+    archive = await import('@openartifactsai/type-server');
     config = {
       appOrigin: 'http://localhost:8787',
       contentOrigin: 'http://{id}.content.localhost:8787',
@@ -264,7 +264,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(bare.status, 302);
     assert.equal(bare.headers.get('location'), `${path.split('/')[2]}/`);
     // The client's files came from the versioned assets path, once per isolate.
-    assert.ok(fetched.includes('/_open-artifact/frame/test0000test0000/runtime.js'));
+    assert.ok(fetched.includes('/_open-artifacts/frame/test0000test0000/runtime.js'));
     const script = await at(page, contentHost(page.id), `${path}shell.js`);
     assert.equal(script.body, '/* shell.js */');
   });
@@ -281,6 +281,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     for (const [who, role, owner, edits, comments] of levels) {
       const session = await sessionOf(page, who, role);
       assert.equal(session.me.isOwner, owner, role);
+      assert.equal('outsideLinks' in session, false, 'the site\'s own page type: links open in a new tab');
       assert.equal(session.me.canEdit, edits, role);
       assert.equal(session.comments.available, comments, role);
       assert.deepEqual(session.outerOrigins, [config.appOrigin]);
@@ -347,7 +348,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(script.status, 200, script.body);
     assert.equal(script.body, '/* poll */');
     assert.equal(script.headers.get('content-security-policy'), installedTypeCsp([]));
-    const runtime = await at(page, host, '/_runtime/open-artifact-frame.js');
+    const runtime = await at(page, host, '/_runtime/open-artifacts-frame.js');
     assert.equal(runtime.status, 200);
     // A new instance of the object on the same storage (an eviction, then a request): it reads the index from its
     // storage, so the guest's page host (which the catalog cannot work out again) still opens. It serves from now on.

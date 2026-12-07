@@ -1,15 +1,15 @@
 /**
  * Comment pins on the stage: the shared pins, card and composer
- * (`@open-artifact/editor-kit`, CommentViews.tsx) placed on the slide on
+ * (`@openartifactsai/editor-kit`, CommentViews.tsx) placed on the slide on
  * stage. Pins sit where the thread was placed (a point on the slide), else at
  * the top-right corner of its element, else at the slide's corner. The shared
  * capture surface turns clicks and drags into slide-coordinate anchors.
  */
 
 import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
-import { isAncestorPath, nodeAt, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Slide } from '@open-artifact/slides-core';
-import { CommentCapture, CommentPins as SharedPins } from '@open-artifact/editor-kit/react';
-import type { Box, PinPlace, Point } from '@open-artifact/editor-kit';
+import { isAncestorPath, nodeAt, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Slide } from '@openartifactsai/slides-core';
+import { CommentCapture, CommentPins as SharedPins } from '@openartifactsai/editor-kit/react';
+import type { Box, PinPlace, Point } from '@openartifactsai/editor-kit';
 import { useAgent } from '../../services/agent.ts';
 import { anchorOf, anchorPath, elementAnchor, slidesComments, useComments, type AnchorPart, type SlideAnchor } from '../../services/comments.ts';
 import { partFromMarks } from '../../lib/comment-anchor.ts';
@@ -36,9 +36,9 @@ function partAt(root: HTMLElement, clientX: number, clientY: number, picked: Nod
     const at = hitPath(el, root);
     // Boxes that only lay things out let the pick through; so does this search.
     if (!at || !(samePath(at, picked) || isAncestorPath(picked, at))) continue;
-    const marked = el.closest('[data-open-artifact-item], [data-open-artifact-cell]');
+    const marked = el.closest('[data-open-artifacts-item], [data-open-artifacts-cell]');
     const path = marked && root.contains(marked) ? hitPath(marked, root) : null;
-    const part = marked ? partFromMarks(marked.getAttribute('data-open-artifact-item'), marked.getAttribute('data-open-artifact-cell')) : undefined;
+    const part = marked ? partFromMarks(marked.getAttribute('data-open-artifacts-item'), marked.getAttribute('data-open-artifacts-cell')) : undefined;
     return path && part ? { path, part } : null;
   }
   return null;
@@ -47,7 +47,7 @@ function partAt(root: HTMLElement, clientX: number, clientY: number, picked: Nod
 /** The room a card has from the slide's top-left corner to the stage's far edges (screen px). */
 function stageRoom(ctx: StageContext): { width: number; height: number } {
   const box = ctx.root.getBoundingClientRect();
-  const stage = ctx.root.closest('[data-open-artifact-stage]')?.getBoundingClientRect();
+  const stage = ctx.root.closest('[data-open-artifacts-stage]')?.getBoundingClientRect();
   return stage ? { width: stage.right - box.left, height: stage.bottom - box.top } : { width: box.width, height: box.height };
 }
 
@@ -120,7 +120,7 @@ export function CommentPins({ ctx, slide }: { ctx: StageContext; slide: Slide })
   };
 
   return (
-    <div data-open-artifact-comment-ui className="contents">
+    <div data-open-artifacts-comment-ui className="contents">
       <div className="pointer-events-auto contents">
         <CommentCapture comments={slidesComments} enabled panning={panning} camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} />
       </div>

@@ -1,15 +1,15 @@
 /**
  * Version history of the design: the Design adapter of the shared history
- * controller (`@open-artifact/editor-kit`, history.ts). A preview of a version is its
+ * controller (`@openartifactsai/editor-kit`, history.ts). A preview of a version is its
  * canvas.json and its artboards' files (drawn by `HistoryPreview`). One
  * artboard can be restored on its own, with its place on the canvas when
  * it is no longer there.
  */
 
-import { normalizeCanvas, type Canvas } from '@open-artifact/design-core';
-import { useCapability } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
-import { createHistory } from '@open-artifact/editor-kit';
+import { normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
+import { useCapability } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
+import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
 import { artifactPath, session } from './session.ts';
 import { settle } from './sync.ts';

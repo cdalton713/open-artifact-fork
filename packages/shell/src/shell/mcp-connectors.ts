@@ -4,7 +4,7 @@
  * artifact may use, and its call counts). Its words are the `mcp…` entries of the message table (`lib/i18n.ts`).
  */
 
-import { MCP_CONFIRM_INPUT_MAX_BYTES, mcpConfirmArgumentsText, type GrantsFile, type McpAskEvent, type McpRemember, type McpServerGrant, type McpUsageCount } from '@open-artifact/protocol';
+import { MCP_CONFIRM_INPUT_MAX_BYTES, mcpConfirmArgumentsText, type GrantsFile, type McpAskEvent, type McpRemember, type McpServerGrant, type McpUsageCount } from '@openartifactsai/protocol';
 import { ApiError, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
 import { locale, translate, type Locale, type MessageKey } from '../lib/i18n.ts';
 import { daemonServed, siteModels } from '../lib/models-backend.ts';

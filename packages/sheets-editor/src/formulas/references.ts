@@ -1,4 +1,4 @@
-import type { CellPoint, ColumnId, ColumnPoint, DecimalSignName, Reference, RowId, RowPoint, SheetId, StoredFormula } from '@open-artifact/sheets-core';
+import type { CellPoint, ColumnId, ColumnPoint, DecimalSignName, Reference, RowId, RowPoint, SheetId, StoredFormula } from '@openartifactsai/sheets-core';
 import type { CellAtIds, CellsOfANamedRange, NamedRangeRead, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import { areSquareBracketsBalanced, endOfTableColumnBrackets } from './tokenizer.ts';
 import type { CellArea, CellPosition } from '../selection/model.ts';

@@ -6,7 +6,7 @@
  * Platform neutral: no Node or DOM-only APIs.
  */
 
-import type { ArtifactRole, ShareRole, TypesPublishPolicy } from '@open-artifact/protocol';
+import type { ArtifactRole, ShareRole, TypesPublishPolicy } from '@openartifactsai/protocol';
 
 export type { ArtifactRole, ShareRole };
 
@@ -58,8 +58,10 @@ export interface GuestPrincipal {
   name: string;
   /** The link they joined through. */
   link: string;
-  /** The artifact that link belongs to. */
+  /** The artifact that link belongs to; for a guest of a folder's link, the folder's id (as {@link folder}). */
   artifact: string;
+  /** Set for a guest of a folder's link: the folder, whose link's role they have on it and on all in it. */
+  folder?: string;
 }
 
 /** An agent acting for a user with an agent token. */
@@ -92,6 +94,9 @@ export type AuthConfig =
   /** People signed in by Cloudflare Access in front of the site: `teamDomain` is `https://<team>.cloudflareaccess.com`, `aud` the application's AUD tag. */
   | { kind: 'cloudflare-access'; teamDomain: string; aud: string };
 
+/** {@link HostConfig.accountLinking}: link a new sign-in to the user with its verified e-mail address, or never. */
+export type AccountLinking = 'email' | 'off';
+
 /** Who may create an account. */
 export type SignupPolicy = 'owners-only' | 'invite' | `domain:${string}` | 'open';
 
@@ -103,7 +108,16 @@ export interface HostConfig {
   contentOrigin: string;
   /** HMAC secrets. The first signs; all verify. */
   signingKeys: string[];
+  /**
+   * The built-in sign-in methods (`OA_AUTH`). Empty (`OA_AUTH=[]`): none, so people sign in only through plugins
+   * (`auth.signIn`, `auth.authenticate`); a site where no running plugin offers either is a configuration error.
+   */
   auth: AuthConfig[];
+  /**
+   * `OA_ACCOUNT_LINKING`: whether a sign-in whose verified e-mail address an existing user has signs in as that user
+   * (`email`, the default) or only the same provider and subject finds a user (`off`). Absent reads as `email`.
+   */
+  accountLinking?: AccountLinking;
   /** Site admins, by (lower-case) email. */
   owners: string[];
   signup: SignupPolicy;
@@ -111,6 +125,13 @@ export interface HostConfig {
   linkMaxRole: ShareRole;
   /** Whether `general_access = 'public'` takes effect on this site. */
   publicAccess: boolean;
+  /**
+   * `OA_SITE_NAME`: what the site is called in a client's list of sites and on its Share panel (its discovery
+   * document, `GET /.well-known/open-artifacts`). Absent: the app origin's host.
+   */
+  siteName?: string;
+  /** `OA_SITE_ICON`: an `https` address of a picture for it. Absent: none. */
+  siteIcon?: string;
   /** The owner-key sign-in secret (`OA_OWNER_KEY`); without it the host generates one and keeps only its hash. */
   ownerKey?: string;
   /** The name the owner-key user is created with (`OA_OWNER_NAME`, default `Owner`). */
@@ -136,7 +157,24 @@ export interface HostConfig {
    * of what `OA_PAGE_NETWORK` allows. Never added to what a page may fetch, frame or post a form to. Absent: none.
    */
   pageCdnOrigins?: string[];
+  /**
+   * `OA_GUESTS`: whether a share link lets in someone who is not signed in, by the name they give (a guest). `false`:
+   * a link works only for people signed in to the site (someone else is sent to sign in first), and the guests who
+   * joined before get nothing any more. Absent reads as on.
+   */
+  guests?: boolean;
+  /**
+   * `OA_SHARE_PEOPLE`: the kinds of people an artifact may be shared with by name. `email` covers
+   * a person named by their address and a person with an account here (a `user` grant); `domain` everyone with a
+   * verified address at a domain; `group` a sign-in group. A kind that is off is refused when sharing, left out of
+   * the discovery document, and an existing grant of it is kept (listed, removable) but gives no role while it is
+   * off. Absent reads as all three; empty: nobody can be named.
+   */
+  sharePeople?: SharePeopleKind[];
 }
+
+/** A kind of people an artifact can be shared with by name ({@link HostConfig.sharePeople}). */
+export type SharePeopleKind = 'email' | 'domain' | 'group';
 
 /** {@link HostConfig.sample}. */
 export interface SiteSampleSetting {

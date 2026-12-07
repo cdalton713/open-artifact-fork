@@ -3,7 +3,7 @@
  * pictures in it cannot taint what the page reads back. One frame serves the page; it is made on first use.
  */
 
-import { createRasterHost, type RasterHost } from '@open-artifact/motion-export';
+import { createRasterHost, type RasterHost } from '@openartifactsai/motion-export';
 
 let host: Promise<RasterHost> | null = null;
 let reader: HTMLCanvasElement | null = null;

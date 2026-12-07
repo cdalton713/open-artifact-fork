@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type DocState, applyOps } from '@open-artifact/docs-core';
+import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { schema } from '../src/editor/schema.ts';
 import {

@@ -6,9 +6,9 @@
 
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { create } from 'zustand';
-import type { StageCaption, StageToHost } from '@open-artifact/motion-stage';
-import { cn, isComposingKey } from '@open-artifact/ui';
-import { activeCaptionLine, visibleCaptionIndices } from '@open-artifact/motion-core';
+import type { StageCaption, StageToHost } from '@openartifactsai/motion-stage';
+import { cn, isComposingKey } from '@openartifactsai/ui';
+import { activeCaptionLine, visibleCaptionIndices } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useFilm } from '../stores/film.ts';

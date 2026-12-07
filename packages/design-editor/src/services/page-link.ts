@@ -1,14 +1,14 @@
 /**
  * Pages in the address bar for the Design editor: the store-free mechanics
- * are @open-artifact/editor-kit's page-link.ts (`syncPageHistory`, `pageLink`); this wires them to
+ * are @openartifactsai/editor-kit's page-link.ts (`syncPageHistory`, `pageLink`); this wires them to
  * the view and document stores. Readable links (`#artboard-<name>` and the
  * like, lib/place-link.ts) are opened here and then shown as `#page=`.
  */
 
-import { pageOf } from '@open-artifact/design-core';
+import { pageOf } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
-import { hashForPage, pageFromHash, syncPageHistory } from '@open-artifact/editor-kit';
+import { hashForPage, pageFromHash, syncPageHistory } from '@openartifactsai/editor-kit';
 import { placeFromHash } from '../lib/place-link.ts';
 import { pendingFit, zoomToBoards } from './viewport.ts';
 import { openScreen } from './prototype.ts';

@@ -26,8 +26,8 @@ import {
   updateEntry,
   type RawTokens,
   type ThemedToken,
-} from '@open-artifact/design-system-core';
-import { Button, ColorPicker, CommitInput, ConfirmDialog, Dialog, TextInput, cn, toast, type ColorSwatch, isComposingKey } from '@open-artifact/ui';
+} from '@openartifactsai/design-system-core';
+import { Button, ColorPicker, CommitInput, ConfirmDialog, Dialog, TextInput, cn, toast, type ColorSwatch, isComposingKey } from '@openartifactsai/ui';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';
 import { parseCssColor } from '../lib/color.ts';

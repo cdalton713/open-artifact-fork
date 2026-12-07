@@ -1,4 +1,4 @@
-import type { ValueOfAnotherProgram } from '@open-artifact/sheets-core';
+import type { ValueOfAnotherProgram } from '@openartifactsai/sheets-core';
 
 /** An object read from JSON: its fields are whatever the JSON held. */
 export interface JsonObject {

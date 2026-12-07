@@ -12,11 +12,11 @@
  * `features`, which adapters check before using anything newer.
  *
  * Adapters that cannot hold a socket use the HTTP polling API instead
- * ({@link POLL_ROUTES}): the same methods as `POST /api/open-artifact.session.*`, and
+ * ({@link POLL_ROUTES}): the same methods as `POST /api/open-artifacts.session.*`, and
  * `session.wait` long-polls for wakes.
  */
 
-import type { OpenArtifactErrorBody } from './errors.ts';
+import type { OpenArtifactsErrorBody } from './errors.ts';
 import type { HarnessInfo, LibraryEvent, OwnerStatus } from './library.ts';
 import type { SessionRef } from './refs.ts';
 import type { AdapterSampleCaps, HarnessSampleCancel, HarnessSampleCreateParams, HarnessSampleCreateResult, HarnessSampleDelta, ModelEffort } from './sample.ts';
@@ -29,7 +29,7 @@ import type { WakeDeliverStatus, WakePayload } from './wake.ts';
 export const HARNESS_PATH = '/__harness';
 
 /** WebSocket subprotocol of the Harness API. */
-export const HARNESS_SUBPROTOCOL = 'open-artifact-harness';
+export const HARNESS_SUBPROTOCOL = 'open-artifacts-harness';
 
 /**
  * The Harness API versions this daemon speaks. An adapter says the versions it speaks in `hello` (`protocols`); the
@@ -109,7 +109,7 @@ export type HarnessFeature =
 
 /**
  * The features this release's daemon implements, the `features` its `hello` answers. Kept here, not in the daemon, so
- * the kit's fake daemon (`@open-artifact/harness-kit/testing`) answers the same list. A name goes in when the code
+ * the kit's fake daemon (`@openartifactsai/harness-kit/testing`) answers the same list. A name goes in when the code
  * that answers it lands, never before, so an adapter can trust every name it reads.
  */
 export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.start', 'session.models'] as const);
@@ -151,7 +151,7 @@ export interface AdapterCaps {
   commands?: { names: string[]; menu?: boolean };
   /**
    * Where the person finds artifacts in the harness: the embedded home page, cards under messages, or its own library.
-   * A declaration only: the daemon records it and shows it (its log, `GET /api/open-artifact.harnesses`, `doctor`), and
+   * A declaration only: the daemon records it and shows it (its log, `GET /api/open-artifacts.harnesses`, `doctor`), and
    * nothing the daemon or the Shell does depends on it. Leave it out when the harness has no place that lists
    * artifacts (there is no value for that); artifact events and the home page work the same either way.
    */
@@ -182,7 +182,7 @@ export interface ProtocolRange {
 }
 
 /**
- * The Open Artifact runtime a harness carries (the `@open-artifact/cli` folder), said in `hello`: the daemon picks the
+ * The Open Artifacts runtime a harness carries (the `@openartifactsai/cli` folder), said in `hello`: the daemon picks the
  * newest compatible one it knows when it starts. `update`: how the runtime updates itself for this harness.
  */
 export interface HarnessRuntime {
@@ -210,7 +210,7 @@ export interface RuntimeSource {
   harness?: string;
 }
 
-/** `runtime.status` result (also `open-artifact runtime status --json`). */
+/** `runtime.status` result (also `open-artifacts runtime status --json`). */
 export interface RuntimeStatus {
   /** The version of the daemon that answers, or `null` when none runs. */
   running: string | null;
@@ -221,7 +221,7 @@ export interface RuntimeStatus {
   missing: Array<{ dir: string; version: string; harness?: string }>;
   /** The update policy in effect and where it comes from; `off`: switched off for the whole computer. */
   policy: { update: RuntimeUpdatePolicy | 'off'; source: 'machine' | 'settings' | 'adapter' | 'default' };
-  /** The person's pin (`open-artifact runtime pin`), or `null`. */
+  /** The person's pin (`open-artifacts runtime pin`), or `null`. */
   pin: string | null;
   /** The npm registry updates come from. */
   registry: string;
@@ -537,7 +537,7 @@ export interface HelloParams {
   token: string;
   /** The Harness API versions the adapter speaks. */
   protocols?: ProtocolRange;
-  /** The SDK the adapter is built on, e.g. `{ name: '@open-artifact/harness-kit', version: '0.16.1' }`. */
+  /** The SDK the adapter is built on, e.g. `{ name: '@openartifactsai/harness-kit', version: '0.16.1' }`. */
   kit?: { name: string; version: string };
   /**
    * The harness's profile, so the daemon knows it while no adapter is connected. The daemon keeps it as
@@ -634,7 +634,7 @@ export interface AdapterToDaemon {
   'runtime.update': { params: { version?: string }; result: RuntimeUpdateResult };
   /**
    * A view of one of this daemon's artifacts, for the host to show on its own: no tool call, no session (feature
-   * `view.open`). `url`: `open-artifact://artifact/<id>` or the daemon's own `/a/<id>` address; any other address is
+   * `view.open`). `url`: `open-artifacts://artifact/<id>` or the daemon's own `/a/<id>` address; any other address is
    * refused. The result is what `host.open` carries, with `session: null`.
    */
   'view.open': { params: { url: string }; result: ViewOpenResult };
@@ -650,7 +650,7 @@ export type ViewOpenResult = Omit<HostOpenParams, 'session'>;
 export interface SkillParams {
   /** `entry`: the short entry that defers to `quickstart`; `full` (the default): the whole body, as the skill file has it. */
   form?: 'entry' | 'full';
-  /** The command name (default `open-artifact`); the body's `/open-artifact` becomes `/<command>`. */
+  /** The command name (default `open-artifacts`); the body's `/open-artifacts` becomes `/<command>`. */
   command?: string;
   /** What the body calls the agent. */
   agentName?: string;
@@ -718,7 +718,7 @@ export interface EmbedOriginEntry {
   remote: boolean;
 }
 
-/** `embed.origins` result (also `GET /api/open-artifact.embed`). */
+/** `embed.origins` result (also `GET /api/open-artifacts.embed`). */
 export interface EmbedOriginsResult {
   /** Every origin and pattern of {@link entries}, for a host's allow list as it is. */
   origins: string[];
@@ -926,7 +926,7 @@ export interface RpcResponse<R = unknown> {
   jsonrpc: '2.0';
   id: string | number;
   result?: R;
-  error?: { code: number; message: string; data?: Partial<OpenArtifactErrorBody> };
+  error?: { code: number; message: string; data?: Partial<OpenArtifactsErrorBody> };
 }
 
 /** JSON-RPC error codes the daemon and adapters use. */
@@ -938,7 +938,7 @@ export const RPC_ERRORS = {
 } as const;
 
 /**
- * The JSON-RPC `error.code` for an Open Artifact error code, the same on every transport (the WebSocket and the stdio
+ * The JSON-RPC `error.code` for an Open Artifacts error code, the same on every transport (the WebSocket and the stdio
  * bridge): `parse_error`, `method_not_found` and `invalid_argument` have JSON-RPC's own numbers, anything else is
  * {@link RPC_ERRORS.server}. Clients switch on `error.data.code`; the number is for generic JSON-RPC tooling.
  */
@@ -948,16 +948,16 @@ export function rpcErrorCode(code: string | undefined): number {
 
 /**
  * HTTP polling adapter routes (`POST`, `Authorization: Bearer <token>`,
- * header `X-Open-Artifact-Harness: <name>`).
+ * header `X-Open-Artifacts-Harness: <name>`).
  */
 export const POLL_ROUTES = {
-  attach: '/api/open-artifact.session.attach',
+  attach: '/api/open-artifacts.session.attach',
   /** Long-poll: answers with the next wakes for the session, or `[]` after the timeout. */
-  wait: '/api/open-artifact.session.wait',
-  status: '/api/open-artifact.session.status',
-  detach: '/api/open-artifact.session.detach',
-  tools: '/api/open-artifact.tools',
-  toolsCall: '/api/open-artifact.tools.call',
+  wait: '/api/open-artifacts.session.wait',
+  status: '/api/open-artifacts.session.status',
+  detach: '/api/open-artifacts.session.detach',
+  tools: '/api/open-artifacts.tools',
+  toolsCall: '/api/open-artifacts.tools.call',
 } as const;
 
 /**
@@ -1035,7 +1035,7 @@ export interface HarnessProfile {
   source?: HarnessProfileSource;
 }
 
-/** One adapter connection, as `GET /api/open-artifact.harnesses` lists it. */
+/** One adapter connection, as `GET /api/open-artifacts.harnesses` lists it. */
 export interface AdapterInfo {
   /** Connection id. */
   id: string;
@@ -1047,7 +1047,7 @@ export interface AdapterInfo {
   polling: boolean;
 }
 
-/** `GET /api/open-artifact.harnesses`: the harnesses, their adapters and the sessions the daemon knows. */
+/** `GET /api/open-artifacts.harnesses`: the harnesses, their adapters and the sessions the daemon knows. */
 export interface HarnessesResponse {
   harnesses: HarnessInfo[];
   adapters: AdapterInfo[];

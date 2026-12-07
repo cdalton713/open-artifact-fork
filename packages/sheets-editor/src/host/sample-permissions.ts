@@ -1,4 +1,4 @@
-import type { SampleCapability, SampleGrantState } from '@open-artifact/runtime';
+import type { SampleCapability, SampleGrantState } from '@openartifactsai/runtime';
 
 /** Where a permission stands: `granted` (asking opens no dialog), `prompt` (it would ask), `denied` (not to be had). */
 export type PagePermissionState = 'granted' | 'prompt' | 'denied';

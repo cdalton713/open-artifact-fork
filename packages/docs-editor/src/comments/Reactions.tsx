@@ -1,7 +1,7 @@
 /** Emoji reactions: the picker, a message's reaction pills, and the selection toolbar's picker for reacting to words. */
-import type { CommentMessage } from '@open-artifact/runtime';
-import { ChromeButton, ChromePopover, Tip } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import type { CommentMessage } from '@openartifactsai/runtime';
+import { ChromeButton, ChromePopover, Tip } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { SmilePlus } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { reactOnSelection, toggleReaction } from './actions.ts';

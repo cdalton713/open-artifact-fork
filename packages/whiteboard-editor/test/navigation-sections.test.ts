@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement } from '@openartifactsai/whiteboard-core';
 import { titledSections } from '../src/services/navigation.ts';
 
 const section = (id: string, x: number, y: number, text: string): BoardElement => ({ id, type: 'container', x, y, w: 400, h: 200, color: 'white', text }) as BoardElement;

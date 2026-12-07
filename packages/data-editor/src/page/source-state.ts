@@ -3,7 +3,7 @@
  * it, and what the page's root says once every mark is known.
  */
 
-import type { DatasetRun } from '@open-artifact/data-core';
+import type { DatasetRun } from '@openartifactsai/data-core';
 import { getRunTable, isFailedDatasetRun } from '../data/query-store.ts';
 
 /**

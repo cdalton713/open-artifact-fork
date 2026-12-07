@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readMcpTypes } from '@open-artifact/host/node';
+import { readMcpTypes } from '@openartifactsai/host/node';
 import { TYPES, isTypeName } from '../../type-server/src/types.ts';
 import { CLOUDFLARE_LINK_LIMITS, CLOUDFLARE_MCP_WAIT_CAP_MS, cappedRequest, mcpTypesOf } from '../src/agents.ts';
 import type { TypeEntry } from '../src/site.ts';

@@ -2,7 +2,7 @@
  * "Start with a layout": under an empty doc's first line, a row of layouts that fit the page's width and a More menu
  * with the rest. Pointing at one shows it in grey where it would go; pressing one puts it in.
  */
-import { ChromeMenu, ChromeMenuItem } from '@open-artifact/editor-kit/react';
+import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { ChevronDown } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';

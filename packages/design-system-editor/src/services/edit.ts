@@ -4,8 +4,8 @@
  * uploads are written at once.
  */
 
-import { assetGroupKey, assetGroupOf, assetKey, isAssetGroupName, pathProblem, serializeTokens, type AssetGroup, type AssetItem, type RawTokens } from '@open-artifact/design-system-core';
-import { toast } from '@open-artifact/ui';
+import { assetGroupKey, assetGroupOf, assetKey, isAssetGroupName, pathProblem, serializeTokens, type AssetGroup, type AssetItem, type RawTokens } from '@openartifactsai/design-system-core';
+import { toast } from '@openartifactsai/ui';
 import { isDirty, useFiles } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';

@@ -1,6 +1,6 @@
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react';
 import { create } from 'zustand';
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { sliderKey } from '../clips/slider-keys.ts';
 import { seekTo } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';

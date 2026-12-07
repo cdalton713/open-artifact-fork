@@ -1,5 +1,5 @@
 /** The selection toolbar's formatting: text style, marks, colour and highlight, lists, indent and link. */
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, type ChromeSide, ToolButton } from '@open-artifact/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, type ChromeSide, ToolButton } from '@openartifactsai/editor-kit/react';
 import {
   Bold,
   ChevronDown,

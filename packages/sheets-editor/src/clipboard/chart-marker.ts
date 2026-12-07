@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 
 /** A chart of a sheet, as put on the clipboard. */
 export interface ChartOfSheet {

@@ -5,8 +5,8 @@
  */
 
 import { useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
-import { findLayer } from '@open-artifact/motion-stage/layers';
-import type { LayerBox } from '@open-artifact/motion-stage/protocol';
+import { findLayer } from '@openartifactsai/motion-stage/layers';
+import type { LayerBox } from '@openartifactsai/motion-stage/protocol';
 import { useComments } from '../comments/comments.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useFilm } from '../stores/film.ts';

@@ -5,7 +5,7 @@
  */
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { openScreen } from '../services/prototype.ts';

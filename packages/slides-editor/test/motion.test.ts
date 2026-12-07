@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Slide } from '@open-artifact/slides-core';
+import type { Slide } from '@openartifactsai/slides-core';
 import {
   animationText,
   countText,

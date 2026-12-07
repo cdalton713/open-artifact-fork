@@ -29,8 +29,8 @@
  *   guards on the Node host.
  */
 
-import { LINK_API_PREFIX, LINK_ROUTES, type LinkHello } from '@open-artifact/protocol';
-import { actionsOfType, isTypeName, TYPES } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, type LinkHello } from '@openartifactsai/protocol';
+import { actionsOfType, isTypeName, TYPES } from '@openartifactsai/type-server';
 import {
   httpError,
   json,
@@ -51,7 +51,7 @@ import {
   type McpTypeService,
   type PageServices,
   type SiteTypeServices,
-} from '@open-artifact/host';
+} from '@openartifactsai/host';
 import { CLOUDFLARE_TYPE_MAX_BYTES, tooLargePackage } from './site-types.ts';
 import { PAGE_TITLE, PAGE_TYPE, type FrameBuild } from './frames.ts';
 import { LINK_EVENTS_PATH } from './hub.ts';
@@ -76,8 +76,14 @@ export const CLOUDFLARE_MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
  */
 export const CLOUDFLARE_MCP_WAIT_CAP_MS = 25_000;
 
-/** The Link route names served per request (all but the device sign-in's, and the events stream the hub serves). */
-const AGENT_ROUTES = Object.values(LINK_ROUTES).filter((name) => name !== LINK_ROUTES.device && name !== LINK_ROUTES.token && name !== LINK_ROUTES.events);
+/**
+ * The Link route names served per request (all but the device sign-in's, and the events stream the hub serves), with
+ * those of library folders put on the site from a computer.
+ */
+const AGENT_ROUTES: readonly string[] = [
+  ...Object.values(LINK_ROUTES).filter((name) => name !== LINK_ROUTES.device && name !== LINK_ROUTES.token && name !== LINK_ROUTES.events),
+  ...Object.values(LINK_FOLDER_ROUTES),
+];
 /** The routes whose body may be large (capped at {@link CLOUDFLARE_LINK_LIMITS}). */
 const LARGE_BODIES: ReadonlySet<string> = new Set([LINK_ROUTES.import, LINK_ROUTES.files, LINK_ROUTES.call].map((name) => `${LINK_API_PREFIX}${name}`));
 
@@ -152,6 +158,10 @@ export function cloudflareLinkServices(site: AgentSite, ctx: AppCtx): LinkServic
     action: (id, name, args) => site.room(id).action(name, args),
     contentTitle: (id, type) => site.room(id).contentTitle(type),
     refreshAccess: (id) => ctx.refreshAccess(id),
+    // An access change of many artifacts from the computer: one call to the hub's refresh queue, as the site's own routes make.
+    ...(ctx.refreshAccessMany ? { refreshAccessMany: (ids: string[]) => ctx.refreshAccessMany!(ids) } : {}),
+    // Sharing from the linked computer (`link.share`), over the same services as the site's own Share panel.
+    share: { connected: (id) => ctx.connected(id) },
     // The hub keeps who is online (its Link streams); nothing here opens one.
     presence: { connected: () => undefined, disconnected: () => undefined, online: () => false },
     events: ctx.events,
@@ -244,7 +254,7 @@ export function mcpTypesOf(entries: readonly TypeEntry[], frames?: FrameBuild | 
     const id = entry.id;
     if (!isTypeName(id)) continue;
     const manifest = isRecord(entry.manifest) ? entry.manifest : {};
-    const oa = isRecord(manifest.openArtifact) ? manifest.openArtifact : {};
+    const oa = isRecord(manifest.openArtifacts) ? manifest.openArtifacts : {};
     types.set(id, {
       skill: entry.skill ?? null,
       info: {

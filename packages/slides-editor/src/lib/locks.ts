@@ -4,8 +4,8 @@
  * The lock rules themselves live in slides-core (`locks.ts`).
  */
 
-import { isLocked, lockToggle, nodeAt, selectionLocks, sweepUnlocked, type NodePath, type Slide } from '@open-artifact/slides-core';
-import { shortcutLetter, type ShortcutKeyLike } from '@open-artifact/ui/keys';
+import { isLocked, lockToggle, nodeAt, selectionLocks, sweepUnlocked, type NodePath, type Slide } from '@openartifactsai/slides-core';
+import { shortcutLetter, type ShortcutKeyLike } from '@openartifactsai/ui/keys';
 import { layerMoveKey } from './shortcut-keys.ts';
 
 export const LOCKED_REFUSAL = 'Locked. Unlock to make changes';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type DocState, type Session, applyOps } from '@open-artifact/docs-core';
+import { type DocState, type Session, applyOps } from '@openartifactsai/docs-core';
 import { type PageNode, bidOf, canonical, docToPage } from '../src/sync/page.ts';
 import { diffPage } from '../src/sync/diff.ts';
 

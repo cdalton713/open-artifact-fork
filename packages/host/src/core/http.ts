@@ -7,7 +7,7 @@
  * for each code as the daemon.
  */
 
-import { OpenArtifactError, errorBody, type OpenArtifactErrorCode } from '@open-artifact/protocol';
+import { OpenArtifactsError, errorBody, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Catalog } from './catalog/catalog.ts';
 import type { Plugins } from './plugins/registry.ts';
 import type { HostConfig } from './types.ts';
@@ -46,13 +46,13 @@ export type RouteHandler<C extends BaseCtx = BaseCtx> = (request: Request, ctx: 
 // Errors
 
 /** Throws-ready protocol error with an HTTP status. */
-export function httpError(code: OpenArtifactErrorCode, message: string, options: { status?: number; fix?: string; current?: unknown } = {}): OpenArtifactError {
-  return new OpenArtifactError(code, message, options);
+export function httpError(code: OpenArtifactsErrorCode, message: string, options: { status?: number; fix?: string; current?: unknown } = {}): OpenArtifactsError {
+  return new OpenArtifactsError(code, message, options);
 }
 
 /** HTTP status of a failure: its own `status`, else by code (the daemon's mapping), else 400. */
 export function statusOf(error: unknown): number {
-  if (error instanceof OpenArtifactError && error.status) return error.status;
+  if (error instanceof OpenArtifactsError && error.status) return error.status;
   switch (errorBody(error).code) {
     case 'not_found':
     case 'unknown_session':
@@ -81,7 +81,7 @@ export function statusOf(error: unknown): number {
  * to `log` when given, never to the client).
  */
 export function errorResponse(error: unknown, log?: (line: string) => void): Response {
-  if (error instanceof OpenArtifactError) return json(error.toJSON(), { status: statusOf(error) });
+  if (error instanceof OpenArtifactsError) return json(error.toJSON(), { status: statusOf(error) });
   log?.(`error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   return json({ code: 'error', message: 'The host failed to answer this request.' }, { status: 500 });
 }
@@ -113,7 +113,7 @@ export async function readBody(request: Request, maxBytes: number): Promise<Uint
     try {
       step = await reader.read();
     } catch (error) {
-      if (error instanceof OpenArtifactError) throw error;
+      if (error instanceof OpenArtifactsError) throw error;
       throw httpError('invalid_argument', 'The request body could not be read.');
     }
     if (step.done) break;
@@ -143,7 +143,7 @@ export async function readJson<T = unknown>(request: Request, maxBytes = DEFAULT
   }
 }
 
-function tooLarge(maxBytes: number): OpenArtifactError {
+function tooLarge(maxBytes: number): OpenArtifactsError {
   return httpError('too_large', `The request body is larger than ${maxBytes} bytes.`);
 }
 
@@ -159,7 +159,7 @@ interface Route<C extends BaseCtx> {
 /**
  * Method + path routing; the first matching route wins.
  *
- * A pattern is a path of segments: a literal (`/api/open-artifact.artifacts`),
+ * A pattern is a path of segments: a literal (`/api/open-artifacts.artifacts`),
  * `:name` (one segment, URL-decoded into `params.name`), or a final `*` (the
  * rest of the path, possibly empty, in `params['*']`). `HEAD` falls back to
  * `GET` routes. No matching path → 404 `not_found`; a matching path with
@@ -392,6 +392,6 @@ export function assertSameOrigin(request: Request, config: Pick<HostConfig, 'app
   if (!isSameOriginWrite(request, config)) throw crossSite();
 }
 
-function crossSite(): OpenArtifactError {
+function crossSite(): OpenArtifactsError {
   return httpError('not_granted', 'Cross-site requests may not change anything here.', { status: 403 });
 }

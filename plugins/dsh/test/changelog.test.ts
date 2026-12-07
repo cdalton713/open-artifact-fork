@@ -1,6 +1,6 @@
 /**
  * The release notes: the changelog route's answer with an offered release's notes (src/server/changelog.ts). Reading
- * CHANGELOG.md, and which notes "What's new" shows, are `@open-artifact/library-page`'s (its test/library.test.ts).
+ * CHANGELOG.md, and which notes "What's new" shows, are `@openartifactsai/library-page`'s (its test/library.test.ts).
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { changelogReader, changelogSources } from '../src/server/changelog.ts';
 
-const NAME = 'dsh-open-artifact';
+const NAME = 'dsh-open-artifacts';
 
 const CHANGELOG = `# Changelog
 
@@ -37,8 +37,8 @@ One version for every package.
 
 - A [bug](https://example.com/1) and a [local link](README.md).
 
-[0.9.1]: https://github.com/JimLiu/open-artifact/compare/v0.9.0...v0.9.1
-[0.9.0]: https://github.com/JimLiu/open-artifact/compare/v0.2.2...v0.9.0
+[0.9.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.2.2...v0.9.0
 `;
 
 const AHEAD = `## [0.9.3] - 2026-11-21\n\nThree.\n\n### Fixed\n\n- c\n\n## [0.9.2] - 2026-11-20\n\nTwo.\n\n### Added\n\n- b\n\n${CHANGELOG.split('## [0.9.1]')[1] ? `## [0.9.1]${CHANGELOG.split('## [0.9.1]')[1]}` : ''}`;
@@ -88,7 +88,7 @@ describe('changelogReader', () => {
   });
 
   it('asks npmmirror first when it offered the release; no source answering means no notes', async () => {
-    assert.match(changelogSources(NAME, '1.0.0', 'https://registry.npmmirror.com/')[0]!, /^https:\/\/registry\.npmmirror\.com\/dsh-open-artifact\/1\.0\.0\/files\/CHANGELOG\.md$/);
+    assert.match(changelogSources(NAME, '1.0.0', 'https://registry.npmmirror.com/')[0]!, /^https:\/\/registry\.npmmirror\.com\/dsh-open-artifacts\/1\.0\.0\/files\/CHANGELOG\.md$/);
     const read = changelogReader({ name: NAME, root: plugin('0.9.1'), updates: offering('0.9.3'), fetcher: async () => new Response('', { status: 404 }) });
     assert.deepEqual((await read(true)).upcoming, []);
   });

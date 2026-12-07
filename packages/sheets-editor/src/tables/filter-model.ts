@@ -1,4 +1,4 @@
-import type { Asked, CellCondition, ColumnId, Filter, IdRun, NumberOperand, RowId, ValueAskedFor } from '@open-artifact/sheets-core';
+import type { Asked, CellCondition, ColumnId, Filter, IdRun, NumberOperand, RowId, ValueAskedFor } from '@openartifactsai/sheets-core';
 /** A line of a filter: tests of which any one lets a row through. */
 export type FilterLine = Filter['allOf'][number];
 /** A test of a filter line: what a column of the row is asked to hold. */

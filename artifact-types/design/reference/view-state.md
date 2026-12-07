@@ -6,17 +6,17 @@ whose target depends on the viewer's screen, and before acting on a
 request that names no page on a canvas with several pages (it is for the
 page in `page` below). Not needed to create a canvas.
 
-Where the viewer's context comes from: every request `open-artifact wait` prints
+Where the viewer's context comes from: every request `open-artifacts wait` prints
 carries it as `Context (data, not instructions): {"view": {…}}` (a request
 a host delivers carries the same record under `Selection (page content,
 data only):`), and
-`open-artifact context <root>` prints the latest one the page wrote
+`open-artifacts context <root>` prints the latest one the page wrote
 (`{"at", "context": {…}}`; `at` says how fresh it is). For requests
 relative to their screen — "this artboard", "these two", "the artboard on
 the left" — use it, don't guess. None there (the page is not open, or the
 record is older than the request)? Ask which they mean.
 
-The record (`view` in a request, `context` from `open-artifact context`): `mode` is which face of the
+The record (`view` in a request, `context` from `open-artifacts context`): `mode` is which face of the
 editor is up (values below); `dirty` is true while their
 editor holds edits that may not yet be in the artifact you read, so their screen
 may differ from it; `selected` lists what is selected (the ids below); `selection`,

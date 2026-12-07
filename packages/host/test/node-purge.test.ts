@@ -13,7 +13,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { HomeBoot } from '@open-artifact/protocol';
+import type { HomeBoot } from '@openartifactsai/protocol';
 import { parseConfig } from '../src/core/config.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
 import { startHost, type RunningHost } from '../src/node/host.ts';
@@ -76,7 +76,7 @@ describe('the Node host deletes artifacts for good', () => {
   const post = (path: string, body: unknown): Promise<Answer> => call(port, 'POST', app + path, { cookie, origin: app, 'content-type': 'application/json' }, JSON.stringify(body));
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-purge-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-purge-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head></head><body></body></html>');
@@ -104,7 +104,7 @@ describe('the Node host deletes artifacts for good', () => {
   it('the home page says how long the trash keeps artifacts and how large an upload may be', async () => {
     const home = await call(port, 'GET', `${app}/`, { cookie });
     assert.equal(home.status, 200, home.body);
-    const boot = bootOf(home.body, '__OPEN_ARTIFACT_HOME__') as HomeBoot;
+    const boot = bootOf(home.body, '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
     assert.equal(boot.cloud?.trashDays, 1);
     assert.deepEqual(boot.cloud?.limits, { importBytes: 100 * 1024 * 1024 });
   });
@@ -115,10 +115,10 @@ describe('the Node host deletes artifacts for good', () => {
     const opened = await host.rooms.internal('open', { method: 'POST', body: { id, root, type: 'whiteboard', title: 'To purge' } });
     assert.equal(opened.status, 200, await opened.text());
     // Not from outside the trash.
-    assert.equal((await post('/api/open-artifact.artifacts.purge', { id })).status, 409);
-    assert.equal((await post('/api/open-artifact.artifacts.delete', { id })).status, 200);
+    assert.equal((await post('/api/open-artifacts.artifacts.purge', { id })).status, 409);
+    assert.equal((await post('/api/open-artifacts.artifacts.delete', { id })).status, 200);
     assert.ok(existsSync(root), 'the trash keeps the folder');
-    const purged = await post('/api/open-artifact.artifacts.purge', { id });
+    const purged = await post('/api/open-artifacts.artifacts.purge', { id });
     assert.equal(purged.status, 200, purged.body);
     assert.deepEqual(JSON.parse(purged.body), { purged: id });
     assert.ok(!existsSync(root), 'the folder is gone');
@@ -149,7 +149,7 @@ describe('the Node host deletes artifacts for good', () => {
     await rm(root, { recursive: true });
     await symlink(outside, root);
     await host.catalog.trashArtifact(id);
-    assert.equal((await post('/api/open-artifact.artifacts.purge', { id })).status, 200);
+    assert.equal((await post('/api/open-artifacts.artifacts.purge', { id })).status, 200);
     assert.ok(!existsSync(root));
     assert.equal(await readFile(join(outside, 'precious.txt'), 'utf8'), 'keep me');
   });

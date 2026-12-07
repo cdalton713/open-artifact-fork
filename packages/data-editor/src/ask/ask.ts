@@ -6,9 +6,9 @@
  */
 
 import { create } from 'zustand';
-import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure } from '@open-artifact/editor-kit';
-import type { AgentSendResult } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure } from '@openartifactsai/editor-kit';
+import type { AgentSendResult } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import type { RequestSelection } from '../drafts/request.ts';
 import type { ElementSelection } from '../page/selection.ts';
 import { useAgentActivity } from '../platform/agent-activity.ts';

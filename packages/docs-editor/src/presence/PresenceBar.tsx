@@ -1,7 +1,7 @@
 /** Who has the doc open, in the top bar: this person first, then the agent, then everyone else; a click goes to them. */
-import { inkOnPeerColor } from '@open-artifact/editor-kit';
-import { Tip, initials } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { inkOnPeerColor } from '@openartifactsai/editor-kit';
+import { Tip, initials } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { Bot } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';

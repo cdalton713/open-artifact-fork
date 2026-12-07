@@ -24,7 +24,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import {
   AgentError,
   applyEdits,
@@ -89,9 +89,9 @@ import {
   xlsxPartsOf,
   xlsxRequest,
   chartCodeErrorText,
-} from '@open-artifact/sheets-core';
-import { sheetsEngine } from '@open-artifact/wasm-sheets/node';
-import type { AgentRequest } from '@open-artifact/runtime/capabilities';
+} from '@openartifactsai/sheets-core';
+import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
+import type { AgentRequest } from '@openartifactsai/runtime/capabilities';
 import { importFileName, looksLikeXlsx, MAX_IMPORT_BYTES, saveImport, zipXlsxParts } from './files.ts';
 import { appendRefreshOutcome, isSnapshotId, SNAPSHOT_EDIT_FORMAT_VERSION, readRefreshOutcomes, refreshesSize, sliceOfTableFile, tableFileText, writeTableFile } from './tables.ts';
 import { type Widget, WidgetStore } from './widgets.ts';

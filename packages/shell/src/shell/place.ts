@@ -3,12 +3,12 @@
  * slide, a Docs tab or block, a sheet. Pure, so it runs under `node --test`.
  */
 
-import { DOC_FRAGMENT, ELEMENT_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@open-artifact/protocol';
+import { DOC_FRAGMENT, ELEMENT_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
 import { sheetPageFragment } from './model.ts';
 
 /** The fragment a page message reports as its place, or null when it reports none. */
 export function placeOf(type: ShellBoot['type'], message: PageToShell): string | null {
-  switch (message.openArtifact) {
+  switch (message.openArtifacts) {
     case 'current_slide':
       return type === 'slides' && typeof message.hash === 'string' && SLIDE_FRAGMENT.test(message.hash) ? message.hash : null;
     case 'doc_place':

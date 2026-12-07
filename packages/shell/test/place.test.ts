@@ -4,17 +4,17 @@ import { gotoCommand, placeOf } from '../src/shell/place.ts';
 
 describe('the place the host is told about', () => {
   it('takes the place a page reports for its own type', () => {
-    assert.equal(placeOf('slides', { openArtifact: 'current_slide', hash: '#slide-~7' }), '#slide-~7');
-    assert.equal(placeOf('slides', { openArtifact: 'current_slide', hash: '#slide-~7.only.2.5' }), '#slide-~7.only.2.5');
-    assert.equal(placeOf('docs', { openArtifact: 'doc_place', hash: '#0123abcd-4567' }), '#0123abcd-4567');
-    assert.equal(placeOf('sheets', { openArtifact: 'sheet_page', page: 'Budget 2' }), '#page=Budget+2');
+    assert.equal(placeOf('slides', { openArtifacts: 'current_slide', hash: '#slide-~7' }), '#slide-~7');
+    assert.equal(placeOf('slides', { openArtifacts: 'current_slide', hash: '#slide-~7.only.2.5' }), '#slide-~7.only.2.5');
+    assert.equal(placeOf('docs', { openArtifacts: 'doc_place', hash: '#0123abcd-4567' }), '#0123abcd-4567');
+    assert.equal(placeOf('sheets', { openArtifacts: 'sheet_page', page: 'Budget 2' }), '#page=Budget+2');
   });
 
   it('ignores places of another type, malformed ones and other messages', () => {
-    assert.equal(placeOf('design', { openArtifact: 'current_slide', hash: '#slide-~7' }), null);
-    assert.equal(placeOf('slides', { openArtifact: 'current_slide', hash: '#slide-~7.only.2' }), null);
-    assert.equal(placeOf('sheets', { openArtifact: 'sheet_page', page: null }), null);
-    assert.equal(placeOf('slides', { openArtifact: 'files_changed_ok' }), null);
+    assert.equal(placeOf('design', { openArtifacts: 'current_slide', hash: '#slide-~7' }), null);
+    assert.equal(placeOf('slides', { openArtifacts: 'current_slide', hash: '#slide-~7.only.2' }), null);
+    assert.equal(placeOf('sheets', { openArtifacts: 'sheet_page', page: null }), null);
+    assert.equal(placeOf('slides', { openArtifacts: 'files_changed_ok' }), null);
   });
 
   it('turns a place the host sends into the command that shows it', () => {

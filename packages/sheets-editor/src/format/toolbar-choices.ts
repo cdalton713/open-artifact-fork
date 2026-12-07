@@ -4,7 +4,7 @@ import { wrappingOfWrapText } from '../grid/text-overflow.ts';
 import type { PatternsOfChoices } from './number-format-choices.ts';
 import type { CellFormatChoice } from '../i18n/change-labels.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';
-import type { CellFormat, HorizontalAlignment, ValueContents } from '@open-artifact/sheets-core';
+import type { CellFormat, HorizontalAlignment, ValueContents } from '@openartifactsai/sheets-core';
 /** Where a cell's text is drawn across it, once a general alignment is worked out from its value. */
 export type ShownHorizontalAlignment = Exclude<HorizontalAlignment, 'general'>;
 export function generalAlignmentOf(value: ValueContents | null): ShownHorizontalAlignment {

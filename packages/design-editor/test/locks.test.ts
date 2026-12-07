@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDcDocument, parseTemplate, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
+import { parseDcDocument, parseTemplate, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import { applyOp, type Address } from '../src/lib/ops.ts';
 import {
   deleteLockReason,

@@ -8,7 +8,7 @@ import { updateChecker, type PluginManager } from '../src/server/updates.ts';
 import type { PluginUpdate } from '../src/shared/routes.ts';
 import { markOf, reasonOf, run, updateState, type PluginManagerRemote } from '../src/client/update-state.ts';
 
-const NAME = 'dsh-open-artifact';
+const NAME = 'dsh-open-artifacts';
 
 function manager(bundle: Record<string, unknown> | null, registries = { registry: 'https://reg.example/' }): PluginManager {
   return {

@@ -5,7 +5,7 @@
  */
 
 import runtime from 'virtual:motion-stage-runtime';
-import { SCENE_SETTINGS, filmSeconds, type Film, type PlaySeconds } from '@open-artifact/motion-core';
+import { SCENE_SETTINGS, filmSeconds, type Film, type PlaySeconds } from '@openartifactsai/motion-core';
 import { snapshotPixels } from '../engine/snapshot-pixels.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -56,7 +56,7 @@ function sceneJob(index: number): SceneJob | null {
 
 function inspector(job: SceneJob): SceneInspector {
   return async (attempt) => {
-    const flash = await import('@open-artifact/wasm-motion');
+    const flash = await import('@openartifactsai/wasm-motion');
     const sampling = flash.planFlashSampling(job.scene.start, job.scene.nat, job.filmLength);
     if (sampling === null) return 'long';
     const own = (stage ??= new CheckStage(runtime));

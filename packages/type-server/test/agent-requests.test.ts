@@ -11,8 +11,8 @@ import { mkdtemp, readdir, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ArtifactRequest, TypeApiWakeResult } from '@open-artifact/protocol';
-import type { TypeApi, TypeApiWakeBody } from '@open-artifact/server-sdk';
+import type { ArtifactRequest, TypeApiWakeResult } from '@openartifactsai/protocol';
+import type { TypeApi, TypeApiWakeBody } from '@openartifactsai/server-sdk';
 import { agentStatus, drainFolderInbox, enqueue, folderRequests, forgetPresence, markTaken, normalizeRequest, pending, sendToAgent, settleTaken } from '../src/agent.ts';
 
 const temp = (): Promise<string> => mkdtemp(join(tmpdir(), 'oa-agent-requests-'));

@@ -8,8 +8,8 @@
 
 
 
-import type { NormalizedTokens } from '@open-artifact/design-system-core';
-import { familyList, parseColor } from '@open-artifact/slides-core';
+import type { NormalizedTokens } from '@openartifactsai/design-system-core';
+import { familyList, parseColor } from '@openartifactsai/slides-core';
 import { contrast, hexOf, isChromatic, isDark, lightness, statusBand, type StatusMeaning } from './color.ts';
 
 /** The roles a palette slot (and a theme colour) can play. */

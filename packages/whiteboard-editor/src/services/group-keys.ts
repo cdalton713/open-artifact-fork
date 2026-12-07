@@ -16,7 +16,7 @@
  * Pure: unit-tested. `keyboard.ts` runs the steps.
  */
 
-import { exitInnermostGroup, expandSelectionToGroups, groupSelectionFor, selectionGroupCells, type BoardElement, type ElementId } from '@open-artifact/whiteboard-core';
+import { exitInnermostGroup, expandSelectionToGroups, groupSelectionFor, selectionGroupCells, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 
 /** The key as the group step sees it. */
 export interface GroupKey {

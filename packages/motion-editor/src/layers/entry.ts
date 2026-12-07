@@ -12,7 +12,7 @@ import {
   type RetouchProperty,
   type RetouchedRecord,
   type RetouchTarget,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 
 /** What the stage says of how the film itself draws a thing, as far as entries go (a `LayerLook` or an `AskedLook`). */
 export interface EntryLook {

@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { elementBoundsWithTitle, type BoardElement, type ElementId, type ElementMeasures } from '@open-artifact/whiteboard-core';
+import { elementBoundsWithTitle, type BoardElement, type ElementId, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, type Rect } from '../lib/camera.ts';
 import { useBoard, type BoardState } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

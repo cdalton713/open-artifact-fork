@@ -6,7 +6,7 @@ import { base64urlEncode } from '../src/core/crypto.ts';
 import { makeHost, setCookies, type TestHost } from './auth-fixture.ts';
 
 const TEAM = 'https://acme.cloudflareaccess.com';
-const AUD = 'aud-of-the-open-artifact-app';
+const AUD = 'aud-of-the-open-artifacts-app';
 const CERTS = `${TEAM}/cdn-cgi/access/certs`;
 
 type Alg = 'RS256' | 'ES256';
@@ -60,7 +60,7 @@ function claims(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 async function me(headers: Record<string, string> = {}, cookies?: Record<string, string>): Promise<{ response: Response; body: { principal: { kind: string; id?: string; email?: string } } }> {
-  const response = await host.fetch('/api/open-artifact.auth.me', { headers, ...(cookies ? { cookies } : {}) });
+  const response = await host.fetch('/api/open-artifacts.auth.me', { headers, ...(cookies ? { cookies } : {}) });
   return { response, body: (await response.json()) as { principal: { kind: string; id?: string; email?: string } } };
 }
 
@@ -158,7 +158,7 @@ test('keys are cached, and an unknown kid refetches them once (rotation)', async
 });
 
 test("auth.me names Access's logout address, so a page can offer it before signing out", async () => {
-  const anon = (await (await host.fetch('/api/open-artifact.auth.me')).json()) as { accessLogoutUrl?: string };
+  const anon = (await (await host.fetch('/api/open-artifacts.auth.me')).json()) as { accessLogoutUrl?: string };
   assert.equal(anon.accessLogoutUrl, `${TEAM}/cdn-cgi/access/logout`);
 });
 

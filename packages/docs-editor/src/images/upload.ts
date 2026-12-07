@@ -1,8 +1,8 @@
 /** Adding pictures: from a paste, a drop or the file picker, uploaded to the host and put in as `media` atoms. */
-import { blobRef } from '@open-artifact/docs-core';
-import type { AssetRecord } from '@open-artifact/runtime';
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { blobRef } from '@openartifactsai/docs-core';
+import type { AssetRecord } from '@openartifactsai/runtime';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import type { Attrs, Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { clampZoom, isNearFullZoom, pointInZoomedElement, type ZoomStore } from './zoom.ts';
 import { frameSchedulerOf, type FrameScheduler } from './frame-scheduler.ts';
 import type { GridPoint } from './geometry.ts';

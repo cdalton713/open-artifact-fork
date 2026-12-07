@@ -23,7 +23,7 @@ import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installedTypeCsp } from '@open-artifact/protocol';
+import { installedTypeCsp } from '@openartifactsai/protocol';
 import { testStorage, type TestStorage } from './sqlite.ts';
 import { fakeD1, type FakeD1 } from './d1-fake.ts';
 
@@ -48,7 +48,7 @@ registerHooks({
   },
 });
 
-type Host = typeof import('@open-artifact/host');
+type Host = typeof import('@openartifactsai/host');
 type Rooms = typeof import('../src/room.ts');
 type RoomHosts = typeof import('../src/room-host.ts');
 type Frames = typeof import('../src/frames.ts');
@@ -124,14 +124,14 @@ function frameBuild(): import('../src/frames.ts').FrameBuild {
   walk(join(pageType, 'artifact-type'));
   return {
     types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'test0000test0000', manifest: JSON.parse(readFileSync(join(pageType, 'artifact-type.json'), 'utf8')), skill: 'Write index.html.', indexHtml: null, files, page: true }],
-    client: { base: '/_open-artifact/frame/test0000test0000/', files: CLIENT },
+    client: { base: '/_open-artifacts/frame/test0000test0000/', files: CLIENT },
   };
 }
 
 const assets = {
   async fetch(request: Request): Promise<Response> {
     const path = decodeURIComponent(new URL(request.url).pathname);
-    const client = /^\/_open-artifact\/frame\/test0000test0000\/(.+)$/.exec(path);
+    const client = /^\/_open-artifacts\/frame\/test0000test0000\/(.+)$/.exec(path);
     if (client && CLIENT.includes(client[1]!)) return new Response(client[1] === 'shell.html' ? '<!doctype html><title>inner shell</title>' : `/* ${client[1]} */`);
     return new Response(null, { status: 404 });
   },
@@ -179,9 +179,9 @@ function artifactArchive(o: { type?: string; typeUid?: string | null; title?: st
 
 let db: ReturnType<typeof limitedD1>;
 let driver: import('../src/d1.ts').D1Driver;
-let catalog: import('@open-artifact/host').Catalog;
+let catalog: import('@openartifactsai/host').Catalog;
 let types: InstanceType<CoreSiteTypes['SiteTypes']>;
-let services: import('@open-artifact/host').SiteTypeServices;
+let services: import('@openartifactsai/host').SiteTypeServices;
 let admin: { id: string; siteRole: 'admin' };
 const told: string[] = [];
 /** What the hub would do: each room told of a changed type (`type-changed`). */
@@ -205,7 +205,7 @@ async function publish(bytes: Uint8Array): Promise<{ row: import('../src/site-ty
 const versions = (): Array<{ version: string; complete: number; chunks: number }> => (db.sqlite.prepare('SELECT version, complete, chunks FROM type_packages ORDER BY version').all() as Array<{ version: string; complete: number; chunks: number }>).map((r) => ({ version: r.version, complete: r.complete, chunks: r.chunks }));
 
 before(async () => {
-  core = await import('@open-artifact/host');
+  core = await import('@openartifactsai/host');
   rooms = await import('../src/room.ts');
   roomHosts = await import('../src/room-host.ts');
   frames = await import('../src/frames.ts');
@@ -444,10 +444,10 @@ describe("a published type's SKILL.md and its download, on D1", () => {
 });
 
 describe('an artifact of a published type in its object', { skip: POSIX_ROOM }, () => {
-  let config: import('@open-artifact/host').HostConfig;
-  type ArtifactRow = import('@open-artifact/host').ArtifactRow;
-  type Principal = import('@open-artifact/host').Principal;
-  type UserRecord = import('@open-artifact/host').UserRecord;
+  let config: import('@openartifactsai/host').HostConfig;
+  type ArtifactRow = import('@openartifactsai/host').ArtifactRow;
+  type Principal = import('@openartifactsai/host').Principal;
+  type UserRecord = import('@openartifactsai/host').UserRecord;
   let ada: UserRecord, bob: UserRecord;
   let art: ArtifactRow;
   interface Live {
@@ -493,16 +493,16 @@ describe('an artifact of a published type in its object', { skip: POSIX_ROOM }, 
     const answer = await room.fetch(new Request(`http://${host}${path}`, { headers: { [rooms.ARTIFACT_HEADER]: artifact.id, ...headers } }));
     return { status: answer.status, headers: answer.headers, body: await answer.text() };
   };
-  const shellPath = async (artifact: ArtifactRow, principal: Principal, role: import('@open-artifact/host').ArtifactRole): Promise<string> => {
+  const shellPath = async (artifact: ArtifactRow, principal: Principal, role: import('@openartifactsai/host').ArtifactRole): Promise<string> => {
     const token = await core.signPageToken(core.pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
     return `/page/${encodeURIComponent(token)}/`;
   };
-  const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: import('@open-artifact/host').ArtifactRole): Promise<Record<string, any>> => {
+  const sessionOf = async (artifact: ArtifactRow, principal: Principal, role: import('@openartifactsai/host').ArtifactRole): Promise<Record<string, any>> => {
     const answer = await at(artifact, contentHost(artifact.id), `${await shellPath(artifact, principal, role)}api/frame/session`);
     assert.equal(answer.status, 200, answer.body);
     return JSON.parse(answer.body) as Record<string, any>;
   };
-  const pageOf = async (artifact: ArtifactRow, principal: Principal, role: import('@open-artifact/host').ArtifactRole): Promise<{ host: string; ver: string }> => {
+  const pageOf = async (artifact: ArtifactRow, principal: Principal, role: import('@openartifactsai/host').ArtifactRole): Promise<{ host: string; ver: string }> => {
     const session = await sessionOf(artifact, principal, role);
     return { host: new URL(session.contentOrigin as string).host, ver: String(session.ver) };
   };
@@ -652,6 +652,7 @@ describe('an artifact of a published type in its object', { skip: POSIX_ROOM }, 
     // It opens on the frame engine (its type's page, no content yet).
     const session = await sessionOf(made, user(ada), 'owner');
     assert.equal(session.me.isOwner, true);
+    assert.equal(session.outsideLinks, false, 'a published type\'s page: the shell opens no link to another site for it');
     const { host, ver } = await pageOf(made, user(ada), 'owner');
     assert.equal((await at(made, host, `/_f/${ver}/`)).status, 200);
     // Without typeSource the marker leaves it out; a built-in or page type is refused as a published type.

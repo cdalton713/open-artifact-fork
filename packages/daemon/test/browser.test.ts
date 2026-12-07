@@ -4,26 +4,26 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { SessionRef } from '@open-artifact/protocol';
+import type { SessionRef } from '@openartifactsai/protocol';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 // Pages the agent opens go to this computer's browser for harnesses whose profile says `open: "browser"`.
 let daemon: Daemon;
 const browsed: string[] = [];
-const workspace = tempDir('open-artifact-browser-ws-');
+const workspace = tempDir('open-artifacts-browser-ws-');
 const plugin: SessionRef = { harness: 'claude-code', session: 'browser-test', workspace };
 const plain: SessionRef = { harness: 'cli', session: null, workspace };
 let boardView = '';
 
 before(async () => {
-  const shellDir = tempDir('open-artifact-shell-');
+  const shellDir = tempDir('open-artifacts-shell-');
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: shellDir, browse: (url) => (browsed.push(url), true) });
 });
 
 after(() => daemon.close());
 
 const create = async (caller: SessionRef, title: string) =>
-  (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title, open: 'after_first_write' }, caller)) as Record<string, any>;
+  (await daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title, open: 'after_first_write' }, caller)) as Record<string, any>;
 
 test('browser: open shows the page in the browser for a plugin harness, and nowhere for one without', async () => {
   const made = await create(plugin, 'Board');
@@ -60,7 +60,7 @@ test('browser: a page never opens in the computer\'s browser by itself; the agen
 test('browser: an openEarly type (motion) tells the agent to show the page right after the first playable batch', async () => {
   const made = (await daemon.tools.call(
     'Artifact',
-    { action: 'publish', type_url: 'open-artifact://type/motion', title: 'Early preview', open: 'after_first_write' },
+    { action: 'publish', type_url: 'open-artifacts://type/motion', title: 'Early preview', open: 'after_first_write' },
     plugin,
   )) as Record<string, any>;
   assert.equal(made.open, undefined);
@@ -73,7 +73,7 @@ test('browser: Antigravity publish delivers rules preferring the built-in Browse
   const antigravity: SessionRef = { harness: 'antigravity', session: 'ag-browser-test', workspace };
   const made = (await daemon.tools.call(
     'Artifact',
-    { action: 'publish', type_url: 'open-artifact://type/motion', title: 'Antigravity film', open: 'after_first_write' },
+    { action: 'publish', type_url: 'open-artifacts://type/motion', title: 'Antigravity film', open: 'after_first_write' },
     antigravity,
   )) as Record<string, any>;
   assert.equal(made.open, undefined);

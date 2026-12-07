@@ -4,7 +4,7 @@
  * these plans, so they are the same live and in an export.
  */
 
-import type { BandTrack, PlaySeconds } from '@open-artifact/motion-core';
+import type { BandTrack, PlaySeconds } from '@openartifactsai/motion-core';
 import type { BandPatch } from './synth/band.ts';
 import { bandDelay, bandSeconds } from './synth/band.ts';
 import type { Sound } from './synth/voice.ts';

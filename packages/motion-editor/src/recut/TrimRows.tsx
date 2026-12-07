@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, RotateCcw, Scissors } from 'lucide-react';
-import { ChromeButton, Tip, ToolButton } from '@open-artifact/editor-kit/react';
-import { ScrubNumberField } from '@open-artifact/ui';
-import { SCENE_SETTINGS } from '@open-artifact/motion-core';
+import { ChromeButton, Tip, ToolButton } from '@openartifactsai/editor-kit/react';
+import { ScrubNumberField } from '@openartifactsai/ui';
+import { SCENE_SETTINGS } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { PanelRow } from '../tweaks/PanelSection.tsx';

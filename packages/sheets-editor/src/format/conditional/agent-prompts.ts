@@ -1,4 +1,4 @@
-import type { RuleByAddress, RulesRead } from '@open-artifact/sheets-core';
+import type { RuleByAddress, RulesRead } from '@openartifactsai/sheets-core';
 import { isOverByteLimit } from '../../agent/prompt-text.ts';
 /** What the agent is given: instructions in `words`, and the data they refer to in `data`. */
 export interface AgentPrompt {

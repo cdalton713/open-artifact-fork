@@ -13,9 +13,9 @@
  * `SystemAnchor` uses it for the whole system.
  */
 
-import { createComments } from '@open-artifact/editor-kit';
-import type { CommentThread, JsonRecord } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import { createComments } from '@openartifactsai/editor-kit';
+import type { CommentThread, JsonRecord } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { anchorLabel, parseAnchor, serializeAnchor, type SystemAnchor } from '../lib/comment-anchors.ts';
 import { focusTarget, useView } from '../state/view.ts';

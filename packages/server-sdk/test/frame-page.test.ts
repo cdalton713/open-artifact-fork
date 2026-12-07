@@ -1,4 +1,4 @@
-import type { FramePageRuntime } from '@open-artifact/server-sdk/frame/page-api';
+import type { FramePageRuntime } from '@openartifactsai/server-sdk/frame/page-api';
 /**
  * frame-host in page mode (the built-in `page` type): each artifact's own root index.html is its page, the
  * capabilities come from its `.artifact.json` only, a page with no index.html shows an empty state, `publish(html)`
@@ -76,11 +76,11 @@ describe('frame-host page mode', () => {
   const touches: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
 
   before(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'open-artifact-frame-page-'));
+    tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-page-'));
     // The type folder holds no index.html: a page type is only its manifest and skill.
     typeDir = join(tmp, 'page');
     mkdirSync(typeDir, { recursive: true });
-    writeFileSync(join(typeDir, 'artifact-type.json'), JSON.stringify({ name: 'Page', openArtifact: { style: 'page' } }));
+    writeFileSync(join(typeDir, 'artifact-type.json'), JSON.stringify({ name: 'Page', openArtifacts: { style: 'page' } }));
     writeFileSync(join(typeDir, 'SKILL.md'), '---\nname: page\ndescription: test\n---\n');
 
     capsRoot = join(tmp, 'caps');
@@ -104,12 +104,12 @@ describe('frame-host page mode', () => {
         const url = new URL(req.url ?? '/', 'http://x');
         res.setHeader('Content-Type', 'application/json');
         if (req.headers.authorization !== 'Bearer type-token') return res.writeHead(401).end('{}');
-        if (url.pathname === '/api/open-artifact.type.touch') {
+        if (url.pathname === '/api/open-artifacts.type.touch') {
           touches.push(body);
           return res.end('{}');
         }
-        if (url.pathname === '/api/open-artifact.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
-        if (url.pathname === '/api/open-artifact.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
         res.writeHead(404).end('{}');
       });
     });
@@ -136,7 +136,7 @@ describe('frame-host page mode', () => {
       [WITH_CAPS, capsRoot],
       [BARE, bareRoot],
     ]) {
-      const r = await http(port, { method: 'POST', path: '/__open-artifact/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root, title: 'Untitled page' } });
+      const r = await http(port, { method: 'POST', path: '/__open-artifacts/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root, title: 'Untitled page' } });
       assert.equal(r.status, 200, r.text);
       pages.set(id, new URL(r.json.url).pathname);
     }
@@ -174,13 +174,13 @@ describe('frame-host page mode', () => {
     const r = await index(WITH_CAPS);
     assert.equal(r.status, 200, r.text);
     assert.match(r.text, /<p id="hi">hi<\/p>/);
-    const runtime = r.text.indexOf('/_runtime/open-artifact-frame.js');
+    const runtime = r.text.indexOf('/_runtime/open-artifacts-frame.js');
     assert.ok(runtime > 0 && runtime < r.text.indexOf('// artifact.json'), "the runtime comes before the page's own scripts");
   });
 
   it('serves capability modules on the content origin for this contract', async () => {
     const host = `${WITH_CAPS}.frame.localhost:${port}`;
-    const get = (name: string, method = 'GET') => http(port, { method, host, path: `/_/openartifact:${name}` });
+    const get = (name: string, method = 'GET') => http(port, { method, host, path: `/_/openartifacts:${name}` });
     const loader = await get('use');
     assert.equal(loader.status, 200);
     assert.match(String(loader.headers['content-type']), /javascript/);
@@ -194,13 +194,23 @@ describe('frame-host page mode', () => {
     for (const name of ['db@9.9.9', 'db@00.2.92', 'db/child', 'constructor', 'arbitrary']) {
       assert.equal((await get(name)).status, 404, name);
     }
+    // A page written before the rename imports `/_/openartifact:<name>`: the same modules. Its `use` re-exports the
+    // one loader rather than serving a second copy (a second module instance).
+    const older = (name: string) => http(port, { host, path: `/_/openartifact:${name}` });
+    assert.equal((await older('db')).text, (await get('db')).text);
+    assert.equal((await older(`db@${version}`)).status, 200);
+    const olderUse = await older('use');
+    assert.equal(olderUse.status, 200);
+    assert.match(String(olderUse.headers['content-type']), /javascript/);
+    assert.equal(olderUse.text, 'export { at, default } from "/_/openartifacts:use";\n');
+    assert.equal((await older('arbitrary')).status, 404);
   });
 
   it('a page with no index.html shows a neutral empty state, not an error', async () => {
     const r = await index(BARE);
     assert.equal(r.status, 200, r.text);
-    assert.match(r.text, /data-open-artifact-empty/);
-    assert.match(r.text, /\/_runtime\/open-artifact-frame\.js/);
+    assert.match(r.text, /data-open-artifacts-empty/);
+    assert.match(r.text, /\/_runtime\/open-artifacts-frame\.js/);
     assert.doesNotMatch(r.text, /error/i);
   });
 
@@ -266,7 +276,7 @@ describe('frame-host page mode', () => {
     assert.notEqual(out.result.version, version);
     assert.equal(out.result.version, site.ver, 'the view keeps this version for its next publish');
     const again = (await index(BARE)).text;
-    assert.equal(again.split('/_runtime/open-artifact-frame.js').length - 1, 1, 'one runtime tag');
+    assert.equal(again.split('/_runtime/open-artifacts-frame.js').length - 1, 1, 'one runtime tag');
     assert.equal(again.split('__FRAME_PREAMBLE').length - 1, 1, 'one boot script');
   });
 
@@ -288,7 +298,7 @@ describe('window.claude', () => {
     const noop = (): void => undefined;
     const el = (): Record<string, unknown> => ({ style: {}, appendChild: noop, remove: noop, setAttribute: noop, addEventListener: noop, click: noop });
     const win: Record<string, unknown> = {
-      __OPEN_ARTIFACT_FRAME: { shellOrigin: 'http://127.0.0.1:1', id: 'art_x', grants: ['artifact', 'permissions'], stubs: [], contract: '0.2.92' },
+      __OPEN_ARTIFACTS_FRAME: { shellOrigin: 'http://127.0.0.1:1', id: 'art_x', grants: ['artifact', 'permissions'], stubs: [], contract: '0.2.92' },
       parent: { postMessage: noop },
       location: { pathname: '/_f/abc/' },
       document: { readyState: 'complete', addEventListener: noop, removeEventListener: noop, createElement: el, documentElement: el(), body: el(), querySelectorAll: () => [] },
@@ -318,10 +328,45 @@ describe('window.claude', () => {
     return win;
   }
 
-  it('collects a page reply and context independently and discards both when a later listener handles the send', async () => {
+  it('keeps asking for the shell while the document is still parsing, up to 35 seconds into the page', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 0;
+    const page = (readyState: string) => {
+      const asked: number[] = [];
+      const win = run(w => {
+        w.parent = { postMessage: (packet: Record<string, unknown>) => { if (packet.__frame_connect) asked.push(now); } };
+        (w.document as Record<string, unknown>).readyState = readyState;
+        w.performance = { now: () => now };
+      });
+      return { asked, win };
+    };
+    const wait = (ms: number) => {
+      for (let left = ms; left > 0; left -= 400) {
+        now += 400;
+        t.mock.timers.tick(400);
+      }
+    };
+
+    const loaded = page('complete');
+    wait(60_000);
+    assert.ok(loaded.asked.at(-1)! < 10_000, 'a parsed page gives up after ten seconds');
+
+    now = 0;
+    const parsing = page('loading');
+    wait(60_000);
+    assert.ok(parsing.asked.at(-1)! >= 44_000 && parsing.asked.at(-1)! < 45_200, 'still parsing: ten seconds past the 35-second limit');
+
+    now = 0;
+    const asking = page('loading');
+    void asking.win.openArtifacts.use('artifact');
+    wait(60_000);
+    assert.ok(asking.asked.at(-1)! < 10_000, 'a page waiting on a capability is not kept waiting longer');
+  });
+
+  it('keeps the first page reply, passes nothing else the page returns, and lets a later listener handle the send', async () => {
     type Packet = Record<string, any>;
     const replies: Packet[] = [];
-    const parent = { postMessage: (packet: Packet) => { if (packet.__open_artifact_comments_sent && !packet.pending) replies.push(packet); } };
+    const parent = { postMessage: (packet: Packet) => { if (packet.__open_artifacts_comments_sent && !packet.pending) replies.push(packet); } };
     let dispatch: (event: Packet) => void;
     const win = run(w => {
       w.parent = parent;
@@ -329,27 +374,27 @@ describe('window.claude', () => {
     });
     const receive = (data: Packet) => dispatch({ data, origin: 'http://127.0.0.1:1', source: parent });
     receive({ __frame_init: { capabilities: { comments: {} } } });
-    const comments = await win.openArtifact.use('comments');
+    const comments = await win.openArtifacts.use('comments');
     comments.onSendToAgent(() => { throw new Error('listener exited'); });
     comments.onSendToAgent(async () => { throw new Error('listener rejected'); });
-    comments.onSendToAgent(() => ({ handoffNote: '界'.repeat(667), reply: '   ' }));
+    comments.onSendToAgent(() => ({ reply: '   ' }));
     comments.onSendToAgent(() => ({ handoffNote: 'page context' }));
-    comments.onSendToAgent(() => ({ handoffNote: 'later context', reply: 'the first reply' }));
+    comments.onSendToAgent(() => ({ reply: 'the first reply' }));
+    comments.onSendToAgent(() => ({ reply: 'a later reply' }));
     const send = async () => {
-      receive({ __open_artifact_comments: true, op: 'send', ticket: 't', payload: { text: 'user comment' } });
+      receive({ __open_artifacts_comments: true, op: 'send', ticket: 't', payload: { text: 'user comment' } });
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(replies.length, 1);
       return replies.pop()!;
     };
     const unhandled = await send();
     assert.equal(unhandled.handled, false);
-    assert.equal(unhandled.handoffNote, 'page context');
     assert.equal(unhandled.reply, 'the first reply');
-    comments.onSendToAgent(() => ({ handled: true, reply: 'handled locally', handoffNote: 'discard' }));
+    assert.deepEqual(Object.keys(unhandled).sort(), ['__open_artifacts_comments_sent', 'handled', 'reply', 'ticket']);
+    comments.onSendToAgent(() => ({ handled: true, reply: 'handled locally' }));
     const handled = await send();
     assert.equal(handled.handled, true);
     assert.equal(handled.reply, 'handled locally');
-    assert.equal(handled.handoffNote, undefined);
   });
 
   it('shares the deferred grant between the artifact name and its self alias', async () => {
@@ -368,7 +413,7 @@ describe('window.claude', () => {
       window.addEventListener = (type: string, listener: typeof dispatch) => { if (type === 'message') dispatch = listener; };
     });
     emit({ __frame_init: { capabilities: {}, capWants: true, usable: ['artifact'] } });
-    const runtime: FramePageRuntime = win.openArtifact;
+    const runtime: FramePageRuntime = win.openArtifacts;
     const pending = runtime.use('artifact');
     assert.equal(runtime.use('self'), pending);
     const self = await pending;
@@ -389,7 +434,7 @@ describe('window.claude', () => {
       window.addEventListener = (type: string, listener: typeof dispatch) => { if (type === 'message') dispatch = listener; };
     });
     emit({ __frame_init: { capabilities: { db: {} } } });
-    const runtime: FramePageRuntime = win.openArtifact;
+    const runtime: FramePageRuntime = win.openArtifacts;
     const db = await runtime.use('db');
     assert.ok(db);
     const doc = db.doc('notes/one');
@@ -419,11 +464,11 @@ describe('window.claude', () => {
       w.addEventListener = (name: string, callback: (event: Packet) => void) => listeners.set(name, callback);
     });
     receive({ __frame_init: { capabilities: { db: {}, network: { config: { origins: ['https://permitted.example'] } } } } });
-    const net = await win.openArtifact.use('network');
+    const net = await win.openArtifacts.use('network');
     (await net.origins()).push('https://discard.example');
     assert.deepEqual(Array.from(await net.origins()), ['https://permitted.example']);
 
-    const db = await win.openArtifact.use('db');
+    const db = await win.openArtifacts.use('db');
     const docs = db.collection('notes');
     assert.throws(() => db.doc('/notes/a'));
     assert.throws(() => docs.doc('a/nested/b'));
@@ -467,22 +512,34 @@ describe('window.claude', () => {
     receive({ __frame_cap_r: true, id: cleanup.id, result: {} });
   });
 
-  it('is the same frozen object as window.openArtifact: not writable, but configurable', () => {
+  it('is the same frozen object as window.openArtifacts: not writable, but configurable', () => {
     const win = run();
-    assert.equal(win.claude, win.openArtifact);
+    assert.equal(win.claude, win.openArtifacts);
     assert.ok(Object.isFrozen(win.claude));
     assert.equal(typeof win.claude.use, 'function');
     const d = Object.getOwnPropertyDescriptor(win, 'claude')!;
     assert.equal(d.writable, false);
     assert.equal(d.configurable, true);
     assert.equal(d.enumerable, false);
-    const own = Object.getOwnPropertyDescriptor(win, 'openArtifact')!;
-    assert.equal(own.configurable, false, 'window.openArtifact is unchanged');
+    const own = Object.getOwnPropertyDescriptor(win, 'openArtifacts')!;
+    assert.equal(own.configurable, false, 'window.openArtifacts is unchanged');
     assert.equal(own.writable, false);
   });
 
+  it('keeps window.openArtifact, the name before the rename, as the same object', () => {
+    const win = run(undefined, 'window.openArtifact === window.openArtifacts && typeof openArtifact.use === "function"');
+    assert.equal(win.__after, true);
+    const d = Object.getOwnPropertyDescriptor(win, 'openArtifact')!;
+    assert.equal(d.writable, false);
+    assert.equal(d.configurable, true, 'a page may declare its own');
+    assert.equal(d.enumerable, false);
+    assert.doesNotThrow(() => run(undefined, 'const openArtifact = 1; openArtifact'));
+    const mine = { mine: true };
+    assert.equal(run((w) => { w.openArtifact = mine; }).openArtifact, mine, "a page's own openArtifact is left alone");
+  });
+
   it('lets a classic script declare a top-level claude of its own', () => {
-    const win = run(undefined, 'const claude = window.claude; claude === window.openArtifact && typeof claude.use === "function"');
+    const win = run(undefined, 'const claude = window.claude; claude === window.openArtifacts && typeof claude.use === "function"');
     assert.equal(win.__after, true);
     for (const decl of ['let claude = 1; claude', 'function claude() { return 2; }', 'class claude {} typeof claude']) {
       assert.doesNotThrow(() => run(undefined, decl), decl);
@@ -495,7 +552,7 @@ describe('window.claude', () => {
       w.claude = mine;
     });
     assert.equal(win.claude, mine);
-    assert.notEqual(win.openArtifact, mine);
-    assert.equal(typeof win.openArtifact.use, 'function');
+    assert.notEqual(win.openArtifacts, mine);
+    assert.equal(typeof win.openArtifacts.use, 'function');
   });
 });

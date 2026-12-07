@@ -9,7 +9,7 @@
  * shape discards the whole record.
  */
 
-import { ADDRESS_PATTERN, BOARD_NAME_PATTERN, clip, encodeBoardName, formatAddress, type ElementKind } from '@open-artifact/dc';
+import { ADDRESS_PATTERN, BOARD_NAME_PATTERN, clip, encodeBoardName, formatAddress, type ElementKind } from '@openartifactsai/dc';
 import { ID_PATTERN } from './canvas.ts';
 
 /** Limits of the record. */

@@ -6,8 +6,8 @@
 
 import { AlertCircle, AlertTriangle, ChevronRight, Copy, Download, FileIcon, FileText, Folder, Info, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
-import { checkDesignSystem, type SystemDiagnostic } from '@open-artifact/design-system-core';
-import { Button, ConfirmDialog, IconButton, MenuItem, MenuSeparator, cn, shortcutLetter } from '@open-artifact/ui';
+import { checkDesignSystem, type SystemDiagnostic } from '@openartifactsai/design-system-core';
+import { Button, ConfirmDialog, IconButton, MenuItem, MenuSeparator, cn, shortcutLetter } from '@openartifactsai/ui';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';

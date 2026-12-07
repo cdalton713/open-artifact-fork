@@ -17,9 +17,11 @@ import type { D1Database, D1PreparedStatement, D1Result } from '../src/d1.ts';
 export interface FakeD1 extends D1Database {
   readonly sqlite: DatabaseSync;
   queries: number;
+  /** How long each query waits before it runs, ms (0: one turn of the event loop, as D1's network call yields). */
+  delayMs: number;
 }
 
-const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const tickOf = (d1: { delayMs: number }) => (): Promise<void> => new Promise((resolve) => (d1.delayMs > 0 ? setTimeout(resolve, d1.delayMs) : setImmediate(resolve)));
 
 function asD1Row(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -32,6 +34,7 @@ export function fakeD1(path = ':memory:'): FakeD1 {
   const d1: FakeD1 = {
     sqlite,
     queries: 0,
+    delayMs: 0,
     prepare(sql: string): D1PreparedStatement {
       return statement(sql, []);
     },
@@ -49,6 +52,8 @@ export function fakeD1(path = ':memory:'): FakeD1 {
       }
     },
   };
+
+  const tick = tickOf(d1);
 
   interface Statement extends D1PreparedStatement {
     sql: string;

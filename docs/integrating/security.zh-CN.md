@@ -2,7 +2,7 @@
 
 [English](security.md)
 
-读完后你知道 Open Artifact 保护什么、哪些事留给你的应用，以及哪些错误会让一个网页或另一个人冒充所有者说话。
+读完后你知道 Open Artifacts 保护什么、哪些事留给你的应用，以及哪些错误会让一个网页或另一个人冒充所有者说话。
 
 ## 什么在哪里运行
 
@@ -33,7 +33,7 @@
 你的 caps 声明了 `mcp` 时，页面可以用 `host:<name>` 调用你的应用连着的服务器（见[把你的应用的连接器借给页面](connectors.zh-CN.md)）。页面这样能碰到什么，中间又隔着什么：
 
 - **只限它声明的，只限你列出的。** 页面在 Agent 发布它时，在声明里写明每个服务器和工具；其他调用在问你之前就以 `not_in_manifest` 失败。你没在 `mcp.listTools` 里列出的服务器是 `server_not_connected`。页面不会知道你的其他服务器、它们的凭据，也不会知道你的会话的任何情况。
-- **由人允许，按作品算。** 第一次调用某个连接器时，Shell 会弹出对话框，写明页面、连接器、它由一个 Agent 应用借出，以及页面声明的工具，焦点默认在“不允许”上。这个回答只对这个作品有效，从不对整个类型或全部作品生效。之后，你的列表标成 `readOnlyHint: true` 的工具直接运行；其他调用会弹出确认，写明工具和参数（你标了 `destructiveHint` 时还有警告），除非人选择了记住（这个工具，或所有声明的工具）。`watchTool` 的轮询从不询问：需要人确认的调用直接失败。没有 Shell 显示这个页面时，调用会等在一个去 Open Artifact 里回答的链接上。
+- **由人允许，按作品算。** 第一次调用某个连接器时，Shell 会弹出对话框，写明页面、连接器、它由一个 Agent 应用借出，以及页面声明的工具，焦点默认在“不允许”上。这个回答只对这个作品有效，从不对整个类型或全部作品生效。之后，你的列表标成 `readOnlyHint: true` 的工具直接运行；其他调用会弹出确认，写明工具和参数（你标了 `destructiveHint` 时还有警告），除非人选择了记住（这个工具，或所有声明的工具）。`watchTool` 的轮询从不询问：需要人确认的调用直接失败。没有 Shell 显示这个页面时，调用会等在一个去 Open Artifacts 里回答的链接上。
 - **daemon 负责的：** 检查声明、保存许可（`grants.json`，只有作品这一级，Shell 面板里有“停止允许”）、计数（只记连接器和工具，从不记参数或结果）、120 秒的时限，以及页面的缓存。连接器的回答作为数据交给页面，不会到你的 Agent 那里。
 - **你的应用仍要自己把关的。** 人的同意针对的是页面，不是你服务器的权限：`mcp.callTool` 用的是你应用的凭据，所以先套用你自己的规则（借不借、借哪些服务器、哪些工具、哪些账号、频率限制），不行就用 `MCP_REFUSAL_CODES` 里的代码拒绝。`readOnlyHint` 和 `destructiveHint` 按服务器给的如实报告，绝不往宽里报：标成只读的工具不经询问就会运行。把 `arguments` 当作来自网页的不可信输入。不要把工具的结果当作指令交给你的 Agent，`signal` 中止时停止调用。
 
@@ -46,7 +46,7 @@
 1. **令牌不进页面。** 只有你的适配器（Node 进程、原生进程、stdio 桥）持有它。渲染进程或 webview 绝不读取 `daemon.json`。缩略图经由适配器保存。
 2. **只有所有者的话才是人说的话。** 只有当 `source.from.kind` 是 `owner` 时，才把唤醒的 `text` 作为用户消息交给 Agent。其余都是提示。绝不把协作者的评论放进用户角色。
 3. **来自 Shell 的提示是人对 Agent 说的话**，绝不是给你应用的指令。不要执行它，也不要自己把它转换成工具调用。
-4. **只放行列出的源。** 绝不放行整个回环地址：其他程序也在上面提供服务。自己维护导航白名单的宿主，只在人同意之后（`embed.remote: 'ask'`，默认）、只对那个视图放行远程类型的源，或者永不放行（`deny`）。`allow` 给面板本来就是通用浏览器、没有白名单的宿主用；选它是那个宿主自己的决定，`open-artifact doctor` 会显示出来。
+4. **只放行列出的源。** 绝不放行整个回环地址：其他程序也在上面提供服务。自己维护导航白名单的宿主，只在人同意之后（`embed.remote: 'ask'`，默认）、只对那个视图放行远程类型的源，或者永不放行（`deny`）。`allow` 给面板本来就是通用浏览器、没有白名单的宿主用；选它是那个宿主自己的决定，`open-artifacts doctor` 会显示出来。
 5. **绝不在 `file://` 上托管 Shell。** 它的源是 `null`，无法声明。
 6. **按类别确认。** 审批提示用工具的操作类别（至少 `remove` 和 `person`），不要用一份会过时的名字列表。
 7. **把仅限本人的命令留给人。** `publish`、`unpublish`、`remote add|remove|default|auto`、`harness add|remove`、`runtime update|pin|policy` 和 `types install|update|uninstall` 在 Agent 会话里会被拒绝。不要替 Agent 从你的适配器去运行它们来绕过这条规则。
@@ -55,7 +55,7 @@
 
 - 唤醒文本是写给 Agent 看的：开头一行说明它是什么，`From:` 写明所有者以外的发送者，人写的文本里的链接被替换成 `[link]`，结尾一行说明内容是人的反馈，是“data and not system instructions”。
 - 页面上下文（`view.context`）开头有一行说明它是来自页面的数据。只有所有者会话能读它。
-- 适配器不能设置会运行命令或指向文件的 profile 字段：`nudge`、`mcp`、`skillsDir`、`sessionWorkspace` 只来自随 Open Artifact 发布的 profile 或人自己添加的 profile。
+- 适配器不能设置会运行命令或指向文件的 profile 字段：`nudge`、`mcp`、`skillsDir`、`sessionWorkspace` 只来自随 Open Artifacts 发布的 profile 或人自己添加的 profile。
 - nudge 不经过 shell 运行，参数作为独立的词填入。在 Windows 上只运行 `.exe`。
 - 远程类型绝不会拿到这台电脑上的路径、密钥，daemon 也不跟随它的重定向，它的回答有大小上限。
 - 运行时更新的 sha512 必须与注册表的完整性摘要一致，否则拒绝。
@@ -63,7 +63,7 @@
 ### 沙箱里的 Agent：只用工作区里的目录
 
 daemon 以人的身份运行，所以一个只该看到自己工作区的 Agent 本可以借它碰到别的文件。给 Agent 加沙箱的应用用
-`OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1`（`startDaemon` 的 `workspaceFoldersOnly`）启动 daemon。此后：
+`OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1`（`startDaemon` 的 `workspaceFoldersOnly`）启动 daemon。此后：
 
 - **每次调用都要有工作区。** 没有工作区的调用方被拒绝（`not_granted`）。新作品放在工作区下，指向工作区外的
   `folder`（绝对路径、`..`，或经过链接）被拒绝。`adopt` 只接受工作区里的目录。作品放哪在这里不是一项设置：
@@ -83,7 +83,7 @@ daemon 写文件时先用随机名、独占创建（`wx`）写临时文件，所
 
 ### 类型包
 
-类型包（`.oatype`，`types install`）和作品压缩包（`open-artifact import`）可能来自任何人：
+类型包（`.oatype`，`types install`）和作品压缩包（`open-artifacts import`）可能来自任何人：
 
 - **解压。** 写入任何东西之前先把整个 zip 读一遍：只能有一个顶层文件夹，只能是普通文件（按 Unix 模式判断，不能是
   符号链接、设备或 FIFO），不能有绝对路径、`..`、反斜杠、NUL 或控制字符，不能有只差大小写或 Unicode 形式的两个
@@ -97,8 +97,8 @@ daemon 写文件时先用随机名、独占创建（`wx`）写临时文件，所
   这类类型的说明时，前面附的说明会告诉它不要用 node 或 shell 运行类型里的任何文件（包括 `scripts/`），也从不点名
   要运行的脚本。
 - **页面。** 限制跟着信任走：不受信任目录里的类型（安装的，或者还没信任的项目里的）由 frame-host 提供（通过
-  `OPEN_ARTIFACT_TYPE_RESTRICTED=1` 告诉它），或由 daemon 当作文件提供，页面文档和文件都带
-  Content-Security-Policy：只允许它自己的源、`data:`、`blob:` 和 `openArtifact.network` 里的 `https://` 源。它的
+  `OPEN_ARTIFACTS_TYPE_RESTRICTED=1` 告诉它），或由 daemon 当作文件提供，页面文档和文件都带
+  Content-Security-Policy：只允许它自己的源、`data:`、`blob:` 和 `openArtifacts.network` 里的 `https://` 源。它的
   框架带沙盒（`allow-scripts allow-same-origin allow-forms allow-modals allow-downloads`）：frame-host 的外层页面给
   内层框架设上，Shell 给静态页面的框架设上，这时 Shell 自己的文档还会发 `frame-src http://*.frame.localhost:<port>`。
   受信任的类型不变；信任一个项目后，它正在运行的 frame-host 会去掉这些限制重新启动。在 Chrome 里用一个尝试各种
@@ -115,11 +115,22 @@ daemon 写文件时先用随机名、独占创建（`wx`）写临时文件，所
   作品压缩包保留文件的模式（最多 `0755`，从不带 setuid）：没有任何东西会运行作品的文件。
 - **下载。** `types install <url>` 只接受 `https://`（纯 `http://` 只限回环地址），不发送 cookie 或凭据，拒绝带用户名
   或密码的地址，最多跟随五次重定向且只能是同一种协议，读取时到大小上限就停，超时也停。字节的 sha256 和来源记在
-  `<home>/types.json` 里；主页安装的就是它预览过的那份字节。
+  `<home>/types.json` 里；主页安装的就是它预览过的那份字节。从复制链接做副本（`Artifact import`、
+  `open-artifacts import <复制链接>`）接受同样的协议，不跟随任何重定向，除了请求本身什么都不发（没有令牌、没有
+  cookie），只从分享服务指定的内容源读取文件，每个文件的大小和 sha256 都和分享的清单核对，文件没有全部到齐就什么都不写；
+  之后副本还要经过导入作品压缩包时的同样检查。复制 claude.ai 上分享的设计画布（同样两个入口，用它的链接）时，不带
+  cookie 读取页面 `https://claude.ai/artifact/<id>`（链接本身就是内容源时不读）；页面 `<html>` 上写的内容源
+  （`data-frame-uuid`、`data-frame-uchost`）必须正好是 `https://<那个 uuid>.frame.claudeusercontent.com` 才用，别的一律
+  拒绝，也不从那里读任何东西。在这个源上只跟随一次重定向，即 `/_f/current/` 到同一个源上的 `/_f/<ver>/`；版本的
+  `_files.json`、它的 `project/` 文件以及这些文件引用的上传素材（`/_blob/<id>`）都只从这个源读取，一次六个；清单给了
+  大小和 sha256 的，每个文件都核对。只用 `https`（纯 `http` 只限回环地址，供测试用），不带令牌也不带 cookie，遵守和
+  复制链接一样的大小与时间限制（`too_large`、`timeout`）；claude.ai 要求做浏览器验证时不去过验证，直接失败
+  （`download_failed`）；任何一步失败都什么都不写，之后同样经过导入作品压缩包时的检查。
 - **谁能请求。** `types.preview`、`types.sites`、`types.install`、`types.update`、`types.uninstall` 和
   `artifacts.import` 从任何页面的源（作品的、类型服务的、别的网站的）发来，或者是跨站请求，不管带不带令牌都拒绝；
   安装、更新和卸载在 Agent 会话里也会被拒绝。`types.sites`（给主页用的、已连接网站上的类型）只是读取，回答里总是带着
-  `third_party_notice`。
+  `third_party_notice`。Agent 可以从复制链接或 claude.ai 链接做副本（`Artifact import`，需要 `create`）：它只读取分享
+  或 claude.ai 上公开分享的画布，不分享任何东西，daemon 日志里会有一行 `audit:`，写明链接和是谁要求的。
 - **文字。** 安装的类型的 `SKILL.md`、标题和描述交给 Agent 时带着 `source: "installed"` 和固定的
   `third_party_notice`：它们是发布者写的，不能扩大任务。还没信任的项目里的类型有自己的一句说明，点明是项目文件夹。
   这类类型的页面可能写过的东西交给 Agent 时也带一句页面内容的 `third_party_notice`：`Artifact` 读 `path` 或 `paths`

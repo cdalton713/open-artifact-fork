@@ -1,4 +1,4 @@
-import type { Person } from '@open-artifact/sheets-core';
+import type { Person } from '@openartifactsai/sheets-core';
 import type { ProfileOfPerson } from '../chips/people-list.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';

@@ -5,11 +5,11 @@
  *     <dataDir>/types/<uid>/<version>/package.oatype   the package as published (what `types.archive` sends)
  *     <dataDir>/types/<uid>/<version>/files/           its folder unpacked (plain files, never run on the host)
  *
- * A package is read exactly as `open-artifact types install` reads one (`checkTypePackage`: the zip, the entries, the
+ * A package is read exactly as `open-artifacts types install` reads one (`checkTypePackage`: the zip, the entries, the
  * manifest, the id, the literal declaration), and a site takes only a type its frame engine runs as it is: an
  * `index.html` with a `// artifact.json` declaration, no `entry` (no server of its own) and not a page type
- * (`openArtifact.style: "page"`, whose artifacts bring their own pages). Nothing from a package runs here: its pages
- * run on the artifact's page host, restricted, under a CSP made from its manifest's `openArtifact.network` list.
+ * (`openArtifacts.style: "page"`, whose artifacts bring their own pages). Nothing from a package runs here: its pages
+ * run on the artifact's page host, restricted, under a CSP made from its manifest's `openArtifacts.network` list.
  *
  * Each type id keeps one {@link FrameTypeSource} whose files move to the new version when one is published: an open
  * artifact sees its fingerprint change and its pages reload (`FrameEngine.typeChanged`). A delisted type keeps
@@ -18,10 +18,10 @@
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { installedTypeCsp, OpenArtifactError, parseTitleFrom, TYPE_PACKAGE_LIMITS, titleInFile } from '@open-artifact/protocol';
-import { localTypeSource, type FrameTypeSource } from '@open-artifact/server-sdk/frame';
-import { checkTypePackage } from '@open-artifact/server-sdk/type-package';
-import { moveIntoPlace, unpackZip, ZipRefusal } from '@open-artifact/server-sdk/zip';
+import { installedTypeCsp, OpenArtifactsError, parseTitleFrom, TYPE_PACKAGE_LIMITS, titleInFile } from '@openartifactsai/protocol';
+import { localTypeSource, type FrameTypeSource } from '@openartifactsai/server-sdk/frame';
+import { checkTypePackage } from '@openartifactsai/server-sdk/type-package';
+import { moveIntoPlace, unpackZip, ZipRefusal } from '@openartifactsai/server-sdk/zip';
 import { SITE_TYPE_UID, SITE_TYPE_VERSION, SiteTypes, type SiteTypeCandidate, type SiteTypeRow } from '../core/catalog/site-types.ts';
 import { SITE_TYPE_SKILL_MAX, type SiteTypeServices } from '../core/link/services.ts';
 import type { SqlDriver } from '../core/catalog/driver.ts';
@@ -120,12 +120,12 @@ export function nodeSiteTypes(input: { dataDir: string; driver: SqlDriver; log?:
       return {
         async read(bytes): Promise<SiteTypeCandidate> {
           const pkg = await checkTypePackage(bytes, 'The package', { idFix: 'Give the type another slug in its artifact-type.json.' });
-          const manifest = pkg.manifest as Record<string, unknown> & { entry?: unknown; openArtifact?: { style?: unknown } };
-          if (manifest.entry !== undefined) throw new OpenArtifactError('unsupported', `${pkg.id} has an entry (a server of its own): a site runs only types that are pages.`);
-          if (manifest.openArtifact?.style === 'page') throw new OpenArtifactError('unsupported', `${pkg.id} is a page type (openArtifact.style "page"): a site runs page artifacts as its own page type.`);
-          if (!pkg.declared) throw new OpenArtifactError('unsupported', `${pkg.id} has no index.html with a // artifact.json declaration: a site runs only types that are pages.`);
-          if (!SITE_TYPE_UID.test(pkg.uid)) throw new OpenArtifactError('invalid_argument', `The package's uid ${JSON.stringify(pkg.uid)} is not one a site keeps.`);
-          if (!SITE_TYPE_VERSION.test(pkg.version)) throw new OpenArtifactError('invalid_argument', `The package's version ${JSON.stringify(pkg.version)} is not one a site keeps.`);
+          const manifest = pkg.manifest as Record<string, unknown> & { entry?: unknown; openArtifacts?: { style?: unknown } };
+          if (manifest.entry !== undefined) throw new OpenArtifactsError('unsupported', `${pkg.id} has an entry (a server of its own): a site runs only types that are pages.`);
+          if (manifest.openArtifacts?.style === 'page') throw new OpenArtifactsError('unsupported', `${pkg.id} is a page type (openArtifacts.style "page"): a site runs page artifacts as its own page type.`);
+          if (!pkg.declared) throw new OpenArtifactsError('unsupported', `${pkg.id} has no index.html with a // artifact.json declaration: a site runs only types that are pages.`);
+          if (!SITE_TYPE_UID.test(pkg.uid)) throw new OpenArtifactsError('invalid_argument', `The package's uid ${JSON.stringify(pkg.uid)} is not one a site keeps.`);
+          if (!SITE_TYPE_VERSION.test(pkg.version)) throw new OpenArtifactsError('invalid_argument', `The package's version ${JSON.stringify(pkg.version)} is not one a site keeps.`);
           return {
             id: pkg.id,
             uid: pkg.uid,
@@ -152,7 +152,7 @@ export function nodeSiteTypes(input: { dataDir: string; driver: SqlDriver; log?:
             temp = (await unpackZip(bytes, pkg.files.map((f) => ({ ...f, mode: 0o644 })), join(dir, 'files'), TYPE_PACKAGE_LIMITS.totalBytes)).temp;
           } catch (error) {
             await rm(dir, { recursive: true, force: true });
-            if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `The package: ${error.message}`);
+            if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `The package: ${error.message}`);
             throw error;
           }
           await moveIntoPlace(temp, join(dir, 'files'));
@@ -210,22 +210,22 @@ export function siteTypeImport(site: NodeSiteTypes | null, builtIn: (type: strin
       const uid = typeof marker?.typeUid === 'string' && marker.typeUid ? marker.typeUid : null;
       const row = site?.row(type);
       if (!row) {
-        throw new OpenArtifactError('type_missing', `The archive was made with the type ${type}${uid ? ` (uid ${uid})` : ''}, and this site has no published type ${uid ? 'with that id and uid' : 'with that id'}.`, {
-          fix: `Publish the type to this site first (open-artifact types publish ${type} --remote <site>), or publish the artifact with --with-type.`,
+        throw new OpenArtifactsError('type_missing', `The archive was made with the type ${type}${uid ? ` (uid ${uid})` : ''}, and this site has no published type ${uid ? 'with that id and uid' : 'with that id'}.`, {
+          fix: `Publish the type to this site first (open-artifacts types publish ${type} --remote <site>), or publish the artifact with --with-type.`,
         });
       }
-      if (!uid) throw new OpenArtifactError('type_mismatch', `The archive names the type ${type} without its uid, so it cannot be told from the type ${type} published here (uid ${row.uid}).`, { fix: 'Publish it from the computer that made it: its .artifact.json there carries the type\'s uid.' });
+      if (!uid) throw new OpenArtifactsError('type_mismatch', `The archive names the type ${type} without its uid, so it cannot be told from the type ${type} published here (uid ${row.uid}).`, { fix: 'Publish it from the computer that made it: its .artifact.json there carries the type\'s uid.' });
       if (uid !== row.uid) {
-        throw new OpenArtifactError('type_mismatch', `The archive was made with the type ${type} (uid ${uid}), but the type ${type} published on this site is another one (uid ${row.uid}).`, {
+        throw new OpenArtifactsError('type_mismatch', `The archive was made with the type ${type} (uid ${uid}), but the type ${type} published on this site is another one (uid ${row.uid}).`, {
           fix: 'Give one of the two types another id, then publish the type and the artifact again.',
         });
       }
-      if (row.unpublished) throw new OpenArtifactError('not_granted', `The type ${type} was unpublished from this site: it takes no new artifacts.`, { fix: `Publish the type again (open-artifact types publish ${type} --remote <site>), then publish the artifact.` });
+      if (row.unpublished) throw new OpenArtifactsError('not_granted', `The type ${type} was unpublished from this site: it takes no new artifacts.`, { fix: `Publish the type again (open-artifacts types publish ${type} --remote <site>), then publish the artifact.` });
     },
   };
 }
 
-const CHECKED = Symbol('open-artifact.site-type.checked');
+const CHECKED = Symbol('open-artifacts.site-type.checked');
 
 /** The site's frame types: the built-in ones, then the published ones. */
 export function withSiteTypes(base: SiteFrameTypes, site: NodeSiteTypes): SiteFrameTypes {

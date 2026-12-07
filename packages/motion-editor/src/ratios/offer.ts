@@ -1,4 +1,4 @@
-import { ratiosToAdd, shapeOfRatio, versionFilmDocuments, type FilmShape, type FilmShapeId } from '@open-artifact/motion-core';
+import { ratiosToAdd, shapeOfRatio, versionFilmDocuments, type FilmShape, type FilmShapeId } from '@openartifactsai/motion-core';
 import { videoFlags } from '../host/flags.ts';
 import { storedFilmDocuments } from '../host/live-film.ts';
 import { askShape } from '../agent/requests.ts';

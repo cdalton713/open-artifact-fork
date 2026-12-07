@@ -84,7 +84,7 @@ describe('MCP OAuth', () => {
     assert.equal(init.status, 200);
     const result = init.body.result as Record<string, unknown>;
     assert.equal(result.protocolVersion, '2025-06-18');
-    assert.match(String(result.instructions), /Open Artifact runs on a server/);
+    assert.match(String(result.instructions), /Open Artifacts runs on a server/);
     const list = await host.rpc(tokens.access_token, 'tools/list', {}, { 'mcp-protocol-version': '2025-06-18' });
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name);
     assert.deepEqual(names.sort(), ['Artifact', 'ArtifactComments', 'ArtifactData', 'ShowArtifact']);
@@ -405,15 +405,15 @@ describe('MCP OAuth', () => {
 
   it('lists and disconnects connected apps for the signed-in person', async () => {
     const tokens = await host.connect(cookie);
-    const listed = (await (await host.fetch('/api/open-artifact.auth.tokens', { cookie })).json()) as { apps: Array<{ id: string; clientId: string; name: string }> };
+    const listed = (await (await host.fetch('/api/open-artifacts.auth.tokens', { cookie })).json()) as { apps: Array<{ id: string; clientId: string; name: string }> };
     assert.ok(listed.apps.length >= 1);
     assert.ok(listed.apps.every((a) => a.clientId));
     const mine = listed.apps.find((a) => a.clientId === CIMD_ID)!;
     assert.equal(mine.name, 'Client <b>Example</b>');
-    const none = await host.fetch('/api/open-artifact.auth.tokens', { token: tokens.access_token });
+    const none = await host.fetch('/api/open-artifacts.auth.tokens', { token: tokens.access_token });
     assert.equal(none.status, 401);
     for (const app of listed.apps) {
-      const r = await host.fetch('/api/open-artifact.auth.tokens.revoke', { cookie, origin: APP, body: { id: app.id } });
+      const r = await host.fetch('/api/open-artifacts.auth.tokens.revoke', { cookie, origin: APP, body: { id: app.id } });
       assert.equal(r.status, 200);
     }
     assert.equal((await host.rpc(tokens.access_token, 'ping')).status, 401);

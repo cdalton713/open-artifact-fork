@@ -7,11 +7,11 @@
  * Only what the viewer typed goes in as their own words.
  */
 
-import { buildViewContext, type DesignViewContext, type SelectedElement } from '@open-artifact/design-core';
-import { elementKind, elementLabel, parseDcDocument, parseTemplate, resolveElement, type TemplateModel } from '@open-artifact/dc';
-import { fenceUntrusted, type AgentSendResult, type AgentStatus } from '@open-artifact/runtime';
-import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure, watchAgentStatus } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { buildViewContext, type DesignViewContext, type SelectedElement } from '@openartifactsai/design-core';
+import { elementKind, elementLabel, parseDcDocument, parseTemplate, resolveElement, type TemplateModel } from '@openartifactsai/dc';
+import { fenceUntrusted, type AgentSendResult, type AgentStatus } from '@openartifactsai/runtime';
+import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure, watchAgentStatus } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { isDirty, useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';

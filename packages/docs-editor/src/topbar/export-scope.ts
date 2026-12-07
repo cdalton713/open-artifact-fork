@@ -2,7 +2,7 @@
  * Which tabs an export takes. A doc of one tab exports it; in a doc of several, a dialog asks for the open tab or all
  * of them, and closing it exports nothing.
  */
-import type { DocExportFormat, DocPaper } from '@open-artifact/runtime/doc-api';
+import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
 import { getDocs } from '../app/store.ts';
 import { getTopBar, setTopBar } from './store.ts';
 

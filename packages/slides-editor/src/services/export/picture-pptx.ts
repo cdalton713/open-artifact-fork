@@ -5,7 +5,7 @@
  * on it is editable.
  */
 
-import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@open-artifact/slides-core';
+import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
 import { mountSlide, slidePicture, textLines } from '../capture.ts';
 import { breathe, hasBuilds, noteStills, type ExportJob } from './job.ts';
 import { writePptx, type PptxMedia, type PptxSlide } from './ooxml.ts';

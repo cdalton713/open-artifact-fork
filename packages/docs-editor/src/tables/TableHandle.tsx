@@ -2,7 +2,7 @@
  * The handle left of the table under the pointer: dragged, it moves the whole table to where it is dropped (never into
  * a table); clicked, it selects all the table's cells. Tables are the only blocks with a handle, and only writers see it.
  */
-import { Tip } from '@open-artifact/editor-kit/react';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import { CellSelection, TableMap } from 'prosemirror-tables';

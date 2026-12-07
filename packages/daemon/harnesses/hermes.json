@@ -4,7 +4,7 @@
   "agentName": "Hermes",
   "level": "L3",
   "entry": "harness-api",
-  "plugin": "hermes-open-artifact",
+  "plugin": "hermes-open-artifacts",
   "sessionEnv": "HERMES_SESSION_KEY",
   "markers": [
     "HERMES_AGENT",
@@ -19,7 +19,7 @@
     "tools": "native",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     },
     "wake": {

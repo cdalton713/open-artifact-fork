@@ -1,5 +1,5 @@
 /** Reading a key press the way the page's shortcuts are written: ⌘ on Apple platforms, Ctrl elsewhere. */
-import { isApplePlatform } from '@open-artifact/editor-kit';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
 
 export interface KeyPress {
   key: string;

@@ -5,7 +5,7 @@
  * shaped like the DOM (tests pass plain objects).
  */
 
-import { getElementSourceIds } from '@open-artifact/data-core';
+import { getElementSourceIds } from '@openartifactsai/data-core';
 import {
   ALLOWED_HTML_ATTRIBUTES,
   ALLOWED_SVG_ATTRIBUTES,

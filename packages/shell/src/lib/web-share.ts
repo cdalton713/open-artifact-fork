@@ -5,8 +5,8 @@
  * The section never shows an error code by itself: every failure is a sentence that says what happened and what to do.
  */
 
-import { webShareAccountUrl } from '@open-artifact/protocol';
-import type { ShellBoot, WebShareAccountView, WebShareEnded, WebShareErrorDetail, WebShareFacts, WebShareLeftOut, WebShareProgress, WebShareStatusView } from '@open-artifact/protocol';
+import { webShareAccountUrl } from '@openartifactsai/protocol';
+import type { ShellBoot, WebShareAccountView, WebShareEnded, WebShareErrorDetail, WebShareFacts, WebShareLeftOut, WebShareProgress, WebShareStatusView } from '@openartifactsai/protocol';
 import { bytesText } from './format.ts';
 import { hostLabel, type Said } from './publish.ts';
 

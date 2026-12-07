@@ -16,7 +16,7 @@ import type {
   VerticalAlignment,
   Wrap,
   WrapWritten,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { CellArea } from '../selection/model.ts';
 import { parseLineId, lastAtOrBefore, type LineIndex, type LineSpan } from './line-ids.ts';
 
@@ -36,7 +36,7 @@ export interface WholeCellFormat {
   border: { top: Border; bottom: Border; left: Border; right: Border };
 }
 
-export type { DefaultValue, ValueLimits } from '@open-artifact/sheets-core';
+export type { DefaultValue, ValueLimits } from '@openartifactsai/sheets-core';
 
 /** The parts of a format that hold a cell's default value and limits. */
 export type DefaultsOfFormat = Pick<CellFormat, 'defaultValue' | 'valueLimits'>;

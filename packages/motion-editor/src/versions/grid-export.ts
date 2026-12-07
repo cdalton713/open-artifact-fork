@@ -1,4 +1,4 @@
-import { sameFilmView, type FilmView } from '@open-artifact/motion-core';
+import { sameFilmView, type FilmView } from '@openartifactsai/motion-core';
 import { openExport } from '../export/run.ts';
 import { useFilm } from '../stores/film.ts';
 import { arrived, SAME_FILM_MS } from './grid.ts';

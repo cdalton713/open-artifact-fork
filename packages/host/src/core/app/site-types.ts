@@ -18,7 +18,7 @@
  * description and SKILL.md is the publisher's text: the page shows it as text, and the answers say so (`notice`).
  */
 
-import { SITE_TYPE_ROUTES, SITE_TYPE_VISIBILITIES, siteTypePagePath, THIRD_PARTY_NOTICE, TYPE_ID, type HomeBoot, type SiteTypeDetail, type SiteTypesResult, type SiteTypeVisibility } from '@open-artifact/protocol';
+import { SITE_TYPE_ROUTES, SITE_TYPE_VISIBILITIES, siteTypePagePath, THIRD_PARTY_NOTICE, TYPE_ID, type HomeBoot, type SiteTypeDetail, type SiteTypesResult, type SiteTypeVisibility } from '@openartifactsai/protocol';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { managesSiteType, mayDownloadSiteType, mayListSiteType, SiteTypes, typesPublishRefusal, type SiteTypeActor, type SiteTypeRow } from '../catalog/site-types.ts';
 import { httpError, json, readJson, type Router } from '../http.ts';
@@ -30,7 +30,7 @@ import type { AppCtx } from './services.ts';
 import { homeBoot, personOf, signedIn } from './views.ts';
 
 /** The API path of a site type route. */
-export const siteTypeApiPath = (route: string): string => `/api/open-artifact.${route}`;
+export const siteTypeApiPath = (route: string): string => `/api/open-artifacts.${route}`;
 
 const BODY_BYTES = 64 * 1024;
 
@@ -79,7 +79,7 @@ export async function siteTypeDetail(ctx: AppCtx, row: SiteTypeRow, person: User
     manages: !!person && managesSiteType(row, actorOf(person)),
     pageUrl,
     packageUrl: `${ctx.config.appOrigin}${siteTypeApiPath(SITE_TYPE_ROUTES.package)}?${new URLSearchParams({ id: row.id })}`,
-    install: `open-artifact types install ${pageUrl}`,
+    install: `open-artifacts types install ${pageUrl}`,
     notice: THIRD_PARTY_NOTICE,
   };
 }
@@ -131,7 +131,7 @@ export function siteTypeRoutes(router: Router<AppCtx>): void {
     }
     const { row, person } = await managed(request, ctx, id, 'change who sees it');
     const to = visibility as SiteTypeVisibility;
-    if (row.unpublished) throw httpError('conflict', `${row.id} is unpublished: publish it again to list it.`, { status: 409, fix: `open-artifact types publish ${row.id} --remote <this site>` });
+    if (row.unpublished) throw httpError('conflict', `${row.id} is unpublished: publish it again to list it.`, { status: 409, fix: `open-artifacts types publish ${row.id} --remote <this site>` });
     // Showing it to more people is publishing it to them: only someone the site lets publish now.
     if (REACH[to] > REACH[row.visibility]) {
       const refusal = typesPublishRefusal(ctx.config.typesPublish ?? 'admins', person.siteRole, ctx.config.contentSameSite === true);

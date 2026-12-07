@@ -4,7 +4,7 @@
  * `suggestIns` / `suggestDel` mark.
  */
 import { type DOMOutputSpec, type Mark, type Node as PMNode, type NodeSpec, type MarkSpec, Schema } from 'prosemirror-model';
-import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, storedBlockStyle, TABLE_STYLES } from '@open-artifact/docs-core';
+import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
 import { isAllowedHref, normalizeHref } from '../selbar/link-url.ts';
 import type { EditorView } from 'prosemirror-view';
 import { MEDIA_ATTRS } from '../sync/page.ts';

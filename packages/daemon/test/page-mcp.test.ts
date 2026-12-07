@@ -9,10 +9,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, it } from 'node:test';
-import { ConnectorsHost } from '@open-artifact/server-sdk/connectors';
-import type { McpAskEvent, McpStreamEvent, PageMcpLibraryEvent, PageMcpToolResult } from '@open-artifact/protocol';
+import { ConnectorsHost } from '@openartifactsai/server-sdk/connectors';
+import type { McpAskEvent, McpStreamEvent, PageMcpLibraryEvent, PageMcpToolResult } from '@openartifactsai/protocol';
 import { GrantStore } from '../src/models/grants.ts';
-import { MCP_CONFIRM_INPUT_MAX_BYTES, MCP_PAGE_MAX_RUNNING, MCP_PAGE_MAX_WAITING, mcpConfirmArgumentsText } from '@open-artifact/protocol';
+import { MCP_CONFIRM_INPUT_MAX_BYTES, MCP_PAGE_MAX_RUNNING, MCP_PAGE_MAX_WAITING, mcpConfirmArgumentsText } from '@openartifactsai/protocol';
 import { readFileSync, existsSync } from 'node:fs';
 import { PageMcpService, mcpPublishCheck, type McpArtifact, type McpHostAdapter, type PageMcpOptions } from '../src/page-mcp.ts';
 

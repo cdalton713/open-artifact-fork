@@ -1,5 +1,5 @@
-import { ArtifactError, type SheetCapability } from '@open-artifact/runtime/capabilities';
-import type { JsonObject, SheetFrame, SheetReadRequest, SheetSendRequest, SnapshotFrame, WidgetRequest } from '@open-artifact/runtime/sheet-api';
+import { ArtifactError, type SheetCapability } from '@openartifactsai/runtime/capabilities';
+import type { JsonObject, SheetFrame, SheetReadRequest, SheetSendRequest, SnapshotFrame, WidgetRequest } from '@openartifactsai/runtime/sheet-api';
 
 /** One call to the server's `sheet` routes. */
 export type StoreCall =

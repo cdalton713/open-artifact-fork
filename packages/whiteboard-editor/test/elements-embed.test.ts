@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_HTML_STATE_CHARS } from '@open-artifact/whiteboard-core';
+import { MAX_HTML_STATE_CHARS } from '@openartifactsai/whiteboard-core';
 import {
   EMBED_CSP,
   EMBED_OWN_WRITES,
@@ -141,9 +141,9 @@ describe('createFloodGuard', () => {
 
 describe('board links', () => {
   it('opens artifacts in the Shell and web links as they are', () => {
-    assert.equal(artifactIdOf('open-artifact://artifact/art_abc1234567'), 'art_abc1234567');
+    assert.equal(artifactIdOf('open-artifacts://artifact/art_abc1234567'), 'art_abc1234567');
     assert.equal(artifactIdOf('https://example.com'), undefined);
-    assert.equal(boardLinkTarget('open-artifact://artifact/art_abc1234567', 'https://shell.test'), 'https://shell.test/a/art_abc1234567');
+    assert.equal(boardLinkTarget('open-artifacts://artifact/art_abc1234567', 'https://shell.test'), 'https://shell.test/a/art_abc1234567');
     assert.equal(boardLinkTarget('https://example.com/x'), 'https://example.com/x');
     assert.equal(boardLinkTarget('javascript:alert(1)'), undefined);
   });

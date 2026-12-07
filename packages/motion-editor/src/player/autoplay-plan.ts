@@ -4,7 +4,7 @@
  * it. Pure; `autoplay.ts` runs it.
  */
 
-import type { SceneState } from '@open-artifact/motion-stage';
+import type { SceneState } from '@openartifactsai/motion-stage';
 
 /** How far along a scene is: not made (or failed), made rough, made final. */
 export const BUILD_RANK: Readonly<Record<SceneState, number>> = { todo: 0, failed: 0, rough: 1, final: 2 };

@@ -7,7 +7,7 @@
  * screen); while the artboard plays it turns into Edit (Stop for a viewer).
  */
 
-import type { BoardEntry } from '@open-artifact/design-core';
+import type { BoardEntry } from '@openartifactsai/design-core';
 import type { ScaleOption } from '../services/export.ts';
 
 /** What the Play control is now: a menu, Edit, Stop, or none. */

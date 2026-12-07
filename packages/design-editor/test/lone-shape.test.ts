@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseTemplate, type HtmlElement } from '@open-artifact/dc';
+import { parseTemplate, type HtmlElement } from '@openartifactsai/dc';
 import { layerOf, loneGraphicOf, loneShapeName, loneShapeOf, paintTargetOf } from '../src/lib/lone-shape.ts';
 
 const svgOf = (html: string): HtmlElement => parseTemplate(html).elements.find((element) => element.tag === 'svg')!;

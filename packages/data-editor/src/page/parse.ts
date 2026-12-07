@@ -1,5 +1,5 @@
-import type { DashboardFile } from '@open-artifact/data-core';
-import { DASHBOARD_ENTRY_FILENAME, FIELD_ATTRIBUTE, SOURCE_ATTRIBUTE, WHERE_ATTRIBUTE } from '@open-artifact/data-core';
+import type { DashboardFile } from '@openartifactsai/data-core';
+import { DASHBOARD_ENTRY_FILENAME, FIELD_ATTRIBUTE, SOURCE_ATTRIBUTE, WHERE_ATTRIBUTE } from '@openartifactsai/data-core';
 import { DRAW_ATTRIBUTE } from './draw.ts';
 import { DERIVED_SOURCE_ATTRIBUTE } from './sources.ts';
 

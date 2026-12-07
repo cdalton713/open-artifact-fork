@@ -1,6 +1,6 @@
 // End-to-end test of a person's own type published to the product Worker (`packages/host-cloudflare`) under
 // `wrangler dev`, in Chrome: the catalog and the type's package in local D1 (in chunks), each artifact in its own
-// Durable Object, a real daemon (`open-artifact daemon run`, its own home, port and user types folder) linked to it.
+// Durable Object, a real daemon (`open-artifacts daemon run`, its own home, port and user types folder) linked to it.
 // The same flow as `e2e/host-types.test.mjs` on the Node site, with the synthetic fixture e2e/fixtures/site-type/team-poll.
 //
 // - The Link says types are taken (`hello.features.types`, `typesPublish`).
@@ -13,7 +13,7 @@
 // - The type's page (`/t/<id>`, the site runs pages): for its publisher (its SKILL.md as text, the install command,
 //   who sees it), for a second account per visibility (private: the unknown-id answer; site; link), signed out (a link
 //   type shows, a publisher named by an email address is not named; anything else is sent to sign in); the package's
-//   HEAD and GET with the package's length; the home page's Types tab; the site's MCP lists it with the third-party
+//   HEAD and GET with the package's length; the home page's Settings → Types; the site's MCP lists it with the third-party
 //   notice and makes an artifact of it that opens, and refuses a delisted one; `types install <site>/t/<id>` from a
 //   second home with no remote (the public package address).
 //
@@ -32,7 +32,7 @@ import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'site-type', 'team-poll');
 const UID = '0f6a3c1e-5b2d-4e8f-9a17-3c2b1d0e4f56';
 const TALLY_UID = '5d1e7a2b-8c3f-4a6e-b9d0-1f2e3a4b5c6d';
@@ -93,7 +93,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
       port: ctx.port,
       state: ctx.state,
       vars: { OA_APP_ORIGIN: ctx.app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${ctx.port}`, OA_SIGNING_KEYS: SIGNING_KEY, OA_OWNER_KEY: OWNER_KEY, OA_OAUTH_CLIENTS: JSON.stringify([{ client_id: 'e2e', client_name: 'E2E client', redirect_uris: [REDIRECT] }]) },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
     ctx.owner = await launch();
     ctx.guest = await launch();
@@ -119,8 +119,8 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const workspace = tmpDir('cf-types-agent');
     const userTypes = tmpDir('cf-types-types');
     const daemonPort = await freePort();
-    const env = { ...process.env, OPEN_ARTIFACT_HOME: daemonHome, OPEN_ARTIFACT_USER_TYPES: userTypes, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', OPEN_ARTIFACT_LINK_RESCAN_MS: '0', OPEN_ARTIFACT_LINK_RETRY_MS: '200', OPEN_ARTIFACT_HARNESS: 'cli', OPEN_ARTIFACT_SESSION: 'e2e-cf-types' };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_REMOTE_NAME', 'OPEN_ARTIFACT_PUBLISH', 'OPEN_ARTIFACT_PLUGIN_REMOTE', 'CLAUDECODE']) delete env[name];
+    const env = { ...process.env, OPEN_ARTIFACTS_HOME: daemonHome, OPEN_ARTIFACTS_USER_TYPES: userTypes, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0', OPEN_ARTIFACTS_LINK_RESCAN_MS: '0', OPEN_ARTIFACTS_LINK_RETRY_MS: '200', OPEN_ARTIFACTS_HARNESS: 'cli', OPEN_ARTIFACTS_SESSION: 'e2e-cf-types' };
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_PLUGIN_REMOTE', 'CLAUDECODE']) delete env[name];
     ctx.daemonLog = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(daemonPort)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     ctx.daemon.stdout.on('data', chunk => (ctx.daemonLog += chunk));
@@ -163,18 +163,18 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const remotes = JSON.parse(fs.readFileSync(path.join(daemonHome, 'remotes.json'), 'utf8')).remotes;
     const linkToken = Object.values(remotes)[0]?.accessToken;
     assert.ok(linkToken, 'the daemon keeps no Link token');
-    const hello = await (await fetch(`${app}/api/open-artifact.link.hello`, { headers: { authorization: `Bearer ${linkToken}` } })).json();
-    assert.deepEqual(hello.features, { pages: 1, types: 1 }, JSON.stringify(hello));
+    const hello = await (await fetch(`${app}/api/open-artifacts.link.hello`, { headers: { authorization: `Bearer ${linkToken}` } })).json();
+    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 }, JSON.stringify(hello));
     assert.equal(hello.typesPublish, 'admins', JSON.stringify(hello));
 
     // 3. The owner's own type, and an artifact of it the agent makes; not on the site yet: refused.
     placeType(userTypes, 'team-poll');
-    const made = await artifactTool({ action: 'publish', type_url: 'open-artifact://type/team-poll', title: 'Lunch poll', open: 'never' });
+    const made = await artifactTool({ action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Lunch poll', open: 'never' });
     const id = /art_[0-9a-z]+/.exec(made.url)?.[0];
     assert.ok(id, JSON.stringify(made));
     const refused = await cli(['publish', id]);
     assert.notEqual(refused.code, 0, refused.stdout);
-    assert.match(refused.stderr, /open-artifact types publish team-poll --remote cloud/);
+    assert.match(refused.stderr, /open-artifacts types publish team-poll --remote cloud/);
     assert.match(refused.stderr, /--with-type/);
 
     // 4. The person publishes the type (its package whole in D1), then the artifact.
@@ -204,7 +204,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const ownerHost = new URL(href).host;
 
     // 6. A second person by the viewer link: their own page host; the type's db rules let them vote, not ask.
-    const share = async body => page.evaluate(`fetch('/api/open-artifact.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
+    const share = async body => page.evaluate(`fetch('/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
     const view = await share({ access: 'link', links: { viewer: true } });
     assert.ok(view.links?.viewer?.url, JSON.stringify(view));
     const join = await guest.load(view.links.viewer.url, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -263,21 +263,21 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.equal(await inPage(again, 'document.body.dataset.version'), '1.1.0');
     await again.close();
     // A new artifact of it is refused until the type is published again.
-    const later = await artifactTool({ action: 'publish', type_url: 'open-artifact://type/team-poll', title: 'Later poll', open: 'never' });
+    const later = await artifactTool({ action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Later poll', open: 'never' });
     const laterId = /art_[0-9a-z]+/.exec(later.url)?.[0];
     const laterOut = await cli(['publish', laterId]);
     assert.notEqual(laterOut.code, 0);
     assert.match(laterOut.stderr, /unpublished/);
   });
 
-  it('shows a type\'s page per visibility and signed out, the Types tab, streams its package, offers it in the site\'s MCP, and installs it with no remote', T, async () => {
+  it('shows a type\'s page per visibility and signed out, Settings → Types, streams its package, offers it in the site\'s MCP, and installs it with no remote', T, async () => {
     // Builds on the test above: its site, the owner's Chrome and computer (ctx.cli, ctx.userTypes); team-poll is delisted.
     assert.ok(ctx.cli && ctx.userTypes, 'runs after the test above');
     const { owner, app, cli } = ctx;
     const wrangler = () => ctx.server.log().slice(-2500);
     const nav = { accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
     const pageUrl = `${app}/t/team-tally`;
-    const detailOf = (id, cookie) => fetch(`${app}/api/open-artifact.type?id=${id}`, { headers: cookie ? { cookie } : {}, redirect: 'manual' });
+    const detailOf = (id, cookie) => fetch(`${app}/api/open-artifacts.type?id=${id}`, { headers: cookie ? { cookie } : {}, redirect: 'manual' });
     const pageOf = (id, cookie) => fetch(`${app}/t/${id}`, { headers: { ...nav, ...(cookie ? { cookie } : {}) }, redirect: 'manual' });
 
     // 1. A second type of the owner's, private (the default). 4 MiB of text that hardly compresses: its package is in
@@ -295,7 +295,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     // 2. Its publisher's page: their name, the install command, its SKILL.md as text, who sees it.
     const tp = await owner.load(pageUrl, { ready: "document.querySelector('[data-type-page=team-tally]')", ignore: IGNORE });
     assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-publisher]').textContent"), ownerRow.name);
-    assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), `open-artifact types install ${pageUrl}`);
+    assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), `open-artifacts types install ${pageUrl}`);
     assert.match(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').textContent"), /name: team-tally/, 'its SKILL.md, as text');
     assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').children.length"), 0, 'drawn as text, not HTML');
     assert.ok(await tp.evaluate("!!document.querySelector('[data-site-type-manage]')"), 'its publisher manages it here');
@@ -310,7 +310,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const later = new Date(Date.now() + 86400_000).toISOString();
     d1(ctx.state, `INSERT INTO users (id, name, email, email_verified, site_role, created_at) VALUES (${[bob.id, 'Bob Member', 'bob@example.com', 1, 'member', now].map(sqlValue).join(', ')}); INSERT INTO sessions (id_hash, user_id, created_at, seen_at, expires_at) VALUES (${[tokenHash(bob.token), bob.id, now, now, later].map(sqlValue).join(', ')});`);
     const bobCookie = `oa_session=${bob.token}`;
-    const listedTo = async cookie => (await (await fetch(`${app}/api/open-artifact.types`, { headers: { cookie } })).json()).types.map(t => t.id);
+    const listedTo = async cookie => (await (await fetch(`${app}/api/open-artifacts.types`, { headers: { cookie } })).json()).types.map(t => t.id);
 
     // Private: Bob gets the answer an unknown id gets; signed out, both are sent to sign in.
     const [hidden, unknown] = [await detailOf('team-tally', bobCookie), await detailOf('nope-kit', bobCookie)];
@@ -349,7 +349,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     d1(ctx.state, `UPDATE users SET name = 'owner@example.com' WHERE id = ${sqlValue(ownerRow.id)}`);
     assert.equal((await (await detailOf('team-tally')).json()).publisher.name, null);
     assert.equal((await (await detailOf('team-tally', bobCookie)).json()).publisher.name, 'owner@example.com');
-    const publisherHeader = async cookie => (await fetch(`${app}/api/open-artifact.types.package?id=team-tally`, { method: 'HEAD', headers: cookie ? { cookie } : {} })).headers.get('x-open-artifact-type-publisher');
+    const publisherHeader = async cookie => (await fetch(`${app}/api/open-artifacts.types.package?id=team-tally`, { method: 'HEAD', headers: cookie ? { cookie } : {} })).headers.get('x-open-artifacts-type-publisher');
     assert.equal(await publisherHeader(), null, "the package names no email address to someone signed out");
     assert.equal(await publisherHeader(bobCookie), encodeURIComponent('owner@example.com'));
     d1(ctx.state, `UPDATE users SET name = ${sqlValue(ownerRow.name)} WHERE id = ${sqlValue(ownerRow.id)}`);
@@ -358,7 +358,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     // 4. The package, signed out: HEAD and GET with its length; GET the whole package, its sha256 the catalog's.
     const stored = d1(ctx.state, `SELECT bytes, sha256 FROM types WHERE uid = '${TALLY_UID}'`)[0];
     assert.ok(d1(ctx.state, `SELECT COUNT(*) AS n FROM type_package_chunks WHERE uid = '${TALLY_UID}'`)[0].n >= 3, 'the package is in several rows');
-    const pkgUrl = `${app}/api/open-artifact.types.package?id=team-tally`;
+    const pkgUrl = `${app}/api/open-artifacts.types.package?id=team-tally`;
     const head = await fetch(pkgUrl, { method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(head.headers.get('content-length'), String(stored.bytes), 'HEAD says its length');
@@ -371,9 +371,11 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.equal(body.byteLength, stored.bytes);
     assert.equal(createHash('sha256').update(body).digest('hex'), stored.sha256);
 
-    // 5. The home page's Types tab lists the owner's types, each a link to its page; a delisted one marked.
-    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-home-site-types]')", ignore: IGNORE });
-    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'the Types tab lists team-tally');
+    // 5. The home page's Settings → Types (`/#types`, the older address) lists the owner's types, each a link to its
+    // page; a delisted one marked.
+    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-settings-section=types] [data-home-site-types]')", ignore: IGNORE });
+    assert.equal(await tab.evaluate('location.hash'), '#settings/types');
+    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'Settings → Types lists team-tally');
     assert.ok(await tab.evaluate("!!document.querySelector('[data-site-type=team-poll]')"), 'its publisher sees a delisted one');
     await tab.close();
 
@@ -418,7 +420,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.equal(tally.published_by, ownerRow.name);
     assert.ok(tally.third_party_notice, JSON.stringify(tally));
     assert.ok(!listed.some(t => t.id === 'team-poll'), 'a delisted type is not offered');
-    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/team-tally', title: 'Tally by MCP' });
+    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/team-tally', title: 'Tally by MCP' });
     assert.equal(made.isError, false, made.text);
     const created = JSON.parse(made.text);
     assert.match(created.instructions, /SKILL\.md \(team-tally 1\.0\.0\), the publisher's text\.\n\n---\n\n# Team poll/, 'its SKILL.md (kept on the site), after the notice that it is the publisher\'s');
@@ -429,13 +431,13 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     assert.ok(await ready(opened), `the MCP-made artifact did not start:\n${wrangler()}`);
     assert.equal(await inPage(opened, 'document.body.dataset.version'), '1.0.0');
     await opened.close();
-    const refused = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/team-poll', title: 'Later' });
+    const refused = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Later' });
     assert.match(refused.text, /unpublished/, refused.text);
 
     // 7. A second home with no remote: the type installs from the page's address, by the public package address.
     const home2 = tmpDir('cf-types-home2');
-    const env2 = { ...process.env, OPEN_ARTIFACT_HOME: home2, OPEN_ARTIFACT_USER_TYPES: path.join(home2, 'own-types'), OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_HARNESS: 'cli' };
-    for (const name of ['OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_REMOTE_NAME', 'OPEN_ARTIFACT_SESSION', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']) delete env2[name];
+    const env2 = { ...process.env, OPEN_ARTIFACTS_HOME: home2, OPEN_ARTIFACTS_USER_TYPES: path.join(home2, 'own-types'), OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_HARNESS: 'cli' };
+    for (const name of ['OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_SESSION', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']) delete env2[name];
     const cli2 = args =>
       new Promise(resolve => {
         const child = spawn(process.execPath, [CLI, ...args], { env: env2, cwd: home2, stdio: ['ignore', 'pipe', 'pipe'] });

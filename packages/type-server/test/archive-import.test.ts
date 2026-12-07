@@ -16,7 +16,7 @@ import { contentDirOf, TYPES, type TypeName } from '../src/types.ts';
 let dir: string;
 
 before(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'open-artifact-import-'));
+  dir = await mkdtemp(join(tmpdir(), 'open-artifacts-import-'));
 });
 
 after(async () => {

@@ -3,7 +3,7 @@
  * `ctx.modelRegistry.streamSimple`, with the auth Pi already has: it is not a turn of the session, so it reads and
  * writes no session history, Pi runs none of its tools, and page tools come back to the daemon as `toolCalls`.
  */
-import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@open-artifact/harness-kit';
+import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@openartifactsai/harness-kit';
 import type { PiAssistantMessage, PiContext, PiEventStream, PiLlmContext, PiMessage, PiModel, PiStreamOptions, PiTextContent, PiImageContent, PiToolCall } from './pi.ts';
 
 /** An error the kit answers as a refusal with this code. */

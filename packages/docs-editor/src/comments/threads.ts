@@ -1,5 +1,5 @@
 /** Reading threads: links to them, whose messages are the viewer's, and threads that are a single reaction. */
-import type { CommentAuthor, CommentMessage, CommentReaction, CommentThread } from '@open-artifact/runtime';
+import type { CommentAuthor, CommentMessage, CommentReaction, CommentThread } from '@openartifactsai/runtime';
 import { mentionsIn } from './mentions.ts';
 import type { CommentFilter } from './store.ts';
 

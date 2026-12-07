@@ -1,4 +1,4 @@
-import { RETOUCH_PARTS_MANY as MANY, RETOUCH_PARTS_NAMES as NAMES } from '@open-artifact/motion-core';
+import { RETOUCH_PARTS_MANY as MANY, RETOUCH_PARTS_NAMES as NAMES } from '@openartifactsai/motion-core';
 import { isPart, kidsOf, saidOf } from '../layers/parts.ts';
 import type { ReadMemo } from './entry.ts';
 

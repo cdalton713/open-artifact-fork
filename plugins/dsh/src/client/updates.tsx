@@ -1,11 +1,11 @@
 /**
- * Updating dsh-open-artifact from inside the app: the browser half (src/server/updates.ts asks the registry).
+ * Updating dsh-open-artifacts from inside the app: the browser half (src/server/updates.ts asks the registry).
  *
  * A new release never interrupts anyone: nothing is drawn over the app. Three places say so, and they start the same run:
  *
- *   - a mark on the Open Artifact entry in the left sidebar ({@link UpdateMark}): a small label on a wide row, a dot on the
+ *   - a mark on the Open Artifacts entry in the left sidebar ({@link UpdateMark}): a small label on a wide row, a dot on the
  *     collapsed rail. It also says that a run is on, failed or wants a restart, wherever the person has gone;
- *   - a panel at the top of the Open Artifact page (`UpdatePanel` of `@open-artifact/library-page`, drawing
+ *   - a panel at the top of the Open Artifacts page (`UpdatePanel` of `@openartifactsai/library-page`, drawing
  *     {@link pageUpdates}): the versions, what the new one brings (its release notes), Update, Later, and how the run
  *     is going. Later folds it to one line and takes the mark away, until a newer version comes;
  *   - an Update button and a tag on the plugin's page in Plugins (`plugins.detail.actions`, `plugins.detail.badge`),
@@ -20,7 +20,7 @@
  * page stays, but this half can be replaced under the run once the install changes lib/client.js, so the run's state
  * lives in a hub on `globalThis`, and the half that follows draws the same panel.
  */
-import { Action, injectStyles, UPDATE_CSS } from '@open-artifact/library-page';
+import { Action, injectStyles, UPDATE_CSS } from '@openartifactsai/library-page';
 import { type ComponentType, type ReactNode, useSyncExternalStore } from 'react';
 import type { PluginUpdate } from '../shared/routes.ts';
 import {
@@ -40,7 +40,7 @@ import {
   type PluginManagerRemote,
 } from './update-state.ts';
 
-const SLOT_ID = 'open-artifact.update';
+const SLOT_ID = 'open-artifacts.update';
 const useUpdates = () => useSyncExternalStore(subscribe, updateState);
 
 /** The sidebar mark's CSS; the panel's and the tag's are the page's (`UPDATE_CSS`). */
@@ -61,7 +61,7 @@ export function UpdateMark({ wide, children }: { wide: boolean; children: ReactN
     return (
       <>
         {children}
-        <span className="oau-mark-pill" data-testid="open-artifact-update-mark" data-mark={mark}>
+        <span className="oau-mark-pill" data-testid="open-artifacts-update-mark" data-mark={mark}>
           {translate(mark)}
         </span>
       </>
@@ -70,7 +70,7 @@ export function UpdateMark({ wide, children }: { wide: boolean; children: ReactN
   return (
     <span className="oau-rail-icon">
       {children}
-      <span className="oau-mark-dot" data-testid="open-artifact-update-mark" data-mark={mark} />
+      <span className="oau-mark-dot" data-testid="open-artifacts-update-mark" data-mark={mark} />
     </span>
   );
 }

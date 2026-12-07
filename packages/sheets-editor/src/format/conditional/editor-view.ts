@@ -11,7 +11,7 @@ import type {
   Stop,
   Test,
   TestedCell,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { columnLetters } from '../../model/a1-references.ts';
 import { describeRule, areasOfRuleRanges, tableColumnNameOf } from './descriptions.ts';
 import {

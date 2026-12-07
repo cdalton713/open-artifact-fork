@@ -29,7 +29,7 @@ import type {
   TablesOfSheetAnswer,
   ValueContents,
   ValuesOfFilteredColumnAnswer,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { EditRefusedOnPage, PageState } from '../state/initial-state.ts';
 import type { PageEvent, PivotTableAsked } from '../state/event-reducer.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';

@@ -1,4 +1,4 @@
-import type { Color, SheetId } from '@open-artifact/sheets-core';
+import type { Color, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type { LineSizes } from '../model/line-sizes.ts';
 import type { WholeCellFormat } from '../model/cell-format.ts';

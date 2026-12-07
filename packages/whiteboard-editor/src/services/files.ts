@@ -19,9 +19,9 @@
  * opens for them (`collab/attached-files.ts`); a mixed drop does both.
  */
 
-import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage } from '@open-artifact/editor-kit/video-shrink';
-import { toast } from '@open-artifact/ui';
-import { MAX_ELEMENT_SIZE, createElementId, wouldExceedElementLimit, type ElementId, type ImageElement } from '@open-artifact/whiteboard-core';
+import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage } from '@openartifactsai/editor-kit/video-shrink';
+import { toast } from '@openartifactsai/ui';
+import { MAX_ELEMENT_SIZE, createElementId, wouldExceedElementLimit, type ElementId, type ImageElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import {
   fileMimeType,

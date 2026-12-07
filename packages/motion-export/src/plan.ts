@@ -1,4 +1,4 @@
-import { EXPORT_SETTINGS, GIF_SETTINGS } from '@open-artifact/motion-core';
+import { EXPORT_SETTINGS, GIF_SETTINGS } from '@openartifactsai/motion-core';
 import type { FilmFacts } from './frame-source.ts';
 import { BYTES_PER_MEBIBYTE } from './errors.ts';
 import type { ExportDimensions, FramePlan } from './types.ts';

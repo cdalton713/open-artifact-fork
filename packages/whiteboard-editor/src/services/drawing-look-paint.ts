@@ -4,7 +4,7 @@
  * look on an offscreen canvas and encode it as PNG.
  */
 
-import { drawingPaintPlan, type ColorScheme } from '@open-artifact/whiteboard-core';
+import { drawingPaintPlan, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { parseRestylableDrawnSvg } from '../export/drawn-svg.ts';
 import type { RasterLook } from '../lib/drawing-looks.ts';
 import { canvasReadsBackFaithfully, paintDrawingLook, planPaintsAnything } from '../lib/look-raster.ts';

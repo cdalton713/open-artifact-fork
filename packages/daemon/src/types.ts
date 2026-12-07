@@ -20,6 +20,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DECLARATION_LINE,
+  adoptLegacyManifest,
   TYPE_ID,
   entryLocation,
   isLoopbackHost,
@@ -30,13 +31,13 @@ import {
   type ManifestHostHints,
   type ManifestI18n,
   type ManifestTemplate,
-  type OpenArtifactSettings,
+  type OpenArtifactsSettings,
   type ResolvedEntry,
   type TypeLocation,
   type TypeRuntime,
   type TypeScope,
   BUILTIN_TYPE_IDS,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { files, readJson } from './paths.ts';
 
 /** Type ids the built-in root may provide in this release (kept in the protocol: a site refuses them too). */
@@ -46,10 +47,10 @@ export { BUILTIN_TYPE_IDS };
  * Why a page artifact is not published to this site: the site does not run pages (its Link `hello` has no
  * `features.pages`: an older site, or one in single-origin mode).
  */
-export const PAGE_NO_SITE = 'This site does not run page artifacts (it is older than this Open Artifact, or it serves everything on one origin): a page artifact stays on this computer for now.';
+export const PAGE_NO_SITE = 'This site does not run page artifacts (it is older than this Open Artifacts, or it serves everything on one origin): a page artifact stays on this computer for now.';
 
-/** True for a page type (`openArtifact.style: "page"`): its artifacts are free pages run by frame-host in page mode. */
-export const isPageType = (type: Pick<TypeInfo, 'openArtifact'> | null | undefined): boolean => type?.openArtifact?.style === 'page';
+/** True for a page type (`openArtifacts.style: "page"`): its artifacts are free pages run by frame-host in page mode. */
+export const isPageType = (type: Pick<TypeInfo, 'openArtifacts'> | null | undefined): boolean => type?.openArtifacts?.style === 'page';
 
 /**
  * Why an artifact of a custom type no site runs is not published to one: a site runs only the custom types whose
@@ -58,13 +59,13 @@ export const isPageType = (type: Pick<TypeInfo, 'openArtifact'> | null | undefin
 export const CUSTOM_NO_SITE = 'A site runs only the custom types whose pages are served as they are (an index.html with a // artifact.json declaration, no entry of its own, not a page type): an artifact of this type stays on this computer.';
 
 /** True for the built-in `page` type: a site whose Link `hello` says `features.pages` runs its artifacts. */
-export const isBuiltinPage = (type: Pick<TypeInfo, 'id' | 'openArtifact' | 'scope'> | null | undefined): boolean => !!type && type.scope === 'builtin' && type.id === 'page' && isPageType(type);
+export const isBuiltinPage = (type: Pick<TypeInfo, 'id' | 'openArtifacts' | 'scope'> | null | undefined): boolean => !!type && type.scope === 'builtin' && type.id === 'page' && isPageType(type);
 
 /**
- * True for a custom type a site can run once it is published there (`open-artifact types publish`): frame-host runs
+ * True for a custom type a site can run once it is published there (`open-artifacts types publish`): frame-host runs
  * its own `index.html` (runtime `frame`, so no manifest `entry`), and it is not a page type.
  */
-export const isSiteKindType = (type: Pick<TypeInfo, 'openArtifact' | 'runtime' | 'scope'> | null | undefined): boolean =>
+export const isSiteKindType = (type: Pick<TypeInfo, 'openArtifacts' | 'runtime' | 'scope'> | null | undefined): boolean =>
   !!type && type.scope !== 'builtin' && type.runtime === 'frame' && !isPageType(type);
 
 /**
@@ -73,7 +74,7 @@ export const isSiteKindType = (type: Pick<TypeInfo, 'openArtifact' | 'runtime' |
  * ({@link isSiteKindType}) goes to a site that has it in its catalog (the publish asks the site); a custom page or
  * static type stays.
  */
-export function siteRefusal(type: Pick<TypeInfo, 'id' | 'openArtifact' | 'runtime' | 'scope'> | null | undefined): string | null {
+export function siteRefusal(type: Pick<TypeInfo, 'id' | 'openArtifacts' | 'runtime' | 'scope'> | null | undefined): string | null {
   if (!type || type.scope === 'builtin' || isSiteKindType(type)) return null;
   // A page type and a static one: their pages are not ones a site serves. (A type with an entry of its own is the
   // site's to answer: one it runs under the same id, or a refusal.)
@@ -82,7 +83,7 @@ export function siteRefusal(type: Pick<TypeInfo, 'id' | 'openArtifact' | 'runtim
 }
 
 /**
- * Why this type may not be published to a site's catalog (`open-artifact types publish`), or `null`. Only a type of
+ * Why this type may not be published to a site's catalog (`open-artifacts types publish`), or `null`. Only a type of
  * this computer's own: a user type, one of an extra root, or one of a trusted project. An installed type is someone
  * else's package (its uid is theirs): its author publishes it, and a site that has it already runs its artifacts.
  */
@@ -91,18 +92,18 @@ export function typePublishRefusal(type: TypeInfo): string | null {
   if (type.scope === 'installed') {
     return `${type.id} is an installed type (someone else's package, uid ${type.uid ?? 'none'}): only its author publishes it to a site. Once a site has it (the same uid), artifacts of it publish there as they are.`;
   }
-  if (type.scope === 'project' && !type.trusted) return `${type.id} is a type of a project this computer does not trust yet: trust the project first (open-artifact types trust <its folder>).`;
+  if (type.scope === 'project' && !type.trusted) return `${type.id} is a type of a project this computer does not trust yet: trust the project first (open-artifacts types trust <its folder>).`;
   if (!isSiteKindType(type)) return `${type.id}: ${CUSTOM_NO_SITE.replace(': an artifact of this type stays on this computer.', '.')}`;
   if (!type.uid) return `${type.id} has no uid in its artifact-type.json: a site tells types apart by it.`;
   return null;
 }
 
 /**
- * The built-in type root: `$OPEN_ARTIFACT_BUILTIN_TYPES`, else the repository's
+ * The built-in type root: `$OPEN_ARTIFACTS_BUILTIN_TYPES`, else the repository's
  * `artifact-types/` folder resolved from this module's location.
  */
 export function defaultBuiltinTypesDir(): string {
-  return process.env.OPEN_ARTIFACT_BUILTIN_TYPES || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'artifact-types');
+  return process.env.OPEN_ARTIFACTS_BUILTIN_TYPES || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'artifact-types');
 }
 
 /** One type root. */
@@ -132,7 +133,7 @@ export interface TypeInfo {
    * root; frame-host (runtime `frame`) and static files are the daemon's own, and run for any root.
    */
   ownCode: boolean;
-  /** The `https://` origins its page may reach (`openArtifact.network`); enforced for installed types only. */
+  /** The `https://` origins its page may reach (`openArtifacts.network`); enforced for installed types only. */
   network: string[];
   name: string;
   title: string;
@@ -159,15 +160,15 @@ export interface TypeInfo {
   dependencies: string[];
   detect: string[];
   titleFrom: string | null;
-  /** Document store the type keeps, from `openArtifact.store`. */
+  /** Document store the type keeps, from `openArtifacts.store`. */
   store: string | null;
-  /** Formats the page exports, from `openArtifact.exports`. */
+  /** Formats the page exports, from `openArtifacts.exports`. */
   exports: string[];
-  /** Types whose artifacts this one builds on, from `openArtifact.uses`. */
+  /** Types whose artifacts this one builds on, from `openArtifacts.uses`. */
   uses: string[];
-  /** When an agent may offer the type unasked, from `openArtifact.offer`. */
+  /** When an agent may offer the type unasked, from `openArtifacts.offer`. */
   offer: string | null;
-  openArtifact: ManifestHostHints;
+  openArtifacts: ManifestHostHints;
   problems: string[];
 }
 
@@ -268,8 +269,8 @@ export function entryOf(
     problems.push('entry needs a url or start.');
     return { entry: null, runtime: 'url' };
   }
-  // A page type (`openArtifact.style: "page"`): no index.html of its own; frame-host runs each artifact's own one.
-  const page = manifest.openArtifact?.style === 'page';
+  // A page type (`openArtifacts.style: "page"`): no index.html of its own; frame-host runs each artifact's own one.
+  const page = manifest.openArtifacts?.style === 'page';
   if (page || (hasIndex && hasInlineDeclaration(dir))) {
     const bin = frameHostBin();
     if (!bin) {
@@ -299,13 +300,13 @@ export function hasInlineDeclaration(dir: string): boolean {
 }
 
 /**
- * frame-host's entry script, or `null`: `OPEN_ARTIFACT_FRAME_HOST`; next to this file
- * (`frame-host/frame-host.mjs`: the DSH plugin's vendor/ holds open-artifact.mjs and
+ * frame-host's entry script, or `null`: `OPEN_ARTIFACTS_FRAME_HOST`; next to this file
+ * (`frame-host/frame-host.mjs`: the DSH plugin's vendor/ holds open-artifacts.mjs and
  * frame-host/ side by side); then, in the repository, the source bin when
  * the daemon itself runs from source, else the bundle in dist/daemon/.
  */
 export function frameHostBin(): string | null {
-  if (process.env.OPEN_ARTIFACT_FRAME_HOST) return resolve(process.env.OPEN_ARTIFACT_FRAME_HOST);
+  if (process.env.OPEN_ARTIFACTS_FRAME_HOST) return resolve(process.env.OPEN_ARTIFACTS_FRAME_HOST);
   const self = fileURLToPath(import.meta.url);
   const here = dirname(self);
   const source = resolve(here, '..', '..', 'server-sdk', 'bin', 'frame-host.ts');
@@ -339,7 +340,8 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
   const read = hasManifest ? readJson<ArtifactTypeManifest | null>(manifestFile, null) : {};
   const problems: string[] = [];
   if (hasManifest && (!read || typeof read !== 'object')) problems.push('artifact-type.json is not valid JSON.');
-  const m: ArtifactTypeManifest = read && typeof read === 'object' ? read : {};
+  // A type written before the rename has its hints under `openArtifact`: read as `openArtifacts`.
+  const m: ArtifactTypeManifest = read && typeof read === 'object' ? adoptLegacyManifest(read) : {};
   const skillName = m.skill === false ? null : typeof m.skill === 'string' ? m.skill : 'SKILL.md';
   const skillFile = skillName ? resolve(dir, skillName) : null;
   let skillText: string | null = null;
@@ -388,11 +390,11 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     dependencies: Array.isArray(m.dependencies) ? m.dependencies.map(String) : [],
     detect: Array.isArray(m.detect) ? m.detect.map(String) : [],
     titleFrom: str(m.titleFrom),
-    store: str(m.openArtifact?.store),
-    exports: Array.isArray(m.openArtifact?.exports) ? m.openArtifact.exports.filter((f): f is string => typeof f === 'string' && !!f.trim()).map((f) => f.trim().toLowerCase()).slice(0, 20) : [],
-    uses: Array.isArray(m.openArtifact?.uses) ? [...new Set(m.openArtifact.uses.filter((t): t is string => typeof t === 'string' && TYPE_ID.test(t.trim())).map((t) => t.trim()))].slice(0, 10) : [],
-    offer: str(m.openArtifact?.offer),
-    openArtifact: m.openArtifact && typeof m.openArtifact === 'object' ? m.openArtifact : {},
+    store: str(m.openArtifacts?.store),
+    exports: Array.isArray(m.openArtifacts?.exports) ? m.openArtifacts.exports.filter((f): f is string => typeof f === 'string' && !!f.trim()).map((f) => f.trim().toLowerCase()).slice(0, 20) : [],
+    uses: Array.isArray(m.openArtifacts?.uses) ? [...new Set(m.openArtifacts.uses.filter((t): t is string => typeof t === 'string' && TYPE_ID.test(t.trim())).map((t) => t.trim()))].slice(0, 10) : [],
+    offer: str(m.openArtifacts?.offer),
+    openArtifacts: m.openArtifacts && typeof m.openArtifacts === 'object' ? m.openArtifacts : {},
     problems,
   };
 }
@@ -435,19 +437,19 @@ export function skillBody(type: TypeInfo | null | undefined): string | null {
 export interface TypeRegistryOptions {
   /** The built-in root; `null` turns it off. Default {@link defaultBuiltinTypesDir}. */
   builtinDir?: string | null;
-  /** The installed root; `null` turns it off. Default `files.installedTypes()` (`$OPEN_ARTIFACT_INSTALLED_TYPES`). */
+  /** The installed root; `null` turns it off. Default `files.installedTypes()` (`$OPEN_ARTIFACTS_INSTALLED_TYPES`). */
   installedDir?: string | null;
 }
 
 /** Reads the type roots and watches them. Emits `changed` (debounced) when a root changes. */
 export class TypeRegistry extends EventEmitter<{ changed: [] }> {
-  private readonly settings: () => OpenArtifactSettings;
+  private readonly settings: () => OpenArtifactsSettings;
   private readonly builtinDir: string | null;
   private readonly installedDir: (() => string) | null;
   private readonly watchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(settings: () => OpenArtifactSettings, options: TypeRegistryOptions = {}) {
+  constructor(settings: () => OpenArtifactsSettings, options: TypeRegistryOptions = {}) {
     super();
     this.settings = settings;
     this.builtinDir = options.builtinDir === undefined ? defaultBuiltinTypesDir() : options.builtinDir;
@@ -461,7 +463,7 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
     const roots: TypeRoot[] = [];
     if (workspace) {
       const project = resolve(workspace, s.typeRoots.project);
-      const trusted = process.env.OPEN_ARTIFACT_TRUST_PROJECTS === '1' || (s.trustedProjects ?? []).map((p) => resolve(p)).includes(resolve(workspace));
+      const trusted = process.env.OPEN_ARTIFACTS_TRUST_PROJECTS === '1' || (s.trustedProjects ?? []).map((p) => resolve(p)).includes(resolve(workspace));
       roots.push({ root: project, scope: 'project', trusted });
     }
     roots.push({ root: resolve(s.typeRoots.user), scope: 'user', trusted: true });

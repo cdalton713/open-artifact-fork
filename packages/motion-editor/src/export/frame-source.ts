@@ -3,8 +3,8 @@
  * and the stage lent for the length of an export (playback paused, no new film loaded until it is given back).
  */
 
-import { DEFAULT_VIDEO_TITLE, EXPORT_SETTINGS } from '@open-artifact/motion-core';
-import type { FilmFacts, FrameSource, StageFrame } from '@open-artifact/motion-export';
+import { DEFAULT_VIDEO_TITLE, EXPORT_SETTINGS } from '@openartifactsai/motion-core';
+import type { FilmFacts, FrameSource, StageFrame } from '@openartifactsai/motion-export';
 import { pause } from '../engine/actions.ts';
 import type { FilmEngine } from '../engine/film-engine.ts';
 import { StageFrameError, StageGoneError } from '../engine/frame-errors.ts';

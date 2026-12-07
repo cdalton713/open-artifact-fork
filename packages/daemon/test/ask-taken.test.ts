@@ -8,7 +8,7 @@ import { tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactUrl, taskMessage, type DaemonState, type LibraryEvent, type SessionRef } from '@open-artifact/protocol';
+import { artifactUrl, taskMessage, type DaemonState, type LibraryEvent, type SessionRef } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { Inbox } from '../src/inbox.ts';
@@ -16,15 +16,15 @@ import { sessionKeyOf } from '../src/store.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const workspace = tempDir('open-artifact-taken-ws-');
+const workspace = tempDir('open-artifacts-taken-ws-');
 let n = 0;
 const events: LibraryEvent[] = [];
 const stop = new AbortController();
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
-  const response = await fetch(`${state.url}/api/open-artifact.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
+  const response = await fetch(`${state.url}/api/open-artifacts.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
   assert.equal(response.status, 200);
   void (async () => {
     const decoder = new TextDecoder();
@@ -55,7 +55,7 @@ after(async () => {
 async function waiting(name: string): Promise<{ id: string; owner: SessionRef }> {
   const owner: SessionRef = { harness: 'away-app', session: name, workspace };
   const record = daemon.store.create({ root: join(workspace, `t-${++n}`), type: 'design', owner, title: `Taken ${n}` });
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.ask`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify({ id: record.id, text: 'Make it bigger' }),
@@ -128,7 +128,7 @@ test('what an adapter took and put back with inbox.return waits again: wake/stat
 /** An artifact no session owns, and one request from its page that waits in the unowned inbox. */
 async function unowned(): Promise<string> {
   const record = daemon.store.create({ root: join(workspace, `t-${++n}`), type: 'design', title: `Unowned ${n}` });
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.ask`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify({ id: record.id, text: 'Make the title shorter' }),
@@ -141,7 +141,7 @@ async function unowned(): Promise<string> {
 
 /** The person hands the artifact to the session `key` from the Ask pane. */
 async function assign(id: string, key: string): Promise<void> {
-  const response = await fetch(`${state.url}/api/open-artifact.artifacts.assign`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.artifacts.assign`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
     body: JSON.stringify({ id, session: key }),

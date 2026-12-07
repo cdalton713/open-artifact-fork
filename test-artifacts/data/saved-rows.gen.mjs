@@ -31,7 +31,7 @@ const script = `document.getElementById('note-form').addEventListener('submit', 
   const form = event.currentTarget;
   const status = document.getElementById('save-status');
   try {
-    const db = await openartifact.use('db');
+    const db = await openartifacts.use('db');
     await db.add('data/team/notes', { note: form.elements.note.value });
     form.reset();
     status.textContent = 'Note saved';

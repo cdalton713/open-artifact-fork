@@ -1,7 +1,7 @@
 /** Keyboard shortcuts of the page. */
 
-import { isApplePlatform, isTextField } from '@open-artifact/editor-kit';
-import { shortcutLetter } from '@open-artifact/ui';
+import { isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
+import { shortcutLetter } from '@openartifactsai/ui';
 import { useFiles } from '../state/files.ts';
 import { useView } from '../state/view.ts';
 import { flush } from '../services/sync.ts';

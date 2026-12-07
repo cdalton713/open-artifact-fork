@@ -1,6 +1,6 @@
 /**
- * `open-artifact import <zip>` and the `artifacts.import` route: an artifact archive (what `artifact.archive` and a
- * type's `/__open-artifact/archive` write) made into an artifact of this computer.
+ * `open-artifacts import <zip>` and the `artifacts.import` route: an artifact archive (what `artifact.archive` and a
+ * type's `/__open-artifacts/archive` write) made into an artifact of this computer.
  *
  * The zip may come from anyone, so it is checked whole before a byte is written (`checkZip`: one top folder, plain
  * files, no `..`, absolute path, backslash, NUL or name given twice by case or Unicode form, the limits below on what it
@@ -13,8 +13,8 @@
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { OpenArtifactError } from '@open-artifact/protocol';
-import { archiveKeeps, checkZip, moveIntoPlace, unpackZip, unpackZipFile, ZipRefusal, type CheckedZipFile } from '@open-artifact/server-sdk/zip';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
+import { archiveKeeps, checkZip, moveIntoPlace, unpackZip, unpackZipFile, ZipRefusal, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
 import type { ListedType, TypeRegistry } from './types.ts';
 
 /** What an import takes: the zip's bytes (also the body cap of the route), its files, and what they unpack to. */
@@ -45,7 +45,7 @@ export interface ReadArchive {
   type: ListedType;
 }
 
-const bad = (message: string): OpenArtifactError => new OpenArtifactError('bad_archive', message);
+const bad = (message: string): OpenArtifactsError => new OpenArtifactsError('bad_archive', message);
 
 /**
  * Reads and checks an artifact archive, and finds the type that opens it: one with the uid its marker records (the
@@ -53,18 +53,18 @@ const bad = (message: string): OpenArtifactError => new OpenArtifactError('bad_a
  * visible type of its id.
  */
 export async function readArtifactArchive(bytes: Uint8Array, source: string, o: { registry: TypeRegistry; workspace?: string | null }): Promise<ReadArchive> {
-  if (bytes.byteLength > ARTIFACT_IMPORT_LIMITS.zipBytes) throw new OpenArtifactError('too_large', `${source} is larger than ${ARTIFACT_IMPORT_LIMITS.zipBytes} bytes.`, { status: 413 });
+  if (bytes.byteLength > ARTIFACT_IMPORT_LIMITS.zipBytes) throw new OpenArtifactsError('too_large', `${source} is larger than ${ARTIFACT_IMPORT_LIMITS.zipBytes} bytes.`, { status: 413 });
   let checked: ReturnType<typeof checkZip>;
   try {
     checked = checkZip(bytes, { noun: 'an artifact archive', maxFiles: ARTIFACT_IMPORT_LIMITS.files, maxBytes: ARTIFACT_IMPORT_LIMITS.totalBytes, maxFileBytes: ARTIFACT_IMPORT_LIMITS.fileBytes, folders: true });
   } catch (error) {
-    if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${source}: ${error.message}`, error.code === 'too_large' ? { status: 413 } : undefined);
+    if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', `${source}: ${error.message}`, error.code === 'too_large' ? { status: 413 } : undefined);
     throw error;
   }
   const kept = checked.files.find((f) => !archiveKeeps(f.path));
   if (kept) throw bad(`${source}: ${kept.path} is not something an artifact's archive carries, so this is not one.`);
   const markerFile = checked.files.find((f) => f.path === '.artifact.json');
-  if (!markerFile) throw new OpenArtifactError('bad_archive', `${source} has no .artifact.json in its folder ${checked.top}/: it is not an artifact's archive.`);
+  if (!markerFile) throw new OpenArtifactsError('bad_archive', `${source} has no .artifact.json in its folder ${checked.top}/: it is not an artifact's archive.`);
   let raw: Record<string, unknown>;
   try {
     const parsed = JSON.parse((await unpackZipFile(bytes, markerFile)).toString('utf8')) as unknown;
@@ -74,7 +74,7 @@ export async function readArtifactArchive(bytes: Uint8Array, source: string, o: 
     if (error instanceof ZipRefusal) throw bad(`${source}: ${error.message}`);
     throw bad(`${source}: its .artifact.json does not parse (${(error as Error).message}).`);
   }
-  if (typeof raw.type !== 'string' || !raw.type) throw new OpenArtifactError('bad_archive', `${source}: its .artifact.json names no type.`);
+  if (typeof raw.type !== 'string' || !raw.type) throw new OpenArtifactsError('bad_archive', `${source}: its .artifact.json names no type.`);
   const typeUid = typeof raw.typeUid === 'string' && raw.typeUid ? raw.typeUid : null;
   const marker: ArchiveMarker = { type: raw.type, typeUid, typeSource: typeUid && typeof raw.typeSource === 'string' ? raw.typeSource : null, raw };
   const visible = o.registry.list(o.workspace ?? null);
@@ -84,14 +84,14 @@ export async function readArtifactArchive(bytes: Uint8Array, source: string, o: 
   if (!type) {
     const from = marker.typeSource && marker.typeSource !== 'local' && marker.typeSource !== 'builtin' ? marker.typeSource : null;
     const address = from && /^https?:\/\//i.test(from) ? from : null;
-    throw new OpenArtifactError(
+    throw new OpenArtifactsError(
       'type_missing',
       `${source} was made with the type ${marker.type}${typeUid ? ` (uid ${typeUid})` : ''}${marker.typeSource ? `, from ${marker.typeSource}` : ''}, and no type here ${typeUid ? 'has that uid' : 'has that id'}.`,
       {
         fix: address
-          ? `Install that type first (open-artifact types install ${address}), then import it again.`
+          ? `Install that type first (open-artifacts types install ${address}), then import it again.`
           : from
-            ? `Install that type's package (${from}) first with open-artifact types install, then import it again.`
+            ? `Install that type's package (${from}) first with open-artifacts types install, then import it again.`
             : 'Get that type from whoever made the artifact (its .oatype package), install it, then import it again.',
       },
     );
@@ -108,7 +108,7 @@ export async function unpackArtifactArchive(bytes: Uint8Array, read: ReadArchive
   try {
     unpacked = await unpackZip(bytes, read.files, dest, ARTIFACT_IMPORT_LIMITS.totalBytes);
   } catch (error) {
-    if (error instanceof ZipRefusal) throw new OpenArtifactError(error.code === 'too_large' ? 'too_large' : 'bad_archive', error.message);
+    if (error instanceof ZipRefusal) throw new OpenArtifactsError(error.code === 'too_large' ? 'too_large' : 'bad_archive', error.message);
     throw error;
   }
   try {
@@ -119,7 +119,7 @@ export async function unpackArtifactArchive(bytes: Uint8Array, read: ReadArchive
     await moveIntoPlace(unpacked.temp, dest);
   } catch (error) {
     rmSync(unpacked.temp, { recursive: true, force: true });
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new OpenArtifactError('conflict', `${dest} exists already.`);
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new OpenArtifactsError('conflict', `${dest} exists already.`);
     throw error;
   }
   return { root: dest, files: unpacked.files, bytes: unpacked.bytes };

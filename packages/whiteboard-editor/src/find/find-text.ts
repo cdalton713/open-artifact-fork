@@ -10,7 +10,7 @@
  * collapsed to one space too.
  */
 
-import { shortcutLetter } from '@open-artifact/ui/keys';
+import { shortcutLetter } from '@openartifactsai/ui/keys';
 
 /** Most matches counted; the counter shows "+" past it. */
 export const MAX_FIND_MATCHES = 1000;

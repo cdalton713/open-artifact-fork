@@ -1,8 +1,8 @@
 /** What a Design request names, as its `selectionSnapshot` (pure). */
 
-import type { DesignViewContext } from '@open-artifact/design-core';
-import type { SelectionSnapshot } from '@open-artifact/runtime';
-import { selectionSnapshotOf } from '@open-artifact/editor-kit';
+import type { DesignViewContext } from '@openartifactsai/design-core';
+import type { SelectionSnapshot } from '@openartifactsai/runtime';
+import { selectionSnapshotOf } from '@openartifactsai/editor-kit';
 
 /**
  * The selection a "Send to agent" names, as its `selectionSnapshot`: the selected elements (labelled as the view

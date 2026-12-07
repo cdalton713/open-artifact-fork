@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CommentsCapability, CommentThread } from '@open-artifact/runtime';
+import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 import { createComments, WHOLE_ARTIFACT, type CommentsAdapter } from '../src/index.ts';
 
 interface Spot {

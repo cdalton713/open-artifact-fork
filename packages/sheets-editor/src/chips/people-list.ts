@@ -32,7 +32,7 @@ import { dropdownAtCell } from './dropdown-options.ts';
 import { doesCellTakeCalendar } from './calendar.ts';
 import { isTimeCell } from '../editor/time-list.ts';
 import { canTellAgentSelection } from '../agent/view-context.ts';
-import type { Edit, Person } from '@open-artifact/sheets-core';
+import type { Edit, Person } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CardOfList, PageState, PeopleInCellDone } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';

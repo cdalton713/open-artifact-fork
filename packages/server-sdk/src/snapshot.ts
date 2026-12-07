@@ -3,19 +3,20 @@
  * driven with Node's own WebSocket (nothing to install). It loads a page at a
  * given size, waits for it to draw, and returns a PNG.
  *
- * Chrome is `$OPEN_ARTIFACT_CHROME`, else the usual install places; `findChrome()`
+ * Chrome is `$OPEN_ARTIFACTS_CHROME`, else the usual install places; `findChrome()`
  * answers `null` when there is none, and the action says so.
  *
- * Shared by the type server's `snapshot` action (`@open-artifact/type-server`
+ * Shared by the type server's `snapshot` action (`@openartifactsai/type-server`
  * re-exports it) and frame-host's (frame/snapshot-action.ts). Node only: the
  * frame core and a hosted site never import it.
  */
 
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { stopChild } from './child.ts';
+import { activePortEndpoint, closeBrowserAt, removeProfile, waitForDevTools } from './chrome.ts';
 
 /** Chromium browsers on Windows, each as its folder under a Program Files root (or under LOCALAPPDATA) and its program. */
 const WINDOWS_BROWSERS = [
@@ -65,9 +66,9 @@ export const CANDIDATES: readonly string[] = [
   ...windowsCandidates(),
 ];
 
-/** The Chrome to run: `$OPEN_ARTIFACT_CHROME` when set, else the first one found; `null` when there is none. */
+/** The Chrome to run: `$OPEN_ARTIFACTS_CHROME` when set, else the first one found; `null` when there is none. */
 export function findChrome(): string | null {
-  const given = process.env.OPEN_ARTIFACT_CHROME;
+  const given = process.env.OPEN_ARTIFACTS_CHROME;
   if (given) return existsSync(given) ? given : null;
   return CANDIDATES.find((path) => existsSync(path)) ?? null;
 }
@@ -81,6 +82,16 @@ export interface SnapshotRequest {
   ready?: string;
   /** Wait this long after `ready`, for frames and fonts, ms. Default 1500. */
   settleMs?: number;
+  /**
+   * An expression that gives the part of the page to take, `{ x, y, width, height }` in CSS pixels, or `null` while it
+   * is not there yet. Waited for like `ready`, and measured again after settling; the whole viewport when it never is.
+   */
+  area?: string;
+  /**
+   * An expression read once the picture is taken (it may give a promise, waited for up to 10 s): what
+   * {@link snapshotPageAndRead} returns with the PNG.
+   */
+  read?: string;
   /** Give up after this long, ms. Default 45 s. */
   timeoutMs?: number;
   /**
@@ -96,9 +107,9 @@ const DEFAULT_READY =
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * How long to wait for Chrome to print its DevTools address. A cold start on a loaded CI runner can take 20 s or more
+ * How long to wait for Chrome to say where it serves DevTools. A cold start on a loaded CI runner can take 20 s or more
  * (the Linux runner also logs a D-Bus warning while it starts), so 20 s failed intermittently. A real failure still
- * shows up: a Chrome that exits is reported at once, and the whole picture stays under the 45 s budget.
+ * shows up: a Chrome that exits with an error is reported at once, and the whole picture stays under the 45 s budget.
  */
 const CHROME_START_MS = 40_000;
 
@@ -111,9 +122,26 @@ interface CdpMessage {
   params?: Record<string, unknown>;
 }
 
-/** Loads `request.url` in a fresh headless Chrome and returns the PNG of the viewport. */
+/** A page's answer to `area`, in whole pixels inside the viewport; `null` when it is not an area of at least 2×2. */
+function areaIn(value: unknown, view: { width: number; height: number }): { x: number; y: number; width: number; height: number } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { x, y, width, height } = value as Record<string, unknown>;
+  if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const left = Math.max(0, Math.round(x as number));
+  const top = Math.max(0, Math.round(y as number));
+  const right = Math.min(view.width, Math.round((x as number) + (width as number)));
+  const bottom = Math.min(view.height, Math.round((y as number) + (height as number)));
+  return right - left >= 2 && bottom - top >= 2 ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+}
+
+/** Loads `request.url` in a fresh headless Chrome and returns the PNG of the viewport, or of `request.area` in it. */
 export async function snapshotPage(chrome: string, request: SnapshotRequest): Promise<Buffer> {
-  const profile = mkdtempSync(join(tmpdir(), 'open-artifact-snapshot-'));
+  return (await snapshotPageAndRead(chrome, request)).png;
+}
+
+/** {@link snapshotPage}, and the value of `request.read` after the picture (undefined without one, or when it failed). */
+export async function snapshotPageAndRead(chrome: string, request: SnapshotRequest): Promise<{ png: Buffer; read: unknown }> {
+  const profile = mkdtempSync(join(tmpdir(), 'open-artifacts-snapshot-'));
   const stderr = join(profile, 'chrome-stderr.log');
   const fd = openSync(stderr, 'a');
   const child = spawn(
@@ -139,15 +167,8 @@ export async function snapshotPage(chrome: string, request: SnapshotRequest): Pr
   );
   closeSync(fd);
   let ws: WebSocket | null = null;
+  let endpoint: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const removeProfile = (): boolean => {
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      return true;
-    } catch {
-      return false;
-    }
-  };
   const cleanup = async (): Promise<void> => {
     clearTimeout(timer);
     try {
@@ -155,31 +176,23 @@ export async function snapshotPage(chrome: string, request: SnapshotRequest): Pr
     } catch {
       /* already closed */
     }
-    // Chrome's helper processes can still be writing into the profile just after the browser is killed: wait for it
-    // to exit before removing the folder, and never fail a picture already taken over a temporary folder.
+    // The browser may be a process this one never started (see ./chrome.ts): end it over DevTools first, then the
+    // child. Chrome's helper processes can still be writing into the profile just after the browser is gone: wait for
+    // the child to exit before removing the folder, and never fail a picture already taken over a temporary folder.
+    const browser = endpoint ?? activePortEndpoint(profile);
+    if (browser) await closeBrowserAt(browser);
     await stopChild(child, { graceMs: 0, settleMs: 3000 });
-    if (!removeProfile()) setTimeout(removeProfile, 2000).unref();
+    removeProfile(profile);
   };
-  const work = async (): Promise<Buffer> => {
-    const endpoint = await new Promise<string>((resolveEndpoint, reject) => {
-      const started = Date.now();
-      const poll = setInterval(() => {
-        let text = '';
-        try {
-          text = readFileSync(stderr, 'utf8');
-        } catch {
-          /* not written yet */
-        }
-        const found = /DevTools listening on (ws:\/\/\S+)/.exec(text);
-        if (found) {
-          clearInterval(poll);
-          resolveEndpoint(found[1]!);
-        } else if (child.exitCode !== null || Date.now() - started > CHROME_START_MS) {
-          clearInterval(poll);
-          reject(new Error(`Chrome did not start: ${text.slice(-300)}`));
-        }
-      }, 50);
-    });
+  const work = async (): Promise<{ png: Buffer; read: unknown }> => {
+    const readStderr = (): string => {
+      try {
+        return readFileSync(stderr, 'utf8');
+      } catch {
+        return ''; // not written yet
+      }
+    };
+    endpoint = await waitForDevTools({ child, profile, stderr: readStderr, timeoutMs: CHROME_START_MS });
     const socket = new WebSocket(endpoint);
     ws = socket;
     await new Promise<void>((opened, failed) => {
@@ -227,18 +240,35 @@ export async function snapshotPage(chrome: string, request: SnapshotRequest): Pr
     const navigated = (await send('Page.navigate', { url: request.url }, sessionId)) as { errorText?: string };
     if (navigated.errorText) throw new Error(`the page did not load: ${navigated.errorText}`);
     await Promise.race([loaded, sleep(15_000)]);
+    const evaluate = async (expression: string): Promise<unknown> => {
+      const out = (await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).catch(() => null)) as {
+        result?: { value?: unknown };
+      } | null;
+      return out?.result?.value;
+    };
     const ready = request.ready ?? DEFAULT_READY;
     const until = Date.now() + 10_000;
     while (Date.now() < until) {
-      const out = (await send('Runtime.evaluate', { expression: `!!(${ready})`, returnByValue: true }, sessionId).catch(() => null)) as {
-        result?: { value?: unknown };
-      } | null;
-      if (out?.result?.value === true) break;
+      if ((await evaluate(`!!(${ready})`)) === true) break;
       await sleep(150);
     }
+    let clip = request.area ? areaIn(await evaluate(request.area), request) : null;
+    while (request.area && !clip && Date.now() < until) {
+      await sleep(250);
+      clip = areaIn(await evaluate(request.area), request);
+    }
     await sleep(request.settleMs ?? 1500);
-    const shot = (await send('Page.captureScreenshot', { format: 'png' }, sessionId)) as { data: string };
-    return Buffer.from(shot.data, 'base64');
+    if (clip && request.area) clip = areaIn(await evaluate(request.area), request) ?? clip;
+    const shot = (await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) }, sessionId)) as {
+      data: string;
+    };
+    const png = Buffer.from(shot.data, 'base64');
+    if (!request.read) return { png, read: undefined };
+    const read = (await Promise.race([
+      send('Runtime.evaluate', { expression: request.read, returnByValue: true, awaitPromise: true }, sessionId).catch(() => null),
+      sleep(10_000).then(() => null),
+    ])) as { result?: { value?: unknown } } | null;
+    return { png, read: read?.result?.value };
   };
   try {
     return await Promise.race([

@@ -26,15 +26,15 @@
  * `LIVE_RESUME_ZOOM` shows the same frames. The gap keeps the overview
  * stable near the cutoff. Panning back reuses the frames as well.
  *
- * `?open_artifact_live=all` turns this off: every artboard is live, as before (for
+ * `?open_artifacts_live=all` turns this off: every artboard is live, as before (for
  * comparing in benchmarks, and as a way out).
  *
  * This is the P0 prototype of docs/zh-CN/rust-wasm-core.md.
  */
 
 import { create } from 'zustand';
-import { fontEmbedStats } from '@open-artifact/export-kit';
-import { intersects } from '@open-artifact/design-core';
+import { fontEmbedStats } from '@openartifactsai/export-kit';
+import { intersects } from '@openartifactsai/design-core';
 import { shownBoards } from './prototype.ts';
 import { liveViewportEnabled, nearbyLiveBoards, snapshotScale, LIVE_RESUME_ZOOM } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
@@ -73,10 +73,10 @@ const SNAPSHOT_FONT_BYTES = 8 * 1024 * 1024;
 /** Frames kept, hidden, after their artboards stopped being live. */
 const MAX_RESTING = 16;
 
-/** `?open_artifact_live=all`: every artboard live, no snapshots. */
+/** `?open_artifacts_live=all`: every artboard live, no snapshots. */
 export const liveAll = (() => {
   try {
-    return new URLSearchParams(location.search).get('open_artifact_live') === 'all';
+    return new URLSearchParams(location.search).get('open_artifacts_live') === 'all';
   } catch {
     return false;
   }
@@ -381,7 +381,7 @@ export function startLive(motion?: MotionSource): () => void {
   recompute();
   schedule(SETTLE_MS);
   // For benchmarks and debugging (e2e/bench/canvas.mjs).
-  (globalThis as { __openArtifactLive?: unknown }).__openArtifactLive = () => ({
+  (globalThis as { __openArtifactsLive?: unknown }).__openArtifactsLive = () => ({
     live: [...useLive.getState().live],
     resting: [...useLive.getState().resting],
     warming: [...warming.keys()],

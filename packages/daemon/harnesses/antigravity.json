@@ -4,11 +4,11 @@
   "agentName": "Antigravity",
   "level": "L2",
   "entry": "mcp",
-  "plugin": "open-artifact",
+  "plugin": "open-artifacts",
   "mcp": {
     "command": "node",
     "args": [
-      "${PLUGIN_ROOT}/skills/open-artifact/scripts/open-artifact.mjs",
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
       "mcp",
       "--harness",
       "antigravity"
@@ -27,7 +27,7 @@
   "hookDialect": "antigravity",
   "nudge": {
     "command": [
-      "${env:OPEN_ARTIFACT_ANTIGRAVITY_AGENTAPI}",
+      "${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}",
       "~/.gemini/antigravity/bin/agentapi",
       [
         "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
@@ -51,7 +51,7 @@
   },
   "start": {
     "command": [
-      "${env:OPEN_ARTIFACT_ANTIGRAVITY_AGENTAPI}",
+      "${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}",
       "~/.gemini/antigravity/bin/agentapi",
       [
         "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
@@ -107,7 +107,7 @@
     "tools": "mcp",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     }
   },

@@ -9,7 +9,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { contentHostLabel } from '@open-artifact/protocol';
+import { contentHostLabel } from '@openartifactsai/protocol';
 import type { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { openCatalog } from '../src/node/host.ts';
@@ -43,7 +43,7 @@ describe('tls-ask', () => {
   let trashed: string;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-tls-ask-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-tls-ask-'));
     ({ catalog, driver } = await openCatalog(join(dir, 'data'), config));
     const owner = await catalog.createUser({ name: 'Owner', email: 'owner@example.com', emailVerified: true });
     live = (await catalog.createArtifact({ type: 'whiteboard', title: 'Live', ownerUser: owner.id })).id;
@@ -150,7 +150,7 @@ describe('tls-ask', () => {
       assert.equal((await get(listener.port, '/tls-ask')).status, 404);
       assert.equal((await get(listener.port, '/tls-ask?domain=artifacts.example.com', 'POST')).status, 404);
       assert.equal((await get(listener.port, '/')).status, 404);
-      assert.equal((await get(listener.port, '/__open-artifact/health')).status, 404, 'nothing of the app here');
+      assert.equal((await get(listener.port, '/__open-artifacts/health')).status, 404, 'nothing of the app here');
     });
   });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FilmModule } from '@open-artifact/motion-core';
+import type { FilmModule } from '@openartifactsai/motion-core';
 import { applyFilmRecords } from '../src/engine/applied-film.ts';
 import { EndedLinesWatch } from '../src/engine/ended-lines.ts';
 import { asksForFetchedFonts, filmStageFaces, type FilmFontsIo } from '../src/engine/film-faces.ts';

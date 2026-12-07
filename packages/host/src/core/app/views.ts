@@ -3,8 +3,9 @@
  * `HomeBoot`.
  */
 
-import { ARTIFACT_ID, shellPath, type ArtifactView, type LibraryFolderRef, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@open-artifact/protocol';
+import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
+import { folderRoles } from '../authz/folders.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import { httpError } from '../http.ts';
@@ -78,8 +79,11 @@ export function artifactUrl(ctx: AppCtx, id: string): string {
   return ctx.config.appOrigin + shellPath(id);
 }
 
-/** A Library list item of an artifact, as the viewer sees it. */
-export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folder?: LibraryFolderRef | null }): ArtifactView {
+/**
+ * A Library list item of an artifact, as the viewer sees it. `folderId` is the library folder it is in when the viewer
+ * may see that folder, else `null` (an artifact shared with them by itself is at their top level).
+ */
+export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folderId?: string | null }): ArtifactView {
   const type = ctx.typeInfo(row.type);
   const url = artifactUrl(ctx, row.id);
   return {
@@ -103,22 +107,25 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     shared: extra.shared,
     open: false,
     role,
+    folderId: extra.folderId ?? null,
     // Only a trashed one says when it went (the trash list): a live artifact's view is unchanged.
     ...(row.trashedAt !== null ? { trashedAt: row.trashedAt } : {}),
-    // The site folder that holds it (this fork): only for a signed-in person.
-    ...(extra.folder !== undefined ? { folder: extra.folder } : {}),
   };
 }
 
-/** {@link artifactView} with the pin, folder and shared flags read for this person. */
+/** {@link artifactView} with the pin, shared flag and folder read for this person. */
 export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
-  const [pinned, folder, shared] = await Promise.all([
-    person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false,
-    // The site folder (this fork): shown to signed-in people only, as the library list does.
-    person ? ctx.catalog.folderOf(row.id) : undefined,
-    isShared(ctx, row),
-  ]);
-  return artifactView(ctx, row, role, { pinned, shared, folder });
+  const [pinned, shared, folderId] = await Promise.all([person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false, isShared(ctx, row), visibleFolderOf(ctx, row.id, person)]);
+  return artifactView(ctx, row, role, { pinned, shared, folderId });
+}
+
+/** The library folder an artifact is in when the person has a role on that folder, else null (nobody but a person has one). */
+export async function visibleFolderOf(ctx: AppCtx, artifactId: string, person: UserPrincipal | null): Promise<string | null> {
+  if (!person) return null;
+  const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
+  const { folderId, facts } = await ctx.catalog.folderAccessFor(artifactId, query);
+  if (folderId === null) return null;
+  return folderRoles(person, facts, ctx.config, ctx.now())(folderId).role ? folderId : null;
 }
 
 /** Whether anyone but the owner may open it: access past `restricted`, or anyone named. */
@@ -144,6 +151,15 @@ function cloudAccount(ctx: AppCtx, principal: Principal, returnTo: string): Omit
 function siteSample(sample: HostConfig['sample']): Pick<ShellCloud, 'sample'> {
   if (sample?.mode === 'off') return {};
   return { sample: { mode: 'viewer-key', ...(sample?.endpoints?.length ? { endpoints: [...sample.endpoints] } : {}) } };
+}
+
+/**
+ * {@link ShellCloud.people} (and a folder's `FolderShareView.people`) from `OA_SHARE_PEOPLE`: said only when the site
+ * leaves out a kind, so a site that allows every kind answers as before (absent reads as every kind).
+ */
+export function sitePeople(people: HostConfig['sharePeople']): Pick<ShellCloud, 'people'> {
+  if (!people || (['email', 'domain', 'group'] as const).every((kind) => people.includes(kind))) return {};
+  return { people: [...people] };
 }
 
 /** The home page's boot (`returnTo`: where signing in comes back to; a type's page passes its own path). */
@@ -207,6 +223,12 @@ export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: P
     agentName: await agentNameOf(ctx, artifact.ownerUser),
     userName: owner?.name ?? 'Owner',
     version: ctx.version,
-    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: await cloudAgent(ctx, artifact.ownerUser) },
+    cloud: {
+      ...cloudAccount(ctx, principal, shellPath(artifact.id)),
+      role,
+      settings: { ...artifact.settings },
+      agent: await cloudAgent(ctx, artifact.ownerUser),
+      ...sitePeople(ctx.config.sharePeople),
+    },
   };
 }

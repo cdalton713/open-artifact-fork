@@ -37,7 +37,7 @@ import {
   type NoteElement,
   type ShapeElement,
   type TextElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { paperTextColor, textAlignOf } from '../export/look.ts';
 import { maybeSession } from '../services/session.ts';
 import { useCamera } from '../state/camera.ts';

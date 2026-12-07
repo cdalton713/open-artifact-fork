@@ -1,4 +1,4 @@
-import type { CellCondition, Comparison } from '@open-artifact/sheets-core';
+import type { CellCondition, Comparison } from '@openartifactsai/sheets-core';
 import type { ColumnHolds } from '../state/initial-state.ts';
 import type { PhraseFound, TypedWord } from './tokens.ts';
 import { measureOfColumn } from './column-holds.ts';

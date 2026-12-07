@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import type { ClockPart, Film, FilmClock, FilmProblem, PlaySeconds, ScenesFile } from '@open-artifact/motion-core';
-import type { Chapter, ConsoleLevel, ErrorPhase, SceneReport, StageMeta } from '@open-artifact/motion-stage';
+import type { ClockPart, Film, FilmClock, FilmProblem, PlaySeconds, ScenesFile } from '@openartifactsai/motion-core';
+import type { Chapter, ConsoleLevel, ErrorPhase, SceneReport, StageMeta } from '@openartifactsai/motion-stage';
 import { NO_RECORDS, type FilmRecords } from '../engine/records.ts';
 
 /** Where the stage is: no film to load, loading one, playing one, or stopped by an error. */

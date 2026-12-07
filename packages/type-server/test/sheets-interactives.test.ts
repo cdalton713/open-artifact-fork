@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { parseCellLink, type Json, type JsonObject, type SheetWalkthrough } from '@open-artifact/sheets-core';
+import { parseCellLink, type Json, type JsonObject, type SheetWalkthrough } from '@openartifactsai/sheets-core';
 import { runSheetCall, type SheetCallHost } from '../src/sheets/cli.ts';
 import { SheetStore } from '../src/sheets/store.ts';
 
@@ -187,7 +187,7 @@ describe('walkthroughs on a running server', () => {
       const opened = await server.open({ root, type: 'sheets', title: 'Plan' });
       const page = new URL(opened.url);
       const action = async (name: string, args: unknown): Promise<JsonObject> => {
-        const response = await fetch(new URL(`/__open-artifact/actions/${name}`, page), {
+        const response = await fetch(new URL(`/__open-artifacts/actions/${name}`, page), {
           method: 'POST',
           headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
           body: JSON.stringify({ id: opened.id, root, args }),

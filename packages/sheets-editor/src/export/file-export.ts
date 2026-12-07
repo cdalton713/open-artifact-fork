@@ -1,5 +1,5 @@
-import type { DownloadsCapability } from '@open-artifact/runtime';
-import { saveFile } from '@open-artifact/editor-kit';
+import type { DownloadsCapability } from '@openartifactsai/runtime';
+import { saveFile } from '@openartifactsai/editor-kit';
 import type { ExportFormat, FrameChrome } from '../shell/frame-chrome.ts';
 import { isNonNullObject } from '../utils/objects.ts';
 

@@ -18,7 +18,7 @@ const listen =
   };
 
 const desktop: DesktopBridge = {
-  /** Opens an artifact in a tab: an id or an `open-artifact://artifact/<id>` link. */
+  /** Opens an artifact in a tab: an id or an `open-artifacts://artifact/<id>` link. */
   open: (ref) => invoke('desktop:open')(String(ref)),
   select: (id) => invoke('desktop:select')(String(id)),
   move: (id, index) => invoke('desktop:move')(String(id), Number(index)),
@@ -31,6 +31,8 @@ const desktop: DesktopBridge = {
   setSidebarCollapsed: (collapsed) => invoke('desktop:sidebar')(collapsed === true),
   /** The page draws over the artifact views (a dialog is open), or stops. */
   setOverlay: (on) => invoke('desktop:overlay')(on === true),
+  /** The library folder the home tab shows (null: the top level): an entry of back and forward. */
+  setHomeFolder: (id) => invoke('desktop:home-folder')(id === null ? null : String(id)),
   /**
    * The look (`theme`: system, light, dark) and the language (`locale`: system, en, zh-CN): `get()` answers the
    * settings, what this run uses and `restartNeeded` (a changed language takes effect when the app is opened again);
@@ -65,6 +67,17 @@ const desktop: DesktopBridge = {
     do: (act, arg) => invoke('desktop:runtime-do')(String(act) as typeof act, arg === true ? true : arg === false ? false : undefined),
     onChange: listen<import('./runtime.ts').RuntimeView>('desktop:runtime'),
   },
+  /**
+   * Agent plugins: `get(refresh)`; `do(request)` (`run`, `guide`, `confirm`, `skill-global`, `skill-project`, `skill`,
+   * `skill-update-all`, `reveal`, `copy`, `link`), answering `{ ok, value }` or `{ ok: false, error, code? }`. The
+   * request names an app, an action, a skills folder, a copy of the skill or a result by what the view gave: never a
+   * path.
+   */
+  agents: {
+    get: (refresh) => invoke('desktop:agents')(refresh === true),
+    do: (request) => invoke('desktop:agents-do')(request && typeof request === 'object' ? { ...request } : request),
+    onChange: listen<import('./agent-apps.ts').AgentsView>('desktop:agents'),
+  },
   /** The library page's release notes for the runtime that runs; `upcoming`: the offered runtime's too. */
   changelog: (upcoming) => invoke('desktop:changelog')(upcoming === true),
   /** The signed desktop app's own GitHub updates and preferences (independent of the runtime's updates). */
@@ -86,12 +99,13 @@ const desktop: DesktopBridge = {
     onChange: listen<import('./servers.ts').ServersView>('desktop:servers'),
   },
   /**
-   * What the menu bar asks of this page (`{ name, arg }`): `settings`, `new-dialog`, `service` (the service panel) or
-   * `toast` (`{ message, kind }`).
+   * What the menu bar asks of this page (`{ name, arg }`): `settings` (`{ section }`: the home tab's settings view),
+   * `agents` (the home tab's Agent plugins page), `new-dialog`, `import-link` (the home page's Import from link dialog),
+   * `service` (the service panel), `servers`, `install-app` (`{ id }`) or `toast` (`{ message, kind }`).
    */
   onCommand: listen<import('./contracts.ts').PageCommand>('desktop:command'),
   /**
-   * "Install as app" (an artifact as an app of its own in ~/Applications/Open Artifact Apps): `state(id)`,
+   * "Install as app" (an artifact as an app of its own in ~/Applications/Open Artifacts Apps): `state(id)`,
    * `install(id, { confirmedName, allowCopy })`, `open(id, installId)`, `reveal(id, installId)`,
    * `uninstall(id, installId)`, `refresh(id, installId, { allowCopy })`, `repair(id, installId, { allowCopy })`,
    * `forget(id, installId)` (Remove Record), each answering `{ ok, value }` or `{ ok: false, error }`.
@@ -111,7 +125,7 @@ const desktop: DesktopBridge = {
     forget: (id, installId) => invoke('desktop:apps.forget')(String(id), String(installId)),
   },
   /**
-   * An artifact's Show in Finder (`reveal`), Move To… (`move`) or Relocate… (`relocate`, a tab whose folder is gone):
+   * An artifact's Show in Finder (`reveal`), Move files to… (`move`) or Relocate… (`relocate`, a tab whose folder is gone):
    * `{ ok, value }` or `{ ok: false, error }` (the daemon's words).
    */
   artifactDo: (act, id) => invoke('desktop:artifact-do')(String(act) as typeof act, String(id)),
@@ -153,16 +167,38 @@ const desktop: DesktopBridge = {
   /** The tabs, the connection, back and forward, the sidebar and the look, now and on every change. */
   state: () => invoke('desktop:state')(),
   onState: listen<import('./contracts.ts').DesktopState>('desktop:state'),
-  /** The library, for the home page: each call answers `{ ok, value }` or `{ ok: false, error }`. */
+  /** The library, for the home page: each call answers `{ ok, value }` or `{ ok: false, error, code? }`. */
   library: {
     list: () => invoke('library:list')(),
     update: (id, patch) => invoke('library:update')(String(id), { ...patch }),
     remove: (id) => invoke('library:remove')(String(id)),
     restore: (trash) => invoke('library:restore')(String(trash)),
-    create: (type, title) => invoke('library:create')({ type: String(type), title: String(title ?? '') }),
+    importLink: (url) => invoke('library:import-link')(String(url)),
+    create: (type, title, folderId) =>
+      invoke('library:create')({ type: String(type), title: String(title ?? ''), ...(folderId ? { folderId: String(folderId) } : {}) }),
+    /** The library's folders; the main process checks every argument again, and answers with the daemon's codes. */
+    folders: {
+      list: () => invoke('library:folders')(),
+      create: (name, parentId, options) =>
+        invoke('library:folders.create')(String(name), parentId === null || parentId === undefined ? null : String(parentId), options && typeof options === 'object' ? { ...options } : undefined),
+      update: (id, patch, etag) =>
+        invoke('library:folders.update')(String(id), patch && typeof patch === 'object' ? { ...patch } : patch, etag === undefined ? undefined : String(etag)),
+      remove: (id, options) => invoke('library:folders.delete')(String(id), options && typeof options === 'object' ? { ...options } : undefined),
+      move: (what, to, from, options) =>
+        invoke('library:folders.move')(
+          what && typeof what === 'object' ? { kind: what.kind, id: what.id } : what,
+          to === null ? null : String(to),
+          from === undefined ? undefined : from === null ? null : String(from),
+          options && typeof options === 'object' ? { ...options } : undefined,
+        ),
+      call: (route, init) => invoke('library:folders.call')(String(route), init && typeof init === 'object' ? { query: init.query, body: init.body } : undefined),
+    },
     capture: (id, type) => invoke('library:capture')(String(id), String(type)),
     saveThumbnail: (id, version, jpeg) => invoke('library:save-thumbnail')(String(id), String(version), jpeg),
     copy: (text) => invoke('library:copy')(String(text)),
+    /** A settings view's call by route name; the main process checks the name and the call, and adds the token. */
+    settings: (route, init) =>
+      invoke('library:settings')(String(route), init && typeof init === 'object' ? { query: init.query, body: init.body } : undefined),
     /** The library changed (or the connection went or came back). */
     onEvent: listen<import('./contracts.ts').LibraryChange>('desktop:library'),
   },

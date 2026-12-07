@@ -4,7 +4,7 @@
  * Layering follows the format: pinned children of the section are placed
  * against the section; all flow children paint as ONE layer (the flow root,
  * which carries the section's layout declarations) at the source position of
- * the first flow child. Every element carries `data-open-artifact-path` (its path key),
+ * the first flow child. Every element carries `data-open-artifacts-path` (its path key),
  * which is how the editor hit-tests and measures what it draws.
  *
  * The same component draws the editing stage, rail thumbnails, the presenter
@@ -45,7 +45,7 @@ import {
   type TextBoxNode,
   type TextNode,
   type EmbedNode,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 import { ImageIcon, Video } from 'lucide-react';
 import { ClipPlayButton, ClipPlayer, ClipSign } from './clip.tsx';
 import { SECTION_LAYOUT, SLIDE_CLASS, toReactStyle, installSlideStyles, withItemMargin } from './css.ts';
@@ -237,11 +237,11 @@ function buildClass(phase: BuildPhase | undefined, buildIn?: BuildSpec, buildOut
   switch (phase) {
     case 'before':
     case 'gone':
-      return 'open-artifact-build-hidden';
+      return 'open-artifacts-build-hidden';
     case 'entering':
-      return `open-artifact-build-in open-artifact-fx-${buildIn?.effect ?? 'fade'}`;
+      return `open-artifacts-build-in open-artifacts-fx-${buildIn?.effect ?? 'fade'}`;
     case 'exiting':
-      return `open-artifact-build-out open-artifact-fx-${buildOut?.effect ?? 'fade'}`;
+      return `open-artifacts-build-out open-artifacts-fx-${buildOut?.effect ?? 'fade'}`;
     default:
       return undefined;
   }
@@ -250,14 +250,14 @@ function buildClass(phase: BuildPhase | undefined, buildIn?: BuildSpec, buildOut
 /** Common attributes of a rendered element. */
 interface NodeFrame {
   className?: string;
-  'data-open-artifact-path': string;
-  'data-open-artifact-kind': SlideNode['kind'];
+  'data-open-artifacts-path': string;
+  'data-open-artifacts-kind': SlideNode['kind'];
 }
 
 function frameOf(node: SlideNode, path: NodePath, className: string | undefined, phase?: BuildPhase): NodeFrame {
   const build = path.length === 1 ? buildClass(phase, node.buildIn, node.buildOut) : undefined;
   const classes = [className, build].filter(Boolean).join(' ');
-  return { className: classes || undefined, 'data-open-artifact-path': pathKey(path), 'data-open-artifact-kind': node.kind };
+  return { className: classes || undefined, 'data-open-artifacts-path': pathKey(path), 'data-open-artifacts-kind': node.kind };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -317,7 +317,7 @@ function TextView({ node, path }: NodeProps<TextNode>): ReactNode {
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc });
   if (node.fit === 'grow') style.flexShrink = 0;
   return (
-    <Tag ref={ref as RefObject<HTMLHeadingElement>} {...frameOf(node, path, 'open-artifact-text', options.builds?.get(path[0]!))} style={style}>
+    <Tag ref={ref as RefObject<HTMLHeadingElement>} {...frameOf(node, path, 'open-artifacts-text', options.builds?.get(path[0]!))} style={style}>
       <RunsView runs={node.runs} linkable={linksLive(options)} />
     </Tag>
   );
@@ -331,7 +331,7 @@ function ListView({ node, path, inBox }: NodeProps<ListNode> & { inBox?: boolean
   const style = withItemMargin(toReactStyle(node.style, { resolveUrl: options.resolveSrc }), node.itemMargin);
   if (node.fit === 'grow') style.flexShrink = 0;
   return (
-    <Tag ref={ref as RefObject<never>} {...frameOf(node, path, 'open-artifact-list', options.builds?.get(path[0]!))} style={style} start={node.start} reversed={node.reversed}>
+    <Tag ref={ref as RefObject<never>} {...frameOf(node, path, 'open-artifacts-list', options.builds?.get(path[0]!))} style={style} start={node.start} reversed={node.reversed}>
       {listLevel(node.items, 0, 0, Tag, linksLive(options), node.levels).nodes}
     </Tag>
   );
@@ -369,7 +369,7 @@ function listLevel(items: ListNode['items'], start: number, level: number, Tag: 
       i = inner.next;
     }
     nodes.push(
-      <li key={key} data-open-artifact-item={key}>
+      <li key={key} data-open-artifacts-item={key}>
         <RunsView runs={runs} linkable={linkable} />
         {nested}
       </li>,
@@ -383,7 +383,7 @@ function TextBoxView({ node, path }: NodeProps<TextBoxNode>): ReactNode {
   const options = useRenderOptions();
   useTextFit(ref, node.fit, [node]);
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc }) as CSSProperties & Record<string, string | number>;
-  if (node.indent !== undefined) style['--open-artifact-indent'] = `${node.indent}px`;
+  if (node.indent !== undefined) style['--open-artifacts-indent'] = `${node.indent}px`;
   if (node.fit === 'grow') style.flexShrink = 0;
   // Items are numbered across the box's lists, as comments count them.
   let items = 0;
@@ -393,22 +393,22 @@ function TextBoxView({ node, path }: NodeProps<TextBoxNode>): ReactNode {
     return first;
   });
   return (
-    <div ref={ref} {...frameOf(node, path, 'open-artifact-textbox', options.builds?.get(path[0]!))} style={style}>
+    <div ref={ref} {...frameOf(node, path, 'open-artifacts-textbox', options.builds?.get(path[0]!))} style={style}>
       {node.blocks.map((block, i) => {
         const blockStyle = toReactStyle(block.style);
         if (block.kind === 'text') {
           const Tag = block.tag;
           return (
-            <Tag key={i} data-open-artifact-block={i} style={blockStyle}>
+            <Tag key={i} data-open-artifacts-block={i} style={blockStyle}>
               <RunsView runs={block.runs} linkable={linksLive(options)} />
             </Tag>
           );
         }
         const Tag = block.tag;
         return (
-          <Tag key={i} data-open-artifact-block={i} style={blockStyle}>
+          <Tag key={i} data-open-artifacts-block={i} style={blockStyle}>
             {block.items.map((item, j) => (
-              <li key={j} data-open-artifact-item={firstItem[i]! + j}>
+              <li key={j} data-open-artifacts-item={firstItem[i]! + j}>
                 <RunsView runs={item.runs} linkable={linksLive(options)} />
               </li>
             ))}
@@ -423,7 +423,7 @@ function BoxView({ node, path }: NodeProps<Extract<SlideNode, { kind: 'box' }>>)
   const options = useRenderOptions();
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc });
   return (
-    <div {...frameOf(node, path, node.group ? 'open-artifact-box open-artifact-group' : 'open-artifact-box', options.builds?.get(path[0]!))} style={style}>
+    <div {...frameOf(node, path, node.group ? 'open-artifacts-box open-artifacts-group' : 'open-artifacts-box', options.builds?.get(path[0]!))} style={style}>
       {node.children.map((child, i) => (
         <NodeView key={i} node={child} path={[...path, i]} />
       ))}
@@ -460,7 +460,7 @@ function ImageView({ node, path }: NodeProps<ImageNode>): ReactNode {
   const options = useRenderOptions();
   const style = toReactStyle(node.style, { omit: new Set(['object-fit']), resolveUrl: options.resolveSrc });
   const sized = Boolean(node.style.height || node.style['aspect-ratio'] || node.style.flex || node.style['flex-grow'] || (node.style.top && node.style.bottom));
-  const frame = frameOf(node, path, 'open-artifact-img', options.builds?.get(path[0]!));
+  const frame = frameOf(node, path, 'open-artifacts-img', options.builds?.get(path[0]!));
   const src = node.src ? options.resolveSrc(node.src) : undefined;
   const key = pathKey(path);
   let media: ReactNode;
@@ -486,7 +486,7 @@ function ImageView({ node, path }: NodeProps<ImageNode>): ReactNode {
 
 /** A visible stand-in for an empty picture or video frame while editing. */
 function MediaPlaceholder({ video }: { video?: boolean }): ReactNode {
-  return <span className="open-artifact-media-empty">{video ? <Video size={64} strokeWidth={1.5} /> : <ImageIcon size={64} strokeWidth={1.5} />}</span>;
+  return <span className="open-artifacts-media-empty">{video ? <Video size={64} strokeWidth={1.5} /> : <ImageIcon size={64} strokeWidth={1.5} />}</span>;
 }
 
 /**
@@ -558,15 +558,15 @@ function TableView({ node, path }: NodeProps<TableNode>): ReactNode {
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc });
   if (node.fit === 'grow') style.flexShrink = 0;
   return (
-    <div ref={ref} {...frameOf(node, path, 'open-artifact-tablebox', options.builds?.get(path[0]!))} style={style}>
-      <table className="open-artifact-table">
+    <div ref={ref} {...frameOf(node, path, 'open-artifacts-tablebox', options.builds?.get(path[0]!))} style={style}>
+      <table className="open-artifacts-table">
         <tbody>
           {node.rows.map((row, r) => (
             <tr key={r} style={toReactStyle(row.style)}>
               {row.cells.map((cell, c) => {
                 const Cell = cell.tag;
                 return (
-                  <Cell key={c} data-open-artifact-cell={`${r}:${c}`} style={toReactStyle(cell.style)}>
+                  <Cell key={c} data-open-artifacts-cell={`${r}:${c}`} style={toReactStyle(cell.style)}>
                     <RunsView runs={cell.runs} linkable={linksLive(options)} />
                   </Cell>
                 );
@@ -581,19 +581,19 @@ function TableView({ node, path }: NodeProps<TableNode>): ReactNode {
 
 function SvgView({ node, path }: NodeProps<SvgNode>): ReactNode {
   const options = useRenderOptions();
-  const frame = frameOf(node, path, 'open-artifact-svg', options.builds?.get(path[0]!));
+  const frame = frameOf(node, path, 'open-artifacts-svg', options.builds?.get(path[0]!));
   const html = useMemo(() => {
-    const attrs = ` data-open-artifact-path="${frame['data-open-artifact-path']}" data-open-artifact-kind="svg"${frame.className ? ` class="${frame.className}"` : ''} style="${cssText(node.style).replace(/"/g, '&quot;')}"`;
+    const attrs = ` data-open-artifacts-path="${frame['data-open-artifacts-path']}" data-open-artifacts-kind="svg"${frame.className ? ` class="${frame.className}"` : ''} style="${cssText(node.style).replace(/"/g, '&quot;')}"`;
     // SMIL plays only when presenting, with motion allowed and nothing flashing.
     const play = options.mode === 'present' && !(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
     return guardSmil(node.markup, play).replace(/^<svg/i, `<svg${attrs}`);
-  }, [node.markup, node.style, frame['data-open-artifact-path'], frame.className, options.mode]);
-  return <span className="open-artifact-contents" dangerouslySetInnerHTML={{ __html: html }} />;
+  }, [node.markup, node.style, frame['data-open-artifacts-path'], frame.className, options.mode]);
+  return <span className="open-artifacts-contents" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function ShapeView({ node, path }: NodeProps<ShapeNode>): ReactNode {
   const options = useRenderOptions();
-  const frame = frameOf(node, path, 'open-artifact-shape', options.builds?.get(path[0]!));
+  const frame = frameOf(node, path, 'open-artifacts-shape', options.builds?.get(path[0]!));
   const shape = node.shape;
   if (shape === 'rect' || shape === 'rounded' || shape === 'ellipse') {
     const style = toReactStyle(node.style);
@@ -637,7 +637,7 @@ function IconView({ node, path }: NodeProps<IconNode>): ReactNode {
   if (!node.style.width) style.width = 64;
   if (!node.style.height) style.height = 64;
   return (
-    <div {...frameOf(node, path, 'open-artifact-icon', options.builds?.get(path[0]!))} style={style}>
+    <div {...frameOf(node, path, 'open-artifacts-icon', options.builds?.get(path[0]!))} style={style}>
       <Glyph width="100%" height="100%" strokeWidth={2} aria-hidden />
     </div>
   );
@@ -660,7 +660,7 @@ function ConnectorView({ node, path }: NodeProps<ConnectorNode>): ReactNode {
   const h = size?.h ?? 0;
   const geometry = w > 0 || h > 0 || pinned ? connectorGeometry(node, w, h) : null;
   return (
-    <svg ref={ref} {...frameOf(node, path, 'open-artifact-connector', options.builds?.get(path[0]!))} style={style} viewBox={`0 0 ${Math.max(w, 1)} ${Math.max(h, 1)}`} preserveAspectRatio="none">
+    <svg ref={ref} {...frameOf(node, path, 'open-artifacts-connector', options.builds?.get(path[0]!))} style={style} viewBox={`0 0 ${Math.max(w, 1)} ${Math.max(h, 1)}`} preserveAspectRatio="none">
       {geometry ? (
         <>
           <path d={polylineData(geometry.points)} fill="none" stroke="transparent" strokeWidth={Math.max(16, stroke + 12)} style={{ pointerEvents: options.mode === 'edit' ? 'stroke' : 'none' }} />
@@ -690,7 +690,7 @@ function ConnectorView({ node, path }: NodeProps<ConnectorNode>): ReactNode {
 
 function EmbedView({ node, path }: NodeProps<EmbedNode>): ReactNode {
   const options = useRenderOptions();
-  const frame = frameOf(node, path, 'open-artifact-embed', options.builds?.get(path[0]!));
+  const frame = frameOf(node, path, 'open-artifacts-embed', options.builds?.get(path[0]!));
   const style = toReactStyle(node.style);
   const holder = useRef<HTMLDivElement>(null);
   const still = options.mode === 'thumb' || options.mode === 'export' || options.showWindow === true;
@@ -699,7 +699,7 @@ function EmbedView({ node, path }: NodeProps<EmbedNode>): ReactNode {
     if (capture && holder.current) return mountEmbedStill(holder.current, node);
   }, [capture, node]);
   if (still) {
-    return <div ref={holder} {...frame} style={style} className={`${frame.className ?? ''} open-artifact-embed-still`} />;
+    return <div ref={holder} {...frame} style={style} className={`${frame.className ?? ''} open-artifacts-embed-still`} />;
   }
   return (
     <iframe
@@ -715,7 +715,7 @@ function EmbedView({ node, path }: NodeProps<EmbedNode>): ReactNode {
 
 function RuleView({ node, path }: NodeProps<Extract<SlideNode, { kind: 'rule' }>>): ReactNode {
   const options = useRenderOptions();
-  return <hr {...frameOf(node, path, 'open-artifact-rule', options.builds?.get(path[0]!))} style={toReactStyle(node.style)} />;
+  return <hr {...frameOf(node, path, 'open-artifacts-rule', options.builds?.get(path[0]!))} style={toReactStyle(node.style)} />;
 }
 
 /** Draws any node (or the editor's override of it). */
@@ -785,7 +785,7 @@ export const SlideView = memo(function SlideView({ slide, options = DEFAULT_OPTI
     if (isPinned(child)) layers.push(<NodeView key={i} node={child} path={[i]} />);
     else if (i === firstFlow) {
       layers.push(
-        <div key={FLOW_ROOT_KEY} className="open-artifact-flow" data-open-artifact-path={FLOW_ROOT_KEY} style={flowStyle}>
+        <div key={FLOW_ROOT_KEY} className="open-artifacts-flow" data-open-artifacts-path={FLOW_ROOT_KEY} style={flowStyle}>
           {flowChildren}
         </div>,
       );
@@ -794,7 +794,7 @@ export const SlideView = memo(function SlideView({ slide, options = DEFAULT_OPTI
   return (
     <OptionsContext.Provider value={options}>
       <ClipCapacityContext.Provider value={capacity}>
-        <div ref={rootRef} className={[SLIDE_CLASS, className].filter(Boolean).join(' ')} data-open-artifact-slide={slide.id} data-open-artifact-mode={options.mode} style={{ ...sectionStyle, ...style }}>
+        <div ref={rootRef} className={[SLIDE_CLASS, className].filter(Boolean).join(' ')} data-open-artifacts-slide={slide.id} data-open-artifacts-mode={options.mode} style={{ ...sectionStyle, ...style }}>
           {layers}
         </div>
       </ClipCapacityContext.Provider>

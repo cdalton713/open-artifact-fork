@@ -28,7 +28,7 @@
 <main>
   <h1>Summarize</h1>
   <p class="lede">Paste some text and let a model sum it up.</p>
-  <textarea id="text" aria-label="Text to summarize">Open Artifact keeps every artifact as a plain folder on this computer. A page can ask a model to write for it, once the person allows it.</textarea>
+  <textarea id="text" aria-label="Text to summarize">Open Artifacts keeps every artifact as a plain folder on this computer. A page can ask a model to write for it, once the person allows it.</textarea>
   <div class="row">
     <button id="summarize" class="primary">Summarize</button>
     <button id="cancel" disabled>Cancel</button>
@@ -48,7 +48,7 @@
     const $ = (id) => document.getElementById(id);
     const runs = (window.runs = []);
     let controller = null;
-    const sample = window.openArtifact.use('sample');
+    const sample = window.openArtifacts.use('sample');
 
     function start(kind) {
       const run = { kind, updates: [], result: undefined, error: undefined, ended: false, late: 0, tools: [] };

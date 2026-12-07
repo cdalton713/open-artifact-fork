@@ -5,8 +5,8 @@
 
 import type { ReactElement } from 'react';
 import { ArrowLeft, PictureInPicture2 } from 'lucide-react';
-import { CommitInput, IconButton, Section } from '@open-artifact/ui';
-import { MAX_LAID_NAME_CHARS, cleanLaidName, type LaidItem } from '@open-artifact/motion-core';
+import { CommitInput, IconButton, Section } from '@openartifactsai/ui';
+import { MAX_LAID_NAME_CHARS, cleanLaidName, type LaidItem } from '@openartifactsai/motion-core';
 import { LaidFields } from './LaidCard.tsx';
 import { laidRowPlace } from './model.ts';
 import { useLaidPanelRoom } from './room.ts';

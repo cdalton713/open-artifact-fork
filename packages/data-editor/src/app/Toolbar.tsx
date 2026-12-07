@@ -7,9 +7,9 @@
 
 import { Database, History, LoaderCircle, Palette, RefreshCw } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
-import { DEFAULT_DASHBOARD_TITLE } from '@open-artifact/data-core';
-import { CommentsButton, MOD, ToolButton } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { DEFAULT_DASHBOARD_TITLE } from '@openartifactsai/data-core';
+import { CommentsButton, MOD, ToolButton } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { maybeDataEngine } from '../data/engine.ts';
 import { askSnapshotRefresh, snapshotFailure, snapshotLine, snapshotWords, useLiveSnapshot } from '../data/live-snapshot.ts';
 import { joinSentences } from '../data/util.ts';

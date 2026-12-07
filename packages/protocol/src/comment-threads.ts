@@ -1,8 +1,8 @@
-import { OpenArtifactError } from './errors.ts';
+import { OpenArtifactsError } from './errors.ts';
 
 type LookupError = (code: 'not_found' | 'invalid_argument', message: string, status: number) => Error;
 const toolError: LookupError = (code, message, status) =>
-  new OpenArtifactError(code, message, { status, fix: 'ArtifactComments {action: "read", url, all: true} lists every thread.' });
+  new OpenArtifactsError(code, message, { status, fix: 'ArtifactComments {action: "read", url, all: true} lists every thread.' });
 
 /** Resolves a thread the same way for agent tools and comment storage. Full IDs take precedence over prefixes. */
 export function findCommentThread<T extends { id: string }>(threads: readonly T[], id: string, error: LookupError = toolError): T {

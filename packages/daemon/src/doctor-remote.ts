@@ -1,9 +1,9 @@
 /**
  * Doctor's checks of remote types (design 18.2): types whose page lives on another computer (a URL entry off
  * loopback, `entryLocation`). For each one that is turned on:
- *  - its address answers (any HTTP status will do; redirects are not followed): `/__open-artifact/health` when it
+ *  - its address answers (any HTTP status will do; redirects are not followed): `/__open-artifacts/health` when it
  *    declares open, actions or share, else the entry's base, as the daemon's own reach check does;
- *  - its `GET /__open-artifact/actions` answers JSON with an `actions` list, when it declares actions;
+ *  - its `GET /__open-artifacts/actions` answers JSON with an `actions` list, when it declares actions;
  *  - with `--harness`, whether that host's `embed.remote` would show its page: `deny` is a warning naming where the
  *    page goes instead (the browser, when the profile says `open: "browser"`, else the link).
  *
@@ -11,8 +11,8 @@
  * computer (finding ids `remote-types`).
  */
 
-import { api } from '@open-artifact/harness-kit';
-import { TYPE_SERVER_ROUTES, entryLocation, type AdapterOpenCaps, type HarnessesResponse, type RemotePagePolicy, type ResolvedEntry } from '@open-artifact/protocol';
+import { api } from '@openartifactsai/harness-kit';
+import { TYPE_SERVER_ROUTES, entryLocation, legacyServerUrl, type AdapterOpenCaps, type HarnessesResponse, type RemotePagePolicy, type ResolvedEntry } from '@openartifactsai/protocol';
 import type { DoctorCheck, DoctorContext, DoctorFinding } from './doctor.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { templateBase } from './servers.ts';
@@ -24,8 +24,19 @@ type Found = Omit<DoctorFinding, 'id'>;
 /** How long one probe may take, ms. */
 const PROBE_MS = 5_000;
 
-/** One GET with no credentials, no body, no redirect followed. */
+/**
+ * One GET with no credentials, no body, no redirect followed. A 404 at a path of ours is asked once more at its name
+ * before 0.23 (`/__open-artifact/…`), which a type server built then answers; that answer counts when it is not a 404.
+ */
 async function probe(url: URL): Promise<{ status: number; json: unknown } | { error: string }> {
+  const first = await probeOnce(url);
+  const older = 'status' in first && first.status === 404 ? legacyServerUrl(url.href) : null;
+  if (!older) return first;
+  const second = await probeOnce(new URL(older));
+  return 'status' in second && second.status !== 404 ? second : first;
+}
+
+async function probeOnce(url: URL): Promise<{ status: number; json: unknown } | { error: string }> {
   try {
     const response = await fetch(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(PROBE_MS), headers: { Accept: 'application/json' } });
     const text = await response.text().catch(() => '');
@@ -89,7 +100,7 @@ const remoteTypes: DoctorCheck = {
       const reach = type.entry.open || type.entry.actions || type.entry.share ? new URL(TYPE_SERVER_ROUTES.health.replace(/^\//, ''), base) : new URL(base);
       const answered = await probe(reach);
       if ('error' in answered) {
-        found.push({ status: 'fail', message: `Remote type ${type.id} (${type.origin}): ${reach.href} could not be reached (${answered.error})`, fix: 'Check the network and the type\'s address (open-artifact types), or turn the type off.' });
+        found.push({ status: 'fail', message: `Remote type ${type.id} (${type.origin}): ${reach.href} could not be reached (${answered.error})`, fix: 'Check the network and the type\'s address (open-artifacts types), or turn the type off.' });
         continue;
       }
       found.push({ status: 'ok', message: `Remote type ${type.id} (${type.origin}) answers (${reach.pathname} ${answered.status})` });
@@ -97,8 +108,8 @@ const remoteTypes: DoctorCheck = {
         const actionsUrl = new URL(TYPE_SERVER_ROUTES.actions.slice(1, -1), base);
         const listed = await probe(actionsUrl);
         const actions = 'json' in listed ? (listed.json as { actions?: unknown } | null)?.actions : undefined;
-        if ('error' in listed) found.push({ status: 'fail', message: `Remote type ${type.id}: ${actionsUrl.pathname} could not be reached (${listed.error})`, fix: 'The type declares actions: its server must answer GET /__open-artifact/actions.' });
-        else if (listed.status !== 200 || !Array.isArray(actions)) found.push({ status: 'fail', message: `Remote type ${type.id}: ${actionsUrl.pathname} answered ${listed.status}${Array.isArray(actions) ? '' : ' without an actions list'}`, fix: 'Answer GET /__open-artifact/actions with {"actions": [...]} (or drop actions from the entry).' });
+        if ('error' in listed) found.push({ status: 'fail', message: `Remote type ${type.id}: ${actionsUrl.pathname} could not be reached (${listed.error})`, fix: 'The type declares actions: its server must answer GET /__open-artifacts/actions.' });
+        else if (listed.status !== 200 || !Array.isArray(actions)) found.push({ status: 'fail', message: `Remote type ${type.id}: ${actionsUrl.pathname} answered ${listed.status}${Array.isArray(actions) ? '' : ' without an actions list'}`, fix: 'Answer GET /__open-artifacts/actions with {"actions": [...]} (or drop actions from the entry).' });
         else found.push({ status: 'ok', message: `Remote type ${type.id}: ${actionsUrl.pathname} lists ${actions.length} action${actions.length === 1 ? '' : 's'}` });
       }
       if (host) {

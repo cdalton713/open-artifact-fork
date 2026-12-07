@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { firstPlaceInSheet } from '../state/places.ts';
 import { DEFAULT_CELL_DENSITY } from '../grid/cell-metrics-values.ts';
 import { noticeGivesWay } from '../state/queries.ts';

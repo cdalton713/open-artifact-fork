@@ -6,7 +6,7 @@
  * several, a click on the one wanted follows it.
  */
 
-import { anchorTitle, markdownLinkUrls, NOT_ON_THIS_BOARD, type BoardElement } from '@open-artifact/whiteboard-core';
+import { anchorTitle, markdownLinkUrls, NOT_ON_THIS_BOARD, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
 

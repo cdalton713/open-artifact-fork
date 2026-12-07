@@ -4,6 +4,7 @@ import { hasAppUpdate } from '../../src/app-update.ts';
 import { errorInfo } from '../../src/errors.ts';
 import type { WordsProps } from './types.ts';
 import { timeOf, unwrap } from './service.ts';
+import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSwitch } from '@openartifactsai/library-page';
 
 export function useAppUpdates() {
   const [view, setView] = useState<AppUpdateView | null>(null);
@@ -86,7 +87,10 @@ export function AppUpdateDialog({ t, view, onClose }: WordsProps & { view: AppUp
   );
 }
 
-/** Desktop application updates have their own preferences; the daemon's runtime controls remain separate. */
+/**
+ * Settings → Service & updates → Desktop application updates: this app's own version, where its updates stand, Check,
+ * Download and Install, and its two preferences (separate from the runtime's policy, which the daemon keeps).
+ */
 export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateView | null }) {
   const [error, setError] = useState('');
   if (!view) return null;
@@ -97,55 +101,47 @@ export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateVie
     try { await unwrap(window.desktop.updates.do(action, on)); }
     catch (failure) { setError(errorInfo(failure).message ?? String(failure)); }
   };
-  const toggle = (id: string, action: 'checking' | 'auto-download', on: boolean) => (
-    <button type="button" className="switch" role="switch" aria-checked={on} aria-labelledby={`${id}-label`}
-      data-testid={id} onClick={() => void act(action, !on)}><span aria-hidden="true" /></button>
-  );
   return (
-    <section className="settings-section" aria-labelledby="app-update-heading" data-testid="app-update-settings" data-phase={phase}>
-      <h3 id="app-update-heading">{t('appUpdate.title')}</h3>
-      <div className="settings-row">
-        <span className="row-text">
-          <span>{t('appUpdate.version', { version: view.current })}</span>
-          <span className="row-hint" data-testid="app-update-line" role="status">
-            {t(unavailable ? `appUpdate.unavailable.${unavailable}` : `appUpdate.phase.${phase}`, { version: release?.version ?? '' })}
-          </span>
-          {view.checkedAt && <span className="row-hint">{t('appUpdate.checked', { time: timeOf(t, view.checkedAt) })}</span>}
-        </span>
-        <button type="button" className="button-outline" data-testid="app-update-check" disabled={!!unavailable || busy || phase === 'ready'}
-          onClick={() => void act('check')}>{t('appUpdate.check')}</button>
+    <SettingsGroup title={t('appUpdate.title')} data-testid="app-update-settings" data-phase={phase}>
+      <SettingsRow
+        label={t('appUpdate.version', { version: view.current })}
+        hint={<span data-testid="app-update-line" role="status">
+          {t(unavailable ? `appUpdate.unavailable.${unavailable}` : `appUpdate.phase.${phase}`, { version: release?.version ?? '' })}
+        </span>}
+        detail={<>
+          {view.checkedAt && <span className="oa-set-hint">{t('appUpdate.checked', { time: timeOf(t, view.checkedAt) })}</span>}
+          <DownloadProgress t={t} view={view} />
+          {(error || view.error) && <SettingsNote tone="danger" data-testid="app-update-error">{error || view.error}</SettingsNote>}
+        </>}
+      >
+        <SettingsButton data-testid="app-update-check" disabled={!!unavailable || busy || phase === 'ready'}
+          onClick={() => void act('check')}>{t('appUpdate.check')}</SettingsButton>
         {release && (phase === 'available' || phase === 'error') && (
-          <button type="button" className="button-outline" data-testid="app-update-download" onClick={() => void act('download')}>
-            {t('appUpdate.download')}
-          </button>
+          <SettingsButton variant="primary" data-testid="app-update-download" onClick={() => void act('download')}>{t('appUpdate.download')}</SettingsButton>
         )}
         {phase === 'ready' && (
-          <button type="button" className="button-outline" data-testid="app-update-install" onClick={() => void act('install')}>
-            {t('appUpdate.install')}
-          </button>
+          <SettingsButton variant="primary" data-testid="app-update-install" onClick={() => void act('install')}>{t('appUpdate.install')}</SettingsButton>
         )}
-      </div>
-      <DownloadProgress t={t} view={view} />
-      <div className="settings-row">
-        <span className="row-text"><span id="app-update-auto-check-label">{t('appUpdate.autoCheck')}</span>
-          <span className="row-hint">{t('appUpdate.autoCheckHint')}</span></span>
-        {toggle('app-update-auto-check', 'checking', view.autoCheck)}
-      </div>
-      <div className="settings-row">
-        <span className="row-text"><span id="app-update-auto-download-label">{t('appUpdate.autoDownload')}</span>
-          <span className="row-hint">{t('appUpdate.autoDownloadHint')}</span></span>
-        {toggle('app-update-auto-download', 'auto-download', view.autoDownload)}
-      </div>
+      </SettingsRow>
+      {/* No updates for this system at all (Windows, Linux, an Intel Mac): nothing to check or download by itself. */}
+      {unavailable !== 'platform' && (<>
+        <SettingsRow label={t('appUpdate.autoCheck')} labelId="app-update-auto-check-label" hint={t('appUpdate.autoCheckHint')}>
+          <SettingsSwitch checked={view.autoCheck} aria-labelledby="app-update-auto-check-label" data-testid="app-update-auto-check"
+            onChange={(on) => void act('checking', on)} />
+        </SettingsRow>
+        <SettingsRow label={t('appUpdate.autoDownload')} labelId="app-update-auto-download-label" hint={t('appUpdate.autoDownloadHint')}>
+          <SettingsSwitch checked={view.autoDownload} aria-labelledby="app-update-auto-download-label" data-testid="app-update-auto-download"
+            onChange={(on) => void act('auto-download', on)} />
+        </SettingsRow>
+      </>)}
       {release && (
-        <div className="settings-row">
-          <span className="row-text">
-            <span>{t('appUpdate.available', { version: release.version })}</span>
-            {release.notes && <details><summary>{t('appUpdate.notes')}</summary><p className="app-update-notes">{release.notes}</p></details>}
-          </span>
-          <button type="button" className="button-quiet" data-testid="app-update-notes" onClick={() => void act('notes')}>{t('appUpdate.github')}</button>
-        </div>
+        <SettingsRow
+          label={t('appUpdate.available', { version: release.version })}
+          detail={release.notes && <details><summary>{t('appUpdate.notes')}</summary><p className="app-update-notes">{release.notes}</p></details>}
+        >
+          <SettingsButton variant="quiet" data-testid="app-update-notes" onClick={() => void act('notes')}>{t('appUpdate.github')}</SettingsButton>
+        </SettingsRow>
       )}
-      {(error || view.error) && <p className="row-error" role="alert" data-testid="app-update-error">{error || view.error}</p>}
-    </section>
+    </SettingsGroup>
   );
 }

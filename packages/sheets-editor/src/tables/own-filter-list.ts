@@ -8,7 +8,7 @@ import type {
   SortDirection,
   ValueAskedFor,
   ValueContents,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { clampBetween, rowRunSpanOnScreen, isInSpan } from '../grid/geometry.ts';
 import {
   ownFilterByKey,

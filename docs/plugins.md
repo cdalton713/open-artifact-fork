@@ -26,6 +26,8 @@ this page. The second half is for people who **write** one.
 | You want | Hook | Example in `examples/host-plugins/` |
 | --- | --- | --- |
 | People sign in with the company login (a proxy header, your JWT cookie, your SSO) | `auth.authenticate`, `auth.signIn` | `header-auth.mjs`, `company-jwt.mjs` |
+| A "Sign in with …" button to your own login page, refusing closed accounts in your words; the only way in with `OA_AUTH=[]` | `auth.signIn` with `state: true`, `{reject}` | `hosted-login.mjs` |
+| Apply an account closure or a plan limit (end someone's sessions, count what they own) | `ctx.host.users.endSessions`, `ctx.host.usage` | `plan-limits.mjs` (`freeArtifacts`) |
 | Add groups after any sign-in, or refuse some people | `auth.identity` | `company-jwt.mjs` (refuses unlisted departments) |
 | Permissions from your own service | `authz.role` | `http-authz.mjs` |
 | Permissions from a table in the settings ("design edits everything") | `authz.role` | `static-groups.mjs`, `company-jwt.mjs` |
@@ -34,6 +36,7 @@ this page. The second half is for people who **write** one.
 | E-mail people when something is shared with them | `on.share.invited` | `invite-email.mjs` |
 | A link or the company's name on the site's pages | `ui` | `company-jwt.mjs` ("My department" in the account menu) |
 | A web address of its own (a webhook, a small page) | `routes` | `http-authz.mjs` (`/plugins/http-authz/invalidate`) |
+| Say what an account has in a linked computer's Share panel (live sharing only on a paid plan, an upgrade page) | `capabilities`, with `guard` to enforce it | `plan-limits.mjs` |
 | Hand requests for the owner's agent to your own runner | `wake.deliver` | none yet |
 
 What a plugin cannot do yet is listed under [What a plugin cannot do](#what-a-plugin-cannot-do).
@@ -46,13 +49,13 @@ The site reads one list. Each entry names a plugin (`use`) and gives its setting
 
 ```json
 [
-  { "use": "/srv/open-artifact/examples/host-plugins/header-auth.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/header-auth.mjs",
     "config": { "secret": { "env": "PROXY_SECRET" }, "groupsHeader": "x-forwarded-groups" } },
-  { "use": "/srv/open-artifact/examples/host-plugins/static-groups.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/static-groups.mjs",
     "config": { "groups": { "design": "bob@example.com, carol@example.com", "staff": "@example.com" },
                 "roles": { "staff": "viewer", "design": "editor" } },
     "cacheSeconds": 300 },
-  { "use": "/srv/open-artifact/examples/host-plugins/webhook-events.mjs",
+  { "use": "/srv/open-artifacts/examples/host-plugins/webhook-events.mjs",
     "config": { "url": { "env": "SLACK_WEBHOOK_URL" }, "format": "slack" },
     "optional": true, "timeoutMs": 2000 }
 ]
@@ -81,7 +84,7 @@ Relative paths in the file start at the file's folder; in `OA_PLUGINS`, at the f
 paths and there is nothing to work out. A package name is looked for in `<data dir>/plugins/node_modules` (install with
 `npm install --prefix <data dir>/plugins <package>`), then where the site itself finds packages.
 
-A plugin can import `@open-artifact/host-plugin` (the helpers; `header-auth.mjs`, `http-authz.mjs` and
+A plugin can import `@openartifactsai/host-plugin` (the helpers; `header-auth.mjs`, `http-authz.mjs` and
 `company-jwt.mjs` do) from any folder, without installing it: the site hands every plugin its own copy of that package
 (on Node when the plugin loads, on Cloudflare when the Worker is built). So any plugin file, the examples included,
 can be copied anywhere, the data folder too, and listed by its path there.
@@ -108,8 +111,8 @@ Secrets never appear in `plugin list`, the admin API or the logs.
 
 ### Commands on the Node site
 
-Run from the Open Artifact folder, with the same `OA_DATA_DIR` the site uses. (The messages say
-`open-artifact-host`; from the source folder that command is `node packages/host/src/node/main.ts`.)
+Run from the Open Artifacts folder, with the same `OA_DATA_DIR` the site uses. (The messages say
+`open-artifacts-host`; from the source folder that command is `node packages/host/src/node/main.ts`.)
 
 ```
 node packages/host/src/node/main.ts plugin list                 the plugins, their hooks and settings, and what is wrong
@@ -126,7 +129,7 @@ node packages/host/src/node/main.ts audit [--artifact <id>] [--actor <id>] [--ac
 take effect when the site restarts. They refuse while `OA_PLUGINS` is set:
 
 ```
-open-artifact-host: OA_PLUGINS is set, and it wins over the plugin list file: change OA_PLUGINS instead (or unset it to use the file).
+open-artifacts-host: OA_PLUGINS is set, and it wins over the plugin list file: change OA_PLUGINS instead (or unset it to use the file).
 ```
 
 `plugin add ./my-plugin.mjs` is read from the folder you typed it in, and stored so it keeps pointing there: relative
@@ -140,7 +143,7 @@ not set in your shell is named, to set where the site runs. `plugin unset <id> <
 
 `plugin role` runs the site's own rule and then every permission plugin for one person and one artifact, with this
 shell's settings, and says which one decided (example 2 shows it); a site admin gets the same from
-`GET /api/open-artifact.admin.access?artifact=<id>&email=<address>`, on Node and on Cloudflare.
+`GET /api/open-artifacts.admin.access?artifact=<id>&email=<address>`, on Node and on Cloudflare.
 
 `plugin check` ends with `All N plugin(s) that are on can run.` (exit 0) or `The host would not start: …` (exit 1).
 In `plugin list`, `on` means it runs, `off` that it is disabled in the list, and `failed` that it cannot run; the `!`
@@ -169,12 +172,12 @@ A Worker cannot load code while it runs, so plugins are built into it:
 | a new plugin, or a new version of one | edit `plugins.mjs`, `npm run build`, `wrangler deploy` |
 
 `plugins.mjs` (or your own file, given to the build as `OA_PLUGINS_MODULE`) can import plugins from any folder; a
-plugin that imports `@open-artifact/host-plugin` gets the copy the Worker is built with.
+plugin that imports `@openartifactsai/host-plugin` gets the copy the Worker is built with.
 
 A name in `OA_PLUGINS` that is not built in stops every request with (the file named is the one the build used):
 
 ```
-Open Artifact is not configured: The plugin "header-auth" could not be loaded: it is not bundled into this Worker: add it to deploy/cloudflare/plugins.mjs as "header-auth" and build again (bundled: "company-jwt", "static-groups")
+Open Artifacts is not configured: The plugin "header-auth" could not be loaded: it is not bundled into this Worker: add it to deploy/cloudflare/plugins.mjs as "header-auth" and build again (bundled: "company-jwt", "static-groups")
 ```
 
 Run here: `company-jwt` and `static-groups` were built with `OA_PLUGINS_MODULE=<file> OA_BUILD_DIST=<folder> node
@@ -197,6 +200,7 @@ depends on what was asked:
 | Permissions (`authz.role`) | **No access**, for that person and artifact, not cached. This includes the artifact's owner and people it is shared with: the site treats a failing plugin as "no". A signed-in person is told "A permission check could not be completed just now. Try again in a moment; if it persists, the site's operator can see why in the audit log." (403 `not_granted` from the API) instead of "not shared with you". | A failing permission check must not open anything. |
 | A guarded action (`guard`) | Refused: "This could not be checked just now (<plugin name>). Try again in a moment." | Same. |
 | Events (`on.*`), `wake.deliver` | Logged and ignored; the action has already happened. A request for an agent goes to the owner's outbox as usual. | Telling Slack must not stop the work. |
+| What an account has (`capabilities`) | Logged and ignored: that plugin says nothing for the account, and the site's own offer stands. | It only informs the Share panel; the guards still decide. |
 | Its own web address (`routes`) | An error answer to that request only. | |
 
 So a permission plugin whose service is down locks people out until the service is back. Keep such a service as
@@ -215,7 +219,7 @@ Put it back the same way once the service answers again.
 ### Seeing what runs
 
 - **At start-up** the Node site logs `  plugins: header-auth, static-groups (from /srv/oa/plugins.json)`.
-- **A site admin** sees the list, signed in, at `GET /api/open-artifact.admin.plugins` (id, name, version, hooks,
+- **A site admin** sees the list, signed in, at `GET /api/open-artifacts.admin.plugins` (id, name, version, hooks,
   setting names, problems; never values). Others get 403 `Only a site admin sees the plugin list.`
 - **The log** gets one line per failure: `plugin http-authz: authz.role failed (refused): threw: fetch failed`.
   Lines a plugin writes itself start with `plugin <id>: `.
@@ -237,7 +241,7 @@ Put it back the same way once the service answers again.
   the next page. `--json` prints the page as the API answers it.
 
   A site admin, signed in, reads the same on either host at
-  `GET /api/open-artifact.admin.audit?action=plugin.&limit=50`: `{"entries":[…],"next":"…"}`, newest first; pass
+  `GET /api/open-artifacts.admin.audit?action=plugin.&limit=50`: `{"entries":[…],"next":"…"}`, newest first; pass
   `next` as `before` for the page after (`next` is null on the last page). The filters are `artifact`, `actor`,
   `action`, `before` and `limit`; any other name is a 400. Others get 403 `Only a site admin reads the audit log.`; agent
   tokens are refused.
@@ -264,7 +268,7 @@ The Docker image runs the same Node site but holds only the files the site needs
 into the data volume (`/data`, for example `/data/plugins/header-auth.mjs`) and list it by its path there, in
 `/data/plugins.json` or `OA_PLUGINS` (`deploy/docker/compose.yaml` passes `OA_PLUGINS` and `OA_PLUGINS_FILE` through;
 add the plugins' secrets to the container's environment). Every example loads from there, those that import
-`@open-artifact/host-plugin` too: the image carries that package.
+`@openartifactsai/host-plugin` too: the image carries that package.
 
 Run here: the files the Dockerfile copies were staged into a folder by hand, made read-only, and the site run from it
 with `/data` elsewhere; `plugin add` of `header-auth.mjs` and a plugin that imports nothing from the data folder, the
@@ -276,11 +280,11 @@ Five examples, each on a Node site on your own computer, in a folder of its own,
 you may already run (4911 for the site, 4912 for the sign-in proxy in front of it). Everything here was run while
 writing this page; ids, times and keys differ on yours. Paths are shortened to `~/oa-plugins-demo`.
 
-You need the Open Artifact source folder with `npm install` done, Node 22 or later, `curl` and `openssl`.
+You need the Open Artifacts source folder with `npm install` done, Node 22 or later, `curl` and `openssl`.
 
 ### 0. A site to try plugins on
 
-1. In the Open Artifact folder, make the demo folder and its settings:
+1. In the Open Artifacts folder, make the demo folder and its settings:
 
    ```bash
    mkdir -p ~/oa-plugins-demo
@@ -305,7 +309,7 @@ You need the Open Artifact source folder with `npm install` done, Node 22 or lat
    No plugins (no OA_PLUGINS and no /Users/you/oa-plugins-demo/site/plugins.json).
    ```
 
-   **If it fails:** `Cannot find module` means you are not in the Open Artifact folder or `npm install` was not run.
+   **If it fails:** `Cannot find module` means you are not in the Open Artifacts folder or `npm install` was not run.
 
 2. Make a sample artifact to upload later:
 
@@ -315,7 +319,7 @@ You need the Open Artifact source folder with `npm install` done, Node 22 or lat
 
    **Expect:** `{ file: '/Users/you/oa-plugins-demo/sample.zip', bytes: 253451, files: 199 }`
 
-In every new terminal, `cd` to the Open Artifact folder and `source ~/oa-plugins-demo/env.sh` first.
+In every new terminal, `cd` to the Open Artifacts folder and `source ~/oa-plugins-demo/env.sh` first.
 
 ### 1. Sign in through your company's proxy (`header-auth`)
 
@@ -352,7 +356,7 @@ secret, which only the proxy knows.
 
    ```
    Plugins from /Users/you/oa-plugins-demo/site/plugins.json:
-     on   header-auth 1.0.0  (/Users/you/open-artifact/examples/host-plugins/header-auth.mjs)
+     on   header-auth 1.0.0  (/Users/you/open-artifacts/examples/host-plugins/header-auth.mjs)
             Header sign-in
             hooks: auth.authenticate
             settings: emailHeader, nameHeader, groupsHeader, secretHeader, secret, jwtHeader, jwksUrl, issuer, audience
@@ -407,7 +411,7 @@ secret, which only the proxy knows.
    **Expect** from the site:
 
    ```
-   Open Artifact host 0.16.1 listening on http://127.0.0.1:4911
+   Open Artifacts host 0.16.1 listening on http://127.0.0.1:4911
      app:     http://localhost:4912
      content: http://{id}.content.localhost:4912
      data:    /Users/you/oa-plugins-demo/site
@@ -421,7 +425,7 @@ secret, which only the proxy knows.
 
    ```bash
    curl -s -c "$WORK/ann.jar" 'http://localhost:4912/login?as=ann@example.com' -o /dev/null
-   curl -s -b "$WORK/ann.jar" -c "$WORK/ann.jar" http://localhost:4912/api/open-artifact.auth.me | head -c 130; echo
+   curl -s -b "$WORK/ann.jar" -c "$WORK/ann.jar" http://localhost:4912/api/open-artifacts.auth.me | head -c 130; echo
    ```
 
    **Expect:**
@@ -433,9 +437,9 @@ secret, which only the proxy knows.
 
    ```bash
    # straight to the site, with a guessed secret
-   curl -s -H 'x-forwarded-email: ceo@example.com' -H 'x-proxy-secret: guess' http://127.0.0.1:4911/api/open-artifact.auth.me | head -c 40; echo
+   curl -s -H 'x-forwarded-email: ceo@example.com' -H 'x-proxy-secret: guess' http://127.0.0.1:4911/api/open-artifacts.auth.me | head -c 40; echo
    # through the proxy, without signing in there
-   curl -s -H 'x-forwarded-email: ceo@example.com' http://localhost:4912/api/open-artifact.auth.me | head -c 40; echo
+   curl -s -H 'x-forwarded-email: ceo@example.com' http://localhost:4912/api/open-artifacts.auth.me | head -c 40; echo
    ```
 
    **Expect** both times: `{"principal":{"kind":"anonymous"},"provi`.
@@ -544,10 +548,10 @@ running site, because `oah plugin role` asks the plugin what someone would get. 
 `Role: owner (decided by the host).`: the plugin never lowers a role.
 
 **On a running site,** a site admin asks the same over HTTP, with their session (in a browser, or the jar from
-example 1): `GET /api/open-artifact.admin.access?artifact=<id>&email=<address>`.
+example 1): `GET /api/open-artifacts.admin.access?artifact=<id>&email=<address>`.
 
 ```bash
-curl -s -b "$WORK/ann.jar" "http://localhost:4912/api/open-artifact.admin.access?artifact=$ID&email=bob@example.com"
+curl -s -b "$WORK/ann.jar" "http://localhost:4912/api/open-artifacts.admin.access?artifact=$ID&email=bob@example.com"
 ```
 
 **Expect:** `{"artifact":{"id":"art_…",…},"person":{"email":"bob@example.com","userId":null,…},"host":{"role":null,"reason":"no share, link or public access gives a role"},"plugins":[{"plugin":"static-groups","before":null,"answer":"editor","after":"editor"}],"role":"editor","decidedBy":"plugin:static-groups"}`.
@@ -634,7 +638,7 @@ site says). Your service can tell the site to forget cached answers at `/plugins
    ```bash
    for who in bob carol ann; do
      curl -s -c "$WORK/$who.jar" "http://localhost:4912/login?as=$who@example.com" -o /dev/null
-     printf '%s: ' $who; curl -s -b "$WORK/$who.jar" -c "$WORK/$who.jar" "http://localhost:4912/api/open-artifact.artifact?id=$ID" | node -p "const j = JSON.parse(require('fs').readFileSync(0)); j.role ?? j.message"
+     printf '%s: ' $who; curl -s -b "$WORK/$who.jar" -c "$WORK/$who.jar" "http://localhost:4912/api/open-artifacts.artifact?id=$ID" | node -p "const j = JSON.parse(require('fs').readFileSync(0)); j.role ?? j.message"
    done
    ```
 
@@ -729,10 +733,10 @@ sees each person's e-mail, their groups and the artifact's title. Use `https:` f
 
    ```bash
    curl -s -b "$WORK/ann.jar" -H 'origin: http://localhost:4912' -H 'content-type: application/zip' \
-     --data-binary @"$WORK/sample.zip" http://localhost:4912/api/open-artifact.artifacts.import > "$WORK/art2.json"
+     --data-binary @"$WORK/sample.zip" http://localhost:4912/api/open-artifacts.artifacts.import > "$WORK/art2.json"
    ID=$(node -p "require(process.argv[1]).id" "$WORK/art2.json")
    curl -s -b "$WORK/ann.jar" -H 'origin: http://localhost:4912' -H 'content-type: application/json' \
-     -d "{\"id\":\"$ID\",\"members\":{\"email:dave@example.com\":\"commenter\"}}" http://localhost:4912/api/open-artifact.artifact.share -o /dev/null -w '%{http_code}\n'
+     -d "{\"id\":\"$ID\",\"members\":{\"email:dave@example.com\":\"commenter\"}}" http://localhost:4912/api/open-artifacts.artifact.share -o /dev/null -w '%{http_code}\n'
    ```
 
    **Expect:** `200`, and in the receiver three posts (shortened):
@@ -841,7 +845,7 @@ cookie to it. You want:
 The plugin is `examples/host-plugins/company-jwt.mjs` (76 lines) and its test `company-jwt.test.mjs` beside it.
 
 ```js
-import { verifyJwt } from '@open-artifact/host-plugin';
+import { verifyJwt } from '@openartifactsai/host-plugin';
 
 const RANK = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 const departmentOf = (principal) => {
@@ -912,7 +916,7 @@ identity's `groups` as `dept:design`; the site stores it as `plugin:company-jwt:
    **Expect:**
 
    ```
-     on   company-jwt 1.0.0  (/Users/you/open-artifact/examples/host-plugins/company-jwt.mjs)
+     on   company-jwt 1.0.0  (/Users/you/open-artifacts/examples/host-plugins/company-jwt.mjs)
             Company sign-in
             hooks: auth.authenticate, auth.identity, authz.role, guard, routes, ui
             settings: cookie, key, jwksUrl, issuer, departments
@@ -936,7 +940,7 @@ identity's `groups` as `dept:design`; the site stores it as `plugin:company-jwt:
 
    ```bash
    cd ~/oa-jwt-demo
-   signin() { node mint.mjs "$@" > "$1.tok"; printf '%s: ' "$3"; curl -s -c "$1.jar" -b "corp_token=$(cat $1.tok)" http://localhost:4921/api/open-artifact.auth.me | node -p "JSON.stringify(JSON.parse(require('fs').readFileSync(0)).principal)"; }
+   signin() { node mint.mjs "$@" > "$1.tok"; printf '%s: ' "$3"; curl -s -c "$1.jar" -b "corp_token=$(cat $1.tok)" http://localhost:4921/api/open-artifacts.auth.me | node -p "JSON.stringify(JSON.parse(require('fs').readFileSync(0)).principal)"; }
    signin e1001 ann@corp.example Ann design
    signin e1002 bob@corp.example Bob design
    signin e1003 cy@corp.example Cy sales
@@ -962,9 +966,9 @@ identity's `groups` as `dept:design`; the site stores it as `plugin:company-jwt:
    ```bash
    O='origin: http://localhost:4921'
    ID=$(curl -s -b e1001.jar -H "$O" -H 'content-type: application/zip' --data-binary @"$HOME/oa-plugins-demo/sample.zip" \
-     http://localhost:4921/api/open-artifact.artifacts.import | node -p "JSON.parse(require('fs').readFileSync(0)).id")
-   for u in e1001 e1002 e1003; do printf '%s: ' $u; curl -s -b $u.jar "http://localhost:4921/api/open-artifact.artifact?id=$ID" | node -p "JSON.parse(require('fs').readFileSync(0)).role"; done
-   curl -s -w ' %{http_code}\n' -b e1001.jar -H "$O" -H 'content-type: application/json' -d "{\"id\":\"$ID\",\"access\":\"public\"}" http://localhost:4921/api/open-artifact.artifact.share
+     http://localhost:4921/api/open-artifacts.artifacts.import | node -p "JSON.parse(require('fs').readFileSync(0)).id")
+   for u in e1001 e1002 e1003; do printf '%s: ' $u; curl -s -b $u.jar "http://localhost:4921/api/open-artifacts.artifact?id=$ID" | node -p "JSON.parse(require('fs').readFileSync(0)).role"; done
+   curl -s -w ' %{http_code}\n' -b e1001.jar -H "$O" -H 'content-type: application/json' -d "{\"id\":\"$ID\",\"access\":\"public\"}" http://localhost:4921/api/open-artifacts.artifact.share
    curl -s -b e1002.jar http://localhost:4921/plugins/company-jwt/me; echo
    ```
 
@@ -1017,7 +1021,7 @@ export default {
 
 A plugin is a plain object exported as the module's default. `id` is lower case letters, digits and dashes (at most
 64); `apiVersion` is `1`. `name`, `version` and `description` are shown in `plugin list`. Unknown keys, hooks and
-events are reported as warnings and ignored. With TypeScript, `definePlugin({...})` from `@open-artifact/host-plugin`
+events are reported as warnings and ignored. With TypeScript, `definePlugin({...})` from `@openartifactsai/host-plugin`
 types `ctx.config` from your settings; a `.ts` plugin loads on Node from a path outside `node_modules` only.
 
 Plugins run on Node and in Cloudflare Workers, so they use web APIs (`fetch`, `crypto.subtle`, `Request`,
@@ -1031,7 +1035,7 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | --- | --- | --- | --- |
 | `auth.authenticate` | `{request}` (headers and cookies; no body) | an identity, or `null` | closed (nobody) |
 | `auth.recheck` | (a boolean, not a function; default true) | whether the sessions `authenticate` makes are checked again on each request | |
-| `auth.signIn` | `{label, start({request, returnTo, callbackUrl}), finish({request})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}` | closed |
+| `auth.signIn` | `{label, state?, start({request, returnTo, callbackUrl, state?, language?}), finish({request, state?, language?})}` | `start`: a `Response` (usually a redirect); `finish`: `{identity, returnTo?}`, or `{reject: sentence}` | closed |
 | `auth.identity` | `{identity, provider}` after any sign-in | a changed identity, `{reject: sentence}`, or nothing | closed (sign-in refused) |
 | `auth.signOutUrl` | `{principal}` | a URL to send them to after signing out, or nothing | the usual page (they are signed out anyway) |
 | `authz.role` | `{principal, artifact, role}` (`role`: the site's answer or the previous plugin's) | a role, `null` (no access), or nothing (no opinion) | closed (no access) |
@@ -1039,17 +1043,85 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | `authz.artifacts` | `{principal}` | more artifact ids for their home page | open |
 | `guard` | `{action, principal, artifact?, detail}` | nothing, or `{deny: sentence}` | closed (refused) |
 | `on.<event>` | the event (below) | nothing; runs after the fact, in the background | open |
+| `capabilities` | `{principal}`, the account a linked computer signed in as (a `{kind: 'agent', user}`) | what the account has of live sharing, `{live?, upgrade?}` (below), or nothing | open (the site's own offer stands) |
 | `wake.deliver` | `{artifact, owner, payload, from}`, a request for the owner's agent from the Ask pane | `{delivered: true}`, or nothing (it goes to the outbox) | open |
 | `routes` | a list of `{method, path, public?, handler({request, principal, params}, ctx)}` | a `Response` | error answer |
 | `ui` | (an object) `{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
 
 An identity is `{subject, email?, emailVerified?, name?, avatar?, groups?}`. A principal is `{kind: 'user', id,
-name, email?, groups?, siteRole}`, `{kind: 'guest', …}`, `{kind: 'agent', label, user}` or `{kind: 'anonymous'}`;
-answer nothing for a kind you do not know. An artifact is `{id, type, title, owner, generalAccess, createdAt,
+name, email?, groups?, siteRole}`, `{kind: 'guest', id, name, artifact, folder?}`, `{kind: 'agent', label, user}` or
+`{kind: 'anonymous'}`; answer nothing for a kind you do not know. A guest who joined a library folder's link has
+`folder`, that folder's id (`artifact` is the same id): they have the link's role on everything in the folder. An artifact is `{id, type, title, owner, generalAccess, createdAt,
 updatedAt, trashedAt}`. Roles are `owner`, `editor`, `commenter`, `viewer`.
+
+**A sign-in button of your own** (`auth.signIn`). The site shows `label` on its sign-in page; the button runs `start`,
+which usually redirects to your login page with `callbackUrl` to come back to; the site calls `finish` with the request
+that arrives there.
+
+- `state: true` lets the site bind the round trip to the browser, so you keep no cookie of your own: `start` gets a
+  random `state` (also sealed in the site's short-lived sign-in cookie), your login page sends it back as the `state`
+  query parameter of `callbackUrl`, and the site calls `finish` (with the same `state`) only when it matches the
+  browser's, within 10 minutes, and only the first time: the site records each state it accepted, so the same cookie
+  and callback sent again (or two sent at once) reach `finish` once. A mismatch or a second use shows "The sign-in took
+  too long or was started elsewhere. Start again." and `finish` is not called. Without `state: true` nothing changes:
+  no `state`, nothing checked, and nothing stops the same callback from reaching `finish` twice: make what it carries
+  single use yourself (a code your login page accepts once, say). The site's own OIDC and GitHub sign-ins rely on the
+  provider for this: its authorization code works once.
+- `finish` answers `{reject: 'Your account is closed.'}` to refuse the person in your own words: the sign-in page says
+  "This site does not let this account in. It says: …" with your sentence (plain text, cut to 500 characters), and
+  the refusal is audited (`auth.sign_in_refused`). The page is in English or Chinese, as the browser asks; `start` and
+  `finish` get its language as `language` (`en` or `zh-CN`; absent on a site without
+  `ctx.host.supports('auth.signIn.language')`), so write your sentence in it (and pass it to your login page if it
+  has both). Anything `finish` throws shows only the site's general "the sign-in
+  provider could not be reached" sentence; the error goes to the log, with secret settings blanked out.
+- `returnTo` from `finish` wins; without it, the person goes back to the `returnTo` that `start` was given (with
+  `state: true`) or to the home page.
+- With `OA_AUTH=[]` and your button the only way in, the site's sign-in page goes straight to `start`
+  ([hosting.md](hosting.md#roles-and-sharing)); `/auth/sign-in?choose=1` still shows the page.
+
+`examples/host-plugins/hosted-login.mjs` is a complete one, with its test.
 
 `wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
 owner's outbox, because the agent answers in the comment thread from the owner's computer.
+
+### What a linked computer's Share panel shows (`capabilities`)
+
+A computer linked to your site (`open-artifacts remote add`) draws its Share panel from what the site offers
+([Site discovery](spec/site-discovery.md)): the same for everyone. `capabilities` lets a plugin say something different
+for one account, which the site sends in `link.hello` when that computer signs in. The typical use is a plan: this
+account does not have live sharing, and here is the page to ask for it.
+
+```js
+capabilities({ principal }, ctx) {
+  if (hasPlan(principal)) return undefined;            // nothing to say: the site's offer stands
+  return {
+    live: null,                                        // this account does not have live sharing
+    upgrade: { live: true, roles: ['commenter', 'editor'], people: true, url: `${ctx.host.appOrigin}/upgrade` },
+  };
+},
+```
+
+The answer is `{live?, upgrade?}`:
+
+- `live`: what the account has, as the site's document says it for the site: `{access: ['restricted', 'link', 'public'],
+  roles: ['viewer', 'commenter', 'editor'], people: ['email', 'domain', 'group']}`. It replaces the site's own `live`
+  offer for this account (give fewer levels, roles or kinds of people); `null` means no live sharing at all. Leave it
+  out to keep the site's.
+- `upgrade`: what the account would have after an upgrade, `{live?, roles?, access?, people?, url}`: the panel marks
+  those options "paid feature" and opens `url` in the person's browser. `url` must be an `https` address on your site's
+  own origin; the panel shows no price and takes no payment, so the page is yours.
+
+The host checks the answer as a client would and drops what it would refuse: an `upgrade` whose address is on another
+origin, a `live` without access levels or roles, any other key. With several plugins, each key of a later answer replaces
+an earlier plugin's. The hook fails open: an error, a timeout or an answer of the wrong shape is logged and ignored.
+`principal` is the account (`ctx.host.users` has the rest); a plugin that has no opinion answers nothing.
+
+**`capabilities` only informs.** It does not stop anything: a person on a plan without live sharing can still run the
+command that publishes, and a computer that ignores the panel can too. Enforce the same rule in `guard` (`link.publish`,
+and `share.change` for who may be given access), so the refusal is the site's, with a sentence the person sees.
+`examples/host-plugins/plan-limits.mjs` does both in one short file. Its `freeArtifacts` setting also caps how many
+artifacts an account not on the plan keeps, with `guard` on `artifact.create` and `artifact.import` and
+`ctx.host.usage` to count (on a site that has it: `ctx.host.supports('ctx.host.usage')`).
 
 ### Events
 
@@ -1069,6 +1141,14 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `agent.requested` | `artifact`, `by`, `owner`, `text`, `label?` |
 | `audit` | `action`, `actor`, `artifact`, `detail`: every audit entry except the plugin's own |
 
+Library folders send no `share.changed` or `share.invited` event, and no invitation e-mail: those carry an artifact,
+and a folder's sharing is about a folder. A plugin that wants to know sees it in the `audit` event: `folder.create`,
+`folder.rename`, `folder.update` (a description or home page), `folder.delete` and `folder.join` (someone opened a
+folder's link; the actor is a guest when they joined by name), `folder.share` (`detail` has the folder, its owner, what
+was asked: `access`, `members`, `links`, `reset`, `guests`, and `via`) and `folder.move` (written only for a move that
+changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`). A linked computer's
+folder writes `link.folders` and `link.folders.stop`, and `folder.delete` and `folder.move` with `via: 'link'`.
+
 ### Guarded actions
 
 | Action | `detail` | Asked at |
@@ -1077,10 +1157,13 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `artifact.import` | `{type: null, bytes, via: 'library'}` | an upload on the home page, before it is unpacked (a computer's publish is `link.publish`) |
 | `artifact.delete` | `{permanent}` | to the trash, deleting from the trash, unpublishing, an agent's delete |
 | `artifact.export` | `{format}` | downloading the artifact's `.zip` (from the site, or by a computer) |
-| `share.change` | `{changes}` (as in `share.changed`) | any change to who may open it |
+| `share.change` | `{changes, via}` (`changes` as in `share.changed`; `via`: `site`, `link`) | any change to who may open it: on the site's Share panel (`site`, the principal is the person), or from the owner's linked computer (`link`, the principal is that computer, `kind: 'agent'`, its `user` the person). A host before `via` leaves it out. |
+| `folder.share` | `{folder {id, name, owner}, changes, via}` (`changes` as in `share.changed`, without `settings`, and `guests` only to remove them; `access` is `restricted` or `link`; `owner` is the user id of the folder's tree; `via`: `site`, `link`) | any change to who may open a [library folder](library.md#folders-on-a-site), and so everything in it, on the site's Share dialog (`site`) or from the owner's linked computer (`link`: `link.folder.share`, the access a `link.folders` that makes the folder asks for, and `link.folders.stop`); asked once the change is checked and before any of it is applied. There is no `artifact`. |
+| `folder.move` | `{kind: 'artifact' \| 'folder', id, from, to, gains {people, link}, loses {people, link}}` (`from` and `to` are folder ids, `null` for the top level; `gains` and `loses` count the people (a person, an address, a domain or a group each) and say whether open links are gained or lost through the folders) | moving an artifact or a folder into or out of shared folders, only when that changes who may open it, and after the person confirmed it (`via: 'site'`), or when a linked computer's `link.folders` files its artifacts (`via: 'link'`, nothing to confirm). A moved artifact is also the guard's `artifact`. |
+| `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}` (`key` the computer's id for its folder, `artifacts` the ids it files there, `remove` the ids it took out since, which go to the top level when they are still the person's own and in the folder, `replaces` true, and `folder {id, name, owner}`, when the folder is already on the site) | a linked computer putting one of its library's folders on the site (`link.folders`), before anything of it is made or changed. The principal is that computer. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
-| `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifact types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
+| `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
 | `mcp.connect` | `{client {id, name}}` | approving a remote MCP client |
 | `agent.ask` | `{text, label?}` | a request to the owner's agent from the Ask pane |
 
@@ -1100,8 +1183,11 @@ A refusal answers 403 with your sentence (`{"code":"not_granted","message":"<you
 | `ctx.signal` | Aborts when the call's time runs out. |
 | `ctx.host.apiVersion`, `ctx.host.version` | The plugin API version and the site's release. |
 | `ctx.host.appOrigin` | The site's address (`https://artifacts.example.com`). |
-| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`). |
+| `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`), a `ctx` member (`'ctx.host.usage'`), or a part of a hook (`'auth.signIn.state'`, `'auth.signIn.reject'`, `'auth.signIn.language'`). |
 | `ctx.host.users.get(id)`, `.findByEmail(email)` | A user `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`, or null. |
+| `ctx.host.users.bySubject(provider, subject)` | The user a sign-in method's account is bound to (`provider`: `plugin:<id>` for yours, `oidc:<id>`, `github`, …), or null. |
+| `ctx.host.users.endSessions(userId)` | Ends every session and agent token (linked computers, MCP clients) of the user at once, audited as `user.sessions_ended` with your plugin as the actor: `{sessions, tokens}`, how many ended. The account stays, so the person can sign in again unless your `auth.identity` refuses them: that pair is how a plugin applies an account closure. Pages the person already has open are not closed by it: their page tokens keep working until the role is asked again. To take a role away from open pages too, answer no role (`null`) for that person in your `authz.role` and call `ctx.host.access.invalidate()`, so the pages open now are checked again at once. |
+| `ctx.host.usage(userId)` | What the user owns: `{artifacts, bytes}`, `artifacts` counting those outside the trash. `bytes` is null: the site does not record artifact sizes (and does not list its storage to find out). |
 | `ctx.host.artifacts.get(id)` | An artifact, or null. |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | A page of the site's artifacts outside the trash, by id: `{artifacts: [{id, title, type, owner, updatedAt}], next}` (pass `next` as `after`; null on the last page). `limit` defaults to 50, at most 200. For small sites: keep what you build from it in `ctx.kv` rather than listing on every request. |
 | `ctx.host.access.invalidate(artifactId?)` | Forget cached role answers: for one artifact, or all. |
@@ -1133,7 +1219,8 @@ throw. It must answer at once: a promise is a problem too. The `description` sho
 
 - `subject` is the stable id of the person in your system (at most 256 characters). Never reuse one for somebody else.
 - The site finds the account by provider and subject. If there is none, it links to an existing account only by an
-  e-mail address you mark `emailVerified: true`, then creates one if the site's sign-up rule (`OA_SIGNUP`) allows.
+  e-mail address you mark `emailVerified: true` (never with `OA_ACCOUNT_LINKING=off`: then a new subject is always a
+  new account, and the address moves to it), then creates one if the site's sign-up rule (`OA_SIGNUP`) allows.
   Say `emailVerified: true` only when your system has checked the address.
 - `OA_OWNERS` makes those addresses site admins, whichever way they sign in.
 - `auth.identity` may add groups or change the name, but not `subject`: a changed subject refuses the sign-in.
@@ -1182,13 +1269,15 @@ routes: [
 
 ### Links and brand
 
-`ui.links` adds links to the account menu (signed-in people only) or the home page. `href` is a path on the site or
+`ui.links` adds links to the account menu (signed-in people only) or the home page (and a type's page), where they
+sit at the foot of the window. `href` is a path on the site or
 an `https:`/`http:` address (pages leave out `http:` addresses on other hosts); anything else stops the site.
-`ui.brand {name, logoUrl}` replaces Open Artifact's name and logo; the first plugin that sets one wins.
+`ui.brand {name, logoUrl}` replaces Open Artifacts' name and logo; the first plugin that sets one wins. The name is the
+home page's title (and the browser tab's); the logo is shown beside the name in the Shell's top bar.
 
 ### Helpers
 
-From `@open-artifact/host-plugin`: `json(value, init?)`, `readText`, `readJson` (1 MiB by default), `readBody`,
+From `@openartifactsai/host-plugin`: `json(value, init?)`, `readText`, `readJson` (1 MiB by default), `readBody`,
 `HttpError`, `timingSafeEqual(a, b)`, `signHmacSha256({secret, body, encoding?})`,
 `verifyHmacSha256({secret, body, signature, encoding?, prefix?})`, and
 `verifyJwt({token, jwksUrl | key, issuer?, audience?, algorithms?, clockToleranceSeconds?, requireExpiry?, now?}, fetch)`
@@ -1197,14 +1286,14 @@ From `@open-artifact/host-plugin`: `json(value, init?)`, `readText`, `readJson` 
 
 ### Testing
 
-`@open-artifact/host-plugin/testing` runs a plugin as the site would, without a site: it checks the plugin and its
+`@openartifactsai/host-plugin/testing` runs a plugin as the site would, without a site: it checks the plugin and its
 settings with the site's rules, calls each hook with the time limit, failure policy and answer checks, and records
 what happened.
 
 ```js
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPluginHarness } from '@open-artifact/host-plugin/testing';
+import { createPluginHarness } from '@openartifactsai/host-plugin/testing';
 import plugin from './my-plugin.mjs';
 
 test('the service makes Ann an editor', async () => {
@@ -1229,7 +1318,7 @@ throws `PluginRefusedError` (with `problems`) when the site would refuse to star
 `advance(ms)`. See `examples/host-plugins/company-jwt.test.mjs` for a complete file, and
 `packages/host-plugin/test/examples.test.ts` for the other examples' tests.
 
-Run: `node --test my-plugin.test.mjs`. The test kit, like the helpers, comes with the Open Artifact source, so run it
+Run: `node --test my-plugin.test.mjs`. The test kit, like the helpers, comes with the Open Artifacts source, so run it
 from inside that folder.
 
 ### Limits
@@ -1280,7 +1369,7 @@ In API version 1, a plugin cannot:
 
 | File | What it is |
 | --- | --- |
-| `examples/host-plugins/` | The six example plugins, and `company-jwt.test.mjs`. |
+| `examples/host-plugins/` | The eight example plugins, `company-jwt.test.mjs` and `hosted-login.test.mjs`. |
 | `packages/host-plugin/README.md` | The plugin API in short, for plugin authors. |
 | `packages/host-plugin/src/index.ts` | The types, with a comment on every field. |
 | `deploy/cloudflare/plugins.mjs` | The plugins built into the Worker. |

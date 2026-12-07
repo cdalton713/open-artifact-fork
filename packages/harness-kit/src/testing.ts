@@ -1,5 +1,5 @@
 /**
- * A fake daemon for testing an adapter (`@open-artifact/harness-kit/testing`): it speaks the Harness API over a real
+ * A fake daemon for testing an adapter (`@openartifactsai/harness-kit/testing`): it speaks the Harness API over a real
  * WebSocket on an ephemeral port, in this process, with no dependencies. It writes `daemon.json` in a home of its own,
  * so `createHarness({ harness, home: fake.home, autoStart: false })` finds it as it finds the real daemon.
  *
@@ -19,7 +19,7 @@
  * `inbox.take`, `inbox.return` (back in front of the session's queue), `subscribe`, `embed.origins` ({@link FakeDaemonOptions.origins}), `shell.command` (kept in
  * {@link FakeDaemon.shellCommands}; a view this fake did not open is `not_found`), `view.context` (from
  * {@link FakeDaemon.setContext}), `view.open` (an artifact of {@link FakeDaemon.setArtifact}, by
- * `open-artifact://artifact/<id>` or the fake's own `/a/<id>`; any other address is `invalid_argument`; an adapter with
+ * `open-artifacts://artifact/<id>` or the fake's own `/a/<id>`; any other address is `invalid_argument`; an adapter with
  * `caps.open.embed: 'view'` gets a ticket that `shell.command` then takes), `runtime.status`, `runtime.update`; any other method is `methodNotFound` unless `handle` answers it. The Library API answers
  * `GET artifact?id=` from {@link FakeDaemon.setArtifact}, `POST artifacts.thumbnail?id=` (kept in
  * {@link FakeDaemon.thumbnails}), and health. {@link FakeDaemon.open} with `view` set plays a top-level view; then
@@ -89,7 +89,7 @@ import {
   type ToolDefinition,
   type WakeDeliverParams,
   type WakeDeliverResult,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { acceptWebSocket, type WebSocketConnection } from './testing-ws.ts';
 
 /** One call the fake daemon took from an adapter. */
@@ -295,7 +295,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
   };
 
   const types: SkillTypeLine[] = options.types ?? [{ id: 'slides', title: 'Slides', description: 'A slide deck.' }];
-  /** The command the adapter's skill answers to: asked for, else the first of its caps, else `open-artifact`. */
+  /** The command the adapter's skill answers to: asked for, else the first of its caps, else `open-artifacts`. */
   const commandOf = (asked: unknown): string => (typeof asked === 'string' && asked ? asked : hellos.at(-1)?.caps?.commands?.names?.[0] ?? SKILL_COMMAND);
 
   /** `skill.get` as the daemon renders it (`harness-skill.ts`), from the adapter's caps and the params alone. */
@@ -363,7 +363,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
       case 'agent.wrote':
         return { ok: true };
       case 'artifact.open': {
-        const id = String((params as { url?: string }).url ?? '').replace(/^open-artifact:\/\/artifact\//, '');
+        const id = String((params as { url?: string }).url ?? '').replace(/^open-artifacts:\/\/artifact\//, '');
         return { opened: false, view_url: `${server.url}/a/${id}` };
       }
       case 'inbox.take': {
@@ -395,13 +395,13 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
       case 'commands.list':
         return options.onCommands ? await options.onCommands(params as { command?: string; locale?: string }) : commandsOf(params as { command?: string });
       case 'view.context': {
-        const id = String((params as { url?: string }).url ?? '').replace(/^open-artifact:\/\/artifact\//, '');
+        const id = String((params as { url?: string }).url ?? '').replace(/^open-artifacts:\/\/artifact\//, '');
         return contexts.get(id) ?? { at: null, context: null, changed: false };
       }
       case 'view.open': {
         const url = String((params as { url?: unknown }).url ?? '');
-        const match = /^open-artifact:\/\/artifact\/([^/?#]+)$/.exec(url) ?? new RegExp(`^${server.url.replace(/[.]/g, '\\.')}/a/([^/?#]+)/?(?:[?#].*)?$`).exec(url);
-        if (!match) return fail('invalid_argument', "url: one of this daemon's artifacts (open-artifact://artifact/<id> or its /a/<id> address).");
+        const match = /^open-artifacts:\/\/artifact\/([^/?#]+)$/.exec(url) ?? new RegExp(`^${server.url.replace(/[.]/g, '\\.')}/a/([^/?#]+)/?(?:[?#].*)?$`).exec(url);
+        if (!match) return fail('invalid_argument', "url: one of this daemon's artifacts (open-artifacts://artifact/<id> or its /a/<id> address).");
         const found = artifacts.get(match[1]!);
         if (!found) return fail('not_found', `No artifact ${match[1]}.`);
         const viewUrl = `${server.url}/a/${found.id}`;
@@ -489,7 +489,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
 
   const http: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (req.method === 'POST' && url.pathname === `/api/open-artifact.${LIBRARY_ROUTES.thumbnail}` && req.headers.authorization === `Bearer ${token}`) {
+    if (req.method === 'POST' && url.pathname === `/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}` && req.headers.authorization === `Bearer ${token}`) {
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
@@ -499,14 +499,14 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
       return;
     }
     req.resume();
-    if (url.pathname === '/__open-artifact/health') return sendJson(res, 200, { openArtifact: 1, version, pid: process.pid });
+    if (url.pathname === '/__open-artifacts/health') return sendJson(res, 200, { openArtifacts: 1, version, pid: process.pid });
     if (req.headers.authorization !== `Bearer ${token}`) return sendJson(res, 401, { code: 'not_granted', message: 'Token required.' });
-    if (url.pathname === `/api/open-artifact.${LIBRARY_ROUTES.harnesses}`) {
+    if (url.pathname === `/api/open-artifacts.${LIBRARY_ROUTES.harnesses}`) {
       // The one adapter it serves (a new connection replaces the old one), as the daemon lists connections.
       const adapters = socket && said && harness ? [{ id: `c${connections}`, harness, caps: hellos.at(-1)?.caps ?? {}, sessions: [...sessions.keys()], polling: false }] : [];
       return sendJson(res, 200, { harnesses: adapters.map((a) => ({ name: a.harness, title: a.harness, agentName: a.harness, connected: true, sessions: [] })), adapters, sessions: [] });
     }
-    if (url.pathname === `/api/open-artifact.${LIBRARY_ROUTES.artifact}`) {
+    if (url.pathname === `/api/open-artifacts.${LIBRARY_ROUTES.artifact}`) {
       const found = artifacts.get(url.searchParams.get('id') ?? '');
       return found ? sendJson(res, 200, found) : sendJson(res, 404, { code: 'not_found', message: 'No such artifact.' });
     }
@@ -630,11 +630,11 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         session: params.session ?? null,
         workspace: params.workspace ?? null,
         artifact,
-        artifactId: params.artifactId ?? artifact.replace(/^open-artifact:\/\/artifact\//, ''),
+        artifactId: params.artifactId ?? artifact.replace(/^open-artifacts:\/\/artifact\//, ''),
         text: params.text,
         source: params.source ?? {
           kind: WAKE_SOURCE_KIND,
-          artifactId: params.artifactId ?? artifact.replace(/^open-artifact:\/\/artifact\//, ''),
+          artifactId: params.artifactId ?? artifact.replace(/^open-artifacts:\/\/artifact\//, ''),
           url: artifact,
           title: 'Untitled',
           root: '',
@@ -650,7 +650,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
       return typeof result === 'string' ? { status: result } : result;
     },
     open(params) {
-      const id = params.url.replace(/^open-artifact:\/\/artifact\//, '');
+      const id = params.url.replace(/^open-artifacts:\/\/artifact\//, '');
       if (params.view) views.add(params.view);
       return request('host.open', { ...params, session: params.session ?? null, view_url: params.view_url ?? `${server.url}/a/${id}` });
     },

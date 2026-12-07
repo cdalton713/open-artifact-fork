@@ -8,11 +8,11 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
-import type { DocFrame } from '@open-artifact/runtime/doc-api';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import type { DocFrame } from '@openartifactsai/runtime/doc-api';
 import { runCall } from '../src/docs/calls.ts';
 import { DocHost } from '../src/docs/host.ts';
-import { docFromDisk, type DiskDoc } from '@open-artifact/docs-core';
+import { docFromDisk, type DiskDoc } from '@openartifactsai/docs-core';
 import { type DeletedTabInfo, DocStore, FIRST_LINE_MAX, type Manifest, RESTORED_TAB_NAME, docDirOf, firstLineOf, scaffoldDoc } from '../src/docs/store.ts';
 
 type Json = Record<string, unknown>;
@@ -60,7 +60,7 @@ describe('deleted tabs', () => {
   let store: DocStore;
 
   beforeEach(async () => {
-    dir ??= await mkdtemp(join(tmpdir(), 'open-artifact-docs-deleted-'));
+    dir ??= await mkdtemp(join(tmpdir(), 'open-artifacts-docs-deleted-'));
     root = await newDoc(dir);
     store = DocStore.open(docDirOf(root));
   });
@@ -250,7 +250,7 @@ describe('deleted tabs from the page', () => {
   const frames: { frame: DocFrame; except: string | undefined }[] = [];
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-docs-deleted-page-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-docs-deleted-page-'));
     root = await newDoc(dir);
     frames.length = 0;
     host = new DocHost({ root, owner, emit: (frame, except) => frames.push({ frame, except }), log: () => {} });

@@ -1,6 +1,6 @@
 /**
  * Host plugins on the Node host: where the list comes from, how each `use` becomes a module, and the
- * `open-artifact-host plugin …` commands.
+ * `open-artifacts-host plugin …` commands.
  *
  * The list is `OA_PLUGINS` (JSON) when that is set and not empty; otherwise the file `OA_PLUGINS_FILE` (default
  * `<dataDir>/plugins.json`), when it exists. `OA_PLUGINS` wins: with it set the file is not read, and the commands
@@ -21,8 +21,8 @@ import { registerHooks } from 'node:module';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { ConfigField, PluginEntry } from '@open-artifact/host-plugin';
-import { checkPlugin } from '@open-artifact/host-plugin/contract';
+import type { ConfigField, PluginEntry } from '@openartifactsai/host-plugin';
+import { checkPlugin } from '@openartifactsai/host-plugin/contract';
 import { checkEntry, parsePluginList, PluginConfigError, preparePlugin } from '../core/plugins/config.ts';
 import type { LoadedPlugin } from '../core/plugins/site.ts';
 
@@ -123,11 +123,11 @@ export async function resolvePluginUse(use: string, options: { baseDir: string; 
 }
 
 /** The plugin API's modules a plugin may import without installing them, and the host's own copy of each. */
-const HOST_PLUGIN_API = ['@open-artifact/host-plugin', '@open-artifact/host-plugin/testing', '@open-artifact/host-plugin/contract'];
+const HOST_PLUGIN_API = ['@openartifactsai/host-plugin', '@openartifactsai/host-plugin/testing', '@openartifactsai/host-plugin/contract'];
 let apiProvided = false;
 
 /**
- * Lets every plugin import `@open-artifact/host-plugin` (and `/testing`, `/contract`) without installing it: a plugin
+ * Lets every plugin import `@openartifactsai/host-plugin` (and `/testing`, `/contract`) without installing it: a plugin
  * file copied anywhere (the data dir, `/etc`, a mounted volume) gets the host's own copy, the one it was built
  * against. A module resolve hook (`module.registerHooks`, in this thread, synchronous) answers just these names and
  * passes every other import on unchanged. It writes nothing, so it works in a read-only app tree (the Docker image),
@@ -206,12 +206,12 @@ export const RESTART_NOTE = 'The change takes effect when the host restarts.';
 
 /**
  * The host's command as this process was started, for messages that tell the person what to run next:
- * `open-artifact-host` through the package's bin link, else `node <the script>` (a source checkout, or the Docker
+ * `open-artifacts-host` through the package's bin link, else `node <the script>` (a source checkout, or the Docker
  * image's `node packages/host/src/node/main.ts`), relative to the working folder when it is under it.
  */
 export function invokedAs(argv: readonly string[] = process.argv, cwd: string = process.cwd()): string {
   const script = argv[1];
-  if (!script || basename(script) === 'open-artifact-host') return 'open-artifact-host';
+  if (!script || basename(script) === 'open-artifacts-host') return 'open-artifacts-host';
   const shown = relative(cwd, script);
   return `node ${shown && !shown.startsWith('..') && !isAbsolute(shown) ? shown : script}`;
 }

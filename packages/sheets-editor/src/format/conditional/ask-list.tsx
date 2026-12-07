@@ -3,12 +3,12 @@ import { AgentMark, usePreloadWorkingMark } from '../../kit/agent-mark.tsx';
 import { Tooltip } from '../../kit/tooltip.tsx';
 import { Icon } from '../../kit/icon.tsx';
 import type { AskFieldStands } from '../../agent/agent-rows.tsx';
-import type { RuleInIds } from '@open-artifact/sheets-core';
+import type { RuleInIds } from '@openartifactsai/sheets-core';
 import type { RuleDescription } from '../../messages/conditional-format.ts';
 import type { ConditionalFormatsOfPane, ConditionalFormatsView } from '../../view/page-view.ts';
 import type { RulesPaneAction, ShownRulesWithEach, ShownSuggestion } from './pane-state.ts';
 import * as React from 'react';
-import { askTooLong } from '@open-artifact/editor-kit';
+import { askTooLong } from '@openartifactsai/editor-kit';
 import { MAX_ASK_WORDS_LENGTH, tooLongNoteOf } from '../../agent/ask-words.ts';
 import {
   wordsOfRuleEntry,

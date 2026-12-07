@@ -13,7 +13,7 @@
  * artifacts get the structured data back.
  */
 
-import { ARTIFACT_ID } from '@open-artifact/protocol';
+import { ARTIFACT_ID } from '@openartifactsai/protocol';
 import { parseBoardContent } from './normalize.ts';
 import { arrowEndIds, omitAuthorshipFields, type BoardElement, type ElementId } from './schema.ts';
 import { stripInlineMarkers, stripMarkdownLinks, tableToTsv } from './table.ts';
@@ -28,8 +28,11 @@ export const BOARD_CLIPBOARD_KIND = 'whiteboard-elements';
 /** The HTML attribute holding an artifact clipboard payload. */
 export const ARTIFACT_CLIPBOARD_ATTRIBUTE = 'data-appifact-object';
 
-/** Finds the payload attribute in clipboard HTML; group 1 is the base64 payload. */
-export const ARTIFACT_CLIPBOARD_PATTERN = /\bdata-(?:open-artifact|appifact)-object="([A-Za-z0-9+/=]+)"/;
+/**
+ * Finds the payload attribute in clipboard HTML; group 1 is the base64 payload. `data-open-artifact-object` is the
+ * name a copy from before the rename carries (it also carries `data-appifact-object`, first).
+ */
+export const ARTIFACT_CLIPBOARD_PATTERN = /\bdata-(?:open-artifacts?|appifact)-object="([A-Za-z0-9+/=]+)"/;
 
 /** The version marker inside every payload (bumped on incompatible changes). */
 export const ARTIFACT_CLIPBOARD_VERSION = 1;
@@ -43,6 +46,8 @@ export interface ClipboardPayload<T = unknown> {
 
 /** The JSON stored in the payload attribute. */
 interface StoredClipboardPayload {
+  openArtifacts?: typeof ARTIFACT_CLIPBOARD_VERSION;
+  /** The version marker of a copy from before the rename (beside `appifact`). */
   openArtifact?: typeof ARTIFACT_CLIPBOARD_VERSION;
   appifact?: typeof ARTIFACT_CLIPBOARD_VERSION;
   kind: string;
@@ -85,10 +90,10 @@ export function escapeClipboardHtml(text: string): string {
  * {@link ARTIFACT_CLIPBOARD_ATTRIBUTE} and showing `text`.
  */
 export function artifactClipboardHtml(payload: ClipboardPayload, text: string): string {
-  const stored: StoredClipboardPayload = { appifact: ARTIFACT_CLIPBOARD_VERSION, openArtifact: ARTIFACT_CLIPBOARD_VERSION, kind: payload.kind, data: payload.data };
+  const stored: StoredClipboardPayload = { appifact: ARTIFACT_CLIPBOARD_VERSION, openArtifacts: ARTIFACT_CLIPBOARD_VERSION, kind: payload.kind, data: payload.data };
   if (payload.from !== undefined) stored.from = payload.from;
   const encoded = encodeClipboardUtf8(JSON.stringify(stored));
-  return `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifact-object="${encoded}">${escapeClipboardHtml(text)}</span>`;
+  return `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifacts-object="${encoded}">${escapeClipboardHtml(text)}</span>`;
 }
 
 /** The payload inside clipboard HTML, or `undefined` when it carries none (or a broken one). */
@@ -101,7 +106,7 @@ export function parseArtifactClipboardHtml(html: string): ClipboardPayload | und
     const value: unknown = JSON.parse(json);
     if (typeof value !== 'object' || value === null) return undefined;
     const record = value as Partial<StoredClipboardPayload>;
-    if ((record.appifact ?? record.openArtifact) !== ARTIFACT_CLIPBOARD_VERSION || typeof record.kind !== 'string' || !Object.hasOwn(record, 'data')) return undefined;
+    if ((record.appifact ?? record.openArtifacts ?? record.openArtifact) !== ARTIFACT_CLIPBOARD_VERSION || typeof record.kind !== 'string' || !Object.hasOwn(record, 'data')) return undefined;
     return { kind: record.kind, data: record.data, ...(typeof record.from === 'string' && ARTIFACT_ID.test(record.from) ? { from: record.from } : {}) };
   } catch {
     return undefined;

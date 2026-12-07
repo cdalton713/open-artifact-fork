@@ -27,17 +27,17 @@ import { readTypeFolder } from '../src/types.ts';
 describe('which mode', () => {
   test('the variable: process or threads; anything else is ignored and said', () => {
     assert.equal(modeFromEnv({}), null);
-    assert.equal(modeFromEnv({ OPEN_ARTIFACT_NODE_CHILDREN: 'threads' }), 'threads');
-    assert.equal(modeFromEnv({ OPEN_ARTIFACT_NODE_CHILDREN: ' Process ' }), 'process');
-    assert.equal(modeFromEnv({ OPEN_ARTIFACT_NODE_CHILDREN: 'thread' }), null);
-    assert.match(badModeVariable({ OPEN_ARTIFACT_NODE_CHILDREN: 'thread' })!, /neither "process" nor "threads"; it is ignored/);
-    assert.equal(badModeVariable({ OPEN_ARTIFACT_NODE_CHILDREN: 'threads' }), null);
+    assert.equal(modeFromEnv({ OPEN_ARTIFACTS_NODE_CHILDREN: 'threads' }), 'threads');
+    assert.equal(modeFromEnv({ OPEN_ARTIFACTS_NODE_CHILDREN: ' Process ' }), 'process');
+    assert.equal(modeFromEnv({ OPEN_ARTIFACTS_NODE_CHILDREN: 'thread' }), null);
+    assert.match(badModeVariable({ OPEN_ARTIFACTS_NODE_CHILDREN: 'thread' })!, /neither "process" nor "threads"; it is ignored/);
+    assert.equal(badModeVariable({ OPEN_ARTIFACTS_NODE_CHILDREN: 'threads' }), null);
     assert.equal(badModeVariable({}), null);
   });
 
   test('1. the variable wins anywhere', () => {
-    assert.deepEqual(chooseNodeChildren({ env: { OPEN_ARTIFACT_NODE_CHILDREN: 'threads' }, electron: undefined, processType: undefined }), { mode: 'threads', reason: 'env', detail: 'OPEN_ARTIFACT_NODE_CHILDREN=threads' });
-    const forced = chooseNodeChildren({ env: { OPEN_ARTIFACT_NODE_CHILDREN: 'process' }, electron: '45.0.0', processType: 'utility' });
+    assert.deepEqual(chooseNodeChildren({ env: { OPEN_ARTIFACTS_NODE_CHILDREN: 'threads' }, electron: undefined, processType: undefined }), { mode: 'threads', reason: 'env', detail: 'OPEN_ARTIFACTS_NODE_CHILDREN=threads' });
+    const forced = chooseNodeChildren({ env: { OPEN_ARTIFACTS_NODE_CHILDREN: 'process' }, electron: '45.0.0', processType: 'utility' });
     assert.deepEqual([forced.mode, forced.reason], ['process', 'env']);
   });
 
@@ -64,15 +64,15 @@ describe('which mode', () => {
 
   test('this process decides once and keeps it', () => {
     resetNodeChildren();
-    const saved = process.env.OPEN_ARTIFACT_NODE_CHILDREN;
-    process.env.OPEN_ARTIFACT_NODE_CHILDREN = 'threads';
+    const saved = process.env.OPEN_ARTIFACTS_NODE_CHILDREN;
+    process.env.OPEN_ARTIFACTS_NODE_CHILDREN = 'threads';
     try {
       assert.equal(nodeChildren().mode, 'threads');
-      process.env.OPEN_ARTIFACT_NODE_CHILDREN = 'process';
+      process.env.OPEN_ARTIFACTS_NODE_CHILDREN = 'process';
       assert.equal(nodeChildren().mode, 'threads');
     } finally {
-      if (saved === undefined) delete process.env.OPEN_ARTIFACT_NODE_CHILDREN;
-      else process.env.OPEN_ARTIFACT_NODE_CHILDREN = saved;
+      if (saved === undefined) delete process.env.OPEN_ARTIFACTS_NODE_CHILDREN;
+      else process.env.OPEN_ARTIFACTS_NODE_CHILDREN = saved;
       resetNodeChildren();
     }
   });
@@ -104,7 +104,7 @@ afterEach(() => {
 });
 
 function run(mode: NodeChildrenMode, script: string, env: NodeJS.ProcessEnv = {}): { child: NodeChild; dir: string; out: string; output: () => string; exit: Promise<[number | null, string | null]> } {
-  const dir = tempDir('open-artifact-child-');
+  const dir = tempDir('open-artifacts-child-');
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'main.mjs'), script);
   const out = join(dir, 'out');
@@ -177,16 +177,16 @@ for (const mode of ['process', 'threads'] as const) {
 const SERVER = `
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
-const secret = process.env.OPEN_ARTIFACT_SECRET;
+const secret = process.env.OPEN_ARTIFACTS_SECRET;
 const server = createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer ' + secret) return void res.writeHead(401).end();
-  if (req.url === '/__open-artifact/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifact":1}');
-  if (req.url === '/__open-artifact/open') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ url: '/page/' + process.argv[2] }));
+  if (req.url === '/__open-artifacts/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"openArtifacts":1}');
+  if (req.url === '/__open-artifacts/open') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ url: '/page/' + process.argv[2] }));
   if (req.url === '/crash') { res.end('ok'); setTimeout(() => { throw new Error('the server crashed'); }, 10); return; }
   res.writeHead(404).end();
 });
-server.listen(Number(process.env.OPEN_ARTIFACT_PORT) || 0, '127.0.0.1', () => {
-  console.log(JSON.stringify({ openArtifact: 'ready', url: 'http://127.0.0.1:' + server.address().port + '/' }));
+server.listen(Number(process.env.OPEN_ARTIFACTS_PORT) || 0, '127.0.0.1', () => {
+  console.log(JSON.stringify({ openArtifacts: 'ready', url: 'http://127.0.0.1:' + server.address().port + '/' }));
 });
 process.once('SIGTERM', () => { appendFileSync(process.env.STOPS, process.argv[2] + '\\n'); server.close(); process.exit(0); });
 `;
@@ -194,12 +194,12 @@ process.once('SIGTERM', () => { appendFileSync(process.env.STOPS, process.argv[2
 describe('type servers in threads mode', () => {
   test('start, stop on a type change and start again, a crash, and the stop the daemon waits for', async () => {
     resetNodeChildren();
-    const saved = process.env.OPEN_ARTIFACT_NODE_CHILDREN;
-    process.env.OPEN_ARTIFACT_NODE_CHILDREN = 'threads';
+    const saved = process.env.OPEN_ARTIFACTS_NODE_CHILDREN;
+    process.env.OPEN_ARTIFACTS_NODE_CHILDREN = 'threads';
     const lines: string[] = [];
     const servers = new TypeServers({ daemonUrl: () => 'http://127.0.0.1:9', tokenFor: () => 't', log: (line) => lines.push(line) });
     try {
-      const dir = join(tempDir('open-artifact-types-'), 'threaded');
+      const dir = join(tempDir('open-artifacts-types-'), 'threaded');
       mkdirSync(dir);
       const stops = join(dir, 'stops.txt');
       writeFileSync(stops, '');
@@ -212,11 +212,11 @@ describe('type servers in threads mode', () => {
       assert.ok(type, 'the type folder reads');
       const page = await servers.open(type, { id: 'a1', root: dir, title: 'A' }, { shell: 'http://127.0.0.1:9' });
       assert.match(page.url, /\/page\/one$/);
-      assert.ok(lines.some((l) => /type servers run in worker threads of the daemon \(OPEN_ARTIFACT_NODE_CHILDREN=threads\)/.test(l)), lines.join('\n'));
+      assert.ok(lines.some((l) => /type servers run in worker threads of the daemon \(OPEN_ARTIFACTS_NODE_CHILDREN=threads\)/.test(l)), lines.join('\n'));
       assert.ok(lines.some((l) => /server threaded: ready at .* \(thread \d+\)/.test(l)), lines.join('\n'));
       assert.equal(servers.status('threaded')?.state, 'running');
       assert.equal(servers.status('threaded')?.pid, undefined, 'no pid of its own');
-      const state = JSON.parse(readFileSync(join(process.env.OPEN_ARTIFACT_HOME!, 'servers', 'threaded.json'), 'utf8'));
+      const state = JSON.parse(readFileSync(join(process.env.OPEN_ARTIFACTS_HOME!, 'servers', 'threaded.json'), 'utf8'));
       assert.match(state.thread, new RegExp(`^${process.pid}:\\d+$`));
 
       // The type changes: its server is asked to stop (its SIGTERM handler runs) and the next open starts the new one.
@@ -234,7 +234,7 @@ describe('type servers in threads mode', () => {
       const base = await servers.base(type);
       await fetch(new URL('crash', base), { headers: { authorization: `Bearer ${(servers as unknown as { byType: Map<string, { secret: string }> }).byType.get('threaded')!.secret}` } });
       await until(() => servers.status('threaded')?.state === 'stopped', 5000);
-      const logFile = join(process.env.OPEN_ARTIFACT_HOME!, 'logs', 'servers', 'threaded.log');
+      const logFile = join(process.env.OPEN_ARTIFACTS_HOME!, 'logs', 'servers', 'threaded.log');
       // The thread reports its crash after the daemon has already seen it stop: wait for the lines instead of reading
       // the log once and racing them (a loaded runner read it first).
       const log = await until(() => {
@@ -251,8 +251,8 @@ describe('type servers in threads mode', () => {
       assert.equal(readFileSync(stops, 'utf8').trim().split('\n').filter((l) => l === 'two').length, 1, readFileSync(stops, 'utf8'));
     } finally {
       servers.closeAll();
-      if (saved === undefined) delete process.env.OPEN_ARTIFACT_NODE_CHILDREN;
-      else process.env.OPEN_ARTIFACT_NODE_CHILDREN = saved;
+      if (saved === undefined) delete process.env.OPEN_ARTIFACTS_NODE_CHILDREN;
+      else process.env.OPEN_ARTIFACTS_NODE_CHILDREN = saved;
       resetNodeChildren();
     }
   });

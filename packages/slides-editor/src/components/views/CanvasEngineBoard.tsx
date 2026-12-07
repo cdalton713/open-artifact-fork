@@ -16,14 +16,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { AlertTriangle, EyeOff, Maximize, MessageCircle, Minus, Plus } from 'lucide-react';
-import { slideTitle } from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
+import { slideTitle } from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
 import { useDeck } from '../../state/deck.ts';
 import { useCommentCounts, usePeersBySlide } from '../../state/outline.ts';
 import { useView } from '../../state/view.ts';
 import { canChange, targetSlides } from '../../services/commands.ts';
 import type { PeerView } from '../../services/agent.ts';
-import { Card, ChromeButton, ChromeDivider, Tip, useWheelZooms } from '@open-artifact/editor-kit/react';
+import { Card, ChromeButton, ChromeDivider, Tip, useWheelZooms } from '@openartifactsai/editor-kit/react';
 import { ContextMenu } from '../ContextMenu.tsx';
 import { PeerDots } from '../Rail.tsx';
 import { SlideMenuItems } from '../SlideMenu.tsx';
@@ -65,7 +65,7 @@ export function CanvasEngineBoard({ onFail }: CanvasEngineBoardProps): ReactNode
   return (
     // Always a menu (an empty one before the engine starts), so the trigger, and the canvas in it, never remount.
     <ContextMenu menu={board ? <BoardMenu board={board} /> : <></>} className="relative flex min-h-0 flex-1 bg-stage outline-none">
-      <div ref={surface} role="listbox" aria-label="Canvas" aria-multiselectable data-open-artifact-canvas-engine className="relative min-h-0 flex-1 touch-none overflow-hidden">
+      <div ref={surface} role="listbox" aria-label="Canvas" aria-multiselectable data-open-artifacts-canvas-engine className="relative min-h-0 flex-1 touch-none overflow-hidden">
         {board ? <LiveLayer board={board} /> : null}
         <canvas ref={canvas} className="absolute inset-0 size-full" />
         {board ? <Overlay board={board} /> : null}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardEntry, Canvas } from '@open-artifact/design-core';
+import type { BoardEntry, Canvas } from '@openartifactsai/design-core';
 import {
   anchorOnScreen,
   prototypeScreens,

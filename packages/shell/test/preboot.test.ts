@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { LIBRARY_ROUTES, type ShellBoot } from '@open-artifact/protocol';
+import { LIBRARY_ROUTES, type ShellBoot } from '@openartifactsai/protocol';
 import {
   BAR_ATTRIBUTE,
   BOOT_ROUTE,
@@ -62,7 +62,7 @@ function fakeWindow(boot: Partial<ShellBoot> | null | undefined, options: { href
     querySelector: () => null,
   };
   const win = {
-    __OPEN_ARTIFACT_BOOT__: boot,
+    __OPEN_ARTIFACTS_BOOT__: boot,
     document,
     location: { href: options.href ?? 'http://127.0.0.1:4800/a/art_1', reload: () => void reloads++ },
     navigator: { language: options.language ?? 'en-US' },
@@ -114,7 +114,7 @@ describe('preboot', () => {
     preboot(f.win);
     assert.equal(f.document.title, 'My deck');
     assert.equal(f.fetches.length, 1);
-    assert.equal(f.fetches[0]!.url, '/api/open-artifact.artifacts.boot?id=art_1');
+    assert.equal(f.fetches[0]!.url, '/api/open-artifacts.artifacts.boot?id=art_1');
     assert.equal(f.fetches[0]!.init?.cache, 'no-store');
     assert.equal(f.fetches[0]!.init?.priority, 'high');
     assert.ok(f.fetches[0]!.init?.signal, 'it gives up after a while');
@@ -214,9 +214,9 @@ describe('preboot', () => {
 
 describe('preboot helpers', () => {
   it('asks the Library API route artifacts.boot', () => {
-    assert.equal(BOOT_ROUTE, `/api/open-artifact.${LIBRARY_ROUTES.boot}`);
-    assert.equal(bootAddress('art_1'), '/api/open-artifact.artifacts.boot?id=art_1');
-    assert.equal(bootAddress('art_1', true), '/api/open-artifact.artifacts.boot?id=art_1&fresh=1');
+    assert.equal(BOOT_ROUTE, `/api/open-artifacts.${LIBRARY_ROUTES.boot}`);
+    assert.equal(bootAddress('art_1'), '/api/open-artifacts.artifacts.boot?id=art_1');
+    assert.equal(bootAddress('art_1', true), '/api/open-artifacts.artifacts.boot?id=art_1&fresh=1');
   });
 
   it("draws the skeleton's bar as the Shell draws its bar", () => {
@@ -232,10 +232,10 @@ describe('preboot helpers', () => {
   });
 
   it('keeps the boot placeholder in index.html exactly once, and out of the inlined script', () => {
-    const placeholder = '/*__OPEN_ARTIFACT_BOOT__*/null';
+    const placeholder = '/*__OPEN_ARTIFACTS_BOOT__*/null';
     const html = readFileSync(new URL('../src/shell/index.html', import.meta.url), 'utf8');
     assert.equal(html.split(placeholder).length, 2);
-    assert.ok(html.indexOf('<!--open-artifact:preboot-->') > html.indexOf(placeholder), 'the script runs after the boot is set');
+    assert.ok(html.indexOf('<!--open-artifacts:preboot-->') > html.indexOf(placeholder), 'the script runs after the boot is set');
     assert.ok(html.includes('id="oa-preboot"') && html.includes('id="oa-preboot-error"'));
     assert.ok(!readFileSync(new URL('../src/shell/preboot.ts', import.meta.url), 'utf8').includes(placeholder));
   });

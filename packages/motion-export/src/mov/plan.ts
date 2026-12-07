@@ -1,4 +1,4 @@
-import type { MovRepeats } from '@open-artifact/wasm-motion';
+import type { MovRepeats } from '@openartifactsai/wasm-motion';
 import type { FilmFacts } from '../frame-source.ts';
 import { MAX_EXPORT_FPS, fitExportDimensions, isVideoHeight } from '../plan.ts';
 import type { FramePlan } from '../types.ts';

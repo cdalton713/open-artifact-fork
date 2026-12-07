@@ -10,16 +10,16 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 
 | Order | Source | File | `source` |
 | --- | --- | --- | --- |
-| 1 | the person's own, `open-artifact harness add <profile.json>` | `<home>/harnesses/<name>.json` | `user` (or none) |
+| 1 | the person's own, `open-artifacts harness add <profile.json>` | `<home>/harnesses/<name>.json` | `user` (or none) |
 | 2 | what your adapter reported in `hello` (`profile`) | the same file | `adapter` |
-| 3 | shipped with Open Artifact | `packages/daemon/harnesses/<name>.json` (`$OPEN_ARTIFACT_HARNESS_PROFILES` to override the folder) | `shipped` |
+| 3 | shipped with Open Artifacts | `packages/daemon/harnesses/<name>.json` (`$OPEN_ARTIFACTS_HARNESS_PROFILES` to override the folder) | `shipped` |
 | 4 | none of these | — | the default: `level: "L1"`, `entry: "mcp"`, `wake: ["inbox"]`, `agentName: "Agent"` |
 
 - The person's file **replaces** the shipped profile (laid over the default). An adapter's report never overwrites it.
 - An adapter's report is laid over the shipped profile. Fields an adapter may not set, or with the wrong shape, are
   dropped.
-- `open-artifact harness list [--json]` shows the profile in effect for each harness and where it comes from.
-- `open-artifact harness remove <name>` removes the file in `<home>/harnesses/`; the shipped profile is in effect again.
+- `open-artifacts harness list [--json]` shows the profile in effect for each harness and where it comes from.
+- `open-artifacts harness remove <name>` removes the file in `<home>/harnesses/`; the shipped profile is in effect again.
   A shipped profile is never removed.
 - `harness add` and `harness remove` are the person's decisions: run inside an agent's session they are refused.
 
@@ -38,7 +38,7 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 | `skillsDir` | path | **no** | where the harness looks for skills |
 | `wake` | `("live" \| "inbox")[]` | yes | wake routes, in order |
 | `wakesIdle` | boolean | yes | `false`: nothing can start a turn in an idle session; messages wait for the person's next turn |
-| `open` | `"browser"` | yes | where a page goes when no adapter shows it; left out: the agent gives the link. With the person's "Open agents' artifacts in this app" on (`settings.json`'s `openInDesktop`), the browser step goes to Open Artifact Desktop first |
+| `open` | `"browser"` | yes | where a page goes when no adapter shows it; left out: the agent gives the link. With the person's "Open agents' artifacts in this app" on (`settings.json`'s `openInDesktop`), the browser step goes to Open Artifacts Desktop first. Where the browser does not open (no screen, as on a server, or `OPEN_ARTIFACTS_BROWSER=orca`) and Orca's command line is there, a tab in the Orca workspace that holds the session's folder (`opened_in: "orca"`) |
 | `markers` | string[] | yes | environment variables the harness sets in its agent's commands (person-only commands are refused where they are set) |
 | `hookDialect` | name or mapping | yes | the hook format ([below](#hook-dialects)) |
 | `nudge` | `{ command, args, env?, envFile? }` | **no** | the command that starts a turn in an idle session |
@@ -61,7 +61,7 @@ somewhere (`skillsDir`) or read files (`sessionWorkspace`). They come only from 
 | --- | --- | --- |
 | `offer` | `asked` (default), `allowed` | make artifacts only when asked, or offer them for the types the person allowed |
 | `reuse` | `workspace` (default), `session`, `none` | how far `quickstart` looks for an existing artifact to reuse |
-| `artifacts` | `home`, `workspace` | where a session's new artifacts go when the call names no folder and neither the person nor the project chose: under the person's Open Artifact folder (`~/OpenArtifact/<project>/<slug>`), or in the session's workspace (`<workspace>/artifacts/<slug>`, with a `.gitignore` when the daemon makes that folder in a Git checkout). Left out: `home`. Say `workspace` when your app does not let its agent write outside the working folder ([Settings](../settings.md)) |
+| `artifacts` | `home`, `workspace` | where a session's new artifacts go when the call names no folder and neither the person nor the project chose: under the person's Open Artifacts folder (`~/OpenArtifacts/<project>/<slug>`), or in the session's workspace (`<workspace>/artifacts/<slug>`, with a `.gitignore` when the daemon makes that folder in a Git checkout). Left out: `home`. Say `workspace` when your app does not let its agent write outside the working folder ([Settings](../settings.md)) |
 | `roles` | `{ <role>: { create?, modify?, remove?, reply? } }` | what a session of each role may do ([tools](../integrating/tools.md#session-permissions)) |
 | `confirm` | `ActionKind[]` | the action kinds the person approves each time; the skill tells the agent so |
 
@@ -70,7 +70,7 @@ somewhere (`skillsDir`) or read files (`sessionWorkspace`). They come only from 
 ```json
 {
   "nudge": {
-    "command": ["${env:OPEN_ARTIFACT_CODEX_BIN}", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "codex"],
+    "command": ["${env:OPEN_ARTIFACTS_CODEX_BIN}", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "codex"],
     "args": ["queue", "--thread", "${session}", "--message", "${text}"]
   }
 }
@@ -88,7 +88,7 @@ sessions** (`recent` of `GET harnesses`, [Harness API](harness-api.md#other-http
 then runs with how to take the artifact over as `${text}`, and the session becomes the owner when the command
 succeeds.
 
-`~/` in `command` and `envFile.dir`, here and in `start`, is the person's home folder, or `$OPEN_ARTIFACT_APP_HOME`
+`~/` in `command` and `envFile.dir`, here and in `start`, is the person's home folder, or `$OPEN_ARTIFACTS_APP_HOME`
 when that is set (the tests set it to an empty folder, so they never find an app that keeps its files there, such as
 a running Antigravity).
 
@@ -102,7 +102,7 @@ adapter declares `caps.sessions.start` is asked with `session.start` instead.
 ```json
 {
   "start": {
-    "command": ["${env:OPEN_ARTIFACT_ANTIGRAVITY_AGENTAPI}", "~/.gemini/antigravity/bin/agentapi",
+    "command": ["${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}", "~/.gemini/antigravity/bin/agentapi",
                 ["/Applications/Antigravity.app/Contents/Resources/bin/language_server", "agentapi"]],
     "args": ["new-conversation", ["--model=${model}"], ["--title=${title}"], "--", "${text}"],
     "envFile": { "dir": "~/.gemini/antigravity/daemon", "pattern": "^hub_\\d+\\.json$", "pid": "pid" },
@@ -153,7 +153,7 @@ command line).
 ```json
 {
   "generate": {
-    "command": ["${env:OPEN_ARTIFACT_CLAUDE_BIN}", "claude"],
+    "command": ["${env:OPEN_ARTIFACTS_CLAUDE_BIN}", "claude"],
     "args": ["-p", "--output-format", "stream-json", "--tools", "", "--system-prompt", "${system}",
              ["--model", "${model}"], ["--effort", "${effort}"], "--max-turns", "1"],
     "input": "stdin",
@@ -198,7 +198,7 @@ Each round:
   MCP servers come with it. Its environment holds only what a command line needs: the home folder and user, `PATH`,
   locale and time zone, the temp and platform folders, proxies and extra certificates, and the apps' own config-folder
   variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME`), plus the profile's `env`. No API keys, no agent
-  session markers, no Open Artifact variables.
+  session markers, no Open Artifacts variables.
 - The round has its own time limit (`SAMPLE_ROUND_TIMEOUT_MS`, 295 s). The program runs in its own process group: a
   cancel or a time out ends the whole group, and so does its own end, so a helper it left running (as Cursor's
   `worker-server`) does not outlive it. Once the program itself has exited, only what is left of its group is
@@ -213,10 +213,10 @@ Shipped:
 
 | App | Program | `isolation` | `output` | Tiers |
 | --- | --- | --- | --- | --- |
-| Claude Code | `$OPEN_ARTIFACT_CLAUDE_BIN`, `claude` | `no-tools` | `claude-stream-json` | `haiku`, `sonnet`, `opus` |
-| Cursor | `$OPEN_ARTIFACT_CURSOR_BIN`, `cursor-agent`, `~/.local/bin/cursor-agent` | `read-only` (`--mode ask`) | `cursor-stream-json` | the CLI's default |
-| GitHub Copilot | `$OPEN_ARTIFACT_COPILOT_BIN`, `copilot` | `no-tools` | `copilot-jsonl` | the CLI's default |
-| Codex | `$OPEN_ARTIFACT_CODEX_BIN`, the ChatGPT app's bundled `codex`, `codex` | `read-only` (`--sandbox read-only`) | `codex-jsonl` | the CLI's default |
+| Claude Code | `$OPEN_ARTIFACTS_CLAUDE_BIN`, `claude` | `no-tools` | `claude-stream-json` | `haiku`, `sonnet`, `opus` |
+| Cursor | `$OPEN_ARTIFACTS_CURSOR_BIN`, `cursor-agent`, `~/.local/bin/cursor-agent` | `read-only` (`--mode ask`) | `cursor-stream-json` | the CLI's default |
+| GitHub Copilot | `$OPEN_ARTIFACTS_COPILOT_BIN`, `copilot` | `no-tools` | `copilot-jsonl` | the CLI's default |
+| Codex | `$OPEN_ARTIFACTS_CODEX_BIN`, the ChatGPT app's bundled `codex`, `codex` | `read-only` (`--sandbox read-only`) | `codex-jsonl` | the CLI's default |
 
 Each was checked against a captured run of the real command line; the readers' tests use those captures.
 
@@ -231,7 +231,7 @@ What the person can choose for each in Settings → Models:
 
 ### Hook dialects
 
-`open-artifact hook <event> --harness <name>` maps the harness's hook events to the daemon's `SessionStart`,
+`open-artifacts hook <event> --harness <name>` maps the harness's hook events to the daemon's `SessionStart`,
 `UserPromptSubmit` and `Stop`.
 
 | Name | Used by |
@@ -247,7 +247,7 @@ field, wrap? } }, session?: [<input field names>], workspace?: [<input field nam
 
 ## `harness add`
 
-`open-artifact harness add <profile.json>` checks the file before writing it: `name` must be a harness name, `rules` at
+`open-artifacts harness add <profile.json>` checks the file before writing it: `name` must be a harness name, `rules` at
 most 4000 characters, `nudge` `{ command, args }`, `start` as [above](#start), `generate` as [above](#generate), `markers` environment variable names, `hookDialect` a known name or a
 mapping, `sessionWorkspace` a known name. A bad field is refused with a sentence saying its shape.
 
@@ -263,7 +263,7 @@ mapping, `sessionWorkspace` a known name. A bad field is refused with a sentence
   "markers": ["MY_AGENT_SESSION_ID"],
   "hookDialect": "claude-code",
   "open": "browser",
-  "caps": { "tools": "mcp", "commands": { "names": ["open-artifact"] } }
+  "caps": { "tools": "mcp", "commands": { "names": ["open-artifacts"] } }
 }
 ```
 
@@ -289,6 +289,6 @@ mapping, `sessionWorkspace` a known name. A bad field is refused with a sentence
 Every shipped profile but `chatgpt` and `dsh` says `"open": "browser"`. Every shipped profile but `pi`, `omp` and `hermes` says
 `"policy": { "artifacts": "workspace" }`.
 
-`orca` (the MCP server added in Orca's settings for agents that have no Open Artifact plugin of their own; see the [Orca plugin](../../plugins/orca/README.md)) has no
+`orca` (the MCP server added in Orca's settings for agents that have no Open Artifacts plugin of their own; see the [Orca plugin](../../plugins/orca/README.md)) has no
 `sessionEnv`: Orca sets `ORCA_PANE_KEY` in every terminal, the person's own commands included, so as a `sessionEnv` it would mark them as
-an agent's. Its MCP command names it instead, with `open-artifact mcp --session-env ORCA_PANE_KEY`.
+an agent's. Its MCP command names it instead, with `open-artifacts mcp --session-env ORCA_PANE_KEY`.

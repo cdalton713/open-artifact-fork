@@ -7,7 +7,7 @@ import * as ProsemirrorCommands from 'prosemirror-commands';
 import type { Mark, Node as ProsemirrorNode, Slice } from 'prosemirror-model';
 import type { Command, EditorState, Transaction } from 'prosemirror-state';
 import type { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
-import type { ListLine } from '@open-artifact/sheets-core';
+import type { ListLine } from '@openartifactsai/sheets-core';
 import { FONT_MARKS, looksFromLines, NO_LIST, isSameList, listsAfterTyping, diffTexts, lineRangeOf } from './text-looks.ts';
 import type { LineOfLooks, Look } from './text-looks.ts';
 import { typedMarkAtCaret, readTypedMarks } from './entry-looks.ts';

@@ -5,7 +5,7 @@ import { sortByLabel } from '../messages/locale.ts';
 import type { LocaleSetDone, PageState, PickForWorkbook, TimeZoneSetDone } from '../state/initial-state.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { PageTransition } from '../state/transitions.ts';
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { ComboboxOption } from '../kit/combobox.tsx';
 /** The workbook setting asked to be picked; a time zone is asked with the browser's own. */
 export type WorkbookSettingAsked = { of: 'locale' } | { of: 'timeZone'; nameInBrowser: string };

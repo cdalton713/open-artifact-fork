@@ -1,4 +1,4 @@
-import type { SheetId, ColumnId } from '@open-artifact/sheets-core';
+import type { SheetId, ColumnId } from '@openartifactsai/sheets-core';
 import type { CellArea } from '../selection/model.ts';
 import type { CellId, SheetRead, SheetSummary } from '../model/workbook.ts';
 import type { HeadedColumn } from './from-words/plain-table.ts';

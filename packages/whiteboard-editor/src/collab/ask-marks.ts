@@ -8,7 +8,7 @@
  * Also the geometry of resizing a drawn area by its corner grip.
  */
 
-import type { Box } from '@open-artifact/whiteboard-core';
+import type { Box } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 
 /** A request's mark on the board. */

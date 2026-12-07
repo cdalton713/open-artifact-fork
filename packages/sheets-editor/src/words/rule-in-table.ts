@@ -9,7 +9,7 @@ import type {
   RuleInIds,
   SheetId,
   Test,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import type { TableHolds } from '../state/initial-state.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { RuleDescription } from '../messages/conditional-format.ts';

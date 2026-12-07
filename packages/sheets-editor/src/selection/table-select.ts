@@ -1,4 +1,4 @@
-import type { ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { CellArea, CellPosition } from './model.ts';

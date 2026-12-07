@@ -1,7 +1,7 @@
 /**
  * `share <dir>` and `open <dir> --lan`: LAN sharing from the command line,
  * the same calls the Shell's Share panel makes through the daemon
- * (`/__open-artifact/share`, see `sharing.ts`).
+ * (`/__open-artifacts/share`, see `sharing.ts`).
  *
  *     share <dir>                         open it to the local network; print a link per role
  *     share <dir> --off                   stop sharing (guests keep their place for next time)
@@ -14,16 +14,16 @@
  * alone opens it to the network.
  */
 
-import { isTailnet } from '@open-artifact/server-sdk/lan';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { isTailnet } from '@openartifactsai/server-sdk/lan';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { GUEST_ROLES, SharingFile, isGuestRole, type ShareChange, type ShareViewFull } from './sharing.ts';
-import type { ShareRole } from '@open-artifact/protocol';
+import type { ShareRole } from '@openartifactsai/protocol';
 
 /** What the share commands need of the CLI. */
 export interface ShareCliDeps {
   /** Opens the artifact on the running (or a newly started) server; answers its id. */
   open(root: string, port?: number): Promise<{ id: string }>;
-  /** `GET` (no body) or `POST` the server's `/__open-artifact/share`. */
+  /** `GET` (no body) or `POST` the server's `/__open-artifacts/share`. */
   share(id: string, change?: ShareChange): Promise<ShareViewFull>;
   /** A usage error. */
   fail(message: string): never;

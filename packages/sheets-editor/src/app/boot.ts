@@ -67,7 +67,7 @@ import { SheetPeers } from '../shell/SheetPeers.tsx';
 import { PageCommentsLayer } from '../comments/PageCommentsLayer.tsx';
 import { followFrameMotion } from '../shell/frame-motion.ts';
 import { createTableRefreshes, NO_TABLE_REFRESHES } from '../tables/connected-table-host.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import { isOnPhone } from './media-queries.ts';
 import { muteSyntheticGridTouch } from './synthetic-grid-touch.ts';
 import { measureSheetTextUnits } from '../view/device-pixels.ts';

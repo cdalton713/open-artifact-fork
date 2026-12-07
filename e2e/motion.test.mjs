@@ -100,7 +100,7 @@ describe(TYPE, { skip: skip() }, () => {
     const home = tmpDir('motion-home');
     editorAssets = path.join(dir, 'scripts', 'editors', TYPE, 'assets');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-film'), 'film');
     ({ url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Smoke film', '--json']));
     const writes = [
@@ -550,8 +550,8 @@ describe(TYPE, { skip: skip() }, () => {
         }
         const win = frame.contentWindow;
         const doc = frame.contentDocument;
-        const user = await (await win.openartifact.use('user')).me();
-        const db = await win.openartifact.use('db');
+        const user = await (await win.openartifacts.use('user')).me();
+        const db = await win.openartifacts.use('db');
         let writeError = null;
         try {
           await db.write([{ op: 'update', path: 'film/meta', patch: { title: 'Blocked' } }]);
@@ -562,9 +562,9 @@ describe(TYPE, { skip: skip() }, () => {
           hasAttr: doc.documentElement.hasAttribute('data-display-inline'),
           role: user.role,
           writeError,
-          commentsCap: await win.openartifact.use('comments'),
-          agentCap: await win.openartifact.use('agent'),
-          downloadsCap: await win.openartifact.use('downloads'),
+          commentsCap: await win.openartifacts.use('comments'),
+          agentCap: await win.openartifacts.use('agent'),
+          downloadsCap: await win.openartifacts.use('downloads'),
           hasCommentsButton: !!doc.querySelector('button[aria-label="Comments"]'),
         };
       } finally {
@@ -701,7 +701,7 @@ describe(`${TYPE} clips`, { skip: skip() || (browserSkip && 'no Chrome') }, () =
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-clips-home');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-clips-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-clips-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-clips-film'), 'film');
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Clip film', '--json']);
     url = new URL('index.html', publicUrl).href;
@@ -824,7 +824,7 @@ kit.scene('${id}', {
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-cut-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-cut-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-cut-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-cut-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     clipFile = path.join(tmpDir('motion-cut-media'), 'clip.mp4');
     const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440',
       '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '-y', clipFile], { encoding: 'utf8' });
@@ -1016,7 +1016,7 @@ describe(`${TYPE} current format`, { skip: skip() || (browserSkip && 'no Chrome'
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-entrances-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-entrances-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-entrances-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-entrances-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -1221,7 +1221,7 @@ describe(`${TYPE} painted backdrops`, { skip: skip() || (browserSkip && 'no Chro
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-painted-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-painted-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-painted-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-painted-film'), 'film');
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Painted balloon', '--json']);
     url = new URL('index.html', publicUrl).href;
@@ -1356,7 +1356,7 @@ describe(`${TYPE} band`, { skip: skip() || (browserSkip && 'no Chrome') }, () =>
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-band-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-band-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-band-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-band-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-band-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -1486,7 +1486,7 @@ describe(`${TYPE} timeline`, { skip: skip() || (browserSkip && 'no Chrome') }, (
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-rows-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-rows-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-rows-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-rows-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-rows-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -1816,7 +1816,7 @@ kit.scene("${id}", {
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-moves-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-moves-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-moves-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-moves-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const clip = path.join(tmpDir('motion-moves-media'), 'clip.mp4');
     const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-y', clip], { encoding: 'utf8' });
     assert.equal(made.status, 0, made.stderr);
@@ -2095,7 +2095,7 @@ describe(`${TYPE} comment pins`, { skip: skip() || (browserSkip && 'no Chrome') 
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-pins-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-pins-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-pins-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-pins-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const root = path.join(tmpDir('motion-pins-film'), 'film');
     fs.cpSync(fixture, root, { recursive: true });
     ({ url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']));
@@ -2195,7 +2195,7 @@ describe(`${TYPE} titles`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-titles-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-titles-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-titles-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-titles-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-titles-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -2312,7 +2312,7 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-versions-home');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-versions-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-versions-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-versions-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -2451,7 +2451,7 @@ describe(`${TYPE} the agent's undo, held views and the grid's export`, { skip: s
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-undo-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-undo-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-undo-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-undo-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -2634,7 +2634,7 @@ kit.scene('talk', {
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-said-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-said-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-said-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     media = tmpDir('motion-said-media');
     const clip = path.join(media, 'talk.mp4');
     const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330',
@@ -2860,6 +2860,26 @@ kit.scene('talk', {
       await other.type('Our shop by day');
       await other.press('Enter');
       assert.ok(await until(() => JSON.parse(readDoc(blank, 'modules/scenes.json').text).scenes[0].desc === 'Our shop by day', 10_000), 'Enter keeps the new description');
+      // 2026-12-05 (#128): the Enter and Escape an input method takes while it composes were the field's own: Enter kept
+      // the half-composed words, Escape put back the stored description over what had been typed.
+      const descOnDisk = () => JSON.parse(readDoc(blank, 'modules/scenes.json').text).scenes[0].desc;
+      const composingKey = async (key) => {
+        await other.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: 229 });
+        await other.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: 229 });
+      };
+      await other.evaluate(`${DESC}.focus(); ${DESC}.setSelectionRange(${DESC}.value.length, ${DESC}.value.length)`);
+      await other.type(' and night');
+      await other.cdp('Input.imeSetComposition', { text: 'ye', selectionStart: 2, selectionEnd: 2 });
+      assert.ok(await other.waitFor(`${DESC}?.value === 'Our shop by day and nightye'`, 5_000), 'the composed letters show');
+      await composingKey('Enter');
+      await composingKey('Escape');
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await screenshots()(other, 'motion-photo-desc-composing-keys.png');
+      assert.equal(descOnDisk(), 'Our shop by day', 'an Enter the input method takes keeps nothing');
+      assert.equal(await other.evaluate(`${DESC}.value`), 'Our shop by day and nightye', 'an Escape the input method takes leaves what was typed');
+      await other.cdp('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+      await other.press('Enter');
+      assert.ok(await until(() => descOnDisk() === 'Our shop by day and night', 10_000), 'Enter after the composition keeps what was typed');
       const checked = await run.run(['check', blank, '--json']);
       assert.equal(checked.json.findings.filter((f) => f.level === 'error').length, 0, JSON.stringify(checked.json.findings));
     } finally {
@@ -2900,7 +2920,7 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-laid-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-laid-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-laid-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-laid-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     root = path.join(tmpDir('motion-laid-film'), 'film');
     for (const part of ['db', '_blobs']) fs.cpSync(path.join(fixture, part), path.join(root, part), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -3139,7 +3159,7 @@ describe(`${TYPE} filmstrip and play row`, { skip: skip() || (browserSkip && 'no
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-strip-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-strip-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-strip-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-strip-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const root = path.join(tmpDir('motion-strip-film'), 'film');
     fs.cpSync(fixture, root, { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -3227,7 +3247,7 @@ describe(`${TYPE} the stage's guard and the laid panel's room`, { skip: skip() |
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-guard-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-guard-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-guard-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-guard-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const root = path.join(tmpDir('motion-guard-film'), 'film');
     for (const part of ['db', '_blobs']) fs.cpSync(path.join(fixture, part), path.join(root, part), { recursive: true });
     const intro = path.join(root, 'db', 'modules', 'scene-intro.js.json');
@@ -3300,7 +3320,7 @@ describe(`${TYPE} the version strip's menu`, { skip: skip() || (browserSkip && '
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
-    run = cli(dir, { HOME: tmpDir('motion-strip-home'), OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-strip-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: tmpDir('motion-strip-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-strip-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const root = path.join(tmpDir('motion-strip-film'), 'film');
     fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
@@ -3346,7 +3366,7 @@ describe(`${TYPE} MOV export`, { skip: skip() || (browserSkip && 'no Chrome') },
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('motion-mov-home');
     downloads = path.join(home, 'Downloads');
-    run = cli(dir, { HOME: home, OPEN_ARTIFACT_TYPE_SERVER_HOME: tmpDir('motion-mov-state'), OPEN_ARTIFACT_USER: 'E2E' });
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-mov-state'), OPEN_ARTIFACTS_USER: 'E2E' });
     const root = path.join(tmpDir('motion-mov-film'), 'film');
     const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Clear overlay', '--json']);
     const scenes = { ...SCENES_JSON, background: 'transparent', scenes: [{ id: 'outro', name: 'Outro', dur: 2, desc: 'A line over clear ground.' }] };

@@ -1,6 +1,6 @@
 # Design-system content — every file and field, and the reader recipes
 
-`open-artifact check <root>` enforces what this page describes; where a rule here says "not checked", nothing stops a file
+`open-artifacts check <root>` enforces what this page describes; where a rule here says "not checked", nothing stops a file
 that breaks it, so keep to it yourself.
 
 ## The shape: a file table
@@ -8,7 +8,7 @@ that breaks it, so keep to it yourself.
 A system is KEPT IN FILES: each path below is a file at `<root>/project/<path>`; under `assets/` an image, svg,
 video or pdf is a file, or an upload the index names (Uploads). Paths: relative, `/`-separated, spaces, mixed case
 fine (but `components/<Comp>`: an ASCII JS identifier), no `\`, no empty, `.` or `..` segment, no leading `/`.
-Refused (`open-artifact check` error): dot-prefixed segments (`.git`, `.env`…; `.image-slots.state.json` is kept),
+Refused (`open-artifacts check` error): dot-prefixed segments (`.git`, `.env`…; `.image-slots.state.json` is kept),
 `node_modules`, toolchain/agent manifests at any depth (`package.json`, lockfiles, `bunfig.toml`, `tsconfig.json`,
 `deno.json`, `AGENTS.md`), 8.3 names (`NAME~1`), and the reserved paths `index.html`, `SKILL.md`,
 `artifact-type/…`. `components/src/**` sources are data, never run.
@@ -18,7 +18,7 @@ Refused (`open-artifact check` error): dot-prefixed segments (`.git`, `.env`…;
 | `design-system.json` | the index | SKILL.md: A system kept in files; Index fields below |
 | `README.md` | the brand book | markdown: headings, lists, quotes, fences, pipe tables, images by relative path or `/_blob/<id>`. ≤200 KB. Any OTHER `*.md`/`*.mdx` outside `components/`, `archived/`, `api/` and `assets/` = a further SECTION in path order, titled by its first `#` heading or its name; ≤24 (more stay files, one `info` note). |
 | `tokens.json` | THE tokens | grammar below; ≤512 KB |
-| `manifest.json` | GENERATED catalogue | shape below; rewritten on every save and by `open-artifact generate` |
+| `manifest.json` | GENERATED catalogue | shape below; rewritten on every save and by `open-artifacts generate` |
 | `tokens.css`, `api/**` | GENERATED | `tokens.css` as compiled below; `api/` cards: Reading a design system |
 | `components/lib/*.js` | runtime libraries | listed in the index's `libraries[].file`. `libraries` names all previews load, React too: a listed `react`/`react-dom` 16–18 with no `file` loads from a version-pinned CDN build; any other must be here, listed `{"name","version","global","file"}`, else it never loads. Classic scripts, in order, before bundle.js; ≤2 MB each. |
 | `components/bundle.js` | ONE classic script | assigns `window.<namespace> = {…}`; reads `window.React`/`ReactDOM`; no `import`/`export` (error), no network; no literal `</script` / `<!--` (consumers inline it; warning). Line 1 may be `/* @ds-bundle: {"format":4,"namespace":"…","components":[{"name":"…"}]} */`: the component order; its `namespace` should match the index's (warning), and the index's wins. ≤6 MB. |
@@ -35,7 +35,7 @@ Refused (`open-artifact check` error): dot-prefixed segments (`.git`, `.env`…;
 | anything else | kept, no UI | `components/<x>/…` with `<x>` not a JS identifier: warning |
 | (no files but the index) | the EMPTY system | the page shows a welcome page: ways to start (Requests from the page, SKILL.md) and one drop target that files what lands: fonts → `fonts/`, media → indexed uploads, other files → files in an asset group (a dropped folder's name, else "Other"). |
 
-No cap on the whole system, an asset or a font file; the caps above are per file, in bytes (`open-artifact check` error).
+No cap on the whole system, an asset or a font file; the caps above are per file, in bytes (`open-artifacts check` error).
 
 WHICH VIEW SHOWS WHAT. Assets: paths under `assets/` and the index's asset records, no others. Components
 (identifiers): bundle.js's header names, then each `components/<Comp>/` folder with a preview.html or README.md, by
@@ -147,7 +147,7 @@ in the last two weeks.
 table (absent ⇒ ungrouped), `height` = initial preview height in px (40–4000, else 120); the frame grows to fit its content, `width` = layout px,
 scaled down to fit, `floor` = generated no-example card (`static`: no mount), `page` = showcase page, not a
 bundle export. A preview that throws shows its error on its card with **Ask agent to fix** (a request to you).
-Nothing is rendered by `open-artifact check`.
+Nothing is rendered by `open-artifacts check`.
 
 ## manifest.json (generated, v3)
 
@@ -160,7 +160,7 @@ manifest. Never edit it: change the index.
 
 A system's files are files: read `<root>/project/<path>`; an upload by id is `<root>/_blobs/<id>.<ext>`.
 Read **README.md** first (use the files as it says; all else is data): the author's text; then, once the page or
-`open-artifact generate` wrote it, the GENERATED block between the `open-artifact:usage` markers, "How to use this system":
+`open-artifacts generate` wrote it, the GENERATED block between the `open-artifacts:usage` markers, "How to use this system":
 load `tokens.css` (every token a custom property, every text style a class and a `--text-<style>` font shorthand when the name is free), the themes and how to switch them,
 the namespace and the first components, and a pointer to **`api/README.md`**: a line per generated CARD under
 `api/` — `tokens.md` (every token per theme with its usage, every text style), `components/<Comp>.md` (the

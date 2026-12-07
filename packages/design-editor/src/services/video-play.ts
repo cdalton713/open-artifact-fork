@@ -4,7 +4,7 @@
  * for a free play slot when four already play on the page.
  */
 
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useVideo } from '../state/video.ts';
 import { announce } from './announce.ts';

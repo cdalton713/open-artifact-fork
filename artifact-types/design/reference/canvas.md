@@ -31,7 +31,7 @@ each change and change only what you mean to.
 
 ## Top level
 
-- `v` is 3. `createdOnFiles` marks a canvas made on files; `open-artifact open` writes
+- `v` is 3. `createdOnFiles` marks a canvas made on files; `open-artifacts open` writes
   it for a new folder.
 - `title` names the design.
 - `launch` is what opens first: `{"view": "canvas", "page": "<id>"}` or
@@ -161,7 +161,7 @@ its components: `design-systems.md`.
 
 ## Checking
 
-`open-artifact check <dir>` reports: a missing or invalid `canvas.json`, a wrong `v`,
+`open-artifacts check <dir>` reports: a missing or invalid `canvas.json`, a wrong `v`,
 bad page or note ids, boards whose file is missing, sizes out of range,
 unknown pages, boards missing from `order` (or listed twice), artboard files
 not on the canvas, a `launch` that names nothing, a

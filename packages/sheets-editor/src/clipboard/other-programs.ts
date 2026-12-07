@@ -4,7 +4,7 @@ import type {
   HorizontalAlignment,
   LookOfAnotherProgram,
   ValueOfAnotherProgram,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { isWellFormedText, readGoogleSheetsClipboard } from './google-sheets-data.ts';
 import type { CellDataOfAnotherProgram, GoogleSheetsClipboard } from './google-sheets-data.ts';
 import {

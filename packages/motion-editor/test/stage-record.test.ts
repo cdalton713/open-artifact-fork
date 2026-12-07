@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { playSeconds, type RetouchedRecord } from '@open-artifact/motion-core';
-import type { HostToStage, StageFilm, StageMeta, StageToHost } from '@open-artifact/motion-stage';
+import { playSeconds, type RetouchedRecord } from '@openartifactsai/motion-core';
+import type { HostToStage, StageFilm, StageMeta, StageToHost } from '@openartifactsai/motion-stage';
 import { StageController } from '../src/engine/stage-controller.ts';
 
 /*

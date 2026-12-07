@@ -3,8 +3,8 @@
  * one, the caret going into the new cell level with where the bar was clicked. The column's bar shows while the
  * pointer is in the last column, the row's while it is in the last row; only writers see them.
  */
-import { announce } from '@open-artifact/editor-kit';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { Plus } from 'lucide-react';
 import { TableMap, cellAround } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArtifactUsageSummary, ModelsListResponse, SampleUsageRecord, SampleUsageTotals, SampleUsedEvent, ShellBoot } from '@open-artifact/protocol';
+import type { ArtifactUsageSummary, ModelsListResponse, SampleUsageRecord, SampleUsageTotals, SampleUsedEvent, ShellBoot } from '@openartifactsai/protocol';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
 import {
   accuracyNotes,
@@ -29,8 +29,9 @@ import {
   usageRows,
   type UsageRow,
 } from '../src/lib/usage.ts';
-import { alwaysAllowOf, alwaysAllowRequest, alwaysSourceOf, limitsRequestOf, typeAllowancesOf } from '../src/home/settings.ts';
-import { tabOfHash } from '../src/home/store.ts';
+import { alwaysAllowOf, alwaysAllowRequest, alwaysSourceOf, limitsRequestOf, typeAllowancesOf } from '@openartifactsai/library-page/settings';
+import { settingsOfHash } from '../src/home/library/page.ts';
+import { siteSettingsHash } from '../src/home/site-library.ts';
 import { badgeOf, badgeText, hostTakesUsage, modelNoticeMessage, modelUseMessage, noticeAfter, noticeInPage, noticeOnEvent, type UsageNotice } from '../src/shell/usage.ts';
 import { toHostMessage } from '../src/shell/model.ts';
 import { pageBehindDialog } from '../src/shell/page-inert.ts';
@@ -259,14 +260,14 @@ describe('a view without the bar: the host hears about model use', () => {
   const notice = (patch: Partial<UsageNotice> = {}): UsageNotice => ({ artifactId: 'art_1', source: 'Claude Code', scope: 'type', state: 'shown', ...patch });
 
   it('model_use: today’s calls and tokens, null when none were reported, approx when some were estimated', () => {
-    assert.deepEqual(modelUseMessage(used({ running: 1 })), { openArtifact: 'model_use', artifact: '', source: 'Claude Code', running: 1, calls: 12, tokens: 34_000, approx: false });
+    assert.deepEqual(modelUseMessage(used({ running: 1 })), { openArtifacts: 'model_use', artifact: '', source: 'Claude Code', running: 1, calls: 12, tokens: 34_000, approx: false });
     assert.equal(modelUseMessage(used({ today: totals({ calls: 3, unreported: 3 }) })).tokens, null);
     assert.equal(modelUseMessage(used({ today: totals({ calls: 3, input: 10, estimated: 1 }) })).approx, true);
     assert.equal(modelUseMessage(used({ today: totals({ calls: 3, input: 10, unreported: 1 }) })).approx, true, 'some calls count without tokens');
   });
 
   it('model_notice: when the notice opens for this artifact, once', () => {
-    assert.deepEqual(modelNoticeMessage(null, notice(), 'art_1'), { openArtifact: 'model_notice', artifact: '', source: 'Claude Code', scope: 'type' });
+    assert.deepEqual(modelNoticeMessage(null, notice(), 'art_1'), { openArtifacts: 'model_notice', artifact: '', source: 'Claude Code', scope: 'type' });
     assert.equal(modelNoticeMessage(notice(), notice({ state: 'busy' }), 'art_1'), null);
     assert.equal(modelNoticeMessage(notice(), notice(), 'art_1'), null, 'already said');
     assert.equal(modelNoticeMessage(null, notice({ artifactId: 'art_2' }), 'art_1'), null);
@@ -411,7 +412,7 @@ describe('the usage table', () => {
     assert.equal(parsed.exportedAt, '2026-11-28T12:00:00.000Z');
     assert.equal(parsed.artifacts.length, 3);
     assert.equal(parsed.artifacts[1]!.total.input, 5000);
-    assert.equal(usageFileName('csv', new Date(2026, 10, 8)), 'open-artifact-usage-2026-11-08.csv');
+    assert.equal(usageFileName('csv', new Date(2026, 10, 8)), 'open-artifacts-usage-2026-11-08.csv');
   });
 });
 
@@ -444,10 +445,11 @@ describe('Settings → Models', () => {
     assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1' }), { problem: 'perArtifactPerHour' });
   });
 
-  it('the AI models panel links to it', () => {
-    assert.equal(tabOfHash('#models'), 'settings');
-    assert.equal(tabOfHash('#settings'), 'settings');
-    assert.equal(tabOfHash('#types'), null);
+  it("the AI models panel's /#models lands on Settings → Models, on this computer's library page and on a site's", () => {
+    assert.equal(settingsOfHash('#models'), 'models');
+    // A site's page reads the hash the same way: nothing of its own to change for `#models`.
+    assert.equal(siteSettingsHash('#models'), null);
+    assert.equal(settingsOfHash('#types'), null);
   });
 });
 

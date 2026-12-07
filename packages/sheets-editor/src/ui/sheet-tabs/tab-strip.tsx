@@ -6,7 +6,7 @@ import { Menu } from '../../kit/menu.tsx';
 import { Button } from '../../kit/button.tsx';
 import { OverflowTooltip, Tooltip } from '../../kit/tooltip.tsx';
 import * as React from 'react';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { ListedSheet, PageView, ViewOnlyBecause } from '../../view/page-view.ts';
 import type { WordsOfLoad } from '../../shell/load-announcer.ts';
 import type { SheetController } from '../../state/controller.ts';

@@ -5,8 +5,8 @@
  * history, chains no server-side state, OMP runs none of its tools, and page tools come back to the daemon as
  * `toolCalls`.
  */
-import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@open-artifact/harness-kit';
-import type { ModelTier } from '@open-artifact/protocol';
+import type { AdapterSampleCaps, SampleOptions, SampleRound, SampleRoundResult, SampleRunContext, SampleToolCall } from '@openartifactsai/harness-kit';
+import type { ModelTier } from '@openartifactsai/protocol';
 import type { OmpAi, OmpAssistantMessage, OmpContext, OmpEventStream, OmpImageContent, OmpLlmContext, OmpMessage, OmpModel, OmpStreamOptions, OmpTextContent, OmpToolCall } from './omp.ts';
 
 /** OMP's model library, as OMP serves it to an extension (its loader maps this specifier to its bundled copy). */

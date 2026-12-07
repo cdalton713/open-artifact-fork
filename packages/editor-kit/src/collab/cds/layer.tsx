@@ -14,7 +14,7 @@
  */
 
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { isComposingKey } from '@open-artifact/ui';
+import { isComposingKey } from '@openartifactsai/ui';
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { COMMENTS_CSS } from './comments-css.ts';

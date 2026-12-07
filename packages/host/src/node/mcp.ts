@@ -18,7 +18,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionsOfType, contentDirOf, isTypeName, TYPES, type TypeName } from '@open-artifact/type-server';
+import { actionsOfType, contentDirOf, isTypeName, TYPES, type TypeName } from '@openartifactsai/type-server';
 
 import type { AccessCache } from '../core/authz/access.ts';
 import type { HostEvents } from '../core/events.ts';
@@ -68,7 +68,7 @@ export function readMcpTypes(typesDir: string, options: { pages?: boolean } = {}
     }
     if (!isRecord(manifest)) continue;
     const id = typeof manifest.slug === 'string' ? manifest.slug : folder.name;
-    const oa = isRecord(manifest.openArtifact) ? manifest.openArtifact : {};
+    const oa = isRecord(manifest.openArtifacts) ? manifest.openArtifacts : {};
     if (id === 'page' && options.pages && oa.style === 'page') {
       types.set(id, { skill: readSkill(dir, manifest), info: pageTypeInfo(manifest) });
       continue;

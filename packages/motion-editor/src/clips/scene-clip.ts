@@ -17,7 +17,7 @@ import {
   sceneModuleName,
   type ClipSceneForm,
   type ClipSceneTexts,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { assetUrl } from '../host/assets.ts';
 import { filmSource, type FilmDocuments } from '../host/live-film.ts';
 

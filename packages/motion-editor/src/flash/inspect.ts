@@ -4,7 +4,7 @@
  * arguments, so it runs the same against fakes.
  */
 
-import type { FlashFrameAnalyzer, FlashSampling, RgbaPixels } from '@open-artifact/wasm-motion';
+import type { FlashFrameAnalyzer, FlashSampling, RgbaPixels } from '@openartifactsai/wasm-motion';
 import { RETRY_WAIT_MS, flashProgress } from './progress.ts';
 import type { FlashOutcome } from './verdict.ts';
 

@@ -5,7 +5,7 @@
  * characters one `-`. A name that fits more than one artboard opens nothing.
  */
 
-import type { CanvasPage } from '@open-artifact/design-core';
+import type { CanvasPage } from '@openartifactsai/design-core';
 
 /** Where a link points. */
 export type Place =

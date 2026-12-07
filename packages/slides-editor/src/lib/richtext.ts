@@ -20,7 +20,7 @@ import {
   type Run,
   type TextBlock,
   type TextNode,
-} from '@open-artifact/slides-core';
+} from '@openartifactsai/slides-core';
 
 const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -51,7 +51,7 @@ export function itemsToHtml(list: ListNode): string {
 
 /** The attributes of a typed-into item at a nesting level. */
 export function levelAttrs(level: number | undefined): string {
-  return level ? ` data-level="${level}" style="--open-artifact-level:${level}"` : '';
+  return level ? ` data-level="${level}" style="--open-artifacts-level:${level}"` : '';
 }
 
 /** The nesting level an item element carries (0–8). */
@@ -71,10 +71,10 @@ export function indentItems(list: HTMLElement, by: 1 | -1): boolean {
     const level = Math.max(0, Math.min(LIST_LEVELS - 1, itemLevel(li) + by));
     if (level === 0) {
       li.removeAttribute('data-level');
-      li.style.removeProperty('--open-artifact-level');
+      li.style.removeProperty('--open-artifacts-level');
     } else {
       li.setAttribute('data-level', String(level));
-      li.style.setProperty('--open-artifact-level', String(level));
+      li.style.setProperty('--open-artifacts-level', String(level));
     }
   }
   return true;

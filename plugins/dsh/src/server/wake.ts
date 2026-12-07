@@ -12,7 +12,7 @@
  * are notices: they reach the agent the same way but leave its questions to the person open ({@link deliverNotice}).
  */
 import { randomUUID } from 'node:crypto';
-import { WAKE_SOURCE_KIND, type WakeDeliverStatus, type WakeSource } from '@open-artifact/protocol';
+import { WAKE_SOURCE_KIND, type WakeDeliverStatus, type WakeSource } from '@openartifactsai/protocol';
 import type { DshAgent, DshQuestionWait, DshSessionEvent, DshUserMessage } from './dsh.ts';
 
 /** DSH's tool for asking the person: an agent waiting on it is waiting on the person. */

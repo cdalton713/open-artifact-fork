@@ -1,5 +1,5 @@
 /**
- * An Electron agent app on `@open-artifact/harness-kit`: a chat column on the left, the artifact's page on the right.
+ * An Electron agent app on `@openartifactsai/harness-kit`: a chat column on the left, the artifact's page on the right.
  *
  * Everything that is not Electron comes from `examples/harness-node` (the connection, the scripted agent, tools,
  * wake routing, cards, skill, origin allowlist, places), whose test runs it against a real daemon. What is here is the
@@ -10,6 +10,7 @@
  */
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { join } from 'node:path';
+import { adoptLegacyEnv } from '@openartifactsai/harness-kit';
 import { ScriptedAgent } from '../../harness-node/agent.mjs';
 import { OriginAllowlist } from '../../harness-node/allowlist.mjs';
 import { followArtifacts } from '../../harness-node/artifacts.mjs';
@@ -20,6 +21,9 @@ import { registerTools } from '../../harness-node/tools.mjs';
 import { describeWake, wakeHandler } from '../../harness-node/wakes.mjs';
 import { spawnDaemonInUtilityProcess, stopDaemonUtilityProcess } from './daemon-spawn.mjs';
 import { ArtifactPane } from './pane.mjs';
+
+// First: variables set under their names from before 0.23 (`OPEN_ARTIFACT_*`) count as their new ones.
+adoptLegacyEnv();
 
 // The bundle sits in `out/`, beside `preload.cjs`; the renderer is in `../renderer`.
 const here = import.meta.dirname;
@@ -35,7 +39,7 @@ async function start() {
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
-    title: 'Open Artifact example',
+    title: 'Open Artifacts example',
     webPreferences: { preload: join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   // The chat window shows only its own file: no navigation, no new windows.
@@ -46,7 +50,7 @@ async function start() {
   const send = (channel, value) => {
     if (!window.isDestroyed()) window.webContents.send(channel, value);
   };
-  const agent = new ScriptedAgent({ id: 'chat-1', workspace: join(app.getPath('documents'), 'Open Artifact example'), title: 'Example chat', print: (line) => send('chat:line', line) });
+  const agent = new ScriptedAgent({ id: 'chat-1', workspace: join(app.getPath('documents'), 'Open Artifacts example'), title: 'Example chat', print: (line) => send('chat:line', line) });
   const sessions = new Map([[agent.id, agent]]);
   const allowlist = new OriginAllowlist();
   const places = new PlaceMemory(join(app.getPath('userData'), 'places.json'));

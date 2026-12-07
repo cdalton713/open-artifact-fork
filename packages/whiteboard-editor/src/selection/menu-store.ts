@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@open-artifact/whiteboard-core';
+import type { ElementId } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 
 /** A table cell the menu was opened on. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { elementChildren, parseTemplate, type HtmlElement } from '@open-artifact/dc';
+import { elementChildren, parseTemplate, type HtmlElement } from '@openartifactsai/dc';
 import {
   CLICK_SIZES,
   cornersOf,

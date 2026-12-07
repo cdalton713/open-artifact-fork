@@ -1,5 +1,5 @@
 import type * as React from 'react';
-import type { CellAt } from '@open-artifact/sheets-core';
+import type { CellAt } from '@openartifactsai/sheets-core';
 import type { SheetController } from '../state/controller.ts';
 import { isPaneMenuOfContextBar } from '../state/context-bar.ts';
 export interface ContextBarMenuNoting {

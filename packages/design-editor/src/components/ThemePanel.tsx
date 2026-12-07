@@ -8,12 +8,12 @@
  * system's copied README opens read-only.
  */
 
-import { boardsOnPage } from '@open-artifact/design-core';
+import { boardsOnPage } from '@openartifactsai/design-core';
 import { BookOpen, Bot } from 'lucide-react';
-import type { SystemCopyStatus } from '@open-artifact/runtime';
+import type { SystemCopyStatus } from '@openartifactsai/runtime';
 import { flush } from '../services/sync.ts';
 import { useEffect, useState } from 'react';
-import { Button, Dialog, cn } from '@open-artifact/ui';
+import { Button, Dialog, cn } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
@@ -22,7 +22,7 @@ import { readmePath, swatchValue, systemStylePatch, useDesignSystems, type Insta
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { boardsReached, elementGroupsOf } from '../lib/selection.ts';
 
 type Target = 'fill' | 'text' | 'border';

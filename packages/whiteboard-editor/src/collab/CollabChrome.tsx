@@ -7,14 +7,14 @@
  */
 
 import { LoaderCircle } from 'lucide-react';
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { useAgent } from '../services/agent.ts';
 import { usePresence } from '../state/presence.ts';
 import { Card, ChromeButton, Tip } from '../ui/chrome.tsx';
 import { AskPanel } from './AskPanel.tsx';
 import { askStatusLabel, isAskPending } from './ask-status.ts';
 import { useAsks, type LocalAsk } from './asks.ts';
-import { AllComments } from '@open-artifact/editor-kit/react';
+import { AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgentBadge } from './CommentPins.tsx';
 import { boardComments } from './comments.ts';
 import { EmptyBoard } from './EmptyBoard.tsx';
@@ -57,7 +57,7 @@ function AskStatusList() {
   );
 }
 
-/** The "All comments" panel: the shared one (`@open-artifact/editor-kit`), under the board's top bar. */
+/** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
   return <AllComments comments={boardComments} agent={agent} top={60} hint="Turn on Comments, then click the board or drag across an area." />;

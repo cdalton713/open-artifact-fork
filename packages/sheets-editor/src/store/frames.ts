@@ -1,5 +1,5 @@
-import type { ClockFrame, EditFrame, Json } from '@open-artifact/runtime/sheet-api';
-import type { PersonEditing } from '@open-artifact/sheets-core';
+import type { ClockFrame, EditFrame, Json } from '@openartifactsai/runtime/sheet-api';
+import type { PersonEditing } from '@openartifactsai/sheets-core';
 import { isRecord, isUint32 } from './json.ts';
 import { madeAtUnixSeconds, type SheetState } from './sheet-state.ts';
 

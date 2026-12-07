@@ -1,4 +1,4 @@
-import type { Entry, ListLine } from '@open-artifact/sheets-core';
+import type { Entry, ListLine } from '@openartifactsai/sheets-core';
 import { isOverByteLimit } from '../agent/prompt-text.ts';
 import {
   doLooksFitText,

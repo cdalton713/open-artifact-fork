@@ -1,4 +1,4 @@
-import type { Entry, ListLine, Paragraph, SharedCellFormat } from '@open-artifact/sheets-core';
+import type { Entry, ListLine, Paragraph, SharedCellFormat } from '@openartifactsai/sheets-core';
 import type { EntryLooks, EntryLooksInHistory, EntryLooksKept, FontMark, StretchOfLooks } from '../state/initial-state.ts';
 import type { EditingMode, UndoOrRedoEffect } from '../state/transitions.ts';
 import type { KeyPress } from '../state/event-reducer.ts';

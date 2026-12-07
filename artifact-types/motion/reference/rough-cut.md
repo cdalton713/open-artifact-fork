@@ -8,7 +8,7 @@ scenes, words, colors, typeface, shapes or times.
 
 It goes out as soon as the brief and the story are settled in thought (finalize.md §1), before a single drawing, in this
 order. From then on the film plays, a plain card standing in for each scene not yet written. Under a host it is one
-ArtifactData call; standalone, one `open-artifact write-db <root> '<writes>'` with the same writes (`path` in place of
+ArtifactData call; standalone, one `open-artifacts write-db <root> '<writes>'` with the same writes (`path` in place of
 `collection` and `doc_id`):
 
 ```

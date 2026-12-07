@@ -234,7 +234,7 @@ function checkScenes(texts: ReadonlyMap<string, string>, script: JsonObject | un
   if (!isPlainObject(scenes)) return;
   if (scenes.v !== 1) report.error(label, 'v is 1.');
   if (scenes.prompt !== FILM_PROMPT)
-    report.warn(label, `has no "prompt":"${FILM_PROMPT}": the film is written in the older format. Run \`open-artifact upgrade <root>\` to mark it current, then follow the notes it prints.`);
+    report.warn(label, `has no "prompt":"${FILM_PROMPT}": the film is written in the older format. Run \`open-artifacts upgrade <root>\` to mark it current, then follow the notes it prints.`);
   if (scenes.stage !== 'rough' && scenes.stage !== 'final') report.error(label, 'stage is "rough" until the end, then "final".');
   for (const key of ['width', 'height', 'fps']) {
     const value = scenes[key];

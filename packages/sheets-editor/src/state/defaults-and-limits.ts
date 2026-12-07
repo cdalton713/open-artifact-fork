@@ -1,5 +1,5 @@
 /** Default values and value limits of cells, cells changed from their defaults, resetting them. */
-import type { CellBlock, Edit, SheetId } from '@open-artifact/sheets-core';
+import type { CellBlock, Edit, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, SheetRead, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea, CellSelection } from '../selection/model.ts';
 import type { PageState } from './initial-state.ts';
@@ -7,7 +7,7 @@ import type { IfQueued, PageEvent } from './event-reducer.ts';
 import type { PageTransition } from './transitions.ts';
 import type { DefaultsDone, WrittenValueLimits } from '../messages/defaults-and-limits.ts';
 import type { DefaultAndLimitsChosen, DefaultAndLimitsShown, DefaultOrLimitField } from '../ui/defaults-and-limits-dialog.tsx';
-import type { ShownAndEdited } from '@open-artifact/sheets-core';
+import type { ShownAndEdited } from '@openartifactsai/sheets-core';
 import { mergedAreaOrCellOf, activeAnchorCell, isSameCell, selectedArea } from '../selection/model.ts';
 import { areasOfAllRanges, someAreaHasCell, hasOtherRanges, allRangesOf, actOnEveryRange } from '../selection/several-ranges.ts';
 import { sharedFormatOfAllRanges } from '../selection/shared-format.ts';

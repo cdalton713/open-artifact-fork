@@ -3,12 +3,12 @@
  * and author, what each changed, a line diff per file, a preview hook, and
  * restoring a whole version or one file (after a confirm).
  *
- * It takes the page's `history` capability (`window.openartifact.history`
- * from `@open-artifact/runtime`) structurally, so this package keeps no
+ * It takes the page's `history` capability (`window.openartifacts.history`
+ * from `@openartifactsai/runtime`) structurally, so this package keeps no
  * dependency on the runtime:
  *
  * ```tsx
- * const history = openartifact.capabilities.history;
+ * const history = openartifacts.capabilities.history;
  * {history ? <HistoryPanel history={history} viewerId={me.id} onPreview={setPreview} previewing={preview} /> : null}
  * ```
  */

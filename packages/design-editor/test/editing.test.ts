@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDcDocument } from '@open-artifact/dc';
+import { parseDcDocument } from '@openartifactsai/dc';
 import { applyOp } from '../src/lib/ops.ts';
 import { clipboardData, joinedPayload, payloadFromHtml, type ClipboardPayload, type ElementsPayload } from '../src/lib/clipboard-data.ts';
 import { combineSelection, flowDrop, marqueeHits, type MarqueeCandidate } from '../src/lib/gestures.ts';
@@ -53,6 +53,14 @@ describe('clipboard', () => {
     assert.deepEqual(payloadFromHtml(html), payload);
   });
 
+  it('pastes a copy made before the rename (data-open-artifact-design)', () => {
+    const payload: ClipboardPayload = { kind: 'elements', board: 'A.dc.html', html: ['<p>Older</p>'] };
+    const { html } = clipboardData(payload);
+    const older = html.replace('data-open-artifacts-design=', 'data-open-artifact-design=');
+    assert.notEqual(older, html);
+    assert.deepEqual(payloadFromHtml(older), payload);
+  });
+
   it('gives other apps the standalone HTML and keeps it out of the marker', () => {
     const payload: ClipboardPayload = { kind: 'elements', board: 'A.dc.html', html: ['<p class="x">{{name}}</p>'], rendered: ['<p class="x">Ann</p>'], css: ['.x { color: red; }'], standalone: '<p style="color: red">Ann</p>' };
     const { html, text } = clipboardData(payload);
@@ -86,7 +94,7 @@ describe('clipboard', () => {
 
   it('ignores foreign HTML', () => {
     assert.equal(payloadFromHtml('<p>from another app</p>'), null);
-    assert.equal(payloadFromHtml('<meta data-open-artifact-design="not base64!">'), null);
+    assert.equal(payloadFromHtml('<meta data-open-artifacts-design="not base64!">'), null);
   });
 });
 

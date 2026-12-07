@@ -9,10 +9,10 @@
 
 import { Download, Maximize2, Play, SlidersHorizontal } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { BoardEntry } from '@open-artifact/design-core';
-import { cn, toast } from '@open-artifact/ui';
-import { mayExportHere } from '@open-artifact/editor-kit';
-import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@open-artifact/editor-kit/react';
+import type { BoardEntry } from '@openartifactsai/design-core';
+import { cn, toast } from '@openartifactsai/ui';
+import { mayExportHere } from '@openartifactsai/editor-kit';
+import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@openartifactsai/editor-kit/react';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { openScreen } from '../services/prototype.ts';

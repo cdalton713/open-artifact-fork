@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, type DocState, isAtom, proposalIds, type Session } from '@open-artifact/docs-core';
-import type { DocSessionResponse, DocTabResponse } from '@open-artifact/runtime/doc-api';
+import { type DiskDoc, type DocState, isAtom, proposalIds, type Session } from '@openartifactsai/docs-core';
+import type { DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { Slice } from 'prosemirror-model';
 import { EditorState } from 'prosemirror-state';
 import { pmDocOf, posOfIdPlace } from '../src/editor/binding.ts';

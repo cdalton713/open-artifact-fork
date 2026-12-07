@@ -4,9 +4,9 @@
  * The change is kept in `recolored.json`, as a palette pick is.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { MAX_MODULES, RECOLORED_MODULE, parseRecoloredRecord, recordVersion, serializeRecoloredRecord, withBaseColor, type RecoloredColor } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { MAX_MODULES, RECOLORED_MODULE, parseRecoloredRecord, recordVersion, serializeRecoloredRecord, withBaseColor, type RecoloredColor } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
 import { useCameUp } from '../engine/came-up.ts';
 import { pushUndo } from '../engine/undo.ts';

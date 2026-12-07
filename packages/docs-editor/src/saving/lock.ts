@@ -1,6 +1,6 @@
 /** Locking the doc from the page: only an owner may, and while it is locked nobody can edit it. */
-import type { DocMember } from '@open-artifact/runtime/doc-api';
-import { toast } from '@open-artifact/ui';
+import type { DocMember } from '@openartifactsai/runtime/doc-api';
+import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { maybeSession } from '../app/session.ts';
 import { LOCK_MENU_WORDS } from './words.ts';

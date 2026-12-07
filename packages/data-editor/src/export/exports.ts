@@ -5,9 +5,9 @@
  * a Shell the same exports run from the page's own controls through {@link downloadDashboardExport}.
  */
 
-import { DEFAULT_DASHBOARD_TITLE, type Dataset } from '@open-artifact/data-core';
-import { assertMayExport, saveFile, type SavedFile } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { DEFAULT_DASHBOARD_TITLE, type Dataset } from '@openartifactsai/data-core';
+import { assertMayExport, saveFile, type SavedFile } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import { maybeDataEngine, type DataEngine } from '../data/engine.ts';
 import { partitionUsedDatasets } from '../data/status.ts';
 import { pageExportSnapshot, usePageRuntime, type PageHandle } from '../page/runtime.ts';

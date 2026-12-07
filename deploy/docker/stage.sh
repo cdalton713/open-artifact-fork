@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies what `open-artifact-host serve` needs out of a built checkout into <out>, laid out as the checkout is (the host
+# Copies what `open-artifacts-host serve` needs out of a built checkout into <out>, laid out as the checkout is (the host
 # finds dist/, artifact-types/ and the workspace packages relative to packages/host/src/node/):
 #
 #   package.json, package-lock.json      the workspace root (then `npm ci --omit=dev` in <out>)

@@ -53,7 +53,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
     return fetch(`${ctx.app}${route}`, { ...init, redirect: 'manual', headers: { ...(cookies ? { cookie: cookies } : {}), ...(write ? { origin: ctx.app } : {}), ...(init.headers ?? {}) } });
   };
   const signIn = async email => {
-    const me = await as(email, '/api/open-artifact.auth.me');
+    const me = await as(email, '/api/open-artifacts.auth.me');
     assert.equal(me.status, 200);
     const session = (me.headers.getSetCookie?.() ?? []).map(line => line.split(';')[0]).find(pair => pair.startsWith('oa_session='));
     const body = await me.json();
@@ -102,7 +102,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
     // The owner's artifact, uploaded with the session the proxy's sign-in gave.
     await signIn(OWNER);
     const zip = await zipFolder(SAMPLE);
-    const made = await as(OWNER, '/api/open-artifact.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: zip });
+    const made = await as(OWNER, '/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: zip });
     assert.equal(made.status, 201, await made.clone().text());
     ctx.artifact = await made.json();
   });
@@ -127,12 +127,12 @@ describe('host plugins on the Node host, behind a proxy', () => {
     assert.deepEqual(me.site, { links: [{ label: 'Help desk', href: 'https://help.example.com/', where: 'account-menu' }, { label: 'Site policy', href: 'https://policy.example.com/', where: 'home' }], brand: { name: 'Acme Artifacts' } });
     // Straight to the host (under the app's name: fetch would send the listener's, which is not the site's), with the
     // email header but not the secret: nobody.
-    const direct = await requestWithHost(`http://127.0.0.1:${ctx.hostPort}/api/open-artifact.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example' } });
+    const direct = await requestWithHost(`http://127.0.0.1:${ctx.hostPort}/api/open-artifacts.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example' } });
     assert.equal(direct.status, 200, direct.body);
     assert.equal(JSON.parse(direct.body).principal.kind, 'anonymous');
     assert.equal(direct.headers['set-cookie'], undefined);
     // A guess at the secret: nobody either.
-    const guessed = await requestWithHost(`http://127.0.0.1:${ctx.hostPort}/api/open-artifact.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example', 'x-proxy-secret': 'guess' } });
+    const guessed = await requestWithHost(`http://127.0.0.1:${ctx.hostPort}/api/open-artifacts.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example', 'x-proxy-secret': 'guess' } });
     assert.equal(JSON.parse(guessed.body).principal.kind, 'anonymous');
   });
 
@@ -141,7 +141,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
     const memberSession = ctx.sessions[MEMBER];
     const page = { accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
     // The proxy now sends the owner with the member's session cookie (someone else at this browser): the owner's.
-    const other = await fetch(`${ctx.app}/api/open-artifact.auth.me`, { headers: { cookie: `e2e_who=${encodeURIComponent(OWNER)}; ${memberSession}` } });
+    const other = await fetch(`${ctx.app}/api/open-artifacts.auth.me`, { headers: { cookie: `e2e_who=${encodeURIComponent(OWNER)}; ${memberSession}` } });
     assert.equal((await other.json()).principal.email, OWNER);
     // The member signs in again; then the proxy stops sending anyone (signed out upstream): the next page is the
     // sign-in page, and the session cookie is cleared.
@@ -149,26 +149,26 @@ describe('host plugins on the Node host, behind a proxy', () => {
     const gone = await fetch(`${ctx.app}/`, { redirect: 'manual', headers: { ...page, cookie: ctx.sessions[MEMBER] } });
     assert.equal(gone.status, 303);
     assert.match(gone.headers.get('location') ?? '', /^\/auth\/sign-in/);
-    const me = await fetch(`${ctx.app}/api/open-artifact.auth.me`, { headers: { cookie: ctx.sessions[MEMBER] } });
+    const me = await fetch(`${ctx.app}/api/open-artifacts.auth.me`, { headers: { cookie: ctx.sessions[MEMBER] } });
     assert.equal((await me.json()).principal.kind, 'anonymous');
     // Back through the proxy: signed in again (a new session).
     assert.equal((await signIn(MEMBER)).principal.email, MEMBER);
   });
 
   it('the admin API lists the three plugins for the owner (a site admin), settings by name only', T, async () => {
-    const answer = await as(OWNER, '/api/open-artifact.admin.plugins');
+    const answer = await as(OWNER, '/api/open-artifacts.admin.plugins');
     assert.equal(answer.status, 200);
     const text = await answer.text();
     assert.ok(!text.includes(SECRET), 'no secret value in the list');
     assert.deepEqual(JSON.parse(text).plugins.map(p => [p.id, p.enabled]), [['header-auth', true], ['static-groups', true], ['no-export', true]]);
-    assert.equal((await as(MEMBER, '/api/open-artifact.admin.plugins')).status, 403);
+    assert.equal((await as(MEMBER, '/api/open-artifacts.admin.plugins')).status, 403);
   });
 
   it("the group member is an editor of the owner's artifact; the archive is refused with the guard's sentence", T, async () => {
-    const view = await as(MEMBER, `/api/open-artifact.artifact?id=${ctx.artifact.id}`);
+    const view = await as(MEMBER, `/api/open-artifacts.artifact?id=${ctx.artifact.id}`);
     assert.equal(view.status, 200);
     assert.equal((await view.json()).role, 'editor');
-    const archive = await as(OWNER, `/api/open-artifact.artifact.archive?id=${ctx.artifact.id}`);
+    const archive = await as(OWNER, `/api/open-artifacts.artifact.archive?id=${ctx.artifact.id}`);
     assert.equal(archive.status, 403);
     assert.deepEqual(await archive.json(), { code: 'not_granted', message: REFUSAL });
   });
@@ -177,12 +177,12 @@ describe('host plugins on the Node host, behind a proxy', () => {
     before(async () => {
       ctx.browser = await launch();
       // The member sees the artifact on their home page once it is shared with them (as a viewer: the plugin raises it).
-      const shared = await as(OWNER, '/api/open-artifact.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: ctx.artifact.id, members: { [`email:${MEMBER}`]: 'viewer' } }) });
+      const shared = await as(OWNER, '/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: ctx.artifact.id, members: { [`email:${MEMBER}`]: 'viewer' } }) });
       assert.equal(shared.status, 200, await shared.clone().text());
     });
 
-    it("shows the site's brand, its home link and its account-menu link", T, async () => {
-      const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "!!document.querySelector('[data-site-brand]')", ignore: IGNORE });
+    it("shows the site's brand as the page's title, its home link and its account-menu link", T, async () => {
+      const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "document.querySelector('.oa-page h1')?.innerText.trim() === 'Acme Artifacts'", ignore: IGNORE });
       assert.equal(await page.evaluate("document.querySelector('h1').innerText.trim()"), 'Acme Artifacts');
       assert.equal(await page.evaluate('document.title'), 'Acme Artifacts');
       assert.equal(await page.evaluate("document.querySelector('nav[aria-label=\"Site links\"] a')?.href"), 'https://policy.example.com/');
@@ -197,11 +197,13 @@ describe('host plugins on the Node host, behind a proxy', () => {
     });
 
     it("the group member's home page lists the owner's artifact with an editor's Rename", T, async () => {
-      const card = `document.querySelector('a[href="/a/${ctx.artifact.id}"]')?.closest('.group')`;
+      const card = `document.querySelector('[data-artifact="${ctx.artifact.id}"]')`;
       const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(MEMBER)}`, { ready: `!!(${card})`, ignore: IGNORE });
-      const role = await page.evaluate(`fetch('/api/open-artifact.artifacts').then(r => r.json()).then(b => b.artifacts.find(a => a.id === ${JSON.stringify(ctx.artifact.id)})?.role)`);
+      const role = await page.evaluate(`fetch('/api/open-artifacts.artifacts').then(r => r.json()).then(b => b.artifacts.find(a => a.id === ${JSON.stringify(ctx.artifact.id)})?.role)`);
       assert.equal(role, 'editor');
-      const menu = `${card}?.querySelector('button[aria-label]')`;
+      // The card's More button shows while the mouse is over the card.
+      await page.hover(...(await page.evaluate(`(() => { const r = ${card}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)));
+      const menu = `${card}?.querySelector('.oa-actions .oa-act[aria-haspopup=menu]')`;
       assert.ok(await page.waitFor(menu, 10000), 'the card has no menu button');
       const at = await page.evaluate(`(() => { const e = ${menu}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       await page.click(...at);
@@ -212,7 +214,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
 
     it('"Whole folder (.zip)" in the Shell says the guard\'s sentence instead of downloading', T, async () => {
       // Through the proxy's sign-in cookie: the owner's own browser session.
-      const signedIn = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "!!document.querySelector('[data-site-brand]')", ignore: IGNORE });
+      const signedIn = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(OWNER)}`, { ready: "document.querySelector('.oa-page h1')?.innerText.trim() === 'Acme Artifacts'", ignore: IGNORE });
       await signedIn.close();
       const page = await ctx.browser.load(`${ctx.app}/a/${ctx.artifact.id}`, { ready: DRAWN, timeout: 60000, ignore: IGNORE });
       assert.ok(await page.waitFor("!!document.querySelector('header [data-site-brand]')", 10000), 'the top bar shows no brand');

@@ -1,11 +1,11 @@
 /**
- * The deck's "All comments" panel: the shared one (`@open-artifact/editor-kit`, CommentList.tsx), the window's full
+ * The deck's "All comments" panel: the shared one (`@openartifactsai/editor-kit`, CommentList.tsx), the window's full
  * height at the right. The editor keeps {@link COMMENTS_ROOM} free beside the stage while it is open, so the stage
  * and its corner cards narrow rather than slide under it.
  */
 
 import type { ReactNode } from 'react';
-import { ALL_COMMENTS_RIGHT, AllComments } from '@open-artifact/editor-kit/react';
+import { ALL_COMMENTS_RIGHT, AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgent } from '../../services/agent.ts';
 import { slidesComments } from '../../services/comments.ts';
 

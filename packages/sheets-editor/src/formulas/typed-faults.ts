@@ -1,4 +1,4 @@
-import type { DecimalSignName, Reference, SheetId } from '@open-artifact/sheets-core';
+import type { DecimalSignName, Reference, SheetId } from '@openartifactsai/sheets-core';
 import type { ErrorTell } from '../messages/formula-errors.ts';
 import type { SheetSize } from '../model/a1-references.ts';
 import type { SheetSummary } from '../model/workbook.ts';

@@ -36,7 +36,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
-import type { IconName } from '@open-artifact/slides-core';
+import type { IconName } from '@openartifactsai/slides-core';
 
 /** Props the glyph components take. */
 export type GlyphProps = SVGProps<SVGSVGElement> & { size?: number | string; strokeWidth?: number | string; absoluteStrokeWidth?: boolean };

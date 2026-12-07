@@ -1,10 +1,10 @@
 /**
- * `@open-artifact/host-plugin/testing`: run a plugin's hooks in a unit test, with no host.
+ * `@openartifactsai/host-plugin/testing`: run a plugin's hooks in a unit test, with no host.
  *
  * ```js
  * import { test } from 'node:test';
  * import assert from 'node:assert/strict';
- * import { createPluginHarness } from '@open-artifact/host-plugin/testing';
+ * import { createPluginHarness } from '@openartifactsai/host-plugin/testing';
  * import plugin from './my-plugin.mjs';
  *
  * test('editors from the directory', async () => {
@@ -21,7 +21,7 @@
  *
  * The harness checks the plugin and its settings with the host's own rules (`./contract.ts`): it throws what the
  * host would refuse to start with. Each hook is then called as the host calls it: in order, under the time limit,
- * with the same failure policy (sign-in, permission and guard hooks fail closed, events and `wake.deliver` open) and
+ * with the same failure policy (sign-in, permission and guard hooks fail closed, events, `capabilities` and `wake.deliver` open) and
  * the same answer checks. Failures are kept in `failures`; `ctx.log`, `ctx.host.audit` and `ctx.fetch` calls in
  * `logs`, `audits` and `fetches`.
  */
@@ -58,6 +58,7 @@ import type {
   GuardAction,
   GuardDetails,
   Identity,
+  PageLanguageTag,
   PluginContext,
   PluginEventMap,
   PluginEventName,
@@ -129,10 +130,26 @@ export interface PluginHarness<Config = Record<string, unknown>> {
 
   /** `auth.authenticate`: the identity, or null (also after a failure). */
   authenticate(request: Request): Promise<Identity | null>;
-  /** `auth.signIn.start`. Throws when it fails (the host shows a sign-in error). */
-  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string }): Promise<Response>;
-  /** `auth.signIn.finish`. Throws when it fails. */
-  signInFinish(request: Request): Promise<{ identity: Identity; returnTo?: string }>;
+  /**
+   * `auth.signIn.start`. Throws when it fails (the host shows a sign-in error). With `auth.signIn.state: true` it is
+   * given a fresh `state` (or `input.state`), kept in {@link PluginHarness.signInState} for `signInFinish`. Its
+   * `language` is the host's for the request (`zh-CN` when its `accept-language` starts with Chinese, else `en`), or
+   * `input.language`; absent when the harness runs without the `auth.signIn.language` feature.
+   */
+  signInStart(input?: { request?: Request; returnTo?: string; callbackUrl?: string; state?: string; language?: PageLanguageTag }): Promise<Response>;
+  /**
+   * `auth.signIn.finish`: who signed in, or `{reject}` (the plugin's sentence). Throws when it fails. With
+   * `auth.signIn.state: true` it throws, as the host refuses the callback without calling `finish`, unless the
+   * request's `state` query parameter is the last `signInStart`'s; that state is then used up, as on the host (a
+   * second callback with it throws). `language` as for `signInStart` (`options.language` to pick it).
+   */
+  signInFinish(request: Request, options?: { language?: PageLanguageTag }): Promise<{ identity: Identity; returnTo?: string } | { reject: string }>;
+  /** The `state` the last `signInStart` gave (with `auth.signIn.state: true`), or null. */
+  readonly signInState: string | null;
+  /** The users whose sessions `ctx.host.users.endSessions` ended, in order. */
+  endedSessions: string[];
+  /** The bindings `ctx.host.users.bySubject` reads: `<provider> <subject>` → user id. Add with {@link PluginHarness.bindSubject}. */
+  bindSubject(provider: string, subject: string, user: UserInfo): void;
   /** `auth.identity`: the identity to sign in, or a refusal (also after a failure). */
   identity(identity: Identity, provider?: string): Promise<{ identity: Identity } | { reject: string }>;
   /** `auth.signOutUrl`. */
@@ -141,6 +158,8 @@ export interface PluginHarness<Config = Record<string, unknown>> {
   role(input: { principal: Principal; artifact: ArtifactInfo; role: ArtifactRole | null }): Promise<{ role: ArtifactRole | null; cacheSeconds: number | null }>;
   /** `authz.artifacts`. */
   artifactsFor(principal: Principal): Promise<string[]>;
+  /** `capabilities`: what the plugin says for the account, as it answered (nothing: null, also after a failure). */
+  capabilitiesFor(principal: Principal): Promise<Record<string, unknown> | null>;
   /** `guard`: allowed, or the sentence the person would see. */
   guard<A extends GuardAction>(action: A, input: { principal: Principal; artifact?: ArtifactInfo; detail: GuardDetails[A] }): Promise<{ allowed: true } | { allowed: false; reason: string }>;
   /** Sends an event and waits for the handler (the host does not wait; a failure lands in `failures`). */
@@ -166,6 +185,12 @@ export class PluginRefusedError extends Error {
 }
 
 const DEFAULT_NOW = new Date('2026-01-01T00:00:00.000Z');
+
+/** A random `state`, as the host makes one (base64url of 24 random bytes). */
+function randomState(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 type AnyHook = (input: unknown, ctx: PluginContext) => unknown;
 
 function memoryKv(now: () => Date): PluginKv & { dump(): Record<string, unknown> } {
@@ -242,6 +267,14 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
   const artifacts = new Map<string, ArtifactInfo>();
   const kv = memoryKv(now);
   let counter = 0;
+  let signInState: string | null = null;
+  // The host's page language for a request (as its sign-in page picks it), when the harness has the feature.
+  const languageOf = (request: Request, chosen: PageLanguageTag | undefined): PageLanguageTag | undefined => {
+    if (!features.has('auth.signIn.language')) return undefined;
+    return chosen ?? (/^zh\b/i.test(request.headers.get('accept-language') ?? '') ? 'zh-CN' : 'en');
+  };
+  const subjects = new Map<string, string>();
+  const endedSessions: string[] = [];
 
   const host: PluginHost = {
     apiVersion: p.apiVersion,
@@ -251,7 +284,19 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
     users: {
       get: async (id) => users.get(id) ?? null,
       findByEmail: async (email) => [...users.values()].find((u) => u.email === email.trim().toLowerCase()) ?? null,
+      bySubject: async (provider, subject) => {
+        const id = subjects.get(`${provider} ${subject}`);
+        return (id && users.get(id)) || null;
+      },
+      // As the host: every session and token ends, audited as the plugin. The fake site has none, so the counts are 0.
+      endSessions: async (userId) => {
+        endedSessions.push(userId);
+        audits.push({ action: 'user.sessions_ended', detail: { user: userId, sessions: 0, tokens: 0 } });
+        return { sessions: 0, tokens: 0 };
+      },
     },
+    // As the hosts answer: the artifacts the user owns outside the trash; sizes are not recorded.
+    usage: async (userId) => ({ artifacts: [...artifacts.values()].filter((a) => a.owner === userId && a.trashedAt === null).length, bytes: null }),
     artifacts: {
       get: async (id) => artifacts.get(id) ?? null,
       // As the hosts answer: outside the trash, in id order, a page at a time (the same cap).
@@ -318,6 +363,14 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
     invalidated,
     users,
     artifacts,
+    endedSessions,
+    get signInState() {
+      return signInState;
+    },
+
+    bindSubject(provider, subject, user) {
+      subjects.set(`${provider} ${subject}`, user.id);
+    },
 
     addUser(user = {}) {
       const id = user.id ?? `user_${++counter}`;
@@ -379,15 +432,27 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       if (!has('auth.signIn')) throw new Error('The plugin has no auth.signIn.');
       const signIn = source.auth!.signIn!;
       const request = input.request ?? new Request(`${appOrigin}/auth/plugin:${p.id}/start`);
-      const outcome = await call('auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback` }, ctx), answers.signInStart);
+      signInState = p.signInState ? (input.state ?? randomState()) : null;
+      const language = languageOf(request, input.language);
+      const given = { request, returnTo: input.returnTo ?? '/', callbackUrl: input.callbackUrl ?? `${appOrigin}/auth/plugin:${p.id}/callback`, ...(signInState !== null ? { state: signInState } : {}), ...(language ? { language } : {}) };
+      const outcome = await call('auth.signIn', (ctx) => (signIn.start as AnyHook).call(signIn, given, ctx), answers.signInStart);
       if (!outcome.ok) throw new Error(`auth.signIn.start failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },
 
-    async signInFinish(request) {
+    async signInFinish(request, options = {}) {
       if (!has('auth.signIn')) throw new Error('The plugin has no auth.signIn.');
       const signIn = source.auth!.signIn!;
-      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request }, ctx), answers.signInFinish);
+      let state: string | undefined;
+      if (p.signInState) {
+        // The host's check: the callback must carry the state of the sign-in this browser started.
+        const sent = new URL(request.url).searchParams.get('state');
+        if (signInState === null || sent !== signInState) throw new Error('auth.signIn: the callback\'s state does not match the sign-in started (the host shows "start again" and does not call finish).');
+        state = signInState;
+        signInState = null;
+      }
+      const language = languageOf(request, options.language);
+      const outcome = await call('auth.signIn', (ctx) => (signIn.finish as AnyHook).call(signIn, { request, ...(state !== undefined ? { state } : {}), ...(language ? { language } : {}) }, ctx), answers.signInFinish);
       if (!outcome.ok) throw new Error(`auth.signIn.finish failed (${outcome.reason}): ${outcome.message}`);
       return outcome.value;
     },
@@ -419,6 +484,12 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       if (!has('authz.artifacts')) return [];
       const outcome = await call('authz.artifacts', (ctx) => (source.authz!.artifacts as AnyHook).call(source.authz, { principal: structuredClone(principal) }, ctx), answers.artifacts);
       return outcome.ok ? outcome.value : [];
+    },
+
+    async capabilitiesFor(principal) {
+      if (!has('capabilities')) return null;
+      const outcome = await call('capabilities', (ctx) => (source.capabilities as AnyHook).call(source, { principal: structuredClone(principal) }, ctx), answers.capabilities);
+      return outcome.ok ? outcome.value : null;
     },
 
     async guard(action, input) {

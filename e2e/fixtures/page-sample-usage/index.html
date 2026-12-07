@@ -50,7 +50,7 @@
     const $ = (id) => document.getElementById(id);
     const runs = (window.runs = []);
     const perms = (window.perms = []);
-    const sample = window.openArtifact.use('sample');
+    const sample = window.openArtifacts.use('sample');
 
     function record(kind, promise) {
       const run = { kind, result: undefined, error: undefined, ended: false };
@@ -111,9 +111,9 @@
         perms.push({ op, value });
         $('perm').textContent = `${op}: ${JSON.stringify(value)}`;
       });
-    $('state').addEventListener('click', () => answer('state', window.openArtifact.permissions.state('sample')));
-    $('request').addEventListener('click', () => answer('request', window.openArtifact.permissions.request('sample')));
-    $('manage').addEventListener('click', () => answer('manage', window.openArtifact.permissions.manage()));
+    $('state').addEventListener('click', () => answer('state', window.openArtifacts.permissions.state('sample')));
+    $('request').addEventListener('click', () => answer('request', window.openArtifacts.permissions.request('sample')));
+    $('manage').addEventListener('click', () => answer('manage', window.openArtifacts.permissions.manage()));
     $('status').dataset.ready = '1';
   })();
 </script>

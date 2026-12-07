@@ -1,4 +1,4 @@
-import type { Color, FontOfACondition, FormatOfACondition, Hue, Shade } from '@open-artifact/sheets-core';
+import type { Color, FontOfACondition, FormatOfACondition, Hue, Shade } from '@openartifactsai/sheets-core';
 import type { PhraseFound, TypedWord } from './tokens.ts';
 import { wordsMatchAt } from './tokens.ts';
 import { TABLE_SUBJECT_NOUNS, TASK_NOUNS, ROW_NOUNS } from './vocabulary.ts';

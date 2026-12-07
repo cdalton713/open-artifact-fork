@@ -5,7 +5,7 @@
  * keyboard (Esc leaves comment mode).
  */
 
-import { collabAside, createCollab } from '@open-artifact/editor-kit';
+import { collabAside, createCollab } from '@openartifactsai/editor-kit';
 import { useFiles } from '../state/files.ts';
 import { canComment, startComments, useComments } from './comments.ts';
 import { startHistory, toggleHistory, useHistory } from './history.ts';
@@ -23,7 +23,7 @@ export function startCollab(): void {
 }
 
 /**
- * The shared glue (`createCollab`, `@open-artifact/editor-kit`) over the
+ * The shared glue (`createCollab`, `@openartifactsai/editor-kit`) over the
  * comments controller's store and this editor's history store. This editor
  * keeps its own shortcut handler ({@link runCollabShortcut}).
  */

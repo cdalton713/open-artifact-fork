@@ -19,7 +19,7 @@ import {
   type ContainerElement,
   type ElementId,
   type ElementMeasures,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { sameCamera, screenToBoard, type Camera, type Point } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

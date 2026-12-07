@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseTemplate } from '@open-artifact/dc';
+import { parseTemplate } from '@openartifactsai/dc';
 import { boxSwap, noteSwap, noteUnfill, shapeSwap, swapReport } from '../src/lib/paint.ts';
 
 const first = (html: string, tag?: string) => {
@@ -90,7 +90,7 @@ describe('fill edits', async () => {
 describe('swap: a border colour written as a function', () => {
   it('keeps the colour whole', async () => {
     const { boxSwap } = await import('../src/lib/paint.ts');
-    const { parseTemplate } = await import('@open-artifact/dc');
+    const { parseTemplate } = await import('@openartifactsai/dc');
     const model = parseTemplate('<div style="background-color: rgb(200, 0, 0); border: 4px solid rgb(0, 0, 200)"></div>');
     assert.deepEqual(boxSwap(model.elements[0]!), { patch: { 'background-color': 'rgb(0, 0, 200)', 'border-color': 'rgb(200, 0, 0)' } });
   });

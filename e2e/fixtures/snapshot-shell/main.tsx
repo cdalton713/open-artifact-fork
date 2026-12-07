@@ -1,18 +1,19 @@
 /**
  * A test page (not shipped) that mounts the real Shell in a snapshot view, as a page that shows a read-only snapshot
- * of an artifact to anyone with a link would: its own boot with `snapshot`, its main action and "more" menu set with
- * `setSnapshotActions`, and `public/page.html` framed as the artifact. `shell-snapshot.test.mjs` builds it with Vite.
+ * of an artifact to anyone with a link would: its own boot with `snapshot`, its main action and the title menu's rows
+ * (an action, a separator, a link, an action) set with `setSnapshotActions`, and `public/page.html` framed as the
+ * artifact. `shell-snapshot.test.mjs` builds it with Vite.
  *
- * The address says what to show: `?bare=1` sets the flag only (no brand, no time, no actions); `?type=docs` gives the
- * docs type's shorter bar. Each press of the main action waits for the test (`window.__SNAPSHOT_E2E__`): it reports
+ * The address says what to show: `?bare=1` sets the flag only (no brand, no time, no actions); `?rows=0` sets no menu
+ * rows (the title menu has only when the snapshot was updated); `?type=docs` gives the docs type's shorter bar. Each press of the main action waits for the test (`window.__SNAPSHOT_E2E__`): it reports
  * progress, finishes or fails when the test says.
  */
 
-import { Copy, Flag, Printer } from 'lucide-react';
+import { Copy, Flag, Link, Printer } from 'lucide-react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ShellBoot } from '@open-artifact/protocol';
-import { Toaster, TooltipProvider } from '@open-artifact/ui';
+import type { ShellBoot } from '@openartifactsai/protocol';
+import { Toaster, TooltipProvider } from '@openartifactsai/ui';
 import { locale } from '../../../packages/shell/src/lib/i18n.ts';
 import { loadBoot } from '../../../packages/shell/src/shell/actions.ts';
 import { App } from '../../../packages/shell/src/shell/App.tsx';
@@ -30,19 +31,20 @@ interface Control {
 
 declare global {
   interface Window {
-    __OPEN_ARTIFACT_BOOT__?: ShellBoot | null;
+    __OPEN_ARTIFACTS_BOOT__?: ShellBoot | null;
     __SNAPSHOT_E2E__?: Control;
   }
 }
 
 const params = new URLSearchParams(location.search);
 const bare = params.get('bare') === '1';
+const rows = params.get('rows') !== '0';
 const page = new URL('page.html', location.href).href;
 const updatedAt = new Date(Date.now() - 27 * 60_000).toISOString();
 
-window.__OPEN_ARTIFACT_BOOT__ = {
+window.__OPEN_ARTIFACTS_BOOT__ = {
   id: 'art_snapshot',
-  url: 'open-artifact://artifact/art_snapshot',
+  url: 'open-artifacts://artifact/art_snapshot',
   title: 'Quarterly review for the whole team, with every number from the last three months',
   type: params.get('type') ?? 'page',
   typeTitle: 'Page',
@@ -57,7 +59,7 @@ window.__OPEN_ARTIFACT_BOOT__ = {
   agentName: 'Agent',
   userName: '',
   version: 'e2e',
-  snapshot: bare ? {} : { brand: { label: 'Open Artifact', href: '/' }, updatedAt },
+  snapshot: bare ? {} : { brand: { label: 'Open Artifacts', href: '/' }, updatedAt },
 };
 
 const control: Control = { presses: 0, progress: null, finish: null, fail: null, selected: [] };
@@ -76,10 +78,16 @@ if (!bare) {
           control.fail = (message) => reject(new Error(message));
         }),
     },
-    menu: [
-      { label: 'Report this page', href: 'https://example.com/report', icon: <Flag className="size-3.5" /> },
-      { label: 'Print', icon: <Printer className="size-3.5" />, run: () => control.selected.push('Print') },
-    ],
+    menu: rows
+      ? [
+          { separator: true }, // dropped: nothing before it
+          { label: 'Print', icon: <Printer className="size-3.5" />, run: () => control.selected.push('Print') },
+          { separator: true },
+          { label: 'Report this page', href: 'https://example.com/report', icon: <Flag className="size-3.5" /> },
+          { label: 'Copy link', icon: <Link className="size-3.5" />, run: () => control.selected.push('Copy link') },
+          { separator: true }, // dropped: nothing after it
+        ]
+      : [],
   });
 }
 

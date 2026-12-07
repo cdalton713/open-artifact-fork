@@ -8,9 +8,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { startFakeDaemon, type FakeDaemon } from '@open-artifact/harness-kit/testing';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult } from '@open-artifact/protocol';
-import { absolutePath, openArtifact, PROFILE, promptSection, PROMPT_SECTION } from '../src/extension.ts';
+import { startFakeDaemon, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
+import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult } from '@openartifactsai/protocol';
+import { absolutePath, openArtifacts, PROFILE, promptSection, PROMPT_SECTION } from '../src/extension.ts';
 import type { PiCommand, PiContext, PiCustomMessage, PiExtensionAPI, PiTool } from '../src/pi.ts';
 
 const SESSION = 'pi-session-1';
@@ -77,7 +77,7 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
   const cwd = mkdtempSync(join(tmpdir(), 'oa-pi-cwd-'));
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const pi = fakePi(cwd);
-  openArtifact({ home: daemon.home, runtime: null })(pi.api);
+  openArtifacts({ home: daemon.home, runtime: null })(pi.api);
   cleanup.push(() => pi.emit('session_shutdown', { reason: 'quit' }));
   beforeStart?.(daemon);
   await pi.emit('session_start', { reason: 'startup' });
@@ -88,20 +88,20 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
 const callTool = (pi: ReturnType<typeof fakePi>, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   pi.tools.get(name)!.execute('call-1', args, signal, undefined, pi.ctx);
 
-describe('pi-open-artifact', () => {
+describe('pi-open-artifacts', () => {
   it('registers the three tools with the daemon’s schemas, and the command, before any daemon', () => {
     const pi = fakePi(tmpdir());
-    openArtifact({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null })(pi.api);
+    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null })(pi.api);
     assert.deepEqual([...pi.tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
     for (const definition of TOOL_DEFINITIONS) assert.deepEqual(pi.tools.get(definition.name)!.parameters, definition.inputSchema);
-    assert.ok(pi.commands.has('open-artifact'));
+    assert.ok(pi.commands.has('open-artifacts'));
   });
 
   it('does not start a daemon at session start when none runs', async () => {
     const home = mkdtempSync(join(tmpdir(), 'oa-pi-home-'));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     const pi = fakePi(tmpdir());
-    openArtifact({ home, runtime: null })(pi.api);
+    openArtifacts({ home, runtime: null })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await new Promise((done) => setTimeout(done, 100));
     assert.equal(existsSync(join(home, 'daemon.json')), false);
@@ -126,14 +126,14 @@ describe('pi-open-artifact', () => {
   });
 
   it('calls a tool for its session and answers the daemon’s result', async () => {
-    const result: ToolCallResult = { url: 'open-artifact://artifact/a1', view_url: 'http://x/a/a1', messages: ['[Artifact comment sent to agent] hi'] };
+    const result: ToolCallResult = { url: 'open-artifacts://artifact/a1', view_url: 'http://x/a/a1', messages: ['[Artifact comment sent to agent] hi'] };
     const { daemon, pi, cwd } = await started({ onToolCall: () => result });
     const answer = await callTool(pi, 'Artifact', { action: 'list' });
     const call = daemon.calls.find((c) => c.method === 'tools.call')!;
     assert.deepEqual(call.params, { name: 'Artifact', arguments: { action: 'list' }, caller: { session: SESSION, workspace: cwd } });
     assert.deepEqual(answer.details, result);
     assert.equal(answer.content.length, 2);
-    assert.match(answer.content[0].text, /"url": "open-artifact:\/\/artifact\/a1"/);
+    assert.match(answer.content[0].text, /"url": "open-artifacts:\/\/artifact\/a1"/);
     assert.equal(answer.content[1].text, '[Artifact comment sent to agent] hi');
   });
 
@@ -183,7 +183,7 @@ describe('pi-open-artifact', () => {
     assert.deepEqual(await daemon.wake({ session: SESSION, text: 'Ana: move the chart', source }), { status: 'resumed' });
     assert.equal(pi.prompts.length, 0);
     const { message, options } = pi.messages[0];
-    assert.equal(message.customType, 'open-artifact');
+    assert.equal(message.customType, 'open-artifacts');
     assert.equal(message.content, 'Ana: move the chart');
     assert.equal(message.display, true);
     assert.deepEqual(options, { triggerTurn: true, deliverAs: 'followUp' });
@@ -219,7 +219,12 @@ describe('pi-open-artifact', () => {
     await pi.emit('before_agent_start', event);
     assert.equal(event.systemPromptOptions.sections.other, 'kept');
     assert.equal(event.systemPromptOptions.sections[PROMPT_SECTION], promptSection(AGENT_PROMPT));
-    assert.doesNotMatch(event.systemPromptOptions.sections[PROMPT_SECTION], /<\/?open_artifact>/);
+    assert.doesNotMatch(event.systemPromptOptions.sections[PROMPT_SECTION], /<\/?open_artifacts>/);
+  });
+
+  it('takes the outer tags off a prompt a daemon from before the rename sends (<open_artifact>)', () => {
+    assert.equal(promptSection('<open_artifact>\nUse the tools.\n</open_artifact>'), 'Use the tools.');
+    assert.equal(promptSection('<open_artifacts>\nUse the tools.\n</open_artifacts>'), 'Use the tools.');
   });
 
   it('says when the agent runs and settles', async () => {
@@ -235,13 +240,13 @@ describe('pi-open-artifact', () => {
     cleanup.push(() => daemon.close());
     const lines: string[] = [];
     const pi = fakePi(tmpdir());
-    openArtifact({ home: daemon.home, runtime: null, log: (line) => lines.push(line) })(pi.api);
+    openArtifacts({ home: daemon.home, runtime: null, log: (line) => lines.push(line) })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await daemon.waitFor('session.attach');
     await pi.emit('agent_settled');
     await pi.emit('session_shutdown', { reason: 'quit' });
     await new Promise((done) => setTimeout(done, 100));
-    assert.deepEqual(lines.filter((line) => line.startsWith('open-artifact status')), []);
+    assert.deepEqual(lines.filter((line) => line.startsWith('open-artifacts status')), []);
   });
 
   it('reports the files Pi’s own write and edit tools wrote, not failed ones or other tools', async () => {
@@ -258,23 +263,23 @@ describe('pi-open-artifact', () => {
     const { daemon, pi } = await started();
     const [resources] = (await pi.emit('resources_discover', { cwd: pi.ctx.cwd, reason: 'startup' })) as Array<{ skillPaths: string[] }>;
     assert.deepEqual(resources.skillPaths, [join(daemon.home, 'skills', 'pi')]);
-    const skill = readFileSync(join(daemon.home, 'skills', 'pi', 'open-artifact', 'SKILL.md'), 'utf8');
-    assert.match(skill, /^name: open-artifact$/m);
+    const skill = readFileSync(join(daemon.home, 'skills', 'pi', 'open-artifacts', 'SKILL.md'), 'utf8');
+    assert.match(skill, /^name: open-artifacts$/m);
   });
 
-  it('runs /open-artifact as the skill, with the installed types as completions', async () => {
+  it('runs /open-artifacts as the skill, with the installed types as completions', async () => {
     const { daemon, pi } = await started();
     await daemon.waitFor('commands.list');
-    const command = pi.commands.get('open-artifact')!;
+    const command = pi.commands.get('open-artifacts')!;
     await until(() => !!command.getArgumentCompletions?.(''), 'the commands');
     assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }]);
     assert.equal(await command.getArgumentCompletions!('zz'), null);
 
     await command.handler(' slides a pitch deck ', pi.ctx);
-    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifact slides a pitch deck', options: { expandPromptTemplates: true } });
+    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts slides a pitch deck', options: { expandPromptTemplates: true } });
     pi.setIdle(false);
     await command.handler('', pi.ctx);
-    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifact', options: { expandPromptTemplates: true, deliverAs: 'followUp' } });
+    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts', options: { expandPromptTemplates: true, deliverAs: 'followUp' } });
   });
 });
 

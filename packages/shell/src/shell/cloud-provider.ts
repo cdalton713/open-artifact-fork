@@ -17,7 +17,7 @@
  * {@link awayProvider} is the first of these alone, for this computer's own Shell opened from another device.
  */
 
-import { ArtifactError, type CapabilityMap, type CapabilityName, type CapabilityProvider, type DownloadsCapability } from '@open-artifact/runtime';
+import { ArtifactError, type CapabilityMap, type CapabilityName, type CapabilityProvider, type DownloadsCapability } from '@openartifactsai/runtime';
 
 /** What the browser download needs; tests pass fakes. */
 export interface DownloadEnv {

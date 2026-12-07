@@ -1,4 +1,4 @@
-import type { DecimalSignName, ShownColor, ValueContents } from '@open-artifact/sheets-core';
+import type { DecimalSignName, ShownColor, ValueContents } from '@openartifactsai/sheets-core';
 import type { CellOnShow } from '../model/workbook.ts';
 import type { ShownCell } from '../grid/formulas-shown.ts';
 import { booleanText, sanitizeTypedCellInput } from '../model/cell-text.ts';

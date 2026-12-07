@@ -4,7 +4,7 @@
  * Selected where it can be changed, it shows a bar of its actions, which the bar keys (F6) reach. In a version preview, one
  * the version dropped is drawn as a card that says so, without its links.
  */
-import { announce, modKey } from '@open-artifact/editor-kit';
+import { announce, modKey } from '@openartifactsai/editor-kit';
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { Decoration, EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view';

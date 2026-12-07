@@ -1,4 +1,4 @@
-import type { BandTrack } from '@open-artifact/motion-core';
+import type { BandTrack } from '@openartifactsai/motion-core';
 import { NOISE_SECONDS } from './noise.ts';
 import type { PatchPreset } from './presets.ts';
 import { voiceGain } from './voice.ts';

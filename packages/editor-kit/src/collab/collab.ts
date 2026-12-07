@@ -9,7 +9,7 @@
  * selection ({@link CollabAdapter}).
  */
 
-import type { ChromeCommand, ChromeReport, CommentThread } from '@open-artifact/runtime';
+import type { ChromeCommand, ChromeReport, CommentThread } from '@openartifactsai/runtime';
 import { openMessageCount } from './comments.ts';
 
 /** What an editor tells the glue. */

@@ -7,16 +7,16 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { DaemonState, ToolCallResult } from '@open-artifact/protocol';
+import type { DaemonState, ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 let daemon: Daemon;
 let state: DaemonState;
-const caller = { harness: 'dsh', session: 'files-list-1', workspace: tempDir('open-artifact-ws-') };
+const caller = { harness: 'dsh', session: 'files-list-1', workspace: tempDir('open-artifacts-ws-') };
 
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   state = (await readDaemon())!;
 });
 
@@ -26,7 +26,7 @@ const tool = (name: string, args: Record<string, unknown>): Promise<ToolCallResu
 
 // 2026-11-30: [{path, text}] reported success and deleted the file; [{content}] wrote a file named "undefined".
 test('a list of files with a guessed shape is refused and deletes nothing', async () => {
-  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title: 'Listed', open: 'never' });
+  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Listed', open: 'never' });
   assert.equal(made.error, undefined, JSON.stringify(made.error));
   const { url } = made;
   const root = String(made.root);

@@ -10,7 +10,7 @@ export * from './types.ts';
 export * from './connectors.ts';
 export * from './mcp-client.ts';
 export { HttpError, mimeOf } from './http.ts';
-export type { TypeApiLike } from '@open-artifact/server-sdk';
+export type { TypeApiLike } from '@openartifactsai/server-sdk';
 export { archiveEntries, archiveKeeps, ArchiveTooLarge, attachmentHeader, importArchive, importFileLimit, writeZip, type ArchiveEntry, type ImportedArchive, type ImportLimits } from './archive.ts';
 export { main } from './cli.ts';
 export { parseTitleFrom, readArtifactTitle, readTitleFrom, TITLE_FROM, valueAtPointer } from './title.ts';

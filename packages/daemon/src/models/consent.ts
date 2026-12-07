@@ -5,7 +5,7 @@
  * a closed dialog's cooldown, and the `grant/ask` / `grant/answered` events on the Library event stream.
  */
 
-import { ConsentHost as SharedConsentHost, type ConsentCallContext, type ConsentHostOptions as SharedOptions } from '@open-artifact/model-gateway';
+import { ConsentHost as SharedConsentHost, type ConsentCallContext, type ConsentHostOptions as SharedOptions } from '@openartifactsai/model-gateway';
 import type { GrantStore } from './grants.ts';
 
 /** Who calls, as the daemon hands it to the gateway: the gateway passes the same object back to its host. */
@@ -16,7 +16,7 @@ export interface ConsentHostOptions extends Omit<SharedOptions, 'grants'> {
   grants: GrantStore;
 }
 
-export { harnessChoices } from '@open-artifact/model-gateway';
+export { harnessChoices } from '@openartifactsai/model-gateway';
 
 /** The consent host of this computer's daemon. */
 export class ConsentHost extends SharedConsentHost {

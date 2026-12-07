@@ -4,8 +4,8 @@
  */
 
 import { useMemo } from 'react';
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
 import {
   MODULES_COLLECTION,
   SAID_LINES_HARD_MAX,
@@ -18,7 +18,7 @@ import {
   type CaptionPart,
   type ClockPart,
   type SaidLine,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { filmSource, type FilmDocuments } from '../host/live-film.ts';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';

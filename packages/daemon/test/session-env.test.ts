@@ -1,5 +1,5 @@
 /**
- * `open-artifact mcp --session-env <VAR>`: the variable that holds the session id, for an app whose variable is in
+ * `open-artifacts mcp --session-env <VAR>`: the variable that holds the session id, for an app whose variable is in
  * every one of its terminals (Orca's `ORCA_PANE_KEY`). The `orca` profile names it only on its MCP command line, never
  * as `sessionEnv`, so the person's own commands in an Orca terminal are not taken for an agent's.
  */
@@ -14,19 +14,19 @@ import { agentSessionOf, agentVariables } from '../src/agent-session.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { harnessProfile } from '../src/harness-profiles.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const SHIPPED = [resolve(import.meta.dirname, '..', 'harnesses')];
 
 let daemon: Daemon;
 before(async () => {
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
 });
 after(() => daemon.close());
 
 /** Runs the MCP bridge with `args` and `env`, makes one artifact through it, and answers that artifact's owner. */
 async function ownerThrough(args: string[], env: Record<string, string>, title: string) {
-  const workspace = tempDir('open-artifact-orca-ws-');
-  const child = spawn(process.execPath, [BIN, 'mcp', ...args], { cwd: workspace, env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const workspace = tempDir('open-artifacts-orca-ws-');
+  const child = spawn(process.execPath, [BIN, 'mcp', ...args], { cwd: workspace, env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   const replies: Array<{ id?: number; result?: unknown; error?: unknown }> = [];
   let buffer = '';
   child.stdout!.on('data', (chunk) => {
@@ -43,7 +43,7 @@ async function ownerThrough(args: string[], env: Record<string, string>, title: 
     send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
     await until(() => replies.find((reply) => reply.id === 1), 15_000);
     send({ method: 'notifications/initialized' });
-    send({ id: 2, method: 'tools/call', params: { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifact://type/design', title, open: 'never' } } });
+    send({ id: 2, method: 'tools/call', params: { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/design', title, open: 'never' } } });
     await until(() => replies.find((reply) => reply.id === 2), 15_000);
     const made = await until(() => daemon.store.list().find((record) => record.title === title), 5_000);
     return made.owner;

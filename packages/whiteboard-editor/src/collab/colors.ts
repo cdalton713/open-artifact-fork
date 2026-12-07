@@ -8,7 +8,7 @@
  */
 
 import { create } from 'zustand';
-import { PEER_COLOR_TIMERS, createPeerColorKeeper, keptPeerColor, leastUsedPeerColor, normalizePeerColor, peerColorFromId } from '@open-artifact/editor-kit';
+import { PEER_COLOR_TIMERS, createPeerColorKeeper, keptPeerColor, leastUsedPeerColor, normalizePeerColor, peerColorFromId } from '@openartifactsai/editor-kit';
 import { maybeSession } from '../services/session.ts';
 import { peerColorClaims, useCollabPeers } from './peers.ts';
 import { publishPresence } from './presence.ts';

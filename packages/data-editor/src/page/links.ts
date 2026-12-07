@@ -1,6 +1,6 @@
 /** Which page links lead away from the page, and where their card belongs (pure). */
 
-import type { ScreenBox } from '@open-artifact/ui/link-card';
+import type { ScreenBox } from '@openartifactsai/ui/link-card';
 
 /** How far (px) a link may move before its card hides. */
 export const LINK_MOVED_PX = 2;

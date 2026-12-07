@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { DRAWING_STYLES, createCommandHistory, decodeSvgDataUrl, drawingLayersOf, setDrawingLayerHidden, svgToBase64DataUrl, type Board, type ImageElement } from '@open-artifact/whiteboard-core';
+import { DRAWING_STYLES, createCommandHistory, decodeSvgDataUrl, drawingLayersOf, setDrawingLayerHidden, svgToBase64DataUrl, type Board, type ImageElement } from '@openartifactsai/whiteboard-core';
 import { drawnImageSrc } from '../src/export/drawn-svg.ts';
 import {
   LAYER_UNSAVED_AFTER_MS,

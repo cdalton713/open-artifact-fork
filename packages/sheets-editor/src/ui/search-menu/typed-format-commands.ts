@@ -11,7 +11,7 @@ import { fontSizesMatchingTyped, FONT_SIZE_CHOICES } from '../../format/toolbar-
 import { translateMessage } from '../../i18n/messages.ts';
 import { trimWordQuotes } from './matching.ts';
 import { optionColorName } from '../../i18n/chip-labels.ts';
-import type { BorderStyle, Color, Edges } from '@open-artifact/sheets-core';
+import type { BorderStyle, Color, Edges } from '@openartifactsai/sheets-core';
 import type { MenuCommand } from './matching.ts';
 import type { SearchMenuBarActions, SearchMenuBarState } from './bar-commands.tsx';
 import type { BorderChoice, BorderLine } from '../../format/borders.ts';

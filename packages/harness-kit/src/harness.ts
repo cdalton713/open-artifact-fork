@@ -9,7 +9,8 @@
 
 import {
   LIBRARY_ROUTES,
-  OpenArtifactError,
+  LEGACY_URL_SCHEME,
+  OpenArtifactsError,
   TOOL_DEFINITIONS,
   artifactIdOf,
   artifactUrl,
@@ -47,9 +48,10 @@ import {
   type WakeDeliverStatus,
   type WakeSource,
   wakeSourceOf,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { HarnessClient, NO_REPLY, type HarnessConnectionState } from './client.ts';
 import { api, ensureDaemon, readDaemon, restartDaemon, stopDaemon, type EnsureDaemonOptions } from './daemon.ts';
+import { envValue } from './legacy.ts';
 import { commands, keepSkillInstalled, type InstallSkillOptions, type InstallSkillResult } from './skill.ts';
 import { contextBlock, readContext, type ArtifactContext } from './context.ts';
 import { remoteGate, remotePolicyOf, type AllowRemote, type RemotePage, type RemotePagePolicy } from './embed/remote.ts';
@@ -57,7 +59,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { mcpLender, type McpOptions } from './mcp.ts';
 
 /** This kit's name and version, said in `hello` (`kit`). */
-export const KIT = { name: '@open-artifact/harness-kit', version: (pkg as { version?: string }).version ?? '0.0.0' } as const;
+export const KIT = { name: '@openartifactsai/harness-kit', version: (pkg as { version?: string }).version ?? '0.0.0' } as const;
 
 /** What the `wake` callback answers: a status, or a status with the session that took the message instead. */
 export type WakeAnswer = WakeDeliverStatus | WakeDeliverResult;
@@ -66,7 +68,7 @@ export type WakeAnswer = WakeDeliverStatus | WakeDeliverResult;
 export interface OpenRequest {
   /** The session that asked, or `null` when no session did. */
   session: string | null;
-  /** `open-artifact://artifact/<id>`. */
+  /** `open-artifacts://artifact/<id>`. */
   url: string;
   /** The Shell page. */
   viewUrl: string;
@@ -84,7 +86,7 @@ export interface OpenRequest {
 
 /** An artifact as `on('artifact')` reports it. */
 export interface HarnessArtifact {
-  /** `open-artifact://artifact/<id>`: what to store in messages and cards (it does not change with the daemon's port). */
+  /** `open-artifacts://artifact/<id>`: what to store in messages and cards (it does not change with the daemon's port). */
   url: string;
   id: string;
   title: string;
@@ -169,7 +171,7 @@ export interface HarnessOptions {
   rules?: string;
   /** More of the harness's profile, reported in `hello` (`nudge` is never sent). */
   profile?: Omit<Partial<HarnessProfile>, 'nudge' | 'name' | 'source'>;
-  /** The runtime the harness carries (`@open-artifact/cli`): it starts the daemon when none runs. */
+  /** The runtime the harness carries (`@openartifactsai/cli`): it starts the daemon when none runs. */
   runtime?: HarnessRuntime;
   /**
    * How the harness embeds pages, when it shows them itself (`open`). `remote` is what it does with a remote type's
@@ -179,7 +181,7 @@ export interface HarnessOptions {
   embed?: { origins: string[]; mode?: 'frame' | 'view'; remote?: RemotePagePolicy };
   /** Asked under `embed.remote: 'ask'` before a remote type's page is shown; without it the answer is no. */
   allowRemote?: AllowRemote;
-  /** An Open Artifact home of the harness's own: its own daemon and library, apart from the other apps'. */
+  /** An Open Artifacts home of the harness's own: its own daemon and library, apart from the other apps'. */
   home?: string;
   /** Start the daemon when none runs (default `true`). */
   autoStart?: boolean;
@@ -336,7 +338,7 @@ export interface Harness {
   wrote(paths: string[], caller?: SessionParams): Promise<{ ok: true; artifacts?: string[] }>;
   /** Shows an artifact for a session (through `open`, when the harness shows pages). */
   open(url: string, options?: SessionParams): Promise<{ opened: boolean; view_url?: string }>;
-  /** Whether a tool call is about an Open Artifact link (`url` or `type_url` is `open-artifact://…`). */
+  /** Whether a tool call is about an Open Artifacts link (`url` or `type_url` is `open-artifacts://…`). */
   owns(args: Record<string, unknown> | null | undefined): boolean;
   /**
    * The artifact's local Shell page (stable while the daemon keeps its port; also for a published artifact), or `null`
@@ -349,7 +351,7 @@ export interface Harness {
   embedOrigins(): Promise<EmbedOriginsResult>;
   /**
    * A view of one of the daemon's artifacts for the host to show on its own, with no tool call and no session (feature
-   * `view.open`): the person picked it in the host's own library. `url`: `open-artifact://artifact/<id>` or the
+   * `view.open`): the person picked it in the host's own library. `url`: `open-artifacts://artifact/<id>` or the
    * daemon's own `/a/<id>` address; any other address is refused (`invalid_argument`), an artifact it does not keep is
    * `not_found`. The answer is what `open` gets (`session: null`; `view` and the ticket on `embedUrl` for an
    * `embed.mode: 'view'` harness). A remote type's page passes the `embed.remote` policy first: refused, it throws
@@ -398,10 +400,10 @@ const WAKE_TIMEOUT_MS = 25_000;
 
 const sessionParams = (session: string | SessionParams): SessionParams => (typeof session === 'string' ? { session } : session);
 
-/** A string that is an Open Artifact link. */
-const isLink = (value: unknown): boolean => typeof value === 'string' && value.trim().startsWith('open-artifact://');
+/** A string that is an Open Artifacts link (or one as written before the rename, `open-artifact://`, still in transcripts). */
+const isLink = (value: unknown): boolean => typeof value === 'string' && (value.trim().startsWith('open-artifacts://') || value.trim().startsWith(LEGACY_URL_SCHEME));
 
-/** Whether a tool call is about an Open Artifact link (`url` or `type_url`), so a harness with its own tools can route it. */
+/** Whether a tool call is about an Open Artifacts link (`url` or `type_url`), so a harness with its own tools can route it. */
 export function ownsCall(args: Record<string, unknown> | null | undefined): boolean {
   return !!args && (isLink(args.url) || isLink(args.type_url));
 }
@@ -517,7 +519,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     ...(options.home ? { home: options.home } : {}),
   };
   // The harness's runtime is one candidate: the newest compatible runtime on this computer starts (`runtimes.ts`);
-  // `daemon.bin` and $OPEN_ARTIFACT_DAEMON_BIN override the choice.
+  // `daemon.bin` and $OPEN_ARTIFACTS_DAEMON_BIN override the choice.
   if (!daemon.bin && !daemon.own && options.runtime?.dir) daemon.own = { dir: options.runtime.dir.replace(/[\\/]+$/, ''), version: options.runtime.version };
   if (!daemon.version && options.runtime?.version) daemon.version = options.runtime.version;
 
@@ -532,7 +534,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       try {
         listener(value);
       } catch (error) {
-        log(`open-artifact ${kind} listener: ${(error as Error)?.message ?? error}`);
+        log(`open-artifacts ${kind} listener: ${(error as Error)?.message ?? error}`);
       }
     }
   };
@@ -552,7 +554,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       // An older daemon's wake has no `reason` or `from`: they are read from its text, so the callback always has them.
       const filled: WakeDeliverParams = { ...params, source: wakeSourceOf(params.source, params.text) };
       const answer = await within(Promise.resolve(options.wake(filled)), timeout, () => {
-        log(`open-artifact wake for ${params.session ?? params.workspace}: no answer in ${timeout} ms`);
+        log(`open-artifacts wake for ${params.session ?? params.workspace}: no answer in ${timeout} ms`);
         return 'failed' as WakeAnswer;
       });
       const result = typeof answer === 'string' ? { status: answer } : answer;
@@ -561,7 +563,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (result.status === 'held' && !client.features.includes('wake.held')) return { status: 'failed' };
       return { status: result.status, ...(typeof result.session === 'string' && result.session ? { session: result.session } : {}) };
     } catch (error) {
-      log(`open-artifact wake for ${params.session ?? params.workspace}: ${(error as Error)?.message ?? error}`);
+      log(`open-artifacts wake for ${params.session ?? params.workspace}: ${(error as Error)?.message ?? error}`);
       return { status: 'failed' };
     }
   };
@@ -587,7 +589,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     const round = rounds.get(id);
     if (!round || round.cancelled) return;
     round.cancelled = true;
-    log(`open-artifact sample ${id}: ${why}`);
+    log(`open-artifacts sample ${id}: ${why}`);
     round.controller.abort();
   };
   const cancelAllRounds = (why: string): void => {
@@ -598,9 +600,9 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   const sampleCreate = async (params: HarnessSampleCreateParams): Promise<HarnessSampleCreateResult | typeof NO_REPLY> => {
     const sample = options.sample!;
     const id = params?.id;
-    if (typeof id !== 'string' || !id) throw new OpenArtifactError('invalid_argument', 'sample.create: id is required.');
-    if (!Array.isArray(params.turns)) throw new OpenArtifactError('invalid_argument', 'sample.create: turns is an array.');
-    if (rounds.has(id)) throw new OpenArtifactError('invalid_argument', `sample.create: round ${id} is already running.`);
+    if (typeof id !== 'string' || !id) throw new OpenArtifactsError('invalid_argument', 'sample.create: id is required.');
+    if (!Array.isArray(params.turns)) throw new OpenArtifactsError('invalid_argument', 'sample.create: turns is an array.');
+    if (rounds.has(id)) throw new OpenArtifactsError('invalid_argument', `sample.create: round ${id} is already running.`);
     const round = { controller: new AbortController(), cancelled: false };
     rounds.set(id, round);
     let open = true;
@@ -613,7 +615,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const result = await sample.run(params, { onText, signal: round.controller.signal });
       if (round.cancelled) return NO_REPLY;
       if (!result || typeof result.text !== 'string' || !ROUND_STOPS.includes(result.stop)) {
-        throw new OpenArtifactError('error', 'sample.create: run resolved without { text, stop }.');
+        throw new OpenArtifactsError('error', 'sample.create: run resolved without { text, stop }.');
       }
       return {
         text: result.text,
@@ -626,9 +628,9 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (round.cancelled) return NO_REPLY;
       const code = (error as { code?: unknown } | null)?.code;
       const message = (error as Error)?.message || String(error);
-      log(`open-artifact sample ${id}: ${message}`);
-      if (typeof code === 'string' && (SAMPLE_REFUSAL_CODES as readonly string[]).includes(code)) throw new OpenArtifactError(code, message);
-      throw new OpenArtifactError('error', message);
+      log(`open-artifacts sample ${id}: ${message}`);
+      if (typeof code === 'string' && (SAMPLE_REFUSAL_CODES as readonly string[]).includes(code)) throw new OpenArtifactsError(code, message);
+      throw new OpenArtifactsError('error', message);
     } finally {
       open = false;
       rounds.delete(id);
@@ -649,7 +651,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const workspace = answer && typeof answer.workspace === 'string' && answer.workspace ? answer.workspace : undefined;
       return { started: true, ...(session ? { session } : {}), ...(workspace ? { workspace } : {}) };
     } catch (error) {
-      log(`open-artifact session.start for ${artifact?.url ?? 'an artifact'}: ${(error as Error)?.message ?? error}`);
+      log(`open-artifacts session.start for ${artifact?.url ?? 'an artifact'}: ${(error as Error)?.message ?? error}`);
       return { started: false };
     }
   };
@@ -660,7 +662,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const answer = await options.sessionModels!();
       return answer && typeof answer === 'object' && Array.isArray(answer.models) ? answer : { models: [] };
     } catch (error) {
-      log(`open-artifact session.models: ${(error as Error)?.message ?? error}`);
+      log(`open-artifacts session.models: ${(error as Error)?.message ?? error}`);
       return { models: [] };
     }
   };
@@ -693,7 +695,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       // The local Shell, also for a published artifact (its site's address is `publicUrl`).
       viewUrl: base ? `${base}/a/${encodeURIComponent(record.id)}` : record.view_url || null,
       publicUrl: record.remote?.url || null,
-      thumbnail: record.thumbnail ? `${base}/api/open-artifact.${LIBRARY_ROUTES.thumbnail}?id=${encodeURIComponent(record.id)}&v=${encodeURIComponent(record.thumbnail)}` : null,
+      thumbnail: record.thumbnail ? `${base}/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}?id=${encodeURIComponent(record.id)}&v=${encodeURIComponent(record.thumbnail)}` : null,
       updatedAt: record.updatedAt,
     };
   };
@@ -732,7 +734,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       return;
     }
     queued.set(event.id, { removed: !!event.removed, ...(event.author ? { author: event.author } : {}), paths: new Set(event.paths ?? []) });
-    const next = (chains.get(event.id) ?? Promise.resolve()).then(() => report(event.id)).catch((error: Error) => log(`open-artifact artifact ${event.id}: ${error.message}`));
+    const next = (chains.get(event.id) ?? Promise.resolve()).then(() => report(event.id)).catch((error: Error) => log(`open-artifacts artifact ${event.id}: ${error.message}`));
     chains.set(event.id, next);
     void next.finally(() => {
       if (chains.get(event.id) === next) chains.delete(event.id);
@@ -768,15 +770,15 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (client.features.includes('inbox.return')) {
         try {
           await client.request('inbox.return', { session: params.session ?? null, workspace: params.workspace ?? null, messages: left });
-          log(`open-artifact: ${left.length} message(s) for ${who} were not taken; they wait in its inbox again`);
+          log(`open-artifacts: ${left.length} message(s) for ${who} were not taken; they wait in its inbox again`);
           return;
         } catch (error) {
-          log(`open-artifact inbox.return for ${who}: ${(error as Error)?.message ?? error}`);
+          log(`open-artifacts inbox.return for ${who}: ${(error as Error)?.message ?? error}`);
         }
       }
       const key = sessionKey(params);
       leftovers.set(key, [...(leftovers.get(key) ?? []), ...left]);
-      log(`open-artifact: ${left.length} message(s) for ${who} were not taken; the session's next call or attach returns them`);
+      log(`open-artifacts: ${left.length} message(s) for ${who} were not taken; the session's next call or attach returns them`);
     },
     handlers: {
       ...(options.wake ? { 'wake.deliver': (params: WakeDeliverParams) => wake(params) } : {}),
@@ -794,7 +796,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
               const remote = remotePageOf(params.remote);
               try {
                 if (!(await remoteOk(remote, params.title))) {
-                  log(`open-artifact open ${params.url}: a page from ${remote!.origins.join(', ')} (another computer) was not allowed`);
+                  log(`open-artifacts open ${params.url}: a page from ${remote!.origins.join(', ')} (another computer) was not allowed`);
                   return { opened: false };
                 }
               } catch {
@@ -804,7 +806,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
               try {
                 return { opened: (await options.open!(request)) !== false };
               } catch (error) {
-                log(`open-artifact open ${params.url}: ${(error as Error)?.message ?? error}`);
+                log(`open-artifacts open ${params.url}: ${(error as Error)?.message ?? error}`);
                 return { opened: false };
               }
             },
@@ -818,7 +820,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   try {
     await client.connect();
   } catch (error) {
-    log(`open-artifact connect: ${(error as Error)?.message ?? error}`);
+    log(`open-artifacts connect: ${(error as Error)?.message ?? error}`);
     client.reconnect();
   }
 
@@ -831,7 +833,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     lifecycle = next.catch(() => undefined);
     return next;
   };
-  const homeOf = (): string | undefined => daemon.home ?? daemon.env?.OPEN_ARTIFACT_HOME ?? undefined;
+  const homeOf = (): string | undefined => daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME') ?? undefined;
   const withoutToken = ({ token: _token, ...state }: DaemonState): Omit<DaemonState, 'token'> => state;
   /** The other connections of a running daemon (`harnesses`), this harness's own left out; `null` when unreadable. */
   const peersOf = async (state: DaemonState): Promise<HarnessDaemonPeer[] | null> => {
@@ -844,7 +846,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
         .filter((a) => a && typeof a.id === 'string' && a.id !== own)
         .map((a) => ({ connection: a.id, harness: a.harness, title: titles.get(a.harness) || a.harness, polling: a.polling === true, sessions: Array.isArray(a.sessions) ? a.sessions.length : 0 }));
     } catch (error) {
-      log(`open-artifact harnesses: ${(error as Error)?.message ?? error}`);
+      log(`open-artifacts harnesses: ${(error as Error)?.message ?? error}`);
       return null;
     }
   };
@@ -854,7 +856,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   const needs = async (feature: string, method: string): Promise<void> => {
     if (!client.connected) await client.connect();
     if (!client.features.includes(feature)) {
-      throw new OpenArtifactError('unsupported', `${method} needs feature ${feature}, which daemon ${client.hello?.daemon ?? '(unknown)'} does not list.`, { fix: 'Update the Open Artifact runtime this computer runs.' });
+      throw new OpenArtifactsError('unsupported', `${method} needs feature ${feature}, which daemon ${client.hello?.daemon ?? '(unknown)'} does not list.`, { fix: 'Update the Open Artifacts runtime this computer runs.' });
     }
   };
 
@@ -892,7 +894,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
         try {
           return await client.tools();
         } catch (error) {
-          log(`open-artifact tools.list: ${(error as Error)?.message ?? error}`);
+          log(`open-artifacts tools.list: ${(error as Error)?.message ?? error}`);
         }
       }
       return TOOL_DEFINITIONS.map((tool) => ({ ...tool }));
@@ -921,13 +923,13 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     owns: ownsCall,
     async viewUrl(url) {
       const id = artifactIdOf(url);
-      if (!id) throw new OpenArtifactError('invalid_argument', `Not an artifact: ${url}`);
+      if (!id) throw new OpenArtifactsError('invalid_argument', `Not an artifact: ${url}`);
       const record = await lookup(id);
       return record ? toArtifact(record).viewUrl : null;
     },
     async publicUrl(url) {
       const id = artifactIdOf(url);
-      if (!id) throw new OpenArtifactError('invalid_argument', `Not an artifact: ${url}`);
+      if (!id) throw new OpenArtifactsError('invalid_argument', `Not an artifact: ${url}`);
       const record = await lookup(id);
       return record?.remote?.url || null;
     },
@@ -937,7 +939,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const params = await client.request('view.open', { url });
       const remote = remotePageOf(params.remote);
       if (remote && !(await remoteOk(remote, params.title).catch(() => false))) {
-        throw new OpenArtifactError('not_granted', `The page of ${params.url} comes from ${remote.origins.join(', ')} (another computer), which this app does not let in.`);
+        throw new OpenArtifactsError('not_granted', `The page of ${params.url} comes from ${remote.origins.join(', ')} (another computer), which this app does not let in.`);
       }
       return openRequestOf(params, remote);
     },
@@ -948,15 +950,15 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     contextBlock,
     async saveThumbnail(url, jpeg) {
       const id = artifactIdOf(url);
-      if (!id) throw new OpenArtifactError('invalid_argument', `Not an artifact: ${url}`);
+      if (!id) throw new OpenArtifactsError('invalid_argument', `Not an artifact: ${url}`);
       const state = client.state ?? (await client.connect().then(() => client.state));
-      if (!state) throw new OpenArtifactError('no_daemon', 'Not connected to the daemon.');
-      const target = new URL(`/api/open-artifact.${LIBRARY_ROUTES.thumbnail}`, state.url);
+      if (!state) throw new OpenArtifactsError('no_daemon', 'Not connected to the daemon.');
+      const target = new URL(`/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}`, state.url);
       target.searchParams.set('id', id);
       const response = await fetch(target, { method: 'POST', headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' }, body: new Blob([new Uint8Array(jpeg)]) });
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
-        throw new OpenArtifactError((body.code as never) ?? 'error', body.message ?? `thumbnail: HTTP ${response.status}`);
+        throw new OpenArtifactsError((body.code as never) ?? 'error', body.message ?? `thumbnail: HTTP ${response.status}`);
       }
     },
     on(kind: 'artifact' | 'event' | 'state' | 'shell', listener: (value: never) => void) {
@@ -966,7 +968,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       set.add(listener);
       if (!before && wantsEvents()) {
         since = Date.now();
-        void client.subscribe(true).catch((error: Error) => log(`open-artifact subscribe: ${error.message}`));
+        void client.subscribe(true).catch((error: Error) => log(`open-artifacts subscribe: ${error.message}`));
       }
       return () => {
         if (!set.delete(listener)) return;

@@ -23,7 +23,7 @@ import {
   type DrawingPaintPart,
   type DrawingPaintPlan,
   type SvgPolyline,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import type { RasterLook } from './drawing-looks.ts';
 
 /** A 2D context the looks paint on (a page canvas or an offscreen one). */

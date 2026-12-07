@@ -13,8 +13,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import { type ChartCodeError, chartCodeErrors, chartModule } from '@open-artifact/sheets-core';
+import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { type ChartCodeError, chartCodeErrors, chartModule } from '@openartifactsai/sheets-core';
 
 export const WIDGETS_DIR = 'widgets';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

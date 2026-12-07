@@ -5,9 +5,9 @@
 
 import { useMemo, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { ColorPicker, IconButton, NumberInput, Row, Section, SliderInput, type ColorSwatch } from '@open-artifact/ui';
-import { SIZE_BOUNDS, scanFilmColors, type RetouchLayer, type RetouchProperty } from '@open-artifact/motion-core';
-import type { LayerLook, LayerRow } from '@open-artifact/motion-stage/protocol';
+import { ColorPicker, IconButton, NumberInput, Row, Section, SliderInput, type ColorSwatch } from '@openartifactsai/ui';
+import { SIZE_BOUNDS, scanFilmColors, type RetouchLayer, type RetouchProperty } from '@openartifactsai/motion-core';
+import type { LayerLook, LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { useFilm } from '../stores/film.ts';
 import { entryCounts, opaqueHexColor, pickedColor, type EntryLook } from './entry.ts';
 import { escapeToPickedRow } from './escape-to-row.ts';

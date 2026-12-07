@@ -6,8 +6,8 @@
  */
 
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, pathKey, type NodePath, type Slide } from '@open-artifact/slides-core';
-import { COMMENT_TARGET as COMMENT_RING } from '@open-artifact/editor-kit/react';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, pathKey, type NodePath, type Slide } from '@openartifactsai/slides-core';
+import { COMMENT_TARGET as COMMENT_RING } from '@openartifactsai/editor-kit/react';
 import { anchorLabel, canComment, elementAnchor, useComments } from '../../services/comments.ts';
 import { selectableElements } from '../../services/commands.ts';
 import { COMMENT_TARGET, targetInstructions, targetKeyDown, targetKeyUp, targetPoint, type TargetKey } from '../../lib/comment-targets.ts';

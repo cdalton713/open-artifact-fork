@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { compileSlide, nodeAt, pinnedRectOf, type NodePath, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { compileSlide, nodeAt, pinnedRectOf, type NodePath, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import {
   anchorShift,
   formatScale,

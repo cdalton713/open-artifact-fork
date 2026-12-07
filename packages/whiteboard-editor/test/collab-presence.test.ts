@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Peer } from '@open-artifact/runtime';
+import type { Peer } from '@openartifactsai/runtime';
 import { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, MAX_AUTO_FOLLOWS, peerViewArea } from '../src/collab/follow-rules.ts';
 import { cleanPeerText, MAX_PEER_NAME, parseIds, parsePeer, parsePeers, parseSharedAsk, toBoardPeer } from '../src/collab/peers.ts';
 import { createPresenceSender, type PresencePatch, type SenderTimers } from '../src/collab/presence-sender.ts';

@@ -1,4 +1,4 @@
-import type { ColumnReading, DateOrder, DecimalSign, FitOfAColumnReading } from '@open-artifact/sheets-core';
+import type { ColumnReading, DateOrder, DecimalSign, FitOfAColumnReading } from '@openartifactsai/sheets-core';
 import { isUnknownCurrencyCode, importColumnTexts, dataLineNumbers, trueOrFalseFit, decimalSignOfReading } from './column-readings.ts';
 import type { ImportLineChoice } from './column-readings.ts';
 import { truncateToCleanText } from './import-basics.ts';

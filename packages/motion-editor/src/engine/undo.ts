@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { isInlineDisplay } from '../host/display-mode.ts';
 import { TEXT_ENTRY_SELECTOR } from '../keyboard/install.ts';
 import { shortcuts, type KeyRegistry } from '../keyboard/registry.ts';

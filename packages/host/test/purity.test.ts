@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const core = fileURLToPath(new URL('../src/core/', import.meta.url));
-const FORBIDDEN_PACKAGES = ['@open-artifact/type-server', '@open-artifact/server-sdk', '@open-artifact/daemon'];
+const FORBIDDEN_PACKAGES = ['@openartifactsai/type-server', '@openartifactsai/server-sdk', '@openartifactsai/daemon'];
 const BUILTINS = new Set(builtinModules);
 
 async function files(dir: string): Promise<string[]> {

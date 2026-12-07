@@ -9,7 +9,7 @@ import {
   SAMPLE_MAX_TOOLS,
   type SampleLimits,
   type SampleModelTier,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { ProviderDescription } from './types.ts';
 
 /**

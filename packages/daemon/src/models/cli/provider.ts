@@ -1,7 +1,7 @@
 /**
  * A model source that writes with a harness's own command line in its non-interactive mode (a profile's
  * `generate`, {@link HarnessGenerate}): the app the person installed and signed in to answers, on their plan, and
- * Open Artifact never sees a credential.
+ * Open Artifacts never sees a credential.
  *
  * Each round:
  *
@@ -24,8 +24,8 @@
 import { accessSync, constants, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cancelled, SampleFailure, type ModelProvider, type ProviderDescription, type RoundRequest, type RoundResult } from '@open-artifact/model-gateway';
-import { MODEL_TIERS, SAMPLE_ROUND_TIMEOUT_MS, type HarnessGenerate, type SampleErrorCode, type SampleWireImage } from '@open-artifact/protocol';
+import { cancelled, SampleFailure, type ModelProvider, type ProviderDescription, type RoundRequest, type RoundResult } from '@openartifactsai/model-gateway';
+import { MODEL_TIERS, SAMPLE_ROUND_TIMEOUT_MS, type HarnessGenerate, type SampleErrorCode, type SampleWireImage } from '@openartifactsai/protocol';
 import { fillEnv, isFile, nudgeProgram } from '../../nudge.ts';
 import { buildArgs, effortsOf, takesSystem } from './args.ts';
 import { cliError, outputParser, streams, type CliEvent } from './parsers/index.ts';
@@ -59,7 +59,7 @@ const MiB = 1024 * 1024;
  * settings (the home and user, the platform's config, data and temp folders, its own config-folder variable), to
  * find programs (`PATH`, on Windows `PATHEXT` and the system folders), to read text (locale, time zone) and to reach
  * the network the way the person's own terminal does (proxies, extra certificates). Nothing else: no API keys, no
- * agent session markers (`CLAUDECODE`, `CODEX_THREAD_ID`, …), no Open Artifact variables. A profile's `env` adds more.
+ * agent session markers (`CLAUDECODE`, `CODEX_THREAD_ID`, …), no Open Artifacts variables. A profile's `env` adds more.
  */
 export const CHILD_ENV = [
   'HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR', 'TEMP', 'TMP',
@@ -191,7 +191,7 @@ export function createCliProvider(profileName: string, generate: HarnessGenerate
       }
       const program = cliProgram(generate, options.home ? { home: options.home } : {});
       if (!program) throw new SampleFailure('upstream_error', `${label}: its command line was not found on this computer.`);
-      const dir = realpathSync(mkdtempSync(join(options.tmpRoot ?? tmpdir(), 'open-artifact-cli-')));
+      const dir = realpathSync(mkdtempSync(join(options.tmpRoot ?? tmpdir(), 'open-artifacts-cli-')));
       try {
         const files = images.map((image, index) => {
           const file = join(dir, `image-${index + 1}.${EXTENSIONS[image.mediaType] ?? 'img'}`);

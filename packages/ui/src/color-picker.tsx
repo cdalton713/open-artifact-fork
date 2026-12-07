@@ -61,7 +61,7 @@ export interface ColorSwatch {
 
 /* ------------------------------ recent colors ----------------------------- */
 
-const RECENT_KEY = 'open-artifact.recent-colors';
+const RECENT_KEY = 'open-artifacts.recent-colors';
 const RECENT_MAX = 12;
 let recent: string[] | null = null;
 const recentListeners = new Set<() => void>();

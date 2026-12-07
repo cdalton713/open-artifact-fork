@@ -16,7 +16,7 @@ import {
   type DraftComposition,
   type DraftDocs,
   type RemixDraftHead,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 
 /** A remix request unanswered for this long is dropped, ms. */
 export const DRAFT_OVERDUE_MS = 86_400_000;

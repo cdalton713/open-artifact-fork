@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CommentMessage, CommentThread } from '@open-artifact/runtime';
+import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
 import { judgeComment, replyWakes } from '../src/comments/judge.ts';
 
 let next = 0;

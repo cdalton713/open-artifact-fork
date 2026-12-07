@@ -1,5 +1,5 @@
 /**
- * The runtime search: the plugin's own `skills/` holds only SKILL.md, so it must not be taken for the Open Artifact
+ * The runtime search: the plugin's own `skills/` holds only SKILL.md, so it must not be taken for the Open Artifacts
  * runtime; the ancestor skill folder that carries the launcher and a version is.
  */
 import assert from 'node:assert/strict';
@@ -19,15 +19,15 @@ afterEach(() => {
 test('finds the ancestor skill runtime, not the plugin’s own skills folder', () => {
   const root = mkdtempSync(join(tmpdir(), 'oa-omp-runtime-'));
   temps.push(root);
-  const runtime = join(root, 'skills', 'open-artifact');
+  const runtime = join(root, 'skills', 'open-artifacts');
   mkdirSync(join(runtime, 'scripts'), { recursive: true });
-  writeFileSync(join(runtime, 'scripts', 'open-artifact.mjs'), '');
+  writeFileSync(join(runtime, 'scripts', 'open-artifacts.mjs'), '');
   mkdirSync(join(runtime, 'vendor'), { recursive: true });
   writeFileSync(join(runtime, 'vendor', 'runtime.json'), JSON.stringify({ version: '1.2.3' }));
-  writeFileSync(join(runtime, 'SKILL.md'), '---\nname: open-artifact\n---\n');
+  writeFileSync(join(runtime, 'SKILL.md'), '---\nname: open-artifacts\n---\n');
   const own = join(root, 'plugins', 'omp');
-  mkdirSync(join(own, 'skills', 'open-artifact'), { recursive: true });
-  writeFileSync(join(own, 'skills', 'open-artifact', 'SKILL.md'), '---\nname: open-artifact\n---\n');
+  mkdirSync(join(own, 'skills', 'open-artifacts'), { recursive: true });
+  writeFileSync(join(own, 'skills', 'open-artifacts', 'SKILL.md'), '---\nname: open-artifacts\n---\n');
 
   const from = pathToFileURL(join(own, 'src', 'extension.ts')).href;
   assert.deepEqual(runtimeFolders(from), [runtime]);

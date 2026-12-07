@@ -1,6 +1,6 @@
-// The Shell's save state while a person edits by hand, on a real daemon (`open-artifact daemon run`, from source, a
-// temporary OPEN_ARTIFACT_HOME on a free port) with the built Slides and Whiteboard types, in Chrome. Run twice: with
-// type servers in worker threads of the daemon (`OPEN_ARTIFACT_NODE_CHILDREN=threads`, what an Electron host with its
+// The Shell's save state while a person edits by hand, on a real daemon (`open-artifacts daemon run`, from source, a
+// temporary OPEN_ARTIFACTS_HOME on a free port) with the built Slides and Whiteboard types, in Chrome. Run twice: with
+// type servers in worker threads of the daemon (`OPEN_ARTIFACTS_NODE_CHILDREN=threads`, what an Electron host with its
 // RunAsNode fuse off gets) and in child processes.
 //
 // 0.14.1 showed "Couldn't save — retry" for a moment after every hand edit: the pages reported an edit waiting out its
@@ -20,13 +20,13 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { createHarness } from '@open-artifact/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SAMPLE = path.join(repoRoot, 'test-artifacts', 'whiteboard', 'elements');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -92,14 +92,14 @@ for (const mode of ['threads', 'process']) {
       for (const type of ['slides', 'whiteboard']) fs.cpSync(typePath(type), path.join(builtin, type), { recursive: true });
       const env = {
         ...process.env,
-        OPEN_ARTIFACT_HOME: ctx.home,
-        OPEN_ARTIFACT_USER_TYPES: user,
-        OPEN_ARTIFACT_BUILTIN_TYPES: builtin,
-        OPEN_ARTIFACT_BROWSER: 'none',
-        OPEN_ARTIFACT_IDLE_MS: '0',
-        OPEN_ARTIFACT_NODE_CHILDREN: mode,
+        OPEN_ARTIFACTS_HOME: ctx.home,
+        OPEN_ARTIFACTS_USER_TYPES: user,
+        OPEN_ARTIFACTS_BUILTIN_TYPES: builtin,
+        OPEN_ARTIFACTS_BROWSER: 'none',
+        OPEN_ARTIFACTS_IDLE_MS: '0',
+        OPEN_ARTIFACTS_NODE_CHILDREN: mode,
       };
-      for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_DAEMON_BIN']) delete env[name];
+      for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN']) delete env[name];
       const port = await freePort();
       assert.notEqual(port, 4800);
       ctx.daemonOut = '';
@@ -129,7 +129,7 @@ for (const mode of ['threads', 'process']) {
     });
 
     it('(a) Slides: retyping a title shows no failed save, and the title is saved', T, async () => {
-      const made = await call({ action: 'publish', type_url: 'open-artifact://type/slides', title: 'Save deck', open: 'never' });
+      const made = await call({ action: 'publish', type_url: 'open-artifacts://type/slides', title: 'Save deck', open: 'never' });
       const opened = await call({ action: 'open', url: made.url });
       const deckFile = path.join(made.root, 'project', 'deck.json');
       assert.ok(await until(() => fs.existsSync(deckFile), 15000), 'the server scaffolds the deck');
@@ -138,7 +138,7 @@ for (const mode of ['threads', 'process']) {
       await call({ action: 'publish', url: made.url, files: { 'project/slides/s1.html': '<section class="slide"><h1>First title</h1><p>Body</p></section>\n', 'project/deck.json': JSON.stringify({ ...deck, order: ['s1'] }, null, 2) } });
       const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });
       try {
-        const heading = "document.querySelector('[data-open-artifact-mode=\"edit\"] h1')";
+        const heading = "document.querySelector('[data-open-artifacts-mode=\"edit\"] h1')";
         assert.ok(await until(() => framed(page, `${heading} ? true : undefined`), 20000), 'the slide did not show');
         const inner = await framed(page, `(() => { const h = ${heading}; if (!h) return undefined; const b = h.getBoundingClientRect(); return [b.x + 24, b.y + b.height / 2]; })()`);
         const [fx, fy] = await frameOrigin(page);
@@ -164,7 +164,7 @@ for (const mode of ['threads', 'process']) {
     });
 
     it('(b) Whiteboard: dragging an element and adding a sticky show no failed save, and both are saved', T, async () => {
-      const made = await call({ action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Save board', open: 'never' });
+      const made = await call({ action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Save board', open: 'never' });
       fs.cpSync(path.join(SAMPLE, 'db'), path.join(made.root, 'db'), { recursive: true });
       const opened = await call({ action: 'open', url: made.url });
       const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });
@@ -230,7 +230,7 @@ for (const mode of ['threads', 'process']) {
     });
 
     it('(c) Whiteboard: a Shell older than `db.listing` (left open across an upgrade) still loads the board and saves', T, async () => {
-      const made = await call({ action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Old Shell board', open: 'never' });
+      const made = await call({ action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Old Shell board', open: 'never' });
       fs.cpSync(path.join(SAMPLE, 'db'), path.join(made.root, 'db'), { recursive: true });
       const opened = await call({ action: 'open', url: made.url });
       // The Shell answers `db.listing` as 0.14.2's broker did (a method it does not broker), before its own broker sees it.
@@ -239,10 +239,10 @@ for (const mode of ['threads', 'process']) {
         window.__refusedListing = 0;
         window.addEventListener('message', (event) => {
           const data = event.data;
-          if (!data || data.openArtifact !== 'cap' || data.cap !== 'db' || data.method !== 'listing') return;
+          if (!data || data.openArtifacts !== 'cap' || data.cap !== 'db' || data.method !== 'listing') return;
           event.stopImmediatePropagation();
           window.__refusedListing += 1;
-          event.source.postMessage({ openArtifact: 'cap_r', id: data.id, error: { code: 'invalid', message: 'unknown method db.listing' } }, event.origin);
+          event.source.postMessage({ openArtifacts: 'cap_r', id: data.id, error: { code: 'invalid', message: 'unknown method db.listing' } }, event.origin);
         }, true);
       })()`;
       const page = await ctx.browser.load('about:blank', { ready: 'true' });

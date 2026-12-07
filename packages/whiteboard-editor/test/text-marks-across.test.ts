@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_TEXT_CHARS, TEXT_PROFILES, type ArrowElement, type BoardElement, type NoteElement, type TextElement } from '@open-artifact/whiteboard-core';
+import { MAX_TEXT_CHARS, TEXT_PROFILES, type ArrowElement, type BoardElement, type NoteElement, type TextElement } from '@openartifactsai/whiteboard-core';
 import { ALREADY_BOLD_MESSAGE, markCoverage, markDisabledReason, markShortcutOf, richTextTargets, toggleMarkAcross, toggleMarkInText } from '../src/elements/mark-across.ts';
 
 const note = (id: string, text: string): NoteElement => ({ type: 'note', id, x: 0, y: 0, w: 180, h: 180, color: 'yellow', text, tilt: 0 });

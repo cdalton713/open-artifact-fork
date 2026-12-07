@@ -4,7 +4,7 @@
  * as a couple of short partials. Each drum has three takes, so a groove is not one sample over and over.
  */
 
-import type { BandDrumName } from '@open-artifact/motion-core';
+import type { BandDrumName } from '@openartifactsai/motion-core';
 import { Biquad, midiHz } from './dsp.ts';
 
 export interface Hit {

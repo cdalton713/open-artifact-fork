@@ -14,10 +14,10 @@
  * file says what a project writes and how its files merge.
  */
 
-import { createProjectSync, readProject, type RemoteFile } from '@open-artifact/editor-kit';
-import type { PublishBatch } from '@open-artifact/runtime';
-import { serializeCanvas } from '@open-artifact/design-core';
-import { toast } from '@open-artifact/ui';
+import { createProjectSync, readProject, type RemoteFile } from '@openartifactsai/editor-kit';
+import type { PublishBatch } from '@openartifactsai/runtime';
+import { serializeCanvas } from '@openartifactsai/design-core';
+import { toast } from '@openartifactsai/ui';
 import { boardNeedsWrite, isDirty, useDocument, type SentBatch } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { invalidateAll } from './frames.ts';

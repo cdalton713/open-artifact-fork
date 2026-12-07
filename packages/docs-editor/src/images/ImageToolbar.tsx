@@ -1,6 +1,6 @@
 /** The bar over a selected picture: Crop, and a menu to copy or download it, describe it, size it, replace it or delete it. */
-import { Card, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@open-artifact/editor-kit/react';
-import { assertMayExport, saveFile } from '@open-artifact/editor-kit';
+import { Card, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@openartifactsai/editor-kit/react';
+import { assertMayExport, saveFile } from '@openartifactsai/editor-kit';
 import { Copy, Crop, Download, Ellipsis, ImageUp, Maximize2, Trash2, Type } from 'lucide-react';
 import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { session } from '../app/session.ts';

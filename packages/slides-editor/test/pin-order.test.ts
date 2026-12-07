@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { compileSlide } from '@open-artifact/slides-core';
+import { compileSlide } from '@openartifactsai/slides-core';
 import { pushedPlace } from '../src/lib/pin-order.ts';
 
 const slide = (body: string) => compileSlide(`<section id="s">\n${body}\n</section>\n`, { id: 's', lints: false }).slide;

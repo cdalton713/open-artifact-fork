@@ -7,7 +7,7 @@
  * and the mapping can be tested without a browser.
  */
 
-import type { ChromeReport } from '@open-artifact/runtime';
+import type { ChromeReport } from '@openartifactsai/runtime';
 import type { Selection } from '../state/view.ts';
 import { boardsReached } from './selection.ts';
 

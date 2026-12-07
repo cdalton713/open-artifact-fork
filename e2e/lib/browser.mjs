@@ -125,7 +125,7 @@ function findCrash() {
   if (card) return `the editor showed its crash card, ${card.getAttribute('data-testid')} (in ${location.href.slice(0, 160)})`;
   const root = document.getElementById('root');
   if (!root) return null;
-  const drawn = Symbol.for('open-artifact e2e root drawn');
+  const drawn = Symbol.for('open-artifacts e2e root drawn');
   if (root.childElementCount > 0) {
     globalThis[drawn] = true;
     return null;
@@ -142,12 +142,12 @@ const TAB_GONE = 'the tab went away';
 export const FRAME_GONE = 'the frame was detached';
 
 /** The binding a frame calls with findCrash's answer (Runtime.addBinding: a function on its global object). */
-const CRASH_BINDING = '__openArtifactE2ePageCrashed';
+const CRASH_BINDING = '__openArtifactsE2ePageCrashed';
 
 /** Installed in every frame's main world: tell CRASH_BINDING once when findCrash first answers. */
 function watchCrash(binding, find) {
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-  const key = Symbol.for('open-artifact e2e crash watch');
+  const key = Symbol.for('open-artifacts e2e crash watch');
   if (globalThis[key]) return;
   Object.defineProperty(globalThis, key, { value: true });
   const observer = new MutationObserver(() => check());
@@ -202,7 +202,7 @@ export async function crashes() {
  */
 export async function launch({ chrome = findChrome(), width = 1440, height = 900, args = [], callTimeout = CALL_TIMEOUT_MS } = {}) {
   if (!chrome) throw new Error('no Chrome found (set E2E_CHROME)');
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifact-e2e-chrome-'));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-e2e-chrome-'));
   // 2026-11-02: stderr goes to a file, not a pipe. Chrome's crash handler and Google's updater inherit it and can outlive
   // Chrome by minutes; while one held a pipe open, the test file could not exit, however its cases went.
   const stderr = path.join(profile, 'chrome-stderr.log');

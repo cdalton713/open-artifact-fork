@@ -13,8 +13,8 @@ import {
   DEFAULT_DASHBOARD_FORM,
   type ImportedFile,
   type ImportedFileKind,
-} from '@open-artifact/data-core';
-import { toast } from '@open-artifact/ui';
+} from '@openartifactsai/data-core';
+import { toast } from '@openartifactsai/ui';
 import { askAgent, sayAgentResult } from '../drafts/request.ts';
 import { useAgentActivity } from '../platform/agent-activity.ts';
 import { resolveStoredAssetUrl, uploadAsset } from '../platform/assets.ts';

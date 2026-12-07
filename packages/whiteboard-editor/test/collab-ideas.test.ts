@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement, IdeaVersion, NoteElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement, IdeaVersion, NoteElement } from '@openartifactsai/whiteboard-core';
 import {
   applyIdeaVersion,
   canonicalJson,

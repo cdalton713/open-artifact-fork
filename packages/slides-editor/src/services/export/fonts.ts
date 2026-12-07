@@ -8,8 +8,8 @@
  * characters the deck uses are kept.
  */
 
-import { blockUnicodeRange, cssUrls, fontFaceBlocks, parseUnicodeRange, rangeCovers } from '@open-artifact/export-kit';
-import { nodeText, type DeckFace, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { blockUnicodeRange, cssUrls, fontFaceBlocks, parseUnicodeRange, rangeCovers } from '@openartifactsai/export-kit';
+import { nodeText, type DeckFace, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import { fontFaceRule } from '../../render/fonts.ts';
 import { dataUrlBytes, fetchRetrying, type AssetCache } from './assets.ts';
 

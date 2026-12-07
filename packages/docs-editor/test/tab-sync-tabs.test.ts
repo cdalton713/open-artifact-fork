@@ -2,7 +2,7 @@
 // others', or the server answers a second tab's first writes as replays of the first tab's and lands none of them.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import type { DocCallAnswer } from '@open-artifact/runtime/doc-api';
+import type { DocCallAnswer } from '@openartifactsai/runtime/doc-api';
 import { docToPage } from '../src/sync/page.ts';
 import type { DocTransport } from '../src/sync/tab-sync.ts';
 import { type DocServer, type Page, startDocServer, texts } from './harness.ts';

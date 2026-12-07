@@ -6,7 +6,7 @@
  */
 
 import { create } from 'zustand';
-import type { Board, BoardElement, ElementId } from '@open-artifact/whiteboard-core';
+import type { Board, BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 
 /**
  * Where the board stands with its store: `cached` while the store is out of

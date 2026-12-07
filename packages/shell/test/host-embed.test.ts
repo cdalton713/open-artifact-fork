@@ -5,12 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_HOST_DESTINATIONS, MAX_HOST_TEXT, accentVars, type ArtifactView } from '@open-artifact/protocol';
+import { MAX_HOST_DESTINATIONS, MAX_HOST_TEXT, accentVars, type ArtifactView } from '@openartifactsai/protocol';
 import { destinationRequest, hostOf, hostVerdict, offersSwitch, savedMessage, toHostMessage } from '../src/shell/model.ts';
 import { forHost, homeHostOf } from '../src/home/model.ts';
 import { hostsForHellos } from '../src/lib/host-origins.ts';
 
-const hello = (extra: Record<string, unknown> = {}) => ({ openArtifact: 'host_hello', caps: { sessions: true, toolbar: true }, agentName: 'Helper', ...extra });
+const hello = (extra: Record<string, unknown> = {}) => ({ openArtifacts: 'host_hello', caps: { sessions: true, toolbar: true }, agentName: 'Helper', ...extra });
 
 describe('host handshake', () => {
   it('takes a declared origin, refuses another while any is declared, and takes any parent while none is', () => {
@@ -32,26 +32,26 @@ describe('host handshake', () => {
     assert.deepEqual(declared.caps, { sessions: true, toolbar: true });
     const undeclared = hostOf(hello({ destinations }), 'https://evil.example', false)!;
     assert.deepEqual(undeclared.destinations, [], 'an undeclared host offers no destinations');
-    assert.equal(hostOf({ openArtifact: 'goto', hash: '#x' }, 'app://host', true), null);
+    assert.equal(hostOf({ openArtifacts: 'goto', hash: '#x' }, 'app://host', true), null);
     assert.equal(hostOf('host_hello', 'app://host', true), null);
   });
 
   it('sends an undeclared host no prompt or comment text, links or saved files', () => {
     const undeclared = hostOf(hello(), 'https://evil.example', false)!;
     const declared = hostOf(hello(), 'app://host', true)!;
-    const prompt = { openArtifact: 'new_session' as const, prompt: 'Fix slide 3', artifact: 'open-artifact://artifact/a' };
+    const prompt = { openArtifacts: 'new_session' as const, prompt: 'Fix slide 3', artifact: 'open-artifacts://artifact/a' };
     assert.deepEqual(toHostMessage(undeclared, prompt), { ...prompt, prompt: '' });
     assert.deepEqual(toHostMessage(declared, prompt), prompt);
-    assert.deepEqual(toHostMessage(undeclared, { openArtifact: 'comment_summon', text: 'secret' }), { openArtifact: 'comment_summon', text: '' });
-    assert.equal(toHostMessage(undeclared, { openArtifact: 'open_external', url: 'https://example.com' }), null);
-    assert.equal(toHostMessage(undeclared, { openArtifact: 'saved_file', path: '/Users/me/Downloads/a.pdf' }), null);
-    assert.deepEqual(toHostMessage(declared, { openArtifact: 'saved_file', path: '/Users/me/Downloads/a.pdf' }), { openArtifact: 'saved_file', path: '/Users/me/Downloads/a.pdf' });
-    assert.deepEqual(toHostMessage(undeclared, { openArtifact: 'place', artifact: 'x', hash: '#2' }), { openArtifact: 'place', artifact: 'x', hash: '#2' });
+    assert.deepEqual(toHostMessage(undeclared, { openArtifacts: 'comment_summon', text: 'secret' }), { openArtifacts: 'comment_summon', text: '' });
+    assert.equal(toHostMessage(undeclared, { openArtifacts: 'open_external', url: 'https://example.com' }), null);
+    assert.equal(toHostMessage(undeclared, { openArtifacts: 'saved_file', path: '/Users/me/Downloads/a.pdf' }), null);
+    assert.deepEqual(toHostMessage(declared, { openArtifacts: 'saved_file', path: '/Users/me/Downloads/a.pdf' }), { openArtifacts: 'saved_file', path: '/Users/me/Downloads/a.pdf' });
+    assert.deepEqual(toHostMessage(undeclared, { openArtifacts: 'place', artifact: 'x', hash: '#2' }), { openArtifacts: 'place', artifact: 'x', hash: '#2' });
   });
 
   it('saved: the page\'s save state and leaveLosesWork, to every host, declared or not', () => {
-    assert.deepEqual(savedMessage({}), { openArtifact: 'saved', state: null, leaveLosesWork: false }, 'nothing reported yet');
-    assert.deepEqual(savedMessage({ saved: 'saving', leaveLosesWork: true }), { openArtifact: 'saved', state: 'saving', leaveLosesWork: true });
+    assert.deepEqual(savedMessage({}), { openArtifacts: 'saved', state: null, leaveLosesWork: false }, 'nothing reported yet');
+    assert.deepEqual(savedMessage({ saved: 'saving', leaveLosesWork: true }), { openArtifacts: 'saved', state: 'saving', leaveLosesWork: true });
     const undeclared = hostOf(hello(), 'https://evil.example', false)!;
     const message = savedMessage({ saved: 'unsaved', leaveLosesWork: true });
     assert.deepEqual(toHostMessage(undeclared, message), message);
@@ -81,8 +81,8 @@ describe('host handshake', () => {
   it("sets the accent's variables for #rrggbb only", () => {
     assert.deepEqual(accentVars(null), {});
     assert.deepEqual(accentVars('red'), {});
-    assert.deepEqual(accentVars('#FFEE00'), { '--open-artifact-accent': '#ffee00', '--open-artifact-accent-fg': '#0b1220', '--open-artifact-accent-soft': '#ffee001f' });
-    assert.equal(accentVars('#1d4ed8')['--open-artifact-accent-fg'], '#ffffff');
+    assert.deepEqual(accentVars('#FFEE00'), { '--open-artifacts-accent': '#ffee00', '--open-artifacts-accent-fg': '#0b1220', '--open-artifacts-accent-soft': '#ffee001f' });
+    assert.equal(accentVars('#1d4ed8')['--open-artifacts-accent-fg'], '#ffffff');
   });
 
   it('cuts long texts in messages it reads', () => {
@@ -145,10 +145,10 @@ describe('the declared-host list for each host_hello', () => {
 
 describe('home page host', () => {
   const art = (id: string, harness: string | null, workspace: string | null, root = `/tmp/${id}`): ArtifactView =>
-    ({ id, url: `open-artifact://artifact/${id}`, title: id, type: 'slides', root, owner: harness ? { harness, session: 's', workspace, live: true, status: 'idle' } : null }) as unknown as ArtifactView;
+    ({ id, url: `open-artifacts://artifact/${id}`, title: id, type: 'slides', root, owner: harness ? { harness, session: 's', workspace, live: true, status: 'idle' } : null }) as unknown as ArtifactView;
 
   it('reads host_hello with its library filter and artifacts cap', () => {
-    const host = homeHostOf({ openArtifact: 'host_hello', caps: { artifacts: true, sessions: true }, harness: 'myagent', library: { harness: 'myagent', workspace: '/w/proj', bad: 1 } }, 'app://host', true)!;
+    const host = homeHostOf({ openArtifacts: 'host_hello', caps: { artifacts: true, sessions: true }, harness: 'myagent', library: { harness: 'myagent', workspace: '/w/proj', bad: 1 } }, 'app://host', true)!;
     assert.deepEqual(host, { origin: 'app://host', caps: { sessions: true, artifacts: true }, harness: 'myagent', agentName: null, declared: true, library: { harness: 'myagent', workspace: '/w/proj' } });
   });
 
@@ -162,8 +162,8 @@ describe('home page host', () => {
   });
 
   it('lists the artifacts made for the workspace\'s project, wherever their folders are', () => {
-    // Kept in the Open Artifact folder, with the session that made them gone.
-    const made = (id: string, project: string | null): ArtifactView => ({ ...art(id, null, null, `/home/me/OpenArtifact/x/${id}`), project }) as ArtifactView;
+    // Kept in the Open Artifacts folder, with the session that made them gone.
+    const made = (id: string, project: string | null): ArtifactView => ({ ...art(id, null, null, `/home/me/OpenArtifacts/x/${id}`), project }) as ArtifactView;
     const list = [made('a', '/w/proj'), made('b', '/w/proj/packages/app'), made('c', '/w'), made('d', '/w/project'), made('e', null)];
     assert.deepEqual(forHost(list, { workspace: '/w/proj' }).map((a) => a.id), ['a', 'b', 'c'], 'its own project, a project under it, the project it is a folder of');
     assert.deepEqual(forHost(list, { workspace: '/w/proj/packages/app/' }).map((a) => a.id), ['a', 'b', 'c']);

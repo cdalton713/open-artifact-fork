@@ -2,8 +2,8 @@
  * A dropdown chip's menu: find or add an option, edit the list's options, or switch the chip to another list (or a
  * new one, or one from a template).
  */
-import type { DocEnum } from '@open-artifact/runtime/doc-api';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import type { DocEnum } from '@openartifactsai/runtime/doc-api';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { Check, Pencil, Plus, Search } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';

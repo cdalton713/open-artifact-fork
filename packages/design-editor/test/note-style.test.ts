@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CanvasNote } from '@open-artifact/design-core';
+import type { CanvasNote } from '@openartifactsai/design-core';
 import { lineColorPatch, lineStyleOf, lineStylePatch, readTextStyle, restylePatch, shapeFillPatch } from '../src/lib/note-style.ts';
 
 const sticky: CanvasNote = { x: 0, y: 0, text: 'Hi', w: 240 };

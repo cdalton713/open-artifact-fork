@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type ReactElement, type ReactNode } from 'react';
 import { ChevronDown, Loader2 } from 'lucide-react';
-import { Button, Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator } from '@open-artifact/ui';
-import type { Dataset } from '@open-artifact/data-core';
+import { Button, Menu, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator } from '@openartifactsai/ui';
+import type { Dataset } from '@openartifactsai/data-core';
 import { maybeDataEngine } from '../data/engine.ts';
 import { collectSharedCalls, describeUnsharedQueries, loadServerShares, useSharedAccess } from '../data/shared-access.ts';
 import { maybeSession } from '../services/session.ts';

@@ -3,7 +3,7 @@
  *
  * What is copied travels as slide HTML (the file format itself), so a paste
  * into another deck re-compiles and re-validates it. The system clipboard
- * gets `text/html` carrying the payload in a `data-open-artifact-clipboard` attribute
+ * gets `text/html` carrying the payload in a `data-open-artifacts-clipboard` attribute
  * plus plain text; a copy kept in memory covers browsers that drop custom
  * HTML. Pasting files places pictures and clips; pasting a video link adds
  * the clip; other text becomes a text box.
@@ -20,13 +20,13 @@ import {
   unlockedCopy,
   type Slide,
   type SlideNode,
-} from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { placeFiles, insertVideoLink } from './assets.ts';
 import { canChange, centeredRect, currentSlide, deleteSelection, deleteSlides, insertPinned, insertSlides, insertTextBox, refuse, selectedPaths, selectionLockRefusal, targetSlides } from './commands.ts';
-import { newTextBox, nodeAt, plainRuns } from '@open-artifact/slides-core';
+import { newTextBox, nodeAt, plainRuns } from '@openartifactsai/slides-core';
 
 /** Where keyboard copy / paste acts: the slide list or the slide on stage. */
 export type ClipboardRegion = 'slides' | 'stage';
@@ -45,10 +45,16 @@ export function clipboardRegion(): ClipboardRegion {
 
 /** What the clipboard carries. */
 type Payload =
-  | { openArtifact: 'slides'; v: 1; kind: 'slides'; slides: string[] }
-  | { openArtifact: 'slides'; v: 1; kind: 'elements'; from: string; nodes: string[] };
+  | { openArtifacts: 'slides'; v: 1; kind: 'slides'; slides: string[] }
+  | { openArtifacts: 'slides'; v: 1; kind: 'elements'; from: string; nodes: string[] };
 
 let memory: Payload | null = null;
+
+/**
+ * The clipboard's attribute and payload key before the rename: a copy made in an editor from then (a tab left open
+ * across the update) still pastes.
+ */
+const LEGACY_CLIPBOARD = { attribute: 'data-open-artifact-clipboard', key: 'openArtifact' } as const;
 
 const escapeAttr = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
@@ -61,14 +67,14 @@ function currentPayload(): { payload: Payload; text: string } | null {
       .filter((entry) => entry && !entry.held)
       .map((entry) => entry!.slide);
     if (slides.length === 0) return null;
-    return { payload: { openArtifact: 'slides', v: 1, kind: 'slides', slides: slides.map((s) => serializeSlide(s)) }, text: slides.map((s) => s.id).join('\n') };
+    return { payload: { openArtifacts: 'slides', v: 1, kind: 'slides', slides: slides.map((s) => serializeSlide(s)) }, text: slides.map((s) => s.id).join('\n') };
   }
   const slide = currentSlide();
   const paths = selectedPaths().filter((p, _, all) => !all.some((q) => q.length < p.length && q.every((n, i) => p[i] === n)));
   if (!slide || paths.length === 0) return null;
   const nodes = paths.map((p) => nodeAt(slide, p)).filter((n): n is SlideNode => Boolean(n));
   return {
-    payload: { openArtifact: 'slides', v: 1, kind: 'elements', from: slide.id, nodes: nodes.map((n) => serializeNode(unlockedCopy(n))) },
+    payload: { openArtifacts: 'slides', v: 1, kind: 'elements', from: slide.id, nodes: nodes.map((n) => serializeNode(unlockedCopy(n))) },
     text: nodes.map(nodeText).filter(Boolean).join('\n'),
   };
 }
@@ -78,18 +84,21 @@ function write(event: ClipboardEvent, payload: Payload, text: string): void {
   memory = payload;
   if (!event.clipboardData) return;
   event.clipboardData.setData('text/plain', text);
-  event.clipboardData.setData('text/html', `<div data-open-artifact-clipboard="${escapeAttr(JSON.stringify(payload))}">${escapeAttr(text)}</div>`);
+  event.clipboardData.setData('text/html', `<div data-open-artifacts-clipboard="${escapeAttr(JSON.stringify(payload))}">${escapeAttr(text)}</div>`);
   event.preventDefault();
 }
 
 /** Reads our payload from pasted HTML. */
 function readPayload(html: string): Payload | null {
-  if (!html.includes('data-open-artifact-clipboard')) return null;
+  if (!html.includes('data-open-artifacts-clipboard') && !html.includes(LEGACY_CLIPBOARD.attribute)) return null;
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html');
-    const raw = doc.querySelector('[data-open-artifact-clipboard]')?.getAttribute('data-open-artifact-clipboard');
-    const value = raw ? (JSON.parse(raw) as Payload) : null;
-    return value && value.openArtifact === 'slides' && value.v === 1 ? value : null;
+    const raw =
+      doc.querySelector('[data-open-artifacts-clipboard]')?.getAttribute('data-open-artifacts-clipboard') ??
+      doc.querySelector(`[${LEGACY_CLIPBOARD.attribute}]`)?.getAttribute(LEGACY_CLIPBOARD.attribute);
+    const read = raw ? (JSON.parse(raw) as Payload & { [LEGACY_CLIPBOARD.key]?: unknown }) : null;
+    const value = read && read.openArtifacts === undefined && read[LEGACY_CLIPBOARD.key] === 'slides' ? ({ ...read, openArtifacts: 'slides' } as Payload) : read;
+    return value && value.openArtifacts === 'slides' && value.v === 1 ? value : null;
   } catch {
     return null;
   }
@@ -231,7 +240,7 @@ export function copySlidesToMemory(ids: readonly string[]): void {
   const deck = useDeck.getState();
   const slides = ids.map((id) => deck.slides[id]).filter((e) => e && !e.held).map((e) => e!.slide);
   if (slides.length === 0) return;
-  memory = { openArtifact: 'slides', v: 1, kind: 'slides', slides: slides.map((s) => serializeSlide(s)) };
+  memory = { openArtifacts: 'slides', v: 1, kind: 'slides', slides: slides.map((s) => serializeSlide(s)) };
   toast.add({ title: slides.length === 1 ? 'Slide copied' : `${slides.length} slides copied` });
 }
 

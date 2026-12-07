@@ -1,4 +1,4 @@
-import { drawSnapshot, makeHoldFirstDraw, whyNoDecode } from '@open-artifact/motion-stage/raster';
+import { drawSnapshot, makeHoldFirstDraw, whyNoDecode } from '@openartifactsai/motion-stage/raster';
 import { isRasterRequest } from './messages.ts';
 import type { RasterReply } from './messages.ts';
 

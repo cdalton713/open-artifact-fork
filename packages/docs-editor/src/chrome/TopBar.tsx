@@ -5,7 +5,7 @@
  * being retried, or a page that may no longer save. Opening, saving, syncing and saved are said to screen readers only.
  * Words the server would not take are named in a notice.
  */
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useDocShell } from '../app/shell.ts';
 import { useDocs } from '../app/store.ts';

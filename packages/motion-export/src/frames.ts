@@ -1,4 +1,4 @@
-import { playSeconds } from '@open-artifact/motion-core';
+import { playSeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError, exportAbortError, isAborted } from './errors.ts';
 import type { ExportFrame, ExportProgress, FramePlan, HeldFrames } from './types.ts';
 import { STALLS_IN_VIEW, retryBackgroundFrame } from './visibility.ts';

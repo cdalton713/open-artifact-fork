@@ -1,7 +1,7 @@
 import type { KeyboardEvent, PointerEvent, ReactElement, ReactNode } from 'react';
 import { create } from 'zustand';
-import { CLIP_TRIM_STEP, clipTrimRange, snapClipSecond, type ClipTrimRange } from '@open-artifact/motion-core';
-import { cn } from '@open-artifact/ui';
+import { CLIP_TRIM_STEP, clipTrimRange, snapClipSecond, type ClipTrimRange } from '@openartifactsai/motion-core';
+import { cn } from '@openartifactsai/ui';
 import { seekTo } from '../engine/actions.ts';
 import { selectFps, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

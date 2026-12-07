@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { archiveIncludes, installedTypeCsp, linkSynced } from '@open-artifact/protocol';
+import { archiveIncludes, installedTypeCsp, linkSynced } from '@openartifactsai/protocol';
 import { FrameSite, frameActions, mountFrameSite } from '../src/frame/index.ts';
 import { localFrameActions, SNAPSHOTS_KEPT } from '../src/frame/snapshot-action.ts';
 import { TypeApi, TypeServer } from '../src/index.ts';
@@ -29,6 +29,7 @@ const WRITES = 'art_snapwrite1';
 const RESTRICTED = 'art_snaprestr1';
 const HOLDS = 'art_snapholds1';
 const STUCK = 'art_snapstuck1';
+const CUTS = 'art_snapcuts01';
 const CHROME = findChrome();
 const WITH_CHROME = { skip: CHROME ? false : 'no Chrome, Chromium or Edge on this computer' };
 
@@ -136,11 +137,17 @@ const HOLDING_PAGE =
   '<style>html,body{margin:0;height:100%;background:rgb(10,200,30)}</style></head><body></body></html>';
 // Its load does not come for 25 s (a script that keeps the page busy), so it never says it is ready in time.
 const STUCK_PAGE = '<!doctype html><html><head><title>Stuck</title><script>const t = Date.now(); while (Date.now() - t < 25000) {}</script></head><body>late</body></html>';
+// A paragraph whose box is too short for its words, and a script that throws once the page has drawn.
+const CUTTING_PAGE =
+  '<!doctype html><html><head><meta charset="utf-8"><title>Cuts</title><style>body{margin:0;font:16px/20px sans-serif}' +
+  '.card{width:200px;height:20px;overflow:hidden;margin:20px}</style></head><body><main><h1>Plans</h1>' +
+  '<p class="card">One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen.</p></main>' +
+  '<script>throw new Error("late boom")</script></body></html>';
 const THROWING_PAGE = '<!doctype html><html><head><title>Throws</title><script>throw new Error("boom on load")</script></head><body>never</body></html>';
 // It writes on load, then paints what came back: green when the write was refused, red when it went through.
 const WRITING_PAGE =
   '<!doctype html><html><head><meta charset="utf-8"><title>Writes</title><style>html,body{margin:0;height:100%;background:#888}</style></head><body><script>' +
-  '(async () => { const db = await window.openArtifact.use("db"); let wrote = true;' +
+  '(async () => { const db = await window.openArtifacts.use("db"); let wrote = true;' +
   ' try { await db.collection("votes").doc("snap").set({ n: 1 }); } catch (e) { wrote = false; }' +
   ' document.body.style.background = wrote ? "rgb(220,10,10)" : "rgb(10,200,30)"; })();' +
   '</script></body></html>';
@@ -157,10 +164,10 @@ describe('frame-host snapshot', () => {
   const calls: { path: string; body: unknown }[] = [];
 
   before(async () => {
-    tmp = mkdtempSync(join(tmpdir(), 'open-artifact-frame-snapshot-'));
+    tmp = mkdtempSync(join(tmpdir(), 'open-artifacts-frame-snapshot-'));
     typeDir = join(tmp, 'page');
     mkdirSync(typeDir, { recursive: true });
-    writeFileSync(join(typeDir, 'artifact-type.json'), JSON.stringify({ name: 'Page', openArtifact: { style: 'page' } }));
+    writeFileSync(join(typeDir, 'artifact-type.json'), JSON.stringify({ name: 'Page', openArtifacts: { style: 'page' } }));
     writeFileSync(join(typeDir, 'SKILL.md'), '---\nname: page\ndescription: test\n---\n');
     const all = { db: true, assets: {}, room: {}, user: { scopes: ['profile'] }, comments: true };
     const make = (id: string, caps: Record<string, unknown>, html?: string): void => {
@@ -181,6 +188,7 @@ describe('frame-host snapshot', () => {
     make(RESTRICTED, {}, COLOR_PAGE);
     make(HOLDS, {}, HOLDING_PAGE);
     make(STUCK, {}, STUCK_PAGE);
+    make(CUTS, {}, CUTTING_PAGE);
 
     // The daemon records every call: a snapshot makes none that tell anyone (no touch, wake, view or read mark).
     daemon = createServer((req, res) => {
@@ -191,8 +199,8 @@ describe('frame-host snapshot', () => {
         const url = new URL(req.url ?? '/', 'http://x');
         calls.push({ path: url.pathname, body });
         res.setHeader('Content-Type', 'application/json');
-        if (url.pathname === '/api/open-artifact.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
-        if (url.pathname === '/api/open-artifact.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id'), agentName: 'Agent' }));
+        if (url.pathname === '/api/open-artifacts.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' }));
         res.end('{}');
       });
     });
@@ -218,7 +226,7 @@ describe('frame-host snapshot', () => {
     await server.listen();
     port = server.port;
     for (const [id, root] of roots) {
-      const r = await http(port, { method: 'POST', path: '/__open-artifact/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root, title: 'Untitled page' } });
+      const r = await http(port, { method: 'POST', path: '/__open-artifacts/open', headers: { Authorization: `Bearer ${SECRET}` }, body: { id, root, title: 'Untitled page' } });
       assert.equal(r.status, 200, r.text);
       pages.set(id, new URL(r.json.url).pathname);
     }
@@ -232,7 +240,7 @@ describe('frame-host snapshot', () => {
 
   const site = (id: string): FrameSite => sites.get(roots.get(id)!)!;
   const action = (name: string, id: string, args: Record<string, unknown> = {}): Promise<Reply> =>
-    http(port, { method: 'POST', path: `/__open-artifact/actions/${name}`, headers: { Authorization: `Bearer ${SECRET}` }, body: { id, args } });
+    http(port, { method: 'POST', path: `/__open-artifacts/actions/${name}`, headers: { Authorization: `Bearer ${SECRET}` }, body: { id, args } });
   /** The inner shell's API under a path prefix (a snapshot visit's `/snapshot/<credential>/`, or the page's own). */
   const api = (prefix: string, name: string, body?: unknown): Promise<Reply> =>
     http(port, { method: body === undefined ? 'GET' : 'POST', path: `${prefix}api/frame/${name}`, headers: { Origin: `http://127.0.0.1:${port}` }, body });
@@ -244,7 +252,7 @@ describe('frame-host snapshot', () => {
     assert.equal(Object.hasOwn(frameActions, 'snapshot'), false);
     assert.equal(localFrameActions.snapshot!.effect, 'read');
     for (const name of Object.keys(frameActions)) assert.equal(localFrameActions[name], frameActions[name], name);
-    const listed = await http(port, { path: '/__open-artifact/actions', headers: { Authorization: `Bearer ${SECRET}` } });
+    const listed = await http(port, { path: '/__open-artifacts/actions', headers: { Authorization: `Bearer ${SECRET}` } });
     const snap = listed.json.actions.find((a: { name: string }) => a.name === 'snapshot');
     assert.ok(snap, JSON.stringify(listed.json));
     assert.equal(snap.effect, 'read');
@@ -268,19 +276,19 @@ describe('frame-host snapshot', () => {
   });
 
   it('with no Chrome, says unsupported and how to fix it; no visit is started', async () => {
-    const before = process.env.OPEN_ARTIFACT_CHROME;
+    const before = process.env.OPEN_ARTIFACTS_CHROME;
     // A browser named that is not there is no browser (findChrome looks nowhere else then).
-    process.env.OPEN_ARTIFACT_CHROME = join(tmp, 'no-such-browser');
+    process.env.OPEN_ARTIFACTS_CHROME = join(tmp, 'no-such-browser');
     try {
       assert.equal(findChrome(), null);
       const r = await action('snapshot', COLOR, {});
       assert.equal(r.status, 400, r.text);
       assert.equal(r.json.code, 'unsupported');
-      assert.equal(r.json.fix, "Install Google Chrome, or set OPEN_ARTIFACT_CHROME to a Chromium-based browser's path. Until then, ask the person to look at the page.");
+      assert.equal(r.json.fix, "Install Google Chrome, or set OPEN_ARTIFACTS_CHROME to a Chromium-based browser's path. Until then, ask the person to look at the page.");
       assert.equal(site(COLOR).snapshotVisits, 0);
     } finally {
-      if (before === undefined) delete process.env.OPEN_ARTIFACT_CHROME;
-      else process.env.OPEN_ARTIFACT_CHROME = before;
+      if (before === undefined) delete process.env.OPEN_ARTIFACTS_CHROME;
+      else process.env.OPEN_ARTIFACTS_CHROME = before;
     }
   });
 
@@ -321,6 +329,9 @@ describe('frame-host snapshot', () => {
   it('a restricted type keeps its sandbox and CSP under a snapshot', async () => {
     const own = await api(pages.get(RESTRICTED)!, 'session');
     assert.ok(own.json.sandbox, JSON.stringify(own.json));
+    // Somebody else's type on this computer: the shell opens no link to another site for its page.
+    assert.equal(own.json.outsideLinks, false);
+    assert.equal('outsideLinks' in (await api(pages.get(MAIN)!, 'session')).json, false, 'the person\'s own type: links open');
     const index = (): Promise<Reply> =>
       http(port, { path: `/_f/${own.json.ver}/`, host: `${RESTRICTED}.frame.localhost:${port}`, headers: { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'cross-site', Referer: `http://127.0.0.1:${port}/` } });
     const csp = (await index()).headers['content-security-policy'];
@@ -393,7 +404,7 @@ describe('frame-host snapshot', () => {
     }
     assert.deepEqual(tree(root), was, 'the artifact folder is as it was');
     assert.ok(!existsSync(join(root, '_blobs')) || readdirSync(join(root, '_blobs')).length === 0, 'no asset stored');
-    const told = calls.filter((c) => !['/api/open-artifact.type.artifact', '/api/open-artifact.type.presence'].includes(c.path));
+    const told = calls.filter((c) => !['/api/open-artifacts.type.artifact', '/api/open-artifacts.type.presence'].includes(c.path));
     assert.deepEqual(told, [], 'the daemon was told nothing');
   });
 
@@ -445,7 +456,7 @@ describe('frame-host snapshot', () => {
     assert.ok(!info.json.info.files.some((f: { path: string }) => f.path.startsWith('_agent')), JSON.stringify(info.json.info.files));
     // Not in the archive (export, duplicate from a site), and never Link-synced.
     const zip = await new Promise<Buffer>((resolve, reject) => {
-      const req = request({ host: '127.0.0.1', port, path: `/__open-artifact/archive?id=${MAIN}`, headers: { Host: `127.0.0.1:${port}`, Authorization: `Bearer ${SECRET}` } }, (res) => {
+      const req = request({ host: '127.0.0.1', port, path: `/__open-artifacts/archive?id=${MAIN}`, headers: { Host: `127.0.0.1:${port}`, Authorization: `Bearer ${SECRET}` } }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => resolve(Buffer.concat(chunks)));
@@ -478,6 +489,21 @@ describe('frame-host snapshot', () => {
     png = readPng(readFileSync(dark.json.image));
     assert.deepEqual(png.pixel(200, 150).slice(0, 3), [20, 30, 140]);
     assert.equal(site(COLOR).snapshotVisits, 0, 'the visit ended');
+  });
+
+  it('answers with an outline of what the page shows and the problems a person would see', WITH_CHROME, async () => {
+    const r = await action('snapshot', CUTS, { width: 400, height: 300 });
+    assert.equal(r.status, 200, r.text);
+    assert.match(r.json.outline, /^Scrolled to 0 of \d+/);
+    assert.match(r.json.outline, /"Plans"/);
+    const problems: string[] = r.json.problems;
+    assert.ok(problems.some((p) => p.startsWith('script error:') && p.includes('late boom')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.startsWith('text is cut off in ') && p.includes('p')), problems.join('\n'));
+    assert.match(r.json.note, /outline is what the page shows/);
+    const clean = await action('snapshot', COLOR, { width: 400, height: 300 });
+    assert.equal(clean.status, 200, clean.text);
+    assert.equal(typeof clean.json.outline, 'string');
+    assert.deepEqual(clean.json.problems, []);
   });
 
   it('an artifact with no index.html, a page that throws on load, and a restricted page answer before the snapshot deadline', WITH_CHROME, async () => {
@@ -520,14 +546,14 @@ describe('frame-host snapshot', () => {
     await sleep(200);
     assert.deepEqual(heard(own.events), [], 'no peer joined, no reload');
     own.close();
-    const told = calls.filter((c) => !['/api/open-artifact.type.artifact', '/api/open-artifact.type.presence'].includes(c.path));
+    const told = calls.filter((c) => !['/api/open-artifacts.type.artifact', '/api/open-artifacts.type.presence'].includes(c.path));
     assert.deepEqual(told, [], 'the daemon was told nothing');
   });
 
   it('afterwards no visit is under way and no snapshot stream is left open (the site is not kept mounted by it)', WITH_CHROME, async () => {
     const entries = (server as unknown as { byId: Map<string, { streams: number }> }).byId;
     const deadline = Date.now() + 5000;
-    const open = (): string[] => [COLOR, EMPTY, THROWS, RESTRICTED, HOLDS, STUCK].filter((id) => entries.get(id)!.streams !== 0 || site(id).snapshotVisits !== 0);
+    const open = (): string[] => [COLOR, EMPTY, THROWS, RESTRICTED, HOLDS, STUCK, CUTS].filter((id) => entries.get(id)!.streams !== 0 || site(id).snapshotVisits !== 0);
     while (open().length && Date.now() < deadline) await sleep(50);
     assert.deepEqual(open(), []);
   });

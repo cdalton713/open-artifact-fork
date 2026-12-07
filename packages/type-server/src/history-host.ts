@@ -1,7 +1,7 @@
 /**
  * The server side of the version history ({@link History}): what it tracks
  * of an artifact folder, how changes reach it, and the page routes
- * (`_api/history*`, `@open-artifact/runtime/http-api`).
+ * (`_api/history*`, `@openartifactsai/runtime/http-api`).
  *
  * Tracked paths: every file under `project/` (`project/canvas.json`) and,
  * for a db-backed type, every document (`db/elements/n1`, kept as two-space
@@ -36,7 +36,7 @@ import {
   type JsonRecord,
   type PublishBatch,
   type Viewer,
-} from '@open-artifact/runtime/capabilities';
+} from '@openartifactsai/runtime/capabilities';
 import {
   API,
   SHA_HEADER,
@@ -47,8 +47,8 @@ import {
   type HistoryResponse,
   type HistoryRestoreRequest,
   type HistoryRestoreResponse,
-} from '@open-artifact/runtime/http-api';
-import { DB_DIR, DbStore } from '@open-artifact/server-sdk/db';
+} from '@openartifactsai/runtime/http-api';
+import { DB_DIR, DbStore } from '@openartifactsai/server-sdk/db';
 import { HttpError, mimeOf, readJson, send, sendJson } from './http.ts';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, MAX_DIFF_BYTES, textOf, type HistoryOptions, type StoredVersion } from './history.ts';
 import { ArtifactStore, PROJECT_DIR, pagePathProblem, writeAtomic } from './store.ts';

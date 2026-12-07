@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { CellFoundBy } from '../grid/geometry.ts';
 import type { StuckHeaderCover } from '../grid/sticky-headers.ts';
 import type { GridLayout, LayoutView } from '../grid/layout.ts';

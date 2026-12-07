@@ -2,7 +2,7 @@ import { Avatar } from '../kit/avatar.tsx';
 import { Icon } from '../kit/icon.tsx';
 import type { ReactNode } from 'react';
 import * as React from 'react';
-import type { Mark } from '@open-artifact/sheets-core';
+import type { Mark } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { FontToMeasure } from '../state/controller.ts';
 import type { CellDensity } from './cell-metrics-values.ts';

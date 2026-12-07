@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { after, describe, it, test } from 'node:test';
-import { HOST_PROTOCOL, MAX_HOST_DESTINATIONS, artifactUrl } from '@open-artifact/protocol';
+import { HOST_PROTOCOL, MAX_HOST_DESTINATIONS, artifactUrl } from '@openartifactsai/protocol';
 import { CONTEXT_HEADER, MAX_CONTEXT_CHARS, contextBlock, createHarness, type Harness } from '../src/index.ts';
 import { embedArtifact, embedLibrary, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
@@ -36,7 +36,7 @@ function fakeFrame(src = ''): EmbedFrame & { sent: Array<{ message: Record<strin
   return { src, sent, contentWindow: { postMessage: (message: unknown, origin: string) => void sent.push({ message: message as Record<string, unknown>, origin }) } };
 }
 
-const shellHello = { openArtifact: 'shell_hello', version: '1.0.0', protocol: HOST_PROTOCOL, artifact: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' };
+const shellHello = { openArtifacts: 'shell_hello', version: '1.0.0', protocol: HOST_PROTOCOL, artifact: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' };
 
 describe('contextBlock', () => {
   it('says first that it is the selection and data, then the link, place and selection', () => {
@@ -90,30 +90,30 @@ describe('embedArtifact in a frame', () => {
     assert.equal(frame.sent.length, 1);
     const { message, origin } = frame.sent[0]!;
     assert.equal(origin, SHELL);
-    assert.equal(message.openArtifact, 'host_hello');
+    assert.equal(message.openArtifacts, 'host_hello');
     assert.deepEqual(message.caps, { sessions: true, toolbar: true });
     assert.equal(message.protocol, HOST_PROTOCOL);
     assert.deepEqual(message.theme, { scheme: 'dark', accent: '#ff8800' });
     assert.equal((message.destinations as unknown[]).length, MAX_HOST_DESTINATIONS);
 
-    win.dispatch({ openArtifact: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
     const info = await view.ready;
     assert.equal(info.title, 'Deck');
     assert.equal(view.artifact, ART);
 
-    win.dispatch({ openArtifact: 'place', artifact: ART, hash: '#4' }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'new_session', artifact: ART, prompt: 'Fix slide 4' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'place', artifact: ART, hash: '#4' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'new_session', artifact: ART, prompt: 'Fix slide 4' }, SHELL, frame.contentWindow);
     assert.deepEqual(placed, ['#4']);
     assert.deepEqual(prompts, ['Fix slide 4']);
     assert.equal(view.url(), `${SHELL}/a/art_aaaaaaaaaa#4`);
 
     view.goto('#2');
     view.setTheme({ scheme: 'light' });
-    assert.deepEqual(frame.sent.slice(1).map((s) => [s.message.openArtifact, s.origin]), [['goto', SHELL], ['host_hello', SHELL]]);
+    assert.deepEqual(frame.sent.slice(1).map((s) => [s.message.openArtifacts, s.origin]), [['goto', SHELL], ['host_hello', SHELL]]);
     assert.deepEqual(frame.sent[2]!.message.theme, { scheme: 'light' });
 
     view.destroy();
-    win.dispatch({ openArtifact: 'close' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'close' }, SHELL, frame.contentWindow);
     assert.equal(win.listeners.size, 0);
   });
 
@@ -129,12 +129,12 @@ describe('embedArtifact in a frame', () => {
       onOpenSession: ({ session }) => seen.push(`session:${session}`),
     });
     const shell = 'https://oa.example.com';
-    win.dispatch({ openArtifact: 'open_external', url: 'https://example.com/x' }, shell, frame.contentWindow);
-    win.dispatch({ openArtifact: 'open_external', url: 'javascript:alert(1)' }, shell, frame.contentWindow);
-    win.dispatch({ openArtifact: 'saved_file', path: '/Users/me/Downloads/deck.pdf' }, shell, frame.contentWindow);
-    win.dispatch({ openArtifact: 'comment_summon', text: 'please fix' }, shell, frame.contentWindow);
-    win.dispatch({ openArtifact: 'open_session', session: 's1', harness: 'my-app' }, shell, frame.contentWindow);
-    win.dispatch({ openArtifact: 'close' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_external', url: 'https://example.com/x' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_external', url: 'javascript:alert(1)' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'saved_file', path: '/Users/me/Downloads/deck.pdf' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'comment_summon', text: 'please fix' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_session', session: 's1', harness: 'my-app' }, shell, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'close' }, shell, frame.contentWindow);
     assert.deepEqual(win.opened, ['https://example.com/x'], 'an https Shell origin works; non-http links are dropped');
     assert.deepEqual(seen, ['saved:/Users/me/Downloads/deck.pdf', 'comment:please fix', 'session:s1', 'close']);
   });
@@ -147,9 +147,9 @@ describe('embedArtifact in a frame', () => {
     win.dispatch(shellHello, SHELL, frame.contentWindow);
     assert.deepEqual(frame.sent[0]!.message.caps, { switcher: true });
     assert.equal(view.saved, null, 'nothing before the Shell says');
-    win.dispatch({ openArtifact: 'saved', state: null, leaveLosesWork: false }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'saved', state: 'saving', leaveLosesWork: true }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'saved', state: 'lost', leaveLosesWork: true }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'saved', state: null, leaveLosesWork: false }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'saved', state: 'saving', leaveLosesWork: true }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'saved', state: 'lost', leaveLosesWork: true }, SHELL, frame.contentWindow);
     assert.deepEqual(states, [{ state: null, leaveLosesWork: false }, { state: 'saving', leaveLosesWork: true }], 'an unknown state is dropped');
     assert.deepEqual(view.saved, { state: 'saving', leaveLosesWork: true });
 
@@ -159,8 +159,8 @@ describe('embedArtifact in a frame', () => {
     embedArtifact(plainFrame, { window: win, toolbar: true, onError: (error) => errors.push(error) });
     win.dispatch(shellHello, SHELL, plainFrame.contentWindow);
     assert.deepEqual(plainFrame.sent[0]!.message.caps, { toolbar: true });
-    win.dispatch({ openArtifact: 'saved', state: 'unsaved', leaveLosesWork: true }, SHELL, plainFrame.contentWindow);
-    win.dispatch({ openArtifact: 'some_future_message', x: 1 }, SHELL, plainFrame.contentWindow);
+    win.dispatch({ openArtifacts: 'saved', state: 'unsaved', leaveLosesWork: true }, SHELL, plainFrame.contentWindow);
+    win.dispatch({ openArtifacts: 'some_future_message', x: 1 }, SHELL, plainFrame.contentWindow);
     assert.equal(plainFrame.sent.length, 1, 'nothing answered');
     assert.deepEqual(errors, []);
   });
@@ -172,12 +172,12 @@ describe('embedArtifact in a frame', () => {
     const notices: unknown[] = [];
     embedArtifact(frame, { window: win, toolbar: true, onModelUse: (use) => uses.push(use), onModelNotice: (notice) => notices.push(notice) });
     win.dispatch(shellHello, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'model_use', artifact: ART, source: 'OpenAI', running: 1, calls: 3, tokens: null, approx: false }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'model_use', artifact: ART, source: 'OpenAI', running: -2, calls: 4, tokens: 1200.7, approx: true }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'model_notice', artifact: ART, source: 'OpenAI', scope: 'type' }, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'model_notice', artifact: ART, source: 'OpenAI', scope: 'artifact' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'model_use', artifact: ART, source: 'OpenAI', running: 1, calls: 3, tokens: null, approx: false }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'model_use', artifact: ART, source: 'OpenAI', running: -2, calls: 4, tokens: 1200.7, approx: true }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'model_notice', artifact: ART, source: 'OpenAI', scope: 'type' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'model_notice', artifact: ART, source: 'OpenAI', scope: 'artifact' }, SHELL, frame.contentWindow);
     // Another window's message is not the Shell's.
-    win.dispatch({ openArtifact: 'model_notice', artifact: ART, source: 'x', scope: 'all' }, SHELL, {});
+    win.dispatch({ openArtifacts: 'model_notice', artifact: ART, source: 'x', scope: 'all' }, SHELL, {});
     assert.deepEqual(uses, [
       { artifact: ART, source: 'OpenAI', running: 1, calls: 3, tokens: null, approx: false },
       { artifact: ART, source: 'OpenAI', running: 0, calls: 4, tokens: 1200, approx: true },
@@ -197,14 +197,14 @@ describe('embedArtifact in a frame', () => {
       saveThumbnail: (jpeg, artifact) => void saved.push([jpeg.length, artifact]),
     });
     win.dispatch(shellHello, SHELL, frame.contentWindow);
-    win.dispatch({ openArtifact: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
     t.mock.timers.tick(1999);
     assert.equal(captures, 0);
     t.mock.timers.tick(1);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(saved, [[5, ART]]);
     // A place change soon after waits out the interval.
-    win.dispatch({ openArtifact: 'place', artifact: ART, hash: '#2' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'place', artifact: ART, hash: '#2' }, SHELL, frame.contentWindow);
     t.mock.timers.tick(30_000);
     assert.equal(captures, 1);
     t.mock.timers.tick(30_000);
@@ -225,14 +225,15 @@ describe('embedArtifact over a transport (top-level view)', () => {
       { send: (command) => void sent.push(command as Record<string, unknown>), onEvent: (l) => ((listener = l), () => (listener = null)) },
       { url: `${SHELL}/a/art_aaaaaaaaaa?oa_view=ticket123`, agentName: 'Bot', onOpenSession: () => undefined },
     );
-    assert.equal(sent[0]!.openArtifact, 'host_hello');
-    listener!({ openArtifact: 'shell_ready', artifact: ART });
+    assert.equal(sent[0]!.openArtifacts, 'host_hello');
+    listener!({ openArtifacts: 'shell_ready', artifact: ART });
     const info = await view.ready;
     assert.equal(info.id, 'art_aaaaaaaaaa');
-    listener!({ openArtifact: 'place', artifact: ART, hash: '#3' });
+    listener!({ openArtifacts: 'place', artifact: ART, hash: '#3' });
     assert.equal(view.url(), `${SHELL}/a/art_aaaaaaaaaa#3`, 'the ticket is not part of the address');
     view.goto('#1');
-    assert.deepEqual(sent.at(-1), { openArtifact: 'goto', hash: '#1' });
+    // Both envelope keys: a Shell from before the rename reads `openArtifact`.
+    assert.deepEqual(sent.at(-1), { openArtifacts: 'goto', hash: '#1', openArtifact: 'goto' });
     view.destroy();
     assert.equal(listener, null);
   });
@@ -244,15 +245,44 @@ describe('embedLibrary', () => {
     const frame = fakeFrame();
     const opened: string[] = [];
     embedLibrary(frame, { url: `${SHELL}/`, window: win, harness: 'my-app', workspace: '/w/proj', onOpenArtifact: (a) => opened.push(a.id) });
-    win.dispatch({ openArtifact: 'home_hello' }, 'https://evil.example', frame.contentWindow);
+    win.dispatch({ openArtifacts: 'home_hello' }, 'https://evil.example', frame.contentWindow);
     assert.equal(frame.sent.length, 0);
-    win.dispatch({ openArtifact: 'home_hello' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'home_hello' }, SHELL, frame.contentWindow);
     assert.deepEqual(frame.sent[0], {
       origin: SHELL,
-      message: { openArtifact: 'host_hello', caps: { artifacts: true }, protocol: HOST_PROTOCOL, harness: 'my-app', library: { harness: 'my-app', workspace: '/w/proj' } },
+      message: { openArtifacts: 'host_hello', caps: { artifacts: true }, protocol: HOST_PROTOCOL, harness: 'my-app', library: { harness: 'my-app', workspace: '/w/proj' }, openArtifact: 'host_hello' },
     });
-    win.dispatch({ openArtifact: 'open_artifact', url: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_artifact', url: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' }, SHELL, frame.contentWindow);
     assert.deepEqual(opened, ['art_aaaaaaaaaa']);
+  });
+
+  it('takes the messages of a home page from before the rename (keyed openArtifact only)', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const opened: string[] = [];
+    embedLibrary(frame, { url: `${SHELL}/`, window: win, onOpenArtifact: (a) => opened.push(a.id) });
+    win.dispatch({ openArtifact: 'home_hello' }, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.openArtifact, 'host_hello');
+    win.dispatch({ openArtifact: 'open_artifact', url: 'open-artifact://artifact/art_bbbbbbbbbb', id: 'art_bbbbbbbbbb', title: 'Old', type: 'slides' }, SHELL, frame.contentWindow);
+    assert.deepEqual(opened, ['art_bbbbbbbbbb']);
+  });
+});
+
+describe('embedArtifact with a Shell from before the rename', () => {
+  it('reads its messages keyed openArtifact and its open-artifact:// address, and sends it both keys', async () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const placed: string[] = [];
+    const view = embedArtifact(frame, { url: `${SHELL}/a/art_aaaaaaaaaa`, window: win, onPlace: ({ hash }) => placed.push(hash) });
+    const older = 'open-artifact://artifact/art_aaaaaaaaaa';
+    win.dispatch({ openArtifact: 'shell_ready', artifact: older }, SHELL, frame.contentWindow);
+    const info = await view.ready;
+    assert.equal(info.id, 'art_aaaaaaaaaa');
+    win.dispatch({ openArtifact: 'place', artifact: older, hash: '#4' }, SHELL, frame.contentWindow);
+    assert.deepEqual(placed, ['#4']);
+    view.goto('#2');
+    assert.deepEqual(frame.sent.at(-1), { origin: SHELL, message: { openArtifacts: 'goto', hash: '#2', openArtifact: 'goto' } });
+    view.destroy();
   });
 });
 
@@ -278,16 +308,16 @@ describe('Harness: embedding methods against the fake daemon', () => {
     const events: unknown[] = [];
     harness.on('shell', (event) => events.push(event));
     await daemon.open({ url: ART, view: 'v1', embed_url: `${daemon.url}/a/art_aaaaaaaaaa?oa_view=v1` });
-    await daemon.shellEvent('v1', { openArtifact: 'place', artifact: ART, hash: '#2' });
-    assert.deepEqual(events, [{ view: 'v1', session: null, event: { openArtifact: 'place', artifact: ART, hash: '#2' } }]);
-    await harness.shellCommand('v1', { openArtifact: 'goto', hash: '#5' });
-    assert.deepEqual(daemon.shellCommands, [{ view: 'v1', command: { openArtifact: 'goto', hash: '#5' } }]);
-    await assert.rejects(harness.shellCommand('nope', { openArtifact: 'goto', hash: '#1' }), /No such view/);
+    await daemon.shellEvent('v1', { openArtifacts: 'place', artifact: ART, hash: '#2' });
+    assert.deepEqual(events, [{ view: 'v1', session: null, event: { openArtifacts: 'place', artifact: ART, hash: '#2' } }]);
+    await harness.shellCommand('v1', { openArtifacts: 'goto', hash: '#5' });
+    assert.deepEqual(daemon.shellCommands, [{ view: 'v1', command: { openArtifacts: 'goto', hash: '#5' } }]);
+    await assert.rejects(harness.shellCommand('nope', { openArtifacts: 'goto', hash: '#1' }), /No such view/);
 
     daemon.setContext('art_aaaaaaaaaa', { at: '2026-11-22T10:00:00.000Z', context: { slide: '#2' }, changed: false });
     const ctx = await harness.context(ART, { session: 's1' });
     assert.deepEqual(ctx, { url: ART, at: '2026-11-22T10:00:00.000Z', context: { slide: '#2' }, changed: false });
-    assert.match(harness.contextBlock(ctx), /^Open Artifact page context/);
+    assert.match(harness.contextBlock(ctx), /^Open Artifacts page context/);
     assert.deepEqual((await daemon.waitFor('view.context')).params, { url: ART, session: 's1' });
 
     await harness.saveThumbnail(ART, new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
@@ -307,16 +337,16 @@ describe('Harness: embedding methods against the fake daemon', () => {
     assert.equal(opened.title, 'Deck');
     assert.ok(opened.view);
     assert.equal(opened.embedUrl, `${daemon.url}/a/art_aaaaaaaaaa?oa_view=${opened.view}`);
-    await harness.shellCommand(opened.view!, { openArtifact: 'goto', hash: '#3' });
-    assert.deepEqual(daemon.shellCommands.at(-1), { view: opened.view, command: { openArtifact: 'goto', hash: '#3' } });
-    assert.equal((await harness.view(ART)).url, ART, 'open-artifact:// works too');
+    await harness.shellCommand(opened.view!, { openArtifacts: 'goto', hash: '#3' });
+    assert.deepEqual(daemon.shellCommands.at(-1), { view: opened.view, command: { openArtifacts: 'goto', hash: '#3' } });
+    assert.equal((await harness.view(ART)).url, ART, 'open-artifacts:// works too');
     await assert.rejects(harness.view('https://evil.example/a/art_aaaaaaaaaa'), (error: { code?: string }) => error.code === 'invalid_argument');
-    await assert.rejects(harness.view('open-artifact://artifact/art_bbbbbbbbbb'), (error: { code?: string }) => error.code === 'not_found');
+    await assert.rejects(harness.view('open-artifacts://artifact/art_bbbbbbbbbb'), (error: { code?: string }) => error.code === 'not_found');
 
     const events: unknown[] = [];
     harness.on('shell', (event) => events.push(event));
-    await daemon.shellEvent(opened.view!, { openArtifact: 'saved', state: 'saving', leaveLosesWork: true });
-    assert.deepEqual(events, [{ view: opened.view, session: null, event: { openArtifact: 'saved', state: 'saving', leaveLosesWork: true } }]);
+    await daemon.shellEvent(opened.view!, { openArtifacts: 'saved', state: 'saving', leaveLosesWork: true });
+    assert.deepEqual(events, [{ view: opened.view, session: null, event: { openArtifacts: 'saved', state: 'saving', leaveLosesWork: true } }]);
 
     // The model messages of a view with the bar hidden reach embedArtifact's callbacks through a top-level transport.
     const uses: unknown[] = [];
@@ -324,7 +354,7 @@ describe('Harness: embedding methods against the fake daemon', () => {
       { send: (command) => harness.shellCommand(opened.view!, command), onEvent: (listener) => harness.on('shell', (e) => e.view === opened.view && listener(e.event)) },
       { url: opened.embedUrl!, toolbar: true, onModelUse: (use) => uses.push(use) },
     );
-    await daemon.shellEvent(opened.view!, { openArtifact: 'model_use', artifact: ART, source: 'Claude Code', running: 0, calls: 1, tokens: 42, approx: false });
+    await daemon.shellEvent(opened.view!, { openArtifacts: 'model_use', artifact: ART, source: 'Claude Code', running: 0, calls: 1, tokens: 42, approx: false });
     assert.deepEqual(uses, [{ artifact: ART, source: 'Claude Code', running: 0, calls: 1, tokens: 42, approx: false }]);
     embedded.destroy();
 

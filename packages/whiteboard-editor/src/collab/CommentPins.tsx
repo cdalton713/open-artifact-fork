@@ -11,10 +11,10 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import type { CommentThread } from '@open-artifact/runtime';
-import { elementBounds } from '@open-artifact/whiteboard-core';
-import { CommentPins as SharedPins, type AgentBadge } from '@open-artifact/editor-kit/react';
-import type { Box, Camera, PinPlace, Point } from '@open-artifact/editor-kit';
+import type { CommentThread } from '@openartifactsai/runtime';
+import { elementBounds } from '@openartifactsai/whiteboard-core';
+import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';

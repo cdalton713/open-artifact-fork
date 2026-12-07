@@ -4,7 +4,7 @@ import { pickTellingRowsForAgent } from './chart-code-ask.ts';
 import { nonEmptyValueOfCell, DATE_TIME_FORMAT_KINDS } from '../selection/figures.ts';
 import { numberFormatOfCell } from '../model/workbook.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
-import type { IdRun, SheetId } from '@open-artifact/sheets-core';
+import type { IdRun, SheetId } from '@openartifactsai/sheets-core';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { CellsToldToAgent, RowToldToAgent } from './chart-code-ask.ts';

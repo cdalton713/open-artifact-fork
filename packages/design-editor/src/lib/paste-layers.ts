@@ -4,8 +4,8 @@
  * places around it, and the markup that puts each one there.
  */
 
-import { applySplices, attributeValue, elementChildren, parseTemplate, setStyle, styleMap, type StylePatch } from '@open-artifact/dc';
-import type { Rect } from '@open-artifact/design-core';
+import { applySplices, attributeValue, elementChildren, parseTemplate, setStyle, styleMap, type StylePatch } from '@openartifactsai/dc';
+import type { Rect } from '@openartifactsai/design-core';
 import { pixels } from './layout-write-back.ts';
 
 /** How far apart repeated pastes cascade; also how much overlap keeps elements where they were. */

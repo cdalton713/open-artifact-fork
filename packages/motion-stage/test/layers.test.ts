@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PlaySeconds } from '@open-artifact/motion-core';
+import type { PlaySeconds } from '@openartifactsai/motion-core';
 import { flattenLayers, hitTestLayers } from '../src/layers.ts';
 import type { LayerRow } from '../src/protocol.ts';
 import { drawnValue } from '../src/runtime/layers/parts.ts';

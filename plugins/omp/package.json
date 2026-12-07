@@ -1,12 +1,12 @@
 {
-  "name": "omp-open-artifact",
-  "version": "0.21.2",
-  "description": "Open Artifact in OMP: the Artifact, ArtifactData and ArtifactComments tools, comments on artifact pages waking the OMP session that made them, the open-artifact skill, and /open-artifact <type> to make a new one.",
+  "name": "omp-open-artifacts",
+  "version": "0.25.2",
+  "description": "Open Artifacts in OMP: the Artifact, ArtifactData and ArtifactComments tools, comments on artifact pages waking the OMP session that made them, the open-artifacts skill, and /open-artifacts <type> to make a new one.",
   "private": true,
   "type": "module",
   "keywords": [
     "omp-package",
-    "open-artifact",
+    "open-artifacts",
     "artifacts"
   ],
   "exports": {
@@ -28,9 +28,9 @@
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
-    "@open-artifact/cli": "0.21.2",
-    "@open-artifact/harness-kit": "0.21.2",
-    "@open-artifact/protocol": "0.21.2"
+    "@openartifactsai/cli": "0.25.2",
+    "@openartifactsai/harness-kit": "0.25.2",
+    "@openartifactsai/protocol": "0.25.2"
   },
   "engines": {
     "bun": ">=1.4.4"

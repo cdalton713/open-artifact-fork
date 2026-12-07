@@ -4,7 +4,7 @@
  * laid over what was read, so the source's rows follow without reading the store again.
  */
 
-import type { DbCapability, DbChangeEvent, JsonRecord } from '@open-artifact/runtime';
+import type { DbCapability, DbChangeEvent, JsonRecord } from '@openartifactsai/runtime';
 import {
   SAVED_ROWS_FIRST_ANSWER_MS,
   SYSTEM_CLOCK,
@@ -14,7 +14,7 @@ import {
   type PollClock,
   type SavedRowsShape,
   type Table,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 
 export interface SavedRowsReader {
   /** Reads `path` from the store (again), keeping what changed while the read was out. */

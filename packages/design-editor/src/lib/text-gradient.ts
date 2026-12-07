@@ -5,7 +5,7 @@
  * removes them and writes `color`.
  */
 
-import type { StylePatch } from '@open-artifact/dc';
+import type { StylePatch } from '@openartifactsai/dc';
 import { clipsToText } from './paint.ts';
 
 /** The editor's accent (the `ui` accent token), the color a new gradient leans toward. */

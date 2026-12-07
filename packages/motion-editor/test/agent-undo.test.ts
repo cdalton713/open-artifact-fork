@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { decodeFilm, type JsonObject } from '@open-artifact/motion-core';
+import { decodeFilm, type JsonObject } from '@openartifactsai/motion-core';
 import { UndoStack } from '../src/engine/undo-stack.ts';
 import { canonicalRecordText, mergeRecordsForUndo, readUndoRecords, recordChangeKind, sameRecordText } from '../src/agent-undo/records.ts';
 import { SAME_SAY_MS, SAVE_RECHECK_MS, SLOW_CHECK_MS, STORE_RETRIES, agentUndoWriting, makeAgentChangeStep, sayingOnce, type AgentStep, type SaveOutcome, type StepPorts } from '../src/agent-undo/step.ts';

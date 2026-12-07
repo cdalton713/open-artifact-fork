@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Peer } from '@open-artifact/runtime';
+import type { Peer } from '@openartifactsai/runtime';
 import { maybeSession } from '../services/session.ts';
 
 interface PeopleState {

@@ -5,7 +5,7 @@
  */
 
 import { useLayoutEffect, useRef, useState, type ReactElement } from 'react';
-import { Row, Segmented, SelectInput, type Option } from '@open-artifact/ui';
+import { Row, Segmented, SelectInput, type Option } from '@openartifactsai/ui';
 import { NO_CHANGE_ITEM, menuKept, menuUnder, pickerWrite, spillOf } from './animate.ts';
 import * as words from './words.ts';
 

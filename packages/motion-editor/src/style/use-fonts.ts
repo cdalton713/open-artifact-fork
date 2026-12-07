@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { toast } from '@open-artifact/ui';
-import { REFACED_MODULE, applyRetyped, builtinFontsCoverText, normalizeOfferedFontFamilies, recordText, type FontModule } from '@open-artifact/motion-core';
+import { toast } from '@openartifactsai/ui';
+import { REFACED_MODULE, applyRetyped, builtinFontsCoverText, normalizeOfferedFontFamilies, recordText, type FontModule } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 import { fontRows, refacedEditable, type FontSlotRow } from './font-rows.ts';

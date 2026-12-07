@@ -1,9 +1,9 @@
 /**
- * Rule patterns of the Data type (`crates/open-artifact-data-rules`): the
+ * Rule patterns of the Data type (`crates/open-artifacts-data-rules`): the
  * JavaScript pattern syntax matched in linear time, instantiated on first use.
  */
 
-import * as glue from '../generated/open_artifact_data_rules.js';
+import * as glue from '../generated/open_artifacts_data_rules.js';
 import { WASM_BASE64 } from '../generated/bytes.js';
 
 let ready = false;

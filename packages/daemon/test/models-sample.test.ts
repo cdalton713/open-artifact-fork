@@ -23,8 +23,8 @@ import type {
   SampleStreamEvent,
   SampleUsedEvent,
   UsageSummaryResponse,
-} from '@open-artifact/protocol';
-import { startFakeModel, type FakeModelServer } from '@open-artifact/model-gateway/testing';
+} from '@openartifactsai/protocol';
+import { startFakeModel, type FakeModelServer } from '@openartifactsai/model-gateway/testing';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
@@ -36,7 +36,7 @@ const KEY = 'sk-test-secret-key-7f3a9c21';
 let daemon: Daemon;
 let state: DaemonState;
 let fake: FakeModelServer;
-const workspace = tempDir('open-artifact-sample-ws-');
+const workspace = tempDir('open-artifacts-sample-ws-');
 const owner = { harness: 'away-app', session: 'chat-sample', workspace };
 const events: SampleLibraryEvent[] = [];
 const stops: AbortController[] = [];
@@ -44,7 +44,7 @@ let n = 0;
 
 /** Reads an event stream into `into` until `stop` aborts; resolves once it is open. */
 async function listen(into: unknown[], stop: AbortController): Promise<void> {
-  const response = await fetch(`${state.url}/api/open-artifact.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
+  const response = await fetch(`${state.url}/api/open-artifacts.events`, { headers: { authorization: `Bearer ${state.token}` }, signal: stop.signal });
   assert.equal(response.status, 200);
   void (async () => {
     const decoder = new TextDecoder();
@@ -69,7 +69,7 @@ async function listen(into: unknown[], stop: AbortController): Promise<void> {
 before(async () => {
   fake = await startFakeModel();
   // No agent app's command line: the key sources alone (the apps' own sources are harness-sample.test.ts).
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifact-shell-'), homeDir: tempDir('open-artifact-no-home-'), harnessCli: async () => [] });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-'), harnessCli: async () => [] });
   state = (await readDaemon())!;
   writeModels(
     {
@@ -112,7 +112,7 @@ interface Call {
 /** Starts a page call (`type.sample`) and reads its NDJSON lines as they come. */
 async function sample(id: string, fields: { view?: string; input?: string; options?: Record<string, unknown>; modelTier?: string } = {}): Promise<Call> {
   const stop = new AbortController();
-  const response = await fetch(`${state.url}/api/open-artifact.type.sample`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.type.sample`, {
     method: 'POST',
     headers: typeHeaders(),
     body: JSON.stringify({ id, view: fields.view ?? 'view-1', runtime: 'page', images: false, input: fields.input ?? `Hello ${++n}`, modelTier: fields.modelTier ?? 'default', options: fields.options ?? { cache: false } }),
@@ -152,7 +152,7 @@ function allow(id: string, provider = 'oa'): void {
 }
 
 async function library(name: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: any }> {
-  const response = await fetch(`${state.url}/api/open-artifact.${name}`, {
+  const response = await fetch(`${state.url}/api/open-artifacts.${name}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: `Bearer ${state.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -214,7 +214,7 @@ test('page tools: a tool line per round, results for the right round only, of th
   const tool = await call.next('tool');
   assert.equal(tool.round, 1);
   assert.equal(tool.calls[0]!.name, 'lookup');
-  const post = (body: unknown): Promise<Response> => fetch(`${state.url}/api/open-artifact.type.sample.tool`, { method: 'POST', headers: typeHeaders(), body: JSON.stringify(body) });
+  const post = (body: unknown): Promise<Response> => fetch(`${state.url}/api/open-artifacts.type.sample.tool`, { method: 'POST', headers: typeHeaders(), body: JSON.stringify(body) });
   const results = [{ id: tool.calls[0]!.id, content: '42' }];
   const wrongRound = await post({ id, sample: tool.sample, round: 2, results });
   assert.equal(wrongRound.status, 409);
@@ -426,7 +426,7 @@ test('the person\'s routes: refused from another origin and inside an agent sess
   for (const [name, body] of writes) {
     const foreign = await library(name, body, { origin: 'http://evil.example' });
     assert.equal(foreign.status, 403, name);
-    const agent = await library(name, body, { 'x-open-artifact-agent': 'some-agent' });
+    const agent = await library(name, body, { 'x-open-artifacts-agent': 'some-agent' });
     assert.equal(agent.status, 403, name);
     assert.equal(agent.json.code, 'not_granted');
   }
@@ -525,7 +525,7 @@ test('the limits: two run, the rest wait their turn, past four waiting rate_limi
 
 test('sample.limits answers for the source the dialog would preselect, asking nobody', async () => {
   const id = artifact();
-  const response = await fetch(`${state.url}/api/open-artifact.type.sample.limits?id=${id}&view=v`, { headers: typeHeaders() });
+  const response = await fetch(`${state.url}/api/open-artifacts.type.sample.limits?id=${id}&view=v`, { headers: typeHeaders() });
   assert.equal(response.status, 200);
   const limits = (await response.json()) as { maxPromptBytes: number; modelTiers?: string[]; tools?: unknown };
   assert.ok(limits.maxPromptBytes > 0);

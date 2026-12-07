@@ -5,8 +5,8 @@
  * buttons) keep working.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { resolveTableAddress, type SourceAddress } from '@open-artifact/data-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { resolveTableAddress, type SourceAddress } from '@openartifactsai/data-core';
 import { currentPage, markOf } from '../page/runtime.ts';
 import { getMarkedSourceIds } from '../page/sources.ts';
 import { getShownInputs } from '../state/shown.ts';

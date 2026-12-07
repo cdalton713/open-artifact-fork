@@ -102,7 +102,7 @@ on the slide; move it to the notes.
 
 ## Compose like a slide designer, not a web designer
 
-There is no review pass after `open-artifact check`, so decide each slide's composition as you write it.
+There is no review pass after `open-artifacts check`, so decide each slide's composition as you write it.
 
 A statement or title slide with open space below is correct. A CONTENT slide whose column stops at 60%
 of the height reads as unfinished. Spread the column on purpose:

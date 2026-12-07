@@ -30,7 +30,7 @@ test('parseTitleFrom and valueAtPointer', () => {
 });
 
 test('readArtifactTitle reads the title where the type keeps it', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'open-artifact-title-'));
+  const root = await mkdtemp(join(tmpdir(), 'open-artifacts-title-'));
   try {
     assert.equal(await readArtifactTitle(root, 'docs'), undefined);
     await mkdir(join(root, 'doc'), { recursive: true });

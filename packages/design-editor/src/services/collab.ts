@@ -1,11 +1,11 @@
 /**
  * Collaboration on the design: starts comments, version history and
  * presence, and connects them to the Shell and the keyboard through the
- * shared glue (`@open-artifact/editor-kit`, collab.ts). Comment mode is a canvas mode.
+ * shared glue (`@openartifactsai/editor-kit`, collab.ts). Comment mode is a canvas mode.
  */
 
-import type { ChromeCommand, ChromeReport } from '@open-artifact/runtime';
-import { createCollab, type CollabAsideKind, type CollabKey } from '@open-artifact/editor-kit';
+import type { ChromeCommand, ChromeReport } from '@openartifactsai/runtime';
+import { createCollab, type CollabAsideKind, type CollabKey } from '@openartifactsai/editor-kit';
 import { canComment, commentOnSelection, designComments, startComments, useComments } from './comments.ts';
 import { designHistory, startHistory } from './history.ts';
 import { startCollabPresence } from './presence.ts';
@@ -13,7 +13,7 @@ import { useDocument } from '../state/document.ts';
 import { session } from './session.ts';
 import { useView } from '../state/view.ts';
 
-export { collabAside } from '@open-artifact/editor-kit';
+export { collabAside } from '@openartifactsai/editor-kit';
 
 /** The design's collaboration glue. */
 export const designCollab = createCollab({

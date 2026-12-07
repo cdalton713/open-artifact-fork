@@ -1,8 +1,8 @@
 /** The tab list's calls against a running doc: new tab, copy, rename, move, delete, and the display record. */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import type { DiskDoc } from '@open-artifact/docs-core';
-import type { DocCallAnswer, DocFile, DocMember, DocSessionResponse, DocTabResponse } from '@open-artifact/runtime/doc-api';
+import type { DiskDoc } from '@openartifactsai/docs-core';
+import type { DocCallAnswer, DocFile, DocMember, DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { displayMember } from '../src/page/display-member.ts';
 import { deleteMembers, duplicateMembers, mintedTab, moveMember, newTabMembers, renameMember } from '../src/tabs/members.ts';
 import { deletePlan, dropMove, movePatch, tabTree } from '../src/tabs/tree.ts';

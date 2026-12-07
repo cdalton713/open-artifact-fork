@@ -1,5 +1,5 @@
 /**
- * The page side of `sample`: what `openArtifact.sample(input, options)` (and `.json`, `.limits`) does in the page
+ * The page side of `sample`: what `openArtifacts.sample(input, options)` (and `.json`, `.limits`) does in the page
  * before and after the inner shell carries the call. The frame runtime (runtime.ts) loads this script on the page's
  * first `use("sample")` or call, from the page's own origin, and hands it a small host: posting envelopes, routing the
  * shell's answers back, the page's config and budget.
@@ -13,8 +13,8 @@
  * environment joins in front of it from source (local.ts); nothing else is imported but types.
  */
 
-import { MODEL_TIERS, SAMPLE_ACKED_WAIT_MS, SAMPLE_IMAGE_MAX_BYTES, SAMPLE_IMAGE_MAX_SIDE, SAMPLE_IMAGES_MAX_TOTAL_BYTES, SAMPLE_ERROR_CODES, SAMPLE_IMAGE_MEDIA_TYPES, SAMPLE_MAX_IMAGE_INPUT_BYTES, SAMPLE_MAX_IMAGES, SAMPLE_MAX_PROMPT_BYTES, SAMPLE_MAX_TOOL_RESULT_BYTES, SAMPLE_TOOL_EXECUTE_MS, normalizeSampleCache, parseSampleJson, sampleInputBytes, sampleInputProblem, sampleToolsProblem } from '@open-artifact/protocol/sample';
-import type { SampleError, SampleErrorCode, SampleInput, SampleLimits, SampleModelTier, SampleResult, SampleTextUpdate, SampleToolCall, SampleToolResult, SampleToolSpec, SampleWireImage, SampleWireOptions } from '@open-artifact/protocol/sample';
+import { MODEL_TIERS, SAMPLE_ACKED_WAIT_MS, SAMPLE_IMAGE_MAX_BYTES, SAMPLE_IMAGE_MAX_SIDE, SAMPLE_IMAGES_MAX_TOTAL_BYTES, SAMPLE_ERROR_CODES, SAMPLE_IMAGE_MEDIA_TYPES, SAMPLE_MAX_IMAGE_INPUT_BYTES, SAMPLE_MAX_IMAGES, SAMPLE_MAX_PROMPT_BYTES, SAMPLE_MAX_TOOL_RESULT_BYTES, SAMPLE_TOOL_EXECUTE_MS, normalizeSampleCache, parseSampleJson, sampleInputBytes, sampleInputProblem, sampleToolsProblem } from '@openartifactsai/protocol/sample';
+import type { SampleError, SampleErrorCode, SampleInput, SampleLimits, SampleModelTier, SampleResult, SampleTextUpdate, SampleToolCall, SampleToolResult, SampleToolSpec, SampleWireImage, SampleWireOptions } from '@openartifactsai/protocol/sample';
 import { browserImageCodec, imageByteBudget, prepareImage } from './sample-images.ts';
 
 /** What the frame runtime hands this script. */
@@ -46,7 +46,7 @@ export interface SampleModule {
 
 (() => {
   'use strict';
-  const register = (window as unknown as { __openArtifactSample?: (factory: (host: SampleHost) => SampleModule) => void }).__openArtifactSample;
+  const register = (window as unknown as { __openArtifactsSample?: (factory: (host: SampleHost) => SampleModule) => void }).__openArtifactsSample;
   if (typeof register !== 'function') return;
 
   const OPTIONS = new Set(['onText', 'signal', 'tools', 'images', 'modelTier', 'model', 'effort', 'fast', 'cache']);
@@ -65,7 +65,7 @@ export interface SampleModule {
   function note(text: string): void {
     if (noted.has(text)) return;
     noted.add(text);
-    console.warn(`openArtifact.sample: ${text}`);
+    console.warn(`openArtifacts.sample: ${text}`);
   }
 
   /** The one failure shape: a plain object. */
@@ -241,7 +241,7 @@ export interface SampleModule {
 
   /** A throw as its result: `Error: <message>`, within the size limit. */
   function thrownResult(name: string, error: unknown): Omit<SampleToolResult, 'id'> {
-    console.warn(`openArtifact.sample: tool ${name} threw:`, error);
+    console.warn(`openArtifacts: page tool ${name} threw:`, error);
     const message = isRecord(error) && typeof error.message === 'string' ? error.message : String(error);
     let content = `Error: ${message}`;
     while (bytesOf(content) > SAMPLE_MAX_TOOL_RESULT_BYTES) content = content.slice(0, Math.floor(content.length * 0.9));
@@ -318,10 +318,10 @@ export interface SampleModule {
           try {
             const out: unknown = onText(update);
             if (isRecord(out) && typeof out.then === 'function') {
-              (out as unknown as PromiseLike<unknown>).then(undefined, (error: unknown) => console.error('openArtifact.sample: onText rejected:', error));
+              (out as unknown as PromiseLike<unknown>).then(undefined, (error: unknown) => console.error('openArtifacts.sample: onText rejected:', error));
             }
           } catch (error) {
-            console.error('openArtifact.sample: onText threw:', error);
+            console.error('openArtifacts.sample: onText threw:', error);
           }
         };
         /** Shows what streamed beyond `shown`, once the text is not blank. */

@@ -1,5 +1,5 @@
 /** The top bar's own state: whether the doc's name is being edited, which export is on its way, and what is asked. */
-import type { DocExportFormat, DocPaper } from '@open-artifact/runtime/doc-api';
+import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
 import { create } from 'zustand';
 
 /** An export waiting for the person to say which tabs it takes. */

@@ -1,5 +1,5 @@
 /** The dialog that sets a picture's alt text. */
-import { Button, Dialog, cn, isComposingKey } from '@open-artifact/ui';
+import { Button, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import { findTarget, saveAltText } from './actions.ts';
 import { ALT_MAX, cleanAlt } from './geometry.ts';

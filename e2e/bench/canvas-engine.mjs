@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Headless check and benchmark of @open-artifact/canvas-engine (crates/open-artifact-canvas): the standalone demo page
+// Headless check and benchmark of @openartifactsai/canvas-engine (crates/open-artifacts-canvas): the standalone demo page
 // (e2e/bench/canvas-engine-demo.ts: 300 textured boards, 1000 notes, 200 paths) bundled with esbuild, served from
 // memory, opened in headless Chrome.
 //
-//   node e2e/bench/canvas-engine.mjs                       build the wasm first: node scripts/build-wasm.mjs open-artifact-canvas
+//   node e2e/bench/canvas-engine.mjs                       build the wasm first: node scripts/build-wasm.mjs open-artifacts-canvas
 //   node e2e/bench/canvas-engine.mjs --out results.json --shot shot.png
 //
 // Checks: pixels of known items (texture, note, path, hole cut-out, item over a hole, background), a mouse drag

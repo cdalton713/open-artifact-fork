@@ -12,7 +12,7 @@
  *   everything else cross-fades, background included.
  */
 
-import { SLIDE_WIDTH, TRANSITIONS, type Slide, type Transition } from '@open-artifact/slides-core';
+import { SLIDE_WIDTH, TRANSITIONS, type Slide, type Transition } from '@openartifactsai/slides-core';
 import { TRANSITION_MS } from '../../services/present.ts';
 
 /** Easing of slide moves. */
@@ -40,7 +40,7 @@ function framesById(layer: TransitionLayer): Map<string, HTMLElement> {
   const out = new Map<string, HTMLElement>();
   layer.slide.children.forEach((child, i) => {
     if (!child.id) return;
-    const el = layer.root.querySelector<HTMLElement>(`[data-open-artifact-path="${i}"]`);
+    const el = layer.root.querySelector<HTMLElement>(`[data-open-artifacts-path="${i}"]`);
     if (el) out.set(child.id, el);
   });
   return out;

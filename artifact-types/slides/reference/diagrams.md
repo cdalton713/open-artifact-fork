@@ -4,7 +4,7 @@ Read this before any slide that shows boxes joined by lines. **Boxes first, in t
 second.** Pick the layout (below), take its row and column numbers, and write the slide with only the
 boxes (and lanes), keeping a node list (id, left, top, width, height) beside you, in your notes or as
 an HTML comment above the host (`<!-- A 0,0,320,120  B 448,0,320,120 … -->`; the page drops comments
-when it saves). Run `open-artifact check`. Only then add connectors and labels, reading every coordinate off that
+when it saves). Run `open-artifacts check`. Only then add connectors and labels, reading every coordinate off that
 list. If you notice you are computing connector coordinates before the boxes are written, stop and
 write the boxes.
 
@@ -91,20 +91,20 @@ two").
   height:34px`, whatever the text: it starts about 16px from the dot's center. Names of 13 characters at
   most (abbreviate); a 13-character label climbs about 160px, so parallel lines sit at least 170px apart
   (in a 700px host, four lines at y = 160, 330, 500, 670, every label above its line) and stations at
-  least 56px apart along a line. `open-artifact check` cannot see rotated text: the recipe is the check.
+  least 56px apart along a line. `open-artifacts check` cannot see rotated text: the recipe is the check.
 - **Keep the slide within budget.** A title of about 70px, a 40px gap and a 700px host use 810px of the
   824px. With a pinned legend or source line at the bottom (a footer band, `layout.md`), give the slide
   `padding:128px 128px 160px` and a 16px gap: 786px of 792px. **Use the whole host**: the lowest row of
   boxes ends below y = 600 (the Rows tables do this); a diagram squeezed into the top half above an empty
   band reads as unfinished. If the brief allows two slides, split at about 12 nodes; if it must be one,
   keep 24px text and use Rows and the fewer-columns rule.
-- **Before you finish, check the source: the geometry is the check.** `open-artifact check` cannot see where
+- **Before you finish, check the source: the geometry is the check.** `open-artifacts check` cannot see where
   connector legs run, svg lines, angled labels or diamond text, so go down your node list once: (1)
   every connector's `x1,y1` and `x2,y2` is an edge midpoint of a listed box, or a bus or junction point
   from a recipe, none "about there"; (2) every horizontal leg's y is in a gap between rows, every
   vertical leg's x in a gap between columns or at a column center where it enters a box; (3) every label
   `<p>` is at least 8px from every line and box; (4) boxes are at least 32px apart (except boxes that
-  touch on purpose and share one stroke) and inside the host; (5) `open-artifact check` prints no `layout:` lines
+  touch on purpose and share one stroke) and inside the host; (5) `open-artifacts check` prints no `layout:` lines
   for the slide. Built from the recipes, (1) and (2) hold by construction: check the connectors you
   improvised. No screenshots, no rendering.
 
@@ -146,7 +146,7 @@ A many-bend line nobody will edit piece by piece may be one `<svg>` `<path>` wit
 that contains it.
 
 `<x-shape kind="arrow-*">` is a block-arrow glyph: its head is the last 40% of its length and stretches
-with it. Keep it near 2:1 (64×32) as a glyph; past about 3:1 `open-artifact check` flags it.
+with it. Keep it near 2:1 (64×32) as a glyph; past about 3:1 `open-artifacts check` flags it.
 
 ## Curves: `<svg>` paths
 
@@ -179,8 +179,8 @@ size of the host; listed later it would sit over the boxes and take their clicks
 ## Building in two passes
 
 Pass 1: write the slide with the title, the host, the lanes or rows and the boxes (no connectors, no
-labels), with your node list, and run `open-artifact check`. Pass 2: add the connectors and labels from that list,
-run `open-artifact check`, and fix until no `layout:` lines remain. Decide the rows and columns in a few lines, then
+labels), with your node list, and run `open-artifacts check`. Pass 2: add the connectors and labels from that list,
+run `open-artifacts check`, and fix until no `layout:` lines remain. Decide the rows and columns in a few lines, then
 write: connector coordinates are worked out in pass 2 from boxes already in the file, never beforehand in
 your head.
 

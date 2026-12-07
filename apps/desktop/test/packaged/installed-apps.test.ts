@@ -1,5 +1,5 @@
-import type { Harness } from '@open-artifact/harness-kit';
-import { createHarness } from '@open-artifact/harness-kit';
+import type { Harness } from '@openartifactsai/harness-kit';
+import { createHarness } from '@openartifactsai/harness-kit';
 import { errorInfo } from '../../src/errors.ts';
 import type { InstallRecord } from '../../src/installed-app-types.ts';
 import type { SettingsValues } from '../../src/settings.ts';
@@ -14,7 +14,7 @@ import type { AppPlist } from '../lib/plist.ts';
  *
  * Everything runs in a throwaway profile: the desktop app is started as `packaged.test.ts` starts it (`--home` a
  * throwaway folder, a port that is not 4800, `--test-mode`, the profile's HOME), so its install folder is
- * `<profile HOME>/Applications/Open Artifact Apps/` and nothing is written to the person's Applications. The apps it
+ * `<profile HOME>/Applications/Open Artifacts Apps/` and nothing is written to the person's Applications. The apps it
  * makes are started only through `launchArtifactApp` (their executable directly, `--test-mode`, the same port; their
  * home is the throwaway one their `artifact-app.json` names). Nothing is opened with `open` or Launch Services: test
  * mode's install answers `launch: 'skipped'`.
@@ -41,8 +41,8 @@ import { APP, NO_NODE_PATH, alive, daemonState, freePort, leftovers, makeProfile
 
 const T = { timeout: 300_000 };
 const js = (value: unknown) => JSON.stringify(value);
-const BUNDLE = join(APP, 'dist', 'Open Artifact-darwin-arm64', 'Open Artifact.app');
-const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifact');
+const BUNDLE = join(APP, 'dist', 'Open Artifacts-darwin-arm64', 'Open Artifacts.app');
+const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifacts');
 const plistOf = (bundle: string) =>
   JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(bundle, 'Contents', 'Info.plist')], { encoding: 'utf8' })) as AppPlist;
 const manifestPath = (bundle: string) => join(bundle, 'Contents', 'Resources', 'artifact-app.json');
@@ -77,7 +77,7 @@ function appsUnder(dir: string) {
   return out;
 }
 
-describe('install as app (the packaged app)', () => {
+describe('install as app (the packaged app)', { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;
@@ -89,7 +89,7 @@ describe('install as app (the packaged app)', () => {
   let sameA: string;
   let sameB: string;
 
-  const installDir = () => join(profile.home, 'Applications', 'Open Artifact Apps');
+  const installDir = () => join(profile.home, 'Applications', 'Open Artifacts Apps');
   const recordPath = (installId: string) => join(profile.oaHome, 'desktop', 'apps', `${installId}.json`);
   const startDesktop = async (args: string[] = []) => {
     desktop = await launchApp(profile, port, { binary: binaryOf(BUNDLE), args });
@@ -132,8 +132,8 @@ describe('install as app (the packaged app)', () => {
     return result;
   };
   const agentDoc = async (title: string) => {
-    const made = await agent.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/docs', title }, SESSION);
-    const id = String(made.url).replace('open-artifact://artifact/', '');
+    const made = await agent.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/docs', title }, SESSION);
+    const id = String(made.url).replace('open-artifacts://artifact/', '');
     assert.ok(id.startsWith('art_'), js(made));
     return id;
   };
@@ -191,14 +191,14 @@ describe('install as app (the packaged app)', () => {
     const { bundle, installId, displayName, record } = installed[docId];
     assert.equal(displayName, before.suggestedName);
     assert.ok(existsSync(binaryOf(bundle)), `no package at ${bundle}`);
-    assert.ok(bundle.startsWith(`${profile.home}/Applications/Open Artifact Apps/`), bundle);
+    assert.ok(bundle.startsWith(`${profile.home}/Applications/Open Artifacts Apps/`), bundle);
     execFileSync('/usr/bin/codesign', ['--verify', '--strict', bundle]);
 
     const plist = plistOf(bundle);
     assert.equal(plist.CFBundleIdentifier, `dev.openartifact.app.${installId}`);
     assert.equal(plist.CFBundleDisplayName, displayName);
-    assert.equal(plist.CFBundleName, 'Open Artifact');
-    assert.equal(plist.CFBundleExecutable, 'Open Artifact');
+    assert.equal(plist.CFBundleName, 'Open Artifacts');
+    assert.equal(plist.CFBundleExecutable, 'Open Artifacts');
     assert.equal(plist.CFBundleIconFile, 'AppIcon.icns');
     assert.equal('CFBundleURLTypes' in plist, false);
     assert.ok(existsSync(join(bundle, 'Contents', 'Resources', 'AppIcon.icns')));
@@ -269,7 +269,7 @@ describe('install as app (the packaged app)', () => {
     const info = await one.info();
     assert.equal(info.artifactId, docId);
     assert.equal(info.home, profile.oaHome);
-    assert.equal(info.harness, 'open-artifact-app');
+    assert.equal(info.harness, 'open-artifacts-app');
     assert.ok(info.windowTitle, js(info));
     assert.ok(await until(async () => (await one.info()).status === 'ready', 30_000), js(await one.info()));
     const page = (await one.info()).page;
@@ -277,7 +277,7 @@ describe('install as app (the packaged app)', () => {
     assert.equal(present(page).sandbox, true);
     assert.equal(present(page).nodeIntegration, false);
     assert.equal(present(page).preload, null);
-    assert.equal(present(page).partition, 'persist:open-artifact-pages', js(page));
+    assert.equal(present(page).partition, 'persist:open-artifacts-pages', js(page));
 
     const root = (await library(daemonState(profile), `artifact?id=${docId}`)).root;
     assert.ok(root.startsWith(`${profile.root}/`), root);
@@ -387,7 +387,7 @@ describe('install as app (the packaged app)', () => {
     const one = await startArtifactApp(sameA);
     assert.ok(await until(async () => (await one.info()).status === 'ready', 30_000), js(await one.info()));
 
-    const opened = await agent.call('Artifact', { action: 'open', url: `open-artifact://artifact/${sameA}` }, SESSION);
+    const opened = await agent.call('Artifact', { action: 'open', url: `open-artifacts://artifact/${sameA}` }, SESSION);
     assert.equal('opened_in' in opened ? opened.opened_in : undefined, 'desktop', js(opened));
     assert.ok(await until(async () => (await present(desktop).state()).tabs.some((x) => x.id === sameA), 15_000), 'no tab of it in the desktop app');
     let info = await one.info();
@@ -397,9 +397,9 @@ describe('install as app (the packaged app)', () => {
 
     await stopDesktop();
     const alone = await agent
-      .call('Artifact', { action: 'open', url: `open-artifact://artifact/${sameA}` }, SESSION)
+      .call('Artifact', { action: 'open', url: `open-artifacts://artifact/${sameA}` }, SESSION)
       .catch((error: unknown) => ({ error: String(errorInfo(error).message) }));
-    assert.notEqual('opened_in' in alone ? alone.opened_in : undefined, 'open-artifact-app', js(alone));
+    assert.notEqual('opened_in' in alone ? alone.opened_in : undefined, 'open-artifacts-app', js(alone));
     t.diagnostic(`with the desktop app running: ${js(opened)}; without it: ${js(alone)}`);
     await new Promise((done) => setTimeout(done, 1500));
     info = await one.info();

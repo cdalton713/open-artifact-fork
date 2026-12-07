@@ -47,7 +47,7 @@ interface FootRowProps {
 /** The bottom of the stage: the toolbar, centred. */
 function FootRow({ editing, ask, comment, insertBlocked }: FootRowProps): ReactNode {
   return (
-    <div data-open-artifact-foot-row="" className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+    <div data-open-artifacts-foot-row="" className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
       <div className="flex min-w-0 max-w-full">
         <FootToolbar editing={editing} ask={ask} comment={comment} insertBlocked={insertBlocked} />
       </div>

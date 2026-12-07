@@ -11,7 +11,7 @@
 /** The Frame Runtime contract this host reports in `__frame_init`. */
 export type Contract = string;
 
-/** What the server writes into the page as `window.__OPEN_ARTIFACT_FRAME`, before the runtime loads. */
+/** What the server writes into the page as `window.__OPEN_ARTIFACTS_FRAME`, before the runtime loads. */
 export interface FrameBoot {
   /** The inner shell's origin: the only window the runtime talks to. */
   shellOrigin: string;
@@ -24,7 +24,7 @@ export interface FrameBoot {
   /** Declared capabilities this host cannot serve: they answer with an error code. */
   stubs: string[];
   contract: Contract;
-  /** Relay the page's console errors to the inner shell (OPEN_ARTIFACT_FRAME_DEBUG). */
+  /** Relay the page's console errors to the inner shell (OPEN_ARTIFACTS_FRAME_DEBUG). */
   debug?: boolean;
 }
 
@@ -66,6 +66,8 @@ export interface FrameSession {
   readyTimeoutS: number;
   /** The page frame's `sandbox`, for a restricted type (installed, or a project not trusted yet); absent: none. */
   sandbox?: string;
+  /** false: the shell opens no link to another site for this page ({@link FrameEnv.outsideLinks}); absent: it does. */
+  outsideLinks?: false;
   me: LocalUser;
   comments: { available: boolean; count: number };
   /** wakesIdle false: an idle agent is not woken; what is sent waits for its next turn. */

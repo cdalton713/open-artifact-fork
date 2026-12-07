@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { DEFAULT_SETTINGS, type LibraryEvent, type OpenArtifactSettings, type ShareSettings } from '@open-artifact/protocol';
+import { DEFAULT_SETTINGS, type LibraryEvent, type OpenArtifactsSettings, type ShareSettings } from '@openartifactsai/protocol';
 import { files, writeJson } from '../src/paths.ts';
 import { ArtifactStore } from '../src/store.ts';
 import { WebShareHub, type WebShareHubOptions } from '../src/web-share.ts';
@@ -44,7 +44,7 @@ async function rig(fakeOptions: FakeShareOptions = {}, hubOptions: Partial<WebSh
   const share: ShareSettings = { endpoint: fake.origin };
   const logs: string[] = [];
   const events: LibraryEvent[] = [];
-  const settings = (): OpenArtifactSettings => ({ ...DEFAULT_SETTINGS, share });
+  const settings = (): OpenArtifactsSettings => ({ ...DEFAULT_SETTINGS, share });
   const hub = new WebShareHub({ store, settings, version: VERSION, browse: null, log: (line) => logs.push(line), emit: (e) => events.push(e), watch: false, retryMs: 5, autoDelayMs: 60, autoMinIntervalMs: 0, ...hubOptions });
   hubs.push(hub);
   return { fake, hub, share, logs, events, said: () => JSON.stringify({ logs, events }) };
@@ -59,7 +59,7 @@ async function signIn(r: Rig): Promise<void> {
 }
 
 function artifact(filesIn: Record<string, string>, type = 'slides'): string {
-  const root = tempDir('open-artifact-shared-');
+  const root = tempDir('open-artifacts-shared-');
   for (const [path, text] of Object.entries(filesIn)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -68,6 +68,15 @@ function artifact(filesIn: Record<string, string>, type = 'slides'): string {
 }
 
 const token = (r: Rig): string => [...r.fake.tokens.keys()][0] ?? 'no-token';
+
+/** A JSON file the hub keeps beside the settings, `{}` while there is none. */
+const readJsonFile = (path: string): Record<string, unknown> => {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+};
 
 test('device sign-in: waiting, approved; the token is kept in a file of its own and nowhere else', async () => {
   const r = await rig();
@@ -328,6 +337,85 @@ test('a share kept without a digest (an older record) counts as changed once', a
   assert.equal(r.hub.status(id).behind, false);
 });
 
+test('a new title is a change: Update now sends it; automatic updates send it alone, without a new revision', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1' });
+  const { share } = await r.hub.share(id);
+  assert.equal(share!.title, 'Quarterly plan', 'the title sent is kept with the share');
+  const contents = (): number => r.fake.requests.filter((q) => q.method === 'POST' && /\/contents$/.test(q.path)).length;
+  const patches = (): number => r.fake.requests.filter((q) => q.method === 'PATCH' && q.path === `/api/v1/shares/${share!.id}`).length;
+  // Renamed (Edit details), automatic updates off: the web copy is behind, and Update now sends the title.
+  store.update(id, { title: 'Quarterly plan, v2' });
+  r.hub.recordChanged(store.require(id));
+  assert.equal(r.hub.status(id).behind, true);
+  await r.hub.update(id);
+  assert.equal(r.fake.shares.get(share!.id)!.title, 'Quarterly plan, v2');
+  assert.equal(r.hub.status(id).behind, false);
+
+  // Automatic updates on: a rename alone goes up by itself once it stops changing, as a PATCH, not a revision.
+  await r.hub.settings(id, { auto: true });
+  await until(() => r.hub.status(id).auto.next_at === null && !r.hub.busy(), 3000);
+  const revisions = contents();
+  for (const title of ['Quarterly plan, v3', 'Quarterly plan, v4']) {
+    store.update(id, { title });
+    // The daemon calls this on every change of the record.
+    r.hub.recordChanged(store.require(id));
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.equal(r.hub.status(id).behind, true);
+  assert.ok(r.hub.status(id).auto.next_at);
+  await until(() => r.fake.shares.get(share!.id)!.title === 'Quarterly plan, v4', 3000);
+  await until(() => !r.hub.busy() && r.hub.status(id).behind === false, 3000);
+  assert.equal(patches(), 1, 'one title, once quiet');
+  assert.equal(contents(), revisions, 'no new revision for a title');
+  assert.equal(store.require(id).share!.title, 'Quarterly plan, v4');
+  // Nothing more to send: the record changing again for another reason sends nothing.
+  store.update(id, { pinnedAt: new Date().toISOString() });
+  r.hub.recordChanged(store.require(id));
+  await new Promise((done) => setTimeout(done, 150));
+  assert.equal(patches(), 1);
+
+  // A rename and a file change together: one revision, which carries the title.
+  store.update(id, { title: 'Quarterly plan, final' });
+  writeFileSync(join(store.require(id).root, 'a.json'), '2');
+  r.hub.recordChanged(store.require(id));
+  r.hub.touched(id);
+  await until(() => contents() === revisions + 1 && !r.hub.busy(), 3000);
+  await new Promise((done) => setTimeout(done, 150));
+  assert.equal(r.fake.shares.get(share!.id)!.title, 'Quarterly plan, final');
+  assert.equal(patches(), 1);
+  assert.equal(r.hub.status(id).behind, false);
+});
+
+test('a share kept without its title (an older record): refresh learns it; with automatic updates on, a new title is sent at start', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1' });
+  const { share } = await r.hub.share(id);
+  const forget = (): void => {
+    const { title: _title, ...older } = store.require(id).share!;
+    store.update(id, { share: older });
+  };
+  forget();
+  assert.equal(r.hub.status(id).behind, true, 'not known: counts as changed');
+  await r.hub.refresh(id);
+  assert.equal(store.require(id).share!.title, 'Quarterly plan', "the service's title");
+  assert.equal(r.hub.status(id).behind, false);
+
+  // Renamed before this daemon kept titles, with automatic updates on: the next start sends it.
+  forget();
+  store.update(id, { title: 'Architecture', share: { ...store.require(id).share!, auto: true } });
+  const hub = new WebShareHub({ store, settings: () => ({ ...DEFAULT_SETTINGS, share: { endpoint: r.fake.origin } }), version: VERSION, browse: null, log: () => undefined, watch: false, retryMs: 5, autoDelayMs: 60 });
+  hubs.push(hub);
+  hub.start();
+  await until(() => r.fake.shares.get(share!.id)!.title === 'Architecture', 3000);
+  await until(() => !hub.busy() && store.require(id).share!.title === 'Architecture', 3000);
+  assert.equal(r.fake.requests.filter((q) => q.method === 'POST' && /\/contents$/.test(q.path)).length, 0, 'no new revision');
+  assert.equal(hub.status(id).behind, false);
+  hub.close();
+});
+
 test('the preview is the thumbnail as its bytes are (JPEG or PNG); one too large or of another kind is not sent', async () => {
   const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
   let picture: Uint8Array | null = jpeg;
@@ -546,6 +634,118 @@ test('a share taken down and then restored by the service goes live again at its
   const fresh = await r.hub.share(id);
   assert.notEqual(fresh.share?.id, first.id);
   assert.equal(r.fake.shares.get(first.id)?.status, 'removed');
+});
+
+test('a share taken down and restored live by the service (its files kept) is taken back at its link when read again, its automatic updates armed again', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1', 'b.json': '2' });
+  await r.hub.share(id, { allow_copy: true });
+  await r.hub.settings(id, { auto: true });
+  const first = store.require(id).share!;
+  assert.ok(first.digest);
+  assert.ok(r.fake.takeDown(first.id, 'Reported.'));
+  const down = await r.hub.refresh(id);
+  assert.equal(down.share, null);
+  assert.equal(down.ended?.status, 'removed');
+  assert.equal(down.auto.on, false);
+  assert.equal(Object.hasOwn(down.ended!, 'was'), false, 'the kept share stays out of the status');
+  assert.ok(r.fake.restore(first.id, { kept: true }));
+  assert.equal((await fetch(first.url)).status, 200, 'live again at its link');
+  // Read again: live at the service, on the revision sent from here, so taken back as it was.
+  const back = await r.hub.refresh(id);
+  assert.equal(back.remote?.status, 'live');
+  assert.equal(back.ended, null);
+  assert.equal(back.share?.id, first.id);
+  assert.equal(back.share?.url, first.url);
+  assert.equal(back.share?.content_id, first.content_id, 'the same revision');
+  assert.equal(back.share?.digest, first.digest, 'its files are known: not behind');
+  assert.equal(back.share?.allow_copy, true);
+  assert.equal(back.behind, false);
+  assert.equal(back.auto.on, true);
+  assert.equal(readJsonFile(files.shareEnded())[id], undefined, 'the ending is forgotten');
+  assert.ok(r.logs.some((l) => l.includes(`${id} is shared again at ${first.url}: the share service restored it`)));
+  // Its automatic updates are armed again: a change goes up as a new revision of the same share.
+  writeFileSync(join(store.require(id).root, 'a.json'), '3');
+  r.hub.touched(id);
+  await until(() => r.fake.shares.get(first.id)?.live?.id !== first.content_id, 5000);
+  assert.equal(r.fake.shares.size, 1, 'no second share');
+  assert.equal(store.require(id).share?.id, first.id);
+  assert.equal(store.require(id).share?.content_id, r.fake.shares.get(first.id)?.live?.id);
+  // Updating it by hand works on the same link too.
+  writeFileSync(join(store.require(id).root, 'b.json'), '4');
+  const updated = await r.hub.update(id);
+  assert.equal(updated.share?.url, first.url);
+  assert.equal(r.fake.shares.size, 1);
+});
+
+test('a share restored live by the service: sharing it again (not read since) takes it back and sends a new revision of it, at its link', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1', 'b.json': '2' });
+  await r.hub.share(id, { allow_copy: true });
+  const first = store.require(id).share!;
+  assert.ok(r.fake.takeDown(first.id, 'Reported.'));
+  assert.equal((await r.hub.refresh(id)).ended?.status, 'removed');
+  assert.ok(r.fake.restore(first.id, { kept: true }));
+  const uploads = r.fake.uploads.length;
+  const shared = await r.hub.share(id, { allow_copy: false });
+  assert.equal(shared.share?.id, first.id, 'the same share');
+  assert.equal(shared.share?.url, first.url, 'the same link');
+  assert.equal(shared.share?.allow_copy, false);
+  assert.equal(shared.ended, null);
+  assert.equal(shared.behind, false);
+  assert.equal(r.fake.shares.size, 1, 'no second share');
+  const live = r.fake.shares.get(first.id)!;
+  assert.equal(live.status, 'live');
+  assert.equal(live.allow_copy, false);
+  assert.notEqual(live.live?.id, first.content_id, 'a new revision');
+  assert.equal(shared.share?.content_id, live.live?.id);
+  assert.equal(r.fake.uploads.length, uploads, 'nothing went up again: the service kept its files');
+  assert.ok(r.logs.some((l) => l.includes(`updated ${id} at ${first.url}`)));
+  // The pending case is unchanged: taken down again, restored without its files, shared again at its link.
+  assert.ok(r.fake.takeDown(first.id, 'Reported again.'));
+  await r.hub.refresh(id);
+  assert.ok(r.fake.restore(first.id));
+  const again = await r.hub.share(id);
+  assert.equal(again.share?.id, first.id);
+  assert.ok(r.logs.some((l) => l.includes(`shared again (restored) ${id}`)));
+});
+
+test('a share restored live on another revision than the one made here (or from an ending kept before the share was) is taken back as behind', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1' });
+  await r.hub.share(id);
+  const first = store.require(id).share!;
+  // This computer last knew another revision (another computer sent the live one), under another title.
+  store.update(id, { share: { ...first, content_id: 'older0000000000000000', title: 'An older title' }, updatedAt: store.require(id).updatedAt });
+  assert.ok(r.fake.takeDown(first.id, 'Reported.'));
+  await r.hub.refresh(id);
+  assert.ok(r.fake.restore(first.id, { kept: true }));
+  const back = await r.hub.refresh(id);
+  assert.equal(back.share?.id, first.id);
+  assert.equal(back.share?.content_id, first.content_id, "the service's revision");
+  assert.equal(back.share?.digest, undefined, 'what it holds is not known here');
+  assert.equal(back.share?.title, r.fake.shares.get(first.id)?.title, "the service's title");
+  assert.equal(back.behind, true);
+
+  // An ending kept by an earlier version has no share kept with it: taken back all the same, from the service's answer.
+  assert.ok(r.fake.takeDown(first.id, 'Reported again.'));
+  await r.hub.refresh(id);
+  const endings = readJsonFile(files.shareEnded()) as Record<string, Record<string, unknown>>;
+  assert.ok(endings[id]?.was);
+  delete endings[id]!.was;
+  writeJson(files.shareEnded(), endings);
+  assert.ok(r.fake.restore(first.id, { kept: true }));
+  const old = await r.hub.refresh(id);
+  assert.equal(old.share?.id, first.id);
+  assert.equal(old.share?.url, first.url);
+  assert.equal(old.share?.endpoint, r.fake.origin);
+  assert.equal(old.share?.content_id, first.content_id);
+  assert.equal(old.share?.auto, false);
+  assert.equal(old.behind, true);
+  assert.equal(old.ended, null);
 });
 
 test("the service's refusals come through with their code and fields: viewer_too_new, unsupported_type, quota_exceeded, too_large", async () => {

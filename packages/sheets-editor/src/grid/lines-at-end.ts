@@ -16,7 +16,7 @@ import { layoutOfView } from './layout.ts';
 import { withNoEffects } from '../state/transitions.ts';
 import { IF_QUEUED_DEFAULTS, queueEdit } from '../model/edit-effects.ts';
 import { skipRowsAddedAfterEntries, mostRowsToInsert } from '../edits/insert-lines.ts';
-import type { Edit } from '@open-artifact/sheets-core';
+import type { Edit } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { CaretAtEnd, PageState } from '../state/initial-state.ts';

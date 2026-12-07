@@ -21,7 +21,7 @@
  * Pure: unit-tested. `live-gestures.ts` keeps the hands and the timing.
  */
 
-import { strokeDrawing, type BoardElement, type InkColor } from '@open-artifact/whiteboard-core';
+import { strokeDrawing, type BoardElement, type InkColor } from '@openartifactsai/whiteboard-core';
 import type { SettleGlide } from '../state/shown.ts';
 import type { GestureFrame } from './gesture-wire.ts';
 

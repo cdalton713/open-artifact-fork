@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { SqlDriver, SqlStatement, SqlValue } from '@open-artifact/host';
+import type { SqlDriver, SqlStatement, SqlValue } from '@openartifactsai/host';
 import { d1Driver, type D1Database } from '../src/d1.ts';
 import { fakeD1 } from './d1-fake.ts';
 
@@ -36,7 +36,7 @@ async function startProxy(): Promise<PlatformProxy> {
   const { getPlatformProxy } = (await import(pathToFileURL(join(repo, 'deploy/cloudflare/node_modules/wrangler/wrangler-dist/cli.js')).href)) as {
     getPlatformProxy(options: Record<string, unknown>): Promise<PlatformProxy>;
   };
-  const dir = mkdtempSync(join(tmpdir(), 'open-artifact-d1-'));
+  const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-d1-'));
   const configPath = join(dir, 'wrangler.json');
   const d1 = Array.from({ length: DATABASES }, (_, i) => ({ binding: `DB${i}`, database_name: `catalog-${i}`, database_id: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}` }));
   writeFileSync(configPath, JSON.stringify({ name: 'catalog-tests', compatibility_date: '2025-09-01', d1_databases: d1 }));

@@ -11,14 +11,14 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { webSharePathKey, webSharePathProblem, webShareViewerFor } from '@open-artifact/protocol';
+import { webSharePathKey, webSharePathProblem, webShareViewerFor } from '@openartifactsai/protocol';
 import { listSharedFiles, listingDigest, manifestFiles, sharedPathOf, type HashCache } from '../src/web-share-files.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const BLOB = '0123456789abcdef0123456789abcdef';
 
 function folder(files: Record<string, string>): string {
-  const root = tempDir('open-artifact-share-files-');
+  const root = tempDir('open-artifacts-share-files-');
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);

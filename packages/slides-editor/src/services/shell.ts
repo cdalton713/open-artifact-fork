@@ -1,14 +1,14 @@
 /**
- * The bridge to an Open Artifact Shell framing this page. The editor
+ * The bridge to an Open Artifacts Shell framing this page. The editor
  * reports its agent status, save state, page actions, export formats and
  * comments; the Shell sends commands back (actions, exports, comment mode).
  * File changes are merged live by the sync service, so the Shell never
  * reloads the frame under the viewer.
  */
 
-import type { ChromeExportState, ChromeReport } from '@open-artifact/runtime';
+import type { ChromeExportState, ChromeReport } from '@openartifactsai/runtime';
 import { slideHistory } from './history.ts';
-import { agentChrome, chromeReporter, mayExportHere, openMessageCount } from '@open-artifact/editor-kit';
+import { agentChrome, chromeReporter, mayExportHere, openMessageCount } from '@openartifactsai/editor-kit';
 import { create } from 'zustand';
 import { isDirty, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';

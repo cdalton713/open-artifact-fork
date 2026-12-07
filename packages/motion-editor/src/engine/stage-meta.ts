@@ -1,5 +1,5 @@
-import { parseSceneBuilds } from '@open-artifact/motion-core';
-import type { StageMeta } from '@open-artifact/motion-stage';
+import { parseSceneBuilds } from '@openartifactsai/motion-core';
+import type { StageMeta } from '@openartifactsai/motion-stage';
 
 /**
  * The stage's meta as the editor keeps it. A scene report that does not read (past the most parts a film's scenes

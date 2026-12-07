@@ -4,9 +4,9 @@
  * link to the file's object URL. A save the host never answered is asked for once more before the page gives up.
  */
 
-import { browserDownload, saveFile } from '@open-artifact/editor-kit';
-import { isArtifactError, type DownloadsCapability } from '@open-artifact/runtime';
-import type { ExportedFile } from '@open-artifact/motion-export';
+import { browserDownload, saveFile } from '@openartifactsai/editor-kit';
+import { isArtifactError, type DownloadsCapability } from '@openartifactsai/runtime';
+import type { ExportedFile } from '@openartifactsai/motion-export';
 
 /** The most a host's `downloads.save` takes. */
 export const HOST_SAVE_MAX_BYTES = 512 * 1_048_576;

@@ -4,7 +4,7 @@
  * A popup (a menu, a color picker) that handled the key itself, or one portaled out of the group, keeps it.
  */
 
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 
 /** The picked layer's row in the layer tree. */
 export const PICKED_ROW = '[data-layers-tree] [role="treeitem"][aria-selected="true"]';

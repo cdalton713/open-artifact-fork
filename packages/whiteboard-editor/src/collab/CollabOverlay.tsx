@@ -8,7 +8,7 @@
  * (each carries `data-wb-chrome`, so the board starts no gesture on them).
  */
 
-import { CLAIM_FADE_MS } from '@open-artifact/whiteboard-core';
+import { CLAIM_FADE_MS } from '@openartifactsai/whiteboard-core';
 import { boardToScreen } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
 import { AreaGrips } from './AreaGrip.tsx';

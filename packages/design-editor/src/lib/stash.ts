@@ -3,12 +3,12 @@
  * artboards and canvas index that differ from the saved files are copied
  * (a "stash"). If the tab closes before the save lands, the next visit
  * compares the stash with what was loaded and offers to bring it back.
- * Storage, age and JSON comparison are `@open-artifact/editor-kit`'s.
+ * Storage, age and JSON comparison are `@openartifactsai/editor-kit`'s.
  */
 
-import { normalizeJson, stashFresh, storedJson, type StoredJson } from '@open-artifact/editor-kit';
+import { normalizeJson, stashFresh, storedJson, type StoredJson } from '@openartifactsai/editor-kit';
 
-export { STASH_KEEP_MS } from '@open-artifact/editor-kit';
+export { STASH_KEEP_MS } from '@openartifactsai/editor-kit';
 
 /** A stored copy of unsaved work. */
 export interface Stash {
@@ -80,7 +80,7 @@ export function stashPrompt(diff: StashDiff, title: string, boardTitle: (path: s
 export type StashStorage = StoredJson<Stash>;
 
 /**
- * A stash store under `key` (e.g. `open-artifact-design:recovery:<path>`).
+ * A stash store under `key` (e.g. `open-artifacts-design:recovery:<path>`).
  * Storage that is missing, full or blocked reads as empty and ignores writes.
  */
 export function stashStorage(key: string, storage: () => Storage | undefined = () => globalThis.localStorage): StashStorage {

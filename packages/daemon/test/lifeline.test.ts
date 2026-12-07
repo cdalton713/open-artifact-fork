@@ -1,5 +1,5 @@
 /**
- * `open-artifact watch` ends once the app that started it is gone: lifeline.ts names the processes it hangs on (the
+ * `open-artifacts watch` ends once the app that started it is gone: lifeline.ts names the processes it hangs on (the
  * parent, then past shells the first process that is not one) and checks them.
  */
 

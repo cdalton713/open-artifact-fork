@@ -14,8 +14,8 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { createSystemsLoader } from '@open-artifact/editor-kit';
-import type { DesignSystemRecord } from '@open-artifact/design-core';
+import { createSystemsLoader } from '@openartifactsai/editor-kit';
+import type { DesignSystemRecord } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { DS_DIR, installedRecords, swatchValue, systemFromTokens, type InstalledSystem, type SystemColor, type SystemTextStyle } from '../lib/design-systems.ts';
 import { session } from './session.ts';
@@ -72,7 +72,7 @@ const loader = createSystemsLoader<DesignSystemRecord, InstalledSystem>({
   loaded: ({ systems, missing }) => useDesignSystems.setState({ systems, missing, loaded: true }),
 });
 
-/** Loads the installed systems and keeps them current (`createSystemsLoader`, `@open-artifact/editor-kit`). Call once the canvas is loaded. */
+/** Loads the installed systems and keeps them current (`createSystemsLoader`, `@openartifactsai/editor-kit`). Call once the canvas is loaded. */
 export function startDesignSystems(): void {
   loader.start();
 }

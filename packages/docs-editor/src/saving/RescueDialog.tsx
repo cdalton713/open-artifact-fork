@@ -1,4 +1,4 @@
-import { Button, Dialog } from '@open-artifact/ui';
+import { Button, Dialog } from '@openartifactsai/ui';
 import { type ReactNode, useEffect } from 'react';
 import { closeRescue, restoreFromPage, useRescue } from './rescue.ts';
 import { rescueWords } from './words.ts';

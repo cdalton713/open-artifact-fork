@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { BoardElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement } from '@openartifactsai/whiteboard-core';
 import { boardLinkElement, boardLinkTarget, storedLinkOf } from '../src/elements/links.ts';
 import { clearJumpBack, fitBoard, goToElement, jumpBack } from '../src/services/navigation.ts';
 import { setBoardSnapshot } from '../src/state/board.ts';
@@ -69,20 +69,20 @@ describe('going to an element of the board', () => {
 describe('links to elements, as stored and as opened', () => {
   it('reads a stored link to an element of this board', () => {
     assert.equal(boardLinkElement('#element=far', undefined), 'far');
-    assert.equal(boardLinkElement('open-artifact://artifact/art_board0000001#element=far', 'art_board0000001'), 'far');
-    assert.equal(boardLinkElement('open-artifact://artifact/art_board0000002#element=far', 'art_board0000001'), undefined);
+    assert.equal(boardLinkElement('open-artifacts://artifact/art_board0000001#element=far', 'art_board0000001'), 'far');
+    assert.equal(boardLinkElement('open-artifacts://artifact/art_board0000002#element=far', 'art_board0000001'), undefined);
     assert.equal(boardLinkElement('https://example.com/#element=far', 'art_board0000001'), undefined);
   });
 
   it('opens a link to an element as the board page at that element', () => {
     assert.equal(boardLinkTarget('#element=far', 'http://127.0.0.1:4800', undefined, 'art_board0000001'), 'http://127.0.0.1:4800/a/art_board0000001#element=far');
     assert.equal(boardLinkTarget('#element=far', undefined, undefined, undefined), '#element=far');
-    assert.equal(boardLinkTarget('open-artifact://artifact/art_board0000002#slide-3', 'http://127.0.0.1:4800'), 'http://127.0.0.1:4800/a/art_board0000002#slide-3');
+    assert.equal(boardLinkTarget('open-artifacts://artifact/art_board0000002#slide-3', 'http://127.0.0.1:4800'), 'http://127.0.0.1:4800/a/art_board0000002#slide-3');
   });
 
   it('stores a pasted link to this board as a link to the element, and to another board as its address', () => {
     assert.equal(storedLinkOf('http://127.0.0.1:4800/a/art_board0000001#element=far', 'art_board0000001', 'http://127.0.0.1:4800'), '#element=far');
-    assert.equal(storedLinkOf('http://127.0.0.1:4800/a/art_board0000002#element=far', 'art_board0000001', 'http://127.0.0.1:4800'), 'open-artifact://artifact/art_board0000002#element=far');
+    assert.equal(storedLinkOf('http://127.0.0.1:4800/a/art_board0000002#element=far', 'art_board0000001', 'http://127.0.0.1:4800'), 'open-artifacts://artifact/art_board0000002#element=far');
     assert.equal(storedLinkOf('https://example.com/a/art_board0000002', 'art_board0000001', 'http://127.0.0.1:4800'), 'https://example.com/a/art_board0000002');
   });
 });

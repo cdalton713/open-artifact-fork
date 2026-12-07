@@ -4,7 +4,7 @@
  * whenever the tab's model moves. Words carrying a comment that are copied and pasted in the same tab take the
  * comment with them: the paste becomes another place of the thread.
  */
-import type { CommentThread } from '@open-artifact/runtime';
+import type { CommentThread } from '@openartifactsai/runtime';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';

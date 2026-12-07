@@ -23,8 +23,8 @@ import {
   normalizeStickerGlyph,
   stickerArtForEmoji,
   stickerLabel,
-} from '@open-artifact/whiteboard-core';
-import { cn, isComposingKey } from '@open-artifact/ui';
+} from '@openartifactsai/whiteboard-core';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { canEditBoard } from '../services/actions.ts';
 import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
 import { viewCenter } from '../services/navigation.ts';

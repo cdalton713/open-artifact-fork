@@ -1,5 +1,5 @@
 /**
- * Open Artifact in Pi: an L3 adapter over the Harness API, through `@open-artifact/harness-kit`.
+ * Open Artifacts in Pi: an L3 adapter over the Harness API, through `@openartifactsai/harness-kit`.
  *
  * - The Artifact, ArtifactData and ArtifactComments tools, registered as Pi tools with the daemon's own schemas. A call
  *   names its session (`caller`), so the artifacts it makes belong to this Pi session. A daemon error fails the call
@@ -8,8 +8,8 @@
  *   starts a turn when Pi is idle and is steered into the running turn otherwise; a collaborator's or the system's
  *   become a custom message the model reads (never a user message), the same way. What waited in the session's inbox
  *   comes the same way when the session attaches (a resumed session gets what came while it was away).
- * - The always-on Open Artifact prompt as a section of Pi's system prompt; the `open-artifact` skill, rendered for Pi,
- *   through `resources_discover`; `/open-artifact <type> <what to make>` with the installed types as completions.
+ * - The always-on Open Artifacts prompt as a section of Pi's system prompt; the `open-artifacts` skill, rendered for Pi,
+ *   through `resources_discover`; `/open-artifacts <type> <what to make>` with the installed types as completions.
  * - The session's state (`running` / `idle`) and the files Pi's own `write` and `edit` tools wrote (`agent.wrote`), so
  *   open pages follow at once.
  * - Pages asking a model for text (`sample.create`), answered with the session's model and Pi's own auth, outside the
@@ -20,8 +20,8 @@
  */
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createHarness, installSkill, openArtifactHome, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@open-artifact/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@open-artifact/protocol';
+import { adoptLegacyEnv, createHarness, installSkill, openArtifactsHome, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import type { PiCompletion, PiContext, PiExtensionAPI, PiTextContent, PiToolResult } from './pi.ts';
 import { hostRuntime } from './runtime.ts';
 import { piSample } from './sample.ts';
@@ -31,11 +31,11 @@ export const HARNESS = 'pi';
 /** What pages call the agent. */
 export const AGENT_NAME = 'Pi';
 /** The command, and the skill's name. */
-export const COMMAND = 'open-artifact';
+export const COMMAND = 'open-artifacts';
 /** The `customType` of the messages this extension puts in a session. */
-export const MESSAGE_TYPE = 'open-artifact';
-/** The system prompt section the always-on prompt goes in (Pi wraps it in `<open_artifact>`). */
-export const PROMPT_SECTION = 'open_artifact';
+export const MESSAGE_TYPE = 'open-artifacts';
+/** The system prompt section the always-on prompt goes in (Pi wraps it in `<open_artifacts>`). */
+export const PROMPT_SECTION = 'open_artifacts';
 
 /** How the skill reads for Pi: native tools, and pages shown in the computer's browser (Pi has no page view). */
 const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, agentName: AGENT_NAME, tools: 'native', opens: 'system' };
@@ -48,31 +48,34 @@ export const PROFILE = {
   title: 'Pi',
   level: 'L3',
   entry: 'harness-api',
-  plugin: 'pi-open-artifact',
+  plugin: 'pi-open-artifacts',
   sessionEnv: 'PI_SESSION_ID',
   markers: ['PI_CODING_AGENT', 'PI_SESSION_ID'],
   wake: ['live', 'inbox'],
   open: 'browser',
 } as const;
 
-/** Options of {@link openArtifact}, for tests and hosts that embed Pi. */
-export interface OpenArtifactPiOptions {
-  /** The Open Artifact home (default `$OPEN_ARTIFACT_HOME`, else `~/.open-artifact`). */
+/** Options of {@link openArtifacts}, for tests and hosts that embed Pi. */
+export interface OpenArtifactsPiOptions {
+  /** The Open Artifacts home (default `$OPEN_ARTIFACTS_HOME`, else `~/.agents/open-artifacts`). */
   home?: string;
   /** The runtime this package carries (default {@link hostRuntime}); `null`: none, the kit finds one. */
   runtime?: { dir: string; version: string } | null;
   /** Where the skill is written (default `<home>/skills/pi`). */
   skillsDir?: string;
-  /** Diagnostic log (default: stderr when `PI_OPEN_ARTIFACT_DEBUG` is set). */
+  /** Diagnostic log (default: stderr when `PI_OPEN_ARTIFACTS_DEBUG` is set). */
   log?: (line: string) => void;
 }
 
-/** The prompt's text without its outer `<open_artifact>` tags, which Pi's section adds. */
+/** The prompt block's tag before the rename: a daemon from then still running sends `<open_artifact>` … in `skill.get`. */
+const LEGACY_PROMPT_TAG = 'open_artifact';
+
+/** The prompt's text without its outer `<open_artifacts>` tags (or the older ones), which Pi's section adds. */
 export function promptSection(prompt: string): string {
   return prompt
     .trim()
-    .replace(/^<open_artifact>\s*/, '')
-    .replace(/\s*<\/open_artifact>$/, '');
+    .replace(new RegExp(`^<(?:open_artifacts|${LEGACY_PROMPT_TAG})>\\s*`), '')
+    .replace(new RegExp(`\\s*<\\/(?:open_artifacts|${LEGACY_PROMPT_TAG})>$`), '');
 }
 
 /** A path as Pi's file tools take it (`@` prefix, `~`), made absolute against the session's folder. */
@@ -83,7 +86,7 @@ export function absolutePath(path: string, cwd: string): string {
   return resolve(cwd, bare);
 }
 
-/** The text after the command in a `commands.list` entry (`/open-artifact slides ` → `slides `). */
+/** The text after the command in a `commands.list` entry (`/open-artifacts slides ` → `slides `). */
 function argumentOf(entry: CommandEntry): string {
   return entry.text.replace(/^\/\S+\s*/, '');
 }
@@ -110,14 +113,16 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Pro
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** The extension: `export default openArtifact()` is what Pi loads. */
-export function openArtifact(options: OpenArtifactPiOptions = {}): (pi: PiExtensionAPI) => void {
+/** The extension: `export default openArtifacts()` is what Pi loads. */
+export function openArtifacts(options: OpenArtifactsPiOptions = {}): (pi: PiExtensionAPI) => void {
   return (pi) => setup(pi, options);
 }
 
-function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
-  const log = options.log ?? (process.env.PI_OPEN_ARTIFACT_DEBUG ? (line: string) => process.stderr.write(`${line}\n`) : () => undefined);
-  const skillsDir = options.skillsDir ?? join(openArtifactHome(options.home), 'skills', HARNESS);
+function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
+  // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
+  adoptLegacyEnv();
+  const log = options.log ?? (process.env.PI_OPEN_ARTIFACTS_DEBUG ? (line: string) => process.stderr.write(`${line}\n`) : () => undefined);
+  const skillsDir = options.skillsDir ?? join(openArtifactsHome(options.home), 'skills', HARNESS);
 
   /** The session's context, from `session_start` to `session_shutdown`. */
   let ctx: PiContext | null = null;
@@ -189,23 +194,23 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
     try {
       registerTools(await h.tools());
     } catch (error) {
-      log(`open-artifact tools: ${messageOf(error)}`);
+      log(`open-artifacts tools: ${messageOf(error)}`);
     }
     try {
       const { skill } = await renderSkill(h.client, SKILL);
       if (skill.prompt) prompt = promptSection(skill.prompt);
     } catch (error) {
-      log(`open-artifact prompt: ${messageOf(error)}`);
+      log(`open-artifacts prompt: ${messageOf(error)}`);
     }
     try {
       await h.installSkill({ dir: skillsDir, ...SKILL });
     } catch (error) {
-      log(`open-artifact skill: ${messageOf(error)}`);
+      log(`open-artifacts skill: ${messageOf(error)}`);
     }
     try {
       commands = await h.commands({ command: COMMAND });
     } catch (error) {
-      log(`open-artifact commands: ${messageOf(error)}`);
+      log(`open-artifacts commands: ${messageOf(error)}`);
     }
   };
 
@@ -234,7 +239,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
       if (inbox.length && h.features.includes('inbox.return')) {
         await h.client
           .request('inbox.return', { session: session.session ?? null, workspace: session.workspace ?? null, messages: inbox })
-          .catch((error: unknown) => log(`open-artifact inbox.return: ${messageOf(error)}`));
+          .catch((error: unknown) => log(`open-artifacts inbox.return: ${messageOf(error)}`));
       }
     } catch (error) {
       h.close();
@@ -266,7 +271,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
     // Only a daemon that already runs: the session takes the comments made while it was away, and new ones.
     void readDaemon(options.home)
       .then((state) => (state && !closed ? connect() : null))
-      .catch((error: unknown) => closed || log(`open-artifact connect: ${messageOf(error)}`));
+      .catch((error: unknown) => closed || log(`open-artifacts connect: ${messageOf(error)}`));
   });
 
   pi.on('session_shutdown', () => {
@@ -285,7 +290,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
       if (harness?.connected) await harness.installSkill({ dir: skillsDir, ...SKILL });
       else await installSkill(null, { dir: skillsDir, ...SKILL });
     } catch (error) {
-      log(`open-artifact skill: ${messageOf(error)}`);
+      log(`open-artifacts skill: ${messageOf(error)}`);
     }
     return { skillPaths: [skillsDir] };
   });
@@ -304,7 +309,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
   const onceConnected = (what: string, work: (h: Harness) => Promise<unknown>): void => {
     void pending
       ?.then(work, () => undefined)
-      .catch((error: unknown) => closed || log(`open-artifact ${what}: ${messageOf(error)}`));
+      .catch((error: unknown) => closed || log(`open-artifacts ${what}: ${messageOf(error)}`));
   };
 
   const status = (state: 'running' | 'idle'): void => {
@@ -324,7 +329,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactPiOptions): void {
   });
 
   pi.registerCommand(COMMAND, {
-    description: 'Make an Open Artifact: /open-artifact <type> <what to make>',
+    description: 'Make an Open Artifacts: /open-artifacts <type> <what to make>',
     getArgumentCompletions: (prefix) => {
       const items: PiCompletion[] = commands
         .map((entry) => ({ value: argumentOf(entry), label: entry.type, description: entry.title }))

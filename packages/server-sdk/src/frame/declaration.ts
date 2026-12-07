@@ -5,7 +5,7 @@
  * `var key = "<type key>"; var capabilities = {...}; var monitoring = {...};`
  * in some order (a type may leave capabilities out). Only that block is read:
  * it ends at the next line comment (`declarationSource` in the protocol, which
- * `open-artifact types check` reads too). It is read as literal data
+ * `open-artifacts types check` reads too). It is read as literal data
  * (`parseLiteralDeclarations`), never run: nothing from a type folder is
  * evaluated in Node, so an installed type's page is read the same way as a
  * built-in one's.
@@ -13,10 +13,10 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { declarationSource, parseLiteralDeclarations, type CapabilityDecl } from '@open-artifact/protocol';
+import { declarationSource, parseLiteralDeclarations, type CapabilityDecl } from '@openartifactsai/protocol';
 
-export { DECLARATION_LINE } from '@open-artifact/protocol';
-export type { CapabilityDecl } from '@open-artifact/protocol';
+export { DECLARATION_LINE } from '@openartifactsai/protocol';
+export type { CapabilityDecl } from '@openartifactsai/protocol';
 
 export interface Declaration {
   /** The type key, when the block names one. */

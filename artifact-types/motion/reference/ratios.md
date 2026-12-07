@@ -151,7 +151,7 @@ TikTok: vertical). The first batch already lists the rest in `"ratios"`. Each sc
 time it is planned, the ratios module follows straight after the kit, and scenes use `W.byRatio` for their pixel
 values. The own shape gets the look of look.md. Each other shape is then checked once, and again after a mend, over
 and above look.md's three looks: by `snapshot` while the page is showing that shape (the view context names the shape
-on show, as `"ratio": "9:16"`; none means the own shape), by `open-artifact stills --ratio 9:16` (with `--version
+on show, as `"ratio": "9:16"`; none means the own shape), by `open-artifacts stills --ratio 9:16` (with `--version
 <id>` for another version), or else scene by scene in thought against the numbers above.
 
 ## A shape added to a finished film

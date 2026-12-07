@@ -98,7 +98,7 @@ editorSuite({
       const groupKey = '~e5~93~81~e7~89~8c~20A';
       const cli = await ctx.cli.json(['upload', root, file, '--group', group]);
       assert.equal(cli.indexPath[1], groupKey);
-      const action = await fetch(new URL('/__open-artifact/actions/upload', url), {
+      const action = await fetch(new URL('/__open-artifacts/actions/upload', url), {
         method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
         body: JSON.stringify({ root, args: { group, file } }),
       });
@@ -129,17 +129,17 @@ editorSuite({
       const workspace = tmpDir('ds-frame');
       const root = path.join(workspace, 'system');
       copyFixture('design-system', root);
-      const previous = process.env.OPEN_ARTIFACT_HOME;
-      process.env.OPEN_ARTIFACT_HOME = path.join(workspace, 'daemon');
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
       t.after(() => {
-        if (previous === undefined) delete process.env.OPEN_ARTIFACT_HOME;
-        else process.env.OPEN_ARTIFACT_HOME = previous;
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
       });
       const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
       const browser = await ctx.browser();
       let page;
       try {
-        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifact://type/design-system' }, { harness: 'cli', session: null, workspace });
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
         page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
         const shellButton = "document.querySelector('[data-comments-button] button')";
         assert.ok(await page.evaluate(shellButton + ' !== null'), 'the shell owns the comment button');
@@ -189,17 +189,17 @@ editorSuite({
       const workspace = tmpDir('ds-whole');
       const root = path.join(workspace, 'system');
       copyFixture('design-system', root);
-      const previous = process.env.OPEN_ARTIFACT_HOME;
-      process.env.OPEN_ARTIFACT_HOME = path.join(workspace, 'daemon');
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
       t.after(() => {
-        if (previous === undefined) delete process.env.OPEN_ARTIFACT_HOME;
-        else process.env.OPEN_ARTIFACT_HOME = previous;
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
       });
       const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
       const browser = await ctx.browser();
       let page;
       try {
-        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifact://type/design-system' }, { harness: 'cli', session: null, workspace });
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
         page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
         const shellButton = "document.querySelector('[data-comments-button] button')";
         const inFrame = async (expression) => (await page.evaluateAll(`document.querySelector('.ds-pages') ? (${expression}) : undefined`)).find((value) => value !== undefined && value !== null);
@@ -522,11 +522,11 @@ editorSuite({
       const root = path.join(workspace, 'system');
       copyFixture('design-system', root);
       fs.appendFileSync(path.join(root, README), '\nSee [the guide](https://example.com/guide) first.\n');
-      const previous = process.env.OPEN_ARTIFACT_HOME;
-      process.env.OPEN_ARTIFACT_HOME = path.join(workspace, 'daemon');
+      const previous = process.env.OPEN_ARTIFACTS_HOME;
+      process.env.OPEN_ARTIFACTS_HOME = path.join(workspace, 'daemon');
       t.after(() => {
-        if (previous === undefined) delete process.env.OPEN_ARTIFACT_HOME;
-        else process.env.OPEN_ARTIFACT_HOME = previous;
+        if (previous === undefined) delete process.env.OPEN_ARTIFACTS_HOME;
+        else process.env.OPEN_ARTIFACTS_HOME = previous;
       });
       const daemon = await startDaemon({ port: 0, quiet: true, builtinTypesDir: ctx.work });
       const browser = await ctx.browser();
@@ -534,7 +534,7 @@ editorSuite({
       // The editor runs in the Shell's frame: put the caret at the end of the link there.
       const caretInLink = `(() => { const link = ${readmeLink}; if (!link) return null; const box = link.closest('[role=textbox]'); box.focus(); const range = document.createRange(); range.selectNodeContents(link); range.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(range); return true; })()`;
       try {
-        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifact://type/design-system' }, { harness: 'cli', session: null, workspace });
+        const artifact = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/design-system' }, { harness: 'cli', session: null, workspace });
         page = await browser.load(artifact.view_url, { ready: "document.querySelector('[data-comments-button]')" });
         assert.ok(await page.waitFor(readmeLink, 10000), 'no README link');
         const shellButton = "document.querySelector('[data-comments-button] button')";

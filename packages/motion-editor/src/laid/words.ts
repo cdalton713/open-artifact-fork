@@ -1,4 +1,4 @@
-import type { LaidItem, LaidShape } from '@open-artifact/motion-core';
+import type { LaidItem, LaidShape } from '@openartifactsai/motion-core';
 
 /** Seconds as people read them: up to two decimals, no trailing zeros. */
 export const secs = (value: number): string => `${Math.round(value * 100) / 100} s`;

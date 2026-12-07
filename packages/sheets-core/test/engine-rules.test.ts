@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sheetsEngine } from '@open-artifact/wasm-sheets/node';
-import type { PackedCellBlock } from '@open-artifact/wasm-sheets';
+import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
+import type { PackedCellBlock } from '@openartifactsai/wasm-sheets';
 import {
   EngineClient,
   NEWEST_FORMAT_VERSION,

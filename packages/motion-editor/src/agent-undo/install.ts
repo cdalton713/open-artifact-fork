@@ -4,10 +4,10 @@
  * once a read of the whole store shows nothing newer would be lost.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { FILM_COLLECTIONS, VERSIONS_CUT_AT, missingScenes } from '@open-artifact/motion-core';
-import type { DocumentValue } from '@open-artifact/live-store';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { FILM_COLLECTIONS, VERSIONS_CUT_AT, missingScenes } from '@openartifactsai/motion-core';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import { dropUndo, nextRedo, pushUndo, redo, topUndo, undo, undoneEntry, heldEntry, useUndo } from '../engine/undo.ts';
 import { videoFlags } from '../host/flags.ts';
 import { filmSaveState, filmSource, refuseFilmDocument, storedFilmDocuments, whenFilmWritten, writeStoredFilmDocuments } from '../host/live-film.ts';

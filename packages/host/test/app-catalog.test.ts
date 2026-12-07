@@ -17,7 +17,7 @@ const KEYS = ['k'.repeat(40)];
 const config: { linkMaxRole: 'editor' | 'commenter' | 'viewer'; publicAccess: boolean } = { linkMaxRole: 'editor', publicAccess: true };
 
 test('migration 3, link members and pins', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-catalog3-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-catalog3-'));
   const driver = openSqlite(join(dir, 'host.db'));
   try {
     const catalog = await Catalog.open(driver, { signingKeys: KEYS });
@@ -55,7 +55,7 @@ test('migration 3, link members and pins', async () => {
 });
 
 test("a person's link role (decision 20): only while the link is on and the artifact is not restricted, capped", async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-roles20-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-roles20-'));
   const driver = openSqlite(join(dir, 'host.db'));
   try {
     const catalog = await Catalog.open(driver, { signingKeys: KEYS });

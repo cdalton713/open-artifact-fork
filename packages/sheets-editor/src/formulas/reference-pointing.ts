@@ -1,4 +1,4 @@
-import type { ColumnId, DecimalSignName, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, DecimalSignName, SheetId } from '@openartifactsai/sheets-core';
 import type { CaretInEntryPlaced } from '../editor/entry-boxes.ts';
 import type { GridHit } from '../grid/geometry.ts';
 import type { CaretSpan, FormulaKeyAct } from '../keys/key-acts.ts';

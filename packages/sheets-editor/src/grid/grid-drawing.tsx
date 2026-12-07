@@ -3,7 +3,7 @@ import { Surface } from '../kit/surface.tsx';
 import { Tooltip, TooltipGroup } from '../kit/tooltip.tsx';
 import * as React from 'react';
 import type { ReactNode } from 'react';
-import type { Mark } from '@open-artifact/sheets-core';
+import type { Mark } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import type { LineOfAList } from '../model/cell-values.ts';
 import type { CellPosition } from '../selection/model.ts';

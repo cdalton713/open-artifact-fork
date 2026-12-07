@@ -1,5 +1,5 @@
 import { useCallback, useId, type ReactElement } from 'react';
-import { REFACED_MODULE, getFontRowLabel, readFilmFontSlots, readRefacedSlotValues, recordText, type FontSlot } from '@open-artifact/motion-core';
+import { REFACED_MODULE, getFontRowLabel, readFilmFontSlots, readRefacedSlotValues, recordText, type FontSlot } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { pickFont } from './font-actions.ts';
 import { FontMenu } from './FontMenu.tsx';

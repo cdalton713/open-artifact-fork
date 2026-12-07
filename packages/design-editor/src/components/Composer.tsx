@@ -6,10 +6,10 @@
 
 import { Bot, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, IconButton, isComposingKey } from '@open-artifact/ui';
+import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
 import { useView } from '../state/view.ts';
 import { selectedElements, sendToAgent, useAgent } from '../services/agent.ts';
-import { MOD } from '@open-artifact/editor-kit';
+import { MOD } from '@openartifactsai/editor-kit';
 import { selectionCounts } from '../lib/selection.ts';
 
 /** What the request is about, in words. */

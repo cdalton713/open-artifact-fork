@@ -1,5 +1,5 @@
 /** The words and rows of "Deleted tabs" and its preview of a deleted tab: plain functions, no page state. */
-import type { Block, DocState } from '@open-artifact/docs-core';
+import type { Block, DocState } from '@openartifactsai/docs-core';
 
 /** A deleted tab as the server lists it (`read project`, payload `{kind: 'deleted'}`). */
 export interface DeletedTab {

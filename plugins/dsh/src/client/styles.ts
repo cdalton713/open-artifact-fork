@@ -1,6 +1,6 @@
 /**
  * The plugin's CSS on the app's own design tokens (`--dsw-*`, `--dsh-*`), so it follows the app's theme. The page's own
- * CSS is `@open-artifact/library-page`'s, on neutral tokens (`--oa-page-*`): {@link PAGE_TOKENS} says which of the app's
+ * CSS is `@openartifactsai/library-page`'s, on neutral tokens (`--oa-page-*`): {@link PAGE_TOKENS} says which of the app's
  * tokens each one is. Every class starts with `oa-` (the page) or `oac-` (the chat cards): nothing here reaches the app
  * around them.
  */
@@ -19,6 +19,9 @@ export const PAGE_TOKENS: Readonly<Record<string, string>> = Object.freeze({
   '--oa-page-hover-bg': 'var(--dsw-alias-interactive-bg-hover)',
   '--oa-page-accent': 'var(--dsw-alias-state-business-primary)',
   '--oa-page-danger': 'var(--dsw-alias-state-error-primary)',
+  '--oa-page-success': 'var(--dsw-alias-state-success-primary,#1f8a4c)',
+  // The app's warning colour for words (darker than its warning fill), as the settings view's notes are words.
+  '--oa-page-warning': 'var(--dsw-alias-state-warn-label,#b26b00)',
   '--oa-page-border-strong': 'var(--dsw-alias-border-l1)',
   '--oa-page-border': 'var(--dsw-alias-border-l2)',
   '--oa-page-border-floating': 'var(--dsw-alias-border-l4,rgba(0,0,0,.16))',

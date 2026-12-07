@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
-import { MAX_GUIDES, type BoardEntry, type BoardGuide } from '@open-artifact/design-core';
+import { MAX_GUIDES, type BoardEntry, type BoardGuide } from '@openartifactsai/design-core';
 import { PButton, PIconButton, PInput, PRow, PSection, PSelect } from './fields.tsx';
 
 type Axis = 'stretch' | 'start' | 'center' | 'end';

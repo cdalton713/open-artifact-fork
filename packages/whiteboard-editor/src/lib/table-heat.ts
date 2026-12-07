@@ -4,7 +4,7 @@
  * map toggle shows.
  */
 
-import { defaultTableHeatColor, tableHeatPaint, tableLineHasHeat, tableRowIds, type ColorScheme, type FillColor, type TableAxis, type TableElement, type TableHeat } from '@open-artifact/whiteboard-core';
+import { defaultTableHeatColor, tableHeatPaint, tableLineHasHeat, tableRowIds, type ColorScheme, type FillColor, type TableAxis, type TableElement, type TableHeat } from '@openartifactsai/whiteboard-core';
 
 /** What is said after a cell color or heat map change. */
 export const TABLE_TINT_MESSAGES = {

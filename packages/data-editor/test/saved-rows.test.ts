@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDashboardContent, type Dataset, type DashboardContent } from '@open-artifact/data-core';
-import type { DbCapability, DbChangeEvent, DbDocument, DbWrite, JsonRecord, Viewer } from '@open-artifact/runtime';
+import { parseDashboardContent, type Dataset, type DashboardContent } from '@openartifactsai/data-core';
+import type { DbCapability, DbChangeEvent, DbDocument, DbWrite, JsonRecord, Viewer } from '@openartifactsai/runtime';
 import { createDataEngine, type DataEngine } from '../src/data/engine.ts';
 import { applyFetchPriority } from '../src/data/query-store.ts';
 import { createSavedRowsReader } from '../src/data/saved-rows.ts';
 import { createPageCapabilities, type PageCapabilityHost, type PageDb } from '../src/page/capabilities.ts';
-import { getToolbarKeyTarget } from '@open-artifact/editor-kit';
+import { getToolbarKeyTarget } from '@openartifactsai/editor-kit';
 import { groupSourcesByConnector, hasRefreshAction } from '../src/sources/grouping.ts';
 
 /* ------------------------------------------------------------------ fakes */
@@ -244,7 +244,7 @@ describe('saved rows in the engine', () => {
   });
 });
 
-describe('the page’s openartifact', () => {
+describe('the page’s openartifacts', () => {
   const viewer: Viewer = { id: 'u1', name: 'Ada', role: 'editor' };
   function pageDbWith(db: MemoryDb, canEdit = true, who: Viewer = viewer): { page: Promise<PageDb>; wrote: string[][] } {
     const wrote: string[][] = [];

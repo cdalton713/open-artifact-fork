@@ -19,7 +19,7 @@
  * Pure: unit-tested. `uploads.ts` does the telling, timing and drawing.
  */
 
-import { COORDINATE_LIMIT, ELEMENT_ID_PATTERN, MAX_ELEMENT_SIZE, type Box } from '@open-artifact/whiteboard-core';
+import { COORDINATE_LIMIT, ELEMENT_ID_PATTERN, MAX_ELEMENT_SIZE, type Box } from '@openartifactsai/whiteboard-core';
 
 /** Most placeholders a page tells about (and keeps per page heard). */
 export const MAX_UPLOAD_PLACEHOLDERS = 8;

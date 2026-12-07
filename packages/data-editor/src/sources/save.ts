@@ -13,7 +13,7 @@ import {
   type Parameters,
   type QuerySource,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { maybeDataEngine } from '../data/engine.ts';
 import { isJointEditing, patchSharedSource, sharedSourceContent } from '../drafts/shared-flow.ts';
 import { createMcpToolClient } from '../data/mcp.ts';

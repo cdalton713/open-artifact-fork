@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it, test } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
 import { pageTokenClaims, signPageToken, snapshotTokenClaims, PAGE_TOKEN_TTL_SECONDS } from '../src/core/page-token.ts';
@@ -130,7 +130,7 @@ describe('rooms', () => {
   };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-rooms-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-rooms-'));
     const assets = join(dir, 'assets');
     for (const type of ['whiteboard', 'design']) {
       await mkdir(join(assets, 'editors', type, 'assets'), { recursive: true });
@@ -138,7 +138,7 @@ describe('rooms', () => {
       await writeFile(join(assets, 'editors', type, 'assets', 'index-Ab12Cd34.js'), '/* editor */');
     }
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
 
     // The front server first: its port is in the deployment's origins.
@@ -197,7 +197,7 @@ describe('rooms', () => {
     const page = await rooms.pageFor(board, userOf(ada), 'owner');
     assert.ok(page.pageUrl.startsWith(`http://${hostOf(board.id)}/whiteboard/v1.`), page.pageUrl);
     assert.ok(page.pageUrl.endsWith('/'));
-    assert.equal(page.url, `${page.pageUrl}?open_artifact_shell=${encodeURIComponent(config.appOrigin)}`);
+    assert.equal(page.url, `${page.pageUrl}?open_artifacts_shell=${encodeURIComponent(config.appOrigin)}`);
     assert.ok(page.pageUrl.includes(page.token));
     assert.equal(rooms.isContentHost(hostOf(board.id)), true);
     assert.equal(rooms.isContentHost(`localhost:${port}`), false);
@@ -307,6 +307,30 @@ describe('rooms', () => {
     assert.equal(await settled(adaWs.closed!), false);
     assert.equal(await settled(camWs.closed!, 50), false);
     for (const ws of [camWs, adaWs]) ws.socket!.destroy();
+  });
+
+  it('refreshMany drops the connections whose role moved, reading nothing for artifacts nobody has open', async () => {
+    const gil = await catalog.createUser({ name: 'Gil' });
+    await catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: gil.id, role: 'editor', createdBy: ada.id });
+    const fresh = (await catalog.getArtifact(board.id))!;
+    const ws = await socketTo(port, `${await pathFor(fresh, userOf(gil), 'editor')}_api/events?client=${randomBytes(4).toString('hex')}`, { host: hostOf(board.id), origin: config.appOrigin });
+    assert.equal(ws.status, 101);
+    // Many ids, most of them of artifacts that do not exist or that nobody opened: no catalog read for those.
+    const unopened = Array.from({ length: 200 }, (_, i) => `art_nobody${String(i).padStart(4, '0')}`);
+    const getArtifact = catalog.getArtifact.bind(catalog);
+    const read: string[] = [];
+    catalog.getArtifact = async (id: string) => (read.push(id), getArtifact(id));
+    try {
+      await rooms.refreshMany([...unopened, board.id, board.id]);
+      assert.equal(await settled(ws.closed!), false, 'nothing changed: nobody drops');
+      assert.deepEqual(read.filter((id) => id.startsWith('art_nobody')), []);
+      await catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: gil.id, role: 'viewer', createdBy: ada.id });
+      await rooms.refreshMany([...unopened, board.id]);
+      assert.equal(await settled(ws.closed!, 2000), true, 'Gil, now a viewer, drops');
+      assert.deepEqual(read.filter((id) => id.startsWith('art_nobody')), []);
+    } finally {
+      catalog.getArtifact = getArtifact;
+    }
   });
 
   it("keeps two owners apart: each artifact's owner name and agent", async () => {
@@ -463,14 +487,14 @@ describe('rooms', () => {
 
   it('sends a top-level visit to the app Shell, and serves editor assets for keeps', async () => {
     const path = await pathFor(board, userOf(eve), 'editor');
-    const visit = await at(board.id, 'GET', `${path}?open_artifact_shell=${encodeURIComponent(config.appOrigin)}`, { 'sec-fetch-dest': 'document' });
+    const visit = await at(board.id, 'GET', `${path}?open_artifacts_shell=${encodeURIComponent(config.appOrigin)}`, { 'sec-fetch-dest': 'document' });
     assert.equal(visit.status, 302);
     assert.equal(visit.headers.location, `${config.appOrigin}/a/${board.id}`);
     assert.equal(visit.headers['referrer-policy'], 'same-origin');
-    const framed = await at(board.id, 'GET', `${path}?open_artifact_shell=${encodeURIComponent(config.appOrigin)}`, { 'sec-fetch-dest': 'iframe' });
+    const framed = await at(board.id, 'GET', `${path}?open_artifacts_shell=${encodeURIComponent(config.appOrigin)}`, { 'sec-fetch-dest': 'iframe' });
     assert.equal(framed.status, 200);
-    assert.match(framed.body, /\/_open-artifact\/editors\/whiteboard\/assets\/index-Ab12Cd34\.js/);
-    const asset = await at(board.id, 'GET', '/_open-artifact/editors/whiteboard/assets/index-Ab12Cd34.js');
+    assert.match(framed.body, /\/_open-artifacts\/editors\/whiteboard\/assets\/index-Ab12Cd34\.js/);
+    const asset = await at(board.id, 'GET', '/_open-artifacts/editors/whiteboard/assets/index-Ab12Cd34.js');
     assert.equal(asset.status, 200);
     assert.equal(asset.headers['cache-control'], 'public, max-age=31536000, immutable');
     assert.equal((await at(board.id, 'GET', `${path}support.js`)).status, 200);
@@ -603,7 +627,7 @@ describe('rooms', () => {
 });
 
 test('OA_ASSETS_DIR must hold built editors; the message says to build', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-assets-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-assets-'));
   try {
     assert.throws(() => parseNodeEnv({ OA_ASSETS_DIR: dir }), /OA_ASSETS_DIR: .*no editors\//);
     await mkdir(join(dir, 'editors'));

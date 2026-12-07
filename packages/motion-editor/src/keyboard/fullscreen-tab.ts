@@ -4,7 +4,7 @@
  * the control before the one focus last left (or the last one).
  */
 
-import { tabbableElements } from '@open-artifact/ui';
+import { tabbableElements } from '@openartifactsai/ui';
 import { useUi } from '../stores/ui.ts';
 import { wrappedTabTarget } from './tab-wrap.ts';
 

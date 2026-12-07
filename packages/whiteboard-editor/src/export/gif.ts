@@ -29,7 +29,7 @@ export async function exportBoardGif(input: BoardGifInput): Promise<BoardGif> {
   const frame = exportFrameFor(input.elements, input.measures, input.maxPx ?? FLOW_GIF_MAX_PX);
   if (!frame) throw new Error('The board is empty.');
   const [{ openGifSession }, assets] = await Promise.all([
-    import('@open-artifact/wasm-motion'),
+    import('@openartifactsai/wasm-motion'),
     loadPictureAssets(input.elements, drawnImagePen(input.scheme), input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks),
   ]);
   const session = openGifSession({ width: frame.width, height: frame.height, repeat: 0 });

@@ -71,16 +71,16 @@ test('over http the cookies drop __Host- and Secure; over https they keep them',
 });
 
 test('a host on a private network may generate its signing key; one on a public name may not', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-keys-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-keys-'));
   const lan = await withSigningKeys({ OA_APP_ORIGIN: 'http://192.168.1.20:4900' }, dir);
   assert.ok(lan.OA_SIGNING_KEYS && lan.OA_SIGNING_KEYS.length >= 32);
   assert.ok(JSON.parse(await readFile(join(dir, 'keys.json'), 'utf8')).signingKeys);
-  const web = await withSigningKeys({ OA_APP_ORIGIN: 'https://oa.example.com' }, await mkdtemp(join(tmpdir(), 'open-artifact-host-keys-')));
+  const web = await withSigningKeys({ OA_APP_ORIGIN: 'https://oa.example.com' }, await mkdtemp(join(tmpdir(), 'open-artifacts-host-keys-')));
   assert.equal(web.OA_SIGNING_KEYS, undefined);
 });
 
 test('a refused configuration generates no signing key: nothing is written until the settings are valid', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-keys-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-keys-'));
   // Both origins on one site without OA_CONTENT_SAME_SITE: refused, so no keys.json.
   const refused = { OA_APP_ORIGIN: 'http://192.168.1.20.nip.io:4900', OA_CONTENT_ORIGIN: 'http://{id}.192.168.1.20.nip.io:4900' };
   assert.throws(() => parseConfig({ OA_SIGNING_KEYS: KEY, ...refused }), ConfigError);

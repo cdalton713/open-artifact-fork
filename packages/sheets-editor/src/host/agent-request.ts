@@ -1,7 +1,7 @@
 /** What the page puts in the chat with the agent, as the request the agent capability sends (pure). */
 
-import type { AgentRequest, SelectionSnapshot } from '@open-artifact/runtime';
-import { selectionSnapshotOf } from '@open-artifact/editor-kit';
+import type { AgentRequest, SelectionSnapshot } from '@openartifactsai/runtime';
+import { selectionSnapshotOf } from '@openartifactsai/editor-kit';
 import { isNonNullObject } from '../utils/objects.ts';
 
 /** As the type server takes (its `MAX_REQUEST_TEXT`): room for words within the Ask limit and what the page puts before them. */

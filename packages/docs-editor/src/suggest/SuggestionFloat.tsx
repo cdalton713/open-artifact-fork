@@ -2,7 +2,7 @@
  * Where the text leaves no room for the cards and no margin is drawn: the looked-at suggestion's card floats at the foot of the page, and
  * with none looked at, a button that counts the open suggestions and goes to the first.
  */
-import { ChromeButton } from '@open-artifact/editor-kit/react';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { ListChecks } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { setDocs, useDocs } from '../app/store.ts';
@@ -24,7 +24,7 @@ export function SuggestionFloat(): ReactNode {
   const index = active ? cards.findIndex(card => card.id === active) : -1;
   const card = index >= 0 ? cards[index]! : null;
   return (
-    <div className="pointer-events-none absolute bottom-4 right-4 z-30 flex w-[min(320px,calc(100%-2rem))] justify-end" data-suggest-float="">
+    <div className="pointer-events-none absolute bottom-[calc(1rem+var(--doc-foot,0px))] right-4 z-30 flex w-[min(320px,calc(100%-2rem))] justify-end" data-suggest-float="">
       {card ? (
         <SuggestionCardView card={card} tab={tab} index={index} total={cards.length} selected floating className="w-full" onClose={() => setDocs({ focusedSuggestion: null })} />
       ) : (

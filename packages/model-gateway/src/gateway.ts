@@ -34,7 +34,7 @@ import {
   type SampleUsageRecord,
   type SampleWireOptions,
   type TierModels,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { sampleCacheKey, SampleCache, SharedRun } from './cache.ts';
 import { cancelled, SampleFailure, toSampleFailure } from './failure.ts';
 import { framingPrompt } from './framing.ts';

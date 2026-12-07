@@ -19,7 +19,7 @@ import {
   type NestedTextBlock,
   type NestedTextList,
   type TextProfile,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { boardLinkTarget } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
 import { hangStyle, type PaperFont } from './style.ts';

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Pause, RotateCcw } from 'lucide-react';
-import { ChromeButton, ToolButton } from '@open-artifact/editor-kit/react';
-import { Section, cn, isComposingKey } from '@open-artifact/ui';
-import type { EditableWord, EditableWordGroup } from '@open-artifact/motion-core';
+import { ChromeButton, ToolButton } from '@openartifactsai/editor-kit/react';
+import { Section, cn, isComposingKey } from '@openartifactsai/ui';
+import type { EditableWord, EditableWordGroup } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
 import { pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';

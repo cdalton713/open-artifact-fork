@@ -4,7 +4,7 @@
  * snapshots are taken in. No DOM here, so it is unit-tested directly.
  */
 
-import type { DeckFace, Slide } from '@open-artifact/slides-core';
+import type { DeckFace, Slide } from '@openartifactsai/slides-core';
 
 /** A rectangle in screen px. */
 export interface Rect {

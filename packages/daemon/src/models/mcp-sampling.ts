@@ -5,7 +5,7 @@
  * The daemon's MCP endpoint answers POSTs with JSON, so a request from the daemon to the client needs the client's
  * own stream: a client that declared `sampling` is given its own `Mcp-Session-Id` in the `initialize` answer, opens
  * `GET /mcp` with it (`Accept: text/event-stream`), and the daemon writes its requests there as SSE `message` events.
- * The client POSTs its answers (JSON-RPC responses) with the same session id. `open-artifact mcp` does this for the
+ * The client POSTs its answers (JSON-RPC responses) with the same session id. `open-artifacts mcp` does this for the
  * stdio client it bridges; a client that speaks HTTP MCP itself does it as the Streamable HTTP transport says.
  *
  * A client is asked only while its stream is open. A stream that closes fails the rounds it had pending
@@ -14,7 +14,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
-import { readSse, type McpMessage, type McpReply } from '@open-artifact/protocol';
+import { readSse, type McpMessage, type McpReply } from '@openartifactsai/protocol';
 import { mcpIdentity, type McpSampler } from './harness-sources.ts';
 
 /** How long a session without a stream is kept for its client to open one again, ms. */
@@ -226,7 +226,7 @@ export class McpSampling {
 
 // ---- the bridge's side -------------------------------------------------------------------------------------------
 
-/** What {@link relaySamplingStream} needs from `open-artifact mcp`. */
+/** What {@link relaySamplingStream} needs from `open-artifacts mcp`. */
 export interface SamplingRelay {
   /** The daemon's address and headers now (token, harness, session id), or null while no daemon runs. */
   target(): Promise<{ url: string; headers: Record<string, string> } | null>;

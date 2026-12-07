@@ -8,7 +8,7 @@ import { held, tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TOOL_ACTION_KINDS, taskMessage, wakeMessage, type SessionRef, type ToolCallResult, type WakePayload } from '@open-artifact/protocol';
+import { TOOL_ACTION_KINDS, taskMessage, wakeMessage, type SessionRef, type ToolCallResult, type WakePayload } from '@openartifactsai/protocol';
 import { Inbox } from '../src/inbox.ts';
 import { Ownership, handOver, type OwnershipHub } from '../src/ownership.ts';
 import { ArtifactStore, sessionKeyOf } from '../src/store.ts';
@@ -58,7 +58,7 @@ test('wake: a drafted answer is delivered, nothing waits in the inbox; the route
   const owner: SessionRef = { harness: 'myide', session: 'chat-1', workspace: null };
   const sent: WakePayload[] = [];
   const { store, inbox, wake } = router({ deliver: async (_ref, payload) => (sent.push(payload), { status: 'drafted' }) });
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 'd'), type: 'design', owner, title: 'Drafted' });
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 'd'), type: 'design', owner, title: 'Drafted' });
   const { id: asked, ...result } = await held(wake.ask(record.id, 'Shorter'));
   assert.deepEqual(result, { via: 'live', status: 'drafted' });
   // The request's id comes with the answer, and it is the one the adapter was handed.
@@ -82,7 +82,7 @@ test('hand-off: an answer naming another session of the harness makes it the own
   const { store, wake, logs } = router({
     deliver: async (ref) => (targets.push(ref.session!), ref.session === 'thread-7' ? { status: 'delivered', session: 'coordinator' } : 'delivered'),
   });
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 'h'), type: 'design', owner, title: 'Handed' });
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 'h'), type: 'design', owner, title: 'Handed' });
   const first = await held(wake.ask(record.id, 'One'));
   assert.equal(first.session, 'coordinator');
   assert.deepEqual(store.get(record.id)!.owner, { harness: 'myide', session: 'coordinator', workspace: '/w' });
@@ -104,11 +104,11 @@ function hub(over: Partial<OwnershipHub> = {}): OwnershipHub {
 function ownership(h: OwnershipHub): { store: ArtifactStore; own: Ownership; make: (owner: SessionRef) => string } {
   const store = new ArtifactStore();
   const own = new Ownership({ store, hub: () => h, log: () => undefined });
-  const make = (owner: SessionRef): string => store.create({ root: join(tempDir('open-artifact-root-'), 'o'), type: 'design', owner, title: 'Owned' }).id;
+  const make = (owner: SessionRef): string => store.create({ root: join(tempDir('open-artifacts-root-'), 'o'), type: 'design', owner, title: 'Owned' }).id;
   return { store, own, make };
 }
 
-const WS = tempDir('open-artifact-ws-');
+const WS = tempDir('open-artifacts-ws-');
 const OWNER: SessionRef = { harness: 'claude-code', session: 'old', workspace: WS };
 const WRITER: SessionRef = { harness: 'claude-code', session: 'new', workspace: WS };
 
@@ -148,13 +148,13 @@ test('ownership: never across harnesses or workspaces; an unowned artifact goes 
   const codex: SessionRef = { harness: 'codex', session: 'new', workspace: WS };
   assert.equal(own.wrote(other, codex).moved, false);
   assert.deepEqual(store.get(other)!.owner, OWNER);
-  const elsewhere: SessionRef = { harness: 'claude-code', session: 'new', workspace: tempDir('open-artifact-ws2-') };
+  const elsewhere: SessionRef = { harness: 'claude-code', session: 'new', workspace: tempDir('open-artifacts-ws2-') };
   assert.equal(own.wrote(make(OWNER), elsewhere).moved, false);
   // No workspace known on either side: not the same workspace.
   assert.equal(own.wrote(make({ ...OWNER, workspace: null }), { ...WRITER, workspace: null }).moved, false);
-  const unowned = store.create({ root: join(tempDir('open-artifact-root-'), 'u'), type: 'design', title: 'Nobody' }).id;
+  const unowned = store.create({ root: join(tempDir('open-artifacts-root-'), 'u'), type: 'design', title: 'Nobody' }).id;
   // Not a caller with no session id (the home page, a command line run by hand).
-  assert.deepEqual(own.wrote(unowned, { harness: 'open-artifact-home', session: null, workspace: WS }), { moved: false, note: null });
+  assert.deepEqual(own.wrote(unowned, { harness: 'open-artifacts-home', session: null, workspace: WS }), { moved: false, note: null });
   assert.deepEqual(own.wrote(unowned, { harness: 'cli', session: null, workspace: WS }), { moved: false, note: null });
   assert.equal(store.get(unowned)!.owner ?? null, null);
   // A session: it owns it now, whatever its harness.
@@ -177,8 +177,8 @@ test('ownership: only writes count, through the single call in Tools', async () 
     log: () => undefined,
     ownership: own,
   } as unknown as ToolsOptions);
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 't'), type: 'design', owner: OWNER, title: 'Tools' });
-  const url = `open-artifact://artifact/${record.id}`;
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 't'), type: 'design', owner: OWNER, title: 'Tools' });
+  const url = `open-artifacts://artifact/${record.id}`;
   const written: ToolCallResult = await tools.call('Artifact', { action: 'publish', url, files: { 'a.txt': 'a' } }, WRITER);
   assert.equal(written.error, undefined, JSON.stringify(written.error));
   assert.ok(written.notes?.some((n) => /belongs to another session/.test(n)));
@@ -227,8 +227,8 @@ test('ownership: a write action (Artifact call) counts; a read action does not',
   const store = new ArtifactStore();
   const own = new Ownership({ store, hub: () => hub(), log: () => undefined });
   const tools = toolsWith(own, store);
-  const record = store.create({ root: join(tempDir('open-artifact-root-'), 's'), type: 'sheet', owner: OWNER, title: 'Sheet' });
-  const url = `open-artifact://artifact/${record.id}`;
+  const record = store.create({ root: join(tempDir('open-artifacts-root-'), 's'), type: 'sheet', owner: OWNER, title: 'Sheet' });
+  const url = `open-artifacts://artifact/${record.id}`;
   const read = await tools.call('Artifact', { action: 'call', url, name: 'peek' }, WRITER);
   assert.equal(read.error, undefined, JSON.stringify(read.error));
   assert.deepEqual(store.get(record.id)!.owner, OWNER, 'a read moves nothing');
@@ -244,7 +244,7 @@ test('ownership: files an adapter saw the agent write (agent.wrote) count; the l
   const tools = toolsWith(own, store);
   const root = join(WS, 'deck');
   const record = store.create({ root, type: 'slides', owner: OWNER, title: 'Deck' });
-  assert.deepEqual(tools.agentWrote(WRITER, ['deck/slides/01.html']).artifacts, [`open-artifact://artifact/${record.id}`]);
+  assert.deepEqual(tools.agentWrote(WRITER, ['deck/slides/01.html']).artifacts, [`open-artifacts://artifact/${record.id}`]);
   assert.deepEqual(store.get(record.id)!.owner, OWNER, 'the owner is live: it keeps it');
   const next = await tools.call('Artifact', { action: 'list' }, WRITER);
   assert.ok(next.notes?.some((n) => n.includes(record.id) && /belongs to another session.*adopt/.test(n)), JSON.stringify(next.notes));

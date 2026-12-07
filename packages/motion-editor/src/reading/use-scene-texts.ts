@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { parseHandTitles } from '@open-artifact/motion-core';
+import { parseHandTitles } from '@openartifactsai/motion-core';
 import { filmCaptions } from '../captions/scene-captions.ts';
 import { useFilmDocuments } from '../clips/scene-clip.ts';
 import { selectDuration, selectParts, selectSceneReports, useFilm } from '../stores/film.ts';

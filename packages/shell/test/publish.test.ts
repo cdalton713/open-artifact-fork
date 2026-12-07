@@ -127,7 +127,7 @@ describe('failures in plain words', () => {
     assert.equal(connectFailure(f('invalid_argument', 'http://oa.example: a host must use https (http only for localhost).'), host).key, 'pubHostNotHttps');
     assert.equal(connectFailure(f('invalid_argument', 'A remote name is letters, digits, - and _ (at most 32), like work.'), host).key, 'pubNameInvalid');
     assert.equal(connectFailure(f('conflict', 'The remote work is https://other.example.', 409), host).key, 'pubNameTaken');
-    assert.equal(connectFailure(f('server_failed', 'https://oa.example answered link.device without a code: is it an Open Artifact host?', 502), host).key, 'pubConnectNotHost');
+    assert.equal(connectFailure(f('server_failed', 'https://oa.example answered link.device without a code: is it an Open Artifacts host?', 502), host).key, 'pubConnectNotHost');
     assert.equal(connectFailure(f('not_found', 'No sign-in to work is under way.', 404), host).key, 'pubConnectExpired');
     assert.equal(connectFailure(f('connect_failed', 'fetch failed', 0), host).key, 'pubNoDaemon');
     assert.deepEqual(connectFailure(f('weird', 'boom'), host), { key: 'pubConnectFailed', vars: { error: 'boom' } });
@@ -180,13 +180,13 @@ describe('the publishing routes', () => {
     await api.publish('art_1', 'work');
     await api.unpublish('art_1');
     assert.deepEqual(calls, [
-      { url: '/api/open-artifact.remotes', method: 'GET', body: undefined },
+      { url: '/api/open-artifacts.remotes', method: 'GET', body: undefined },
       // The panel shows the approval link itself: the daemon opens no browser window.
-      { url: '/api/open-artifact.remotes.add', method: 'POST', body: { name: 'work', host: 'https://oa.example', browse: false } },
-      { url: '/api/open-artifact.remotes.add.wait', method: 'POST', body: { name: 'work', ms: 25000 } },
-      { url: '/api/open-artifact.remotes.add.cancel', method: 'POST', body: { name: 'work' } },
-      { url: '/api/open-artifact.artifacts.publish', method: 'POST', body: { id: 'art_1', remote: 'work' } },
-      { url: '/api/open-artifact.artifacts.unpublish', method: 'POST', body: { id: 'art_1' } },
+      { url: '/api/open-artifacts.remotes.add', method: 'POST', body: { name: 'work', host: 'https://oa.example', browse: false } },
+      { url: '/api/open-artifacts.remotes.add.wait', method: 'POST', body: { name: 'work', ms: 25000 } },
+      { url: '/api/open-artifacts.remotes.add.cancel', method: 'POST', body: { name: 'work' } },
+      { url: '/api/open-artifacts.artifacts.publish', method: 'POST', body: { id: 'art_1', remote: 'work' } },
+      { url: '/api/open-artifacts.artifacts.unpublish', method: 'POST', body: { id: 'art_1' } },
     ]);
   });
 });

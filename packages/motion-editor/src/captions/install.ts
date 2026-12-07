@@ -1,7 +1,7 @@
 /** Captions of video scenes: their row on the timeline, the item in a scene's menu, and the caption changed on the picture. */
 
 import { createElement } from 'react';
-import { TIMELINE_SETTINGS } from '@open-artifact/motion-core';
+import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { filmSource } from '../host/live-film.ts';
 import { registerStageOverlay } from '../player/overlays.ts';
 import { useFilm } from '../stores/film.ts';

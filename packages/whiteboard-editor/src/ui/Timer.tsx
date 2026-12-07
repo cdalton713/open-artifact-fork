@@ -16,7 +16,7 @@
  */
 
 import { Minus, Play, Plus, RotateCcw, Timer as TimerIcon } from 'lucide-react';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useEffect, useReducer, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent } from 'react';
 import {
   DEFAULT_TIMER,
@@ -37,7 +37,7 @@ import {
   withTimerContent,
   type TimerAction,
   type TimerFields,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { startStickerParty, warmStickerParty } from '../lib/sticker-party.ts';
 import { scheduleAtDeadline, useTimerChime } from '../services/chime.ts';
 import { maybeSession } from '../services/session.ts';

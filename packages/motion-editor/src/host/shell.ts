@@ -4,7 +4,7 @@
  * Shell every call is a no-op.
  */
 
-import { createShellBridge } from '@open-artifact/editor-kit';
+import { createShellBridge } from '@openartifactsai/editor-kit';
 import { maybeSession } from './session.ts';
 
 export const { useShellDraws, setShellReport, onShellCommand, startShell } = createShellBridge(() => maybeSession()?.shell);

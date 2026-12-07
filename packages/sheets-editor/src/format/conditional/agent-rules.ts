@@ -46,7 +46,7 @@ import { areasOfRuleRanges } from './descriptions.ts';
 import { isInSpan } from '../../grid/geometry.ts';
 import { NUMBER_OPERAND_FIELDS, numberConditionOperand } from './editor-view.ts';
 import { closeSidePane } from '../../chips/dropdowns.ts';
-import type { ColumnId, ConditionalFormatAsIf, Matches, RangeCorners, RuleInIds, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, ConditionalFormatAsIf, Matches, RangeCorners, RuleInIds, SheetId } from '@openartifactsai/sheets-core';
 import type { PagePoint } from '../../comments/page-comments.ts';
 import type { CellId, WorkbookReads } from '../../model/workbook.ts';
 import type { PageState } from '../../state/initial-state.ts';

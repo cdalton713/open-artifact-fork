@@ -1,5 +1,5 @@
-// Bundles the app's main process (src/start.ts) into out/main.mjs (the workspace packages it uses, @open-artifact/harness-kit,
-// @open-artifact/protocol and @open-artifact/library-page/library, are compiled in from their TypeScript sources;
+// Bundles the app's main process (src/start.ts) into out/main.mjs (the workspace packages it uses, @openartifactsai/harness-kit,
+// @openartifactsai/protocol and @openartifactsai/library-page/library, are compiled in from their TypeScript sources;
 // `electron` is left to Electron), bundles the sandbox preloads beside it, builds the window's page into out/renderer/
 // (a React app: renderer/src/main.tsx → app.js, the look it starts in: theme.ts → theme.js, the home page's CSS →
 // page.css, the window's own → app.css, the Tailwind utilities of the UI kit's components it uses → ui.css, and
@@ -88,7 +88,7 @@ buildSync({
 });
 writeFileSync(
   join(out, 'renderer', 'page.css'),
-  `/* @open-artifact/library-page PAGE_CSS and UPDATE_CSS, written by build.ts */\n${PAGE_CSS.trim()}\n${UPDATE_CSS.trim()}\n`,
+  `/* @openartifactsai/library-page PAGE_CSS and UPDATE_CSS, written by build.ts */\n${PAGE_CSS.trim()}\n${UPDATE_CSS.trim()}\n`,
 );
 copyFileSync(join(here, 'renderer', 'src', 'app.css'), join(out, 'renderer', 'app.css'));
 // The release notes the library page shows (src/changelog.ts reads them beside out/main.mjs).

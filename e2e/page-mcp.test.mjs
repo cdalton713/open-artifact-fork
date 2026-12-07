@@ -2,7 +2,7 @@
 // home) whose connectors.json names a stdio MCP server (e2e/fixtures/page-mcp/notes-mcp.mjs), and a page artifact made
 // the way an agent makes one (Artifact publish declaring capabilities.mcp, then e2e/fixtures/page-mcp/index.html).
 //
-// The whole path runs: the page's `openArtifact.use("mcp")`, the inner shell's `/api/frame/mcp/*` routes, frame-host,
+// The whole path runs: the page's `openArtifacts.use("mcp")`, the inner shell's `/api/frame/mcp/*` routes, frame-host,
 // the daemon's Type API, its connectors, the fake server. The person answers the Shell's connector questions with the
 // real mouse. A `host:` server is lent by an agent app connected through the harness kit (`createHarness({ mcp })`).
 //
@@ -88,7 +88,7 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
   const dialogText = page => page.evaluate("document.querySelector('[role=dialog]')?.textContent ?? ''");
 
   async function makeArtifact(title) {
-    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title, capabilities: DECLARED, open: 'never' });
+    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities: DECLARED, open: 'never' });
     await call('Artifact', { action: 'publish', url: made.url, files: { 'index.html': fs.readFileSync(path.join(FIXTURES, 'index.html'), 'utf8') } });
     const id = ctx.daemon.store.require(made.url).id;
     return { ...made, id, view: `${ctx.daemon.origin}/a/${id}` };
@@ -116,13 +116,13 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
     const tmp = tmpDir('page-mcp');
     const workspace = path.join(tmp, 'workspace');
     fs.mkdirSync(workspace, { recursive: true });
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION', 'OPEN_ARTIFACT_CONNECTORS']) delete process.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_CONNECTORS']) delete process.env[name];
     Object.assign(process.env, {
-      OPEN_ARTIFACT_HOME: path.join(tmp, 'home'),
-      OPEN_ARTIFACT_USER_TYPES: path.join(tmp, 'types'),
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+      OPEN_ARTIFACTS_HOME: path.join(tmp, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
     });
-    ctx.home = process.env.OPEN_ARTIFACT_HOME;
+    ctx.home = process.env.OPEN_ARTIFACTS_HOME;
     fs.mkdirSync(ctx.home, { recursive: true });
     fs.writeFileSync(path.join(ctx.home, 'connectors.json'), JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [path.join(FIXTURES, 'notes-mcp.mjs')] } } }));
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
@@ -147,10 +147,10 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
   });
 
   it('publish checks the declaration and names connectors that are not set up', T, async () => {
-    const bad = await ctx.daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title: 'Bad', capabilities: { mcp: { servers: [{ server: 'notes', tools: [] }] } }, open: 'never' }, ctx.caller);
+    const bad = await ctx.daemon.tools.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Bad', capabilities: { mcp: { servers: [{ server: 'notes', tools: [] }] } }, open: 'never' }, ctx.caller);
     assert.equal(bad.error?.code, 'invalid_argument', JSON.stringify(bad));
     assert.match(bad.error.message, /capabilities\.mcp/);
-    const missing = await call('Artifact', { action: 'publish', type_url: 'open-artifact://type/page', title: 'Missing', capabilities: { mcp: { servers: [{ server: 'Notes', tools: ['list_notes'] }] } }, open: 'never' });
+    const missing = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Missing', capabilities: { mcp: { servers: [{ server: 'Notes', tools: ['list_notes'] }] } }, open: 'never' });
     assert.match(JSON.stringify(missing), /Notes is not set up on this computer/);
   });
 
@@ -203,7 +203,7 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
     const listed = await run(page, 'list2', "() => window.mcp.listTools('notes')");
     assert.equal(listed.result.servers[0].authStatus, 'connected');
     assert.equal(listed.result.servers[0].tools.find(t => t.name === 'list_notes').annotations.readOnlyHint, true);
-    assert.equal((await inPage(page, "window.openArtifact.use('permissions').then(p => p.state('mcp:notes'))")), 'granted');
+    assert.equal((await inPage(page, "window.openArtifacts.use('permissions').then(p => p.state('mcp:notes'))")), 'granted');
   });
 
   it('a write is confirmed with its arguments and three choices; denial refuses only that call; a watch of it is approval_required', T, async () => {
@@ -344,7 +344,7 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
     // The question names the app that lends it, and says another app lending the same name is asked about again.
     const lender = await page.evaluate("document.querySelector('[data-mcp-lender]')?.dataset.mcpLender ?? ''");
     assert.ok(lender, 'the lender is named');
-    assert.match(await dialogText(page), new RegExp(`${lender} lends this connector to Open Artifact`));
+    assert.match(await dialogText(page), new RegExp(`${lender} lends this connector to Open Artifacts`));
     await shots(page, '08-host-connect.png');
     await tap(page, q('[data-mcp-allow]'), 'Allow');
     assert.ok(await askShown(page, 'confirm'), 'then the write is confirmed');
@@ -422,7 +422,7 @@ describe('a page uses connectors (mcp)', { skip: skip() }, () => {
     assert.ok(await page.waitFor("!document.querySelector('[data-connector=\"notes\"][data-connector-allowed]')", 5000), 'no longer allowed');
     await page.press('Escape');
     assert.ok(await noDialog(page));
-    assert.equal(await inPage(page, "window.openArtifact.use('permissions').then(p => p.state('mcp:notes'))"), 'prompt');
+    assert.equal(await inPage(page, "window.openArtifacts.use('permissions').then(p => p.state('mcp:notes'))"), 'prompt');
     const n = await go(page, 'after-revoke', "() => window.mcp.callTool('notes', 'list_notes', {})");
     assert.ok(await askShown(page, 'connect'), 'asked again');
     await shots(page, '10-asked-again.png');

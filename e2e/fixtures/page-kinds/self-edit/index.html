@@ -11,7 +11,7 @@
 <script>
   // A page that writes files beside itself and can replace itself.
   (async () => {
-    const self = await window.openArtifact.use('artifact');
+    const self = await window.openArtifacts.use('artifact');
     window.note = {
       self,
       save: (text, ifMatch) => self.publish({ 'notes/today.txt': text }, ifMatch ? { ifMatch } : undefined),

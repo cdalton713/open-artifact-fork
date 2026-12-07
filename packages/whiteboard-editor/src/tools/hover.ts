@@ -13,7 +13,7 @@
  */
 
 import { create } from 'zustand';
-import { elementBounds, hitSlop, isElementLocked, type Box, type ElementId } from '@open-artifact/whiteboard-core';
+import { elementBounds, hitSlop, isElementLocked, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { canEditBoard } from '../services/actions.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';

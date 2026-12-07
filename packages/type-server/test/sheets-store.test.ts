@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, describe, it } from 'node:test';
-import { type Engine, engineOf, isObject, type Json, type JsonObject, type SheetFrame } from '@open-artifact/sheets-core';
-import { sheetsEngine } from '@open-artifact/wasm-sheets/node';
-import { EARLIER_STOCK_CHART_PROGRAMS, STOCK_CHART_PROGRAMS } from '@open-artifact/sheets-core/stock-charts';
+import { type Engine, engineOf, isObject, type Json, type JsonObject, type SheetFrame } from '@openartifactsai/sheets-core';
+import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
+import { EARLIER_STOCK_CHART_PROGRAMS, STOCK_CHART_PROGRAMS } from '@openartifactsai/sheets-core/stock-charts';
 import { runSheetsCommand } from '../src/sheets/cli.ts';
 import { EDITS_FILE, readEdits, SHEET_DIR, SheetStore, type Viewer } from '../src/sheets/store.ts';
 

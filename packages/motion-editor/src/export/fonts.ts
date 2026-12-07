@@ -16,8 +16,8 @@ import {
   type Film,
   type FontLicenceNotice as CoreLicenceNotice,
   type StoredFontFamily,
-} from '@open-artifact/motion-core';
-import type { FontLicenceNotice, SourceFont } from '@open-artifact/motion-export';
+} from '@openartifactsai/motion-core';
+import type { FontLicenceNotice, SourceFont } from '@openartifactsai/motion-export';
 import type { FilmRecords } from '../engine/records.ts';
 import { assetBytes } from '../host/assets.ts';
 

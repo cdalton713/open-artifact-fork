@@ -9,7 +9,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { errorResponse, httpError, type BaseCtx, type Handler } from '../core/http.ts';
 
 /** Default request body cap: 25 MiB (the type server's upload limit). */
@@ -51,7 +51,7 @@ export function toRequest(req: IncomingMessage, origin: string, options: { maxBo
   return new Request(url, init);
 }
 
-function tooLarge(maxBytes: number): OpenArtifactError {
+function tooLarge(maxBytes: number): OpenArtifactsError {
   return httpError('too_large', `The request body is larger than ${maxBytes} bytes.`);
 }
 

@@ -1,7 +1,7 @@
 /** The bar on a code block: its language, Show / Hide source on a live block, and Copy code. */
-import { announce } from '@open-artifact/editor-kit';
-import { ChromeButton, Tip } from '@open-artifact/editor-kit/react';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { ChromeButton, Tip } from '@openartifactsai/editor-kit/react';
+import { toast } from '@openartifactsai/ui';
 import { Check, Copy } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';

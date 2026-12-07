@@ -7,7 +7,7 @@
  */
 
 import { useLayoutEffect } from 'react';
-import { relativeLuminance, toRgba, type Rgba } from '@open-artifact/ui';
+import { relativeLuminance, toRgba, type Rgba } from '@openartifactsai/ui';
 import { MARK_SOURCE_ATTRIBUTE, getMarkedSourceIds } from '../page/sources.ts';
 import { LINED_RULE_ATTRIBUTE } from './pieces.ts';
 import { BULK_SOURCE_ATTRIBUTE } from './SourceMarksLayer.tsx';

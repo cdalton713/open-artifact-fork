@@ -26,7 +26,7 @@ import {
   type BoardContent,
   type ElementId,
   type TableAxis,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { screenToBoard, type Point } from '../lib/camera.ts';

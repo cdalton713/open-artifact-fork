@@ -45,7 +45,7 @@ import { namedViewsOfOwnFilter } from './named-view-model.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer } from '../state/controller.ts';
-import type { CellAt, ColumnId, Filter, SheetId, SortDirection } from '@open-artifact/sheets-core';
+import type { CellAt, ColumnId, Filter, SheetId, SortDirection } from '@openartifactsai/sheets-core';
 import type { CellId } from '../model/workbook.ts';
 import type {
   AgentForRowsAsk,

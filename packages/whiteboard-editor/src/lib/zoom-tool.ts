@@ -4,7 +4,7 @@
  * box zooms to show that box.
  */
 
-import { shortcutLetter } from '@open-artifact/ui/keys';
+import { shortcutLetter } from '@openartifactsai/ui/keys';
 import { nextZoomStep, type Rect } from './camera.ts';
 
 /** Zooms a click passes over, so each click makes a clear difference. */

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assetGroupKey, assetKey, isAssetGroupName, normalizeSystemIndex, pathProblem } from '@open-artifact/design-system-core';
+import { assetGroupKey, assetKey, isAssetGroupName, normalizeSystemIndex, pathProblem } from '@openartifactsai/design-system-core';
 import type { StoredBlob } from './store.ts';
 
 export function systemUploadLimit(name: string, mime: string): number {

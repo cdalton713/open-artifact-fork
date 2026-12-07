@@ -1,4 +1,4 @@
-import type { Border, BorderStyle, Hue, VerticalAlignment } from '@open-artifact/sheets-core';
+import type { Border, BorderStyle, Hue, VerticalAlignment } from '@openartifactsai/sheets-core';
 import { strongerBorder, borderPaint, borderStyleWidth } from '../grid/borders.ts';
 import { PAGE_TEXT_COLORS, PAGE_BACKGROUND_COLORS, CELL_COLOR_PALETTE } from '../format/cell-colors.ts';
 import { DEFAULT_CELL_FORMAT } from '../model/cell-format.ts';

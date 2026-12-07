@@ -1,5 +1,5 @@
 /**
- * `@open-artifact/host-plugin`: the plugin API of the Open Artifact cloud host, version 1.
+ * `@openartifactsai/host-plugin`: the plugin API of the Open Artifacts cloud host, version 1.
  *
  * A plugin is a plain object exported by an ES module:
  *
@@ -13,7 +13,7 @@
  *
  * It needs nothing from this package. Import it for editor help ({@link definePlugin}, the types), for the small helpers
  * at the end of this file (JSON answers, request bodies, HMAC signatures, JWTs), and for the test kit
- * (`@open-artifact/host-plugin/testing`).
+ * (`@openartifactsai/host-plugin/testing`).
  *
  * How a plugin talks to the host: only through its hooks, each `(input, ctx) => result`, with Web-standard types
  * (`Request`, `Response`, `fetch`, WebCrypto), so one plugin runs on the Node host and on Cloudflare alike.
@@ -25,7 +25,7 @@
  *
  * Failure policy: every hook call has a time limit (5 s unless the operator sets `timeoutMs`). Sign-in, permission
  * and guard hooks fail CLOSED (an error, a timeout or an answer of the wrong shape means: not signed in, no access,
- * denied). Event handlers and `wake.deliver` fail OPEN (the host logs it and carries on as if the plugin were absent).
+ * denied). Event handlers, `capabilities` and `wake.deliver` fail OPEN (the host logs it and carries on as if the plugin were absent).
  *
  * A time limit stops waiting, not running: it cannot interrupt a plugin stuck in synchronous code (a busy loop, a
  * huge regular expression). Such a plugin holds up the whole host process (or Worker isolate), so keep hooks
@@ -87,14 +87,16 @@ export interface UserPrincipal {
   siteRole: 'admin' | 'member';
 }
 
-/** Someone who joined one artifact through its share link, without signing in. */
+/** Someone who joined through a share link without signing in: an artifact's link, or a library folder's. */
 export interface GuestPrincipal {
   kind: 'guest';
   id: string;
   /** The name they typed. */
   name: string;
-  /** The artifact whose link they joined. */
+  /** The artifact whose link they joined; for a folder's link, the folder's id (as {@link folder}). */
   artifact: string;
+  /** Set when they joined a library folder's link: that folder, whose link's role they have on all in it. */
+  folder?: string;
 }
 
 /** An agent (a coding assistant, a script) acting for a user with a token the user issued. */
@@ -285,14 +287,18 @@ export interface GuardDetails {
   'artifact.delete': { permanent: boolean };
   /** A download of the artifact (`format`: `zip`, or an export format such as `pdf`, `pptx`, `png`). */
   'artifact.export': { format: string };
-  /** A change of who may open the artifact. */
-  'share.change': { changes: ShareChanges };
+  /**
+   * A change of who may open the artifact: on the site's Share panel (`via: 'site'`, the principal is the person), or
+   * from the owner's linked computer (`via: 'link'`, the principal is that computer's agent principal, its `user` the
+   * person). Hosts before `via` existed leave it out (read that as `site`).
+   */
+  'share.change': { changes: ShareChanges; via?: 'site' | 'link' };
   /** A local computer links to the host (the device sign-in). */
   'link.connect': { client: { name: string; harness?: string; version?: string } };
   /** A linked computer publishes or replaces an artifact. */
   'link.publish': { type: string; bytes: number; replaces: boolean };
   /**
-   * A person publishes an artifact type to the site (`open-artifact types publish`), asked once the package is read and
+   * A person publishes an artifact type to the site (`open-artifacts types publish`), asked once the package is read and
    * before anything of it is kept: its `id`, `uid` and `version`, the package's size, who may list it, and whether it
    * replaces a version already there.
    */
@@ -301,6 +307,44 @@ export interface GuardDetails {
   'mcp.connect': { client: { id: string; name: string } };
   /** A request to the owner's agent from the Ask pane. */
   'agent.ask': { text: string; label?: string };
+  /**
+   * A change of who may open a library folder on the site, and so everything in it (`changes` as an artifact's
+   * `share.change`; `access` is `restricted` or `link`; `guests` only removes, `role: null`). `folder.owner` is the
+   * user id of the tree's owner. `via` as `share.change`'s: the site's Share panel (`site`) or the owner's linked
+   * computer (`link`: its share calls, the access a folder it puts there is made with, and stopping it).
+   */
+  'folder.share': { folder: FolderRef; changes: ShareChanges; via?: 'site' | 'link' };
+  /**
+   * Moving an artifact or a folder into or out of shared folders, asked only when that changes who may open it, once
+   * the person confirmed it: the folder ids it leaves and joins (`null`: the top level), and how many people (a person,
+   * an address, a domain or a group each) and whether open links it gains and loses through them. An artifact moved
+   * comes as the guard's `artifact` too. `via`: the site's Library (`site`), or the owner's linked computer filing its
+   * artifacts in a folder it puts there (`link`; no confirmation is asked there, the computer's person asked for it).
+   */
+  'folder.move': {
+    kind: 'artifact' | 'folder';
+    id: string;
+    from: string | null;
+    to: string | null;
+    gains: { people: number; link: boolean };
+    loses: { people: number; link: boolean };
+    via?: 'site' | 'link';
+  };
+  /**
+   * The owner's linked computer puts one of its library folders on the site, or brings it up to date
+   * (`link.folders`): the computer's key for it, its name, the artifacts it files there (ids on the site), the
+   * artifacts it took out since an earlier call (`remove`, ids on the site; each still the person's own and in the
+   * folder goes to the top level of their library), and whether the folder is there already (`folder`, then). Asked
+   * before anything is written; the moves and the access it brings ask `folder.move` and `folder.share` too.
+   */
+  'folder.publish': { key: string; name: string; artifacts: string[]; remove: string[]; replaces: boolean; folder?: FolderRef };
+}
+
+/** A library folder as guards see it: its id, its name, and the user id of its tree's owner. */
+export interface FolderRef {
+  id: string;
+  name: string;
+  owner: string;
 }
 
 /** A guarded action's name. */
@@ -322,6 +366,9 @@ export interface AuthenticateInput {
   request: Request;
 }
 
+/** The languages the host's own pages are in, as `auth.signIn`'s `language` names them. */
+export type PageLanguageTag = 'en' | 'zh-CN';
+
 /** `auth.signIn.start`'s input. */
 export interface SignInStartInput {
   request: Request;
@@ -329,17 +376,46 @@ export interface SignInStartInput {
   returnTo: string;
   /** Where your sign-in must come back to: the host calls `finish` there. */
   callbackUrl: string;
+  /**
+   * With `auth.signIn.state: true` only: a random value the host bound to this browser (in its own short-lived,
+   * single-use sign-in cookie). Send it through your round trip and have it come back as the `state` query parameter
+   * of `callbackUrl`: the host calls `finish` only when it matches, so a callback started in another browser (a forged
+   * link) never reaches you. Without `state: true` it is absent and nothing is checked.
+   */
+  state?: string;
+  /**
+   * The language of the host's own pages for this browser (`zh-CN` when it asks for Chinese first, else `en`): the
+   * language the sign-in page is in. Use it for your own page. Absent on a host without
+   * `ctx.host.supports('auth.signIn.language')`.
+   */
+  language?: PageLanguageTag;
 }
 
 /** `auth.signIn.finish`'s input: the request that arrived at `callbackUrl`. */
 export interface SignInFinishInput {
   request: Request;
+  /** With `auth.signIn.state: true`: the `state` the host gave `start`, already checked against this browser. */
+  state?: string;
+  /**
+   * The language of the host's sign-in page for this browser (`zh-CN` or `en`, as {@link SignInStartInput.language}):
+   * write a `{reject}` sentence in it, since the host shows it inside its own words in that language.
+   */
+  language?: PageLanguageTag;
 }
 
 /** `auth.signIn.finish`'s answer. `returnTo` must be a path on the host; anything else goes to `/`. */
 export interface SignInResult {
   identity: Identity;
   returnTo?: string;
+}
+
+/**
+ * `auth.signIn.finish` refusing the person with a sentence they see on the sign-in page (plain text, at most 500
+ * characters, inside the host's own words), as `auth.identity`'s `{reject}`: "Your account is closed." A thrown error
+ * shows only the host's general "the sign-in provider could not be reached" (and is logged).
+ */
+export interface SignInRefusal {
+  reject: string;
 }
 
 /** `auth.identity`'s input: who a sign-in method (`provider`) says someone is, possibly changed by earlier plugins. */
@@ -374,6 +450,46 @@ export type RoleResult = ArtifactRole | null | void | undefined;
 /** `authz.artifacts`'s input. */
 export interface ArtifactsInput {
   principal: Principal;
+}
+
+/** The general-access levels an artifact can have, as `capabilities` names them. */
+export type CapabilityAccess = 'restricted' | 'link' | 'public';
+
+/** What live sharing offers an account: the access levels, the roles a link can give, and who can be named. */
+export interface LiveCapabilities {
+  access: CapabilityAccess[];
+  roles: ShareRole[];
+  /** The kinds of people an artifact can be shared with by name (`email`, `domain`, `group`); absent or empty: none. */
+  people?: Array<'email' | 'domain' | 'group'>;
+}
+
+/** What `capabilities` says this account would have after an upgrade. */
+export interface UpgradeCapabilities {
+  /** Live sharing as a whole. */
+  live?: boolean;
+  roles?: ShareRole[];
+  access?: CapabilityAccess[];
+  /** Sharing with named people. */
+  people?: boolean;
+  /** The page to do it on: an `https` address on the site's own origin. The client opens it in a browser. */
+  url: string;
+}
+
+/** `capabilities`'s input. */
+export interface CapabilitiesInput {
+  /** The signed-in account a linked computer is asking for (the person its Link token belongs to). */
+  principal: Principal;
+}
+
+/**
+ * `capabilities`'s answer: what this account has of the site's live sharing, in the Share panel of the computer it is
+ * linked from. A key that is there replaces what the site's discovery document says (`live: null`: this account does
+ * not have live sharing); a key left out leaves it. It only informs the panel: the host still enforces what the
+ * account may do in `guard`.
+ */
+export interface CapabilitiesResult {
+  live?: LiveCapabilities | null;
+  upgrade?: UpgradeCapabilities;
 }
 
 /** What `wake.deliver` receives: a request meant for the owner's agent. */
@@ -434,7 +550,7 @@ export interface PluginUiLink {
 /** Declarative additions to the host's pages. */
 export interface PluginUi {
   links?: PluginUiLink[];
-  /** The site's name and logo instead of Open Artifact's (the first plugin that sets one wins). */
+  /** The site's name and logo instead of Open Artifacts' (the first plugin that sets one wins). */
   brand?: { name?: string; logoUrl?: string };
 }
 
@@ -472,7 +588,20 @@ export interface PluginHost {
   users: {
     get(id: string): Promise<UserInfo | null>;
     findByEmail(email: string): Promise<UserInfo | null>;
+    /**
+     * The user a sign-in method's account is bound to, or null: `provider` as the host names it (`plugin:<id>` for
+     * yours, `oidc:<id>`, `github`, `owner-key`, `cloudflare-access`) and the `subject` it gave.
+     */
+    bySubject(provider: string, subject: string): Promise<UserInfo | null>;
+    /**
+     * Ends every session and every agent token (linked computers, MCP clients) of a user at once, audited as this
+     * plugin (`user.sessions_ended`): how many of each ended. The account stays: the person can sign in again unless
+     * a hook refuses them (`auth.identity`'s `{reject}`), which is how a plugin applies an account closure.
+     */
+    endSessions(userId: string): Promise<{ sessions: number; tokens: number }>;
   };
+  /** What a user owns on the site: see {@link Usage}. */
+  usage(userId: string): Promise<Usage>;
   artifacts: {
     get(id: string): Promise<ArtifactInfo | null>;
     /**
@@ -489,6 +618,14 @@ export interface PluginHost {
   };
   /** Writes an entry to the host's audit log, as this plugin. `action` is short, e.g. `invite.sent`. */
   audit(action: string, detail?: unknown): Promise<void>;
+}
+
+/** `ctx.host.usage`'s answer. */
+export interface Usage {
+  /** The artifacts the user owns that are not in the trash. */
+  artifacts: number;
+  /** Their stored size in bytes, when the site keeps it; null when it does not (sizes are not recorded today). */
+  bytes: number | null;
 }
 
 /** The second argument of every hook. The host may add members; a plugin ignores what it does not know. */
@@ -603,10 +740,19 @@ export interface PluginAuth<Config = Record<string, unknown>> {
   /** An interactive sign-in, shown as a button (`label`) on the sign-in page. */
   signIn?: {
     label: string;
+    /**
+     * Whether the host binds the round trip to the browser (default false): `start` gets a `state`, the callback must
+     * carry it back as its `state` query parameter, and `finish` is called only when it matches (else the person sees
+     * "start again"). Without it, binding the callback to the browser is up to you (a cookie of your own).
+     */
+    state?: boolean;
     /** Starts it: usually a redirect to your sign-in page that comes back to `callbackUrl`. */
     start(input: SignInStartInput, ctx: PluginContext<Config>): Awaitable<Response>;
-    /** Completes it at `callbackUrl`: who signed in. Throw to refuse. */
-    finish(input: SignInFinishInput, ctx: PluginContext<Config>): Awaitable<SignInResult>;
+    /**
+     * Completes it at `callbackUrl`: who signed in, or `{reject: sentence}` to refuse them with your own words. Throw
+     * when something failed (the person sees the host's general provider error).
+     */
+    finish(input: SignInFinishInput, ctx: PluginContext<Config>): Awaitable<SignInResult | SignInRefusal>;
   };
   /** After any sign-in method (built in or a plugin's): add groups, change the name, or refuse. */
   identity?(input: IdentityInput, ctx: PluginContext<Config>): Awaitable<IdentityResult>;
@@ -652,6 +798,13 @@ export interface HostPlugin<Config = Record<string, unknown>> {
   authz?: PluginAuthz<Config>;
   /** A veto before an action happens (see {@link GuardAction}). Plugins run in order; the first `{deny}` wins. */
   guard?(input: GuardInput, ctx: PluginContext<Config>): Awaitable<GuardResult>;
+  /**
+   * What the signed-in account has of the site's live sharing, as a linked computer's Share panel draws it (see
+   * {@link CapabilitiesResult}); in `link.hello`. Informs only: refuse the action itself in `guard`. Plugins run in
+   * order and each key an answer has replaces an earlier plugin's. Fails open: an error, a timeout or an answer of the
+   * wrong shape leaves the site's own offer standing.
+   */
+  capabilities?(input: CapabilitiesInput, ctx: PluginContext<Config>): Awaitable<CapabilitiesResult | null | void | undefined>;
   on?: PluginEventHandlers<Config>;
   wake?: {
     /** Delivers a request meant for the owner's agent elsewhere (a cloud agent runner). */

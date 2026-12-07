@@ -6,7 +6,7 @@ import { NO_COLOR } from '../model/colors.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { CellArea } from '../selection/model.ts';
-import type { Border, BorderStyle, Edges } from '@open-artifact/sheets-core';
+import type { Border, BorderStyle, Edges } from '@openartifactsai/sheets-core';
 /** A choice of the borders menu: the edges to draw a line on, or 'clear' to take every border off. */
 export type BorderChoice = Edges | 'clear';
 /** The line the border pen draws. */

@@ -12,7 +12,7 @@ import {
   SAMPLE_IMAGES_MAX_TOTAL_BYTES,
   SAMPLE_MAX_IMAGE_INPUT_SIDE,
   SAMPLE_MAX_IMAGES,
-} from '@open-artifact/protocol/sample';
+} from '@openartifactsai/protocol/sample';
 import {
   imageAttempts,
   imageByteBudget,

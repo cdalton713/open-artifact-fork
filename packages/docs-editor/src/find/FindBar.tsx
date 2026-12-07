@@ -3,8 +3,8 @@
  * who may edit, a replacement with Replace and Replace all. ⌘F puts the keyboard in the find field, ⇧⌘H in the
  * replacement; Escape closes and lands on the match shown.
  */
-import { Card, ChromeDivider, Tip, TipButton, TipGroup } from '@open-artifact/editor-kit/react';
-import { Button, SwitchInput, isComposingKey } from '@open-artifact/ui';
+import { Card, ChromeDivider, Tip, TipButton, TipGroup } from '@openartifactsai/editor-kit/react';
+import { Button, SwitchInput, isComposingKey } from '@openartifactsai/ui';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { useDocs } from '../app/store.ts';

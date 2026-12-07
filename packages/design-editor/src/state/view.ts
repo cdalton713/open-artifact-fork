@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import type { BoardError, BoardRect, BoardSize, TextFormats } from '@open-artifact/dc';
+import type { BoardError, BoardRect, BoardSize, TextFormats } from '@openartifactsai/dc';
 import type { ClosedNotices } from '../lib/board-errors.ts';
 import { NO_SELECTION, normalSelection, type Selection } from '../lib/selection.ts';
 import type { ScreenView } from '../lib/prototype-screens.ts';

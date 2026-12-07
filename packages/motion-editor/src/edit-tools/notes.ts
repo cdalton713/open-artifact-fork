@@ -6,7 +6,7 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { topUndo, undo, undoneEntry, useUndo, type UndoEntry } from '../engine/undo.ts';
 import { agentName, useWorking } from '../stores/working.ts';
 import { UNDO_WHILE_WORKING } from '../clips/words.ts';

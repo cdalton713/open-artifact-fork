@@ -12,10 +12,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { EyeOff } from 'lucide-react';
-import { isAncestorPath, isLocked, isTextual, nodeAt, pathKey, rotationOf, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type SlideNode } from '@open-artifact/slides-core';
-import { toast } from '@open-artifact/ui';
-import { installRightDragPan, isApplePlatform } from '@open-artifact/editor-kit';
-import { COMMENT_CURSOR } from '@open-artifact/editor-kit/react';
+import { isAncestorPath, isLocked, isTextual, nodeAt, pathKey, rotationOf, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type SlideNode } from '@openartifactsai/slides-core';
+import { toast } from '@openartifactsai/ui';
+import { installRightDragPan, isApplePlatform } from '@openartifactsai/editor-kit';
+import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { SlideView, useElementSize, type RenderOptions } from '../render/SlideView.tsx';
 import { useDeck } from '../state/deck.ts';
 import { stageScale, useView } from '../state/view.ts';
@@ -122,7 +122,7 @@ export function Stage(): ReactNode {
     return installRightDragPan(el, {
       accepts: (event) =>
         !useStageGesture.getState().spaceHeld &&
-        !(event.target as Element).closest('[data-open-artifact-comment-ui], [data-open-artifact-notes]') &&
+        !(event.target as Element).closest('[data-open-artifacts-comment-ui], [data-open-artifacts-notes]') &&
         (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight),
       pan(dx, dy) {
         el.scrollLeft -= dx;
@@ -161,8 +161,8 @@ export function Stage(): ReactNode {
   // While Space is held a press drags the stage, whatever it lands on (handles included); so does the middle button.
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const target = event.target as Element;
-    if (target.closest('[data-open-artifact-notes]')) return;
-    if (target.closest('[data-open-artifact-comment-ui]') && !useStageGesture.getState().spaceHeld) return;
+    if (target.closest('[data-open-artifacts-notes]')) return;
+    if (target.closest('[data-open-artifacts-comment-ui]') && !useStageGesture.getState().spaceHeld) return;
     // The system turns it into a right click: the menu opens, nothing below starts a drag or changes the selection.
     if (isMacControlClick(event, isApplePlatform(), navigator.maxTouchPoints)) {
       event.stopPropagation();
@@ -177,7 +177,7 @@ export function Stage(): ReactNode {
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (!ctx) return;
     const target = event.target as Element;
-    if (target.closest('[data-open-artifact-overlay] .pointer-events-auto, [data-open-artifact-comment-ui], [data-open-artifact-notes]')) return;
+    if (target.closest('[data-open-artifacts-overlay] .pointer-events-auto, [data-open-artifacts-comment-ui], [data-open-artifacts-notes]')) return;
     setClipboardRegion('stage');
     const view = useView.getState();
     const stored = useDeck.getState().slides[ctx.slideId]?.slide;
@@ -191,7 +191,7 @@ export function Stage(): ReactNode {
     }
     if (event.button !== 0) return;
     // Typing: clicks inside the text place the caret.
-    if (target.closest('[data-open-artifact-editing]')) return;
+    if (target.closest('[data-open-artifacts-editing]')) return;
     const active = document.activeElement as HTMLElement | null;
     if (active && active !== document.body && !ctx.root.contains(active)) active.blur?.();
     event.preventDefault();
@@ -232,7 +232,7 @@ export function Stage(): ReactNode {
   const onDoubleClick = (event: React.MouseEvent<HTMLDivElement>): void => {
     if (!ctx || useComments.getState().on || useStageGesture.getState().spaceHeld) return;
     const target = event.target as Element;
-    if (target.closest('[data-open-artifact-editing], [data-open-artifact-overlay] .pointer-events-auto, [data-open-artifact-comment-ui], [data-open-artifact-notes]')) return;
+    if (target.closest('[data-open-artifacts-editing], [data-open-artifacts-overlay] .pointer-events-auto, [data-open-artifacts-comment-ui], [data-open-artifacts-notes]')) return;
     const view = useView.getState();
     const stored = useDeck.getState().slides[ctx.slideId]?.slide;
     if (!stored || view.tool !== 'select') return;
@@ -252,7 +252,7 @@ export function Stage(): ReactNode {
       setPendingCaret({ x: event.clientX, y: event.clientY });
       view.startTextEdit({ slideId: ctx.slideId, path });
     } else if (node.kind === 'table') {
-      const cell = target.closest('[data-open-artifact-cell]')?.getAttribute('data-open-artifact-cell')?.split(':').map(Number);
+      const cell = target.closest('[data-open-artifacts-cell]')?.getAttribute('data-open-artifacts-cell')?.split(':').map(Number);
       setPendingCaret({ x: event.clientX, y: event.clientY });
       view.startTextEdit({ slideId: ctx.slideId, path, cell: cell && cell.length === 2 ? [cell[0]!, cell[1]!] : [0, 0] });
     } else if (node.kind === 'image') {
@@ -334,9 +334,9 @@ export function Stage(): ReactNode {
     <ContextMenu menu={commentsOn ? null : <StageMenuItems />} finalFocus={stageMenuFocus} className="absolute inset-0">
       <div
         ref={stageRef}
-        data-open-artifact-stage
+        data-open-artifacts-stage
         className="absolute inset-0 overflow-auto bg-stage outline-none"
-        data-open-artifact-pan={pan}
+        data-open-artifacts-pan={pan}
         style={{ cursor }}
         onPointerDownCapture={onPointerDownCapture}
         onPointerDown={onPointerDown}
@@ -376,7 +376,7 @@ export function Stage(): ReactNode {
             ) : null}
             {showNotes ? (
               <div
-                data-open-artifact-notes
+                data-open-artifacts-notes
                 className="absolute left-0 top-full"
                 style={{ width }}
                 onContextMenu={(event) => event.stopPropagation()}
@@ -426,7 +426,7 @@ function focusBox(root: HTMLElement | null): { box: Box; caret: boolean } | null
   const caret = view.textEdit ? caretBox() : null;
   if (caret) return { box: caret, caret: true };
   const path = view.textEdit?.path ?? view.selection[view.selection.length - 1];
-  const element = root && path ? root.querySelector(`[data-open-artifact-path="${pathKey(path)}"]`) : null;
+  const element = root && path ? root.querySelector(`[data-open-artifacts-path="${pathKey(path)}"]`) : null;
   return element ? { box: element.getBoundingClientRect(), caret: false } : null;
 }
 

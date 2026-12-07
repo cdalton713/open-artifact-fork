@@ -6,8 +6,8 @@
  * this browser (or, with "This tab only", in this tab's memory) and sent only to the endpoint.
  */
 
-import { SAMPLE_EFFORTS, type ModelProviderKind, type ModelProviderView, type ModelsTestResult, type SampleEffort } from '@open-artifact/protocol';
-import { Button, SelectInput, TextInput } from '@open-artifact/ui';
+import { SAMPLE_EFFORTS, type ModelProviderKind, type ModelProviderView, type ModelsTestResult, type SampleEffort } from '@openartifactsai/protocol';
+import { Button, SelectInput, TextInput } from '@openartifactsai/ui';
 import { CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { errorText } from '../lib/api.ts';

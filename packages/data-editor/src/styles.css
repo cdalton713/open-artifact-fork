@@ -1,5 +1,5 @@
-@import "@open-artifact/ui/styles.css";
-@import "@open-artifact/editor-kit/styles.css";
+@import "@openartifactsai/ui/styles.css";
+@import "@openartifactsai/editor-kit/styles.css";
 @import "./edit/edit.css";
 @source "./";
 
@@ -18,7 +18,7 @@
   --color-chrome-field: var(--dec-field);
   --color-chrome-ring: var(--dec-field-ring);
   --color-chrome-accent: #257de0;
-  /* Focus ring of the shared chrome controls (`@open-artifact/editor-kit`). */
+  /* Focus ring of the shared chrome controls (`@openartifactsai/editor-kit`). */
   --color-chrome-focus: var(--color-chrome-accent);
   --color-tip: var(--dec-tip);
   --color-tip-fg: var(--dec-tip-fg);

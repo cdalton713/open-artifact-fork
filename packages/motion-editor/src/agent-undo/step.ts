@@ -4,8 +4,8 @@
  * write until the store has it: writing again what did not land, and saying so when it can't be sure.
  */
 
-import { decodeFilm, moduleDocumentPath } from '@open-artifact/motion-core';
-import type { DocumentValue } from '@open-artifact/live-store';
+import { decodeFilm, moduleDocumentPath } from '@openartifactsai/motion-core';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import { UNDO_QUIET, type UndoDeclined, type UndoEntry } from '../engine/undo-stack.ts';
 import { mergeRecordsForUndo, readUndoRecords, sameUndoRecords, type UndoRecords } from './records.ts';
 import {

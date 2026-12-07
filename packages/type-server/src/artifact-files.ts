@@ -10,7 +10,7 @@
 import { existsSync, type Dirent } from 'node:fs';
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { ArtifactStore } from './store.ts';
 
 /** Files larger than this are not searched for references (uploads are never referenced from them). */
@@ -86,7 +86,7 @@ export async function deleteAsset(root: string, given: string | undefined): Prom
 }
 
 /** What `open` writes as a new artifact folder's `.gitignore`. */
-export const ARTIFACT_GITIGNORE = `# Open Artifact: this machine's state, not the artifact.
+export const ARTIFACT_GITIGNORE = `# Open Artifacts: this machine's state, not the artifact.
 _agent/
 history/
 .artifact*

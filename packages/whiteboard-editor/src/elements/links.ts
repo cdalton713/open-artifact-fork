@@ -3,11 +3,11 @@
  *
  * - links (cards, linked pictures, links in text) hold `#element=<id>` (an
  *   element of this board, which the board goes to), an artifact address
- *   `open-artifact://artifact/<id>[#place]` or an `http(s)` URL; artifact
+ *   `open-artifacts://artifact/<id>[#place]` or an `http(s)` URL; artifact
  *   addresses open the artifact in the Open Artifacts Shell
  *   (`<shell>/a/<id>[#place]`);
  * - uploaded pictures and videos are stored as `/_blob/<id>`, which every
- *   Open Artifact host serves from its root (the runtime's asset
+ *   Open Artifacts host serves from its root (the runtime's asset
  *   contract), so they load as stored;
  * - inline images (`data:`) pass through unchanged.
  */
@@ -22,7 +22,7 @@ import {
   linkedElementId,
   normalizeLinkHref,
   type ElementId,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 export { ARTIFACT_ADDRESS_PREFIX };
 

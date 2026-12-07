@@ -10,7 +10,7 @@ import {
   type LaidRecord,
   type PlacedLaid,
   type ResolvedLaidItem,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import type { FilmPart } from '../../protocol.ts';
 import { assetStore } from '../assets.ts';
 import { nudgedRate, RESEEK_SECONDS, warnOnce, watchVideo, type VideoMode } from '../video-sync.ts';

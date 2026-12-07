@@ -1,7 +1,7 @@
 /** The film's score as the code export's score.mid: kept from the last sound the engine loaded. */
 
-import type { ScoreData } from '@open-artifact/motion-core';
-import { toMidi } from '@open-artifact/motion-audio';
+import type { ScoreData } from '@openartifactsai/motion-core';
+import { toMidi } from '@openartifactsai/motion-audio';
 import { filmEngine } from '../engine/engine-context.ts';
 import { videoFlags } from '../host/flags.ts';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SAMPLE_MAX_TOOL_ROUNDS } from '@open-artifact/protocol';
+import { SAMPLE_MAX_TOOL_ROUNDS } from '@openartifactsai/protocol';
 import { runRounds, SampleFailure, type ModelProvider, type RoundLoopRequest, type RoundRequest, type RoundResult } from '../src/index.ts';
 
 type Step = Partial<RoundResult> & { deltas?: string[]; wait?: number; throws?: unknown; hang?: boolean };

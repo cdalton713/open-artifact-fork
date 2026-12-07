@@ -47,7 +47,7 @@ import {
   type Splice,
   type StylePatch,
   type TemplateModel,
-} from '@open-artifact/dc';
+} from '@openartifactsai/dc';
 import { knownWords } from './text-edit.ts';
 import { lockSplices, withoutLocks } from './locks.ts';
 import { pageFillSplices, type PageFillEdit } from './page-fill.ts';

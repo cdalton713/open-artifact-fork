@@ -4,8 +4,8 @@
  * on as they are played, and is let go once checks rest.
  */
 
-import { type Film, type FilmSeconds, playSeconds } from '@open-artifact/motion-core';
-import type { StageFilm } from '@open-artifact/motion-stage';
+import { type Film, type FilmSeconds, playSeconds } from '@openartifactsai/motion-core';
+import type { StageFilm } from '@openartifactsai/motion-stage';
 import { applyFilmRecords } from '../engine/applied-film.ts';
 import { filmStageFaces } from '../engine/film-faces.ts';
 import { readFilmRecords } from '../engine/records.ts';

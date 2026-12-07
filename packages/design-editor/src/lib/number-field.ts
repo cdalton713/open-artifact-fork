@@ -1,7 +1,7 @@
 /**
  * The properties panel's number fields with limits: what a commit or an
  * arrow-key step keeps, and the sentence said about it. The rules and the
- * words are every editor's (`@open-artifact/ui/number-entry`).
+ * words are every editor's (`@openartifactsai/ui/number-entry`).
  */
 
 import {
@@ -17,7 +17,7 @@ import {
   type NumberBounds,
   withinBounds,
   type NumberEntryWords,
-} from '@open-artifact/ui/number-entry';
+} from '@openartifactsai/ui/number-entry';
 import { stepLength } from './field-keys.ts';
 
 /** A number field's rules: its limits, its unit, and whether it takes a number only. */

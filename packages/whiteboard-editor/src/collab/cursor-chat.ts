@@ -9,7 +9,7 @@
  */
 
 import { create } from 'zustand';
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useAgent } from '../services/agent.ts';
 import { useAsk } from '../state/ask.ts';
 import { useSelection } from '../state/selection.ts';

@@ -10,8 +10,8 @@
  * by a stream of requests) and stop when the leader stops.
  */
 
-import { cameraFittingArea, easeCameraToward } from '@open-artifact/whiteboard-core';
-import { toast } from '@open-artifact/ui';
+import { cameraFittingArea, easeCameraToward } from '@openartifactsai/whiteboard-core';
+import { toast } from '@openartifactsai/ui';
 import { clampZoom } from '../lib/camera.ts';
 import { maybeSession } from '../services/session.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';

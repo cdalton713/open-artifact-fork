@@ -5,7 +5,7 @@
  * view over the top-level blocks that differ, off the undo history, with the selection carried by character ids.
  * Nothing is diffed or patched while an input method is composing; it waits for the composition to end.
  */
-import type { Block, DocState } from '@open-artifact/docs-core';
+import type { Block, DocState } from '@openartifactsai/docs-core';
 import { isHistoryTransaction } from 'prosemirror-history';
 import type { Node as PMNode } from 'prosemirror-model';
 import { Selection, TextSelection, type Transaction } from 'prosemirror-state';

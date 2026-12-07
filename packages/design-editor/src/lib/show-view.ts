@@ -4,8 +4,8 @@
  * text. Pure: the canvas, the screen and the element tree are passed in.
  */
 
-import { boardsOnPage, pageOf, unionRect, type Canvas, type Rect } from '@open-artifact/design-core';
-import type { AgentView } from '@open-artifact/runtime';
+import { boardsOnPage, pageOf, unionRect, type Canvas, type Rect } from '@openartifactsai/design-core';
+import type { AgentView } from '@openartifactsai/runtime';
 
 /** Screen px kept clear around a shown place. */
 export const SHOW_PADDING = 48;

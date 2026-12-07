@@ -1,4 +1,4 @@
-import type { DecimalSignName, SheetId } from '@open-artifact/sheets-core';
+import type { DecimalSignName, SheetId } from '@openartifactsai/sheets-core';
 import { referencedTableColumns } from './references.ts';
 import { tokenizeFormulaText } from './tokenizer.ts';
 import { cleanTextForAgent, isPromptDataTooLong } from '../agent/prompt-text.ts';

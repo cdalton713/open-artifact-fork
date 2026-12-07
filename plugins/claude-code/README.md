@@ -1,37 +1,82 @@
-# Open Artifact for Claude Code
+# Open Artifacts for Claude Code
 
 Slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films and design systems as folders of files that open in one local page where you view, edit
-and comment. Type `/open-artifact slides a 6-slide pitch for this repo` (or `design …`, `whiteboard …`, `sheets …`, `data …`, `docs …`, `motion …`, `page …`).
+and comment. Type `/open-artifacts slides a 6-slide pitch for this repo` (or `design …`, `whiteboard …`, `sheets …`, `data …`, `docs …`, `motion …`, `page …`).
 
 ## Install
 
-With Node.js 22.18+ installed, download `open-artifact-plugins.zip` from [GitHub Releases](https://github.com/JimLiu/open-artifact/releases)
-and extract it to a permanent location.
+Install the plugin that Open Artifacts carries, with one command or with Open Artifacts Desktop's
+**Agent plugins** in the sidebar (**Install**). It is the same version as your command line or Desktop, and nothing is
+downloaded:
 
 ```bash
-claude plugin marketplace add "/path/to/open-artifact-plugins"
-claude plugin install open-artifact@open-artifact
+open-artifacts agents install claude-code
 ```
 
-To try it in one session, run `claude --plugin-dir "/path/to/open-artifact-plugins/claude-code"`.
+It uses `claude plugin marketplace add` and `claude plugin install` for you, from a folder it keeps in
+`<home>/agent-plugins/`. Then run `/reload-plugins` or start a new session. `open-artifacts agents list` shows the
+installed version and whether it needs an update. Node.js 22.18+ must be installed.
+
+Or install it from the plugin's repository with Claude Code's own commands. With Node.js 22.18+ installed, add the
+[prebuilt plugin repository](https://github.com/openartifactsai/open-artifacts-claude-code)
+as a marketplace and install the plugin from it. Nothing is downloaded by hand:
+
+```bash
+claude plugin marketplace add openartifactsai/open-artifacts-claude-code
+claude plugin install open-artifacts@open-artifacts
+```
+
+In a session, `/plugin marketplace add openartifactsai/open-artifacts-claude-code` and
+`/plugin install open-artifacts@open-artifacts` do the same.
+
+Without network access to GitHub, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+extract it to a permanent location and add that folder instead:
+`claude plugin marketplace add "/path/to/open-artifacts-plugins"`. To try the plugin in one session, run
+`claude --plugin-dir "/path/to/open-artifacts-plugins/claude-code"`.
 
 ## Upgrade
 
-Replace the extracted folder at the same path with the one from the new ZIP. If you previously registered a
-checkout's `dist/plugins` directory, rerun the marketplace add command above with the extracted folder to switch
-sources. Run `/reload-plugins` or start a new session to load the updated local plugin.
+From Open Artifacts: `open-artifacts agents update claude-code` (or **Update** in Desktop's **Agent plugins** in the
+sidebar; `agents update --all` updates every app whose plugin is older), after you have updated Open Artifacts, then
+`/reload-plugins` or a new session. `agents uninstall claude-code` removes it. If the plugin was installed from the
+repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree: Desktop asks, and the command
+needs `--replace`.
 
-If an older Claude Code client still shows the previous version, run `claude plugin marketplace update open-artifact`
-and `claude plugin update open-artifact@open-artifact`, then restart Claude Code.
+From the repository, with Claude Code's own commands:
+
+```bash
+claude plugin marketplace update open-artifacts
+claude plugin update open-artifacts@open-artifacts
+```
+
+Then restart Claude Code, or run `/reload-plugins`. To have Claude Code fetch new releases by itself when it starts,
+turn on auto-update for the `open-artifacts` marketplace under `/plugin` → Marketplaces.
+
+If you installed from the extracted ZIP or from a checkout's `dist/plugins`, run the `marketplace add` command of
+[Install](#install) once: the marketplace keeps its name, `open-artifacts`, and the installed plugin then updates
+from the repository. To stay on the ZIP, replace the extracted folder at the same path with the one from the new ZIP
+and run `/reload-plugins`.
+
+## Switching from `open-artifact`
+
+Up to 0.22 the plugin was named `open-artifact`. It keeps working until you switch: its runtime keeps updating
+itself, to the newest `@openartifactsai/cli` (see [Switching from the `open-artifact` plugin](../README.md#switching-from-the-open-artifact-plugin)).
+To switch, run `open-artifacts agents migrate claude-code` (Desktop: **Migrate**), which removes the old plugin and
+installs the new one. By hand, remove the old plugin and its catalog, then follow [Install](#install):
+
+```bash
+claude plugin uninstall open-artifact@open-artifact
+claude plugin marketplace remove open-artifact
+```
 
 ## Where artifacts go
 
 New artifacts go in the folder Claude Code works in: `artifacts/<slug>`. In a Git checkout the daemon adds
 `artifacts/.gitignore` when it makes that folder, so they stay out of `git status` (delete the file to track them).
 
-To keep them under your own Open Artifact folder instead (`~/OpenArtifact/<project>/<slug>`), run
-`open-artifact config set artifactsLocation home` in your terminal and let Claude Code write there:
-`claude --add-dir ~/OpenArtifact`, or `"permissions": {"additionalDirectories": ["/Users/you/OpenArtifact"]}` in its
+To keep them under your own Open Artifacts folder instead (`~/OpenArtifacts/<project>/<slug>`), run
+`open-artifacts config set artifactsLocation home` in your terminal and let Claude Code write there:
+`claude --add-dir ~/OpenArtifacts`, or `"permissions": {"additionalDirectories": ["/Users/you/OpenArtifacts"]}` in its
 settings. Without that, Claude Code asks before each write outside the working folder (`auto` mode does not). See
 [Settings](../../docs/settings.md).
 
@@ -39,8 +84,8 @@ settings. Without that, Claude Code asks before each write outside the working f
 
 | Part | File | Does |
 |---|---|---|
-| MCP server `open-artifact` | `.mcp.json` | the `Artifact`, `ArtifactData` and `ArtifactComments` tools, through the local daemon |
-| Skill `/open-artifact` | `skills/open-artifact/` | how to pick the type, create, fill, check and show an artifact; carries the daemon |
+| MCP server `open-artifacts` | `.mcp.json` | the `Artifact`, `ArtifactData` and `ArtifactComments` tools, through the local daemon |
+| Skill `/open-artifacts` | `skills/open-artifacts/` | how to pick the type, create, fill, check and show an artifact; carries the daemon |
 | Hooks | `hooks/hooks.json` | SessionStart, UserPromptSubmit and Stop: comments sent from the page reach Claude at session start, with your next message, or keep its turn going when they arrive while it works |
 | Monitor | `monitors/monitors.json` | while the session is open, a notice whenever comments wait for it, so Claude reads them without you asking |
 
@@ -55,8 +100,8 @@ Nothing is sent until you allow the page, and the Shell's AI models panel shows 
   session.
 - The page's quick, default and complex tiers are `haiku`, `sonnet` and `opus`. The answer streams. Text only, no
   images; a page's tools are described to the model in text.
-- It is offered only when `claude` is on `PATH` (or `OPEN_ARTIFACT_CLAUDE_BIN` names the program).
-  `open-artifact doctor --harness claude-code` says whether Claude Code can answer, and by which way.
+- It is offered only when `claude` is on `PATH` (or `OPEN_ARTIFACTS_CLAUDE_BIN` names the program).
+  `open-artifacts doctor --harness claude-code` says whether Claude Code can answer, and by which way.
 
 This entry was checked against one captured run of `claude`.
 
@@ -64,10 +109,10 @@ This entry was checked against one captured run of `claude`.
 
 Press "Send to agent" (or "Ask Claude") on the page. The comments reach the session that made the artifact: right
 away if Claude is working (the Stop hook continues its turn), as a monitor notice if the session is idle, or with your
-next message. Monitors run in interactive sessions only. The monitor (`open-artifact watch`) ends by itself once
+next message. Monitors run in interactive sessions only. The monitor (`open-artifacts watch`) ends by itself once
 the session's Claude Code process or the shell it ran in is gone, so a session that was closed or killed (on Windows
 Claude Code does not always stop it) leaves no Node.js process behind.
 
 **Channels (optional).** Claude Code's channels push messages into a running session. To use one instead of the
 monitor, add `"--channel"` to the server's `args` in `.mcp.json` and start Claude Code with
-`claude --dangerously-load-development-channels plugin:open-artifact@open-artifact` (a research preview).
+`claude --dangerously-load-development-channels plugin:open-artifacts@open-artifacts` (a research preview).

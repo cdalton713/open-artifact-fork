@@ -1,4 +1,4 @@
-import type { ColumnId, RowId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, RowId, SheetId } from '@openartifactsai/sheets-core';
 import { cellTextForCsv, fullDateBehindMonthDayTime, escapeFirstCsvCellText } from '../clipboard/text-escaping.ts';
 import { numberFormatOfCell, fullShownTextOfCell } from '../model/workbook.ts';
 import { csvFileName } from './file-names.ts';

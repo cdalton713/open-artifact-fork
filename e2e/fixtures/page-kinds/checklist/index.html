@@ -29,7 +29,7 @@
   // A tool someone uses with the mouse and keyboard: items live in db, so every view and the agent see them.
   (async () => {
     const status = document.getElementById('status');
-    const db = await window.openArtifact.use('db');
+    const db = await window.openArtifacts.use('db');
     if (!db) { status.textContent = 'cannot save here'; return; }
     const items = db.collection('items');
     items.orderBy('at').onSnapshot((snap) => {

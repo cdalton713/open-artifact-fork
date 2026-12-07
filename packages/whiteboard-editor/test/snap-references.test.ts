@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { BoardElement, ContainerElement, ElementMeasure, ShapeElement, TextElement } from '@open-artifact/whiteboard-core';
+import type { BoardElement, ContainerElement, ElementMeasure, ShapeElement, TextElement } from '@openartifactsai/whiteboard-core';
 import { guideLines, nearbyBoxes, stillBoxes, type SnapBox } from '../src/tools/snap.ts';
 
 const VIEW = { x: -5000, y: -5000, w: 10000, h: 10000 };

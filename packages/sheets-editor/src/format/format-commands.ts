@@ -33,7 +33,7 @@ import type { CellId } from '../model/workbook.ts';
 import type { CellFormatChoice } from '../i18n/change-labels.ts';
 import type { LocalizedDropdownPreset, NamedDropdownPreset } from '../i18n/chip-labels.ts';
 import type { ListKind } from '../editor/text-looks.ts';
-import type { CellFormat } from '@open-artifact/sheets-core';
+import type { CellFormat } from '@openartifactsai/sheets-core';
 import type { NumberFormatOrControlChoice } from './number-format-choices.ts';
 import type { DecimalPlaceChange } from './decimal-places.ts';
 /** Make the selected cells a dropdown, from a first set of options. */

@@ -1,4 +1,4 @@
-import type { EngineCellTable, SheetId, ValueContents } from '@open-artifact/sheets-core';
+import type { EngineCellTable, SheetId, ValueContents } from '@openartifactsai/sheets-core';
 import {
   isSameByJson,
   allOwnFilters,

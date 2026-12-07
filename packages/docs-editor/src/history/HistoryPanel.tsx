@@ -1,19 +1,28 @@
-/** The version history beside the page: the open tab's versions, newest first, by day. */
-import { Button, isComposingKey } from '@open-artifact/ui';
+/** The panel beside the page: the open tab's versions, newest first, and the files added to the document. */
+import { Tip } from '@openartifactsai/editor-kit/react';
+import { Button, cn, isComposingKey } from '@openartifactsai/ui';
 import { X } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
 import { setDocs, useDocs } from '../app/store.ts';
-import { loadHistory, showOlder } from './data.ts';
-import { dayKey, dayLabel, foldVersions, sectionByDay } from './groups.ts';
+import { canRestoreVersions, clearPreview, loadHistory, showOlder } from './data.ts';
+import { FilesList } from './FilesList.tsx';
+import { dayKey, foldVersions } from './groups.ts';
 import { HistoryRow } from './HistoryRow.tsx';
-import { useVersionHistory } from './store.ts';
+import { getHistory, setHistory, useVersionHistory } from './store.ts';
 
 /** How long the list waits after a write before reading the versions again. */
 const REFRESH_MS = 1200;
 
 /** How long a version reached with the arrow keys stays focused before it is previewed. */
 const PREVIEW_AFTER_MS = 250;
+
+type PanelTab = 'history' | 'files';
+
+const PANEL_TABS: ReadonlyArray<{ id: PanelTab; label: string; title: string }> = [
+  { id: 'history', label: 'History', title: 'Version history' },
+  { id: 'files', label: 'Files', title: 'Files' },
+];
 
 export function HistoryPanel(): ReactNode {
   const open = useDocs(state => state.history);
@@ -24,24 +33,44 @@ export function HistoryPanel(): ReactNode {
 
 function HistoryAside({ tab }: { tab: string }): ReactNode {
   useHistoryFollowsTab(tab);
-  const tabName = useDocs(state => state.project?.files.find(file => file.id === tab)?.name ?? '');
+  const [shown, setShown] = useState<PanelTab>('history');
+  const pick = (next: PanelTab) => {
+    if (next !== 'history') clearPreview();
+    setShown(next);
+  };
+  const title = PANEL_TABS.find(item => item.id === shown)!.title;
   return (
-    <aside className="flex w-80 flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg" aria-label="Version history" data-testid="history-panel">
-      <div className="flex h-11 flex-none items-center gap-2 border-b border-chrome-line pr-2 pl-4">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold">Version history</div>
-          {tabName ? <div className="truncate text-[11px] text-chrome-muted">{tabName}</div> : null}
+    <aside className="flex w-80 flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg" aria-label={title} data-testid="history-panel">
+      <div className="flex h-12 flex-none items-center gap-1 border-b border-chrome-line px-4">
+        <div className="flex flex-1 gap-3">
+          {PANEL_TABS.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={shown === item.id}
+              data-testid={`rail-tab-${item.id}`}
+              onClick={() => pick(item.id)}
+              className={cn(
+                'inline-flex items-center rounded py-1.5 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-chrome-focus',
+                shown === item.id ? 'text-chrome-fg' : 'text-chrome-muted hover:text-chrome-fg',
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
-        <button
-          type="button"
-          aria-label="Close version history"
-          onClick={() => setDocs({ history: false })}
-          className="grid size-7 place-items-center rounded-md text-chrome-muted hover:bg-chrome-hover"
-        >
-          <X className="size-4" />
-        </button>
+        <Tip label="Close">
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={() => setDocs({ history: false })}
+            className="-me-2 grid size-6 place-items-center rounded-md text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg"
+          >
+            <X className="size-4" />
+          </button>
+        </Tip>
       </div>
-      <VersionList tab={tab} />
+      {shown === 'history' ? <VersionList tab={tab} /> : <FilesList />}
     </aside>
   );
 }
@@ -68,7 +97,7 @@ function VersionList({ tab }: { tab: string }): ReactNode {
   const loading = useVersionHistory(state => state.loading);
   const error = useVersionHistory(state => state.error);
   const shown = useVersionHistory(state => state.shown);
-  const sections = useMemo(() => (versions ? sectionByDay(foldVersions(versions.slice(0, shown), dayKey)) : []), [versions, shown]);
+  const rows = useMemo(() => (versions ? foldVersions(versions.slice(0, shown), dayKey) : []), [versions, shown]);
 
   let body: ReactNode;
   if (!versions && error) {
@@ -87,20 +116,14 @@ function VersionList({ tab }: { tab: string }): ReactNode {
     body = (
       <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
         <div className="text-[13px] font-medium">No versions yet</div>
-        <div className="text-xs text-chrome-muted">Versions are saved automatically as you edit.</div>
+        <div className="text-xs text-chrome-muted">Earlier versions of this document will appear here.</div>
       </div>
     );
   } else {
-    const now = new Date();
     body = (
       <>
-        {sections.map(section => (
-          <section key={section.day} aria-label={dayLabel(section.rows[0]!.versions[0]!.at, now)} className="mb-2">
-            <h3 className="px-2 pt-2 pb-1 text-[11px] font-medium text-chrome-muted">{dayLabel(section.rows[0]!.versions[0]!.at, now)}</h3>
-            {section.rows.map(row => (
-              <HistoryRow key={row.key} row={row} tab={tab} versions={versions} />
-            ))}
-          </section>
+        {rows.map((row, index) => (
+          <HistoryRow key={row.key} row={row} tab={tab} versions={versions} first={index === 0} />
         ))}
         {versions.length > shown ? (
           <div className="px-2 pt-1 pb-3">
@@ -138,10 +161,10 @@ function stepThroughVersions(event: KeyboardEvent<HTMLDivElement>): void {
   const active = document.activeElement as HTMLElement;
   const at = rows.indexOf(active);
   if (event.key === 'Enter' && at >= 0 && active.getAttribute('aria-pressed') === 'true') {
-    const restore = active.closest('[data-testid="history-version"]')?.querySelector<HTMLButtonElement>('[data-testid="history-restore"]:not([disabled])');
-    if (!restore) return;
+    const { preview, busy } = getHistory();
+    if (!preview || preview.current || busy !== null || !canRestoreVersions()) return;
     event.preventDefault();
-    restore.click();
+    setHistory({ confirmRestore: true });
     return;
   }
   const to =

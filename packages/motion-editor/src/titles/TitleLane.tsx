@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
-import { cn } from '@open-artifact/ui';
-import { moveTitleTime, titleKeyStep, titleRunBounds, titleSpan, type HandTitle, type TitleEdge, type TitlePart, type TitleTimes } from '@open-artifact/motion-core';
+import { cn } from '@openartifactsai/ui';
+import { moveTitleTime, titleKeyStep, titleRunBounds, titleSpan, type HandTitle, type TitleEdge, type TitlePart, type TitleTimes } from '@openartifactsai/motion-core';
 import { seekTo } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';

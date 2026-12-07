@@ -31,7 +31,7 @@ export const DECLARATION_LINE = /(^|\n)[ \t]*\/\/ artifact\.json[ \t]*\r?\n/;
 /** How far the block reaches when no line comment ends it. */
 export const DECLARATION_MAX_CHARS = 64 * 1024;
 
-/** The names the block declares that Open Artifact reads. */
+/** The names the block declares that Open Artifacts reads. */
 export const DECLARATION_NAMES: readonly string[] = Object.freeze(['key', 'capabilities', 'monitoring']);
 
 /** A capability's declared config: `true`, or an object of options. */

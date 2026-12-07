@@ -1,7 +1,7 @@
 /**
  * Host plugins on Cloudflare. A Worker cannot load code at run time, so the plugin modules are bundled into it:
  * `deploy/cloudflare/plugins.mjs` exports `{ "<use>": plugin }` (the build makes it the virtual module
- * `open-artifact:plugins`), and the list itself is the `OA_PLUGINS` variable (JSON, as on Node; there is no list
+ * `open-artifacts:plugins`), and the list itself is the `OA_PLUGINS` variable (JSON, as on Node; there is no list
  * file). Each entry's `use` must be a key of that object; one that is not stops the site with
  * {@link missingModuleMessage}.
  *
@@ -10,12 +10,12 @@
  * response with the request's `waitUntil(plugins.idle())`.
  */
 
-import { forgetPluginRoles, parsePluginList, pluginServices, startSitePlugins, type Catalog, type HostConfig, type LoadedPlugin, type SitePlugins } from '@open-artifact/host';
+import { forgetPluginRoles, parsePluginList, pluginServices, startSitePlugins, type Catalog, type HostConfig, type LoadedPlugin, type SitePlugins } from '@openartifactsai/host';
 
 /** The bundled plugin modules: `use` → the plugin (a module's default export). */
 export type PluginModules = Readonly<Record<string, unknown>>;
 
-/** The file the build bundles as `open-artifact:plugins` unless `OA_PLUGINS_MODULE` names another. */
+/** The file the build bundles as `open-artifacts:plugins` unless `OA_PLUGINS_MODULE` names another. */
 export const DEFAULT_PLUGINS_MODULE = 'deploy/cloudflare/plugins.mjs';
 
 /**

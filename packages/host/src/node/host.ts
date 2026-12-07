@@ -11,8 +11,8 @@ import { chmod, mkdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { LINK_API_PREFIX, OpenArtifactError, titleInHtml, type DaemonHealth, type OpenArtifactErrorCode } from '@open-artifact/protocol';
-import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, writeZip } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, OpenArtifactsError, adoptLegacyPath, titleInHtml, withLegacyMarker, type DaemonHealth, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
+import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, writeZip } from '@openartifactsai/type-server';
 import { APP_MAX_BODY_BYTES, appRouter, createAppHandler, siteTypeRoutes, guardAppOrigin, IMPORT_MAX_BYTES, isPotentiallyTrustworthyOrigin, type AppCtx, type AppServices } from '../core/app/index.ts';
 import { ensureOwnerKey } from '../core/auth/owner-key.ts';
 import type { ProviderDeps } from '../core/auth/provider.ts';
@@ -24,6 +24,7 @@ import { httpError, json, type Handler } from '../core/http.ts';
 import { linkApiRoutes } from '../core/link/routes.ts';
 import { LINK_MAX_BODY_BYTES, type LinkServices } from '../core/link/services.ts';
 import { parseMcpConfig, type McpConfig } from '../core/mcp/config.ts';
+import { ConfigError, signInMethodsProblem } from '../core/config.ts';
 import { connectedAppRoutes } from '../core/mcp/oauth.ts';
 import { isMcpPath, MCP_MAX_BODY_BYTES } from '../core/mcp/routes.ts';
 import type { McpServices } from '../core/mcp/services.ts';
@@ -110,7 +111,7 @@ export async function openCatalog(dataDir: string, config: Pick<HostConfig, 'sig
 
 /** The type server's `HttpError` as the host's error (so the client gets its code and status, not a 500). */
 function asHostError(error: unknown): unknown {
-  if (error instanceof HttpError) return new OpenArtifactError(error.code as OpenArtifactErrorCode, error.message, { status: error.status });
+  if (error instanceof HttpError) return new OpenArtifactsError(error.code as OpenArtifactsErrorCode, error.message, { status: error.status });
   return error;
 }
 
@@ -198,6 +199,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       return { url, pageUrl };
     },
     refreshAccess: (id) => rooms.refresh(id),
+    refreshAccessMany: (ids) => rooms.refreshMany(ids),
     typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
     async archive(id, method) {
       const artifact = await catalog.getArtifact(id);
@@ -261,21 +263,22 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 }
 
 /** The health check (no session, on any host name): what the daemon's answers, once the catalog answers a query. */
-export const HEALTH_PATH = '/__open-artifact/health';
+export const HEALTH_PATH = '/__open-artifacts/health';
 
 /** How long an idle connection is kept open behind a trusted proxy, ms (longer than the proxies' own idle timeouts). */
 export const PROXY_KEEP_ALIVE_MS = 130_000;
 
 async function health(driver: SqliteDriver, res: ServerResponse): Promise<void> {
   let status = 200;
-  let body: DaemonHealth | { openArtifact: 1; version: string; code: string; message: string } = { openArtifact: 1, version: HOST_VERSION };
+  let body: DaemonHealth | { openArtifacts: 1; version: string; code: string; message: string } = { openArtifacts: 1, version: HOST_VERSION };
+  // Both markers: a daemon from before the rename checks `openArtifact === 1`.
   try {
     await driver.get('SELECT 1 AS ok');
   } catch (error) {
     status = 503;
     body = { ...body, code: 'unavailable', message: `The catalog does not answer: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const text = JSON.stringify(body);
+  const text = JSON.stringify(withLegacyMarker(body));
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
   res.end(res.req.method === 'HEAD' ? undefined : text);
 }
@@ -307,6 +310,12 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     throw error;
   }
   const { registry: pluginRegistry, active: plugins } = started;
+  // `OA_AUTH=[]` needs a plugin that signs people in: without one, nobody could, so the host does not start.
+  const signInProblem = signInMethodsProblem(config, plugins);
+  if (signInProblem) {
+    driver.close();
+    throw new ConfigError('OA_AUTH', signInProblem);
+  }
   const pages = options.pages === false || config.contentSameSite ? null : (options.pages ?? {});
   // The published types run where pages run (they are pages of a type someone published).
   const siteTypes = pages ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log }) : null;
@@ -393,6 +402,8 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     return kind.kind === 'stray' || kind.kind === 'malformed' ? wrongHostResponse(kind) : null;
   };
   const server = createServer({ requestTimeout: 0 }, (req, res) => {
+    // A daemon or page from before the rename asks `/api/open-artifact.*`, `/__open-artifact/*`, `/_open-artifact/*`.
+    adoptLegacyPath(req);
     // The health check answers on any name: a load balancer probes by address.
     if (req.url === HEALTH_PATH && (req.method === 'GET' || req.method === 'HEAD')) return void health(driver, res);
     forwarded(req);
@@ -407,6 +418,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     server.headersTimeout = PROXY_KEEP_ALIVE_MS + 5_000;
   }
   server.on('upgrade', (req, socket, head) => {
+    adoptLegacyPath(req);
     forwarded(req);
     const refusal = refused(req);
     if (refusal) return void socket.end(`HTTP/1.1 ${refusal.status} ${refusal.status === 421 ? 'Misdirected Request' : 'Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);

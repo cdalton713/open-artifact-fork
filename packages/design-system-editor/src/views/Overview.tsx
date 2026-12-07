@@ -6,8 +6,8 @@
 
 import { Bot, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { MAX_SECTIONS, parseCardMarker } from '@open-artifact/design-system-core';
-import { Button, Dialog, TextInput, toast, isComposingKey } from '@open-artifact/ui';
+import { MAX_SECTIONS, parseCardMarker } from '@openartifactsai/design-system-core';
+import { Button, Dialog, TextInput, toast, isComposingKey } from '@openartifactsai/ui';
 import { useFiles } from '../state/files.ts';
 import { COVER, useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';

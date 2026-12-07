@@ -1,5 +1,5 @@
-// Workspace confinement: a real daemon (`open-artifact daemon run`, from source) started with
-// OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1, as a sandboxed host (Cindy) runs it: every folder an agent makes, reads or
+// Workspace confinement: a real daemon (`open-artifacts daemon run`, from source) started with
+// OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1, as a sandboxed host (Cindy) runs it: every folder an agent makes, reads or
 // writes, and every file an action names, stays in that session's workspace. The built-in types (docs, whiteboard)
 // run from the built tree; `note` is a static user type, so the daemon serves its folder itself.
 //
@@ -22,12 +22,12 @@ import { request } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { api, readDaemon } from '@open-artifact/harness-kit';
+import { api, readDaemon } from '@openartifactsai/harness-kit';
 import { until } from './lib/http.mjs';
 import { repoRoot, target, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const SECRET = 'TOP SECRET: not for the sandbox';
 
 const missing = ['docs', 'whiteboard'].filter(type => !fs.existsSync(path.join(target, type, 'scripts', 'cli.mjs')));
@@ -58,7 +58,7 @@ function getAs(port, host, pathname) {
   });
 }
 
-describe('workspace confinement: a daemon run with OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY=1', { skip }, () => {
+describe('workspace confinement: a daemon run with OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1', { skip }, () => {
   const ctx = {};
   /** A tool call as `who` (the workspace's own session by default). */
   const tool = (name, args, who = ctx.caller) => api(ctx.state, 'tools.call', { name, arguments: args, caller: who });
@@ -84,15 +84,15 @@ describe('workspace confinement: a daemon run with OPEN_ARTIFACT_WORKSPACE_FOLDE
     const env = {
       ...process.env,
       HOME: path.join(root, 'user-home'),
-      OPEN_ARTIFACT_HOME: ctx.home,
-      OPEN_ARTIFACT_USER_TYPES: types,
-      OPEN_ARTIFACT_BUILTIN_TYPES: target,
-      OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
-      OPEN_ARTIFACT_BROWSER: 'none',
-      OPEN_ARTIFACT_IDLE_MS: '0',
-      OPEN_ARTIFACT_WORKSPACE_FOLDERS_ONLY: '1',
+      OPEN_ARTIFACTS_HOME: ctx.home,
+      OPEN_ARTIFACTS_USER_TYPES: types,
+      OPEN_ARTIFACTS_BUILTIN_TYPES: target,
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(root, 'type-servers'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
+      OPEN_ARTIFACTS_IDLE_MS: '0',
+      OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY: '1',
     };
-    for (const name of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_HARNESS', 'OPEN_ARTIFACT_SESSION']) delete env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete env[name];
     fs.mkdirSync(env.HOME);
     ctx.log = '';
     ctx.daemon = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(ctx.port)], { env, cwd: ctx.workspace, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -108,7 +108,7 @@ describe('workspace confinement: a daemon run with OPEN_ARTIFACT_WORKSPACE_FOLDE
 
     /** Makes an artifact of `type` in the workspace; `folder` as given. */
     ctx.make = async (type, title, extra = {}, who = ctx.caller) => {
-      const made = await tool('Artifact', { action: 'publish', type_url: `open-artifact://type/${type}`, title, open: 'never', ...extra }, who);
+      const made = await tool('Artifact', { action: 'publish', type_url: `open-artifacts://type/${type}`, title, open: 'never', ...extra }, who);
       assert.equal(made.error, undefined, JSON.stringify(made.error));
       return made;
     };
@@ -124,7 +124,7 @@ describe('workspace confinement: a daemon run with OPEN_ARTIFACT_WORKSPACE_FOLDE
   });
 
   it('(a) refuses a folder outside the workspace and a session without one, and makes nothing', T, async () => {
-    const make = (folder, who = ctx.caller) => tool('Artifact', { action: 'publish', type_url: 'open-artifact://type/note', title: 'Escape', folder, open: 'never' }, who);
+    const make = (folder, who = ctx.caller) => tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/note', title: 'Escape', folder, open: 'never' }, who);
     assert.equal((await make(path.join(ctx.outside, 'made'))).error?.code, 'not_granted');
     assert.equal((await make(path.join('..', 'outside', 'made-too'))).error?.code, 'not_granted');
     assert.equal((await make('inside', { ...ctx.caller, workspace: null })).error?.code, 'not_granted');
@@ -251,7 +251,7 @@ describe('workspace confinement: a daemon run with OPEN_ARTIFACT_WORKSPACE_FOLDE
     const page = await getAs(ctx.port, host, '/_root/index.html');
     assert.equal(page.status, 404);
     assert.ok(!page.body.includes('Planted'));
-    const zip = await fetch(`${ctx.state.url}/api/open-artifact.artifact.archive?id=${idOf(note.url)}`, { headers: { Authorization: `Bearer ${ctx.state.token}` } });
+    const zip = await fetch(`${ctx.state.url}/api/open-artifacts.artifact.archive?id=${idOf(note.url)}`, { headers: { Authorization: `Bearer ${ctx.state.token}` } });
     assert.notEqual(zip.status, 200, 'the zip of a replaced folder is refused');
     const board = await tool('Artifact', { action: 'call', url: ctx.board.url, name: 'check', args: {} });
     assert.equal(board.error?.code, 'not_granted', JSON.stringify(board));

@@ -17,7 +17,7 @@
  */
 
 import { create } from 'zustand';
-import { stripUsageBlock } from '@open-artifact/design-system-core';
+import { stripUsageBlock } from '@openartifactsai/design-system-core';
 
 /** The server's record of one file. */
 export interface ListedFile {

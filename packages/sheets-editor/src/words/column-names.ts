@@ -1,4 +1,4 @@
-import type { ValueContents } from '@open-artifact/sheets-core';
+import type { ValueContents } from '@openartifactsai/sheets-core';
 import type { ColumnHolds, TableHolds } from '../state/initial-state.ts';
 import type { TypedWord } from './tokens.ts';
 import { splitIntoWords, plainWordsOf, wordsMatchAt, NO_WORD_TOKEN, isSymbolForNotOrIs, isWordOrItsPlural } from './tokens.ts';

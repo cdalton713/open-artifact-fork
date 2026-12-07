@@ -5,7 +5,7 @@
  * line of note. A comment sent with "Assign to" checked keeps its own words and is drawn as a message. Messages
  * without `assignee` are known by those words alone.
  */
-import type { CommentMessage, CommentThread } from '@open-artifact/runtime';
+import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
 import { AGENT_KEY } from './mentions.ts';
 
 /** The words of an unassigning reply. */

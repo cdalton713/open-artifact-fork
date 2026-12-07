@@ -1,5 +1,5 @@
-import type { CellContents, EditOfAnother, PlaceChanged, SheetId } from '@open-artifact/sheets-core';
-import type { StockKind } from '@open-artifact/sheets-core/stock-charts';
+import type { CellContents, EditOfAnother, PlaceChanged, SheetId } from '@openartifactsai/sheets-core';
+import type { StockKind } from '@openartifactsai/sheets-core/stock-charts';
 import { cachedSelectedArea } from '../presence/selections.ts';
 import { unionOfAreas, areaGrownOverMerges, selectedArea, type CellArea, type CellPosition } from '../selection/model.ts';
 import { reportErrorSoftly } from '../engine/loader.ts';

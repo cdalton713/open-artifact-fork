@@ -2,7 +2,7 @@
  * How the page shows the doc (fonts, page width, where the tabs go), kept in the doc's display record. A choice shows
  * at once; when the server refuses it the page goes back to what the doc holds and says so.
  */
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { type DocDisplay, displayOf, getDocs, setDocs } from '../app/store.ts';
 import { displayMember } from './display-member.ts';

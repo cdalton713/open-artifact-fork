@@ -1,12 +1,12 @@
 /**
  * The board's side of following the agent (the follower itself is
- * `createFollower` in `@open-artifact/editor-kit`): which elements can be
+ * `createFollower` in `@openartifactsai/editor-kit`): which elements can be
  * followed and their boxes, the camera in the follower's terms, and the
  * words of the banner and of the announcements.
  */
 
-import { arrowBoundsBox, elementBounds, isPageMintedElementId, type BoardElement, type ElementMeasures, type ElementsById } from '@open-artifact/whiteboard-core';
-import type { FollowCamera, FollowRect, Heading } from '@open-artifact/editor-kit';
+import { arrowBoundsBox, elementBounds, isPageMintedElementId, type BoardElement, type ElementMeasures, type ElementsById } from '@openartifactsai/whiteboard-core';
+import type { FollowCamera, FollowRect, Heading } from '@openartifactsai/editor-kit';
 import type { Camera } from './camera.ts';
 
 /** Arrow keys start with this, so arrows count as minor items. */

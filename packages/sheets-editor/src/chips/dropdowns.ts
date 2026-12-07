@@ -1,4 +1,4 @@
-import type { CellsOfDropdownAnswer, Color, DropdownContents, StretchOfADropdown } from '@open-artifact/sheets-core';
+import type { CellsOfDropdownAnswer, Color, DropdownContents, StretchOfADropdown } from '@openartifactsai/sheets-core';
 import type { AtMenuOffer } from '../i18n/menu-labels.ts';
 import {
   activeAnchorCell,

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
-import { ChromeButton, Tip, ToolButton } from '@open-artifact/editor-kit/react';
-import type { ClockPart } from '@open-artifact/motion-core';
+import { ChromeButton, Tip, ToolButton } from '@openartifactsai/editor-kit/react';
+import type { ClockPart } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
 import { pause, seekTo } from '../engine/actions.ts';
 import { recordsWithChanges } from '../engine/records.ts';

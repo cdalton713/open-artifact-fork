@@ -226,7 +226,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "open-artifact-canvas"
+name = "open-artifacts-canvas"
 version = "0.1.0"
 dependencies = [
  "etagere",
@@ -238,7 +238,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-artifact-data-rules"
+name = "open-artifacts-data-rules"
 version = "0.1.0"
 dependencies = [
  "regex",
@@ -246,7 +246,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-artifact-export"
+name = "open-artifacts-export"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
@@ -255,7 +255,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-artifact-motion"
+name = "open-artifacts-motion"
 version = "0.1.0"
 dependencies = [
  "gif",
@@ -263,7 +263,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-artifact-sheets"
+name = "open-artifacts-sheets"
 version = "0.1.0"
 dependencies = [
  "hashbrown",
@@ -275,7 +275,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-artifact-wb-geom"
+name = "open-artifacts-wb-geom"
 version = "0.1.0"
 dependencies = [
  "libm",

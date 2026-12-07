@@ -3,7 +3,7 @@
  * counts (no arguments, no results) and "Stop allowing". Drawn only when there is something to show.
  */
 
-import { Button } from '@open-artifact/ui';
+import { Button } from '@openartifactsai/ui';
 import { useEffect, useState } from 'react';
 import { locale } from '../../lib/i18n.ts';
 import { useBoot } from '../store.ts';

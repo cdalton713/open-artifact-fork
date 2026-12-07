@@ -1,12 +1,14 @@
 /**
- * `~/.agents/open-artifact/settings.json`: settings shared by every
+ * `~/.agents/open-artifacts/settings.json`: settings shared by every
  * harness on this computer. Only what the person changed is saved; the
  * daemon merges the file over {@link DEFAULT_SETTINGS}.
  */
 
+import type { SharingSettings } from './sites.ts';
+
 /**
- * Where the artifacts a session makes go when the call names no folder: `home`, under the person's Open Artifact
- * folder ({@link OpenArtifactSettings.homeWorkspace}), one folder per project; `workspace`, in the session's own
+ * Where the artifacts a session makes go when the call names no folder: `home`, under the person's Open Artifacts
+ * folder ({@link OpenArtifactsSettings.homeWorkspace}), one folder per project; `workspace`, in the session's own
  * working folder (`<workspace>/<artifactsDir>`).
  */
 export type ArtifactsLocation = 'home' | 'workspace';
@@ -18,12 +20,12 @@ export const ARTIFACTS_LOCATIONS: readonly ArtifactsLocation[] = ['home', 'works
  * A project's settings file, relative to the project's folder: the same relative path as the settings file under the
  * person's home folder, and beside the project's types (`.agents/artifact-types`).
  */
-export const PROJECT_SETTINGS_FILE = '.agents/open-artifact/settings.json';
+export const PROJECT_SETTINGS_FILE = '.agents/open-artifacts/settings.json';
 
 /**
  * The settings a project may set: in its own file ({@link PROJECT_SETTINGS_FILE}, which comes from a repository
  * anyone may have written, so only keys that cannot widen what the repository does), and in the person's own
- * {@link OpenArtifactSettings.projects} entry for it. Every other key there is ignored.
+ * {@link OpenArtifactsSettings.projects} entry for it. Every other key there is ignored.
  */
 export const PROJECT_SETTINGS_KEYS = ['artifactsLocation', 'artifactsDir'] as const;
 
@@ -33,11 +35,11 @@ export interface ProjectSettings {
   artifactsDir?: string;
 }
 
-/** Where `open-artifact config set` writes: the person's settings file, a project's own, or the person's entry for a project. */
+/** Where `open-artifacts config set` writes: the person's settings file, a project's own, or the person's entry for a project. */
 export type ConfigScope = 'user' | 'project' | 'local';
 
 /**
- * `POST /api/open-artifact.config.set` (`open-artifact config set | unset`): one key, set to `value` or removed
+ * `POST /api/open-artifacts.config.set` (`open-artifacts config set | unset`): one key, set to `value` or removed
  * (`null`). `workspace` (absolute) says which project, for the scopes `project` and `local`.
  */
 export interface ConfigSetRequest {
@@ -61,7 +63,7 @@ export interface ConfigSetResponse {
 }
 
 /**
- * `open-artifact config list`: each setting config knows, with its value in effect and who set it: the person for
+ * `open-artifacts config list`: each setting config knows, with its value in effect and who set it: the person for
  * this project (`local`), the project's file (`project`), the person (`user`), the environment, the session's
  * harness profile (`harness`), or nobody (`default`).
  */
@@ -93,7 +95,7 @@ export interface ConfigListResponse {
 export type MarketplaceSource = { source: 'github'; repo: string; ref?: string } | { source: 'git'; url: string; ref?: string } | { source: 'directory'; path: string };
 
 /** Settings. */
-export interface OpenArtifactSettings {
+export interface OpenArtifactsSettings {
   /** Where types are looked for. `~` is expanded. */
   typeRoots: { user: string; project: string; extra: string[] };
   marketplaces: Record<string, { source: MarketplaceSource; autoUpdate?: boolean }>;
@@ -118,7 +120,7 @@ export interface OpenArtifactSettings {
    */
   artifactsLocation?: ArtifactsLocation;
   /**
-   * The person's Open Artifact folder: the workspace of artifacts made without a session (the home page, under
+   * The person's Open Artifacts folder: the workspace of artifacts made without a session (the home page, under
    * `<homeWorkspace>/<artifactsDir>`), and where each project's artifacts go when their location is `home`
    * (`<homeWorkspace>/<project>/<slug>`).
    */
@@ -131,7 +133,7 @@ export interface OpenArtifactSettings {
   projects?: Record<string, ProjectSettings>;
   /** Project folders whose `.agents/artifact-types` may run code. */
   trustedProjects: string[];
-  /** Type ids whose `openArtifact.offer` goes into the agent prompt: the agent may offer them unasked. */
+  /** Type ids whose `openArtifacts.offer` goes into the agent prompt: the agent may offer them unasked. */
   offers: string[];
   /**
    * Per cloud remote (by its name in `remotes.json`): `agentMayPublish` lets the agent's `Artifact {action: "share",
@@ -145,15 +147,54 @@ export interface OpenArtifactSettings {
    */
   cloud?: CloudSettings;
   /**
-   * The person's "open agents' artifacts in the app" (Open Artifact Desktop's settings, `desktop.settings`): a page an
+   * The person's "open agents' artifacts in the app" (Open Artifacts Desktop's settings, `desktop.settings`): a page an
    * agent opens that would go to this computer's browser goes to the app instead. Off when unset.
    */
   openInDesktop?: boolean;
-  /** Sharing to the web (the share service, `share.ts`): where, and whether at all. */
+  /**
+   * Sharing to the web (the share service, `share.ts`): where, and whether at all. Read where {@link sharing} does
+   * not set the same thing (`sharingOf`); a change is written to {@link sharing}.
+   */
   share?: ShareSettings;
+  /**
+   * Where artifacts are shared to (`sites.ts`): the sites, the default one, automatic sharing, and whether this
+   * computer shares to the web at all. It replaces {@link share}, {@link cloud}'s `default` and `publish`, and
+   * {@link remotes}, which are still read (`sharingOf`). Only a person changes it (the settings page, the Share panel,
+   * `open-artifacts site`), never an agent's tool, and only the person's own settings file is read for it.
+   */
+  sharing?: SharingSettings;
+  /**
+   * Agents in Orca's terminals on this computer, when no Orca plugin speaks for them (a Remote Orca Server): the daemon
+   * wakes an idle one by typing a line into its terminal (`orca-wake.ts`). Only a person changes it
+   * (`open-artifacts config set orca.<key>`).
+   */
+  orca?: OrcaSettings;
 }
 
-/** {@link OpenArtifactSettings.share}. */
+/**
+ * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) on a computer without a screen only, as a Remote Orca
+ * Server is; `on` everywhere; `off` never.
+ */
+export type OrcaWakeMode = 'auto' | 'on' | 'off';
+
+/** The values of {@link OrcaWakeMode}. */
+export const ORCA_WAKE_MODES: readonly OrcaWakeMode[] = ['auto', 'on', 'off'];
+
+/** {@link OpenArtifactsSettings.orca}. */
+export interface OrcaSettings {
+  /**
+   * Whether the daemon types a line into the Orca terminal of an idle agent that has messages from a page waiting
+   * (`auto` when unset).
+   */
+  wakeIdleAgents?: OrcaWakeMode;
+  /**
+   * The line typed for agents whose Open Artifacts hooks hand them the messages: one line of printable text, at most
+   * 200 characters; anything else, or unset, is the default line.
+   */
+  wakeLine?: string;
+}
+
+/** {@link OpenArtifactsSettings.share}. */
 export interface ShareSettings {
   /**
    * The share service's API origin (`DEFAULT_SHARE_ENDPOINT` when unset): `https`, or plain `http` only for this
@@ -167,10 +208,10 @@ export interface ShareSettings {
   enabled?: boolean;
 }
 
-/** {@link OpenArtifactSettings.cloud}. */
+/** {@link OpenArtifactsSettings.cloud}. */
 export interface CloudSettings {
   /**
-   * The remote (its name in `remotes.json`) used when none is named: `open-artifact publish <id>`, the Share panel's
+   * The remote (its name in `remotes.json`) used when none is named: `open-artifacts publish <id>`, the Share panel's
    * Publish and automatic publishing. Unset: the only remote, when there is exactly one. The first remote added
    * becomes it.
    */
@@ -178,7 +219,7 @@ export interface CloudSettings {
   /**
    * `manual` (the default): only what a person publishes goes to the cloud. `auto`: every artifact created from then on
    * (by an agent, the home page or adopt) is published to the default remote by itself, in the background; artifacts
-   * made before, and any the person unpublished, are left alone. Preset by `OPEN_ARTIFACT_PUBLISH` or `preset.json`
+   * made before, and any the person unpublished, are left alone. Preset by `OPEN_ARTIFACTS_PUBLISH` or `preset.json`
    * when the file does not set it.
    */
   publish?: CloudPublishMode;
@@ -201,10 +242,10 @@ export const DEFAULT_DATA_REFRESH_MINUTES = 360;
 export type CloudPublishMode = 'manual' | 'auto';
 
 /** Defaults. */
-export const DEFAULT_SETTINGS: OpenArtifactSettings = {
+export const DEFAULT_SETTINGS: OpenArtifactsSettings = {
   typeRoots: { user: '~/.agents/artifact-types', project: '.agents/artifact-types', extra: [] },
   marketplaces: {
-    'open-artifact': { source: { source: 'github', repo: 'JimLiu/open-artifact' }, autoUpdate: true },
+    'open-artifacts': { source: { source: 'github', repo: 'openartifactsai/open-artifacts' }, autoUpdate: true },
   },
   allowedMarketplaces: null,
   disabledTypes: [],
@@ -212,7 +253,7 @@ export const DEFAULT_SETTINGS: OpenArtifactSettings = {
   wake: { fallback: 'ask' },
   serverPort: 4800,
   artifactsDir: 'artifacts',
-  homeWorkspace: '~/OpenArtifact',
+  homeWorkspace: '~/OpenArtifacts',
   trustedProjects: [],
   offers: [],
 };

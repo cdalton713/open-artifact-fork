@@ -1,5 +1,5 @@
 /**
- * The cloud home page and the types published to its site: the type page's boot read defensively, the Types tab's
+ * The cloud home page and the types published to its site: the type page's boot read defensively, Settings → Types'
  * switch (`cloud.siteTypes`) and `/#types`, and the host's type routes as the page calls them.
  */
 
@@ -28,13 +28,13 @@ const detail = {
   skill: '# Poll',
   manages: false,
   pageUrl: 'https://oa.example/t/poll-kit',
-  packageUrl: 'https://oa.example/api/open-artifact.types.package?id=poll-kit',
-  install: 'open-artifact types install https://oa.example/t/poll-kit',
+  packageUrl: 'https://oa.example/api/open-artifacts.types.package?id=poll-kit',
+  install: 'open-artifacts types install https://oa.example/t/poll-kit',
   notice: 'third party',
 };
 
-describe('the type page and the Types tab', () => {
-  it('reads the type page from the boot, and the switch for the Types tab', () => {
+describe('the type page and Settings → Types', () => {
+  it('reads the type page from the boot, and the switch for Settings → Types', () => {
     const boot = homeBootOf({ cloud: { ...cloud, siteTypes: true }, typePage: detail });
     assert.equal(boot.cloud?.siteTypes, true);
     assert.equal(boot.typePage?.id, 'poll-kit');
@@ -46,9 +46,9 @@ describe('the type page and the Types tab', () => {
     assert.equal(siteTypeDetailOf({ ...detail, visibility: 'everyone' })?.visibility, 'private', 'an unknown visibility reads as the narrowest');
   });
 
-  it('opens on the Types tab for /#types', async () => {
-    const { initialCloudTab } = await import('../src/home/store.ts');
-    assert.equal(initialCloudTab('#types'), 'types');
+  it('opens Settings → Types for /#types (the address a type page and older links name)', async () => {
+    const { siteSettingsHash } = await import('../src/home/site-library.ts');
+    assert.equal(siteSettingsHash('#types'), '#settings/types');
     assert.equal(typePageHref('poll-kit'), '/t/poll-kit');
   });
 
@@ -66,6 +66,6 @@ describe('the type page and the Types tab', () => {
     assert.equal((await api.setVisibility('poll-kit', 'site')).visibility, 'site');
     assert.deepEqual(JSON.parse(String(calls[1]!.init?.body)), { id: 'poll-kit', visibility: 'site' });
     await assert.rejects(api.unpublish('poll-kit'), /not yours/);
-    assert.deepEqual(calls.map((c) => c.url), ['/api/open-artifact.types', '/api/open-artifact.types.update', '/api/open-artifact.types.unpublish']);
+    assert.deepEqual(calls.map((c) => c.url), ['/api/open-artifacts.types', '/api/open-artifacts.types.update', '/api/open-artifacts.types.unpublish']);
   });
 });

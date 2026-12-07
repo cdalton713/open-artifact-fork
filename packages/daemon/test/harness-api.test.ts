@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, test } from 'node:test';
-import { HARNESS_PATH, HARNESS_SUBPROTOCOL, PROTOCOL_MAX, PROTOCOL_MIN, RPC_ERRORS, rpcErrorCode, type DaemonState, type HelloResult } from '@open-artifact/protocol';
+import { HARNESS_PATH, HARNESS_SUBPROTOCOL, PROTOCOL_MAX, PROTOCOL_MIN, RPC_ERRORS, rpcErrorCode, type DaemonState, type HelloResult } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from '../src/harness-features.ts';
@@ -15,10 +15,10 @@ import { Inbox } from '../src/inbox.ts';
 import { files } from '../src/paths.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 /** Shipped profiles of these tests' own, so a profile written here never meets a real one. */
-const SHIPPED = tempDir('open-artifact-shipped-');
-process.env.OPEN_ARTIFACT_HARNESS_PROFILES = SHIPPED;
+const SHIPPED = tempDir('open-artifacts-shipped-');
+process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = SHIPPED;
 writeFileSync(
   join(SHIPPED, 'shipped-app.json'),
   JSON.stringify({ name: 'shipped-app', title: 'Shipped App', agentName: 'Shippy', level: 'L2', entry: 'mcp', wake: ['inbox'], sessionEnv: 'SHIPPED_SESSION', nudge: { command: 'shipped-nudge', args: [] } }),
@@ -33,7 +33,7 @@ function hub(inbox = new Inbox()): HarnessHub {
     tools: { definitions: () => [], call: async () => ({ content: [] }), agentWrote: () => ({ artifacts: [] }) },
     inbox,
     log: () => undefined,
-    openArtifact: async () => ({ opened: false }),
+    openArtifacts: async () => ({ opened: false }),
     browse: null,
   });
 }
@@ -112,7 +112,7 @@ test('skill.get and commands.list answer; an unknown method is method_not_found'
     const conn = connection();
     await h.handle(conn, 'hello', { harness: 'stub-app', token: TOKEN });
     const skill = (await h.handle(conn, 'skill.get', {})) as { name: string; etag: string };
-    assert.equal(skill.name, 'open-artifact');
+    assert.equal(skill.name, 'open-artifacts');
     assert.match(skill.etag, /^[0-9a-f]{16}$/);
     // The hub's fake tools list no types: no command entries.
     assert.deepEqual(await h.handle(conn, 'commands.list', {}), { commands: [] });
@@ -283,7 +283,7 @@ test('profile: listProfiles names each profile’s source', () => {
 function cli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolveRun, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
-      env: { ...process.env, OPEN_ARTIFACT_HOME: TEST_HOME, OPEN_ARTIFACT_HARNESS_PROFILES: SHIPPED },
+      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_HARNESS_PROFILES: SHIPPED },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -296,7 +296,7 @@ function cli(args: string[]): Promise<{ code: number | null; stdout: string; std
 }
 
 test('harness add | list | remove: the person’s profiles in <home>/harnesses', async () => {
-  const dir = tempDir('open-artifact-profile-');
+  const dir = tempDir('open-artifacts-profile-');
   const file = join(dir, 'mine.json');
   writeFileSync(file, JSON.stringify({ name: 'cli-app', title: 'CLI App', agentName: 'Clippy', nudge: { command: 'cli-app', args: ['resume', '${session}'] } }));
   saveAdapterProfile('cli-app', { agentName: 'From adapter' });
@@ -339,8 +339,8 @@ let daemon: Daemon;
 let state: DaemonState;
 
 before(async () => {
-  const shellDir = tempDir('open-artifact-shell-');
-  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><script>window.__OPEN_ARTIFACT_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
+  const shellDir = tempDir('open-artifacts-shell-');
+  writeFileSync(join(shellDir, 'index.html'), `<!doctype html><script>window.__OPEN_ARTIFACTS_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
   daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home') });
   state = (await readDaemon())!;
 });
@@ -367,7 +367,7 @@ test('Harness API: skill.get answers, an unknown method is JSON-RPC methodNotFou
     const hello = await call(1, 'hello', { harness: 'wire-app', token: state.token, protocols: { min: 1, max: 3 } });
     assert.deepEqual(hello.result, { protocol: 1, daemon: (hello.result as HelloResult).daemon, connection: (hello.result as HelloResult).connection, features: [...HARNESS_FEATURES] });
     const skill = await call(2, 'skill.get', { form: 'entry' });
-    assert.equal((skill.result as { name?: string }).name, 'open-artifact');
+    assert.equal((skill.result as { name?: string }).name, 'open-artifacts');
     const unknown = await call(4, 'no.such.method', {});
     assert.equal(unknown.error?.code, RPC_ERRORS.methodNotFound);
     assert.equal(unknown.error?.data?.code, 'method_not_found');
@@ -377,7 +377,7 @@ test('Harness API: skill.get answers, an unknown method is JSON-RPC methodNotFou
     assert.equal(bad.error?.code, RPC_ERRORS.invalidParams);
     assert.equal(bad.error?.code, rpcErrorCode('invalid_argument'));
     // Implemented now: an unknown artifact is not_found, not methodNotFound.
-    const view = await call(3, 'view.context', { url: 'open-artifact://artifact/x' });
+    const view = await call(3, 'view.context', { url: 'open-artifacts://artifact/x' });
     assert.equal(view.error?.data?.code, 'not_found');
   } finally {
     ws.close();

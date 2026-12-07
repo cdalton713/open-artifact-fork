@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { EditableWord } from '@open-artifact/motion-core';
+import type { EditableWord } from '@openartifactsai/motion-core';
 import { clampSceneLength, findScene, roundTenths, scaledSceneLength, sceneLengthBounds, stableSceneKey, type LengthPart } from '../src/recut/bounds.ts';
 import { hasScenes, partAt, sceneStep } from '../src/tweaks/scene-place.ts';
 import { groupWords, inSteadyOrder, sameLines, shownText } from '../src/text/text-model.ts';

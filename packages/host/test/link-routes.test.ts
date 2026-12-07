@@ -3,8 +3,8 @@ import { readFile, symlink, mkdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkFilesResult, type LinkHello, type LinkManifest } from '@open-artifact/protocol';
-import { archiveEntries } from '@open-artifact/type-server';
+import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkFilesResult, type LinkHello, type LinkManifest } from '@openartifactsai/protocol';
+import { archiveEntries } from '@openartifactsai/type-server';
 import { b64, makeLinkHost } from './link-fixture.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -68,7 +68,7 @@ test('every Link route wants a Link token, and reaches only the token user\'s ow
   assert.equal((await host.catalog.getArtifact(bobs.id))!.trashedAt, null);
 
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as LinkHello;
-  assert.equal(hello.openArtifact, 1);
+  assert.equal(hello.openArtifacts, 1);
   assert.equal(hello.user.id, ada.id);
   assert.ok(hello.limits.maxBodyBytes > hello.limits.maxFileBytes);
 
@@ -315,10 +315,10 @@ test('call forwards actions and refuses the ones a host cannot run; unpublish tr
   const token = await host.token(ada);
   const art = await host.artifact(ada);
 
-  let response = await host.call('call', token.access, { id: art.id, action: 'open-artifact.comments.reply', args: { thread: 't1', text: 'Done' } });
+  let response = await host.call('call', token.access, { id: art.id, action: 'open-artifacts.comments.reply', args: { thread: 't1', text: 'Done' } });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, name: 'open-artifact.comments.reply' });
-  assert.deepEqual(host.actions.at(-1), { id: art.id, name: 'open-artifact.comments.reply', args: { thread: 't1', text: 'Done' } });
+  assert.deepEqual(await response.json(), { ok: true, name: 'open-artifacts.comments.reply' });
+  assert.deepEqual(host.actions.at(-1), { id: art.id, name: 'open-artifacts.comments.reply', args: { thread: 't1', text: 'Done' } });
 
   response = await host.call('call', token.access, { id: art.id, action: 'context' });
   assert.equal(response.status, 200);

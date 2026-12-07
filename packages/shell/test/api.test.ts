@@ -16,7 +16,7 @@ function fakeFetch(answers: Record<string, { status?: number; body: unknown }>) 
 
 describe('createLibraryApi', () => {
   it('reads with GET and no-store, and unwraps the artifact list', async () => {
-    const { fetch, calls } = fakeFetch({ '/api/open-artifact.artifacts': { body: { artifacts: [{ id: 'art_1' }] } } });
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.artifacts': { body: { artifacts: [{ id: 'art_1' }] } } });
     const api = createLibraryApi({ fetch });
     const list = await api.artifacts();
     assert.deepEqual(list, [{ id: 'art_1' }]);
@@ -25,37 +25,37 @@ describe('createLibraryApi', () => {
   });
 
   it('puts the id in the query of one-artifact reads', async () => {
-    const { fetch, calls } = fakeFetch({ '/api/open-artifact.artifact': { body: { id: 'art_1', bytes: 10 } } });
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.artifact': { body: { id: 'art_1', bytes: 10 } } });
     await createLibraryApi({ fetch }).artifact('art_1');
-    assert.equal(calls[0]!.url, '/api/open-artifact.artifact?id=art_1');
+    assert.equal(calls[0]!.url, '/api/open-artifacts.artifact?id=art_1');
   });
 
   it('writes with POST and a JSON body', async () => {
-    const { fetch, calls } = fakeFetch({ 'http://127.0.0.1:4800/api/open-artifact.artifacts.update': { body: { id: 'art_1', title: 'New' } } });
+    const { fetch, calls } = fakeFetch({ 'http://127.0.0.1:4800/api/open-artifacts.artifacts.update': { body: { id: 'art_1', title: 'New' } } });
     const out = await createLibraryApi({ fetch, base: 'http://127.0.0.1:4800/' }).update({ id: 'art_1', title: 'New' });
     assert.equal(out.title, 'New');
-    assert.equal(calls[0]!.url, 'http://127.0.0.1:4800/api/open-artifact.artifacts.update');
+    assert.equal(calls[0]!.url, 'http://127.0.0.1:4800/api/open-artifacts.artifacts.update');
     assert.equal(calls[0]!.init?.method, 'POST');
     assert.deepEqual(JSON.parse(String(calls[0]!.init?.body)), { id: 'art_1', title: 'New' });
   });
 
   it('routes share reads and writes to artifact.share', async () => {
     const view = { lan: false, links: { viewer: { on: true, url: 'http://x/v' } } };
-    const { fetch, calls } = fakeFetch({ '/api/open-artifact.artifact.share': { body: view } });
+    const { fetch, calls } = fakeFetch({ '/api/open-artifacts.artifact.share': { body: view } });
     const api = createLibraryApi({ fetch });
     assert.deepEqual(await api.share('art_1'), view);
     await api.setShare({ id: 'art_1', lan: true });
-    assert.equal(calls[0]!.url, '/api/open-artifact.artifact.share?id=art_1');
+    assert.equal(calls[0]!.url, '/api/open-artifacts.artifact.share?id=art_1');
     assert.equal(calls[1]!.init?.method, 'POST');
   });
 
   it('builds the folder zip address on artifact.archive', () => {
-    assert.equal(createLibraryApi({ fetch: fakeFetch({}).fetch }).archiveUrl('art_1'), '/api/open-artifact.artifact.archive?id=art_1');
-    assert.equal(createLibraryApi({ fetch: fakeFetch({}).fetch, base: 'http://127.0.0.1:4800/' }).archiveUrl('a b'), 'http://127.0.0.1:4800/api/open-artifact.artifact.archive?id=a+b');
+    assert.equal(createLibraryApi({ fetch: fakeFetch({}).fetch }).archiveUrl('art_1'), '/api/open-artifacts.artifact.archive?id=art_1');
+    assert.equal(createLibraryApi({ fetch: fakeFetch({}).fetch, base: 'http://127.0.0.1:4800/' }).archiveUrl('a b'), 'http://127.0.0.1:4800/api/open-artifacts.artifact.archive?id=a+b');
   });
 
   it('throws ApiError with the daemon code, message and fix', async () => {
-    const { fetch } = fakeFetch({ '/api/open-artifact.artifact.share': { status: 409, body: { code: 'unsupported', message: 'No sharing.', fix: 'Use a server.' } } });
+    const { fetch } = fakeFetch({ '/api/open-artifacts.artifact.share': { status: 409, body: { code: 'unsupported', message: 'No sharing.', fix: 'Use a server.' } } });
     await assert.rejects(createLibraryApi({ fetch }).share('art_1'), (error: unknown) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.code, 'unsupported');
@@ -79,22 +79,22 @@ describe('createLibraryApi', () => {
   });
 
   it('defaults missing lists in types()', async () => {
-    const { fetch } = fakeFetch({ '/api/open-artifact.types': { body: {} } });
+    const { fetch } = fakeFetch({ '/api/open-artifacts.types': { body: {} } });
     assert.deepEqual(await createLibraryApi({ fetch }).types(), { roots: [], types: [] });
   });
 
   it('passes the projects of types() through, and posts the types.* routes', async () => {
     const project = { dir: '/p', root: '/p/.agents/artifact-types', trusted: false, types: [] };
     const { fetch, calls } = fakeFetch({
-      '/api/open-artifact.types': { body: { roots: [], types: [], projects: [project] } },
-      '/api/open-artifact.types.disable': { body: { ok: true, disabledTypes: ['x'], trustedProjects: [] } },
-      '/api/open-artifact.types.trust': { body: { ok: true, disabledTypes: [], trustedProjects: ['/p'] } },
+      '/api/open-artifacts.types': { body: { roots: [], types: [], projects: [project] } },
+      '/api/open-artifacts.types.disable': { body: { ok: true, disabledTypes: ['x'], trustedProjects: [] } },
+      '/api/open-artifacts.types.trust': { body: { ok: true, disabledTypes: [], trustedProjects: ['/p'] } },
     });
     const api = createLibraryApi({ fetch });
     assert.deepEqual((await api.types()).projects, [project]);
     assert.deepEqual((await api.typesEnable('x', false)).disabledTypes, ['x']);
     assert.deepEqual((await api.typesTrust('/p', true)).trustedProjects, ['/p']);
-    assert.ok(calls.some((c) => c.url.endsWith('/api/open-artifact.types.trust') && JSON.parse(String(c.init?.body)).dir === '/p'));
+    assert.ok(calls.some((c) => c.url.endsWith('/api/open-artifacts.types.trust') && JSON.parse(String(c.init?.body)).dir === '/p'));
   });
 });
 
@@ -121,12 +121,12 @@ describe('library events', () => {
       }
     }
     const seen: unknown[] = [];
-    const stop = subscribeLibraryEvents((event) => seen.push(event), { url: '/api/open-artifact.events', EventSource: FakeSource });
+    const stop = subscribeLibraryEvents((event) => seen.push(event), { url: '/api/open-artifacts.events', EventSource: FakeSource });
     instance!.onmessage!({ data: '{"type":"types/changed"}' } as MessageEvent<string>);
     instance!.onmessage!({ data: 'garbage' } as MessageEvent<string>);
     stop();
     assert.deepEqual(seen, [{ type: 'types/changed' }]);
-    assert.equal(instance!.url, '/api/open-artifact.events');
+    assert.equal(instance!.url, '/api/open-artifacts.events');
     assert.equal(instance!.closed, true);
   });
 });

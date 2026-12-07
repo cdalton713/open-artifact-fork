@@ -8,8 +8,8 @@
  * line. ⌘ / Ctrl turns snapping off (a `null` threshold here).
  */
 
-import type { Guide } from '@open-artifact/canvas-engine';
-import type { Rect } from '@open-artifact/design-core';
+import type { Guide } from '@openartifactsai/canvas-engine';
+import type { Rect } from '@openartifactsai/design-core';
 
 export interface Point {
   x: number;

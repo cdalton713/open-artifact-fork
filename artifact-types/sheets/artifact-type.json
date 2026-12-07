@@ -18,6 +18,6 @@
     "share": true,
     "actions": true
   },
-  "engines": { "openArtifact": ">=1" },
-  "openArtifact": { "style": "sheet", "store": "workbook", "comments": true, "exports": ["xlsx", "csv"] }
+  "engines": { "openArtifacts": ">=1" },
+  "openArtifacts": { "style": "sheet", "store": "workbook", "comments": true, "exports": ["xlsx", "csv"] }
 }

@@ -32,7 +32,7 @@ Each face is one family, keyed by the family name lowercased with spaces as `-`:
   weight the family lacks fails the whole link (Space Grotesk stops at 700). No `%` escapes, 1024
   characters at most; only links that start with `https://fonts.googleapis.com/css2?` are accepted.
 - **A font file** (a brand font, anything not on Google Fonts) takes `src`: the `/_blob/<id>` that
-  `open-artifact upload` printed for the `.woff2`, `.woff`, `.ttf` or `.otf` file, or, for a design system's font,
+  `open-artifacts upload` printed for the `.woff2`, `.woff`, `.ttf` or `.otf` file, or, for a design system's font,
   its installed path `project/ds/<folder>/<path>` (`deck-files.md`). Never a `data:` URI. A file that
   cannot be uploaded is not declared: use a Google Fonts or basic face instead, and say so.
 - A static font file has one weight and renders every weight at it: prefer a variable font file, or the
@@ -127,7 +127,7 @@ The checklist in SKILL.md is the rule set; these are the numbers behind it.
   and lightness and differ in hue. Tone the whites and blacks toward the palette (`#FBFBF8`, not
   `#FFFFFF`; `#14213D`, not `#000000`) unless a stark look is the point. Two background tones per deck,
   plus one accent statement slide. A `background` on every section.
-- **Contrast is a number.** Text holds 4.5:1 against its background, 3:1 at 44px and up (`open-artifact check`
+- **Contrast is a number.** Text holds 4.5:1 against its background, 3:1 at 44px and up (`open-artifacts check`
   reports what it can estimate as `layout:` lines). On a light accent (like `#E8C547`), dark text.
 - **Color never says it alone.** A status, a good/bad split, the winning bar, a risk level or a
   highlighted cell also says so in words ("+4%, over plan"; "High risk"). A dash, ✓ or icon standing

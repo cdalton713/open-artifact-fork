@@ -4,7 +4,7 @@
   "agentName": "OMP",
   "level": "L3",
   "entry": "harness-api",
-  "plugin": "omp-open-artifact",
+  "plugin": "omp-open-artifacts",
   "sessionEnv": "OMP_BASH_SESSION",
   "markers": [
     "OMP_BASH_SESSION"
@@ -18,7 +18,7 @@
     "tools": "native",
     "commands": {
       "names": [
-        "open-artifact"
+        "open-artifacts"
       ]
     },
     "wake": {

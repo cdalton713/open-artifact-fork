@@ -7,8 +7,8 @@
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Play } from 'lucide-react';
-import { cropApplies, videoOptions, type CanvasNote } from '@open-artifact/design-core';
-import { cn } from '@open-artifact/ui';
+import { cropApplies, videoOptions, type CanvasNote } from '@openartifactsai/design-core';
+import { cn } from '@openartifactsai/ui';
 import { imageLook, reactStyle } from '../lib/note-look.ts';
 import { cropFrameStyle, cropPictureStyle } from '../lib/note-crop.ts';
 import { pictureSize, rememberPictureSize, usePictureSize } from '../services/picture-sizes.ts';

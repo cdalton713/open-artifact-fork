@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type RefObject } from 'react';
-import { TIMELINE_SETTINGS, playSeconds } from '@open-artifact/motion-core';
-import { announce } from '@open-artifact/editor-kit';
-import { Tooltip } from '@open-artifact/ui';
+import { TIMELINE_SETTINGS, playSeconds } from '@openartifactsai/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { Tooltip } from '@openartifactsai/ui';
 import { pause, play, seekTo } from '../engine/actions.ts';
 import { selectChapters, selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';

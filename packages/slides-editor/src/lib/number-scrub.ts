@@ -19,7 +19,7 @@ import { undoRedoKey, type ModifiedKey } from './shortcut-keys.ts';
  * typed into, undo and redo there are the editor's, so they take the drag
  * back instead of doing nothing in the field.
  */
-export const SCRUBBED = 'data-open-artifact-scrubbed';
+export const SCRUBBED = 'data-open-artifacts-scrubbed';
 
 /** The fields of a keydown {@link undoesScrub} reads. */
 export interface ScrubUndoKey extends ModifiedKey {

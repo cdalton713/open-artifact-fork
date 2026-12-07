@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactElement } from 'react';
-import { Tip, TipGroup } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
-import { PALETTE_WORDS, type PaletteCard } from '@open-artifact/motion-core';
+import { Tip, TipGroup } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
+import { PALETTE_WORDS, type PaletteCard } from '@openartifactsai/motion-core';
 import type { PaletteView } from './palette-model.ts';
 import { pickPalette } from './palette-actions.ts';
 

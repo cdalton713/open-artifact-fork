@@ -4,9 +4,9 @@
  * name), since the parts may have been rebuilt in between.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import type { VoiceoverLine } from '@open-artifact/motion-audio';
-import { toast } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import type { VoiceoverLine } from '@openartifactsai/motion-audio';
+import { toast } from '@openartifactsai/ui';
 import {
   RECUT_MODULE,
   goneSceneIds,
@@ -26,7 +26,7 @@ import {
   type RecutChange,
   type SceneEntry,
   sceneLengthAtSpeed,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { agentName } from '../stores/working.ts';
 import { showToolbarNote } from '../edit-tools/notes.ts';
 import { pushUndo } from '../engine/undo.ts';

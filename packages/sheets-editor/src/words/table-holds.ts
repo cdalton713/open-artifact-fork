@@ -1,4 +1,4 @@
-import type { ColumnOfATable, RowId, RowsOfACellTable, SheetId, TableWithColumns } from '@open-artifact/sheets-core';
+import type { ColumnOfATable, RowId, RowsOfACellTable, SheetId, TableWithColumns } from '@openartifactsai/sheets-core';
 import { referencesWithNamedRangesExpanded } from '../formulas/references.ts';
 import type { ColumnHolds, TableHolds } from '../state/initial-state.ts';
 import type { CellArea } from '../selection/model.ts';

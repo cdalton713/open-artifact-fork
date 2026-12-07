@@ -1,6 +1,6 @@
 /**
  * The Link API: how a local daemon keeps artifacts in step with a cloud host
- * (`/api/open-artifact.link.*` on the host's app origin).
+ * (`/api/open-artifacts.link.*` on the host's app origin).
  *
  * Signing in (a device flow, as in RFC 8628):
  *
@@ -68,24 +68,43 @@
  *   the owner lets editors ask the agent, `editorsCanAskAgent`; never a commenter or viewer). The host does not call a
  *   connector: it adds a `data-refresh` event to the owner's outbox, like a wake, and the daemon honours it once when it
  *   is next online. The event goes through the same outbox on every host.
+ *
+ * Sharing from the computer (additive; `hello.features.share`):
+ *
+ * - `link.share` reads and changes the sharing of one of the person's own artifacts, the same view and the same change
+ *   the site's own Share panel sends (`ShareView`, `ShareRequest`), so the local Share panel manages a published
+ *   artifact without opening the site. It goes through the site's own checks, limits, plugin guards and audit log; the
+ *   audit entry and the plugins name the person's linked computer as who made the change.
+ * - It needs the {@link LINK_SHARE_SCOPE} scope, which the approval page tells the person about. A token approved
+ *   before the site offered it does not have it (refreshing does not add it) and is answered 403 `scope_missing`; it
+ *   keeps working for everything else. `hello.scopes` lists the token's scopes, so a client knows before it asks.
+ * - The site's MCP tools (their tokens are never Link tokens) still cannot change sharing.
+ *
+ * Library folders shared from the computer (additive; `hello.features.folders`, routes {@link LINK_FOLDER_ROUTES}):
+ *
+ * - `link.folders` makes or brings up to date, whole, a folder of the person's own tree on the site that stands for a
+ *   folder of the computer's library ({@link LinkFolderPut}): its subfolders, name, description, home page, and where
+ *   the person's artifacts in it are. The site knows it by its owner and the computer's folder id (`key`), so sending
+ *   it again never makes a second one. It changes only what it made: artifacts and subfolders others put in the folder
+ *   there are left as they are.
+ * - Who may open it is the site's: `link.folder.share` reads and changes the folder's sharing as `link.share` does an
+ *   artifact's (`FolderShareView`, `FolderShareRequest`), and `link.folders.stop` makes it its owner's alone again and
+ *   ends the correspondence; the folder and its artifacts stay in the person's library there.
+ * - Every one of them needs the {@link LINK_SHARE_SCOPE} scope: putting an artifact into a shared folder changes who may
+ *   open it.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
 import { ARTIFACT_ID } from './refs.ts';
-import type { ArtifactRole } from './type-server.ts';
+import type { SiteAccountCaps } from './sites.ts';
+import type { FolderGeneralAccess } from './folders.ts';
+import type { ArtifactRole, ShareRole } from './type-server.ts';
 import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from './wake.ts';
 
 /** What every Link route's path starts with. */
-export const LINK_API_PREFIX = '/api/open-artifact.link.';
+export const LINK_API_PREFIX = '/api/open-artifacts.link.';
 
 /** Link API route names, after {@link LINK_API_PREFIX}. */
-/**
- * This fork (FORK.md): the Link API's folder route, `POST /api/open-artifact.link.folders` with a
- * {@link FolderOpRequest} → its {@link FolderOpResult}. Kept apart from {@link LINK_ROUTES} so upstream's list stays
- * as it is; it needs the `link` scope as every Link route does.
- */
-export const LINK_FOLDERS_ROUTE = 'folders';
-
 export const LINK_ROUTES = {
   /** `POST` {@link LinkDeviceRequest} → {@link LinkDeviceStart}. No bearer. */
   device: 'device',
@@ -155,7 +174,93 @@ export const LINK_ROUTES = {
    * artifacts still use is only delisted (they keep opening); one nothing uses is removed.
    */
   typesUnpublish: 'types.unpublish',
+  /**
+   * The sharing of one of the person's own artifacts, as the site's own Share panel reads and changes it:
+   * `GET ?id=` → the `ShareView` (`cloud`, `links`, `guests`); `POST` a `ShareRequest` (`id`, `access`, `members`,
+   * `links`, `reset`, `guests`, `settings`) → the new `ShareView`. Only on a host whose `hello` says `features.share`,
+   * and only with a token that has the {@link LINK_SHARE_SCOPE} scope (`hello.scopes`): without it, 403
+   * `scope_missing` (the computer was connected before the site offered this; connecting it again asks for it). An
+   * artifact the person does not own (one merely shared with them included) is 404 `not_found`. A change is checked
+   * whole before any of it applies, with the site's own limits (`OA_LINK_MAX_ROLE`: a link above it is 403
+   * `not_granted`; `OA_PUBLIC_ACCESS`: `public` is 403 `not_granted` where it is off) and its plugins' `share.change`
+   * guard (403 `not_granted` with the plugin's sentence); `lan: true` is 400 `unsupported`.
+   */
+  share: 'share',
 } as const;
+
+/**
+ * The Link routes for library folders shared from the computer, after {@link LINK_API_PREFIX}: only on a host whose
+ * `hello` says `features.folders`, and only with a token that has the {@link LINK_SHARE_SCOPE} scope (403
+ * `scope_missing` without it). A folder that is not the person's own is 404 `not_found`.
+ */
+export const LINK_FOLDER_ROUTES = {
+  /**
+   * `POST` {@link LinkFolderPut} → {@link LinkFolderPutResult}: the folder made, or brought up to date whole. Only the
+   * person's own artifacts can be its items (another's, one merely shared with them included, is 404 `not_found`). A
+   * subfolder sent before and not now goes as the site deletes a folder: what it holds moves up a level.
+   */
+  folders: 'folders',
+  /** `POST` {@link LinkFolderStopRequest} → `{}`: no members, no links, and no longer the computer's folder. */
+  foldersStop: 'folders.stop',
+  /**
+   * A folder's sharing, as {@link LINK_ROUTES.share} is an artifact's: `GET ?id=` → `FolderShareView`; `POST` a
+   * `FolderShareRequest` (`id` the folder's on the site) → the new `FolderShareView`. The site's plugins' guards are asked.
+   */
+  folderShare: 'folder.share',
+} as const;
+
+/** One subfolder of a {@link LinkFolderPut}: its key (the computer's folder id), its name, and its parent's key. */
+export interface LinkFolderPutSub {
+  key: string;
+  name: string;
+  /** `null`: directly in the folder being put. */
+  parent: string | null;
+}
+
+/** `POST link.folders`: a folder of the person's tree on the site, made or brought up to date whole. */
+export interface LinkFolderPut {
+  /** The computer's folder id; the site knows the folder by its owner and this. */
+  key: string;
+  name: string;
+  /** Plain text; absent or empty: none. */
+  description?: string;
+  /** An artifact id on the site, one of `items` directly in the folder; `null` or absent: the generated listing. */
+  home?: string | null;
+  /** Its subfolders, at any depth: the whole list. */
+  folders: LinkFolderPutSub[];
+  /** The person's artifacts on the site in it: each one's id there, and the key of its subfolder (`null`: the folder). */
+  items: Array<{ artifact: string; folder: string | null }>;
+  /**
+   * Artifact ids on the site that the computer filed here in an earlier call and that are in the folder no longer:
+   * each one that is still the person's own and still in this folder's tree goes to the top level of their library
+   * (so it loses what the folder gave). One that is somewhere else by now, or is not theirs, is left alone.
+   */
+  remove?: string[];
+  /** Used only when the folder is made: its general access, and for `link` the role its link gives. Absent: `restricted`. */
+  access?: { general: FolderGeneralAccess; role: ShareRole };
+}
+
+/** `POST link.folders`'s answer. */
+export interface LinkFolderPutResult {
+  /** The folder on the site: its id and its page (`<app origin>/f/<id>`). */
+  folder: { id: string; url: string };
+  /** Each subfolder's key → its folder id on the site. */
+  folders: Record<string, string>;
+  /** Whether this call made it. */
+  created: boolean;
+}
+
+/** `POST link.folders.stop`: the folder put with this `key`. */
+export interface LinkFolderStopRequest {
+  key: string;
+}
+
+/**
+ * The scope a Link token carries to read and change the sharing of the person's artifacts ({@link LINK_ROUTES.share}).
+ * A device approval grants it beside `link`; a token approved before a site offered it does not have it, and a
+ * refresh keeps a token's scopes as they were.
+ */
+export const LINK_SHARE_SCOPE = 'share';
 
 /** Who may publish types to a site (`OA_TYPES_PUBLISH`): nobody, site admins, or any signed-in member. */
 export type TypesPublishPolicy = 'off' | 'admins' | 'members';
@@ -194,7 +299,7 @@ export interface LinkSiteType {
  * On a type package's download (`link.types.archive`, the app origin's `types.package`): the publisher's account name,
  * percent-encoded, which `types install` names in the consent it shows. Their own words: shown as text, never trusted.
  */
-export const TYPE_PUBLISHER_HEADER = 'x-open-artifact-type-publisher';
+export const TYPE_PUBLISHER_HEADER = 'x-open-artifacts-type-publisher';
 
 /** `GET link.types.list`. */
 export interface LinkTypesResult {
@@ -202,7 +307,7 @@ export interface LinkTypesResult {
 }
 
 /**
- * The site's own type routes on its app origin (`/api/open-artifact.<route>`, a signed-in browser, never a Bearer
+ * The site's own type routes on its app origin (`/api/open-artifacts.<route>`, a signed-in browser, never a Bearer
  * token; writes from the app origin only), beside the type page {@link siteTypePagePath}:
  *
  * - `types` (`GET`) → {@link SiteTypesResult}: the types the person may list (`site` ones and their own; a site admin
@@ -349,9 +454,16 @@ export interface LinkTokenError {
 
 /** `GET link.hello` answer. */
 export interface LinkHello {
-  openArtifact: 1;
+  openArtifacts: 1;
   /** The host's version. */
   version: string;
+  /**
+   * The site as it names itself: the same `name` as its discovery document's `site.name` (at most 80 characters, one
+   * line), so a connected computer can name a site that gives no discovery document (plain `http` on a private
+   * network); where there is one, its name is used. Absent on a host from before this field; a client cuts it to one
+   * line of 80 characters and falls back to the site's address.
+   */
+  site?: { name: string };
   user: LinkUser;
   limits: {
     /** Largest request body the host takes, bytes. */
@@ -364,10 +476,27 @@ export interface LinkHello {
    * {@link LINK_ROUTES.capabilities}); absent on a host that runs none (an older one, one whose two origins share one
    * site, Cloudflare for now), where a daemon keeps a page local. `types: 1`: a type catalog
    * ({@link LINK_ROUTES.typesImport} and the other `types.*` routes): artifacts of a type published there run on it.
+   * `share: 1`: {@link LINK_ROUTES.share} (reading and changing an artifact's sharing); a token needs the
+   * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
+   * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
+   * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
+  /**
+   * What this host says for the signed-in account where it differs from the site's discovery document (a plan
+   * without live sharing, with the page to upgrade on): a key that is here replaces the document's, `live: null`
+   * meaning this account does not have live sharing. It only informs the Share panel; the host still enforces what the
+   * account may do. Absent: the document stands.
+   */
+  capabilities?: SiteAccountCaps;
+  /**
+   * The scopes of the token that asked (`link`, and {@link LINK_SHARE_SCOPE} when the person allowed this computer to
+   * change sharing). Absent on a host from before this field: read it as `["link"]`. With `features.share` but no
+   * `share` scope, the computer was connected before the site offered it: connecting it again asks the person.
+   */
+  scopes?: string[];
 }
 
 /** `POST link.capabilities`: a page artifact's capabilities as its `.artifact.json` declares them. */
@@ -488,9 +617,9 @@ export const DATA_REFRESH_EVENT = 'data-refresh';
 
 /**
  * The type server's reserved action a daemon calls to take a dashboard's live-data snapshot on this computer (never
- * offered to an agent, which cannot call `open-artifact.*` names): `{owner, queries?, clear?}` → {@link DataRefreshResult}.
+ * offered to an agent, which cannot call `open-artifacts.*` names): `{owner, queries?, clear?}` → {@link DataRefreshResult}.
  */
-export const DATA_REFRESH_ACTION = 'open-artifact.data.refresh';
+export const DATA_REFRESH_ACTION = 'open-artifacts.data.refresh';
 
 /** {@link DATA_REFRESH_ACTION}'s answer. */
 export interface DataRefreshResult {

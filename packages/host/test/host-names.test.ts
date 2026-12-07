@@ -53,7 +53,7 @@ const get = (port: number, host: string | null, path = '/', extra: string[] = []
   raw(port, `GET ${path} HTTP/1.1`, [...(host === null ? [] : [`Host: ${host}`]), ...extra]);
 
 async function start(env: Record<string, string>, options: { trustProxy?: boolean } = {}): Promise<{ host: RunningHost; close(): Promise<void> }> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-names-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-names-'));
   await mkdir(join(dir, 'assets', 'editors'), { recursive: true });
   const config = parseConfig({ OA_SIGNING_KEYS: KEY, OA_OWNER_KEY: OWNER_KEY, ...env });
   const nodeEnv = parseNodeEnv({ OA_DATA_DIR: join(dir, 'data'), OA_PORT: '0', OA_BIND: '127.0.0.1', OA_ASSETS_DIR: join(dir, 'assets') });
@@ -119,7 +119,7 @@ describe('the Node host in two-origin mode answers the app only on its own host'
 
   it('refuses a stray name with 421 on every route: plain text, no cookie, no redirect, no form', async () => {
     const strays = ['login.content.example.net', 'www.example.com', 'app.example.com.', 'app.example.com:8443', `127.0.0.1:${port}`, `[::1]:${port}`, 'content.example.net'];
-    const paths = ['/', '/auth/sign-in', '/auth/sign-out', '/api/open-artifact.library', '/s/abc', '/mcp', '/.well-known/oauth-authorization-server', '/plugins/x/y', '/_open-artifact/home/index.js', '/link/device', '/a/art_0000000000000000'];
+    const paths = ['/', '/auth/sign-in', '/auth/sign-out', '/api/open-artifacts.library', '/s/abc', '/mcp', '/.well-known/oauth-authorization-server', '/plugins/x/y', '/_open-artifacts/home/index.js', '/link/device', '/a/art_0000000000000000'];
     for (const host of strays) {
       for (const path of paths) {
         const answer = await get(port, host, path);
@@ -155,12 +155,12 @@ describe('the Node host in two-origin mode answers the app only on its own host'
 
   it('answers the health check on any name, even a malformed one', async () => {
     for (const host of ['app.example.com', 'www.example.com', `127.0.0.1:${port}`, 'www.127.0.0.1:5177']) {
-      assert.equal((await get(port, host, '/__open-artifact/health')).status, 200, host);
+      assert.equal((await get(port, host, '/__open-artifacts/health')).status, 200, host);
     }
   });
 
   it('refuses a WebSocket upgrade on a stray name with 421', async () => {
-    const answer = await get(port, 'www.example.com', '/api/open-artifact.events', ['Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13']);
+    const answer = await get(port, 'www.example.com', '/api/open-artifacts.events', ['Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13']);
     assert.equal(answer.status, 421);
   });
 

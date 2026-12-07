@@ -7,7 +7,7 @@
  * Everything here needs a DOM (canvas, `createImageBitmap`, `<video>`).
  */
 
-import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@open-artifact/export-kit';
+import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@openartifactsai/export-kit';
 
 /** Picture types the board takes. */
 export const IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];

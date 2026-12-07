@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { AccessCache } from '../src/core/authz/access.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
@@ -116,7 +116,7 @@ export interface McpHost {
 }
 
 export async function makeMcpHost(options: { env?: Record<string, string>; waitCapMs?: number; registrationRate?: { limit: number; windowMs: number } } = {}): Promise<McpHost> {
-  const dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-mcp-'));
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-mcp-'));
   const dataDir = join(dir, 'data');
   await mkdir(join(dataDir, 'artifacts'), { recursive: true });
   const driver = openSqlite(join(dir, 'catalog.db'));
@@ -168,28 +168,28 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
           return { problems: 0 };
         case 'tidy':
           return { tidied: true };
-        case 'open-artifact.comments.read':
+        case 'open-artifacts.comments.read':
           return { threads: args.all ? list : list.filter((t) => t.status !== 'resolved'), sent_tracked: true };
-        case 'open-artifact.comments.reply': {
+        case 'open-artifacts.comments.reply': {
           const thread = list.find((t) => t.id === args.thread_id);
-          if (!thread) throw new OpenArtifactError('not_found', 'No thread.', { status: 404 });
+          if (!thread) throw new OpenArtifactsError('not_found', 'No thread.', { status: 404 });
           thread.messages.push({ from: 'agent', text: String(args.text), at: clock.toISOString() });
           if (args.resolve) thread.status = 'resolved';
           return { thread_id: thread.id };
         }
-        case 'open-artifact.comments.resolve': {
+        case 'open-artifacts.comments.resolve': {
           const thread = list.find((t) => t.id === args.thread_id);
-          if (!thread) throw new OpenArtifactError('not_found', 'No thread.', { status: 404 });
+          if (!thread) throw new OpenArtifactsError('not_found', 'No thread.', { status: 404 });
           thread.status = args.reopen ? 'open' : 'resolved';
           return { thread_id: thread.id, status: thread.status };
         }
-        case 'open-artifact.db.read': {
+        case 'open-artifacts.db.read': {
           const store = docs.get(id) ?? new Map();
           const path = String(args.path ?? '');
           if (store.has(path)) return { path, exists: true, data: store.get(path), sha256: 'a'.repeat(64) };
           return { docs: [...store].filter(([p]) => p.startsWith(path)).map(([p, data]) => ({ path: p, data, sha256: 'a'.repeat(64) })), query: true };
         }
-        case 'open-artifact.db.write': {
+        case 'open-artifacts.db.write': {
           const store = docs.get(id) ?? new Map();
           docs.set(id, store);
           const writes = (args.writes as Array<Record<string, unknown>>).map((w) => {
@@ -200,7 +200,7 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
           return { writes };
         }
         default:
-          throw new OpenArtifactError('unknown_action', `No action ${name}.`, { status: 404 });
+          throw new OpenArtifactsError('unknown_action', `No action ${name}.`, { status: 404 });
       }
     },
     contentTitle: async () => undefined,

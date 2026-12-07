@@ -11,7 +11,7 @@ import {
   wrapUntrusted,
   type FilmShape,
   type VideoAgentRequest,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import type { StageProblem } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';

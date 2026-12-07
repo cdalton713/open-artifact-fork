@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ChevronLeft, ChevronRight, Loader2, Presentation, TriangleAlert } from 'lucide-react';
-import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@open-artifact/slides-core';
-import { CrashBoundary, EmptyState, IconButton } from '@open-artifact/ui';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@openartifactsai/slides-core';
+import { CrashBoundary, EmptyState, IconButton } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useInlineView } from '../state/inline.ts';
 import { pagerStep, pagerText, slideAfterChange, takesTyping } from '../lib/inline-view.ts';
@@ -153,8 +153,8 @@ export function InlineView(): ReactNode {
   const scale = size ? Math.min(size.w / SLIDE_WIDTH, size.h / SLIDE_HEIGHT) : 0;
   return (
     <CrashBoundary fallback={<CrashCard viewing />}>
-      <div data-open-artifact-inline-view="" className="flex h-full flex-col bg-stage">
-        <div ref={box} className="relative min-h-0 flex-1 overflow-hidden" data-open-artifact-slide={current ?? undefined}>
+      <div data-open-artifacts-inline-view="" className="flex h-full flex-col bg-stage">
+        <div ref={box} className="relative min-h-0 flex-1 overflow-hidden" data-open-artifacts-slide={current ?? undefined}>
           {slide && scale > 0 ? <ViewedSlide key={slide.id} slide={slide} scale={scale} /> : null}
         </div>
         {held ? (

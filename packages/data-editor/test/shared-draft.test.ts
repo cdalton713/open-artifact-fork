@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EMPTY_DASHBOARD_CONTENT, draftFileCopy, type DashboardContent, type DraftDocs, type SharedDraftHead, type UnknownRecord } from '@open-artifact/data-core';
+import { EMPTY_DASHBOARD_CONTENT, draftFileCopy, type DashboardContent, type DraftDocs, type SharedDraftHead, type UnknownRecord } from '@openartifactsai/data-core';
 import { SHARED_DRAFT_PATH, deriveSharedDraftView, sharedWriteTo, type SharedDraftInputs } from '../src/drafts/shared-state.ts';
 import { draftQuestionTitle, sharedQuestionDescription, sharedSettledMessage, versionMadeBy } from '../src/drafts/words.ts';
 import { deriveShownContent, isPencilFree, NO_SHOWN_INPUTS, SHARED_SHOWN_ID, type ShownInputs } from '../src/state/shown.ts';

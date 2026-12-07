@@ -8,7 +8,7 @@
  * document: a finished drag is a `commit` the owner applies (or not; see `commit`).
  */
 
-import { loadCanvasWasm, type CanvasCore } from '@open-artifact/wasm-canvas';
+import { loadCanvasWasm, type CanvasCore } from '@openartifactsai/wasm-canvas';
 import { screenToWorld, visibleRect, worldToScreen } from './camera.ts';
 import { keepsSpace, spacePressesTarget } from './space-press.ts';
 import {

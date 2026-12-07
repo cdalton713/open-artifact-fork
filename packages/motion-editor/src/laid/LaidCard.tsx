@@ -5,7 +5,7 @@
 
 import type { ReactElement, ReactNode } from 'react';
 import { PanelRight, Trash2, X } from 'lucide-react';
-import { Button, IconButton, ScrubNumberField, Segmented, SelectInput, Tooltip, cn } from '@open-artifact/ui';
+import { Button, IconButton, ScrubNumberField, Segmented, SelectInput, Tooltip, cn } from '@openartifactsai/ui';
 import {
   LAID_INK_ROLES,
   MAX_LAID_ROUND,
@@ -29,7 +29,7 @@ import {
   type LaidInkRole,
   type LaidItem,
   type LaidLayer,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { canRestore, restoreSound } from './sound.ts';
 import { fitBox, soundOutOfStep } from './model.ts';

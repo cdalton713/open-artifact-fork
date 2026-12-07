@@ -2,8 +2,8 @@
  * One suggestion's card: who made it and when, what it does, Accept and Reject (Withdraw for your own), Reply, and,
  * while it is the looked-at one, the way to the previous and next suggestion and Accept all / Reject all.
  */
-import { ChromeMenu, ChromeMenuItem, TipButton, TipGroup, timeAgo } from '@open-artifact/editor-kit/react';
-import { cn } from '@open-artifact/ui';
+import { ChromeMenu, ChromeMenuItem, TipButton, TipGroup, timeAgo } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { Bot, Check, ChevronDown, ChevronUp, MessageSquareReply, MoreHorizontal, Undo2, User, X } from 'lucide-react';
 import { type CSSProperties, forwardRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';

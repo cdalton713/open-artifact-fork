@@ -3,7 +3,7 @@
  * `key` events from the board runtime and go through the same table.
  */
 
-import { isComposingKey } from '@open-artifact/ui/keys';
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useDocument } from './state/document.ts';
 import { NO_SELECTION, useView, type Tool } from './state/view.ts';
 import {
@@ -23,7 +23,7 @@ import {
   undo,
   wrapSelection,
 } from './services/commands.ts';
-import { boardsOnPage, notesOnPage } from '@open-artifact/design-core';
+import { boardsOnPage, notesOnPage } from '@openartifactsai/design-core';
 import { copyToSystem, pasteFromSystem } from './services/clipboard.ts';
 import { copyProperties, pasteProperties } from './services/properties.ts';
 import { armScale, cancelScale, commitScale, useScale } from './services/scale.ts';
@@ -33,7 +33,7 @@ import { commitNoteTyping, focusNoteTyping } from './services/note-typing.ts';
 import { frameKeyPressed } from './services/follow.ts';
 import { openFind, useFind } from './services/find.ts';
 import { leaveCommentMode, runCollabShortcut } from './services/collab.ts';
-import { FOLD_OWNS_ESCAPE, isApplePlatform, isTextField } from '@open-artifact/editor-kit';
+import { FOLD_OWNS_ESCAPE, isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { copyAs } from './services/capture.ts';
 import { historyShortcutOf, isCopyPngKey, isSaveKey, paintKeyOf, zoomKeyOf } from './lib/physical-keys.ts';
 import { flush } from './services/sync.ts';
@@ -42,10 +42,10 @@ import { alignActionOfKey } from './lib/align.ts';
 import { swapSelectionPaint, unfillSelection } from './services/paint.ts';
 import { isLockKey } from './lib/locks.ts';
 import { toggleSelectionLock } from './services/locks.ts';
-import { unlockedObjects } from '@open-artifact/design-core';
+import { unlockedObjects } from '@openartifactsai/design-core';
 import { altHeldAfter, spacePanAfter, type HeldKeyEvent } from './lib/held-keys.ts';
 import { DIALOG_SELECTOR, controlTakesKey, dialogKeepsKey } from './lib/dialog-keys.ts';
-import { spacePressesTarget } from '@open-artifact/canvas-engine';
+import { spacePressesTarget } from '@openartifactsai/canvas-engine';
 import { pressAgainMessage } from './lib/card-exit.ts';
 import { cardExit } from './services/card-exit.ts';
 import { announce } from './services/announce.ts';

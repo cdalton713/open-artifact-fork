@@ -4,7 +4,7 @@
  */
 
 import { createElement } from 'react';
-import { laidItemsOffTimeline, laidSpan, type LaidItem, type LaidLayer } from '@open-artifact/motion-core';
+import { laidItemsOffTimeline, laidSpan, type LaidItem, type LaidLayer } from '@openartifactsai/motion-core';
 import { EDIT_TOOL_ORDER, registerEditTool } from '../edit-tools/slots.ts';
 import { registerStageOverlay } from '../player/overlays.ts';
 import { useFilm } from '../stores/film.ts';

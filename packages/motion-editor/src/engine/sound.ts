@@ -3,9 +3,9 @@
  * Both are already on the play clock, so the sound player gets them on an identity timeline over the played length.
  */
 
-import { decodeNarration, identityTimeline, planNarration, type FilmSoundInput } from '@open-artifact/motion-audio';
-import { filmSeconds, type FilmAsset, type NarrationData, type ScoreData } from '@open-artifact/motion-core';
-import type { NarrationReport, PlayedScore } from '@open-artifact/motion-stage';
+import { decodeNarration, identityTimeline, planNarration, type FilmSoundInput } from '@openartifactsai/motion-audio';
+import { filmSeconds, type FilmAsset, type NarrationData, type ScoreData } from '@openartifactsai/motion-core';
+import type { NarrationReport, PlayedScore } from '@openartifactsai/motion-stage';
 import type { ReadyMessage } from './stage-controller.ts';
 
 /** The score as the sound player reads it: on an identity timeline, a moment as played is the film's moment. */

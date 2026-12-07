@@ -10,7 +10,7 @@
  * When permissions change, the service calls `POST /plugins/http-authz/invalidate` with `{"artifactId": "…"}` (or
  * `{}` for all), signed the same way, and the next request asks again.
  */
-import { HttpError, json, readText, signHmacSha256, verifyHmacSha256 } from '@open-artifact/host-plugin';
+import { HttpError, json, readText, signHmacSha256, verifyHmacSha256 } from '@openartifactsai/host-plugin';
 
 export default {
   id: 'http-authz',

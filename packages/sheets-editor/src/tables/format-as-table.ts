@@ -1,4 +1,4 @@
-import type { EngineCellTable } from '@open-artifact/sheets-core';
+import type { EngineCellTable } from '@openartifactsai/sheets-core';
 import { areasOfAllRanges, isAreaWithin } from '../selection/several-ranges.ts';
 import { placedTablesOfSheet, areaOfFilteredTable, isTableCertain, tableEdgesOf, hasCellsOnShowIn, tablesReadState } from './finding.ts';
 import { outlinableTablesOf } from './tables-in-view.ts';

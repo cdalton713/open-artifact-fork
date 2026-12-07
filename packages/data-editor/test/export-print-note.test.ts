@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Dataset, DatasetRun, OkRun } from '@open-artifact/data-core';
+import type { Dataset, DatasetRun, OkRun } from '@openartifactsai/data-core';
 import { MISSING_DATA_SENTENCE, PRINT_NOTE_ATTRIBUTE, dataAsOfSentence, getPrintDataNote } from '../src/export/print-note.ts';
 import { PRINT_CSS, PRINT_PATH_ATTRIBUTE, hasPagePrintLayout } from '../src/export/print.ts';
 

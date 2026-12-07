@@ -5,7 +5,7 @@
  * geometry uses for size estimates and spoken labels.
  */
 
-import { installGeometryHooks, resetTextMetrics, setTextMeasurer, textProfileForElement, textWithListPrefixes, type TextFont } from '@open-artifact/whiteboard-core';
+import { installGeometryHooks, resetTextMetrics, setTextMeasurer, textProfileForElement, textWithListPrefixes, type TextFont } from '@openartifactsai/whiteboard-core';
 import { boardFont, onBoardFontsLoaded } from '../lib/fonts.ts';
 
 /** A 2D context used only for measuring, created on first use. */

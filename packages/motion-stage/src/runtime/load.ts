@@ -1,5 +1,5 @@
-import { HAND_TITLES_MODULE, LAID_MODULE, parseLaidRecord, parseRetouchedRecord, soundWithLaid } from '@open-artifact/motion-core';
-import type { FilmSeconds, PlaySeconds, ScoreData } from '@open-artifact/motion-core';
+import { HAND_TITLES_MODULE, LAID_MODULE, parseLaidRecord, parseRetouchedRecord, soundWithLaid } from '@openartifactsai/motion-core';
+import type { FilmSeconds, PlaySeconds, ScoreData } from '@openartifactsai/motion-core';
 import type { Chapter, NarrationReport, PlayedNarrationLine, StageFilm, StageMeta } from '../protocol.ts';
 import { addAssets } from './assets.ts';
 import { captionLayer, readNarration } from './captions.ts';

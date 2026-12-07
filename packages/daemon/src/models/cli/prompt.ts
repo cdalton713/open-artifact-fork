@@ -4,7 +4,7 @@
  * the next assistant reply. The platform's instructions go first, marked, when the command has no `${system}` argument.
  */
 
-import type { Turn } from '@open-artifact/model-gateway';
+import type { Turn } from '@openartifactsai/model-gateway';
 
 const MARKER: Record<Turn['role'], string> = { user: 'User', assistant: 'Assistant', tool: 'Tool results' };
 

@@ -15,7 +15,7 @@
  * - `lint`        a layout estimate worth a look (never blocking).
  */
 
-import { parseHtml, VOID_ELEMENTS, type HtmlElement, type HtmlNode } from '@open-artifact/dc/html';
+import { parseHtml, VOID_ELEMENTS, type HtmlElement, type HtmlNode } from '@openartifactsai/dc/html';
 import {
   isCssProperty,
   isMarginProperty,
@@ -102,7 +102,7 @@ export interface CompileOptions {
   lints?: boolean;
   /**
    * The file is a source slide as `readSourceSlide` worked it out: keep each
-   * element's `data-open-artifact-src` place on its node (`NodeBase.origin`), keep
+   * element's `data-open-artifacts-src` place on its node (`NodeBase.origin`), keep
    * `margin` on pinned elements, and say nothing of the attributes the reader leaves behind.
    */
   source?: boolean;

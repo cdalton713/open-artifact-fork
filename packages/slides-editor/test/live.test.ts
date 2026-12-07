@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emptySlide, type Slide } from '@open-artifact/slides-core';
+import { emptySlide, type Slide } from '@openartifactsai/slides-core';
 import { captureOrder, hashText, lookKey, slideHash, snapshotKey, snapshotSize, wantedLive, type PlacedThumb } from '../src/services/live-plan.ts';
 
 const look = { width: 1920, faces: {}, fontEpoch: 0 };

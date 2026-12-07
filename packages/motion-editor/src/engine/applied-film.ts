@@ -9,7 +9,7 @@ import {
   type FilmTry,
   type RecoloredColor,
   type RetypedLine,
-} from '@open-artifact/motion-core';
+} from '@openartifactsai/motion-core';
 import type { FilmRecords } from './records.ts';
 
 /** The film's code as the stage runs it: a person's retyped lines and colors written into its source. */

@@ -51,8 +51,8 @@ body:
     id: client
     attributes:
       label: Agent app and versions
-      description: The agent app or the desktop app you use, its version, and the Open Artifact version.
-      placeholder: Codex 0.159.0, Open Artifact 0.18.0
+      description: The agent app or the desktop app you use, its version, and the Open Artifacts version.
+      placeholder: Codex 0.159.0, Open Artifacts 0.18.0
     validations:
       required: true
 
@@ -67,8 +67,8 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: open-artifact doctor
-      description: Optional. If you can run `open-artifact doctor --harness <name>` (the name is the plugin's folder under `plugins/`), paste what it prints.
+      label: open-artifacts doctor
+      description: Optional. If you can run `open-artifacts doctor --harness <name>` (the name is the plugin's folder under `plugins/`), paste what it prints.
       render: text
     validations:
       required: false

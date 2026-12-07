@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { playSeconds, type ClipSoundUse } from '@open-artifact/motion-core';
+import { playSeconds, type ClipSoundUse } from '@openartifactsai/motion-core';
 import { withClipSound, type FootageState } from '../src/engine/clip-sound.ts';
 
 const use: ClipSoundUse = { name: 'walk.mp4', level: 1, loop: false, at: playSeconds(0), dur: 2, second: 0, rate: 1 };

@@ -5,8 +5,8 @@
  */
 
 import { Popover as BasePopover } from '@base-ui/react/popover';
-import type { ModelCatalogEntry } from '@open-artifact/protocol';
-import { POPUP_CLASS, cn, isComposingKey, preventRepeatedActivation } from '@open-artifact/ui';
+import type { ModelCatalogEntry } from '@openartifactsai/protocol';
+import { POPUP_CLASS, cn, isComposingKey, preventRepeatedActivation } from '@openartifactsai/ui';
 import { Check, ChevronDown, LoaderCircle, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../lib/i18n.ts';

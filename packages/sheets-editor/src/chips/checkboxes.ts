@@ -1,4 +1,4 @@
-import type { CellControl, CellFormat, ValueContents } from '@open-artifact/sheets-core';
+import type { CellControl, CellFormat, ValueContents } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import { cellValueOf } from '../model/cell-values.ts';
 export const isCheckboxFormat = ({ cellControl }: { cellControl?: CellControl | null }): boolean => cellControl?.kind === 'checkbox';

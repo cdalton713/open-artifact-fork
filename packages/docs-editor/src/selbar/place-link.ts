@@ -3,8 +3,8 @@
  * last characters (the paragraph the cursor is in, with nothing selected; the first cell, for cells). A block not yet
  * saved has no id to link to, so the link is to the tab instead.
  */
-import type { DocState } from '@open-artifact/docs-core';
-import { toast } from '@open-artifact/ui';
+import type { DocState } from '@openartifactsai/docs-core';
+import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { useEditor } from '../editor/format.ts';
 import { blockPlaceHref } from './fragments.ts';

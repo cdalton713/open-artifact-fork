@@ -1,4 +1,4 @@
-import type { Harness } from '@open-artifact/harness-kit';
+import type { Harness } from '@openartifactsai/harness-kit';
 import { errorInfo, objectOf } from './errors.ts';
 import type { DaemonProfile } from './profile.ts';
 import type { CliOptions, CliResult } from './service.ts';
@@ -23,7 +23,7 @@ export type RuntimeView = ReturnType<RuntimeUpdates['view']>;
  * - Check has no Harness API call: it is the command line's `runtime status --json --check` (`service.ts`'s `runCli`),
  *   which asks the registry and records the answer where the daemon reads it; the status is read again after it. It
  *   is not run when updates are off for the computer or `bundled` (an Update it found could not be made).
- * - The setting (`runtime.update` in the Open Artifact home's `settings.json`) is the command line's
+ * - The setting (`runtime.update` in the Open Artifacts home's `settings.json`) is the command line's
  *   `runtime policy prompt|bundled --json`: a person-only command, run because the person clicked it here; it is
  *   refused inside an agent's session, and that refusal is shown as it is. The switch speaks only `prompt` (on: a
  *   newer runtime is offered at the top of the library, nothing installs by itself) and `bundled` (off: no check, no

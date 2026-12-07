@@ -17,12 +17,12 @@
  * All coordinates are board units; a box with zero width and height is a
  * free point.
  *
- * The algorithms run in WebAssembly (`crates/open-artifact-wb-geom/src/routing.rs`);
+ * The algorithms run in WebAssembly (`crates/open-artifacts-wb-geom/src/routing.rs`);
  * this module encodes the arguments as flat number arrays and decodes the
  * results. Only one-line definitions stay in TypeScript.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import type { ArrowSide } from '../schema.ts';
 
 /** A route point `[x, y]`. */
@@ -87,7 +87,7 @@ export const MANUAL_ARROW_STRAIGHTEN_LIMIT = 12;
 /** Room the arrow head needs at an attached end. */
 export const ARROW_HEAD_CLEARANCE = 10;
 
-// Codes shared with crates/open-artifact-wb-geom/src/routing.rs.
+// Codes shared with crates/open-artifacts-wb-geom/src/routing.rs.
 const SIDES: readonly ArrowSide[] = ['top', 'bottom', 'left', 'right'];
 const PROBLEMS: readonly RouteProblem[] = ['leg_too_short', 'turns_back', 'crosses_itself', 'wrong_side', 'hits_its_own_end', 'ends_overlap', 'too_many_turns'];
 const SHAPES: readonly ElbowShape[] = ['level', 'Z', 'U', 'loop', 'corner', 'four'];

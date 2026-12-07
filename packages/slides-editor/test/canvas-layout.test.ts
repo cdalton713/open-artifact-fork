@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { SectionGroup } from '@open-artifact/slides-core';
+import type { SectionGroup } from '@openartifactsai/slides-core';
 import { CAPTION_H, canvasLayout, dropGapAt, dropLineBoxes, emptySectionAt, GAP_X, GAP_Y, grow, LABEL_W, TILE_W, tileAt, tilesIn } from '../src/components/views/canvasLayout.ts';
 
 // Three rows: the opening run (a, b), section s1 (c, d, e), and an empty section s2.

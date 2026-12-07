@@ -17,9 +17,9 @@
  *   handled like a conflict.
  */
 
-import { hasMarker, fileRole, generateSystemFiles } from '@open-artifact/design-system-core';
-import { isArtifactError, type ConflictPath, type PublishBatch } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
+import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
+import { isArtifactError, type ConflictPath, type PublishBatch } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
 import { startRecovery } from './recovery.ts';

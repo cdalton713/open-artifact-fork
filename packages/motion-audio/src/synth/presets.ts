@@ -1,5 +1,5 @@
-import { DRUM_NAMES, FX_NAMES, PATCH_NAMES } from '@open-artifact/motion-core';
-import type { DrumName, FxName, PatchName, ScoreEventKind } from '@open-artifact/motion-core';
+import { DRUM_NAMES, FX_NAMES, PATCH_NAMES } from '@openartifactsai/motion-core';
+import type { DrumName, FxName, PatchName, ScoreEventKind } from '@openartifactsai/motion-core';
 import type { BandPatch } from './band.ts';
 
 /** A sound's place in the mix: its level in dB, its pan (−1…1) and how much of it goes to the reverb (0…1). */

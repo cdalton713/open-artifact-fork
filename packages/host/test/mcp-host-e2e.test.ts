@@ -14,7 +14,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { HttpMcpClient } from '@open-artifact/type-server';
+import { HttpMcpClient } from '@openartifactsai/type-server';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
 import { startHost, type RunningHost } from '../src/node/host.ts';
@@ -41,14 +41,14 @@ describe('remote MCP on a Node host, end to end', () => {
   let client: HttpMcpClient;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-mcp-e2e-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-mcp-e2e-'));
     const assets = join(dir, 'assets');
     for (const type of ['whiteboard']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });
       await writeFile(join(assets, 'editors', type, 'index.html'), '<!doctype html><html><head></head><body></body></html>');
     }
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     const uiDir = join(dir, 'ui');
     await mkdir(join(uiDir, 'shell'), { recursive: true });
@@ -105,7 +105,7 @@ describe('remote MCP on a Node host, end to end', () => {
     });
     assert.equal(token.status, 200);
     access = ((await token.json()) as { access_token: string }).access_token;
-    client = new HttpMcpClient('open-artifact', { url: `${app}/mcp`, headers: { authorization: `Bearer ${access}` } });
+    client = new HttpMcpClient('open-artifacts', { url: `${app}/mcp`, headers: { authorization: `Bearer ${access}` } });
   });
 
   it('lists the tools and the installed types', async () => {
@@ -118,10 +118,10 @@ describe('remote MCP on a Node host, end to end', () => {
   });
 
   it('creates a whiteboard, writes and reads its files, reads its comments, and hears a wake once', async () => {
-    const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifact://type/whiteboard', title: 'Retro' }));
+    const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Retro' }));
     assert.ok(!created.error, JSON.stringify(created));
     const url = String(created.url);
-    const id = url.replace('open-artifact://artifact/', '');
+    const id = url.replace('open-artifacts://artifact/', '');
     assert.match(String(created.instructions), /whiteboard/i);
     const row = await host.catalog.getArtifact(id);
     assert.equal(row?.ownerUser, ownerId);

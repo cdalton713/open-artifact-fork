@@ -25,6 +25,8 @@ import {
   FRAME_SAMPLE_ROUTES,
   declaredMcpServers,
   FRAME_STUBBED_CAPABILITIES,
+  LEGACY_CAPABILITY_IMPORT_PREFIX,
+  adoptLegacyManifest,
   RESTRICTED_FRAME_SANDBOX,
   declaredCapabilities,
   titleInHtml,
@@ -32,7 +34,7 @@ import {
   type FrameSampleState,
   type SampleLimits,
   type TypeApiSampleRequest,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type Thread } from './comments.ts';
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
@@ -131,7 +133,7 @@ const EMPTY_PAGE =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Empty page</title>' +
   '<style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center;font:15px/1.5 system-ui,-apple-system,sans-serif;color:#6b6f76;background:Canvas}' +
   'p{margin:0;text-align:center;max-width:28em;padding:0 16px}</style></head>' +
-  '<body data-open-artifact-empty><p>This page is empty for now. It shows up here as soon as its index.html is written.</p></body></html>';
+  '<body data-open-artifacts-empty><p>This page is empty for now. It shows up here as soon as its index.html is written.</p></body></html>';
 
 /**
  * Mounts one artifact folder on an environment. Throws when the type carries no declaration, or when the page is
@@ -144,24 +146,32 @@ export function mountFrameCore(root: string, env: FrameEnv): FrameCore {
 }
 
 /** Where a served page loads the Frame Runtime from (sendIndex puts it first in the page's <head>). */
-const RUNTIME_SRC = '/_runtime/open-artifact-frame.js';
+const RUNTIME_SRC = '/_runtime/open-artifacts-frame.js';
+/** {@link RUNTIME_SRC} before the rename: a page that saved its own document then may still hold it. */
+const LEGACY_RUNTIME_SRC = '/_runtime/open-artifact-frame.js';
 /** The page side of `sample`, which the runtime loads on the page's first `use("sample")` (client/sample.ts). */
-const SAMPLE_SRC = '/_runtime/open-artifact-sample.js';
+const SAMPLE_SRC = '/_runtime/open-artifacts-sample.js';
 /** The page side of `mcp`, loaded on the page's first `use("mcp")` (client/mcp.ts); its inner shell side, `/mcp-shell.js`. */
-const MCP_SRC = '/_runtime/open-artifact-mcp.js';
+const MCP_SRC = '/_runtime/open-artifacts-mcp.js';
+/** The page's own behaviors (client/page.ts): sendIndex puts it right after the runtime. */
+const PAGE_SRC = '/_runtime/open-artifacts-page.js';
+/** The page's review module (client/review.ts), which page.js loads when the shell first asks for it. */
+const REVIEW_SRC = '/_runtime/open-artifacts-review.js';
+/** The page's translation (client/translate.ts), which page.js loads when the shell first asks for it. */
+const TRANSLATE_SRC = '/_runtime/open-artifacts-translate.js';
 /** What a declared `sample` answers where nothing serves it ({@link FrameEnv.sample} absent). */
 const SAMPLE_UNSERVED = 'tools_unavailable';
 
 /**
- * A document as the page wrote it, without the runtime sendIndex put in its <head>: what a page that publishes itself
- * from `document.documentElement.outerHTML` sends back. Kept, the boot script would carry this run's shell origin and
+ * A document as the page wrote it, without the runtime and the page behaviors sendIndex put in its <head>: what a
+ * page that publishes itself from `document.documentElement.outerHTML` sends back. Kept, the boot script would carry this run's shell origin and
  * grants into the file, and run before the fresh one on every later load. (`safe()` escapes `<`, so the boot script's
  * own text holds no `</script>`.)
  */
 export function withoutFrameRuntime(html: string): string {
   return html
     .replace(/<script>window\.__FRAME_PREAMBLE=[^<]*<\/script>/g, '')
-    .replace(new RegExp(`<script src="${RUNTIME_SRC.replace(/[.]/g, '\\.')}"></script>`, 'g'), '');
+    .replace(new RegExp(`<script src="(?:${[RUNTIME_SRC, LEGACY_RUNTIME_SRC, PAGE_SRC].map((src) => src.replace(/[.]/g, '\\.')).join('|')})"></script>`, 'g'), '');
 }
 
 /** One open artifact of an original type. */
@@ -249,7 +259,8 @@ export class FrameCore {
     this.files = new FileStore(root, { ownIndex: this.pageMode, ...guard });
     this.blobs = new BlobStore(root, guard);
     this.ver = this.files.manifest().ver;
-    this.config = env.type.manifest();
+    // A type written before the rename keeps its hints under `openArtifact`.
+    this.config = adoptLegacyManifest(env.type.manifest());
     this.typeVer = env.type.fingerprint();
     this.applyDeclaration(declaration);
     this.db.on('change', (paths: string[]) => this.dbChanged(paths));
@@ -798,8 +809,8 @@ export class FrameCore {
   session(viewer: FrameViewer): FrameSession {
     this.capabilitiesChanged();
     const flags: Record<string, boolean> = {};
-    const openArtifact = isObject(this.config.openArtifact) ? this.config.openArtifact : {};
-    const configured = (isObject(openArtifact.flags) ? openArtifact.flags : isObject(this.config.flags) ? this.config.flags : {}) as Record<string, unknown>;
+    const openArtifacts = isObject(this.config.openArtifacts) ? this.config.openArtifacts : {};
+    const configured = (isObject(openArtifacts.flags) ? openArtifacts.flags : isObject(this.config.flags) ? this.config.flags : {}) as Record<string, unknown>;
     for (const k of this.flagKeys) flags[k] = configured[k] === true;
     return {
       id: this.id,
@@ -819,6 +830,7 @@ export class FrameCore {
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
+      ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
       comments: { available: this.grantsFor(viewer).includes('comments'), count: viewer.canComment ? this.comments.openCount() : 0 },
       agent: {
@@ -1296,10 +1308,7 @@ export class FrameCore {
     const thread = this.comments.load().threads.find((t) => t.id === threadId)!;
     let out;
     try {
-      const view = agentView(thread);
-      const note = a.handoffNote;
-      if (typeof note === 'string' && note.length <= 2000 && note.trim() && Buffer.byteLength(note) <= 2000) view.pageContext = note;
-      out = await this.env.agentHook.thread(view as never);
+      out = await this.env.agentHook.thread(agentView(thread) as never);
     } catch (error) {
       throw new FrameError('agent_unavailable', (error as Error)?.message ?? 'The agent could not be reached.', 409);
     }
@@ -1363,7 +1372,12 @@ export class FrameCore {
     if (p === RUNTIME_SRC) return this.sendScript(req, 'runtime');
     if (p === SAMPLE_SRC) return this.sendScript(req, 'sample');
     if (p === MCP_SRC) return this.sendScript(req, 'mcp');
-    if (p.startsWith('/_/openartifact:')) return this.capabilityModule(req, p);
+    if (p === PAGE_SRC) return this.sendScript(req, 'page');
+    if (p === REVIEW_SRC) return this.sendScript(req, 'review');
+    if (p === TRANSLATE_SRC) return this.sendScript(req, 'translate');
+    if (p.startsWith('/_/openartifacts:')) return this.capabilityModule(req, p);
+    // A page written before the rename imports `/_/openartifact:<name>`: the same module.
+    if (p.startsWith(LEGACY_CAPABILITY_IMPORT_PREFIX)) return this.capabilityModule(req, `/_/openartifacts:${p.slice(LEGACY_CAPABILITY_IMPORT_PREFIX.length)}`, true);
     const blob = /^\/_blob\/([0-9a-f]{32})$/.exec(p);
     if (blob) return this.sendBlob(req, blob[1]!);
     const m = /^\/_f\/([A-Za-z0-9_-]{1,128})\/(.*)$/.exec(p);
@@ -1375,7 +1389,7 @@ export class FrameCore {
       return deny(400, 'Bad path');
     }
     if (rel === '' || rel === 'index.html') {
-      if (!this.loadedByShell(req)) return deny(403, 'This page opens inside its Open Artifact page.');
+      if (!this.loadedByShell(req)) return deny(403, 'This page opens inside its Open Artifacts page.');
       return this.sendIndex(req, reader);
     }
     if (rel === '_files.json') {
@@ -1401,7 +1415,7 @@ export class FrameCore {
    * Who may load the page: the inner shell's frame (it sends its origin as the Referer), the page itself, a visit
    * typed into the address bar, or a client with no fetch metadata (a script, an old browser). A frame put up by
    * anyone else is refused here, not by CSP `frame-ancestors`: that directive checks every ancestor, and the app
-   * around the Open Artifact Shell may be a `file://` page or a scheme of its own (`app://`), which no source list
+   * around the Open Artifacts Shell may be a `file://` page or a scheme of its own (`app://`), which no source list
    * written on this computer can name.
    */
   private loadedByShell(req: FrameRequest): boolean {
@@ -1443,8 +1457,8 @@ export class FrameCore {
     };
     const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
     const inject =
-      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACT_FRAME=${safe(boot)};</script>` +
-      `<script src="${RUNTIME_SRC}"></script>`;
+      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
+      `<script src="${RUNTIME_SRC}"></script><script src="${PAGE_SRC}"></script>`;
     const head = /<head\b[^>]*>/i.exec(html);
     const out = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
     const body = Buffer.from(out, 'utf8');
@@ -1490,21 +1504,23 @@ export class FrameCore {
   }
 
   /** ESM addresses contain only the capability name and the optional contract of this host. */
-  private capabilityModule(req: FrameRequest, pathname: string): FrameReply {
-    const match = /^\/_\/openartifact:([a-z][a-z0-9]{0,23})(?:@(\d+\.\d+\.\d+))?$/.exec(pathname);
+  private capabilityModule(req: FrameRequest, pathname: string, legacy = false): FrameReply {
+    const match = /^\/_\/openartifacts:([a-z][a-z0-9]{0,23})(?:@(\d+\.\d+\.\d+))?$/.exec(pathname);
     if (!match) return deny(404, 'Unknown capability module.');
     const [, name, version] = match;
     if (version !== undefined && version !== CONTRACT) return deny(404, 'Contract not served by this frame.');
-    if (name === 'use' && !version) return this.sendScript(req, 'imports');
+    // The older `/_/openartifact:use` re-exports the one module, as the others do: a second copy of it at another
+    // address would be a second module instance, with references of its own.
+    if (name === 'use' && !version && !legacy) return this.sendScript(req, 'imports');
     if (name !== 'use' && name !== 'self' && name !== 'hot' && !BACKED.has(name) && !Object.hasOwn(STUBBED, name)) return deny(404, 'Unknown capability module.');
     const body = Buffer.from(name === 'use'
-      ? 'export { at, default } from "/_/openartifact:use";\n'
-      : `import { at } from "/_/openartifact:use"; export default at(${JSON.stringify(name)});\n`);
+      ? 'export { at, default } from "/_/openartifacts:use";\n'
+      : `import { at } from "/_/openartifacts:use"; export default at(${JSON.stringify(name)});\n`);
     return sendFile(req, { size: body.length, mtimeMs: null, body }, 'text/javascript; charset=utf-8');
   }
 
   /** A browser script: the built `<name>.js`, or one the environment makes (from source, locally). */
-  private sendScript(req: FrameRequest, name: 'runtime' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell'): FrameReply {
+  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell'): FrameReply {
     let file: FrameFile | null;
     try {
       file = this.env.client.file(`${name}.js`);
@@ -1649,8 +1665,8 @@ function frameOf(artifact: ArtifactRef): FrameCore {
 }
 
 /**
- * The type's actions (`/__open-artifact/actions/<name>`): `info` for Artifact `call`,
- * and the hidden `open-artifact.db.*` and `open-artifact.comments.*` that ArtifactData and
+ * The type's actions (`/__open-artifacts/actions/<name>`): `info` for Artifact `call`,
+ * and the hidden `open-artifacts.db.*` and `open-artifacts.comments.*` that ArtifactData and
  * ArtifactComments use, in the shapes `libraryActions` answers.
  */
 export const frameActions: Record<string, ServerAction> = {
@@ -1674,12 +1690,12 @@ export const frameActions: Record<string, ServerAction> = {
       };
     },
   },
-  'open-artifact.db.read': { hidden: true, run: (artifact, a) => frameOf(artifact).db.readDb(a.path || undefined, { query: a.query, limit: a.limit, cursor: a.cursor }) },
-  'open-artifact.db.write': {
+  'open-artifacts.db.read': { hidden: true, run: (artifact, a) => frameOf(artifact).db.readDb(a.path || undefined, { query: a.query, limit: a.limit, cursor: a.cursor }) },
+  'open-artifacts.db.write': {
     hidden: true,
     run: (artifact, a) => ({ writes: frameOf(artifact).db.writeDb(Array.isArray(a.writes) ? a.writes : [], { requireIfMatch: a.require_if_match === true }) }),
   },
-  'open-artifact.comments.read': {
+  'open-artifacts.comments.read': {
     hidden: true,
     run: (artifact, a) => ({
       threads: frameOf(artifact)
@@ -1689,7 +1705,7 @@ export const frameActions: Record<string, ServerAction> = {
       sent_tracked: true,
     }),
   },
-  'open-artifact.comments.reply': {
+  'open-artifacts.comments.reply': {
     hidden: true,
     run: (artifact, a) => {
       const site = frameOf(artifact);
@@ -1698,7 +1714,7 @@ export const frameActions: Record<string, ServerAction> = {
       return { thread: agentView(thread) };
     },
   },
-  'open-artifact.comments.resolve': {
+  'open-artifacts.comments.resolve': {
     hidden: true,
     run: (artifact, a) => {
       const site = frameOf(artifact);

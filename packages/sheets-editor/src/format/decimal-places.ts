@@ -8,7 +8,7 @@ import { cellValueOf } from '../model/cell-values.ts';
 import { NUMBER_FORMAT_CHOICE_PATTERNS } from './number-format-choices-values.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { CellArea } from '../selection/model.ts';
-import type { NumberFormatKind, SharedCellFormat, SheetId } from '@open-artifact/sheets-core';
+import type { NumberFormatKind, SharedCellFormat, SheetId } from '@openartifactsai/sheets-core';
 /** The selection whose decimal places are stepped: its ranges on a sheet, its active cell, and the format its cells share. */
 export interface SelectionForDecimalPlaces {
   sheetId: SheetId;

@@ -4,7 +4,7 @@
  * the piece under the pointer, outlining it, and naming it.
  */
 
-import { isApplePlatform } from '@open-artifact/editor-kit';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { DRAW_ATTRIBUTE } from '../page/draw.ts';
 import { describeElementSelection } from '../page/selection.ts';
 import { FORM_CONTROL_SELECTOR, INLINE_TAG_SELECTOR, SOURCE_FIELD_SELECTOR, isPageWritten, isWordsAtom } from './runs.ts';

@@ -11,8 +11,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { OpenArtifactError } from '@open-artifact/protocol';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { createTypeServer, type TypeServer } from '../src/index.ts';
 import { GUEST_ROLES, roleMay } from '../src/sharing.ts';
 
@@ -39,7 +39,7 @@ describe('LAN sharing', () => {
     headers: { 'x-test-guest': '1', ...(cookie ? { cookie } : {}), ...((init.headers as Record<string, string>) ?? {}) },
   });
   const share = async (body?: Record<string, unknown>): Promise<View> => {
-    const res = await fetch(new URL(`/__open-artifact/share${body ? '' : `?id=${id}`}`, page), {
+    const res = await fetch(new URL(`/__open-artifacts/share${body ? '' : `?id=${id}`}`, page), {
       method: body ? 'POST' : 'GET',
       headers: { authorization: `Bearer ${secret}`, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify({ id, ...body }) } : {}),
@@ -70,7 +70,7 @@ describe('LAN sharing', () => {
   const comment = { input: { anchor: '{"element":"n1"}', label: 'Note', text: 'Looks good' } };
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-sharing-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-sharing-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'whiteboard'), { recursive: true });
     await writeFile(join(assets, 'editors', 'whiteboard', 'index.html'), '<!doctype html><html><head><title>Whiteboard</title></head><body></body></html>');
@@ -107,8 +107,8 @@ describe('LAN sharing', () => {
     }
     assert.deepEqual(view.guests, []);
     // Only the owner's computer, with the secret.
-    assert.equal((await fetch(new URL(`/__open-artifact/share?id=${id}`, page))).status, 401);
-    assert.equal((await fetch(new URL(`/__open-artifact/share?id=${id}`, page), guest('', { headers: { authorization: `Bearer ${secret}` } }))).status, 403);
+    assert.equal((await fetch(new URL(`/__open-artifacts/share?id=${id}`, page))).status, 401);
+    assert.equal((await fetch(new URL(`/__open-artifacts/share?id=${id}`, page), guest('', { headers: { authorization: `Bearer ${secret}` } }))).status, 403);
   });
 
   it('keeps an artifact private when the directory policy denies its sharing state', async (t) => {
@@ -120,13 +120,13 @@ describe('LAN sharing', () => {
     const resolve = WorkspaceDirectory.prototype.resolve;
     t.mock.method(WorkspaceDirectory.prototype, 'resolve', function (this: WorkspaceDirectory, input: string, followLeaf = true) {
       if (basename(input) === '.sharing.json') {
-        throw new OpenArtifactError('not_granted', 'Fixture policy denied the sharing state.', { status: 403 });
+        throw new OpenArtifactsError('not_granted', 'Fixture policy denied the sharing state.', { status: 403 });
       }
       return resolve.call(this, input, followLeaf);
     });
     const opened = await server.open({ root: other, type: 'whiteboard', workspaceDirectory: new WorkspaceDirectory(dir).identity });
     try {
-      const route = new URL('/__open-artifact/share', opened.url);
+      const route = new URL('/__open-artifacts/share', opened.url);
       const headers = { authorization: `Bearer ${secret}`, 'content-type': 'application/json' };
       const response = await fetch(new URL(`?id=${opened.id}`, route), { headers });
       assert.equal(response.status, 200);
@@ -306,7 +306,7 @@ describe('LAN sharing', () => {
   it("zips the artifact's folder for the owner only (the Export tab's last row)", async () => {
     await writeFile(join(root, 'notes.txt'), 'hello zip');
     const auth = { authorization: `Bearer ${secret}` };
-    const at = new URL(`/__open-artifact/archive?id=${id}`, page);
+    const at = new URL(`/__open-artifacts/archive?id=${id}`, page);
     const head = await fetch(at, { method: 'HEAD', headers: auth });
     assert.equal(head.status, 200);
     assert.equal(head.headers.get('content-type'), 'application/zip');
@@ -319,7 +319,7 @@ describe('LAN sharing', () => {
     assert.ok(zip.includes(Buffer.from('notes.txt')));
     assert.equal((await fetch(at)).status, 401);
     assert.equal((await fetch(at, guest('', { headers: auth }))).status, 403);
-    assert.equal((await fetch(new URL('/__open-artifact/archive?id=nope', page), { headers: auth })).status, 404);
+    assert.equal((await fetch(new URL('/__open-artifacts/archive?id=nope', page), { headers: auth })).status, 404);
     assert.equal((await fetch(at, { method: 'POST', headers: auth })).status, 405);
   });
 
@@ -343,7 +343,7 @@ describe('LAN sharing', () => {
 
 describe('LAN sharing on a real second address', () => {
   it('listens on the LAN address and lets a guest in there only', async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), 'open-artifact-sharing-lan-'));
+    const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-sharing-lan-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'slides'), { recursive: true });
     await writeFile(join(assets, 'editors', 'slides', 'index.html'), '<!doctype html><html><head><title>Slides</title></head></html>');
@@ -355,7 +355,7 @@ describe('LAN sharing on a real second address', () => {
       const opened = await server.open({ root: join(dir, 'Deck'), type: 'slides' });
       const call = async (body: Record<string, unknown>): Promise<View> =>
         (await (
-          await fetch(new URL('/__open-artifact/share', opened.url), {
+          await fetch(new URL('/__open-artifacts/share', opened.url), {
             method: 'POST',
             headers: { authorization: 'Bearer s', 'content-type': 'application/json' },
             body: JSON.stringify({ id: opened.id, ...body }),
@@ -372,7 +372,7 @@ describe('LAN sharing on a real second address', () => {
       const me = (await (await fetch(new URL('_api/session', pageThere), { headers: { cookie } })).json()) as { viewer: { role: string; name: string } };
       assert.deepEqual([me.viewer.role, me.viewer.name], ['commenter', 'Lee']);
       // The daemon's routes stay on this computer.
-      assert.equal((await fetch(`http://[::1]:${view.port}/__open-artifact/health`, { headers: { authorization: 'Bearer s' } })).status, 403);
+      assert.equal((await fetch(`http://[::1]:${view.port}/__open-artifacts/health`, { headers: { authorization: 'Bearer s' } })).status, 403);
       // Off: the listener closes.
       await call({ lan: false });
       await assert.rejects(fetch(new URL('_api/session', pageThere), { headers: { cookie } }));

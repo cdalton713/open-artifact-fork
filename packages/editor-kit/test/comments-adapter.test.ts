@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CommentsCapability, CommentThread } from '@open-artifact/runtime';
+import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsAdapter } from '../src/index.ts';
 
 const thread = (id: string, anchor: string): CommentThread =>

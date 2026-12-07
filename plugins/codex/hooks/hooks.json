@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/skills/open-artifact/scripts/open-artifact.mjs\" hook SessionStart --harness codex",
+            "command": "node \"$PLUGIN_ROOT/skills/open-artifacts/scripts/open-artifacts.mjs\" hook SessionStart --harness codex",
             "timeout": 30
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/skills/open-artifact/scripts/open-artifact.mjs\" hook UserPromptSubmit --harness codex",
+            "command": "node \"$PLUGIN_ROOT/skills/open-artifacts/scripts/open-artifacts.mjs\" hook UserPromptSubmit --harness codex",
             "timeout": 30
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$PLUGIN_ROOT/skills/open-artifact/scripts/open-artifact.mjs\" hook Stop --harness codex",
+            "command": "node \"$PLUGIN_ROOT/skills/open-artifacts/scripts/open-artifacts.mjs\" hook Stop --harness codex",
             "timeout": 30
           }
         ]

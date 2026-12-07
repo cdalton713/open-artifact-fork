@@ -20,9 +20,9 @@ import {
   startedBlank,
   suggestionAsOf,
   walk,
-} from '@open-artifact/docs-core';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
-import { canEdit, type Viewer } from '@open-artifact/runtime/capabilities';
+} from '@openartifactsai/docs-core';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { canEdit, type Viewer } from '@openartifactsai/runtime/capabilities';
 import { DocPeople } from './people.ts';
 import type {
   DocCallAnswer,
@@ -39,7 +39,7 @@ import type {
   DocSuggestion,
   DocTabResponse,
   DocVersionResponse,
-} from '@open-artifact/runtime/doc-api';
+} from '@openartifactsai/runtime/doc-api';
 import { type CallOutcome, type Changes, type DocPerson, rebirth, runCall, runPageBatch, runPageMember } from './calls.ts';
 import { type DocLockMode, type OutsideWrite, DocStore, LOCKED_WORDS, StoreError, docDirOf } from './store.ts';
 

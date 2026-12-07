@@ -90,7 +90,7 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
         return false;
       }
     },
-    shown: `document.querySelectorAll('[data-open-artifact-thumbs] [data-slide-index]').length === 1`,
+    shown: `document.querySelectorAll('[data-open-artifacts-thumbs] [data-slide-index]').length === 1`,
     export: { row: 'PowerPoint · PowerPoint, basic fonts', ext: '.pptx', check: (bytes) => bytes.subarray(0, 2).toString() === 'PK' },
   },
   whiteboard: {

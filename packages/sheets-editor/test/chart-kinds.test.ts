@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { STOCK_CHART_PROGRAMS, STOCK_KINDS } from '@open-artifact/sheets-core/stock-charts';
+import { STOCK_CHART_PROGRAMS, STOCK_KINDS } from '@openartifactsai/sheets-core/stock-charts';
 import { canSwapChartKind, doesChartKindSuitRows } from '../src/charts/chart-kind-fit.ts';
 import { canAskChartChange, chartChangeOffers } from '../src/charts/change-offers.ts';
 import { chartThumbnailPaths } from '../src/charts/chart-thumbnail-paths.ts';

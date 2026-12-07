@@ -1,5 +1,5 @@
 /**
- * The DOM-free half (`@open-artifact/library-page/library`): reading CHANGELOG.md, versions, the Library API's answers
+ * The DOM-free half (`@openartifactsai/library-page/library`): reading CHANGELOG.md, versions, the Library API's answers
  * in the page's shapes, and which notes "What's new" shows (changelog-state.ts, which runs without React).
  */
 import assert from 'node:assert/strict';
@@ -48,8 +48,8 @@ One version for every package.
 
 - A [bug](https://example.com/1) and a [local link](README.md).
 
-[0.9.1]: https://github.com/JimLiu/open-artifact/compare/v0.9.0...v0.9.1
-[0.9.0]: https://github.com/JimLiu/open-artifact/compare/v0.2.2...v0.9.0
+[0.9.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.2.2...v0.9.0
 `;
 
 const AHEAD = `## [0.9.3] - 2026-11-21\n\nThree.\n\n### Fixed\n\n- c\n\n## [0.9.2] - 2026-11-20\n\nTwo.\n\n### Added\n\n- b\n\n${CHANGELOG.split('## [0.9.1]')[1] ? `## [0.9.1]${CHANGELOG.split('## [0.9.1]')[1]}` : ''}`;
@@ -100,8 +100,8 @@ describe('releasesBetween', () => {
 describe('fetchReleaseNotes', () => {
   it('asks the repository at the release tag, a CDN first', () => {
     assert.deepEqual(repositoryChangelogSources('0.9.3'), [
-      'https://cdn.jsdelivr.net/gh/JimLiu/open-artifact@v0.9.3/CHANGELOG.md',
-      'https://raw.githubusercontent.com/JimLiu/open-artifact/v0.9.3/CHANGELOG.md',
+      'https://cdn.jsdelivr.net/gh/openartifactsai/open-artifacts@v0.9.3/CHANGELOG.md',
+      'https://raw.githubusercontent.com/openartifactsai/open-artifacts/v0.9.3/CHANGELOG.md',
     ]);
   });
 
@@ -162,7 +162,7 @@ describe('shapes', () => {
   it('reads a thumbnail version from a stamp or a URL', () => {
     assert.equal(thumbnailStamp(null), null);
     assert.equal(thumbnailStamp('abc'), 'abc');
-    assert.equal(thumbnailStamp('/api/open-artifact.artifacts.thumbnail?id=a&v=9'), '9');
+    assert.equal(thumbnailStamp('/api/open-artifacts.artifacts.thumbnail?id=a&v=9'), '9');
     assert.equal(thumbnailStamp('http://127.0.0.1:1/x?v=3'), '3');
   });
 
@@ -173,8 +173,8 @@ describe('shapes', () => {
     assert.equal(view.ownerStatus, null);
     assert.equal(view.openable, true);
     assert.equal(view.webShare, null);
-    const shared = pageView({ id: 'b', webShare: { url: 'https://openartifacts.net/a/x', endpoint: 'https://openartifact.net', updated_at: '', auto: false, allow_copy: true } }, 'dsh');
-    assert.deepEqual(shared.webShare, { url: 'https://openartifacts.net/a/x', manage: 'https://openartifact.net/account' });
+    const shared = pageView({ id: 'b', webShare: { url: 'https://openartifacts.net/a/x', endpoint: 'https://open-artifacts.ai', updated_at: '', auto: false, allow_copy: true } }, 'dsh');
+    assert.deepEqual(shared.webShare, { url: 'https://openartifacts.net/a/x', manage: 'https://open-artifacts.ai/account' });
     assert.deepEqual(typeTiles([{ id: 'design' }, { title: 'no id' }]), [{ id: 'design', title: 'design', description: '' }]);
   });
 });

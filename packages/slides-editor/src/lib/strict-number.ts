@@ -3,7 +3,7 @@
  * anything else (`3em`, `10pt`, `abc`) changes nothing, and the field says so.
  */
 
-import { readTypedNumber } from '@open-artifact/ui/number-entry';
+import { readTypedNumber } from '@openartifactsai/ui/number-entry';
 
 /** Letters or spaces: text the number field itself would not take in. */
 const FOREIGN = /[\p{L}\s]/u;

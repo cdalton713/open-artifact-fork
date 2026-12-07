@@ -3,9 +3,9 @@
  * change can be undone line by line.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import { toast } from '@open-artifact/ui';
-import { RETYPED_MODULE, parseRetypedRecord, retypeLine, serializeRetypedRecord, withRetypedLine, type RetypedRecord } from '@open-artifact/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { RETYPED_MODULE, parseRetypedRecord, retypeLine, serializeRetypedRecord, withRetypedLine, type RetypedRecord } from '@openartifactsai/motion-core';
 import { pushUndo } from '../engine/undo.ts';
 import { useFilm } from '../stores/film.ts';
 import { readRecord, refusesLaterRecord, writeRecord } from '../tweaks/record-documents.ts';

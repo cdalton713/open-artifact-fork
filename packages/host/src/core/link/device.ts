@@ -3,10 +3,14 @@
  *
  * | Route | |
  * |---|---|
- * | `POST /api/open-artifact.link.device` | `{client}` → a device code, a user code and the approval page (rate-limited) |
- * | `POST /api/open-artifact.link.token` | `device_code` and `refresh_token` grants → {@link LinkToken}, or 400 {@link LinkTokenError} |
+ * | `POST /api/open-artifacts.link.device` | `{client}` → a device code, a user code and the approval page (rate-limited) |
+ * | `POST /api/open-artifacts.link.token` | `device_code` and `refresh_token` grants → {@link LinkToken}, or 400 {@link LinkTokenError} |
  * | `GET /link/device?user_code=` | the approval page for a signed-in person: type the code, or confirm the one filled in |
  * | `POST /link/device` | `user_code` + `decision=approve\|deny` (same origin only) |
+ *
+ * An approval grants the {@link LINK_SCOPE} and {@link LINK_SHARE_SCOPE} scopes (the page says the computer may change
+ * the sharing of the person's artifacts); a refresh keeps a token's scopes, so a token approved before the site
+ * offered sharing never gains it: the person connects the computer again.
  *
  * Access tokens last {@link LINK_ACCESS_TTL_MS}, refresh tokens {@link LINK_REFRESH_TTL_MS} from their last use; a
  * refresh rotates both and the old refresh token stops working, except that for a minute (`AGENT_REFRESH_REPLAY_MS`)
@@ -15,7 +19,7 @@
  * practice asks. Approvals, denials, issued, refreshed and revoked tokens go to the audit log.
  */
 
-import { LINK_API_PREFIX, LINK_ROUTES, type LinkDeviceStart, type LinkToken, type LinkTokenError, type LinkUser } from '@open-artifact/protocol';
+import { LINK_API_PREFIX, LINK_ROUTES, type LinkDeviceStart, type LinkToken, type LinkTokenError, type LinkUser } from '@openartifactsai/protocol';
 import { redirect } from '../auth/flow.ts';
 import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
@@ -24,7 +28,7 @@ import { accessSecondsLeft, normalizeUserCode } from '../catalog/catalog.ts';
 import { guards, guardSentence } from '../plugins/hooks.ts';
 import { assertSameOrigin, httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
 import type { DeviceClient, DeviceCodeRecord, UserPrincipal, UserRecord } from '../types.ts';
-import { LINK_ACCESS_TTL_MS, LINK_DEVICE_PATH, LINK_DEVICE_TTL_MS, LINK_JSON_BYTES, LINK_POLL_INTERVAL_SECONDS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from './services.ts';
+import { LINK_ACCESS_TTL_MS, LINK_DEVICE_PATH, LINK_DEVICE_TTL_MS, LINK_JSON_BYTES, LINK_POLL_INTERVAL_SECONDS, LINK_REFRESH_TTL_MS, LINK_SCOPE, LINK_SHARE_SCOPE } from './services.ts';
 
 /** How many device sign-ins the whole site may start per window (no caller address is trusted for a finer key). */
 export interface DeviceRateLimit {
@@ -98,6 +102,7 @@ interface Words {
   clientLine(client: DeviceClient): string;
   account(name: string): string;
   grants: string;
+  sharing: string;
   approve: string;
   deny: string;
   unknown: string;
@@ -111,13 +116,14 @@ const describe = (client: DeviceClient): string => [client.harness, client.versi
 
 const EN: Words = {
   title: 'Link a computer',
-  enterLead: 'Enter the code your computer shows to link its Open Artifact to your account.',
+  enterLead: 'Enter the code your computer shows to link its Open Artifacts to your account.',
   code: 'Code',
   next: 'Continue',
   confirmLead: (client) => `${client} asks to be linked to your account.`,
   clientLine: (client) => (describe(client) ? `It says it is ${describe(client)}.` : ''),
   account: (name) => `You are signed in as ${name}.`,
   grants: 'Once linked, it can publish artifacts to this site and read and change the artifacts you own here, and it hears comments and requests sent to your agent. Only approve a code you started yourself.',
+  sharing: 'It can also change who may open the artifacts you own here: share them with people, turn their links on or off, and make them public where this site allows it.',
   approve: 'Approve',
   deny: 'Deny',
   unknown: 'That code is not valid or has run out. Start again on your computer.',
@@ -129,13 +135,14 @@ const EN: Words = {
 
 const ZH: Words = {
   title: '关联电脑',
-  enterLead: '输入你电脑上显示的代码，把那台电脑上的 Open Artifact 关联到你的账号。',
+  enterLead: '输入你电脑上显示的代码，把那台电脑上的 Open Artifacts 关联到你的账号。',
   code: '代码',
   next: '继续',
   confirmLead: (client) => `${client} 请求关联到你的账号。`,
   clientLine: (client) => (describe(client) ? `它自称是 ${describe(client)}。` : ''),
   account: (name) => `你已登录为 ${name}。`,
   grants: '关联后，它可以把 artifact 发布到这个站点，读取和修改你在这里拥有的 artifact，并收到发给你的 agent 的评论和请求。只批准你自己发起的代码。',
+  sharing: '它还可以更改谁能打开你在这里拥有的 artifact：分享给别人、打开或关闭分享链接，以及在这个站点允许时设为公开。',
   approve: '批准',
   deny: '拒绝',
   unknown: '这个代码无效或已过期。请在电脑上重新开始。',
@@ -167,6 +174,7 @@ function confirmPage(lang: PageLanguage, device: DeviceCodeRecord, person: UserP
     `<p>${escapeHtml(w.code)}: <strong>${escapeHtml(device.userCode)}</strong></p>` +
     `<p>${escapeHtml(w.account(person.name))}</p>` +
     `<p>${escapeHtml(w.grants)}</p>` +
+    `<p>${escapeHtml(w.sharing)}</p>` +
     `<form method="post" action="${LINK_DEVICE_PATH}"><input type="hidden" name="user_code" value="${escapeHtml(device.userCode)}">` +
     `<button type="submit" name="decision" value="approve">${escapeHtml(w.approve)}</button>` +
     `<button type="submit" name="decision" value="deny" class="button secondary">${escapeHtml(w.deny)}</button></form>`;
@@ -255,7 +263,8 @@ export function linkDeviceRoutes<C extends BaseCtx>(router: Router<C>, options: 
         userId: user.id,
         label: taken.client.name,
         harness: taken.client.harness ?? null,
-        scopes: [LINK_SCOPE],
+        // Sharing too: the approval page said so. A refresh keeps these scopes; nothing adds one later.
+        scopes: [LINK_SCOPE, LINK_SHARE_SCOPE],
         accessTtlMs: LINK_ACCESS_TTL_MS,
         refreshTtlMs: LINK_REFRESH_TTL_MS,
       });

@@ -1,4 +1,4 @@
-"""JSON-RPC 2.0 with `open-artifact harness --stdio`: one JSON object per line, both ways.
+"""JSON-RPC 2.0 with `open-artifacts harness --stdio`: one JSON object per line, both ways.
 
 The host sends requests (ids "h1", "h2", ...) and waits for their answers. The bridge sends its own requests
 (`wake.deliver`, `host.open`, `shell.event`, with ids "d1", "d2", ...), which the host answers, and notifications
@@ -13,7 +13,7 @@ import threading
 
 
 class RpcError(Exception):
-    """An error answer. `code` is Open Artifact's word for it (`not_granted`, `invalid_argument`, ...)."""
+    """An error answer. `code` is Open Artifacts' word for it (`not_granted`, `invalid_argument`, ...)."""
 
     def __init__(self, error):
         data = error.get("data") or {}

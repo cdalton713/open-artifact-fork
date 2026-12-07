@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { clipSpeed, heardAtSpeed } from '@open-artifact/motion-core';
+import { clipSpeed, heardAtSpeed } from '@openartifactsai/motion-core';
 import { clipAttributes, clipClock, clipSecondAt, narrationOverlaps, playedClipSound } from '../src/runtime/clips.ts';
 import type { SoundingClip } from '../src/runtime/clips.ts';
 import { count, readFigure, writeFigure } from '../src/runtime/kit/count.ts';

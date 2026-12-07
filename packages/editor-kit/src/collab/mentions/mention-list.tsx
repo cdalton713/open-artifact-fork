@@ -9,7 +9,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { isComposingKey } from '@open-artifact/ui';
+import { isComposingKey } from '@openartifactsai/ui';
 import {
   applyMention,
   mentionOptions,

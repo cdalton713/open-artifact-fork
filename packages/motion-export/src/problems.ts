@@ -1,5 +1,5 @@
-import { MAX_EXPORT_ERROR_CHARS } from '@open-artifact/motion-core';
-import type { ExportFormat, ExportProblem, PlaySeconds } from '@open-artifact/motion-core';
+import { MAX_EXPORT_ERROR_CHARS } from '@openartifactsai/motion-core';
+import type { ExportFormat, ExportProblem, PlaySeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError } from './errors.ts';
 import type { GifPlan } from './plan.ts';
 import type { HeldFrames } from './types.ts';

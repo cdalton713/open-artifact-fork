@@ -4,8 +4,8 @@
  */
 
 import { create } from 'zustand';
-import type { FillColor, InkColor, NoteColor, ShapeKind } from '@open-artifact/whiteboard-core';
-import { NEW_NOTE_TILT_RANGE } from '@open-artifact/whiteboard-core';
+import type { FillColor, InkColor, NoteColor, ShapeKind } from '@openartifactsai/whiteboard-core';
+import { NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
 /** A random tilt for a new note, never exactly 0. */

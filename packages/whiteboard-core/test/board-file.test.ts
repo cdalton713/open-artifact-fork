@@ -4,6 +4,7 @@ import {
   BOARD_FILE_DEFAULT_TITLE,
   BOARD_FILE_FORMAT,
   BOARD_FILE_VERSION,
+  LEGACY_BOARD_FILE_FORMAT,
   boardFileJsonReplacer,
   boardFileName,
   boardFileOutline,
@@ -77,6 +78,13 @@ describe('board file', () => {
       parsed.elements.map((element: BoardElement) => element.id),
       ['n1', 'n2', 'h1', 't1'],
     );
+  });
+
+  it('imports a board file from before the rename (open-artifact-whiteboard)', () => {
+    const file = { ...JSON.parse(serializeBoardFile(buildBoardFile(sample))), format: LEGACY_BOARD_FILE_FORMAT };
+    assert.equal(LEGACY_BOARD_FILE_FORMAT, 'open-artifact-whiteboard');
+    assert.deepEqual(parseBoardFile(file)?.elements.map((element: BoardElement) => element.id), ['n1', 'n2', 'h1', 't1']);
+    assert.equal(buildBoardFile(sample).format, BOARD_FILE_FORMAT, 'written the new way');
   });
 
   it('rejects other formats and versions', () => {

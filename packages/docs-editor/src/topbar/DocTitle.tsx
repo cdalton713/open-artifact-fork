@@ -1,33 +1,44 @@
 /**
- * The doc's name in the top bar. Someone who may edit clicks it to rename the doc in place: Enter or leaving the field
- * saves, Escape gives up. Someone who may not edit sees a badge saying what they can do instead.
+ * The doc's name in the top bar, which opens the doc's menu. Rename there edits the name in place: Enter or leaving the
+ * field saves, Escape gives up. Someone who may not edit sees a badge saying what they can do instead.
  */
-import { Tip } from '@open-artifact/editor-kit/react';
-import { toast, isComposingKey } from '@open-artifact/ui';
-import { Lock, MessageSquare } from 'lucide-react';
+import { ChromeButton, Tip } from '@openartifactsai/editor-kit/react';
+import { toast, isComposingKey } from '@openartifactsai/ui';
+import { ChevronDown, Lock, MessageSquare } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
+import { DocMenu } from './DocMenu.tsx';
 import { setTopBar, useTopBar } from './store.ts';
 import { cleanDocName } from './words.ts';
 
 const UNTITLED = 'Untitled doc';
 
-/** Saves `name` as the doc's name, showing it at once; on a refusal the old name comes back and a toast says so. */
-export async function renameDoc(name: string): Promise<boolean> {
+/** What became of a rename: saved (or the name already was that), refused (this person may not rename the doc), or failed. */
+export type RenameState = 'done' | 'refused' | 'failed';
+
+/**
+ * Saves `name` as the doc's name, showing it at once. When it is not saved the old name comes back and a toast says so,
+ * unless `quiet`: the Shell's Edit details says so itself.
+ */
+export async function renameDoc(name: string, { quiet = false }: { quiet?: boolean } = {}): Promise<RenameState> {
   const { project, writable } = getDocs();
+  if (!project) return 'failed';
+  if (!writable) return 'refused';
   const clean = cleanDocName(name);
-  if (!project || !writable || !clean || clean === project.name) return false;
+  if (!clean) return 'failed';
+  if (clean === project.name) return 'done';
   const before = project.name;
   setDocs({ project: { ...project, name: clean } });
   try {
     await docClient().call({ member: { verb: 'update', object: 'project', payload: { kind: 'patch', patch: [{ op: 'set', path: ['name'], value: clean }] } } });
-    return true;
+    return 'done';
   } catch (error) {
     const now = getDocs().project;
     if (now && now.name === clean) setDocs({ project: { ...now, name: before } });
-    toast.add({ title: 'Rename failed', description: error instanceof CallDenied ? undefined : 'Try again in a moment.' });
-    return false;
+    const refused = error instanceof CallDenied;
+    if (!quiet) toast.add({ title: 'Rename failed', description: refused ? undefined : 'Try again in a moment.' });
+    return refused ? 'refused' : 'failed';
   }
 }
 
@@ -106,27 +117,28 @@ export function AccessBadge(): ReactNode {
   );
 }
 
-/** The name, a field while it is renamed, and the access badge. */
+/** The name with the doc's menu, a field while it is renamed, and the access badge. */
 export function DocTitle(): ReactNode {
   const name = useDocs(state => state.project?.name ?? '');
   const writable = useDocs(state => state.writable);
+  const ready = useDocs(state => state.phase.kind === 'ready');
   const renaming = useTopBar(state => state.renaming);
   const shown = name || UNTITLED;
   return (
     <div className="flex min-w-0 items-center gap-2">
       {renaming && writable ? (
         <NameField name={name} />
-      ) : writable ? (
-        <button
-          type="button"
-          title="Rename"
-          className="min-w-0 truncate rounded-[6px] px-1 py-0.5 text-sm font-medium hover:bg-chrome-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-chrome-ring"
-          onClick={() => setTopBar({ renaming: true })}
-        >
-          {shown}
-        </button>
+      ) : ready ? (
+        <DocMenu
+          trigger={
+            <ChromeButton aria-label="Document options" title={shown} className="min-w-0 shrink gap-1 px-2 font-medium data-[popup-open]:bg-chrome-hover">
+              <span className="min-w-0 truncate">{shown}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={2} aria-hidden />
+            </ChromeButton>
+          }
+        />
       ) : (
-        <div className="min-w-0 truncate text-sm font-medium">{shown}</div>
+        <div className="min-w-0 truncate px-2 text-sm font-medium">{shown}</div>
       )}
       <AccessBadge />
     </div>

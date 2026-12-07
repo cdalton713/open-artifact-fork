@@ -1,9 +1,9 @@
 // End-to-end test of a person's own type published to the Node site (`packages/host`) and artifacts of it, in Chrome.
 //
 // The real host on a free port (its app on `localhost`, each viewer's page on its own `*.content.localhost` page host)
-// and two real daemons (`open-artifact daemon run`, each its own home, port and user types folder):
+// and two real daemons (`open-artifacts daemon run`, each its own home, port and user types folder):
 // - the owner's (a site admin), linked by the device flow in Chrome;
-// - a member's, set up in advance with a Link token minted by `open-artifact-host link-token`.
+// - a member's, set up in advance with a Link token minted by `open-artifacts-host link-token`.
 // The types are synthetic (e2e/fixtures/site-type/team-poll: a poll with db rules, comments and the user).
 //
 // - `publish` of an artifact of a type the site does not have is refused, naming the type and both commands; an agent
@@ -13,9 +13,11 @@
 // - A new version reaches the open page. `types unpublish` delists it (one artifact uses it): the artifact still opens.
 // - `publish --with-type` sends a fresh type first. Who may publish under OA_TYPES_PUBLISH: admins (the default: the
 //   member is refused), members (the member publishes), off (nobody), the host restarted on the same data each time.
-// - The type's page (`/t/<id>`): its publisher's name, its SKILL.md as text, the install command; the home page's Types
-//   tab. Its publisher changes who sees it there; the member's computer installs it from the page's address (through
+// - The type's page (`/t/<id>`), in the library page's look under the site's name: its publisher's name, its SKILL.md
+//   as text, the install command; someone not signed in sees it with Sign in and nothing to manage; the home page's
+//   Settings → Types (`/#types` still opens it). Its publisher changes who sees it there; the member's computer installs it from the page's address (through
 //   its remote of the site) only while it is shared, then makes an artifact of it; a delisted one is "not shared".
+// - `OA_E2E_SHOTS=<folder>`: the type page (its publisher's, and a visitor's) and Settings → Types go there.
 //
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -23,13 +25,13 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
-const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifact.ts');
+const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'site-type', 'team-poll');
 const MEMBER = 'ben@example.com';
 /** In the page's own frame (a page host: `<idlabel>--<24 base32>`). */
@@ -107,6 +109,7 @@ function placeType(root, id, { uid, version = '1.0.0' } = {}) {
   return dir;
 }
 
+const shots = screenshots();
 const IGNORE = [/favicon\.ico/, /not_granted|forbidden|not available in this view/i, /HTTP 40[134]/, /Failed to load resource/, /Content Security Policy|Refused to connect/];
 
 describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
@@ -134,7 +137,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     // The member's Link token, minted before the host serves (the same data folder).
     const minted = spawnSync(process.execPath, [MAIN, 'link-token', '--user', MEMBER, '--label', 'e2e member'], { env: ctx.hostEnv, encoding: 'utf8', timeout: 60000 });
     assert.equal(minted.status, 0, `link-token failed: ${minted.stderr}`);
-    ctx.memberToken = /OPEN_ARTIFACT_REMOTE_TOKEN=(\S+)/.exec(minted.stdout)?.[1];
+    ctx.memberToken = /OPEN_ARTIFACTS_REMOTE_TOKEN=(\S+)/.exec(minted.stdout)?.[1];
     assert.ok(ctx.memberToken, 'link-token printed no token');
     await startHost(null);
     const signIn = () => /(http:\/\/\S+\/auth\/sign-in#key=\S+)/.exec(ctx.log)?.[1];
@@ -160,9 +163,9 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     const workspace = tmpDir(`${name}-agent`);
     const types = tmpDir(`${name}-types`);
     const port = await freePort();
-    const env = { ...process.env, OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_USER_TYPES: types, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', OPEN_ARTIFACT_HARNESS: 'cli', OPEN_ARTIFACT_SESSION: `e2e-${name}`, ...extra };
-    for (const v of ['OPEN_ARTIFACT_EXTRA_TYPES', 'OPEN_ARTIFACT_BUILTIN_TYPES', 'OPEN_ARTIFACT_SHELL_DIR', 'OPEN_ARTIFACT_HOME_DIR', 'CLAUDECODE', 'OPEN_ARTIFACT_PUBLISH']) delete env[v];
-    if (!extra.OPEN_ARTIFACT_REMOTE) for (const v of ['OPEN_ARTIFACT_REMOTE', 'OPEN_ARTIFACT_REMOTE_TOKEN', 'OPEN_ARTIFACT_REMOTE_NAME']) delete env[v];
+    const env = { ...process.env, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_USER_TYPES: types, OPEN_ARTIFACTS_BROWSER: 'none', OPEN_ARTIFACTS_IDLE_MS: '0', OPEN_ARTIFACTS_HARNESS: 'cli', OPEN_ARTIFACTS_SESSION: `e2e-${name}`, ...extra };
+    for (const v of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_BUILTIN_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'CLAUDECODE', 'OPEN_ARTIFACTS_PUBLISH']) delete env[v];
+    if (!extra.OPEN_ARTIFACTS_REMOTE) for (const v of ['OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_REMOTE_NAME']) delete env[v];
     let log = '';
     const child = spawn(process.execPath, [CLI, 'daemon', 'run', '--port', String(port)], { env, cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => (log += chunk));
@@ -216,7 +219,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
 
     // 2. The owner's own type, and an artifact of it the agent makes.
     const typeDir = placeType(mine.types, 'team-poll');
-    const made = await mine.artifactTool({ action: 'publish', type_url: 'open-artifact://type/team-poll', title: 'Lunch poll', open: 'never' });
+    const made = await mine.artifactTool({ action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Lunch poll', open: 'never' });
     const id = /art_[0-9a-z]+/.exec(made.url)?.[0];
     assert.ok(id, JSON.stringify(made));
 
@@ -224,7 +227,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     const refused = await mine.cli(['publish', id]);
     assert.notEqual(refused.code, 0, refused.stdout);
     assert.match(refused.stderr, /team-poll/);
-    assert.match(refused.stderr, /open-artifact types publish team-poll --remote cloud/);
+    assert.match(refused.stderr, /open-artifacts types publish team-poll --remote cloud/);
     assert.match(refused.stderr, /--with-type/);
     // An agent session never publishes a type.
     const asAgent = await mine.cli(['types', 'publish', 'team-poll'], { env: { CLAUDECODE: '1' } });
@@ -260,7 +263,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.ok(pageApi.status >= 400 && !pageApi.body.includes('"grants"'), `the page host answered its API: ${pageApi.status}`);
 
     // 6. A second person by the share links: viewer, commenter, editor, as the type's db rules say.
-    const share = async body => page.evaluate(`fetch('/api/open-artifact.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
+    const share = async body => page.evaluate(`fetch('/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, ...body }))} }).then(r => r.json())`);
     const view = await share({ access: 'link', links: { viewer: true, commenter: true, editor: true } });
     assert.ok(view.links?.viewer?.url, JSON.stringify(view));
     const join = await guest.load(view.links.viewer.url, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -315,7 +318,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.equal(await inPage(again, 'document.body.dataset.version'), '1.1.0');
     await again.close();
     // A new artifact of it is refused until the type is published again.
-    const later = await mine.artifactTool({ action: 'publish', type_url: 'open-artifact://type/team-poll', title: 'Later poll', open: 'never' });
+    const later = await mine.artifactTool({ action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Later poll', open: 'never' });
     const laterId = /art_[0-9a-z]+/.exec(later.url)?.[0];
     const laterOut = await mine.cli(['publish', laterId]);
     assert.notEqual(laterOut.code, 0);
@@ -323,7 +326,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
 
     // 9. --with-type on a fresh type: the type goes first (visibility link), then the artifact.
     placeType(mine.types, 'team-tally', { uid: '5d1e7a2b-8c3f-4a6e-b9d0-1f2e3a4b5c6d' });
-    const tally = await mine.artifactTool({ action: 'publish', type_url: 'open-artifact://type/team-tally', title: 'Tally', open: 'never' });
+    const tally = await mine.artifactTool({ action: 'publish', type_url: 'open-artifacts://type/team-tally', title: 'Tally', open: 'never' });
     const tallyId = /art_[0-9a-z]+/.exec(tally.url)?.[0];
     const withType = await mine.cli(['publish', tallyId, '--with-type']);
     assert.equal(withType.code, 0, withType.stdout + withType.stderr);
@@ -333,7 +336,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     await tallyPage.close();
 
     // 10. Who may publish. admins (the default): the member is refused.
-    const member = await daemon('member', { OPEN_ARTIFACT_REMOTE: app, OPEN_ARTIFACT_REMOTE_TOKEN: ctx.memberToken, OPEN_ARTIFACT_REMOTE_NAME: 'cloud' });
+    const member = await daemon('member', { OPEN_ARTIFACTS_REMOTE: app, OPEN_ARTIFACTS_REMOTE_TOKEN: ctx.memberToken, OPEN_ARTIFACTS_REMOTE_NAME: 'cloud' });
     ctx.member = member.child;
     ctx.memberCli = member.cli;
     ctx.memberTool = member.artifactTool;
@@ -345,7 +348,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     // members: the member publishes (with-type on their own artifact).
     await stop(ctx.host);
     await startHost('members');
-    const benArt = await member.artifactTool({ action: 'publish', type_url: 'open-artifact://type/ben-poll', title: 'Ben poll', open: 'never' });
+    const benArt = await member.artifactTool({ action: 'publish', type_url: 'open-artifacts://type/ben-poll', title: 'Ben poll', open: 'never' });
     const benId = /art_[0-9a-z]+/.exec(benArt.url)?.[0];
     const benOut = await member.cli(['publish', benId, '--with-type']);
     assert.equal(benOut.code, 0, benOut.stdout + benOut.stderr + ctx.log.slice(-800));
@@ -361,7 +364,7 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     await stillThere.close();
   });
 
-  it('shows a type\'s page and the Types tab, changes who sees it there, and installs it on another computer from its address', T, async () => {
+  it('shows a type\'s page and Settings → Types, changes who sees it there, and installs it on another computer from its address', T, async () => {
     // Builds on the test above: its host, its two computers (ctx.memberCli, ctx.memberTool) and the types it published.
     assert.ok(ctx.memberCli && ctx.memberTool, 'runs after the test above');
     const { owner, app } = ctx;
@@ -370,17 +373,35 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     const pageUrl = `${app}/t/team-tally`;
     const tp = await owner.load(pageUrl, { ready: "document.querySelector('[data-type-page=team-tally]')", ignore: IGNORE });
     assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-publisher]').textContent"), 'Owner');
-    assert.match(await tp.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), new RegExp(`^open-artifact types install ${pageUrl.replace(/[.]/g, '\\.')}$`));
+    assert.match(await tp.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), new RegExp(`^open-artifacts types install ${pageUrl.replace(/[.]/g, '\\.')}$`));
     assert.match(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').textContent"), /team-tally/, 'its SKILL.md, as text');
     assert.equal(await tp.evaluate("document.querySelector('[data-testid=type-page-skill]').children.length"), 0, 'drawn as text, not HTML');
     assert.ok(await tp.evaluate("!!document.querySelector('[data-site-type-manage]')"), 'its publisher manages it here');
+    // The library page's look: the site's name as the one title, leading home; the account in its tools.
+    assert.equal(await tp.evaluate("document.querySelectorAll('h1').length"), 1);
+    assert.equal(await tp.evaluate("document.querySelector('.oa-heading h1 a')?.getAttribute('href')"), '/');
+    assert.equal(await tp.evaluate("document.querySelector('.oa-heading h1').textContent"), 'Open Artifacts');
+    assert.ok(await tp.evaluate("!!document.querySelector('.oa-heading .oa-tools button[aria-label^=\"Account\"]')"), 'no account in the tools');
+    assert.equal(await tp.evaluate('document.title'), await tp.evaluate("document.querySelector('[data-testid=type-page-name]').textContent"));
+    await shots(tp, 'site-type-page.png');
     const csp = (await fetch(pageUrl, { redirect: 'manual' })).headers;
     assert.equal(csp.get('x-frame-options'), 'DENY');
     assert.match(csp.get('content-security-policy') ?? '', /script-src 'self' 'sha256-/);
 
     // Not signed in: a link type is shown where the site allows public access (the default); its package too.
     assert.equal((await fetch(pageUrl, { redirect: 'manual' })).status, 200);
-    const anonymousPackage = await fetch(`${app}/api/open-artifact.types.package?id=team-tally`, { redirect: 'manual' });
+    const visitor = await launch();
+    try {
+      const seen = await visitor.load(pageUrl, { ready: "document.querySelector('[data-type-page=team-tally]')", ignore: IGNORE });
+      assert.ok(await seen.waitFor("[...document.querySelectorAll('.oa-heading .oa-tools a')].some(a => a.textContent.trim() === 'Sign in' && a.getAttribute('href').includes('sign-in'))", 5000), 'no Sign in');
+      assert.equal(await seen.evaluate("!!document.querySelector('[data-site-type-manage]')"), false, 'a visitor manages it');
+      assert.equal(await seen.evaluate("!!document.querySelector('.oa-site-back')"), false, 'a visitor has no way to the site types');
+      assert.match(await seen.evaluate("document.querySelector('[data-testid=type-page-install]').textContent"), /^open-artifacts types install /);
+      await shots(seen, 'site-type-page-visitor.png');
+    } finally {
+      await visitor.close();
+    }
+    const anonymousPackage = await fetch(`${app}/api/open-artifacts.types.package?id=team-tally`, { redirect: 'manual' });
     assert.equal(anonymousPackage.status, 200);
     assert.equal(anonymousPackage.headers.get('content-type'), 'application/zip');
 
@@ -390,8 +411,8 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.match(install.stderr, /published by: Owner \(their account on http:\/\/localhost:\d+\)/);
     assert.match(install.stderr, /through your remote cloud/);
     assert.equal(JSON.parse(install.stdout).source, pageUrl);
-    const art = await member.artifactTool({ action: 'publish', type_url: 'open-artifact://type/tally-from-site', title: 'Ben tally', open: 'never' });
-    assert.match(art.url, /^open-artifact:\/\/artifact\/art_/, JSON.stringify(art));
+    const art = await member.artifactTool({ action: 'publish', type_url: 'open-artifacts://type/tally-from-site', title: 'Ben tally', open: 'never' });
+    assert.match(art.url, /^open-artifacts:\/\/artifact\/art_/, JSON.stringify(art));
     const update = await member.cli(['types', 'update', 'tally-from-site', '--yes']);
     assert.equal(update.code, 0, update.stdout + update.stderr);
     assert.match(update.stderr, new RegExp(`from: +${pageUrl.replace(/[.]/g, '\\.')}`), 'update reads it from the page\'s site again');
@@ -421,10 +442,14 @@ describe('a person\'s own type on the site in Chrome', { skip: skip() }, () => {
     assert.notEqual(delisted.code, 0);
     assert.match(delisted.stderr, /or it is not shared with you/);
 
-    // The home page's Types tab lists the owner's types, each a link to its page.
-    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-home-site-types]')", ignore: IGNORE });
-    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'the Types tab lists team-tally');
+    // The home page's Settings → Types lists the owner's types, each a link to its page; `/#types` (the older address)
+    // opens it, and the address then says so the settings' way.
+    const tab = await owner.load(`${app}/#types`, { ready: "document.querySelector('[data-settings-section=types] [data-home-site-types]')", ignore: IGNORE });
+    assert.equal(await tab.evaluate('location.hash'), '#settings/types');
+    assert.ok(await tab.waitFor("document.querySelector('[data-site-type=team-tally]')?.getAttribute('href') === '/t/team-tally'", 15000), 'Settings → Types lists team-tally');
     assert.ok(await tab.evaluate("!!document.querySelector('[data-site-type=team-poll]')"), 'its publisher sees a delisted one, marked');
+    assert.match(await tab.evaluate("document.querySelector('[data-site-type-row=team-poll]').textContent"), /Unpublished/);
+    await shots(tab, 'site-settings-types.png');
     await tab.close();
   });
 });

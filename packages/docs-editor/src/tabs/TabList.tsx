@@ -3,7 +3,7 @@
  * and rows dragged before, after or into one another. Drawn in the tab picker and, when the tabs show on the page,
  * beside the text.
  */
-import { cn } from '@open-artifact/ui';
+import { cn } from '@openartifactsai/ui';
 import { ChevronRight } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import { orderedTabs, useDocs } from '../app/store.ts';

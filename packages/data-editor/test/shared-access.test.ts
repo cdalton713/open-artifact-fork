@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { parseConnectorShareMarks, parseDashboardContent, prepareDashboardContent, type DashboardContent } from '@open-artifact/data-core';
-import type { McpCapability } from '@open-artifact/runtime';
-import type { DataSharedResponse, SharedCallAnswer, SharedCallRequest } from '@open-artifact/runtime/http-api';
+import { parseConnectorShareMarks, parseDashboardContent, prepareDashboardContent, type DashboardContent } from '@openartifactsai/data-core';
+import type { McpCapability } from '@openartifactsai/runtime';
+import type { DataSharedResponse, SharedCallAnswer, SharedCallRequest } from '@openartifactsai/runtime/http-api';
 import { createDataEngine } from '../src/data/engine.ts';
 import type { McpToolClient } from '../src/data/mcp.ts';
 import {

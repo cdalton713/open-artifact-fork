@@ -187,7 +187,7 @@ export function staleCopyFindings(root: string, type: TypeName): CheckFinding[] 
     findings.push({
       file: `ds/${diff.namespace}/`,
       level: 'warning',
-      message: `Stale copy: ds/${diff.namespace}/ is behind its source system ${diff.source}: ${parts.join(', ')}. A copy never changes by itself: run \`open-artifact-type-server ds-sync <dir> ${diff.namespace}\` to copy the changed files again (add --check to list them).`,
+      message: `Stale copy: ds/${diff.namespace}/ is behind its source system ${diff.source}: ${parts.join(', ')}. A copy never changes by itself: run \`open-artifacts-type-server ds-sync <dir> ${diff.namespace}\` to copy the changed files again (add --check to list them).`,
     });
   }
   return findings;

@@ -7,9 +7,9 @@
  */
 
 import { create } from 'zustand';
-import { toast } from '@open-artifact/ui';
-import { isTextField } from '@open-artifact/editor-kit';
-import { isUncropped, UNCROPPED, type CanvasNote, type NoteCrop } from '@open-artifact/design-core';
+import { toast } from '@openartifactsai/ui';
+import { isTextField } from '@openartifactsai/editor-kit';
+import { isUncropped, UNCROPPED, type CanvasNote, type NoteCrop } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { announce } from './announce.ts';

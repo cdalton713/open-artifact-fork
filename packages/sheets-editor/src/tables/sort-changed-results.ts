@@ -8,7 +8,7 @@ import type {
   SortDirection,
   StoredFormula,
   ValueContents,
-} from '@open-artifact/sheets-core';
+} from '@openartifactsai/sheets-core';
 import { formulaMatchesOutsideReferences, sheetPrefixForFormula, referencesWithNamedRangesExpanded, type ReferenceOnSheet } from '../formulas/references.ts';
 import { areaOfReference } from '../model/reference-areas.ts';
 import { areasOverlap } from '../model/workbook.ts';

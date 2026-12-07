@@ -28,7 +28,7 @@ import {
   type Canvas,
   type CanvasNote,
   type Rect,
-} from '@open-artifact/design-core';
+} from '@openartifactsai/design-core';
 import {
   attributeValue,
   defaultProps,
@@ -45,11 +45,11 @@ import {
   type InsertPosition,
   type StylePatch,
   type TemplateModel,
-} from '@open-artifact/dc';
+} from '@openartifactsai/dc';
 import { withRectRadius } from '../lib/note-look.ts';
 import { placedPx } from '../lib/placed-px.ts';
 import { recalledRadius } from './radius-memory.ts';
-import { toast } from '@open-artifact/ui';
+import { toast } from '@openartifactsai/ui';
 import { detachMarkup, detachRefusal, instanceProps } from '../lib/detach.ts';
 import { freeBoardName, newBoardSource } from '../lib/frame.ts';
 import { importTargets, instanceWordsMessage, instanceWordsSource, textEditOptions } from '../lib/text-edit.ts';

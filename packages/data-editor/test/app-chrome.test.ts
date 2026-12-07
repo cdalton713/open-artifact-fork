@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Dataset } from '@open-artifact/data-core';
+import type { Dataset } from '@openartifactsai/data-core';
 import {
   clampPanelWidth,
   nextPanelStop,

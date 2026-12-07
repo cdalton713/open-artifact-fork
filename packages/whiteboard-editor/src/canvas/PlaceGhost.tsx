@@ -23,7 +23,7 @@ import {
   noteColorForAuthor,
   type ShapeElement,
   type ShapeKind,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { FACE_STICKER_SIZE } from '../lib/votes.ts';
 import { canEditBoard, viewerAuthor } from '../services/actions.ts';
 import { useCamera } from '../state/camera.ts';

@@ -30,7 +30,7 @@
  * (a failed call's header ends with ` error`). Platform neutral: no Node or DOM APIs.
  */
 
-import type { SampleToolCall, SampleToolResult, SampleToolSpec } from '@open-artifact/protocol';
+import type { SampleToolCall, SampleToolResult, SampleToolSpec } from '@openartifactsai/protocol';
 import { LAST_ROUND_NOTE } from './framing.ts';
 import type { RunTools } from './loop.ts';
 import type { ModelProvider, ProviderDescription, RoundRequest, RoundResult, Turn } from './types.ts';

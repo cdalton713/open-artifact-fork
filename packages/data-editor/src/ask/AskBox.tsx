@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { Button, isComposingKey } from '@open-artifact/ui';
+import { Button, isComposingKey } from '@openartifactsai/ui';
 import { closeAskBox, sendAsk, useAsk, type AskBoxRequest } from './ask.ts';
 import { ASK_CANCEL_LABEL, ASK_CLOSE_LABEL, ASK_FIELD_LABEL, ASK_HINT, ASK_PLACEHOLDER, ASK_SENDING, ASK_SEND_LABEL, ASK_TITLE } from './prompt.ts';
 

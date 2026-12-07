@@ -1,12 +1,12 @@
 /**
- * The cloud home page's pure parts: an upload's states and the host's refusals in plain words, the Trash view's rows
+ * The cloud home page's pure parts: an upload's states and the host's refusals in plain words, Settings → Trash's rows
  * and "Delete forever" after a host that cannot (501), the trash's keep time, sign-out behind Cloudflare Access, and
  * the extra home boot field.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArtifactView } from '@open-artifact/protocol';
+import type { ArtifactView } from '@openartifactsai/protocol';
 import { createLibraryApi } from '../src/lib/api.ts';
 import { accessLogoutOf, homeBootOf, signOutTarget, signsInThroughAccess } from '../src/lib/cloud.ts';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
@@ -215,8 +215,8 @@ describe('the Trash view', () => {
     assert.equal((await api.trashed()).length, 1);
     await assert.rejects(api.purge('art_1'), (error: { status?: number; code?: string }) => error.status === 501 && error.code === 'unsupported');
     assert.deepEqual(calls, [
-      { url: '/api/open-artifact.artifacts?trashed=1', method: 'GET', body: null },
-      { url: '/api/open-artifact.artifacts.purge', method: 'POST', body: { id: 'art_1' } },
+      { url: '/api/open-artifacts.artifacts?trashed=1', method: 'GET', body: null },
+      { url: '/api/open-artifacts.artifacts.purge', method: 'POST', body: { id: 'art_1' } },
     ]);
   });
 });
@@ -259,18 +259,19 @@ describe('the words', () => {
   });
 
   it("says the not-an-artifact refusal the way the Export tab names the zip", () => {
-    assert.equal(translate('en', 'uploadNotArtifact'), 'That zip is not an Open Artifact folder. Use “Whole folder (.zip)” from an artifact’s Export tab.');
+    assert.equal(translate('en', 'uploadNotArtifact'), 'That zip is not an Open Artifacts folder. Use “Whole folder (.zip)” from an artifact’s Export tab.');
     assert.ok(translate('en', 'uploadNotArtifact').includes(translate('en', 'archiveLabel')));
     assert.ok(translate('zh-CN', 'uploadNotArtifact').includes(translate('zh-CN', 'archiveLabel')));
   });
 });
 
-describe('the cloud home page opens on the Trash for /#trash', () => {
-  it('reads the fragment', async () => {
-    const { initialCloudTab } = await import('../src/home/store.ts');
-    assert.equal(initialCloudTab('#trash'), 'trash');
-    assert.equal(initialCloudTab(''), 'artifacts');
-    assert.equal(initialCloudTab('#other'), 'artifacts');
-    assert.equal(initialCloudTab('#models'), 'models');
+describe("a site's home page opens Settings → Trash for /#trash", () => {
+  it('reads the fragment: #trash and #types are their sections now, anything else is left to the page', async () => {
+    const { siteSettingsHash } = await import('../src/home/site-library.ts');
+    assert.equal(siteSettingsHash('#trash'), '#settings/trash');
+    assert.equal(siteSettingsHash('#types'), '#settings/types');
+    assert.equal(siteSettingsHash(''), null);
+    assert.equal(siteSettingsHash('#other'), null);
+    assert.equal(siteSettingsHash('#settings/trash'), null);
   });
 });

@@ -1,6 +1,6 @@
 {
-  "name": "@open-artifact/dc",
-  "version": "0.21.2",
+  "name": "@openartifactsai/dc",
+  "version": "0.25.2",
   "private": true,
   "type": "module",
   "description": "The Design Component (.dc.html) format: parser, template addressing, edits, checks, React renderer and the in-frame board runtime.",

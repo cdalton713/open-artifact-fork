@@ -3,7 +3,7 @@
  * decorations of its own (so the preview carries no suggestion marks or attrs for other parts of the page to find).
  * Every highlighted part carries its change's id (`data-change-id`), so the change strip can step to it.
  */
-import type { DocState } from '@open-artifact/docs-core';
+import type { DocState } from '@openartifactsai/docs-core';
 import { Fragment, type Mark, type Node as PMNode } from 'prosemirror-model';
 import { Plugin } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';

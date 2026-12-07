@@ -12,7 +12,7 @@ import type { TestProfile } from '../lib/env.ts';
  * never says a type "is not installed", and the daemon was restarted (a new pid) whenever the package it ran from was
  * moved or removed (the other app's uninstall leaves it as it is).
  *
- * As the other packaged tests: one throwaway profile (HOME, the Open Artifact home, the install folder under that
+ * As the other packaged tests: one throwaway profile (HOME, the Open Artifacts home, the install folder under that
  * HOME), the desktop app and the generated app started only by their executables with `--test-mode` and a port that is
  * not 4800. Only one generated app is ever started (macOS keeps a preferences file per bundle id started, in the
  * account's own Library); the other is installed and uninstalled without being started.
@@ -26,10 +26,10 @@ import { APP, alive, daemonState, freePort, leftovers, makeProfile, sleep, stopD
 
 const T = { timeout: 300_000 };
 const js = (value: unknown) => JSON.stringify(value);
-const BUNDLE = join(APP, 'dist', 'Open Artifact-darwin-arm64', 'Open Artifact.app');
-const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifact');
+const BUNDLE = join(APP, 'dist', 'Open Artifacts-darwin-arm64', 'Open Artifacts.app');
+const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Artifacts');
 
-describe("install as app: the daemon running from an app's package (the packaged app)", () => {
+describe("install as app: the daemon running from an app's package (the packaged app)", { skip: process.platform === 'win32' ? 'installing an artifact as an app is macOS only' : false }, () => {
   let profile: TestProfile;
   let port: number;
   let desktop: DesktopTestApp | null;
@@ -85,7 +85,7 @@ describe("install as app: the daemon running from an app's package (the packaged
     await stopDaemon(profile);
     assert.ok(await until(() => !pid() || !alive(pid()), 15_000), 'the daemon is still there');
     for (const installId of [host.installId, other.installId])
-      if (existsSync(recordPath(installId))) patchRecord(installId, { templatePath: join(profile.root, 'gone', 'Open Artifact.app') });
+      if (existsSync(recordPath(installId))) patchRecord(installId, { templatePath: join(profile.root, 'gone', 'Open Artifacts.app') });
     const it = await startApp();
     const ready = await openInApp(it);
     assert.equal(ready.daemonExe, binaryOf(host.bundle), js(ready));
@@ -131,7 +131,7 @@ describe("install as app: the daemon running from an app's package (the packaged
   it('renamed in the Finder, then started again: the app restarts the daemon before its artifact opens', T, async () => {
     const before = await daemonInHost();
     const offset = logSize();
-    const renamed = join(profile.home, 'Applications', 'Open Artifact Apps', 'Daemon host (renamed).app');
+    const renamed = join(profile.home, 'Applications', 'Open Artifacts Apps', 'Daemon host (renamed).app');
     renameSync(host.bundle, renamed);
     host.bundle = renamed;
     const it = await startApp();
@@ -186,7 +186,7 @@ describe("install as app: the daemon running from an app's package (the packaged
   it('renamed in the Finder, then the desktop app started: it restarts the daemon at start; the artifact opens there', T, async () => {
     const before = await daemonInHost();
     const offset = logSize();
-    const renamed = join(profile.home, 'Applications', 'Open Artifact Apps', 'Daemon host (moved again).app');
+    const renamed = join(profile.home, 'Applications', 'Open Artifacts Apps', 'Daemon host (moved again).app');
     renameSync(host.bundle, renamed);
     host.bundle = renamed;
     await startDesktop();

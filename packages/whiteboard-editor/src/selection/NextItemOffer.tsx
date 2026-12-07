@@ -6,7 +6,7 @@
  */
 
 import { useEffect } from 'react';
-import { blockColorHex, roundedPolygonPathData, shapeFillPaint, type NextItem } from '@open-artifact/whiteboard-core';
+import { blockColorHex, roundedPolygonPathData, shapeFillPaint, type NextItem } from '@openartifactsai/whiteboard-core';
 import { paperTextColor } from '../export/look.ts';
 import { useCamera } from '../state/camera.ts';
 import { useColorScheme } from '../state/theme.ts';

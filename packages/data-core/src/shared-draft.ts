@@ -10,7 +10,7 @@
  * cases where the draft is not published by itself.
  */
 
-import { stableStringify } from '@open-artifact/live-store/json';
+import { stableStringify } from '@openartifactsai/live-store/json';
 import type { DashboardContent, DashboardFile, UnknownRecord } from './types.ts';
 import type { DocumentWritePlan } from './versions.ts';
 import { parseDataset } from './model.ts';

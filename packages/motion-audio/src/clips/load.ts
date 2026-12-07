@@ -1,4 +1,4 @@
-import type { ClipSoundUse } from '@open-artifact/motion-core';
+import type { ClipSoundUse } from '@openartifactsai/motion-core';
 import { loudnessGain, measureIntegratedLoudness } from '../loudness.ts';
 import type { PcmSource } from '../loudness.ts';
 import type { TakeDecoder } from '../narration/decode.ts';

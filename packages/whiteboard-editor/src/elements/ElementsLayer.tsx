@@ -34,7 +34,7 @@ import {
   withoutSectionHeights,
   type BoardElement,
   type ElementId,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, reportMeasure, useMeasures } from '../state/measures.ts';

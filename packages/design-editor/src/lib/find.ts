@@ -3,12 +3,12 @@
  * page, matched case-insensitively. An artboard element matches by its own
  * text (its direct text, not its children's), so each match names exactly
  * one element; a note matches by its text. (Matching and stepping in
- * general: `@open-artifact/editor-kit`, find.)
+ * general: `@openartifactsai/editor-kit`, find.)
  */
 
-import { elementPath, type HtmlElement, type TemplateModel } from '@open-artifact/dc';
-import { boardsOnPage, notesOnPage, type Canvas } from '@open-artifact/design-core';
-import { excerpt, occurrences } from '@open-artifact/editor-kit';
+import { elementPath, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { boardsOnPage, notesOnPage, type Canvas } from '@openartifactsai/design-core';
+import { excerpt, occurrences } from '@openartifactsai/editor-kit';
 
 /** One match: which occurrence of the query in an element's or a note's text. */
 export type FindMatch =

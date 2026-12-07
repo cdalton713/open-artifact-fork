@@ -3,9 +3,9 @@
 //
 //   node e2e/bench/canvas.mjs                         120 artboards, 300 notes, artifact-types/ (build first)
 //   node e2e/bench/canvas.mjs --boards 200 --notes 999
-//   node e2e/bench/canvas.mjs --params open_artifact_live=all    extra query parameters for the editor page
+//   node e2e/bench/canvas.mjs --params open_artifacts_live=all    extra query parameters for the editor page
 //   node e2e/bench/canvas.mjs --label baseline --out results.json
-//   node e2e/bench/canvas.mjs --compare 120x300,300x999   the canvas engine against open_artifact_engine=off (the DOM canvas)
+//   node e2e/bench/canvas.mjs --compare 120x300,300x999   the canvas engine against open_artifacts_engine=off (the DOM canvas)
 //                                                         at each size (artboards x notes), as a table
 //
 // What it measures (see docs/zh-CN/rust-wasm-core.md, P0):
@@ -113,10 +113,10 @@ function makeDesign(root) {
 
 /**
  * What every artboard shows: a booted frame, a loaded snapshot, or nothing yet. Run in the editor page. The canvas
- * engine draws snapshots into its canvas and says so itself (`__openArtifactCanvas`, services/engine.ts).
+ * engine draws snapshots into its canvas and says so itself (`__openArtifactsCanvas`, services/engine.ts).
  */
 const PAINT_STATE = `(() => {
-  if (window.__openArtifactCanvas) return window.__openArtifactCanvas();
+  if (window.__openArtifactsCanvas) return window.__openArtifactsCanvas();
   const surface = document.querySelector('[data-canvas-surface]');
   if (!surface) return null;
   const view = surface.getBoundingClientRect();
@@ -236,7 +236,7 @@ async function main() {
   const { dir } = install(path.join(target, 'design'), 'design');
   const home = path.join(tmpDir('bench-state'), 'state');
   const userHome = tmpDir('bench-home');
-  const run = cli(dir, { OPEN_ARTIFACT_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACT_USER: 'Bench' });
+  const run = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: home, HOME: userHome, OPEN_ARTIFACTS_USER: 'Bench' });
   const root = path.join(tmpDir('bench-root'), 'artifact');
   makeDesign(root);
   const opened = await run.json(['open', root, '--json']);
@@ -246,7 +246,7 @@ async function main() {
   const result = { label: LABEL, boards: BOARDS, notes: NOTES, params: PARAMS };
   try {
     const t0 = Date.now();
-    const page = await browser.load(url, { ready: 'window.__openArtifactCanvas || document.querySelector("[data-canvas-surface] [data-board]")', settle: 0, timeout: 60000 });
+    const page = await browser.load(url, { ready: 'window.__openArtifactsCanvas || document.querySelector("[data-canvas-surface] [data-board]")', settle: 0, timeout: 60000 });
     const loaded = Date.now() - t0;
     await page.evaluate(RECORDER);
     await page.cdp('Performance.enable');
@@ -287,7 +287,7 @@ async function main() {
     const work = await settle(page, { live: true });
     await sleep(1000);
     const workState = await page.evaluate(PAINT_STATE);
-    const liveState = await page.evaluate(`window.__openArtifactLive ? (({ live, warming, moving, pointerDown }) => ({ live: live.length, warming: warming.length, moving, pointerDown }))(window.__openArtifactLive()) : null`);
+    const liveState = await page.evaluate(`window.__openArtifactsLive ? (({ live, warming, moving, pointerDown }) => ({ live: live.length, warming: warming.length, moving, pointerDown }))(window.__openArtifactsLive()) : null`);
     result.work = { zoom: workState.zoom, visible: workState.visible, visibleLiveMs: work.ms, liveFrames: workState.live, liveState };
     result.workPan = await scenario(page, () => wheel(page, 120, { dx: 30, dy: 15, flip: 30 }));
     result.problems = page.problems.filter(p => !/favicon/.test(p)).slice(0, 10);
@@ -310,7 +310,7 @@ function compare() {
   const sizes = COMPARE.split(',').map(s => s.split('x').map(Number));
   const rows = [];
   for (const [boards, notes] of sizes) {
-    for (const [label, params] of [['engine', PARAMS], ['dom', [PARAMS, 'open_artifact_engine=off'].filter(Boolean).join('&')]]) {
+    for (const [label, params] of [['engine', PARAMS], ['dom', [PARAMS, 'open_artifacts_engine=off'].filter(Boolean).join('&')]]) {
       console.error(`… ${boards} artboards, ${notes} notes, ${label}`);
       const argv = [process.argv[1], '--boards', String(boards), '--notes', String(notes), '--label', label, ...(params ? ['--params', params] : [])];
       const out = execFileSync(process.execPath, argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 26 });

@@ -1,5 +1,5 @@
 /** Asks a doc of several tabs whether an export takes the open tab or all of them. */
-import { Button, Dialog } from '@open-artifact/ui';
+import { Button, Dialog } from '@openartifactsai/ui';
 import { type ReactNode } from 'react';
 import { answerExportScope } from './export-scope.ts';
 import { useTopBar } from './store.ts';

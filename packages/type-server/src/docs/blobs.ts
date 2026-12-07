@@ -6,8 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BLOB_ID, blobRef, imageInfo } from '@open-artifact/docs-core';
-import { WorkspaceDirectory } from '@open-artifact/protocol/workspace-files';
+import { BLOB_ID, blobRef, imageInfo } from '@openartifactsai/docs-core';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { extensionOf } from '../http.ts';
 import { sha256 } from '../store.ts';
 

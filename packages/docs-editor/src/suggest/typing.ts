@@ -8,7 +8,7 @@
  * Every plan is worked out before anything is written, so a refusal changes nothing. What the model can't hold as a
  * suggestion yet (a block split in two, joined blocks, formatting, tables, pictures) is refused with a line to show.
  */
-import { type Block, type DocState, type Inline, type Proposal, findBlock } from '@open-artifact/docs-core';
+import { type Block, type DocState, type Inline, type Proposal, findBlock } from '@openartifactsai/docs-core';
 import type { Mark, Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
 import { ReplaceStep } from 'prosemirror-transform';

@@ -13,7 +13,7 @@ import { queueEdit, IF_QUEUED_PLACE_CHANGED } from '../model/edit-effects.ts';
 import { importMarksToCome } from './marks-of-import.ts';
 import { changesByHand, columnsLeftOutByHand } from './by-hand.ts';
 import { blankColumnsOf } from './blank-columns.ts';
-import type { ColumnToImport, Edit, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnToImport, Edit, SheetId } from '@openartifactsai/sheets-core';
 import type {
   ImportOfAFile,
   ImportPlan,

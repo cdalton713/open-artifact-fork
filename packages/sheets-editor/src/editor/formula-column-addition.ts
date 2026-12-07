@@ -1,4 +1,4 @@
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import { isPendingFormulaColumn } from '../tables/formula-column-preview.ts';
 import type { AggregateColumnWordOrder } from '../tables/connected-table-messages.ts';
 import { selectionAtCell } from '../selection/model.ts';

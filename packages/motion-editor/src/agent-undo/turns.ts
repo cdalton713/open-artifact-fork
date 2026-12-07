@@ -4,8 +4,8 @@
  * only what the page has seen. Pure but for the clock and the reads it is given.
  */
 
-import { ASSETS_COLLECTION, FILM_SCRIPT_PATH, MAX_ASSETS, MAX_MODULES, MODULES_COLLECTION, decodeFilm } from '@open-artifact/motion-core';
-import type { DocumentValue } from '@open-artifact/live-store';
+import { ASSETS_COLLECTION, FILM_SCRIPT_PATH, MAX_ASSETS, MAX_MODULES, MODULES_COLLECTION, decodeFilm } from '@openartifactsai/motion-core';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import { RECORD_MODULES, readUndoRecords, recordChangeKind, type UndoRecords } from './records.ts';
 import * as words from './words.ts';
 

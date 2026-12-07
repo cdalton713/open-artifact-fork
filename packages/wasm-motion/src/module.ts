@@ -1,10 +1,10 @@
 /**
- * The WebAssembly module (`crates/open-artifact-motion`), instantiated
+ * The WebAssembly module (`crates/open-artifacts-motion`), instantiated
  * synchronously on first use from its embedded bytes, so it loads the same
  * in a page, a Worker, Node tests and the CLI.
  */
 
-import * as glue from '../generated/open_artifact_motion.js';
+import * as glue from '../generated/open_artifacts_motion.js';
 import { WASM_BASE64 } from '../generated/bytes.js';
 
 /** RGBA pixels, four bytes a pixel, rows top to bottom (as `ImageData.data` holds them). */

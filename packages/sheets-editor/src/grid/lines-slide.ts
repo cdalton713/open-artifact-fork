@@ -1,5 +1,5 @@
 import { useReducedMotion } from '../kit/platform.ts';
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { LineIndex, LineSpan } from '../model/line-ids.ts';
 import type { LineSizes } from '../model/line-sizes.ts';
 import type { LinesAxisName, PaneRect } from './geometry.ts';

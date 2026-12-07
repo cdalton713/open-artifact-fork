@@ -14,7 +14,7 @@
  * (never into the element below the section).
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { containmentAnchor } from './attachments.ts';
 import {
   containerTitleBandHeight,
@@ -249,7 +249,7 @@ export interface FreeSpaceRequest {
   dry?: boolean;
 }
 
-/** A request as the 15 numbers of `crates/open-artifact-wb-geom/src/wasm/free_space.rs`. */
+/** A request as the 15 numbers of `crates/open-artifacts-wb-geom/src/wasm/free_space.rs`. */
 function encodeRequest(request: Pick<FreeSpaceRequest, 'area' | 'near' | 'reach' | 'prefer'>): Float64Array {
   const { area, near, prefer } = request;
   return Float64Array.of(

@@ -607,7 +607,7 @@ describe('exports on a cloud host, made in the browser', { skip: skip() }, () =>
   it('an agent’s snapshot address opens alone in a browser with no cookies, writes nothing, and expires', T, async () => {
     const token = await ownerMcpToken();
     await mcp(token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } });
-    const url = `open-artifact://artifact/${ctx.ids.whiteboard}`;
+    const url = `open-artifacts://artifact/${ctx.ids.whiteboard}`;
     const call = async args => JSON.parse((await mcp(token, 'tools/call', { name: 'Artifact', arguments: args })).content[0].text);
     const before = await call({ action: 'read', url });
     assert.ok(before.actions.some(a => a.name === 'snapshot'), `snapshot is not among the actions: ${before.actions.map(a => a.name)}`);

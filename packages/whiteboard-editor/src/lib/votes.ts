@@ -23,7 +23,7 @@ import {
   type ElementMeasures,
   type Point,
   type StickerElement,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 /** Side of a face sticker. */
 export const FACE_STICKER_SIZE = 36;

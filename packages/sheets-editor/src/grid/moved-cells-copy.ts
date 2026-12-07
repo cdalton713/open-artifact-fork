@@ -8,7 +8,7 @@ import { COLUMN_HEADER_HEIGHT, hasRoomForText, textRoomInWidth, heightAfterGrowi
 import { mayRowsGrowInSheet, wrappedTextOfCell, rowGrowthsOfTexts, heightForPeopleInCell } from './wrapped-rows.ts';
 import { buildBorderPaths } from './borders.ts';
 import { checkboxCentreInCell } from '../chips/checkbox-presses.ts';
-import type { RowId, SheetId } from '@open-artifact/sheets-core';
+import type { RowId, SheetId } from '@openartifactsai/sheets-core';
 import type { PageState } from '../state/initial-state.ts';
 import type { CellId, CellsByRow, FormatsGiven, RowSizing, SheetSummary, WorkbookReads } from '../model/workbook.ts';
 import type { LineSpan } from '../model/line-ids.ts';

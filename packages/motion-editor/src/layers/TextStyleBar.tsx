@@ -7,11 +7,11 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ALargeSmall, Bold, ChevronDown, Italic, MoveHorizontal, RotateCcw, UnfoldVertical, X } from 'lucide-react';
-import { announce, isApplePlatform } from '@open-artifact/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, FoldDivider, FoldGroup, FoldToolbar, TipButton, TipGroup, ToolButton, type FoldBand } from '@open-artifact/editor-kit/react';
-import { ColorPicker, NumberInput, SelectInput, isComposingKey } from '@open-artifact/ui';
-import { TEXT_ALIGNS, type TextBox } from '@open-artifact/motion-core';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+import { announce, isApplePlatform } from '@openartifactsai/editor-kit';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, FoldDivider, FoldGroup, FoldToolbar, TipButton, TipGroup, ToolButton, type FoldBand } from '@openartifactsai/editor-kit/react';
+import { ColorPicker, NumberInput, SelectInput, isComposingKey } from '@openartifactsai/ui';
+import { TEXT_ALIGNS, type TextBox } from '@openartifactsai/motion-core';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useComments } from '../comments/comments.ts';
 import { useFilm } from '../stores/film.ts';

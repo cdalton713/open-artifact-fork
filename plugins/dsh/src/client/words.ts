@@ -1,9 +1,9 @@
 /**
- * The plugin's own words, beside the page's (`@open-artifact/library-page`): what a new session's input starts with
+ * The plugin's own words, beside the page's (`@openartifactsai/library-page`): what a new session's input starts with
  * (`prompt.*`, page-host.ts) and the chat cards (`card.*`, components/EventCards.tsx). They are registered with the
  * page's under one namespace (index.tsx), so a host translate function bound to it knows both.
  */
-import { en as pageEn, fill, zh as pageZh } from '@open-artifact/library-page/words';
+import { en as pageEn, fill, zh as pageZh } from '@openartifactsai/library-page/words';
 
 /** Chinese. The keys of the plugin's own words. */
 export const dshZh = {
@@ -16,6 +16,7 @@ export const dshZh = {
   'prompt.whiteboard': '帮我在白板上画出：',
   'prompt.sheets': '帮我做一张表格，用来：',
   'prompt.generic': '帮我做一个{type}：',
+  'prompt.folder': '（新建时传 library_folder: "{folder}"，放进作品库的这个文件夹。）',
   'card.comment': '已将对“{title}”的评论发给 Agent',
   'card.request': '已将“{title}”上的 {label} 发给 Agent',
   'card.message': '已将关于“{title}”的消息发给 Agent',
@@ -48,6 +49,7 @@ export const dshEn: Record<DshKey, string> = {
   'prompt.whiteboard': 'Lay this out on a whiteboard: ',
   'prompt.sheets': 'Make me a spreadsheet for: ',
   'prompt.generic': 'Make me a {type}: ',
+  'prompt.folder': '(When you create it, pass library_folder: "{folder}" to file it in this library folder.)',
   'card.comment': 'Comment on “{title}” sent to agent',
   'card.request': '{label} on “{title}” sent to agent',
   'card.message': 'Message on “{title}” sent to agent',

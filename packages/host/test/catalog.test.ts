@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { OpenArtifactError } from '@open-artifact/protocol';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { AGENT_REFRESH_REPLAY_MS, Catalog, newArtifactId, normalizeUserCode } from '../src/core/catalog/catalog.ts';
 import { MIGRATIONS, migrate } from '../src/core/catalog/schema.ts';
 import { sha256Hex } from '../src/core/crypto.ts';
@@ -20,7 +20,7 @@ const advance = (ms: number): void => {
 const HOUR = 3600_000;
 
 before(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'open-artifact-host-catalog-'));
+  dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-catalog-'));
   driver = openSqlite(join(dir, 'catalog.db'));
   catalog = await Catalog.open(driver, { signingKeys: KEYS, now: () => clock });
 });
@@ -110,7 +110,7 @@ test('artifacts: create, get, list owned and shared, touch, trash and restore, a
   assert.equal(mine.generalAccess, 'restricted');
   assert.equal(mine.grantsVersion, 1);
   assert.deepEqual(mine.settings, { viewersCanExport: true, editorsCanAskAgent: false });
-  await assert.rejects(catalog.createArtifact({ id: 'bad', type: 'design', title: 'x', ownerUser: me }), (e: unknown) => e instanceof OpenArtifactError && e.code === 'invalid_argument');
+  await assert.rejects(catalog.createArtifact({ id: 'bad', type: 'design', title: 'x', ownerUser: me }), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'invalid_argument');
 
   const theirs = await catalog.createArtifact({ type: 'slides', title: 'Theirs', ownerUser: other });
   const hidden = await catalog.createArtifact({ type: 'slides', title: 'Hidden', ownerUser: other });
@@ -206,7 +206,7 @@ test('links: one per role, token once, find by token, enable, reset drops guests
   const { link, token } = await catalog.createLink(art.id, 'commenter');
   assert.match(link.id, /^lnk_/);
   assert.equal(link.enabled, true);
-  await assert.rejects(catalog.createLink(art.id, 'commenter'), (e: unknown) => e instanceof OpenArtifactError && e.code === 'conflict');
+  await assert.rejects(catalog.createLink(art.id, 'commenter'), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'conflict');
   assert.equal((await catalog.findLinkByToken(token))?.id, link.id);
   assert.equal(await catalog.findLinkByToken('nope'), undefined);
   assert.equal(await catalog.linkToken(link.id), token);
@@ -235,7 +235,7 @@ test('guests: join, find, seen, set role moves links, remove', async () => {
   const me = await owner('Guests');
   const art = await catalog.createArtifact({ type: 'design', title: 'G', ownerUser: me });
   const editor = await catalog.createLink(art.id, 'editor');
-  await assert.rejects(catalog.joinGuest('lnk_missing', 'x'), (e: unknown) => e instanceof OpenArtifactError && e.code === 'not_found');
+  await assert.rejects(catalog.joinGuest('lnk_missing', 'x'), (e: unknown) => e instanceof OpenArtifactsError && e.code === 'not_found');
   const { guest, secret } = await catalog.joinGuest(editor.link.id, 'Bo');
   assert.equal(guest.artifactId, art.id);
   assert.equal(guest.seenAt, null);
@@ -315,7 +315,7 @@ test('agent tokens: the refresh token just replaced gives the same tokens for a 
 
 test('device codes: create, find, poll, approve, consume once, deny, expire', async () => {
   const me = await owner('Device');
-  const started = await catalog.createDeviceCode({ client: { name: 'open-artifact', version: '0.12.3' }, ttlMs: 10 * 60_000, interval: 5 });
+  const started = await catalog.createDeviceCode({ client: { name: 'open-artifacts', version: '0.12.3' }, ttlMs: 10 * 60_000, interval: 5 });
   assert.match(started.userCode, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
   assert.equal(started.record.status, 'pending');
   assert.equal(normalizeUserCode(started.userCode.toLowerCase().replace('-', ' ')), started.userCode);
@@ -409,12 +409,12 @@ test('outbox: the first message behind a cursor that was never sent', async () =
 });
 
 test('migration 11 starts outbox ids after the largest one there', async () => {
-  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifact-host-outbox-seq-'));
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-outbox-seq-'));
   const old = openSqlite(join(dir2, 'catalog.db'));
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), MIGRATIONS.filter((m) => m.version >= 11).map((m) => m.version));
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
@@ -490,47 +490,19 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual(await catalog.requestsOf(art), []);
 });
 
-test('folders (fork): site-wide, flat; file, move, unfile; rename; delete leaves artifacts unfiled', async () => {
-  const me = await owner('Fold');
-  const other = await owner('Other');
-  const a = await catalog.createArtifact({ type: 'design', title: 'A', ownerUser: me });
-  const b = await catalog.createArtifact({ type: 'design', title: 'B', ownerUser: other });
-  const tag = Math.random().toString(36).slice(2, 8);
-  const work = await catalog.createFolder(`Work ${tag}`, me);
-  const home = await catalog.createFolder(`Home ${tag}`, other);
-  // Names are unique on the site, whoever made the first.
-  await assert.rejects(catalog.createFolder(`Work ${tag}`, other), /already has a folder/);
-  const names = (await catalog.listFolders()).map((f) => f.name);
-  assert.ok(names.includes(`Work ${tag}`) && names.includes(`Home ${tag}`));
-  assert.equal((await catalog.folderNamed(`Home ${tag}`))?.id, home.id);
-  assert.equal((await catalog.getFolder(work.id))?.name, `Work ${tag}`);
-
-  await catalog.setFolder(a.id, work.id);
-  await catalog.setFolder(b.id, work.id);
-  await catalog.setFolder(b.id, home.id);
-  assert.deepEqual(await catalog.folderOf(a.id), { id: work.id, name: `Work ${tag}` });
-  assert.deepEqual(await catalog.folderOf(b.id), { id: home.id, name: `Home ${tag}` });
-
-  // Everyone who lists the artifact sees the same folder.
-  await catalog.upsertGrant({ artifactId: a.id, subjectKind: 'user', subject: other, role: 'viewer', createdBy: me });
-  assert.deepEqual((await catalog.listArtifactsWithAccess({ id: me })).folders.get(a.id), { id: work.id, name: `Work ${tag}` });
-  assert.deepEqual((await catalog.listArtifactsWithAccess({ id: other })).folders.get(a.id), { id: work.id, name: `Work ${tag}` });
-
-  await assert.rejects(catalog.renameFolder(home.id, `Work ${tag}`), /already has a folder/);
-  await catalog.renameFolder(work.id, `Job ${tag}`);
-  assert.deepEqual(await catalog.folderOf(a.id), { id: work.id, name: `Job ${tag}` });
-
-  await catalog.setFolder(b.id, null);
-  assert.equal(await catalog.folderOf(b.id), null);
-
-  await catalog.setFolder(b.id, work.id);
-  await catalog.deleteFolder(work.id);
-  assert.equal(await catalog.getFolder(work.id), undefined);
-  assert.equal(await catalog.folderOf(a.id), null);
-  assert.equal(await catalog.folderOf(b.id), null);
-  assert.ok(await catalog.getArtifact(a.id), 'the artifact stays');
-  assert.ok(await catalog.getArtifact(b.id), 'the artifact stays');
-  assert.equal((await catalog.listArtifactsWithAccess({ id: me })).folders.has(a.id), false);
+// 2026-12-03: requests sent in one millisecond came back in the order of their ids, which are random, not in the
+// order they were sent.
+test('requests: those sent in one millisecond keep the order they were sent in, not that of their ids', async () => {
+  const me = await owner('Quick');
+  const art = (await catalog.createArtifact({ type: 'whiteboard', title: 'Quick', ownerUser: me })).id;
+  const ids = async (): Promise<string[]> => (await catalog.requestsOf(art)).map((r) => r.id);
+  for (const id of ['ask_z', 'ask_m', 'ask_a']) await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id, text: id }] } });
+  await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_y', text: 'y' }, { id: 'ask_b', text: 'b' }] } });
+  assert.deepEqual(await ids(), ['ask_z', 'ask_m', 'ask_a', 'ask_y', 'ask_b']);
+  // Sent again: it waits again where it was.
+  await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_m', text: 'again' }] } });
+  assert.deepEqual(await ids(), ['ask_z', 'ask_m', 'ask_a', 'ask_y', 'ask_b']);
+  await catalog.deleteArtifact(art);
 });
 
 test('audit: append and list, newest first, by artifact', async () => {

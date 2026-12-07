@@ -5,9 +5,9 @@
  * removed.
  */
 
-import { isFontHref, type DeckFace } from '@open-artifact/slides-core';
+import { isFontHref, type DeckFace } from '@openartifactsai/slides-core';
 
-const MARK = 'data-open-artifact-face';
+const MARK = 'data-open-artifacts-face';
 
 /** CSS string literal. */
 function quote(text: string): string {

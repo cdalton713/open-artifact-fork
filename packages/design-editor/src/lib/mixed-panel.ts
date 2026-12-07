@@ -5,7 +5,7 @@
  * share shows, a value they don't reads `Mixed`.
  */
 
-import type { BoardEntry, CanvasNote } from '@open-artifact/design-core';
+import type { BoardEntry, CanvasNote } from '@openartifactsai/design-core';
 import { MIXED, mergedValue, sharedPaintRoles, type PaintKind, type PaintRole } from './selection.ts';
 
 /** Title of a row whose members differ. */

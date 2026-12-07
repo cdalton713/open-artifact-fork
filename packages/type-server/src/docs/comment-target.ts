@@ -4,7 +4,7 @@
  * a thread's `anchor`, `label`, `detail` and `location` in the shape the page writes for one a person starts, so the
  * page marks those words and lists the thread with the others.
  */
-import { type Block, type DocState, committed, isAtom, isText, walk } from '@open-artifact/docs-core';
+import { type Block, type DocState, committed, isAtom, isText, walk } from '@openartifactsai/docs-core';
 import { DocStore, StoreError, docDirOf } from './store.ts';
 
 type Json = Record<string, unknown>;

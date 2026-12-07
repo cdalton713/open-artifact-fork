@@ -15,7 +15,7 @@ import { zoomedStyle } from '../grid/zoom.ts';
 import { joinImportWordsWithCommas, moreImportColumnsWords } from './csv-file.tsx';
 import { MAX_PREVIEW_COLUMNS } from './preview.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
-import type { Edit, SheetId } from '@open-artifact/sheets-core';
+import type { Edit, SheetId } from '@openartifactsai/sheets-core';
 import type { ImportOfAFile, PageState } from '../state/initial-state.ts';
 import type { ReadsWithTextMeasurer, TextMeasurer } from '../state/controller.ts';
 import type { GridOfPage } from '../view/page-view.ts';

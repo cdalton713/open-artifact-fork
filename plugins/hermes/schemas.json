@@ -3,7 +3,7 @@
  "tools": [
   {
    "name": "Artifact",
-   "description": "Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. Actions:\n- quickstart {intent, type?}: call first for a new artifact; recommends a type (or takes the one given) and returns the call that creates it, the steps for this app and similar artifacts that already exist.\n- list {scope: \"mine\" | \"all\" | \"types\", type?, query?}: find existing artifacts, or the installed types.\n- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.\n- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating.\n- open {url, panel?}: show it to the person in the computer's browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel \"share\" or \"export\" opens its Share panel or Export tab for them.\n- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.\n- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.\n- share {url}: whether it is shared on the local network, and its links. Only the person changes that, in the page's Share panel.\n- delete {url}: forget an artifact; its folder stays. Only when the person asks.\n- folder {op, url?, folder?, name?, create?, cloud?}: the site library's folders, for published artifacts: list, create, rename, delete (its artifacts stay), or move url into a folder (folder \"\" for none).",
+   "description": "Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. Actions:\n- quickstart {intent, type?}: call first for a new artifact; recommends a type (or takes the one given) and returns the call that creates it, the steps for this app and similar artifacts that already exist.\n- list {scope: \"mine\" | \"all\" | \"types\", type?, query?}: find existing artifacts, or the installed types.\n- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.\n- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). read {type_url}: a type's instructions, before creating.\n- open {url, panel?}: show it to the person in the computer's browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel \"share\" or \"export\" opens its Share panel or Export tab for them.\n- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.\n- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.\n- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas shared on claude.ai (https://claude.ai/artifact/<id>), as a design.\n- share {url}: whether it is shared on the local network, and its links. Only the person changes that, in the page's Share panel.\n- delete {url}: forget an artifact; its folder stays. Only when the person asks.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -17,11 +17,11 @@
        "open",
        "call",
        "adopt",
+       "import",
        "delete",
-       "share",
-       "folder"
+       "share"
       ],
-      "description": "What to do: quickstart, list, publish, read, open, call, adopt, delete, share or folder. Omitted: publish."
+      "description": "What to do: quickstart, list, publish, read, open, call, adopt, import, delete or share. Omitted: publish."
      },
      "intent": {
       "type": "string",
@@ -38,7 +38,7 @@
      },
      "type": {
       "type": "string",
-      "description": "list: only artifacts of this type (an id, or open-artifact://type/<id>). quickstart: the type already chosen (an id), to get its create call and steps without matching."
+      "description": "list: only artifacts of this type (an id, or open-artifacts://type/<id>). quickstart: the type already chosen (an id), to get its create call and steps without matching."
      },
      "query": {
       "type": "string",
@@ -54,7 +54,7 @@
      },
      "type_url": {
       "type": "string",
-      "description": "publish without url: the type to create from (open-artifact://type/<id>, from quickstart). read without url: the type to describe."
+      "description": "publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe."
      },
      "title": {
       "type": "string",
@@ -62,7 +62,7 @@
      },
      "folder": {
       "type": "string",
-      "description": "publish without url: the exact folder for the new artifact (absolute, or relative to the workspace), only when the person named one. Omitted: Open Artifact chooses the folder and its name. adopt: the folder to add. folder: a site library folder, by id or exact name (move: \"\" for none)."
+      "description": "publish without url, import: the exact folder for the new artifact (absolute, or relative to the workspace; for import, one that does not exist yet), only when the person named one. Omitted: Open Artifacts chooses the folder and its name. adopt: the folder to add."
      },
      "location": {
       "type": "string",
@@ -70,11 +70,19 @@
        "home",
        "workspace"
       ],
-      "description": "publish without url: where the new artifact's folder goes when the person asked: workspace (in the project, under the working folder) or home (the person's Open Artifact folder). Omitted: what the person's settings say. The folder is named from the title either way."
+      "description": "publish without url, import: where the new artifact's folder goes when the person asked: workspace (in the project, under the working folder) or home (the person's Open Artifacts folder). Omitted: what the person's settings say. The folder is named from the title either way."
+     },
+     "library_folder": {
+      "type": "string",
+      "description": "publish without url: the library folder (fld_..., a folder of the library page that organizes artifacts) to file the new artifact in. Not a folder on disk: that is folder. Only when the person or the prompt gave a folder id; never guess one or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made."
+     },
+     "source": {
+      "type": "string",
+      "description": "import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the link of a design canvas shared on claude.ai (https://claude.ai/artifact/<id>)."
      },
      "url": {
       "type": "string",
-      "description": "An artifact: open-artifact://artifact/<id>, as publish returned it."
+      "description": "An artifact: open-artifacts://artifact/<id>, as publish returned it."
      },
      "files": {
       "type": "object",
@@ -102,7 +110,7 @@
        "now",
        "never"
       ],
-      "description": "publish without url: after_first_write (the default) opens the page in your app once your first write lands; now opens it at once; never leaves it closed. Where your app cannot show pages by itself the result says so: open view_url in your app's built-in browser, if you have one."
+      "description": "publish without url: after_first_write (the default) opens the page in your app once your first write lands; now opens it at once; never leaves it closed. import: now (the default) opens the copy once it is made; never leaves it closed. Where your app cannot show pages by itself the result says so: open view_url in your app's built-in browser, if you have one."
      },
      "related": {
       "type": "boolean",
@@ -121,22 +129,7 @@
      },
      "name": {
       "type": "string",
-      "description": "call: the action's name (check, upload, ...; read with url lists them). folder create / rename: the folder's new name."
-     },
-     "op": {
-      "type": "string",
-      "enum": [
-       "list",
-       "create",
-       "rename",
-       "delete",
-       "move"
-      ],
-      "description": "folder: list, create (a new folder: name), rename (folder, name), delete (folder; its artifacts stay, in none) or move (url into folder)."
-     },
-     "create": {
-      "type": "boolean",
-      "description": "folder move: make the folder first when the site has none of that name."
+      "description": "call: the action's name (check, upload, ...; read with url lists them)."
      },
      "args": {
       "type": "object",
@@ -153,7 +146,7 @@
      },
      "cloud": {
       "type": "string",
-      "description": "folder: the site whose folders to change (a remote's name; omitted: the artifact's site, else the default). share: publish the artifact to this cloud remote (its name, as `open-artifact remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifact publish <id> --remote <name>`."
+      "description": "share: publish the artifact to this cloud remote (its name, as `open-artifacts remote list` shows it). It works only on a remote the person set up and let agents publish to (agentMayPublish); otherwise the person publishes it, from the Share panel or with `open-artifacts publish <id> --remote <name>`."
      }
     }
    },
@@ -167,11 +160,11 @@
     "read": "read",
     "publish": "write",
     "call": "write",
+    "import": "write",
     "open": "ui",
     "delete": "remove",
     "adopt": "remove",
-    "share": "person",
-    "folder": "write"
+    "share": "person"
    },
    "remoteActions": [
     "publish",
@@ -202,7 +195,7 @@
      },
      "url": {
       "type": "string",
-      "description": "The artifact (open-artifact://artifact/<id>)."
+      "description": "The artifact (open-artifacts://artifact/<id>)."
      },
      "collection": {
       "type": "string",
@@ -323,7 +316,7 @@
      },
      "url": {
       "type": "string",
-      "description": "The artifact (open-artifact://artifact/<id>). wait: optional."
+      "description": "The artifact (open-artifacts://artifact/<id>). wait: optional."
      },
      "thread_id": {
       "type": "string",

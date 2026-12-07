@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseDashboardContent, type DashboardContent } from '@open-artifact/data-core';
-import type { AgentCapability, AgentRequest, McpCapability, McpToolResult } from '@open-artifact/runtime';
+import { parseDashboardContent, type DashboardContent } from '@openartifactsai/data-core';
+import type { AgentCapability, AgentRequest, McpCapability, McpToolResult } from '@openartifactsai/runtime';
 import { createDataEngine, type DataEngine, type DataEngineOptions } from '../src/data/engine.ts';
 
 /* ------------------------------------------------------------------ fakes */

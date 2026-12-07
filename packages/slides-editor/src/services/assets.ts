@@ -4,12 +4,12 @@
  * to six files on the current slide at once.
  */
 
-import { LIMITS, newImage, parseVideoUrl, pinNode, round2, setImageSource, setVideo, SLIDE_HEIGHT, SLIDE_WIDTH, type ImageNode, type NodePath, type Rect, type SlideNode } from '@open-artifact/slides-core';
-import { drawScaled } from '@open-artifact/export-kit';
-import { errorToast, toast } from '@open-artifact/ui';
+import { LIMITS, newImage, parseVideoUrl, pinNode, round2, setImageSource, setVideo, SLIDE_HEIGHT, SLIDE_WIDTH, type ImageNode, type NodePath, type Rect, type SlideNode } from '@openartifactsai/slides-core';
+import { drawScaled } from '@openartifactsai/export-kit';
+import { errorToast, toast } from '@openartifactsai/ui';
 import { changeCurrent, centeredRect, currentSlide, insertPinned } from './commands.ts';
 import { resolveSrc, session } from './session.ts';
-import { nodeAt, updateNodeAt, videoThumbnailUrl } from '@open-artifact/slides-core';
+import { nodeAt, updateNodeAt, videoThumbnailUrl } from '@openartifactsai/slides-core';
 
 /** Picture types the deck accepts. */
 const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml)$/;

@@ -1,4 +1,4 @@
-import type { SheetId } from '@open-artifact/sheets-core';
+import type { SheetId } from '@openartifactsai/sheets-core';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { ErrorsOffered, PageState } from './initial-state.ts';
 import type { PageContext, PageEvent, RowsAskedForActedOn } from './event-reducer.ts';

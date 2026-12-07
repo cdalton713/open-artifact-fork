@@ -1,5 +1,5 @@
 /** The notes for comments the server refused: why, what to do, and Copy draft. They stay until closed. */
-import { Button, IconButton } from '@open-artifact/ui';
+import { Button, IconButton } from '@openartifactsai/ui';
 import { CircleAlert, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { type RefusedDraft, copyRefused, dismissRefused, useRefused } from './refused.ts';
@@ -60,7 +60,7 @@ export function RefusedDrafts(): ReactNode {
   const drafts = useRefused(state => state.drafts);
   if (!drafts.length) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex flex-col items-center gap-2 px-4">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+var(--doc-foot,0px))] z-40 flex flex-col items-center gap-2 px-4">
       {drafts.map(draft => (
         <DraftNote key={draft.id} draft={draft} />
       ))}

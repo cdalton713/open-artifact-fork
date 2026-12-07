@@ -2,9 +2,9 @@
 
 import { History } from 'lucide-react';
 import { useRef } from 'react';
-import { Button } from '@open-artifact/ui';
+import { Button } from '@openartifactsai/ui';
 import { discardRecovery, restoreRecovery, useRecovery } from '../services/recovery.ts';
-import { Card } from '@open-artifact/editor-kit/react';
+import { Card } from '@openartifactsai/editor-kit/react';
 import { landFocusAfterDismiss } from '../services/focus-landing.ts';
 
 export function RecoveryBanner() {

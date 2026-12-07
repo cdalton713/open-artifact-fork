@@ -3,12 +3,12 @@
  * cropping: snap guides from sibling boxes, edge-anchored resizes (free or
  * keeping the aspect ratio, rotated or not) and rotation angle snapping.
  *
- * The math runs in WebAssembly (`crates/open-artifact-wb-geom/src/snapping.rs`); this
+ * The math runs in WebAssembly (`crates/open-artifacts-wb-geom/src/snapping.rs`); this
  * module encodes the arguments and maps matched guides back to the
  * caller's own guide objects.
  */
 
-import { wbGeom } from '@open-artifact/wasm-wb-geom';
+import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { edgeCode } from './geom-codec.ts';
 import type { Box } from './geometry.ts';
 
@@ -142,7 +142,7 @@ export function resizeRotatedRect(
   );
 }
 
-// Codes shared with crates/open-artifact-wb-geom/src/snapping.rs.
+// Codes shared with crates/open-artifacts-wb-geom/src/snapping.rs.
 
 function encodeRect(rect: Box): Float64Array {
   return Float64Array.of(rect.x, rect.y, rect.w, rect.h);

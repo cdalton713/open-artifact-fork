@@ -7,8 +7,8 @@
 
 import { useState, type ReactElement } from 'react';
 import { Sparkles } from 'lucide-react';
-import { announce } from '@open-artifact/editor-kit';
-import { Button, Section, type Option } from '@open-artifact/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { Button, Section, type Option } from '@openartifactsai/ui';
 import {
   animateLayerRequest,
   hasLayerMotionChoice,
@@ -18,8 +18,8 @@ import {
   type LayerMotionChoice,
   type LayerSide,
   type PickedLayer,
-} from '@open-artifact/motion-core';
-import type { LayerRow } from '@open-artifact/motion-stage/protocol';
+} from '@openartifactsai/motion-core';
+import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { sendAgentRequest } from '../agent/send.ts';
 import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';

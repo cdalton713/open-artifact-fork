@@ -1,5 +1,5 @@
 /**
- * Installs `window.openartifact` on top of a capability provider.
+ * Installs `window.openartifacts` on top of a capability provider.
  *
  * The provider is whatever actually implements the capabilities: the local
  * type server ({@link createLocalProvider}), a test double, or a bridge to a
@@ -8,12 +8,23 @@
  * `null` instead of hanging forever.
  */
 
+import { adoptLegacyBrowserStorage } from '@openartifactsai/protocol/legacy-wire';
 import {
   CONTRACT_VERSION,
   type CapabilityMap,
   type CapabilityName,
-  type OpenArtifactRuntime,
+  type OpenArtifactsRuntime,
 } from './capabilities.ts';
+
+export { LEGACY_SHELL_PARAMS, adoptLegacyBrowserStorage, adoptLegacyStorage, type StorageList } from '@openartifactsai/protocol/legacy-wire';
+
+/** The global's name before the rename: editors built on an older runtime look for `window.openartifact`. */
+export const LEGACY_RUNTIME_GLOBAL = 'openartifact';
+const LEGACY_GLOBAL = LEGACY_RUNTIME_GLOBAL;
+
+/** The runtime installed on this page, under its name or the one from before the rename. */
+const installed = (): OpenArtifactsRuntime | undefined =>
+  globalThis.window?.openartifacts ?? (globalThis.window as { [LEGACY_GLOBAL]?: OpenArtifactsRuntime } | undefined)?.[LEGACY_GLOBAL];
 
 /** Something that can produce capability namespaces. */
 export interface CapabilityProvider {
@@ -28,7 +39,7 @@ export interface RuntimeOptions {
 }
 
 /** Builds a runtime object without installing it globally. */
-export function createRuntime(provider: CapabilityProvider, options: RuntimeOptions = {}): OpenArtifactRuntime {
+export function createRuntime(provider: CapabilityProvider, options: RuntimeOptions = {}): OpenArtifactsRuntime {
   const timeoutMs = options.timeoutMs ?? 10_000;
   const cache = new Map<CapabilityName, Promise<unknown>>();
 
@@ -59,25 +70,30 @@ export function createRuntime(provider: CapabilityProvider, options: RuntimeOpti
 }
 
 /**
- * Installs the runtime at `window.openartifact` (once) and returns it.
- * A runtime already installed by the host wins: pages call this defensively.
+ * Installs the runtime at `window.openartifacts` (once, with `window.openartifact` as the same object for editors built
+ * before the rename) and returns it. A runtime already installed by the host wins: pages call this defensively. It
+ * first moves what an older version kept in this page's storage to the new keys.
  */
-export function installRuntime(provider: CapabilityProvider, options?: RuntimeOptions): OpenArtifactRuntime {
-  const existing = globalThis.window?.openartifact;
+export function installRuntime(provider: CapabilityProvider, options?: RuntimeOptions): OpenArtifactsRuntime {
+  adoptLegacyBrowserStorage();
+  const existing = installed();
   if (existing) return existing;
   const runtime = createRuntime(provider, options);
-  Object.defineProperty(window, 'openartifact', {
+  Object.defineProperty(window, 'openartifacts', {
     value: runtime,
     configurable: false,
     enumerable: true,
     writable: false,
   });
+  if (!Object.prototype.hasOwnProperty.call(window, LEGACY_GLOBAL)) {
+    Object.defineProperty(window, LEGACY_GLOBAL, { value: runtime, configurable: false, enumerable: false, writable: false });
+  }
   return runtime;
 }
 
-/** Shortcut for `window.openartifact?.use(name)` that never throws. */
+/** Shortcut for `window.openartifacts?.use(name)` that never throws. */
 export async function useCapability<K extends CapabilityName>(name: K): Promise<CapabilityMap[K] | null> {
-  const runtime = globalThis.window?.openartifact;
+  const runtime = installed();
   if (!runtime) return null;
   try {
     return await runtime.use(name);

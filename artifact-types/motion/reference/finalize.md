@@ -20,7 +20,7 @@ before any drawing (recreate-ui.md for their product, design-systems.md with a s
 explainer.md for a film that explains, with history.md for history or a real person's story).
 
 **Each document goes in whole, in a write of its own**: `base.css`, `shared.js`, every shared module, every scene, the
-score. Under a host that means an ArtifactData call carrying the text inline; standalone, `open-artifact write-db`, where
+score. Under a host that means an ArtifactData call carrying the text inline; standalone, `open-artifacts write-db`, where
 passing a scratch file as `{"$file": "<path>"}` saves you escaping the JSON. No script generates code for you: what you
 send is what you wrote.
 
@@ -215,7 +215,7 @@ it), whole, with `"stage":"final"`, every `desc` updated, `"prompt":"2"` kept, a
 
 ## 5. Look, then stop
 
-First `open-artifact check <root>` (under a host, `Artifact {action: "call", url, name: "check"}`), fixing every error
+First `open-artifacts check <root>` (under a host, `Artifact {action: "call", url, name: "check"}`), fixing every error
 it reports; it checks the documents, not the picture. Then, if the film's first batch was written this turn, look at
 the whole film by look.md, putting motion.md §5 to the stills, its last question (meanings you didn't intend) as a
 separate step, and mend as look.md allows. In any other case, or if no still can be drawn, go through motion.md §5 in

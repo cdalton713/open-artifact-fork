@@ -5,7 +5,7 @@ import { isTooBusyForNotice } from '../export/xlsx-saved-notice.ts';
 import { closeDropdownList } from '../chips/dropdowns.ts';
 import type { PageState } from '../state/initial-state.ts';
 import type { CallOfAConnectedTable, WorkbookReads } from '../model/workbook.ts';
-import type { ColumnId, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import type { TableRefreshAnswer, TableRefreshRefusal } from './connected-table-host.ts';
 import { isConnectedFormulaCell, isConnectedColumnHeading, removeConnectedFormulaColumn } from '../editor/connected-formula-edit.ts';
 import { isFormulaText } from '../chips/dropdown-pane-edits.ts';

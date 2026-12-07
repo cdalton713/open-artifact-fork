@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkPlugin, validateConfig } from '@open-artifact/host-plugin/contract';
+import { checkPlugin, validateConfig } from '@openartifactsai/host-plugin/contract';
 import { checkEntry, parsePluginList, PluginConfigError, preparePlugin } from '../src/core/plugins/config.ts';
 
 const SCHEMA = {
@@ -96,7 +96,7 @@ test('the plugin object: API version, function exports, unknown keys and events'
   assert.deepEqual(v(undefined), ['Plugin "x" does not say which plugin API it was written for: add apiVersion: 1 to the plugin object.']);
   assert.deepEqual(v('1'), ['Plugin "x" has apiVersion "1", which is not a plugin API version: it should be 1.']);
   assert.deepEqual(v(2), [
-    'Plugin "x" needs plugin API version 2, but this host (Open Artifact 0.12.3) runs version 1. Update Open Artifact to a release that runs plugin API 2, or use a release of the plugin written for API 1.',
+    'Plugin "x" needs plugin API version 2, but this host (Open Artifacts 0.12.3) runs version 1. Update Open Artifacts to a release that runs plugin API 2, or use a release of the plugin written for API 1.',
   ]);
   assert.deepEqual(v(0), ['Plugin "x" has apiVersion 0, which is not a plugin API version: it should be 1.']);
 

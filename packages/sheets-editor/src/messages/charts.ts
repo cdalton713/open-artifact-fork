@@ -1,7 +1,7 @@
 import type { ChartFrameFault } from '../charts/frame-messages.ts';
 import type { ChartEditOutcome } from '../state/controller.ts';
 import type { PlacedViewDeletedOffer, PlacedViewDone } from '../state/initial-state.ts';
-import { draftedText } from '@open-artifact/editor-kit';
+import { draftedText } from '@openartifactsai/editor-kit';
 import { translateMessage } from '../i18n/messages.ts';
 
 /**

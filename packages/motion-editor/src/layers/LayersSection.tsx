@@ -4,8 +4,8 @@
  */
 
 import { useEffect, useState, type ReactElement } from 'react';
-import { Button, Section } from '@open-artifact/ui';
-import { findLayer } from '@open-artifact/motion-stage/layers';
+import { Button, Section } from '@openartifactsai/ui';
+import { findLayer } from '@openartifactsai/motion-stage/layers';
 import { useFilm } from '../stores/film.ts';
 import { AnimateGroup } from './AnimateGroup.tsx';
 import { AppearanceGroup } from './AppearanceGroup.tsx';

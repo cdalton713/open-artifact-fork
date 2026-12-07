@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { filmSeconds, playSeconds } from '@open-artifact/motion-core';
-import type { NarrationData, NarrationLine } from '@open-artifact/motion-core';
+import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
+import type { NarrationData, NarrationLine } from '@openartifactsai/motion-core';
 import { captionCues, cueAt, voiceoverLines } from '../src/narration/captions.ts';
 import {
   CUT_FADE_SECONDS,

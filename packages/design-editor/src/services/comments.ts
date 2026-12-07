@@ -1,6 +1,6 @@
 /**
  * Comments on the design: the Design adapter of the shared comments
- * controller (`@open-artifact/editor-kit`, comments.ts). The host stores the threads
+ * controller (`@openartifactsai/editor-kit`, comments.ts). The host stores the threads
  * (`comments.json` beside `project/`, the `comments` capability); this file
  * says what a design anchor is (`lib/comment-anchors.ts`), resolves it
  * against the live document and shows it.
@@ -12,12 +12,12 @@
  * to the agent.
  */
 
-import { attributeValue, elementPath, formatAddress, type BoardRect, type PickResult } from '@open-artifact/dc';
-import { boardsOnPage, unionRect, type Rect } from '@open-artifact/design-core';
-import { useCapability, type CommentThread, type JsonRecord } from '@open-artifact/runtime';
-import { toast } from '@open-artifact/ui';
-import { createComments, openCount } from '@open-artifact/editor-kit';
-import type { PinPlace } from '@open-artifact/editor-kit';
+import { attributeValue, elementPath, formatAddress, type BoardRect, type PickResult } from '@openartifactsai/dc';
+import { boardsOnPage, unionRect, type Rect } from '@openartifactsai/design-core';
+import { useCapability, type CommentThread, type JsonRecord } from '@openartifactsai/runtime';
+import { toast } from '@openartifactsai/ui';
+import { createComments, openCount } from '@openartifactsai/editor-kit';
+import type { PinPlace } from '@openartifactsai/editor-kit';
 import {
   anchorHighlight,
   anchorDetail,

@@ -1,9 +1,9 @@
-import { escapeAttribute } from '@open-artifact/dc';
-import { toast } from '@open-artifact/ui';
+import { escapeAttribute } from '@openartifactsai/dc';
+import { toast } from '@openartifactsai/ui';
 import { addNote, edit } from './commands.ts';
 import { useDocument } from '../state/document.ts';
 import { session } from './session.ts';
-import { isLockedObject } from '@open-artifact/design-core';
+import { isLockedObject } from '@openartifactsai/design-core';
 import { refuseLocked } from './locks.ts';
 
 /** Uploads dropped or pasted images and places them on the canvas or inside the target artboard. */

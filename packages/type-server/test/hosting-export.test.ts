@@ -10,7 +10,7 @@ import { createServer, request, type IncomingHttpHeaders, type Server } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Viewer } from '@open-artifact/runtime/capabilities';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { createTypeServer, type TypeServer, type TypeServerHosting } from '../src/index.ts';
 
 interface Answer {
@@ -51,14 +51,14 @@ describe('hosted mode: exports and snapshot pages', () => {
   const roots: Record<string, string> = {};
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-hosting-export-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-hosting-export-'));
     const assets = join(dir, 'assets');
     for (const type of ['docs', 'whiteboard']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });
       await writeFile(join(assets, 'editors', type, 'index.html'), `<!doctype html><title>${type} editor</title>`);
     }
     await mkdir(join(assets, 'shell'), { recursive: true });
-    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><title>frame shell</title><script>window.boot=/*__OPEN_ARTIFACT_BOOT__*/null;</script>');
+    await writeFile(join(assets, 'shell', 'index.html'), '<!doctype html><title>frame shell</title><script>window.boot=/*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '');
     roots.art_d = join(dir, 'artifacts', 'art_d');
     roots.art_w = join(dir, 'artifacts', 'art_w');

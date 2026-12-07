@@ -4,7 +4,7 @@
  * as `.only.<position>.<count>`.
  */
 
-import { SLIDE_FRAGMENT } from '@open-artifact/protocol';
+import { SLIDE_FRAGMENT } from '@openartifactsai/protocol';
 
 /** A slide shown on its own: where it is among the slides a show plays. */
 export interface OnlyPlace {

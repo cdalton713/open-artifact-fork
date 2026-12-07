@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CalculationContext, CalculationReport, Parameters } from '@open-artifact/data-core';
+import type { CalculationContext, CalculationReport, Parameters } from '@openartifactsai/data-core';
 import { CALC_SPEC_MESSAGE, collectDependencies, createCalculationEngine, getFunctionCode } from '../src/data/calc-engine.ts';
 import { calculationReportToDataset, dedentFunctionCode, getCalculationRun, humanizeIdentifier } from '../src/data/calculations.ts';
 

@@ -1,4 +1,4 @@
-import type { Filter, SheetId } from '@open-artifact/sheets-core';
+import type { Filter, SheetId } from '@openartifactsai/sheets-core';
 import { ownFilterByKey, restoreHeldOwnFilter, applyOwnFilter, heldOwnFilterSnapshot } from './own-filters.ts';
 import { isSameCell } from '../selection/model.ts';
 import type { WorkbookReads } from '../model/workbook.ts';

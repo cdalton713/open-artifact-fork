@@ -47,8 +47,8 @@ import {
   uniqueSlugs,
   versionAt,
   walk,
-} from '@open-artifact/docs-core';
-import { CommentStore } from '@open-artifact/server-sdk/comments';
+} from '@openartifactsai/docs-core';
+import { CommentStore } from '@openartifactsai/server-sdk/comments';
 import { type DeletedTabInfo, DocStore, type EnumDef, FIRST_TAB_NAME, LOCKED_WORDS, MANIFEST_FILE, RESTORED_TAB_NAME, SESSIONS_FILE, StoreError, TABS_DIR, type UndeleteResult } from './store.ts';
 
 /** Who a call is made by: the owner (and the agent acting for them) or a guest. */

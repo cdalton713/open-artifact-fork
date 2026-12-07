@@ -4,8 +4,8 @@
  * person allows the page; the AI models panel saves each change at once.
  */
 
-import type { ModelCatalogEntry, ModelEffort } from '@open-artifact/protocol';
-import { SelectInput, cn } from '@open-artifact/ui';
+import type { ModelCatalogEntry, ModelEffort } from '@openartifactsai/protocol';
+import { SelectInput, cn } from '@openartifactsai/ui';
 import { useState } from 'react';
 import { ModelPicker } from '../../components/ModelPicker.tsx';
 import { errorText } from '../../lib/api.ts';

@@ -19,7 +19,7 @@ export class AssetBackend implements Backend {
   private fetched = 0;
   private bytes = 0;
 
-  /** `base` is the URL the mount point stands for, e.g. `http://assets/_open-artifact/`. */
+  /** `base` is the URL the mount point stands for, e.g. `http://assets/_open-artifacts/`. */
   private readonly fetcher: AssetFetcher;
   private readonly base: string;
 

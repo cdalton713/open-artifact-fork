@@ -1,4 +1,4 @@
-import type { ShownColor } from '@open-artifact/sheets-core';
+import type { ShownColor } from '@openartifactsai/sheets-core';
 import { chartInputAreasWithHue } from '../charts/placed-views.ts';
 import { areasOverlap } from '../model/workbook.ts';
 import { isCommentMarkedOnGrid } from '../comments/comment-state.ts';

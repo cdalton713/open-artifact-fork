@@ -3,9 +3,9 @@
  * tiny Markdown subset for stickies.
  */
 
-import type { CanvasNote, NoteColor, Rect } from '@open-artifact/design-core';
+import type { CanvasNote, NoteColor, Rect } from '@openartifactsai/design-core';
 
-import { noteFontSize } from '@open-artifact/design-core';
+import { noteFontSize } from '@openartifactsai/design-core';
 export { noteFontSize };
 
 /** Sticky backgrounds and stroke colors for the named note colors. */

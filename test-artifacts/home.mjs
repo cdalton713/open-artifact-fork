@@ -20,12 +20,12 @@ if (!existsSync(path.join(REPO, 'dist', 'daemon', 'home', 'index.html'))) {
   process.exit(1);
 }
 
-// Everything the daemon keeps goes under .home, never into the real Open Artifact home folder.
+// Everything the daemon keeps goes under .home, never into the real Open Artifacts home folder.
 Object.assign(process.env, {
-  OPEN_ARTIFACT_HOME: path.join(HOME, 'daemon'),
-  OPEN_ARTIFACT_USER_TYPES: path.join(HOME, 'types'),
-  OPEN_ARTIFACT_TYPE_SERVER_HOME: path.join(HOME, 'servers'),
-  OPEN_ARTIFACT_CONNECTORS: writeTestConnectors(HOME),
+  OPEN_ARTIFACTS_HOME: path.join(HOME, 'daemon'),
+  OPEN_ARTIFACTS_USER_TYPES: path.join(HOME, 'types'),
+  OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(HOME, 'servers'),
+  OPEN_ARTIFACTS_CONNECTORS: writeTestConnectors(HOME),
 });
 
 /** `{ type, name, root }` for every artifact folder here (`<type>/<name>/`). */

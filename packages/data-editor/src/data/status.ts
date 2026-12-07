@@ -14,7 +14,7 @@ import {
   type QuerySource,
   type Table,
   type ToolbarTextContext,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import {
   getConnectionFix,
   getLastSuccessfulRun,

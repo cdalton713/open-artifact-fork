@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { COMMENT_TARGET } from '@open-artifact/editor-kit/react';
+import { COMMENT_TARGET } from '@openartifactsai/editor-kit/react';
 import { partIndexAt } from '../layers/stretch.ts';
 import { selectParts, useFilm } from '../stores/film.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';

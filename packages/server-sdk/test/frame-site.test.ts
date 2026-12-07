@@ -541,11 +541,11 @@ describe('site mode: several people of different levels on one instance', () => 
       assert.equal(top.headers.Location, `/_f/${core.ver}/`, 'a root-relative redirect: it stays on the token’s host');
       const index = await core.contentRequest(page(`/_f/${core.ver}/`, 'GET', { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site', referer: `${SHELL}/` }));
       assert.equal(index.status, 200);
-      assert.match(text(index), /<script src="\/_runtime\/open-artifact-frame\.js">/);
-      const boot = /window\.__OPEN_ARTIFACT_FRAME=(\{.*?\});/.exec(text(index))![1]!;
+      assert.match(text(index), /<script src="\/_runtime\/open-artifacts-frame\.js">/);
+      const boot = /window\.__OPEN_ARTIFACTS_FRAME=(\{.*?\});/.exec(text(index))![1]!;
       assert.equal(JSON.parse(boot).grants.includes('comments'), false, 'the page is told its reader’s grants');
       assert.ok(!text(index).includes('verified') && !text(index).includes('rt-viewer'), 'no token in the page');
-      assert.equal((await core.contentRequest(page('/_runtime/open-artifact-frame.js'))).status, 200);
+      assert.equal((await core.contentRequest(page('/_runtime/open-artifacts-frame.js'))).status, 200);
       assert.equal((await core.contentRequest(page(up.result.url))).status, 200, 'an asset by the url upload() gave');
       for (const url of [
         `/_f/${core.ver}/db/data/users/u_member/prefs.json`,

@@ -1,9 +1,9 @@
 {
-  "name": "open-artifact",
-  "displayName": "Open Artifact",
-  "version": "0.21.2",
-  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as local files that open in one page where you view, edit and comment. /open-artifact <type> <what to make>. Comments you send from the page come back to ZCode.",
-  "author": { "name": "Open Artifact" },
+  "name": "open-artifacts",
+  "displayName": "Open Artifacts",
+  "version": "0.25.2",
+  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as local files that open in one page where you view, edit and comment. /open-artifacts <type> <what to make>. Comments you send from the page come back to ZCode.",
+  "author": { "name": "Open Artifacts" },
   "license": "Apache-2.0",
   "keywords": ["artifacts", "slides", "design", "whiteboard", "page", "sheets", "spreadsheet", "data", "dashboard", "docs", "document", "motion", "animation", "video", "mcp"],
   "extension": {

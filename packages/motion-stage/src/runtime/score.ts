@@ -1,5 +1,5 @@
-import { BAND_MOVES, BAND_TRACKS, BAND_TRACK_KINDS, MAX_PUMP_DB, isBandTrack } from '@open-artifact/motion-core';
-import type { BandTrack, FilmSeconds, ScoreData, ScoreEvent, ScoreEventKind, VoiceParameters } from '@open-artifact/motion-core';
+import { BAND_MOVES, BAND_TRACKS, BAND_TRACK_KINDS, MAX_PUMP_DB, isBandTrack } from '@openartifactsai/motion-core';
+import type { BandTrack, FilmSeconds, ScoreData, ScoreEvent, ScoreEventKind, VoiceParameters } from '@openartifactsai/motion-core';
 
 /** What a score call is given: film code's own object, read field by field. */
 export type ScoreOptions = Record<string, unknown>;

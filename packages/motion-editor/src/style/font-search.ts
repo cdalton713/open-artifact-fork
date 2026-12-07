@@ -1,4 +1,4 @@
-import { GOOGLE_FONT_FAMILIES, GOOGLE_FONT_ID_PREFIX, isBuiltinFontRequest, resolveFontFamily } from '@open-artifact/motion-core';
+import { GOOGLE_FONT_FAMILIES, GOOGLE_FONT_ID_PREFIX, isBuiltinFontRequest, resolveFontFamily } from '@openartifactsai/motion-core';
 import type { FontOption } from './font-rows.ts';
 
 /** Catalog families a search adds, at most. */

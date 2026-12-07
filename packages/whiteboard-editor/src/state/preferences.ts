@@ -5,9 +5,9 @@
 
 import { create } from 'zustand';
 
-const LETTER_KEYS_KEY = 'open-artifact-whiteboard-letter-keys';
-const CHIME_KEY = 'open-artifact-whiteboard-timer-chime';
-const ANIMATE_LINES_KEY = 'open-artifact-whiteboard-animate-lines';
+const LETTER_KEYS_KEY = 'open-artifacts-whiteboard-letter-keys';
+const CHIME_KEY = 'open-artifacts-whiteboard-timer-chime';
+const ANIMATE_LINES_KEY = 'open-artifacts-whiteboard-animate-lines';
 
 function readFlag(key: string, fallback: boolean): boolean {
   try {

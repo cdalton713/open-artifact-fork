@@ -24,7 +24,7 @@ import {
   type McpEndpoint,
   type McpMessage,
   type McpReply,
-} from '@open-artifact/protocol';
+} from '@openartifactsai/protocol';
 import { userPrincipal } from '../auth/session.ts';
 import { LINK_SCOPE } from '../link/services.ts';
 import { errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
@@ -109,7 +109,7 @@ async function refusedTokenDescription(request: Request, ctx: BaseCtx): Promise<
   const match = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') ?? '');
   const token = match ? await ctx.catalog.findAgentTokenByAccess(match[1]!).catch(() => undefined) : undefined;
   if (token && token.harness !== MCP_HARNESS && token.scopes.includes(LINK_SCOPE)) {
-    return 'This is a Link token (a computer linked with `open-artifact remote add`): it works only on the Link API. /mcp takes an MCP token: connect the MCP client to /mcp and it signs in with OAuth.';
+    return 'This is a Link token (a computer linked with `open-artifacts remote add`): it works only on the Link API. /mcp takes an MCP token: connect the MCP client to /mcp and it signs in with OAuth.';
   }
   return 'The access token is expired, revoked or not for this server.';
 }

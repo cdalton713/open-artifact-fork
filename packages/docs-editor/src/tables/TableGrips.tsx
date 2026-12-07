@@ -2,8 +2,8 @@
  * The grips on the top and left edges of the table under the pointer, over the hovered cell's column and row. A press
  * selects the column or row; a click opens its menu; a drag moves it to the line nearest the pointer.
  */
-import { announce } from '@open-artifact/editor-kit';
-import { Tip } from '@open-artifact/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { cellAround } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';

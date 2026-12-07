@@ -9,7 +9,7 @@
 
 import { ExternalLink, LogIn, LogOut } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, toast } from '@open-artifact/ui';
+import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, toast } from '@openartifactsai/ui';
 import type { HomeCloud } from '../lib/cloud.ts';
 import { accessLogoutOf, leavesSite, signInHref, signsInThroughAccess, siteLinks } from '../lib/cloud.ts';
 import { forgetSiteAccountKeys } from '../lib/models-backend.ts';
@@ -40,7 +40,7 @@ let meAsked: Promise<{ access: boolean; accessLogout: string | null }> | null = 
 
 /** Whether the site signs people in through Cloudflare Access, and Access's logout address (`auth.me`, asked once per page). */
 function whatMeSays(): Promise<{ access: boolean; accessLogout: string | null }> {
-  meAsked ??= fetch('/api/open-artifact.auth.me', { credentials: 'same-origin', cache: 'no-store' })
+  meAsked ??= fetch('/api/open-artifacts.auth.me', { credentials: 'same-origin', cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))
     .then((me: unknown) => ({ access: signsInThroughAccess(me), accessLogout: accessLogoutOf(me) }), () => ({ access: false, accessLogout: null }));
   return meAsked;

@@ -33,8 +33,8 @@ import {
   type SlideNode,
   type TableNode,
   type VideoSpec,
-} from '@open-artifact/slides-core';
-import { cn } from '@open-artifact/ui';
+} from '@openartifactsai/slides-core';
+import { cn } from '@openartifactsai/ui';
 import { ColorRow, useColorGroups } from './ColorField.tsx';
 import { StrokeDashedIcon, StrokeDottedIcon, StrokeSolidIcon } from './icons.tsx';
 import { CheckboxInput, IconButton, Note, NumberInput, Row, Section, Segmented, SelectInput, SwitchInput, TextInput } from './kit.tsx';

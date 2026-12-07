@@ -54,15 +54,15 @@ function buildWithPlugins() {
   if (built.status !== 0) throw new Error(`build failed:\n${built.stdout}\n${built.stderr}`);
   assert.match(built.stdout, /host plugins from .*cloudflare-plugins\.mjs/);
   const config = {
-    name: 'open-artifact-e2e-plugins',
+    name: 'open-artifacts-e2e-plugins',
     main: 'site/worker.js',
     compatibility_date: '2026-11-01',
     compatibility_flags: ['nodejs_compat', 'enable_request_signal', 'request_signal_passthrough'],
     no_bundle: true,
     base_dir: 'site',
     rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: false }],
-    assets: { directory: 'assets', binding: 'ASSETS', html_handling: 'none', not_found_handling: 'none', run_worker_first: ['/_open-artifact/shell/index.html'] },
-    d1_databases: [{ binding: 'DB', database_name: 'open-artifact', database_id: '00000000-0000-0000-0000-000000000000' }],
+    assets: { directory: 'assets', binding: 'ASSETS', html_handling: 'none', not_found_handling: 'none', run_worker_first: ['/_open-artifacts/shell/index.html'] },
+    d1_databases: [{ binding: 'DB', database_name: 'open-artifacts', database_id: '00000000-0000-0000-0000-000000000000' }],
     durable_objects: { bindings: [{ name: 'ROOMS', class_name: 'ArtifactObject' }, { name: 'HUB', class_name: 'SiteHubObject' }] },
     migrations: [{ tag: 'v1', new_sqlite_classes: ['ArtifactObject', 'SiteHubObject'] }],
   };
@@ -80,7 +80,7 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     return fetch(`${ctx.app}${route}`, { ...init, redirect: 'manual', headers: { ...(cookies ? { cookie: cookies } : {}), ...(write ? { origin: ctx.app } : {}), ...(init.headers ?? {}) } });
   };
   const signIn = async email => {
-    const me = await as(email, '/api/open-artifact.auth.me');
+    const me = await as(email, '/api/open-artifacts.auth.me');
     assert.equal(me.status, 200);
     const session = (me.headers.getSetCookie?.() ?? []).map(line => line.split(';')[0]).find(pair => pair.startsWith('oa_session='));
     if (session) ctx.sessions[email] = session.slice('oa_session='.length);
@@ -114,10 +114,10 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
         OA_PLUGINS: JSON.stringify(list),
         PROXY_SECRET: SECRET,
       },
-      ready: async origin => (await fetch(`${origin}/__open-artifact/health`)).status === 200,
+      ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
     await signIn(ANN);
-    const made = await as(ANN, '/api/open-artifact.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE) });
+    const made = await as(ANN, '/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE) });
     assert.equal(made.status, 201, await made.clone().text());
     ctx.artifact = await made.json();
   });
@@ -137,38 +137,38 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     assert.equal(bob.site?.brand?.name, 'Acme Artifacts');
     // Straight to the Worker, with a guessed secret: nobody.
     // (Under the app's name: fetch would send the listener's, which is not the site's.)
-    const forged = await requestWithHost(`http://127.0.0.1:${ctx.workerPort}/api/open-artifact.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example', 'x-proxy-secret': 'guess' } });
+    const forged = await requestWithHost(`http://127.0.0.1:${ctx.workerPort}/api/open-artifacts.auth.me`, new URL(ctx.app).host, { headers: { 'x-forwarded-email': 'ceo@corp.example', 'x-proxy-secret': 'guess' } });
     assert.equal(forged.status, 200, forged.body);
     assert.equal(JSON.parse(forged.body).principal.kind, 'anonymous');
     // Bob's session with the proxy now saying Ann (someone else at this browser): Ann's. With the proxy saying no one
     // (signed out upstream): nobody, and the session is gone.
-    const other = await fetch(`${ctx.app}/api/open-artifact.auth.me`, { headers: { cookie: `e2e_who=${encodeURIComponent(ANN)}; oa_session=${ctx.sessions[BOB]}` } });
+    const other = await fetch(`${ctx.app}/api/open-artifacts.auth.me`, { headers: { cookie: `e2e_who=${encodeURIComponent(ANN)}; oa_session=${ctx.sessions[BOB]}` } });
     assert.equal((await other.json()).principal.email, ANN);
     await signIn(BOB);
-    const gone = await fetch(`${ctx.app}/api/open-artifact.auth.me`, { headers: { cookie: `oa_session=${ctx.sessions[BOB]}` } });
+    const gone = await fetch(`${ctx.app}/api/open-artifacts.auth.me`, { headers: { cookie: `oa_session=${ctx.sessions[BOB]}` } });
     assert.equal((await gone.json()).principal.kind, 'anonymous');
     delete ctx.sessions[BOB];
     assert.equal((await signIn(BOB)).principal.email, BOB);
-    const plugins = await as(ANN, '/api/open-artifact.admin.plugins');
+    const plugins = await as(ANN, '/api/open-artifacts.admin.plugins');
     assert.equal(plugins.status, 200);
     const text = await plugins.text();
     assert.ok(!text.includes(SECRET));
     assert.deepEqual(JSON.parse(text).plugins.map(p => p.id), ['header-auth', 'static-groups', 'no-export']);
-    assert.equal((await as(BOB, '/api/open-artifact.admin.plugins')).status, 403);
+    assert.equal((await as(BOB, '/api/open-artifacts.admin.plugins')).status, 403);
   });
 
   it("static-groups makes Bob an editor of Ann's artifact; the guard refuses the archive with its sentence", T, async () => {
-    const view = await as(BOB, `/api/open-artifact.artifact?id=${ctx.artifact.id}`);
+    const view = await as(BOB, `/api/open-artifacts.artifact?id=${ctx.artifact.id}`);
     assert.equal(view.status, 200, await view.clone().text());
     assert.equal((await view.json()).role, 'editor');
-    const archive = await as(ANN, `/api/open-artifact.artifact.archive?id=${ctx.artifact.id}`);
+    const archive = await as(ANN, `/api/open-artifacts.artifact.archive?id=${ctx.artifact.id}`);
     assert.equal(archive.status, 403);
     assert.deepEqual(await archive.json(), { code: 'not_granted', message: REFUSAL });
   });
 
   it("inside the artifact's room, Bob's framed page is an editor's: its session says so and his edit is taken", { ...T, skip: browserSkip() }, async () => {
     ctx.browser = await launch();
-    const first = await ctx.browser.load(`${ctx.app}/__open-artifact/health`, { ready: 'true', ignore: IGNORE });
+    const first = await ctx.browser.load(`${ctx.app}/__open-artifacts/health`, { ready: 'true', ignore: IGNORE });
     await first.cdp('Network.setCookie', { name: 'e2e_who', value: encodeURIComponent(BOB), url: ctx.app, httpOnly: true, sameSite: 'Lax' });
     await first.cdp('Network.setCookie', { name: 'oa_session', value: ctx.sessions[BOB], url: ctx.app, httpOnly: true, sameSite: 'Lax' });
     await first.close();

@@ -7,8 +7,8 @@
  * is reset, so the result looks like the source.
  */
 
-import { formatHex, parseColor, rgbaToOklch } from '@open-artifact/ui/color';
-import type { CanvasNote, NoteColor } from '@open-artifact/design-core';
+import { formatHex, parseColor, rgbaToOklch } from '@openartifactsai/ui/color';
+import type { CanvasNote, NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteFontSize, noteStroke } from './notes.ts';
 import { NOTE_BORDER_WIDTH, NOTE_RECT_RADIUS, shapeFill } from './note-look.ts';
 

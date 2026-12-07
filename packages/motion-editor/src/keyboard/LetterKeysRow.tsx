@@ -1,5 +1,5 @@
 import { createElement, type ReactElement } from 'react';
-import { MenuCheckboxItem } from '@open-artifact/ui';
+import { MenuCheckboxItem } from '@openartifactsai/ui';
 import { filmComments, useComments } from '../comments/comments.ts';
 import { MORE_GROUP, registerMoreItem } from '../transport/more.ts';
 import { setLetterKeys, useLetterKeys } from './letter-keys.ts';

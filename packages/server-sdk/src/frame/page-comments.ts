@@ -1,4 +1,4 @@
-import type { WakeStatus } from '@open-artifact/protocol';
+import type { WakeStatus } from '@openartifactsai/protocol';
 import type { Author, CommentMessage, Thread, ThreadAgentState } from './page-values.ts';
 
 /** A pin's position relative to an element, produced by anchorFor and domAnchor. */
@@ -42,7 +42,6 @@ export interface PageCommentSend {
 export interface PageCommentDecision {
   handled?: boolean;
   reply?: string;
-  handoffNote?: string;
 }
 export type PageCommentListener = (payload: PageCommentSend) => void | PageCommentDecision | Promise<void | PageCommentDecision>;
 

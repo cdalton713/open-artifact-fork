@@ -13,7 +13,7 @@
  * so tests can lay out text without a canvas.
  */
 
-import type { InlineToken } from '@open-artifact/whiteboard-core';
+import type { InlineToken } from '@openartifactsai/whiteboard-core';
 import { BOARD_MONO_FONT_STACK, boardFont } from '../lib/fonts.ts';
 
 /** The kind of an inline span (`text`, `bold`, `italic`, `bolditalic`, `code` or `link`). */

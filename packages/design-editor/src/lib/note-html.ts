@@ -9,8 +9,8 @@
  * it inside the artboard and position it from there.
  */
 
-import { escapeAttribute, escapeText } from '@open-artifact/dc';
-import { cropApplies, videoOptions, type CanvasNote, type Rect } from '@open-artifact/design-core';
+import { escapeAttribute, escapeText } from '@openartifactsai/dc';
+import { cropApplies, videoOptions, type CanvasNote, type Rect } from '@openartifactsai/design-core';
 import { bezierPathData, readNodes } from './bezier.ts';
 import { DEFAULT_STICKY, NOTE_LINE_HEIGHT, inlineRuns, isPathNote, markdownBlocks, noteBounds, noteFontSize, noteStroke, penViewBox, type MarkdownBlock } from './notes.ts';
 import { imageLook, safeNoteColor, shapeFill, shapeLook } from './note-look.ts';

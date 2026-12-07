@@ -14,12 +14,12 @@
 
 import { Box, ChevronRight, Eye, EyeOff, GitBranch, Hash, Image, LayoutGrid, Lock, Repeat, Shapes, StretchHorizontal, StretchVertical, Type } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { groupSelectionUnits, isLockedObject, noteGroupIndex } from '@open-artifact/design-core';
+import { groupSelectionUnits, isLockedObject, noteGroupIndex } from '@openartifactsai/design-core';
 import { shownOnCanvas } from '../lib/prototype-screens.ts';
-import { cn, isComposingKey } from '@open-artifact/ui';
+import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
-import { attributeValue } from '@open-artifact/dc';
+import { attributeValue } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { boardApi } from '../services/frames.ts';
 import { edit } from '../services/commands.ts';

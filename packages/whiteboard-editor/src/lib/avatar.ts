@@ -2,11 +2,11 @@
  * Avatars drawn from a person's id and name: initials on a color picked
  * from the id, so every page shows the same person the same way (cursors,
  * face stickers, comment pins, presence). The colors are the people's
- * palette (`PEER_COLOR_PALETTE`, `@open-artifact/editor-kit`); while someone is online, the color their
+ * palette (`PEER_COLOR_PALETTE`, `@openartifactsai/editor-kit`); while someone is online, the color their
  * page settled on (which avoids clashes) wins over the id's.
  */
 
-import { PEER_COLOR_PALETTE, inkOnPeerColor, peerColorFromId } from '@open-artifact/editor-kit';
+import { PEER_COLOR_PALETTE, inkOnPeerColor, peerColorFromId } from '@openartifactsai/editor-kit';
 
 /** Avatar backgrounds: the people's palette. Text on them takes {@link avatarInk}. */
 export const AVATAR_COLORS: readonly string[] = PEER_COLOR_PALETTE;

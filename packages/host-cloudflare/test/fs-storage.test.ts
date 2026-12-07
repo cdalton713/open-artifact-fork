@@ -246,7 +246,7 @@ describe('mounts', () => {
   });
 
   test('files outlive the mount: a new object on the same database sees them', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'open-artifact-fs-persist-'));
+    const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-fs-persist-'));
     dirs.push(dir);
     const file = join(dir, 'object.sqlite');
     const first = fresh('/persist', testStorage(file));

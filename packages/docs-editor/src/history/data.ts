@@ -1,6 +1,6 @@
 /** Reading a tab's versions, previewing one, restoring it and copying it to a new tab. */
-import { committed, type DiskDoc, docFromDisk, proposalIds } from '@open-artifact/docs-core';
-import { toast } from '@open-artifact/ui';
+import { committed, type DiskDoc, docFromDisk, proposalIds } from '@openartifactsai/docs-core';
+import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
 import { showTab } from '../app/start.ts';

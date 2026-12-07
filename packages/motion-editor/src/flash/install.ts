@@ -3,7 +3,7 @@
  * checked in the background once the playhead rests, so shortening it answers at once. Playing calls it off.
  */
 
-import { SCENE_SETTINGS } from '@open-artifact/motion-core';
+import { SCENE_SETTINGS } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';

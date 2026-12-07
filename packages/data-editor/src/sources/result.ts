@@ -15,7 +15,7 @@ import {
   type Row,
   type Table,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import { formatPlainValue, getCalculationTable, humanizeIdentifier } from '../data/calculations.ts';
 import { matchesPossiblyScaledNumber, parseDisplayedNumbers } from '../page/numbers.ts';
 import { getLastSuccessfulRun } from '../data/query-store.ts';

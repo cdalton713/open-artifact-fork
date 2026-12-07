@@ -1,4 +1,4 @@
-import type { CellControl, SharedCellFormat, SheetId } from '@open-artifact/sheets-core';
+import type { CellControl, SharedCellFormat, SheetId } from '@openartifactsai/sheets-core';
 import type { WholeCellFormat } from '../model/cell-format.ts';
 import { DEFAULT_WHOLE_CELL_FORMAT } from '../model/cell-format.ts';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';

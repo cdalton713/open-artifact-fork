@@ -12,15 +12,15 @@ pictures, tables, limits) is the same.
   `lists`:
   `{"v":5,"createdOnFiles":{"v":1,"at":"<now>"},"lists":"css","format":{"v":1,"shared":["project/deck.css"]},"title":"Q3 Review",…}`.
 - `project/deck.css` is sent in the same step as the index. **Never write `format` without
-  `project/deck.css`**: `open-artifact check` errors and every slide reads unstyled. If you cannot send both,
+  `project/deck.css`**: `open-artifacts check` errors and every slide reads unstyled. If you cannot send both,
   write the deck inline, with `"v":4` and no `format`.
-- `open-artifact open` on an empty folder writes such an index and a starter `project/deck.css` (plain defaults
+- `open-artifacts open` on an empty folder writes such an index and a starter `project/deck.css` (plain defaults
   on `section`): replace the stylesheet with the deck's look before the first slide.
 - A deck with slides and no `format` key is an inline deck, even with an empty `order`: revise it
   inline. Never add `format` to it, and never write classes, `var()` or fragments into its slides:
-  `open-artifact check` warns that such a slide needs `project/deck.css`, and adding the key would change how the
+  `open-artifacts check` warns that such a slide needs `project/deck.css`, and adding the key would change how the
   inline slides look. A `format` the page does not know (another `v`, another shared file) is an error.
-- `project/deck.css` in a deck without `format` does nothing (`open-artifact check` says so).
+- `project/deck.css` in a deck without `format` does nothing (`open-artifacts check` says so).
 
 ## A slide
 
@@ -106,7 +106,7 @@ it):
   fill on cells stands only when every cell of the row has the same one, and then becomes the row's
   (cells filled differently leave the row unfilled, a warning).
 - Caps: the ranges in `format.md`'s table (a `font-size` of 8–400px, `gap` 512, `padding` 1920, `margin`
-  ±1920, 24 grid tracks, 2–8 gradient stops, 8 shadow layers, …) hold here too: `open-artifact check`
+  ±1920, 24 grid tracks, 2–8 gradient stops, 8 shadow layers, …) hold here too: `open-artifacts check`
   names a value past one and what became of it.
 
 ## Motion

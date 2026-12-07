@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BAND_AIR, BAND_DRUMS, BAND_EFFECTS, BAND_PITCHED } from '@open-artifact/motion-core';
-import type { BandTrack } from '@open-artifact/motion-core';
+import { BAND_AIR, BAND_DRUMS, BAND_EFFECTS, BAND_PITCHED } from '@openartifactsai/motion-core';
+import type { BandTrack } from '@openartifactsai/motion-core';
 import { measureIntegratedLoudness } from '../src/loudness.ts';
 import { SampleCache, bandGain, bandRender, renderKey, renderSeconds, resolveBandPatch, synthesize, tapeSpeed, tapeStop } from '../src/synth/band.ts';
 import type { BandPatch, BandRender } from '../src/synth/band.ts';

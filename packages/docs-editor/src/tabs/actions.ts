@@ -1,13 +1,14 @@
 /** What the tab list does: each sends its call, then shows the tab it made or lands on, or says what went wrong. */
-import type { DiskDoc } from '@open-artifact/docs-core';
-import { announce } from '@open-artifact/editor-kit';
-import type { DocFile, DocMember } from '@open-artifact/runtime/doc-api';
-import { toast } from '@open-artifact/ui';
+import type { DiskDoc } from '@openartifactsai/docs-core';
+import { announce } from '@openartifactsai/editor-kit';
+import type { DocFile, DocMember } from '@openartifactsai/runtime/doc-api';
+import { toast } from '@openartifactsai/ui';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
 import { docLinkBase } from '../selbar/navigate.ts';
 import { showTab } from '../app/start.ts';
 import { getDocs } from '../app/store.ts';
+import { closeCommentList } from '../comments/list-view.ts';
 import { deleteMembers, duplicateMembers, mintedTab, moveMember, newTabMembers, renameMember } from './members.ts';
 import { expandRow, getTabsUi, setTabsUi } from './state.ts';
 import { type DropZone, type MoveStep, type TabMove, deletePlan, dropMove, leavesNoTab, movePatch, positionOf, stepMove, tabTree } from './tree.ts';
@@ -150,8 +151,9 @@ export async function copyTabLink(id: string): Promise<void> {
   }
 }
 
-/** Shows a tab from the list; the open tab clicked again keeps its place. */
+/** Shows a tab from the list; the open tab clicked again keeps its place. Another tab closes the comments list. */
 export function openTab(id: string): void {
   setTabsUi({ error: null });
+  if (id !== getDocs().activeTab) closeCommentList();
   showTab(id);
 }

@@ -3,8 +3,8 @@
  * a WebP small enough to upload), several files become scenes in the order picked. Each add is one undo step.
  */
 
-import { announce } from '@open-artifact/editor-kit';
-import type { DocumentValue } from '@open-artifact/live-store';
+import { announce } from '@openartifactsai/editor-kit';
+import type { DocumentValue } from '@openartifactsai/live-store';
 import {
   FILM_SCRIPT_PATH,
   MAX_VIDEO_UPLOAD_BYTES,
@@ -32,8 +32,8 @@ import {
   videoSceneAsset,
   type AddVideoFilm,
   type AddedMediaKind,
-} from '@open-artifact/motion-core';
-import { VideoPartError, convertVideoPart, readVideoFile } from '@open-artifact/motion-export';
+} from '@openartifactsai/motion-core';
+import { VideoPartError, convertVideoPart, readVideoFile } from '@openartifactsai/motion-export';
 import { sendAgentRequest, type RequestOutcome } from '../agent/send.ts';
 import { filmSource, type FilmDocuments } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';

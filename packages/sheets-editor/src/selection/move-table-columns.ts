@@ -1,4 +1,4 @@
-import type { ColumnId, Edit, Effect, SheetId } from '@open-artifact/sheets-core';
+import type { ColumnId, Edit, Effect, SheetId } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../model/workbook.ts';
 import type { OwnFilter, PageState } from '../state/initial-state.ts';
 import type { PageContext, PointerPressed } from '../state/event-reducer.ts';

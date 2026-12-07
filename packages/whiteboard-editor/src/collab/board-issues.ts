@@ -22,7 +22,7 @@ import {
   type BoardElement,
   type Box,
   type ElementMeasures,
-} from '@open-artifact/whiteboard-core';
+} from '@openartifactsai/whiteboard-core';
 
 /** One measured problem. */
 export type BoardIssue =

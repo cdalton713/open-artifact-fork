@@ -1,5 +1,5 @@
 /**
- * Making a type: what `open-artifact types new | check | from` and the `types.*` Library API routes take and answer,
+ * Making a type: what `open-artifacts types new | check | from` and the `types.*` Library API routes take and answer,
  * and the rules `types check` applies that need no file system (the daemon walks the folder).
  *
  * Platform neutral: no Node or DOM APIs.
@@ -17,7 +17,7 @@ export type TypeTemplate = (typeof TYPE_TEMPLATES)[number];
 /** Where `types new` and `types from` may write a type. */
 export type AuthoringScope = Extract<TypeScope, 'user' | 'project'>;
 
-/** Ids no type may take: `/open-artifact new-type` is the guide to making one. */
+/** Ids no type may take: `/open-artifacts new-type` is the guide to making one. */
 export const RESERVED_TYPE_IDS: readonly string[] = Object.freeze(['new-type']);
 
 /** Type ids the built-in root may provide in this release: no installed, project or site-published type takes one. */
@@ -39,7 +39,7 @@ export interface TypeCheckProblem {
   file?: string;
 }
 
-/** `open-artifact types check` / `POST /api/open-artifact.types.check`. */
+/** `open-artifacts types check` / `POST /api/open-artifacts.types.check`. */
 export interface TypeCheckResult {
   ok: boolean;
   id: string;
@@ -51,7 +51,7 @@ export interface TypeCheckResult {
   capabilities?: { backed: string[]; stubbed: string[]; unknown: string[] };
 }
 
-/** `POST /api/open-artifact.types.new`. */
+/** `POST /api/open-artifacts.types.new`. */
 export interface TypesNewRequest {
   id: string;
   /** Default `user`. */
@@ -77,7 +77,7 @@ export interface TypesNewResponse {
   prompt: string;
 }
 
-/** `POST /api/open-artifact.types.from`. */
+/** `POST /api/open-artifacts.types.from`. */
 export interface TypesFromRequest {
   /** A `page` artifact: its id or URL. Either this or {@link path}. */
   artifact?: string;
@@ -94,11 +94,11 @@ export interface TypesFromRequest {
 
 /** The capabilities `types from <path>` found the page using, by name in its literal `use('…')` calls. */
 export interface TypesFromCapabilities {
-  /** Declared in the new type: names Open Artifact knows (backed, or stubbed here). */
+  /** Declared in the new type: names Open Artifacts knows (backed, or stubbed here). */
   inferred: string[];
   /** Of those, the ones that answer only an error on this computer (mcp, sample, tts, paste). */
   stubbed: string[];
-  /** Names the page uses that Open Artifact does not know: not declared. */
+  /** Names the page uses that Open Artifacts does not know: not declared. */
   unknown: string[];
   /** The page declared its capabilities itself: they are kept, and nothing was inferred. */
   declared?: string[];
@@ -115,7 +115,7 @@ export interface TypesFromResponse extends TypesNewResponse {
   source?: string;
 }
 
-/** `POST /api/open-artifact.types.enable` and `.disable`: `{ id }`. `types.trust`: `{ dir, trusted? }` (default true). */
+/** `POST /api/open-artifacts.types.enable` and `.disable`: `{ id }`. `types.trust`: `{ dir, trusted? }` (default true). */
 export interface TypesSettingResponse {
   ok: true;
   disabledTypes: string[];
@@ -123,7 +123,7 @@ export interface TypesSettingResponse {
 }
 
 /**
- * `POST /api/open-artifact.types.publish`: `{ id, remote?, visibility?, workspace? }`. A type of this computer (a user
+ * `POST /api/open-artifacts.types.publish`: `{ id, remote?, visibility?, workspace? }`. A type of this computer (a user
  * type, one of an extra root, or one of a trusted project; never a built-in or an installed one) packed as
  * `types pack` packs it (the `--for-share` checks first) and published to a site's catalog (`link.types.import`).
  * Only a type whose pages frame-host runs as they are (an `index.html` with a `// artifact.json` declaration, no
@@ -142,7 +142,7 @@ export interface TypesPublishResponse extends LinkTypeImportResult {
   host: string;
 }
 
-/** `POST /api/open-artifact.types.unpublish`: `{ id, remote? }` → the site's answer, plus where. The person's. */
+/** `POST /api/open-artifacts.types.unpublish`: `{ id, remote? }` → the site's answer, plus where. The person's. */
 export interface TypesUnpublishResponse extends LinkTypeUnpublishResult {
   remote: string;
   host: string;

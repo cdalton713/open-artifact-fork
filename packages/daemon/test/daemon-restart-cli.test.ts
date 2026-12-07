@@ -1,5 +1,5 @@
 /**
- * `open-artifact daemon restart`: the person's (every connected app and open page reconnects), so it is refused inside
+ * `open-artifacts daemon restart`: the person's (every connected app and open page reconnects), so it is refused inside
  * an agent session before anything is stopped or started. In the person's own terminal it starts a daemon when none
  * runs, and otherwise stops the running one, waits for it to exit and starts another (a new pid).
  */
@@ -12,12 +12,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifact.ts', import.meta.url));
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 /** Runs the command line in a home of its own (and a HOME of its own, so nothing reaches the person's folders). */
 function run(args: string[], home: string, vars: Record<string, string> = {}): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, HOME: join(home, 'user'), OPEN_ARTIFACT_HOME: home, OPEN_ARTIFACT_PORT: '0', ...vars } });
+    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, HOME: join(home, 'user'), OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_PORT: '0', ...vars } });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => (out += chunk));
@@ -36,19 +36,19 @@ function stopDaemonOf(home: string): void {
 }
 
 test('daemon restart is refused inside an agent session, before anything starts', async () => {
-  const home = tempDir('open-artifact-restart-home-');
+  const home = tempDir('open-artifacts-restart-home-');
   const agents: Array<Record<string, string>> = [{ CLAUDECODE: '1' }, { CODEX_THREAD_ID: 't-1' }];
   for (const agent of agents) {
     const refused = await run(['daemon', 'restart'], home, agent);
     assert.notEqual(refused.code, 0);
-    assert.match(refused.err, /Restarting the Open Artifact daemon .*is the person's decision/);
-    assert.match(refused.err, /`open-artifact daemon restart`/);
+    assert.match(refused.err, /Restarting the Open Artifacts daemon .*is the person's decision/);
+    assert.match(refused.err, /`open-artifacts daemon restart`/);
   }
   assert.equal(existsSync(join(home, 'daemon.json')), false, 'no daemon was started');
 });
 
 test('daemon restart in the person\'s terminal: a start when none runs, then a new process', { timeout: 60_000 }, async () => {
-  const home = tempDir('open-artifact-restart-home-');
+  const home = tempDir('open-artifacts-restart-home-');
   try {
     const first = await run(['daemon', 'restart'], home);
     assert.equal(first.code, 0, first.err);
@@ -65,7 +65,7 @@ test('daemon restart in the person\'s terminal: a start when none runs, then a n
     assert.throws(() => process.kill(started.pid, 0), 'the old daemon has exited');
     const now = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')) as { url: string; pid: number };
     assert.equal(now.pid, again.pid);
-    assert.equal(((await (await fetch(`${now.url}/__open-artifact/health`)).json()) as { openArtifact?: number }).openArtifact, 1, 'the new daemon answers');
+    assert.equal(((await (await fetch(`${now.url}/__open-artifacts/health`)).json()) as { openArtifacts?: number }).openArtifacts, 1, 'the new daemon answers');
   } finally {
     stopDaemonOf(home);
   }

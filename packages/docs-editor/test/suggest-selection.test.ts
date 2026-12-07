@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type DocState, applyOps } from '@open-artifact/docs-core';
+import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { pmDocOf } from '../src/editor/binding.ts';
 import { firstPosOf, rangesOf } from '../src/suggest/positions.ts';

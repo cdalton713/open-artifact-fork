@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readStaticDeclaration } from '@open-artifact/protocol';
+import { readStaticDeclaration } from '@openartifactsai/protocol';
 import { parseDeclaration } from '../src/frame/declaration.ts';
 
 const page = (block: string): string => `<!doctype html>\n<script>\n// artifact.json\n${block}\n// the page follows\nboot();\n</script>`;

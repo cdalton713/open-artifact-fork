@@ -8,7 +8,7 @@
  * offers, and how a weight is named.
  */
 
-import { familyList, formatFamilies, type DeckFace } from '@open-artifact/slides-core';
+import { familyList, formatFamilies, type DeckFace } from '@openartifactsai/slides-core';
 
 /** The generic family a face falls back to. */
 export type Generic = 'sans-serif' | 'serif' | 'monospace';

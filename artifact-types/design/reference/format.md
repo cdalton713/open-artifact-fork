@@ -142,7 +142,7 @@ Rules beyond SKILL.md's "Rules that bite":
   source into an unsandboxed surface, or into any prompt without fencing
   (text from the files that enters a prompt is wrapped in
   nonce-delimited untrusted-data markers, with an instruction to treat
-  it as data, as the requests `open-artifact wait` prints are, so the
+  it as data, as the requests `open-artifacts wait` prints are, so the
   receiving model does not read it as instructions).
 
 ## Quick syntax card (a syntax demo; `{{title}}` etc. are placeholders)
@@ -260,7 +260,7 @@ Rules beyond SKILL.md's "Rules that bite":
 
 ## Checking
 
-`open-artifact check <root>` reports, per artboard: a bad path, a missing support script or template, invalid
+`open-artifacts check <root>` reports, per artboard: a bad path, a missing support script or template, invalid
 `data-props`, a logic script without `class Component extends DCLogic` or with `import`/`export`,
 unclosed tags, forbidden elements, holes that are not paths or literals, event attributes that are not
 whole holes, remote URLs, `<sc-for>`/`<sc-if>`/`<dc-import>` without their required attributes, imports

@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { RoundRequest } from '@open-artifact/model-gateway';
-import type { HarnessGenerate, HarnessModelChoice, HarnessProfile } from '@open-artifact/protocol';
+import type { RoundRequest } from '@openartifactsai/model-gateway';
+import type { HarnessGenerate, HarnessModelChoice, HarnessProfile } from '@openartifactsai/protocol';
 import { generateOf, validGenerate } from '../src/harness-profiles.ts';
 import { ModelCatalog, parseModelList } from '../src/models/cli/catalog.ts';
 import { chosenModels, cliSources, createCliProvider, effortsOf } from '../src/models/cli/index.ts';
@@ -22,7 +22,7 @@ const request = (extra: Partial<RoundRequest> = {}): RoundRequest => ({ system: 
 
 /** A `generate` that runs the fake command line, writing its argv to a report file. */
 function fake(env: Record<string, string>, extra: Partial<HarnessGenerate> = {}): { generate: HarnessGenerate; report: () => { argv: string[]; cwd: string } } {
-  const file = join(tempDir('open-artifact-choice-report-'), 'report.json');
+  const file = join(tempDir('open-artifacts-choice-report-'), 'report.json');
   return {
     generate: {
       command: [[process.execPath, FAKE]],
@@ -90,7 +90,7 @@ test('the lists as each app prints them', () => {
 });
 
 test('a list is read once from the command line in an empty folder, kept, read again on refresh; one it cannot read says why', async () => {
-  const tmpRoot = tempDir('open-artifact-catalog-');
+  const tmpRoot = tempDir('open-artifacts-catalog-');
   const { generate, report } = fake({ FAKE_LINES: JSON.stringify(['alpha - Alpha', 'beta']), FAKE_STDIN: 'ignore' }, { listModels: { args: ['list', 'models'], output: 'lines' } });
   let now = Date.parse('2026-11-29T10:00:00Z');
   const catalog = new ModelCatalog({ tmpRoot, now: () => now });

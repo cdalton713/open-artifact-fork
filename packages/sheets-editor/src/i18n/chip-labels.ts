@@ -1,4 +1,4 @@
-import type { Color } from '@open-artifact/sheets-core';
+import type { Color } from '@openartifactsai/sheets-core';
 import type { DropdownCellsRefused, DropdownOptionRemovedDone, DropdownOptionsAddedDone } from '../state/initial-state.ts';
 import { translateMessage, withBaseMessageLocale } from './messages.ts';
 import { dropdownPaneMessages, cellColorName } from './format-labels.ts';

@@ -4,7 +4,7 @@
  * on the text's width or that room when it comes within a few pixels of either. Let go, every column keeps its new
  * width, in one change. Shown for a table of its own with two columns or more, set at the left; only writers see it.
  */
-import { Tip } from '@open-artifact/editor-kit/react';
+import { Tip } from '@openartifactsai/editor-kit/react';
 import { MoveHorizontal } from 'lucide-react';
 import type { Node as PMNode } from 'prosemirror-model';
 import { TableMap } from 'prosemirror-tables';

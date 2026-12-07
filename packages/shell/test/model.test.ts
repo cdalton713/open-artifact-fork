@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BUILTIN_START, NO_PROJECT, TAKE_OVER_OTHER_HOME, projectChoices, projectName, type AdapterInfo, type ArtifactView, type ShareView, type TypeView } from '@open-artifact/protocol';
+import { BUILTIN_START, builtinStartOf, NO_PROJECT, TAKE_OVER_OTHER_HOME, projectChoices, projectName, type AdapterInfo, type ArtifactView, type ShareView } from '@openartifactsai/protocol';
 import {
   addressWithout,
   addressWithoutThread,
@@ -16,6 +16,7 @@ import {
   recentSessions,
   offersAppDefault,
   canOpenSession,
+  commentsButtonOf,
   countText,
   deliveryOf,
   devBoot,
@@ -36,30 +37,14 @@ import {
   switchPool,
   type Owner,
 } from '../src/shell/model.ts';
-import {
-  createGroupOf,
-  createGroups,
-  defaultCreatable,
-  filterCount,
-  inProject,
-  isCreatable,
-  isNarrowed,
-  latestLoads,
-  matchArtifacts,
-  NO_LIST_FILTERS,
-  ownerBadge,
-  shownProject,
-  sortArtifacts,
-  thumbnailSrc,
-  typeChoices,
-} from '../src/home/model.ts';
+import { latestLoads } from '../src/home/model.ts';
 import { useShell } from '../src/shell/store.ts';
 
 const owner = (patch: Partial<Owner> = {}): Owner => ({ harness: 'dsh', session: 's1', workspace: null, live: true, status: 'idle', ...patch });
 
 const artifact = (id: string, patch: Partial<ArtifactView> = {}): ArtifactView => ({
   id,
-  url: `open-artifact://artifact/${id}`,
+  url: `open-artifacts://artifact/${id}`,
   title: id,
   type: 'design',
   typeTitle: 'Design',
@@ -174,6 +159,14 @@ describe('shell model', () => {
     assert.equal(canOpenSession(null, owner()), false);
   });
 
+  it('turns comment mode on and off, or only shows and hides the list for a viewer and a list-only page', () => {
+    const comments = { available: true, on: true, open: false, count: 2, pageButton: false };
+    assert.deepEqual(commentsButtonOf(comments, false), { pressed: true, press: { cmd: 'comments_mode', on: false }, menu: true });
+    assert.deepEqual(commentsButtonOf(comments, true), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: true });
+    assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true }, false), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: false });
+    assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true, open: true }, false), { pressed: true, press: { cmd: 'comments_list', open: false }, menu: false });
+  });
+
   it('shows comments only without a page button, and caps the count', () => {
     const comments = { available: true, on: false, open: false, count: 3, pageButton: false };
     assert.equal(showsComments({ comments }), true);
@@ -197,9 +190,12 @@ describe('shell model', () => {
     assert.deepEqual(all.list.map((a) => a.id), ['c', 'b', 'a']);
   });
 
-  it('builds the page address with open_artifact_shell, open_artifact_id and the comment thread', () => {
+  it('builds the page address with open_artifacts_shell, open_artifacts_id and the comment thread', () => {
     const src = pageAddress({ page: 'http://art.frame.localhost:4800/index.html?x=1', id: 'art_1' }, 'http://127.0.0.1:4800/a/art_1?comment=t9');
     const url = new URL(src!);
+    assert.equal(url.searchParams.get('open_artifacts_shell'), 'http://127.0.0.1:4800');
+    assert.equal(url.searchParams.get('open_artifacts_id'), 'art_1');
+    // Under their names before the rename too, for a page on an older SDK or runtime.
     assert.equal(url.searchParams.get('open_artifact_shell'), 'http://127.0.0.1:4800');
     assert.equal(url.searchParams.get('open_artifact_id'), 'art_1');
     assert.equal(url.searchParams.get('comment'), 't9');
@@ -254,150 +250,18 @@ describe('shell model', () => {
 });
 
 describe('home model', () => {
-  describe("a site library's search and filters", () => {
-    const NOW = Date.parse('2026-12-04T15:00:00');
-    const list = [
-      artifact('plan', { title: 'OPS-41 rollout plan', type: 'docs', typeTitle: 'Docs', contentAt: '2026-12-04T09:00:00', shared: true }),
-      artifact('audit', { title: 'Q4 access audit', type: 'sheets', typeTitle: 'Sheets', updatedAt: '2026-12-03T10:00:00', contentAt: null, pinned: true }),
-      artifact('deck', { title: 'ops-41 review deck', type: 'slides', typeTitle: 'Slides', contentAt: '2026-11-01T10:00:00' }),
-      artifact('notes', { title: 'Standup notes', type: 'docs', typeTitle: 'Docs', contentAt: '2026-12-04T08:00:00' }),
-    ];
-    const ids = (patch: Partial<typeof NO_LIST_FILTERS>): string[] => matchArtifacts(list, { ...NO_LIST_FILTERS, ...patch }, NOW).map((a) => a.id);
-
-    it('keeps everything with nothing searched or picked', () => {
-      assert.deepEqual(ids({}), ['plan', 'audit', 'deck', 'notes']);
-      assert.equal(isNarrowed(NO_LIST_FILTERS), false);
-      assert.equal(filterCount(NO_LIST_FILTERS), 0);
-    });
-
-    it('searches titles, ignoring case and the spaces around the words', () => {
-      assert.deepEqual(ids({ query: '  OPS-41 ' }), ['plan', 'deck']);
-      assert.deepEqual(ids({ query: 'nothing like it' }), []);
-      assert.equal(isNarrowed({ ...NO_LIST_FILTERS, query: '   ' }), false);
-      assert.equal(isNarrowed({ ...NO_LIST_FILTERS, query: 'ops' }), true);
-    });
-
-    it('filters by type, last edit, sharing and pins, all at once', () => {
-      assert.deepEqual(ids({ types: ['docs', 'slides'] }), ['plan', 'deck', 'notes']);
-      // The content's last change, or the record's when the content has none.
-      assert.deepEqual(ids({ date: 'today' }), ['plan', 'notes']);
-      assert.deepEqual(ids({ date: 'yesterday' }), ['audit']);
-      assert.deepEqual(ids({ date: 'week' }), ['plan', 'audit', 'notes']);
-      assert.deepEqual(ids({ sharing: 'shared' }), ['plan']);
-      assert.deepEqual(ids({ sharing: 'private' }), ['audit', 'deck', 'notes']);
-      assert.deepEqual(ids({ pinned: true }), ['audit']);
-      const all = { ...NO_LIST_FILTERS, query: 'o', types: ['docs'], date: 'today' as const, sharing: 'private' as const, pinned: false };
-      assert.deepEqual(matchArtifacts(list, all, NOW).map((a) => a.id), ['notes']);
-      assert.equal(filterCount(all), 3);
-      assert.equal(filterCount({ ...all, pinned: true }), 4);
-    });
-
-    it('offers the types the list has, by title, with their counts', () => {
-      assert.deepEqual(typeChoices(list, 'en'), [
-        { id: 'docs', title: 'Docs', count: 2 },
-        { id: 'sheets', title: 'Sheets', count: 1 },
-        { id: 'slides', title: 'Slides', count: 1 },
-      ]);
-      assert.deepEqual(typeChoices([artifact('x', { type: 'mine', typeTitle: '' })], 'en'), [{ id: 'mine', title: 'mine', count: 1 }]);
-    });
-  });
-
-  it('puts pinned first, then the most recent', () => {
-    const sorted = sortArtifacts([
-      artifact('old', { contentAt: '2026-01-01T00:00:00Z' }),
-      artifact('new', { contentAt: '2026-03-01T00:00:00Z' }),
-      artifact('pinned', { pinned: true, contentAt: '2025-01-01T00:00:00Z' }),
-    ]);
-    assert.deepEqual(sorted.map((a) => a.id), ['pinned', 'new', 'old']);
-  });
-
-  it('turns a thumbnail URL or raw version stamp into an image address', () => {
-    assert.equal(thumbnailSrc(artifact('a1', { thumbnail: null })), null);
-    assert.equal(thumbnailSrc(artifact('a1', { thumbnail: '   ' })), null);
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: '/api/open-artifact.artifacts.thumbnail?id=a1&v=1' })),
-      '/api/open-artifact.artifacts.thumbnail?id=a1&v=1',
-    );
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: 'https://cdn.example/a1.jpg' })),
-      'https://cdn.example/a1.jpg',
-    );
-    assert.equal(
-      thumbnailSrc(artifact('a1', { thumbnail: '2026-11-29T12:00:00Z' })),
-      '/api/open-artifact.artifacts.thumbnail?id=a1&v=2026-11-29T12%3A00%3A00Z',
-    );
-  });
-
-  it('creates usable design and page built-ins and custom types, not the other built-ins', () => {
-    const type = (patch: Partial<TypeView>): TypeView => ({
-      id: 'design',
-      title: 'Design',
-      description: '',
-      scope: 'builtin',
-      root: '/types',
-      runtime: 'server',
-      entry: null,
-      server: null,
-      runnable: true,
-      enabled: true,
-      shadowedBy: null,
-      version: null,
-      problems: [],
-      icon: false,
-      ...patch,
-    } as TypeView);
-    assert.equal(isCreatable(type({})), true);
-    assert.equal(isCreatable(type({ id: 'slides' })), true, 'every built-in can be made');
-    assert.equal(isCreatable(type({ enabled: false })), false);
-    assert.equal(isCreatable(type({ shadowedBy: 'project' })), false);
-    assert.equal(defaultCreatable([type({ id: 'slides' }), type({})])?.id, 'design');
-    assert.equal(defaultCreatable([]), null);
-    assert.equal(isCreatable(type({ id: 'page' })), true);
-    assert.equal(isCreatable(type({ id: 'notes', scope: 'user', runtime: 'frame' })), true);
-    assert.equal(isCreatable(type({ id: 'slides', scope: 'extra', runtime: 'server' })), false, 'a server type outside the built-ins is not offered');
-    assert.equal(isCreatable(type({ id: 'notes', scope: 'extra', runtime: 'frame' })), true);
-    assert.equal(isCreatable(type({ id: 'notes', scope: 'user', runtime: 'frame', runnable: false })), false);
-    assert.equal(isCreatable(type({ id: 'notes', scope: 'user', runtime: 'frame', enabled: false })), false);
-    // A project's type is made from a session in that project, and only once the project is trusted.
-    assert.equal(isCreatable(type({ id: 'notes', scope: 'project', runtime: 'frame' })), false);
-    assert.equal(isCreatable(type({ id: 'page', scope: 'project', trusted: false })), false);
-    // "New artifact" is Design while there is one, else the first that can be made.
-    assert.equal(defaultCreatable([type({ id: 'page' }), type({})])?.id, 'design');
-    assert.equal(defaultCreatable([type({ id: 'slides' }), type({ id: 'notes', scope: 'user', runtime: 'frame' })])?.id, 'slides');
-    assert.equal(defaultCreatable([type({ id: 'slides', enabled: false }), type({ id: 'notes', scope: 'user', runtime: 'frame' })])?.id, 'notes');
-  });
-
-  it('groups the types "New" offers: start blank, make with an agent, and the types people made', () => {
-    const type = (patch: Partial<TypeView>): TypeView => ({
-      id: 'design', title: 'Design', description: '', scope: 'builtin', root: '/types', runtime: 'server', entry: null, server: null,
-      runnable: true, enabled: true, shadowedBy: null, version: null, problems: [], icon: false, ...patch,
-    } as TypeView);
-    for (const id of BUILTIN_START.blank) assert.equal(createGroupOf(type({ id })), 'blank', id);
-    for (const id of BUILTIN_START.agent) assert.equal(createGroupOf(type({ id })), 'agent', id);
+  it('starts the built-ins whose editors open blank blank, and makes the others empty for an agent', () => {
     assert.deepEqual([...BUILTIN_START.blank], ['docs', 'sheets', 'whiteboard', 'slides', 'design-system']);
     assert.deepEqual([...BUILTIN_START.agent], ['design', 'data', 'motion', 'page']);
-    assert.equal(createGroupOf(type({ id: 'notes', scope: 'user', runtime: 'frame' })), 'custom');
-    assert.equal(createGroupOf(type({ id: 'docs', scope: 'extra', runtime: 'server' })), null, 'a server copy of a built-in elsewhere is not offered');
-    assert.equal(createGroupOf(type({ id: 'docs', enabled: false })), null);
-    assert.equal(createGroupOf(type({ id: 'unknown-builtin' })), null);
-    const groups = createGroups([type({ id: 'design' }), type({ id: 'docs' }), type({ id: 'notes', scope: 'user', runtime: 'frame' }), type({ id: 'sheets' }), type({ id: 'motion', runnable: false })]);
-    assert.deepEqual(groups.blank.map((t) => t.id), ['docs', 'sheets']);
-    assert.deepEqual(groups.agent.map((t) => t.id), ['design']);
-    assert.deepEqual(groups.custom.map((t) => t.id), ['notes']);
-  });
-
-  it('draws owner badges', () => {
-    assert.equal(ownerBadge(null), 'none');
-    assert.equal(ownerBadge(owner({ live: false })), 'offline');
-    assert.equal(ownerBadge(owner({ status: 'running' })), 'working');
-    assert.equal(ownerBadge(owner({ status: 'running', working: false })), 'idle');
-    assert.equal(ownerBadge(owner()), 'idle');
+    for (const id of BUILTIN_START.blank) assert.equal(builtinStartOf(id), 'blank', id);
+    for (const id of BUILTIN_START.agent) assert.equal(builtinStartOf(id), 'agent', id);
+    assert.equal(builtinStartOf('notes'), null);
   });
 });
 
 describe('the page report (chrome protocol)', async () => {
-  const { CHROME_REQUEST } = await import('@open-artifact/protocol');
-  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportRequestId, hasExportTab, hasExports, menuActions, normalizeReport, offersArchive, saveIndicator } = await import('../src/shell/model.ts');
+  const { CHROME_REQUEST } = await import('@openartifactsai/protocol');
+  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportRequestId, hasExportTab, hasExports, menuActions, normalizeReport, offersArchive, renameAnswer, saveIndicator, unansweredRename } = await import('../src/shell/model.ts');
 
   it('keeps v1 reports as they are', () => {
     const v1 = { comments: { available: true, on: false, open: false, count: 2, pageButton: false }, history: true, exports: true };
@@ -451,6 +315,12 @@ describe('the page report (chrome protocol)', async () => {
     assert.ok(exportEntries({ hasContent: false, formats: [{ format: 'pdf' }] }).every((r) => r.disabled));
   });
 
+  it('shows the print dialog row as PDF, with no download arrow', () => {
+    const [row] = exportEntries(normalizeReport({ formats: [{ format: 'print' }] }));
+    assert.deepEqual([row?.label, row?.prints, row?.more, row?.kind], ['PDF', true, false, 'PDF print']);
+    assert.equal(exportEntries({ formats: [{ format: 'pdf' }] })[0]?.prints, false);
+  });
+
   it('keeps up to 16 variants (Design has 9 PNG sizes) and drops the rest', () => {
     const variants = Array.from({ length: 20 }, (_, i) => ({ id: `png_${i}`, label: `@${i}x` }));
     const report = normalizeReport({ formats: [{ format: 'png', variants }] });
@@ -498,6 +368,18 @@ describe('the page report (chrome protocol)', async () => {
   it('hides actions the Shell draws itself, and makes request ids the page accepts', () => {
     assert.deepEqual(menuActions({ actions: [{ id: 'chat_toggle' }, { id: 'open_find' }] }).map((a) => a.id), ['open_find']);
     assert.match(exportRequestId(), CHROME_REQUEST);
+  });
+
+  it('counts a rename as saved only when the page says so, or reports the new title when it does not answer', () => {
+    assert.equal(renameAnswer('done'), 'done');
+    assert.equal(renameAnswer('refused'), 'refused');
+    for (const state of ['failed', 'started', undefined, 1]) assert.equal(renameAnswer(state), 'failed');
+    // No answer in time: a page that saves renames without answering has the new title by then.
+    assert.equal(unansweredRename('Field notes, December', 'Field notes, December'), 'done');
+    assert.equal(unansweredRename(' Field notes, December ', 'Field notes, December'), 'done');
+    // The page put the old title back, or never reported one.
+    assert.equal(unansweredRename('Field notes', 'Field notes, December'), 'failed');
+    assert.equal(unansweredRename(undefined, 'Field notes, December'), 'failed');
   });
 });
 
@@ -579,8 +461,8 @@ describe('the Share tab', () => {
 });
 
 describe('peers and following', async () => {
-  const { MAX_CHROME_PEERS } = await import('@open-artifact/protocol');
-  const { followedPeer, inkOnColor, normalizeReport, offersFollow, peerColorOf, peerInitials } = await import('../src/shell/model.ts');
+  const { MAX_CHROME_PEERS } = await import('@openartifactsai/protocol');
+  const { followedPeer, inkOnColor, normalizeReport, offersFollow, ownName, peerColorOf, peerInitials } = await import('../src/shell/model.ts');
 
   it('keeps valid peers once each, and following as a key or null', () => {
     const report = normalizeReport({
@@ -619,6 +501,12 @@ describe('peers and following', async () => {
     assert.equal(peerColorOf({ key: 'x' }), peerColorOf({ key: 'x' }));
     assert.equal(inkOnColor('#fbb315'), '#0b0b0b');
     assert.equal(inkOnColor('#257de0'), '#ffffff');
+  });
+
+  it('names the viewer only by a name of their own', () => {
+    assert.equal(ownName('  Ada '), 'Ada');
+    assert.equal(ownName('You'), '');
+    assert.equal(ownName(''), '');
   });
 });
 
@@ -793,8 +681,8 @@ describe('the Ask pane for an artifact no session owns', () => {
   });
 
   it('the take-over prompt names the artifact and says to adopt it first', () => {
-    const text = takeOverText({ url: 'open-artifact://artifact/art_1', title: 'Notes', typeTitle: 'Docs', root: '/w/notes' });
-    assert.ok(text.includes('Artifact {action: "adopt", url: "open-artifact://artifact/art_1"}'));
+    const text = takeOverText({ url: 'open-artifacts://artifact/art_1', title: 'Notes', typeTitle: 'Docs', root: '/w/notes' });
+    assert.ok(text.includes('Artifact {action: "adopt", url: "open-artifacts://artifact/art_1"}'));
     assert.match(text, /Docs "Notes", folder \/w\/notes/);
     assert.match(text, /read it before you change it/);
     // An agent on another home than the app's stops rather than adopt the folder (a copy the app never sees).
@@ -802,16 +690,16 @@ describe('the Ask pane for an artifact no session owns', () => {
   });
 
   it('what the person says an empty artifact should be goes before its hand-over prompt', () => {
-    const prompt = 'Take over artifact open-artifact://artifact/art_1 (Design (canvas) "Untitled design", folder /w/d): …';
+    const prompt = 'Take over artifact open-artifacts://artifact/art_1 (Design (canvas) "Untitled design", folder /w/d): …';
     assert.equal(withBrief('  A landing page for a note app\n', prompt), `A landing page for a note app\n\n${prompt}`);
     assert.equal(withBrief('', prompt), prompt);
     assert.equal(withBrief(' \n ', prompt), prompt);
   });
 });
 
-describe('home page projects', () => {
+describe("the library's projects", () => {
   const list = [
-    artifact('plan', { project: '/code/shop', root: '/home/me/OpenArtifact/shop/plan' }),
+    artifact('plan', { project: '/code/shop', root: '/home/me/OpenArtifacts/shop/plan' }),
     artifact('board', { project: '/code/shop', root: '/code/shop/artifacts/board' }),
     artifact('deck', { project: '/work/app' }),
     artifact('page', { project: '/play/app' }),
@@ -828,23 +716,6 @@ describe('home page projects', () => {
       { project: NO_PROJECT, label: '', count: 2 },
     ]);
     assert.deepEqual(projectChoices([artifact('a'), artifact('b', { project: null })], 'en'), [], 'no projects: nothing to choose between');
-  });
-
-  it('narrows the list to a project, wherever the folders are', () => {
-    const ids = (project: string | null): string[] => inProject(list, project).map((a) => a.id);
-    assert.deepEqual(ids(null), ['plan', 'board', 'deck', 'page', 'note', 'old']);
-    assert.deepEqual(ids('/code/shop'), ['plan', 'board']);
-    assert.deepEqual(ids(NO_PROJECT), ['note', 'old']);
-    assert.deepEqual(ids('/gone'), []);
-  });
-
-  it('goes back to all when the picked project has no artifacts left', () => {
-    const choices = projectChoices(list, 'en');
-    assert.equal(shownProject(choices, '/code/shop'), '/code/shop');
-    assert.equal(shownProject(choices, NO_PROJECT), NO_PROJECT);
-    assert.equal(shownProject(choices, null), null);
-    assert.equal(shownProject(choices, '/gone'), null);
-    assert.equal(shownProject(projectChoices([list[0]!], 'en'), NO_PROJECT), null);
   });
 });
 

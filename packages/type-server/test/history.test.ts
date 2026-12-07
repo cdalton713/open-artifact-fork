@@ -10,7 +10,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
-import type { HistoryFileDiff, HistoryListing, HistoryRestoreResult } from '@open-artifact/runtime/capabilities';
+import type { HistoryFileDiff, HistoryListing, HistoryRestoreResult } from '@openartifactsai/runtime/capabilities';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, undoes } from '../src/history.ts';
 import { createTypeServer, main, sha256, type TypeServer } from '../src/index.ts';
 
@@ -87,7 +87,7 @@ async function cli(argv: string[]): Promise<{ code: number; out: string }> {
 describe('History store', () => {
   let dir: string;
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-history-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-history-'));
   });
   after(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -275,7 +275,7 @@ describe('History on the type server', () => {
   const list = async (page: string): Promise<HistoryListing> => (await (await fetch(new URL('_api/history', page))).json()) as HistoryListing;
 
   before(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'open-artifact-history-server-'));
+    dir = await mkdtemp(join(tmpdir(), 'open-artifacts-history-server-'));
     const assets = join(dir, 'assets');
     for (const type of ['design', 'whiteboard']) {
       await mkdir(join(assets, 'editors', type), { recursive: true });

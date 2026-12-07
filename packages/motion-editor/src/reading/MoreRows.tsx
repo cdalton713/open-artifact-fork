@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { MenuCheckboxItem, MenuItem } from '@open-artifact/ui';
+import { MenuCheckboxItem, MenuItem } from '@openartifactsai/ui';
 import { useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
 import { setDescribeAloud, useDescribeAloud } from './describe-aloud.ts';

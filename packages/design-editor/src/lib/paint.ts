@@ -3,8 +3,8 @@
  * swapping fill with stroke (⇧X) on boxes, shapes and shape notes.
  */
 
-import { attributeValue, parseStyle, styleMap, type HtmlElement, type StylePatch } from '@open-artifact/dc';
-import type { CanvasNote, NoteCss } from '@open-artifact/design-core';
+import { attributeValue, parseStyle, styleMap, type HtmlElement, type StylePatch } from '@openartifactsai/dc';
+import type { CanvasNote, NoteCss } from '@openartifactsai/design-core';
 import { hasCssBorder } from './note-look.ts';
 import { readAlignment, splitShorthand } from './border-align.ts';
 

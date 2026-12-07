@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FilmSeconds, PlaySeconds, ScoreData } from '@open-artifact/motion-core';
+import type { FilmSeconds, PlaySeconds, ScoreData } from '@openartifactsai/motion-core';
 import { hiddenScenes, pickedEntrance, playedScore, sceneClock, type NaturalPart } from '../src/runtime/recut.ts';
 
 const film = (x: number): FilmSeconds => x as FilmSeconds;

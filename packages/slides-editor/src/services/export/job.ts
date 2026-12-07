@@ -3,7 +3,7 @@
  * the capture context, the notes collector and progress reporting.
  */
 
-import { videoThumbnailUrl, type ImageNode, type Slide, type SlideNode } from '@open-artifact/slides-core';
+import { videoThumbnailUrl, type ImageNode, type Slide, type SlideNode } from '@openartifactsai/slides-core';
 import type { CaptureContext } from '../capture.ts';
 import type { ExportNotes } from './notes.ts';
 

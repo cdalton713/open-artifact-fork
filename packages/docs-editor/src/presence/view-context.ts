@@ -1,4 +1,4 @@
-import type { RoomCapability } from '@open-artifact/runtime';
+import type { RoomCapability } from '@openartifactsai/runtime';
 import type { EditorState } from 'prosemirror-state';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs, useDocs } from '../app/store.ts';

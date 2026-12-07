@@ -4,8 +4,8 @@
  */
 
 import { create } from 'zustand';
-import { clampZoom } from '@open-artifact/canvas-engine/camera';
-import type { NodePath, ShapeKind, StyleMap } from '@open-artifact/slides-core';
+import { clampZoom } from '@openartifactsai/canvas-engine/camera';
+import type { NodePath, ShapeKind, StyleMap } from '@openartifactsai/slides-core';
 import { railFits } from '../lib/narrow.ts';
 import { readNotesChoice, writeNotesChoice, type PresentMode } from '../lib/present-start.ts';
 
@@ -111,7 +111,7 @@ interface ViewState {
   setDropGap(gap: number | null): void;
 }
 
-const PREFS_KEY = 'open-artifact-slides:view';
+const PREFS_KEY = 'open-artifacts-slides:view';
 
 /** Panel preferences remembered across visits. */
 function readPrefs(): Partial<Pick<ViewState, 'showRail' | 'showProperties' | 'showNotes'>> {
@@ -133,7 +133,7 @@ function writePrefs(state: Pick<ViewState, 'showRail' | 'showProperties' | 'show
 
 const prefs = typeof window === 'undefined' ? {} : readPrefs();
 
-const NOTES_KEY = 'open-artifact.slides.speakerNotes';
+const NOTES_KEY = 'open-artifacts.slides.speakerNotes';
 
 function readPresentNotes(): boolean {
   try {

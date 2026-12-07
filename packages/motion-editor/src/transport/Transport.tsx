@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Maximize2, Minimize2, Pause, Play, Repeat, RotateCcw } from 'lucide-react';
-import { ChromeDivider, ToolButton } from '@open-artifact/editor-kit/react';
+import { ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
 import { restart, setLoop, togglePlay } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { useFloatingTools } from '../timeline/strip-fit.ts';

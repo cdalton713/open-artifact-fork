@@ -4,14 +4,14 @@
  * it holds that stays as it is. The write is one all-or-nothing db write, recorded in the version history like any agent's edit, so it can be restored. A folder
  * that holds films in its subfolders (and no `db/` of its own) has each of them upgraded in turn.
  *
- * The plan is `planFilmUpgrade` (`@open-artifact/motion-core`): it reads the film's text and runs none of its code.
+ * The plan is `planFilmUpgrade` (`@openartifactsai/motion-core`): it reads the film's text and runs none of its code.
  */
 
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { planFilmUpgrade, type UpgradeNote } from '@open-artifact/motion-core';
-import { DbStore } from '@open-artifact/server-sdk/db';
+import { planFilmUpgrade, type UpgradeNote } from '@openartifactsai/motion-core';
+import { DbStore } from '@openartifactsai/server-sdk/db';
 import { readDbFiles } from './db-host.ts';
 import { catchUpHistory } from './history-host.ts';
 import { History } from './history.ts';

@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DownloadsCapability } from '@open-artifact/runtime';
+import type { DownloadsCapability } from '@openartifactsai/runtime';
 import { assertMayExport } from '../src/downloads.ts';
 
 describe('assertMayExport', () => {

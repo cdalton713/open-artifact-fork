@@ -10,8 +10,8 @@
  * Platform neutral: SQL in the SQLite/Postgres common subset over a {@link SqlDriver}.
  */
 
-import type { PluginKv } from '@open-artifact/host-plugin';
-import { checkKvKey, encodeKvValue, KV_LIMITS, kvExpiry, kvFull, kvListLimit } from '@open-artifact/host-plugin/contract';
+import type { PluginKv } from '@openartifactsai/host-plugin';
+import { checkKvKey, encodeKvValue, KV_LIMITS, kvExpiry, kvFull, kvListLimit } from '@openartifactsai/host-plugin/contract';
 import type { SqlDriver } from '../types.ts';
 
 interface KvRow {
@@ -92,4 +92,21 @@ export async function purgeExpiredPluginKv(driver: SqlDriver, now: Date = new Da
 /** Deletes everything a plugin stored (`plugin remove --forget`); returns how many entries. */
 export async function deletePluginKv(driver: SqlDriver, pluginId: string): Promise<number> {
   return (await driver.run('DELETE FROM plugin_kv WHERE plugin_id = ?', [pluginId])).changes;
+}
+
+/**
+ * The `plugin_id` of the host's own single-use marks in `plugin_kv` ({@link useOnce}). A plugin's id cannot hold `:`,
+ * so no plugin ever reads or counts them.
+ */
+export const HOST_ONCE_SCOPE = 'host:once';
+
+/**
+ * Marks `key` as used until `expiresAt` (ISO) and answers whether this was its first use: one insert that does nothing
+ * when the key is there already, so two requests racing with the same key cannot both win. Used for a plugin's sign-in
+ * `state` (`auth/routes.ts`): the mark lasts as long as the flow cookie could, and the host's upkeep deletes it after
+ * ({@link purgeExpiredPluginKv}).
+ */
+export async function useOnce(driver: SqlDriver, key: string, expiresAt: string): Promise<boolean> {
+  const inserted = await driver.run('INSERT INTO plugin_kv (plugin_id, key, value, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT (plugin_id, key) DO NOTHING', [HOST_ONCE_SCOPE, key, 'true', expiresAt]);
+  return inserted.changes > 0;
 }

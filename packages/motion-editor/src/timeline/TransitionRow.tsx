@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { ENTER_CHOICES, TIMELINE_SETTINGS } from '@open-artifact/motion-core';
-import { Menu, MenuCheckboxItem } from '@open-artifact/ui';
+import { ENTER_CHOICES, TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
+import { Menu, MenuCheckboxItem } from '@openartifactsai/ui';
 import { sceneEntrance, setSceneEnter } from '../recut/actions.ts';
 import * as recutWords from '../recut/words.ts';
 import { useFilm } from '../stores/film.ts';

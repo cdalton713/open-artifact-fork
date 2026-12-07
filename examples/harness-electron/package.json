@@ -1,8 +1,8 @@
 {
-  "name": "open-artifact-harness-electron-example",
+  "name": "open-artifacts-harness-electron-example",
   "private": true,
   "type": "module",
-  "description": "An Electron agent app on @open-artifact/harness-kit: a chat column and the artifact's page in a top-level view.",
+  "description": "An Electron agent app on @openartifactsai/harness-kit: a chat column and the artifact's page in a top-level view.",
   "main": "out/main.mjs",
   "scripts": {
     "build": "node build.mjs",

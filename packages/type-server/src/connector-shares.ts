@@ -21,7 +21,7 @@ import {
   isPlainObject,
   parseParameters,
   type UnknownRecord,
-} from '@open-artifact/data-core';
+} from '@openartifactsai/data-core';
 import type {
   ConnectorShareHolder,
   DataShareResponse,
@@ -29,7 +29,7 @@ import type {
   SharedCallAnswer,
   SharedCallRequest,
   SharedConnectorCall,
-} from '@open-artifact/runtime/http-api';
+} from '@openartifactsai/runtime/http-api';
 
 /** The shortest time a shared answer is reused, whatever the page asks. */
 export const SHARED_RESULT_FLOOR_MS = 5 * 60_000;

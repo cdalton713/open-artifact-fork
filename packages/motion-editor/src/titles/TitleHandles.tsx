@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
-import { cn } from '@open-artifact/ui';
-import { keepTitleInFrame, snapToMiddle, type HandTitle } from '@open-artifact/motion-core';
-import type { TitleBox } from '@open-artifact/motion-stage';
+import { cn } from '@openartifactsai/ui';
+import { keepTitleInFrame, snapToMiddle, type HandTitle } from '@openartifactsai/motion-core';
+import type { TitleBox } from '@openartifactsai/motion-stage';
 import { useComments } from '../comments/comments.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { usePlayback } from '../stores/playback.ts';

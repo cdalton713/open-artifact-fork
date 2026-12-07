@@ -1,5 +1,5 @@
-import { MAX_CLIP_CAPTION_CHARS, MAX_CLIP_CAPTIONS, MAX_SOUNDING_CLIPS, clipSpeed, filmSeconds, heardAtSpeed, playSeconds } from '@open-artifact/motion-core';
-import type { ClipSoundUse, FilmSeconds } from '@open-artifact/motion-core';
+import { MAX_CLIP_CAPTION_CHARS, MAX_CLIP_CAPTIONS, MAX_SOUNDING_CLIPS, clipSpeed, filmSeconds, heardAtSpeed, playSeconds } from '@openartifactsai/motion-core';
+import type { ClipSoundUse, FilmSeconds } from '@openartifactsai/motion-core';
 import { film } from './film.ts';
 import type { SceneClock } from './recut.ts';
 import type { VideoClock } from './video-sync.ts';

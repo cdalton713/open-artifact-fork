@@ -1,0 +1,1 @@
+{ "name": "omp-plugins", "dependencies": { "omp-open-artifacts": "^0.24.0" } }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { CanvasNote } from '@open-artifact/design-core';
+import type { CanvasNote } from '@openartifactsai/design-core';
 import { clockTime, coverName, heightForVideo, MEDIA_MESSAGES, scrubRefusal, UPLOADED_VIDEO, videoName, videoSettingPatch } from '../src/lib/video-settings.ts';
 
 const video: CanvasNote = { kind: 'image', x: 0, y: 0, w: 320, h: 180, src: '/_blob/c', video: '/_blob/v' };
