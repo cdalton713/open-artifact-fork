@@ -59,3 +59,17 @@ test('each state as the pane shows it; nothing named, nothing changes', () => {
   assert.equal(sentAfterRequests(list, [{ id: 'other', state: 'done' }]), list);
   assert.equal(sentAfterRequests(list, [{ id: 'ask_1', state: 'waiting' }]), list, 'the same state: the same list (no store update)');
 });
+
+// Fork: an agent on a site's MCP answers a request (`ArtifactComments answer`); the pane shows the answer under it.
+test('a request the agent answered carries its answer, kept across a reload', () => {
+  const list: SentMessage[] = [
+    { text: 'Add a legend', at: '1', delivery: 'inbox', id: 'ask_1' },
+    { text: 'other', at: '2', delivery: 'inbox', id: 'ask_2' },
+  ];
+  const answered = sentAfterRequests(list, [{ id: 'ask_1', state: 'done', answer: 'Added it under the chart.' }]);
+  assert.deepEqual(answered[0], { text: 'Add a legend', at: '1', delivery: 'delivered', id: 'ask_1', answer: 'Added it under the chart.' });
+  assert.equal(answered[1], list[1], 'a request the host does not name stays as it was');
+  // The same state said again without the answer (an event from before it) keeps the answer.
+  assert.equal(sentAfterRequests(answered, [{ id: 'ask_1', state: 'done' }]), answered);
+  assert.deepEqual(parseSent(JSON.stringify(answered)), answered);
+});

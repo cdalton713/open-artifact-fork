@@ -416,6 +416,14 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE UNIQUE INDEX folders_link_key ON folders (owner_user, link_key)',
     ],
   },
+  {
+    version: 1002,
+    name: 'fork-request-answers',
+    // Fork: the answer an agent on the site's MCP gives a request sent from the Ask pane (`Catalog.answerRequest`),
+    // shown under the request. 1002, not 1001: the fork's first migration (site folders, since replaced by upstream's
+    // folders) took 1001 on sites that ran it, so that number stays used.
+    statements: ['ALTER TABLE request_states ADD COLUMN answer TEXT'],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

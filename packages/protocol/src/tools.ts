@@ -69,7 +69,7 @@ export const ARTIFACT_ACTIONS = ['quickstart', 'list', 'publish', 'read', 'open'
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
-export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait'] as const;
+export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait', 'answer'] as const;
 
 export type ArtifactAction = (typeof ARTIFACT_ACTIONS)[number];
 export type DataAction = (typeof DATA_ACTIONS)[number];
@@ -261,6 +261,10 @@ export interface ArtifactCommentsArgs {
   since?: string | number;
   /** reply: send the same text as your last reply in the thread again. */
   acknowledge_duplicate?: boolean;
+  /** answer (fork, a site's MCP): the request's id, after "Request:" in the message. */
+  request_id?: string;
+  /** answer: `done` (the default) or `failed`. */
+  state?: 'done' | 'failed';
 }
 
 /** Arguments by tool name. */
@@ -489,10 +493,12 @@ const DATA_SCHEMA: ToolInputSchema = {
 const COMMENTS_SCHEMA: ToolInputSchema = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen or wait.' },
+    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen, wait, or answer (a site only).' },
     url: { type: 'string', description: 'The artifact (open-artifacts://artifact/<id>). wait: optional.' },
     thread_id: { type: 'string', description: 'read / reply / resolve / reopen: the full thread ID (after ";thread=" in the message), or a unique prefix of at least three characters.' },
-    text: { type: 'string', description: 'reply: the answer.' },
+    text: { type: 'string', description: 'reply / answer: the answer.' },
+    request_id: { type: 'string', description: 'answer: the request\'s id, after "Request:" in the message.' },
+    state: { type: 'string', enum: ['done', 'failed'], description: 'answer: done (default), or failed when you could not do it.' },
     resolve: { type: 'boolean', description: 'reply: resolve the thread too.' },
     all: { type: 'boolean', description: 'read: resolved threads too.' },
     since: { type: 'string', description: 'read: only threads with a message at or after this time (ISO 8601).' },
@@ -527,7 +533,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
   ArtifactComments:
-    'Comments the person leaves on their artifact\'s page, kept in the artifact\'s own folder on this computer (no outside service). read lists the threads; reply answers one (thread_id is after ";thread=" in the message), with resolve: true when it is done; resolve and reopen change a thread\'s state. A thread sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
+    'Comments the person leaves on their artifact\'s page, kept in the artifact\'s own folder on this computer (no outside service). read lists the threads; reply answers one (thread_id is after ";thread=" in the message), with resolve: true when it is done; resolve and reopen change a thread\'s state. A thread sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only threads sent to you, in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you. On a site (remote MCP), answer {url, request_id, text, state?} answers a request sent from the page\'s Ask pane (its id is after "Request:" in the message) and marks it done, or failed; the person sees the answer under their request.',
 };
 
 /**
@@ -552,7 +558,7 @@ export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
   Artifact: { quickstart: 'read', list: 'read', read: 'read', publish: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
-  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },
+  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write', answer: 'write' },
 };
 
 /** The kind of one tool call (`Artifact {action: "list"}` is `read`); `publish` when the action is left out. */

@@ -307,6 +307,8 @@ export interface ArtifactRequest {
   state: RequestState;
   /** When it was sent (ISO). */
   at: string;
+  /** Fork: the agent's answer to an Ask-pane request, sent over a site's MCP (`ArtifactComments answer`). */
+  answer?: string;
 }
 
 /** The states a request leaves no more ({@link RequestState}). */

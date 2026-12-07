@@ -421,7 +421,7 @@ export type LibraryEvent =
    * Where one request or comment thread sent from an artifact's page stands now (`RequestState`): a page follows what
    * it sent by the id its send answered. `wake/state` says the same per artifact, for pages older than this.
    */
-  | { type: 'request/state'; artifactId: string; id: string; kind: 'request' | 'thread'; state: RequestState }
+  | { type: 'request/state'; artifactId: string; id: string; kind: 'request' | 'thread'; state: RequestState; answer?: string }
   /** What the person selected on an artifact's page changed (throttled); read it with the Harness API's `view.context`. */
   | { type: 'view/context'; id: string; at: string }
   /** An upload to the share service is under way or just ended (at most a few a second); the record changes come as `artifacts/changed`. */

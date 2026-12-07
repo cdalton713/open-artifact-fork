@@ -133,7 +133,7 @@ export function eventRoutes<C extends EventStreamCtx>(router: Router<C>): void {
             if (person) send(`data: ${JSON.stringify({ type: 'folders/changed' } satisfies LibraryEvent)}\n\n`);
           }),
           // Where a request sent from the artifact stands on its owner's computer: the Ask pane follows its own by id.
-          ctx.events.on('request-state', ({ id, request, kind, state }) => offer(id, { type: 'request/state', artifactId: id, id: request, kind, state })),
+          ctx.events.on('request-state', ({ id, request, kind, state, answer }) => offer(id, { type: 'request/state', artifactId: id, id: request, kind, state, ...(answer !== undefined ? { answer } : {}) })),
           // The owner's computer came or went: their artifacts this stream knows change (their `agent`, the Ask pane's
           // words). Said only of artifacts the stream may see, so nobody else learns when someone is online.
           ctx.events.on('agent-changed', ({ userId }) => {
