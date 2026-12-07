@@ -174,17 +174,19 @@ jobs:
           cd apps/desktop
           npm ci
           npm exec -- install-electron
-      # The desktop UI suite (npm test, the app driven over DevTools) runs in full on macOS. It is not steady on
-      # GitHub's Windows runners yet (slow clicks, the runner's 8.3 temp path), so this job checks the types and the
-      # Windows release code here, and the packaged app below.
+      # The desktop tests run the app at its own window size, 1280x820. On the runner's 1024x768 screen Windows makes
+      # the window smaller, and a narrow editor hides what the tests look at (the slide rail under 1024 px).
+      - name: A screen the app's window fits
+        if: env.RELEASE_MODE != 'validate'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Build runtime and check desktop
         if: env.RELEASE_MODE != 'validate'
         run: |
           npm run build
           node scripts/build-skill.mjs
           cd apps/desktop
-          npm run typecheck
-          npm run test:release
+          npm run check
       - name: Package the installer and the ZIP
         if: env.RELEASE_MODE != 'validate'
         working-directory: apps/desktop

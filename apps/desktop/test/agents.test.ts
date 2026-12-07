@@ -353,7 +353,8 @@ describe('Agent plugins', () => {
     for (const [format, shape] of [
       ['vscode', /"servers"[\s\S]*"type": "stdio"/],
       ['toml', /^\[mcp_servers\.open-artifacts\]\ncommand = "/],
-      ['command', /open-artifacts\.mjs'? mcp$/],
+      // Quoted when the path needs it ('…' on macOS, "…" on Windows, where a short 8.3 name such as RUNNER~1 has a ~).
+      ['command', /open-artifacts\.mjs['"]? mcp$/],
     ] as const) {
       assert.equal(await ui.click(`[data-testid=agents-mcp-format] [data-value=${format}]`), true);
       assert.ok(await ui.waitFor(`${js(shape.source)} && new RegExp(${js(shape.source)}, ${js(shape.flags)}).test(document.querySelector('[data-testid=agents-mcp-text]').textContent)`), `${format}: ${await entry()}`);
