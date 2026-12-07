@@ -2042,6 +2042,9 @@ export class Tools {
         if (notSent(thread)) return { url, thread_id: thread.id, changed: false, note: NOT_SENT_NOTE };
         return { url, changed: true, ...(await comments('open-artifacts.comments.resolve', { thread_id: thread.id, reopen: args.action === 'reopen' })) };
       }
+      case 'answer':
+        // Fork: a site's MCP answers an Ask-pane request on the page; here the session answers in its own conversation.
+        throw new OpenArtifactsError('unsupported', 'answer is for a site\'s remote MCP. On this computer, answer the request in your conversation.');
       default:
         throw new OpenArtifactsError('invalid_argument', 'action: read, reply, resolve, reopen or wait.');
     }

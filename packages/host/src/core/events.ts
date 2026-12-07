@@ -28,7 +28,7 @@ export interface HostEventMap {
   /** A user's linked computer connected or went away (the first Link stream opened, or the last one closed). */
   'agent-changed': { userId: string };
   /** The owner's computer said where a request or comment thread sent from artifact `id` stands. */
-  'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState };
+  'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState; answer?: string };
 }
 
 export type HostEventName = keyof HostEventMap;

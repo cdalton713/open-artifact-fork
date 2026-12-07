@@ -976,7 +976,7 @@ function markSentTaken(): void {
 }
 
 /** Shows each sent message as the host says its request stands, by its id. */
-function followSent(requests: ReadonlyArray<Pick<ArtifactRequest, 'id' | 'state'>> | undefined): void {
+function followSent(requests: ReadonlyArray<Pick<ArtifactRequest, 'id' | 'state' | 'answer'>> | undefined): void {
   if (requests?.length) keepSent(sentAfterRequests(useShell.getState().sent, requests));
 }
 

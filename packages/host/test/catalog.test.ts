@@ -414,7 +414,7 @@ test('migration 11 starts outbox ids after the largest one there', async () => {
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15]);
+    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 1002]);
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
@@ -465,6 +465,38 @@ test('requests: a wake\'s requests wait, an MCP call takes them, the owner\'s co
   assert.deepEqual(await states(), []);
   assert.equal((await driver.all('SELECT 1 FROM request_states WHERE artifact_id = ?', [art])).length, 0, 'and their rows are gone');
   void second;
+});
+
+test('requests (fork): the owner\'s MCP agent answers a request; the answer is listed for seven days', async () => {
+  const me = await owner('Answered');
+  const other = await owner('Not the owner');
+  const art = (await catalog.createArtifact({ type: 'page', title: 'Answered', ownerUser: me })).id;
+  const mcp = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_a', text: 'Do it' }] } });
+  const linked = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_l', text: 'To a computer' }] } });
+  assert.equal(await catalog.claimOutbox(mcp.id, me, 'mcp'), true);
+  await catalog.claimOutbox(linked.id, me, 'link');
+  await catalog.ackOutbox(me, [linked.id], { follows: true });
+  await catalog.reportRequests(me, [{ artifactId: art, id: 'ask_l', kind: 'request', state: 'taken' }]);
+
+  // Only the owner, only a request no computer follows, only one the site has.
+  assert.equal(await catalog.answerRequest(other, art, 'ask_a', 'done', 'No'), false);
+  assert.equal(await catalog.answerRequest(me, art, 'ask_l', 'done', 'No'), false, 'a linked computer reports its own');
+  assert.equal(await catalog.answerRequest(me, art, 'made-up', 'done', 'No'), false);
+  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'done', 'Done: I changed the title.'), true);
+  const listed = async () => (await catalog.requestsOf(art)).map((r) => ({ id: r.id, state: r.state, answer: r.answer }));
+  assert.deepEqual(await listed(), [
+    { id: 'ask_a', state: 'done', answer: 'Done: I changed the title.' },
+    { id: 'ask_l', state: 'taken', answer: undefined },
+  ]);
+  // Answering again replaces the answer, and can say it failed.
+  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'failed', 'I could not.'), true);
+  assert.deepEqual((await listed())[0], { id: 'ask_a', state: 'failed', answer: 'I could not.' });
+
+  // A settled request without an answer goes after ten minutes; an answered one stays for seven days.
+  advance(6 * 24 * HOUR);
+  assert.deepEqual((await listed()).map((r) => r.id), ['ask_a']);
+  advance(2 * 24 * HOUR);
+  assert.deepEqual(await listed(), []);
 });
 
 test('requests: a computer that does not report leaves no row behind; one that does keeps it; an artifact takes its rows with it', async () => {

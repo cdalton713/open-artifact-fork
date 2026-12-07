@@ -471,6 +471,35 @@ describe('MCP tools', () => {
     await host.catalog.ackOutbox(ada.id, [linked.id]);
   });
 
+  // Fork: an agent on the site's MCP answers a request sent from the Ask pane; the page shows the answer.
+  it('answers an Ask-pane request: the owner only, done or failed, live on the page and in the artifact\'s requests', async (t) => {
+    const row = await host.artifact(ada, undefined, { title: 'Asked' });
+    const url = `open-artifacts://artifact/${row.id}`;
+    await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
+    await host.catalog.appendOutbox({ artifactId: row.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'ask_q1', text: 'Add a legend' }] } });
+    const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
+    assert.match((read.messages as string[])[0]!, /ArtifactComments \{action: "answer", url: "[^"]+", request_id, text\}/);
+    const events: unknown[] = [];
+    const off = host.events.on('request-state', (e) => events.push(e));
+    t.after(off);
+
+    assert.partialDeepStrictEqual(await host.tool(boToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'Mine now' }), { error: { code: 'not_granted' } });
+    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1' }), { error: { code: 'invalid_argument' } });
+    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'x', state: 'taken' }), { error: { code: 'invalid_argument' } });
+    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'nope', text: 'x' }), { error: { code: 'not_found' } });
+
+    assert.deepEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'Added a legend under the chart.' }), {
+      url,
+      request_id: 'ask_q1',
+      state: 'done',
+      answered: true,
+    });
+    assert.deepEqual(events, [{ id: row.id, request: 'ask_q1', kind: 'request', state: 'done', answer: 'Added a legend under the chart.' }]);
+    assert.partialDeepStrictEqual(await host.catalog.requestsOf(row.id), [{ id: 'ask_q1', state: 'done', answer: 'Added a legend under the chart.' }]);
+    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'No legend after all.', state: 'failed' }), { state: 'failed' });
+    assert.partialDeepStrictEqual(await host.catalog.requestsOf(row.id), [{ id: 'ask_q1', state: 'failed', answer: 'No legend after all.' }]);
+  });
+
   it('a Link stream and an MCP call racing for one wake: exactly one takes it, by the same atomic claim', async () => {
     const row = await host.artifact(ada, undefined, { title: 'Raced' });
     const store = new McpStore(host.catalog, () => new Date());

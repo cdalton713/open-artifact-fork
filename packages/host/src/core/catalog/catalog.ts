@@ -110,6 +110,10 @@ const OUTBOX_SEQ_KEY = 'outbox.seq';
 
 /** How long the site goes on saying that a request is done, stopped or failed, ms. */
 const REQUEST_SAID_MS = 10 * 60_000;
+/** Fork: how long the site goes on showing a request that an agent answered (`answerRequest`), ms. */
+const REQUEST_ANSWER_KEPT_MS = 7 * 24 * 60 * 60_000;
+/** Fork: the longest answer an agent gives a request, in UTF-8 bytes. */
+export const REQUEST_ANSWER_MAX_BYTES = 4000;
 /** After how long a request that was taken or drafted, and not heard of since, is no longer listed, ms. */
 const REQUEST_GONE_MS = 2 * 60 * 60_000;
 /** Most requests and threads of one wake the site follows. */
@@ -121,6 +125,7 @@ interface RequestStateRow {
   state: string;
   sent_at: string;
   state_at: string;
+  answer: string | null;
 }
 
 /** Who to match grants against: a user's id, verified email and groups. */
@@ -1934,7 +1939,7 @@ export class Catalog {
   async requestsOf(artifactId: string): Promise<ArtifactRequest[]> {
     // Requests sent in one millisecond keep the order they were written in (rowid), not that of their random ids; a
     // request sent again keeps both its sent_at and its rowid, so its place.
-    const rows = await this.driver.all<RequestStateRow>('SELECT kind, request_id, state, sent_at, state_at FROM request_states WHERE artifact_id = ? ORDER BY sent_at, rowid', [artifactId]);
+    const rows = await this.driver.all<RequestStateRow>('SELECT kind, request_id, state, sent_at, state_at, answer FROM request_states WHERE artifact_id = ? ORDER BY sent_at, rowid', [artifactId]);
     if (rows.length === 0) return [];
     const now = this.#now().getTime();
     const kept: ArtifactRequest[] = [];
@@ -1942,17 +1947,33 @@ export class Catalog {
     for (const row of rows) {
       const state = row.state as RequestState;
       const since = now - Date.parse(row.state_at);
-      if ((isRequestSettled(state) && since > REQUEST_SAID_MS) || ((state === 'taken' || state === 'drafted') && since > REQUEST_GONE_MS)) stale = true;
-      else kept.push({ id: row.request_id, kind: row.kind === 'thread' ? 'thread' : 'request', state, at: row.sent_at });
+      const said = row.answer !== null ? REQUEST_ANSWER_KEPT_MS : REQUEST_SAID_MS;
+      if ((isRequestSettled(state) && since > said) || ((state === 'taken' || state === 'drafted') && since > REQUEST_GONE_MS)) stale = true;
+      else kept.push({ id: row.request_id, kind: row.kind === 'thread' ? 'thread' : 'request', state, at: row.sent_at, ...(row.answer !== null ? { answer: row.answer } : {}) });
     }
     if (stale) {
-      await this.driver.run("DELETE FROM request_states WHERE artifact_id = ? AND ((state IN ('done', 'stopped', 'failed') AND state_at < ?) OR (state IN ('taken', 'drafted') AND state_at < ?))", [
-        artifactId,
-        this.#iso(-REQUEST_SAID_MS),
-        this.#iso(-REQUEST_GONE_MS),
-      ]);
+      await this.driver.run(
+        `DELETE FROM request_states WHERE artifact_id = ? AND ((state IN ('done', 'stopped', 'failed') AND state_at < ? AND answer IS NULL)
+           OR (state IN ('done', 'stopped', 'failed') AND state_at < ?) OR (state IN ('taken', 'drafted') AND state_at < ?))`,
+        [artifactId, this.#iso(-REQUEST_SAID_MS), this.#iso(-REQUEST_ANSWER_KEPT_MS), this.#iso(-REQUEST_GONE_MS)],
+      );
     }
     return kept;
+  }
+
+  /**
+   * Fork: the owner's agent, over the site's MCP, answers a request sent from the Ask pane and settles it (`done` or
+   * `failed`). Only a request of an artifact that is `ownerUser`'s, that no linked computer follows (`taker` is null or
+   * `mcp`): a computer that took it reports it itself. Answering again replaces the answer. Returns whether it changed.
+   */
+  async answerRequest(ownerUser: string, artifactId: string, requestId: string, state: 'done' | 'failed', answer: string): Promise<boolean> {
+    const { changes } = await this.driver.run(
+      `UPDATE request_states SET state = ?, state_at = ?, answer = ?, taker = 'mcp'
+       WHERE artifact_id = ? AND kind = 'request' AND request_id = ? AND (taker IS NULL OR taker = 'mcp')
+         AND artifact_id IN (SELECT id FROM artifacts WHERE owner_user = ?)`,
+      [state, this.#iso(), answer, artifactId, requestId, ownerUser],
+    );
+    return changes > 0;
   }
 
   /**

@@ -558,6 +558,8 @@ export interface SentMessage {
   delivery: Delivery;
   /** The request's id, when the host follows requests: where it stands is read by it ({@link sentAfterRequests}). */
   id?: string;
+  /** Fork: the agent's answer, when it answered over a site's MCP. */
+  answer?: string;
 }
 
 /** Appends a sent message, keeping the last `limit`. */
@@ -588,15 +590,18 @@ export function deliveryOfState(state: RequestState): Delivery {
  * `requests`): each message the host names, by its id, is shown as the host says. One it does not name keeps what it
  * had. The same list when nothing changes.
  */
-export function sentAfterRequests(list: SentMessage[], requests: ReadonlyArray<Pick<ArtifactRequest, 'id' | 'state'>>): SentMessage[] {
+export function sentAfterRequests(list: SentMessage[], requests: ReadonlyArray<Pick<ArtifactRequest, 'id' | 'state' | 'answer'>>): SentMessage[] {
   if (!requests.length || !list.some((m) => m.id !== undefined)) return list;
-  const said = new Map(requests.map((r) => [r.id, deliveryOfState(r.state)]));
+  const said = new Map(requests.map((r) => [r.id, r]));
   let changed = false;
   const next = list.map((m) => {
-    const delivery = m.id !== undefined ? said.get(m.id) : undefined;
-    if (delivery === undefined || delivery === m.delivery) return m;
+    const request = m.id !== undefined ? said.get(m.id) : undefined;
+    if (!request) return m;
+    const delivery = deliveryOfState(request.state);
+    const answer = request.answer ?? m.answer;
+    if (delivery === m.delivery && answer === m.answer) return m;
     changed = true;
-    return { ...m, delivery };
+    return { ...m, delivery, ...(answer !== undefined ? { answer } : {}) };
   });
   return changed ? next : list;
 }
@@ -615,6 +620,7 @@ export function parseSent(raw: string | null): SentMessage[] {
       at: m.at,
       delivery: m.delivery === 'inbox' || m.delivery === 'failed' || m.delivery === 'drafted' ? m.delivery : 'delivered',
       ...(typeof m.id === 'string' && m.id ? { id: m.id } : {}),
+      ...(typeof m.answer === 'string' && m.answer ? { answer: m.answer } : {}),
     }));
   } catch {
     return [];

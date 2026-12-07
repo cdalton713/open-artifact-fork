@@ -20,7 +20,7 @@
  */
 
 import { Copy, Send, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
@@ -165,12 +165,21 @@ export function AskPane() {
         {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
         <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">
           {sent.map((message, index) => (
-            <li key={`${message.at}-${index}`} className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2">
-              {message.text}
-              <span className="mt-0.5 block text-[11px] text-fg-muted">
-                {ago(message.at)} · {t(cloudAgent && message.delivery === 'inbox' ? 'viaWaitingAgent' : DELIVERY[message.delivery])}
-              </span>
-            </li>
+            <Fragment key={`${message.at}-${index}`}>
+              <li className="max-w-[92%] self-end whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-3 py-2">
+                {message.text}
+                <span className="mt-0.5 block text-[11px] text-fg-muted">
+                  {ago(message.at)} · {t(cloudAgent && message.delivery === 'inbox' ? 'viaWaitingAgent' : DELIVERY[message.delivery])}
+                </span>
+              </li>
+              {message.answer ? (
+                // Fork: the agent's answer over a site's MCP (`ArtifactComments answer`).
+                <li className="max-w-[92%] self-start whitespace-pre-wrap break-words rounded-2xl border border-border px-3 py-2" data-ask-answer="">
+                  {message.answer}
+                  <span className="mt-0.5 block text-[11px] text-fg-muted">{cloudAgent?.name ?? agent}</span>
+                </li>
+              ) : null}
+            </Fragment>
           ))}
         </ol>
       </div>
