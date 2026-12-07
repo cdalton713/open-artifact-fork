@@ -138,6 +138,7 @@ import { nudgeReady, nudgeSession } from './nudge.ts';
 import { startOf } from './harness-profiles.ts';
 import { profileSessionModels, profileStarterHarness, profileStarters, startProfileSession } from './session-starter.ts';
 import { HostStarters, hostStarterOf } from './host-starters.ts';
+import { openPageInOrca } from './orca-open.ts';
 import { HOME_HARNESS, Ownership, ownerGoneMs } from './ownership.ts';
 import { ensureDir, expandHome, files, homeResolution, inside, openArtifactsHome, readJson, realInside, writeJson } from './paths.ts';
 import { ACTION_CALL_MS, TypeServers } from './servers.ts';
@@ -552,6 +553,12 @@ export interface DaemonOptions {
    * connected): true when it was started. `null` never does. Default {@link systemLaunchDesktop}.
    */
   launchDesktop?: ((url: string) => Promise<boolean>) | null;
+  /**
+   * Shows an agent's page in the Orca workspace that holds the session's folder (`workspace`), when the browser step
+   * did not open it (no screen here, or `$OPEN_ARTIFACTS_BROWSER` `orca`): true when it was shown. `null` never does.
+   * Default {@link openPageInOrca}.
+   */
+  openInOrca?: ((workspace: string, url: string) => Promise<boolean>) | null;
   /** How long a closed `sample` consent dialog keeps an artifact from asking again, ms (tests). Default 30 s. */
   sampleConsentCooldownMs?: number;
   /** The agent apps' command lines that can answer pages' model calls (tests). Default: the profiles' `generate`. */
@@ -983,6 +990,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       browse,
       openInDesktop: () => this.settings.openInDesktop === true,
       launchDesktop: options.launchDesktop === undefined ? systemLaunchDesktop : options.launchDesktop,
+      openInOrca: options.openInOrca === undefined ? (workspace, url) => openPageInOrca({ workspace, viewUrl: url }, { log }) : options.openInOrca,
       openArtifacts: async (url, caller) => {
         const result = await this.tools.call('Artifact', { action: 'open', url }, caller);
         if (result.error) throw new OpenArtifactsError(result.error.code, result.error.message);
@@ -1364,7 +1372,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     try {
       await this.openPage(record);
       const shown = await this.harnesses.show(caller, { url: artifactUrl(id), view_url: this.viewUrl(id), title: record.title });
-      this.log(`opened ${id} after the first write${shown === 'browser' ? ' in the browser' : shown === 'desktop' ? ' in Open Artifacts Desktop' : shown ? '' : ': the app did not show it'}`);
+      this.log(`opened ${id} after the first write${shown === 'browser' ? ' in the browser' : shown === 'desktop' ? ' in Open Artifacts Desktop' : shown === 'orca' ? ' in Orca' : shown ? '' : ': the app did not show it'}`);
     } catch (error) {
       this.log(`opening ${id} after the first write failed: ${(error as Error)?.message ?? error}`);
     }

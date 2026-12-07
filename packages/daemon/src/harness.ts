@@ -71,6 +71,7 @@ import {
 import type { Inbox } from './inbox.ts';
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { nudgeableSession } from './nudge.ts';
+import { automaticOpening } from './orca-open.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
 import { harnessProfile, saveAdapterProfile, sessionWorkspaceOf } from './harness-profiles.ts';
 import { EMBED_METHODS, EmbedViews, handleEmbedCall } from './harness-embed.ts';
@@ -179,10 +180,11 @@ export { defaultProfile, harnessProfile, shippedProfilesDir } from './harness-pr
 
 /**
  * Opens a link in this computer's browser: `open` on macOS, `start` on Windows, `xdg-open` elsewhere. False where
- * there is no screen to open it on (Linux without a display) or `$OPEN_ARTIFACTS_BROWSER` is `none`, `off` or `0`.
+ * there is no screen to open it on (Linux without a display), or `$OPEN_ARTIFACTS_BROWSER` is `none`, `off` or `0`
+ * (nothing opens by itself). `orca` leaves it as it is: only agents' pages skip it then ({@link HarnessHub.show}).
  */
 export function systemBrowse(url: string): boolean {
-  if (/^(none|off|0|false)$/i.test(process.env.OPEN_ARTIFACTS_BROWSER ?? '')) return false;
+  if (automaticOpening(process.env) === 'off') return false;
   if (!/^https?:\/\//.test(url)) return false;
   const platform = process.platform;
   if (!hasScreen(platform, process.env)) return false;
@@ -506,6 +508,11 @@ export interface HarnessHubOptions {
   openInDesktop?: () => boolean;
   /** Starts the app with an `open-artifacts://` link when it is not connected ({@link systemLaunchDesktop}); `null`: never. */
   launchDesktop?: ((url: string) => Promise<boolean>) | null;
+  /**
+   * Shows a page in the Orca workspace that holds the session's folder (`orca-open.ts`), when the browser step did not
+   * open it: on a computer without a screen, such as a Remote Orca Server, or with `$OPEN_ARTIFACTS_BROWSER` `orca`.
+   */
+  openInOrca?: ((workspace: string, url: string) => Promise<boolean>) | null;
   /** A polling adapter's poll took messages that waited for it in the daemon: the session `key` has them now. */
   pollTook?: (key: string, messages: InboxMessage[]) => void;
   /** A turn of a session ended (it ran, and says it no longer does): what it took of the pages' requests is done. */
@@ -958,15 +965,22 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
 
   /**
    * Shows an artifact for the caller, for the agent: in its app (`host.open`), else in this computer's browser when
-   * the harness's profile says `open: "browser"`. Not for the person's own clicks, whose page is already in front of
+   * the harness's profile says `open: "browser"`, else (no screen here, or `$OPEN_ARTIFACTS_BROWSER` `orca`) in the
+   * Orca workspace that holds the session's folder. Not for the person's own clicks, whose page is already in front of
    * them. `null` when it was shown nowhere.
    */
-  async show(ref: SessionRef | null, params: { url: string; view_url: string; title?: string }): Promise<'app' | 'desktop' | 'browser' | null> {
+  async show(ref: SessionRef | null, params: { url: string; view_url: string; title?: string }): Promise<'app' | 'desktop' | 'browser' | 'orca' | null> {
     if (await this.hostOpen(ref, params)) return 'app';
     if (!this.browserFor(ref)) return null;
     // The person's setting: the step that would open the browser goes to the Open Artifacts Desktop app.
     if (this.options.openInDesktop?.() && (await this.desktopOpen(params))) return 'desktop';
-    if (this.options.browse?.(params.view_url)) return 'browser';
+    // `$OPEN_ARTIFACTS_BROWSER` `orca`: agents' pages go to Orca, not the browser (a sign-in link still opens there).
+    if (automaticOpening(process.env) !== 'orca' && this.options.browse?.(params.view_url)) return 'browser';
+    const orca = this.options.openInOrca;
+    if (ref?.workspace && orca && (await orca(ref.workspace, params.view_url).catch(() => false))) {
+      this.options.log(`open ${params.url}: shown in Orca`);
+      return 'orca';
+    }
     return null;
   }
 

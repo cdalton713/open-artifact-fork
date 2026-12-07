@@ -618,6 +618,13 @@ engine's unit tests (`packages/daemon/test/agent-apps-*.test.ts`) run it in proc
 - (b) The shell is killed outright: watch exits.
 - (c) The app is killed and its shell stays (as a monitor does on Windows): watch exits, and the shell ends after it.
 
+**An agent's page in Orca** (`orca-open.test.mjs`, no browser; skipped on Windows)
+
+- A real daemon (`open-artifacts daemon run` from source, in a temporary `OPEN_ARTIFACTS_HOME` on a free port) with `OPEN_ARTIFACTS_BROWSER=orca`, so the browser step does not open the page, as on a Remote Orca Server with no screen. `OPEN_ARTIFACTS_ORCA` names a stand-in for Orca's command line (a `#!` script) that keeps its arguments, its folder and the `ORCA_*` variables it got, and answers with Orca's `--json` envelopes. The daemon is started with a stale `ORCA_WORKTREE_ID`, `ORCA_CLI_CWD` and `ORCA_PANE_KEY`, and an `ORCA_USER_DATA_PATH`. The agent is the `open-artifacts` command line run in its folder as a Claude Code session (`artifact '{…}' --harness claude-code`); `note` is a static user type, so nothing has to be built.
+- (a) `Artifact {action: "open"}`: `tab list --worktree active --json` lists only another daemon's artifact, so `tab create --url <view_url> --worktree active --json --focus` runs, and the result says `opened_in: "orca"`. Both runs are in the agent's folder, and the only `ORCA_*` variable they got is `ORCA_USER_DATA_PATH`.
+- (b) The same artifact again: its tab is listed, so `tab switch --page <its id> --worktree active --json --focus` runs and no second tab is made.
+- (c) A second daemon with `OPEN_ARTIFACTS_BROWSER=none`: `Artifact open` answers `opened: false` with the link, and the stand-in is never run.
+
 **Where the owner's export goes** (`shell-away-export.test.mjs`, Chrome only)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` (so the computer's Downloads folder is the run's own) on a free port; a host connects with `createHarness` and opens a deck in the Shell. Chrome downloads into a temporary folder.

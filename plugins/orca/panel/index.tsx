@@ -43,12 +43,26 @@ type Artifact = {
   canNudge: boolean;
 };
 
+type Remote = { kind: 'ssh' | 'runtime' | 'wsl' };
+
 type Listing = {
   daemon: boolean;
   workspace: { id: string; name: string; path: string } | null;
+  /** The workspace runs on another computer: its agents use the Open Artifacts there, and nothing is listed. */
+  remote?: Remote | null;
   artifacts: Artifact[];
   error?: string;
 };
+
+/** Where a remote workspace runs, as the panel says it. */
+const ELSEWHERE: Record<Remote['kind'], string> = {
+  runtime: 'is on a paired Orca server',
+  ssh: 'is on an SSH host',
+  wsl: 'runs in WSL',
+};
+
+/** The README section on remote workspaces. */
+const REMOTE_GUIDE = 'https://github.com/openartifactsai/open-artifacts/blob/main/plugins/orca/README.md#remote-orca-servers-ssh-and-wsl';
 
 const status = atom<Status | null>(null);
 const listing = atom<Listing | null>(null);
@@ -98,6 +112,10 @@ const openInOrca = (artifact: Artifact) =>
 // The press is the user gesture that `shell.openExternal` needs: call it at once, with the address the list gave.
 const openInBrowser = (artifact: Artifact) => {
   void shell.openExternal(artifact.viewUrl).catch((error: unknown) => set(note, { tone: 'danger', text: message(error) }));
+};
+
+const openGuide = () => {
+  void shell.openExternal(REMOTE_GUIDE).catch((error: unknown) => set(note, { tone: 'danger', text: message(error) }));
 };
 
 const nudge = (artifact: Artifact) =>
@@ -153,6 +171,24 @@ function Install() {
   );
 }
 
+function Elsewhere({ remote, name }: { remote: Remote; name: string | null }) {
+  return (
+    <Callout tone="neutral" icon="info" title="This workspace runs on another computer">
+      <Stack gap="sm">
+        <Text size="sm">
+          {`${name ?? 'This workspace'} ${ELSEWHERE[remote.kind] ?? ELSEWHERE.runtime}. Its agents use the Open Artifacts installed there, not this computer’s, so this panel cannot list its artifacts or wake its agents.`}
+        </Text>
+        {remote.kind === 'runtime' ? <Text size="sm">Once Open Artifacts is installed on the server, the pages its agents open still come up here, in Orca’s browser.</Text> : null}
+        <Row>
+          <Button size="sm" variant="outline" icon="open-external" onPress={openGuide}>
+            How to set it up
+          </Button>
+        </Row>
+      </Stack>
+    </Callout>
+  );
+}
+
 function Item({ artifact }: { artifact: Artifact }) {
   const working = read(busy);
   const cli = read(status)?.cli ?? false;
@@ -186,7 +222,9 @@ export default function Panel() {
     <Stack gap="md">
       <Header />
       {shown ? <Text tone={shown.tone === 'danger' ? 'danger' : undefined} muted={shown.tone !== 'danger'} size="sm">{shown.text}</Text> : null}
-      {!current?.daemon ? (
+      {list?.remote ? (
+        <Elsewhere remote={list.remote} name={list.workspace?.name ?? null} />
+      ) : !current?.daemon ? (
         <Stack gap="md">
           <NoDaemon />
           <Install />
