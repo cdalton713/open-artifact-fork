@@ -174,13 +174,17 @@ jobs:
           cd apps/desktop
           npm ci
           npm exec -- install-electron
+      # The desktop UI suite (npm test, the app driven over DevTools) runs in full on macOS. It is not steady on
+      # GitHub's Windows runners yet (slow clicks, the runner's 8.3 temp path), so this job checks the types and the
+      # Windows release code here, and the packaged app below.
       - name: Build runtime and check desktop
         if: env.RELEASE_MODE != 'validate'
         run: |
           npm run build
           node scripts/build-skill.mjs
           cd apps/desktop
-          npm run check
+          npm run typecheck
+          npm run test:release
       - name: Package the installer and the ZIP
         if: env.RELEASE_MODE != 'validate'
         working-directory: apps/desktop

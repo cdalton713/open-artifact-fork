@@ -101,8 +101,9 @@ Windows 候选包的源码和文件摘要，创建草稿、上传并下载对比
 
 ## Windows
 
-Windows job（`build-windows`，运行在 `windows-latest`，不需要任何 Secret）构建 runtime、运行桌面 `check`，然后执行
-`npm run package:release` 和 `npm run test:packaged`。`scripts/package.ts` 在 Windows 上打 x64 包，图标是
+Windows job（`build-windows`，运行在 `windows-latest`，不需要任何 Secret）构建 runtime、运行桌面 `typecheck` 和
+`test:release`（安装程序事件、图标、发布文件），然后执行 `npm run package:release` 和 `npm run test:packaged`。
+桌面 UI 测试（`npm test`）只在 macOS job 里完整运行：在 GitHub 的 Windows runner 上还不稳定。`scripts/package.ts` 在 Windows 上打 x64 包，图标是
 `scripts/placeholder-icon.ts` 画的 `.ico`；加 `--release` 时由 `scripts/windows-distribution.ts` 生成：
 
 | 文件 | 说明 |

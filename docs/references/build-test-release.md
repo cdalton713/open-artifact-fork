@@ -219,8 +219,10 @@ restricted to `main` and desktop tags, and a Windows job on `windows-latest` tha
 `validate` (default, private-key signing probe and Apple access), `package` (signed/notarized macOS candidate and the
 Windows candidate only), and `publish` (existing tag required, checked against package/lock/runtime and
 `origin/main`). Only the credential step receives Apple secrets; it uses an ephemeral keychain cleaned with `always()`.
-Each build runs desktop `check` and `test:packaged` on its own system. The Windows job runs `package:release` there
-(`scripts/windows-distribution.ts`): the packaged x64 folder as a portable ZIP (Windows' own `tar.exe`) and a
+The macOS build runs desktop `check`; the Windows build runs `typecheck` and `test:release` (the desktop UI suite is
+not steady on GitHub's Windows runners yet); each runs `test:packaged` on its own system. The Windows job runs
+`package:release` there (`scripts/windows-distribution.ts`): the packaged x64 folder as a portable ZIP (Windows' own
+`tar.exe`) and a
 Squirrel.Windows installer (`electron-winstaller`), unsigned, with checksums and `release-win32-x64.json`. The
 publisher receives only the public files (macOS: ZIP, DMG, two checksums, release report, update feed; Windows:
 installer, ZIP, two checksums, report), validates the feed against the signed ZIP and the Windows report against the
