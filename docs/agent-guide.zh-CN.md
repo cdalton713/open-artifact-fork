@@ -115,6 +115,8 @@ node <skill>/scripts/open-artifacts.mjs artifact --file request.json
 
 用户在页面点击 **Send to agent** 后，消息会以 `[Artifact comment sent to agent]` 或 `[Artifact edit request sent to agent]` 开头送达 Agent（通过插件 hooks、后台 monitor、工具返回中的 `messages` 字段，或 `ArtifactComments {action: "wait", timeout_ms: 600000}`）。
 
+你在 Orca 的终端里空闲、又没有 Orca 插件负责你时（比如在远程 Orca 服务器上），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端里（`ORCA_PANE_KEY`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
+
 评论发给拥有这份作品的会话。没有会话拥有的作品（用户在主页新建或从文件夹打开的）发出的消息会一直等着，直到有会话成为它的归属，然后只交给这个会话、只交一次，开头有一句说明原因：这是用户新建的作品、用户在页面的 Ask 面板里选了这个会话，或者做它的那个会话已经不是归属了。这句还会写明消息是什么时候发的（不知道时也会直说）：旧请求先确认仍然有效再动手。会话成为归属的方式有三种：调 `Artifact {action: "adopt", url}`；通过工具写这份作品（结果的 `notes` 会说它现在归你）；用户选中它，可以是此刻在线的会话，也可以是用户让某个已连接的应用为这份作品新开的会话。
 
 在评论框里（新评论、回复或编辑时）可以输入 `@` 点名房间里的人；有会话在等这份作品时也可以点名 agent。点名 agent 的评论会像 **Send to agent** 一样发给你，被点名的人记在消息的 `to` 里。在 Docs 的已有线程里，只要提交时勾选 **Send to agent**，用户直接写下的追问也会发给你。评论可以编辑，每种类型的 All comments 面板里都有 **Add comment** 输入框。

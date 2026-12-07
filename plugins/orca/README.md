@@ -81,8 +81,8 @@ session takes the artifact over. See [Harness API](https://github.com/openartifa
 
 The plugin works for the workspaces on the computer Orca's desktop runs on. An agent on a paired Orca server
 (`orca-ide serve`), on an SSH host or in WSL uses the Open Artifacts installed where it runs, not this computer's. For
-such a workspace the panel says so, and there is no list, bell or wake line for it: Orca shows only the desktop's own
-plugins, and its server runs none.
+such a workspace the panel says so, and the plugin shows no list or bell for it and types no wake line there: Orca
+shows only the desktop's own plugins, and its server runs none.
 
 For a paired Orca server, install Open Artifacts on the server as you would here: the Open Artifacts plugin of each
 agent you use there, which brings the runtime, or `npm i -g @openartifactsai/cli` for agents that have none. Then:
@@ -95,8 +95,15 @@ agent you use there, which brings the runtime, or `npm i -g @openartifactsai/cli
   gives you the link instead. In the daemon's environment on the server, `OPEN_ARTIFACTS_BROWSER=none` turns
   automatic opening off, and `OPEN_ARTIFACTS_BROWSER=orca` asks for Orca even on a server with a screen. This plugin's
   settings do not apply there.
-- **Comments.** Claude Code's own plugin starts an idle session's turn by itself. Other agents get the messages on
-  their next turn.
+- **Comments.** Claude Code's own plugin starts an idle session's turn by itself. For the other agents the server's
+  daemon does what this plugin does here: when page messages wait for an agent in one of Orca's terminals and the
+  agent is **done**, it types one fixed line into that terminal with Orca's command line (`orca worktree ps` to see the
+  agent, `orca terminal send` to type), so the turn starts now. Nothing is typed while the agent works, asks or waits,
+  and the line is never text from the page. The agent's Open Artifacts hooks tell the daemon which terminal it is in
+  (`ORCA_PANE_KEY`); an agent reached through the MCP server below gets a line that names the tool call to make. This
+  takes the place of a profile's own nudge (Codex's `codex queue`) for a session in an Orca terminal. On the server,
+  `open-artifacts config set orca.wakeIdleAgents off` turns it off (`auto`, the default, is on where the computer has
+  no screen; `on` everywhere), and `orca.wakeLine` sets the line.
 - **The library.** Open the daemon's address in Orca's browser, in a workspace on the server:
   `http://127.0.0.1:4800/`, or the next free port when 4800 is taken. `open-artifacts daemon status` on the server
   prints it (`url`). `open-artifacts config set serverPort <port>` picks another port, from the daemon's next start.

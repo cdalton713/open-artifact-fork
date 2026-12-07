@@ -625,6 +625,13 @@ engine's unit tests (`packages/daemon/test/agent-apps-*.test.ts`) run it in proc
 - (b) The same artifact again: its tab is listed, so `tab switch --page <its id> --worktree active --json --focus` runs and no second tab is made.
 - (c) A second daemon with `OPEN_ARTIFACTS_BROWSER=none`: `Artifact open` answers `opened: false` with the link, and the stand-in is never run.
 
+**An idle agent in an Orca terminal, woken by the daemon** (`orca-wake.test.mjs`, no browser; skipped on Windows)
+
+- A real daemon (`open-artifacts daemon run` from source, in a temporary `OPEN_ARTIFACTS_HOME` on a free port), started with a stale `ORCA_PANE_KEY`, `ORCA_WORKTREE_ID` and `ORCA_CLI_CWD` and an `ORCA_USER_DATA_PATH`. `OPEN_ARTIFACTS_ORCA` names a stand-in for Orca's command line (a `#!` script) that keeps its arguments, its folder and the `ORCA_*` variables it got, answers `worktree ps --json` with one agent row for the hook's pane (address `term_e2e`) whose state it reads from a file the test writes, and accepts `terminal send`. The agent is a Cursor session: its hooks are `open-artifacts hook <event> --harness cursor` run in its folder with `ORCA_PANE_KEY` set, and it owns a `note` artifact (a static user type). Requests are sent as the Shell's Ask sends them (`artifacts.ask`).
+- (a) `open-artifacts config set orca.wakeIdleAgents on` (macOS has a screen, so `auto` would not type); `config get` reads `on` back, and `orca.wakeLine` is the default line.
+- (b) After `hook sessionStart`, a request lands in the session's inbox. While the agent is `working`, `worktree ps --json --agent-wait --limit 10000` runs and nothing is typed. Once it is `done` (for 5 s, by `stateStartedAt`), `terminal send --terminal term_e2e --text <the default line> --enter --json` runs once, and the log says `orca wake: typed the wake line for cursor:cursor-e2e`. Every run is in the agent's folder, and the only `ORCA_*` variable it got is `ORCA_USER_DATA_PATH`. Eight seconds later Orca is still read and nothing more is typed.
+- (c) `hook postToolUse` hands the agent the request; the daemon logs that the session took its messages, Orca is not read for the next eight seconds, and there is still one line typed.
+
 **Where the owner's export goes** (`shell-away-export.test.mjs`, Chrome only)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` (so the computer's Downloads folder is the run's own) on a free port; a host connects with `createHarness` and opens a deck in the Shell. Chrome downloads into a temporary folder.

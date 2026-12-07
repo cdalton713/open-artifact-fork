@@ -92,6 +92,7 @@ import {
   type TypesProject,
   type TypesResponse,
   type TypesSitesResponse,
+  type WakePayload,
   THIRD_PARTY_NOTICE,
   type ConfigSetRequest,
   type DesktopSettings,
@@ -139,6 +140,8 @@ import { startOf } from './harness-profiles.ts';
 import { profileSessionModels, profileStarterHarness, profileStarters, startProfileSession } from './session-starter.ts';
 import { HostStarters, hostStarterOf } from './host-starters.ts';
 import { openPageInOrca } from './orca-open.ts';
+import { orcaPaneKey } from './orca-cli.ts';
+import { OrcaWaker, type OrcaWakerOptions } from './orca-wake.ts';
 import { HOME_HARNESS, Ownership, ownerGoneMs } from './ownership.ts';
 import { ensureDir, expandHome, files, homeResolution, inside, openArtifactsHome, readJson, realInside, writeJson } from './paths.ts';
 import { ACTION_CALL_MS, TypeServers } from './servers.ts';
@@ -565,6 +568,13 @@ export interface DaemonOptions {
   harnessCli?: () => Promise<CliSource[]>;
   /** The agents of the apps that host several (Paseo, Orca) the daemon can start a session of (default: the real ones). */
   hostStarters?: HostStarters;
+  /**
+   * Waking idle agents in Orca terminals (`orca-wake.ts`), over the real Orca, screen and clock (tests): Orca's command
+   * line and how it runs, whether this computer has a screen, timers and timings.
+   */
+  orcaWake?: Pick<OrcaWakerOptions, 'program' | 'run' | 'env' | 'screen' | 'now' | 'setTimer' | 'clearTimer' | 'timing'>;
+  /** Wakes an idle session by its harness profile's `nudge` (tests). Default {@link nudgeSession}. */
+  nudge?: (target: SessionRef, payload: WakePayload) => void;
 }
 
 /** A resolved artifact page. */
@@ -648,6 +658,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly mcpSampling = new McpSampling();
   /** The agents of Paseo and Orca that can start a session for an artifact (`host:<host>:<agent>`, host-starters.ts). */
   readonly hostStarters: HostStarters;
+  /** Wakes idle agents in Orca terminals by typing a line, where no Orca plugin does (`orca-wake.ts`). */
+  readonly orcaWaker: OrcaWaker;
   /** Tool calls running now (a runtime switch waits for none). */
   private toolCalls = 0;
   readonly shellDir: string;
@@ -769,6 +781,19 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     });
     // What the ledger says waits and no inbox holds went nowhere while the daemon was down.
     this.requests.reconcile(this.inbox.all());
+    this.orcaWaker = new OrcaWaker({
+      ...(options.orcaWake ?? {}),
+      settings: () => this.settings.orca,
+      // The hub is made below; it is there before any wake.
+      paneOf: (target) => this.harnesses?.orcaPaneOf(target) ?? null,
+      workspaceOf: (target) => this.harnesses?.workspaceOf(target) ?? target.workspace,
+      waiting: (target) => {
+        const key = sessionKeyOf(target);
+        return key ? this.inbox.count(key) : 0;
+      },
+      log,
+    });
+    const nudge = options.nudge ?? ((target: SessionRef, payload: WakePayload) => void nudgeSession(target, payload.artifact, { log }));
     this.wake = new WakeRouter({
       store: this.store,
       inbox: this.inbox,
@@ -777,7 +802,9 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       viewUrl: (id) => this.viewUrl(id),
       log,
       emit: (event) => this.broadcast(event),
-      nudge: (target, payload) => void nudgeSession(target, payload.artifact, { log }),
+      // A session in an Orca terminal, where nothing else starts its turn: a line typed there does, instead of its
+      // profile's nudge (Codex's `codex queue` included), as the Orca plugin does where it runs.
+      nudge: (target, payload) => (this.orcaWaker.claims(target) ? this.orcaWaker.add(target, payload) : nudge(target, payload)),
       delivered: (session, artifactId) => this.harnesses?.touch(session, artifactId, 'wake'),
     });
     this.servers = new TypeServers({ daemonUrl: () => this.origin, tokenFor: (typeId) => this.typeToken(typeId), log, changed: () => this.harnesses?.embed.originsChanged() });
@@ -1423,6 +1450,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     this.closed = true;
     clearInterval(this.timer);
     this.runtime.close();
+    this.orcaWaker.stop();
     this.servers.closeAll();
     for (const id of [...this.watchers.keys()]) this.unwatch(id);
     for (const stop of [...this.pendingOpens.values()]) stop();
@@ -4128,10 +4156,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case 'hook': {
         // A harness hook (`open-artifacts hook <event>`): remember the session and its processes, hand it what waited
         // (unless `take: false`: a later hook of the same turn hands it over).
-        const body = await readJsonBody<{ harness: string; session: string; workspace: string; pids: number[]; take?: boolean; event?: string }>(req);
+        const body = await readJsonBody<{ harness: string; session: string; workspace: string; pids: number[]; take?: boolean; event?: string; orca?: { pane?: unknown } }>(req);
         const ref: SessionRef = { harness: String(body.harness ?? 'mcp'), session: body.session || null, workspace: body.workspace || null };
         for (const pid of Array.isArray(body.pids) ? body.pids : []) this.harnesses.registerPid(Number(pid), ref);
-        this.harnesses.remember(ref);
+        // The Orca pane the agent runs in (`ORCA_PANE_KEY`), where a line wakes it (`orca-wake.ts`); a hook that names
+        // none says the session is not in Orca now.
+        const pane = orcaPaneKey(body.orca && typeof body.orca === 'object' ? body.orca.pane : null);
+        this.harnesses.remember(ref, { orca: pane ? { pane } : null });
         const keys = [sessionKeyOf(ref), sessionKeyOf({ harness: ref.harness, session: null, workspace: ref.workspace })].filter((k): k is string => !!k);
         const messages = body.take === false ? [] : [...new Set(keys)].flatMap((key) => this.inbox.take(key)).map((m) => m.text);
         // The hook that runs when the agent stops, with nothing to hand over: the session's turn ended, and what it
