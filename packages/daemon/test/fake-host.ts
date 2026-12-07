@@ -137,6 +137,8 @@ export class FakeHost {
   readonly connects: Array<string | null> = [];
   /** Every write a `link.files` POST was sent. */
   readonly writes: LinkWrite[] = [];
+  /** How many times each artifact's `link.manifest` was read. */
+  readonly manifestReads = new Map<string, number>();
   /** Every `link.call`. */
   readonly calls: Array<{ id: string; action: string; args: Record<string, unknown> }> = [];
   /** Refresh-token trades. */
@@ -664,6 +666,7 @@ export class FakeHost {
       case 'manifest': {
         const artifact = this.artifacts.get(url.searchParams.get('id') ?? '');
         if (!artifact) return fail(404, 'not_found', 'No such artifact.');
+        this.manifestReads.set(artifact.id, (this.manifestReads.get(artifact.id) ?? 0) + 1);
         return json(200, { id: artifact.id, title: artifact.title, files: this.manifestFiles(artifact) });
       }
       case 'files': {

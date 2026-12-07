@@ -22,8 +22,14 @@
  * for `comments.json` (comments reach the agent as wakes).
  *
  * Each remote has one event stream (`link.events`): `wake` goes to the wake router as a page's wake does, `files`
- * starts a sync, `artifact` renames or unlinks, `data-refresh` asks for a dashboard's live data to be run again here
+ * starts a sync (with a read of the host's manifest), `artifact` renames or unlinks, `data-refresh` asks for a dashboard's live data to be run again here
  * (`data-refresh.ts` holds that rule). Each event is acknowledged once handled.
+ *
+ * Reading the host's manifest costs the host a call to the artifact's room (on Cloudflare, a Durable Object request
+ * and a read of every file's row), so a sync the timer or the watch started reads it only when it can be needed: the
+ * working copy differs from `base`, or the host may have changed without a `files` event saying so. That is when this
+ * remote's event stream is not connected, reconnected after the last read, or the last read is older than
+ * `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (15 minutes). Every other sync (an event, a tool's or a command's) reads it.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -118,6 +124,8 @@ const SERVER_STORES = new Set(['doc', 'workbook']);
  * macOS): a write made in that moment is never reported, and without these it would wait for the rescan timer.
  */
 const ARM_SYNC_MS: readonly number[] = [300, 1_500];
+/** How long an idle artifact goes without reading the host's manifest while the event stream stays connected, ms. */
+const HOST_CHECK_MS = 15 * 60_000;
 /** Largest batch of pushes in one `link.files` request, bytes before base64. */
 const PUSH_BATCH_BYTES = 4 << 20;
 /** Event ids remembered per remote, so a redelivered event is acknowledged but not handled twice. */
@@ -224,6 +232,10 @@ interface SyncState {
   agentUntil: number;
   /** Etag cache of the working copy: path -> size, mtime and etag. */
   hashes: Map<string, { size: number; mtimeMs: number; etag: string }>;
+  /** The next pass must read the host's manifest (a sync not started by the timer or the watch asked for it). */
+  hostDue: boolean;
+  /** When the host's manifest was last read with success (ms; 0: never). */
+  hostReadAt: number;
 }
 
 /** The event stream of one remote. */
@@ -234,6 +246,8 @@ interface EventStream {
   lastError: string | null;
   /** {@link lastError} as a stable code. */
   lastCode: RemoteErrorCode | null;
+  /** When it last connected (ms; 0: never). */
+  connectedAt: number;
 }
 
 /** What a status or a tool result says while a host cannot be reached. */
@@ -527,6 +541,20 @@ export class LinkHub {
 
   private get rescanMs(): number {
     return envMs('OPEN_ARTIFACTS_LINK_RESCAN_MS', 30_000);
+  }
+
+  private get hostCheckMs(): number {
+    return envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', HOST_CHECK_MS);
+  }
+
+  /**
+   * True when the host's manifest, read at `readAt`, needs no new read: remote `name`'s event stream is connected and
+   * has stayed so since then (it would have sent a `files` event for a change), and the read is not older than
+   * {@link hostCheckMs}.
+   */
+  private hostQuiet(name: string, readAt: number): boolean {
+    const stream = this.streams.get(name);
+    return !!stream?.connected && stream.connectedAt <= readAt && Date.now() - readAt < this.hostCheckMs;
   }
 
   /** Back-off after `attempt` failures, with jitter: 1, 2, 4 ... times the base, at most 60 times it. */
@@ -1644,6 +1672,8 @@ export class LinkHub {
       personPaths: new Set(),
       agentUntil: 0,
       hashes: new Map(),
+      hostDue: true,
+      hostReadAt: 0,
     };
     this.syncs.set(id, state);
     try {
@@ -1687,14 +1717,19 @@ export class LinkHub {
     const state = this.syncs.get(id);
     if (!state || this.closed) return;
     clearTimeout(state.debounce);
-    state.debounce = setTimeout(() => void this.syncNow(id).catch(() => undefined), delay);
+    state.debounce = setTimeout(() => void this.syncNow(id, false).catch(() => undefined), delay);
     state.debounce.unref?.();
   }
 
-  /** Syncs the artifact now (joining a sync under way, which then runs once more). Failures are kept, not thrown. */
-  syncNow(id: string): Promise<void> {
+  /**
+   * Syncs the artifact now (joining a sync under way, which then runs once more). Failures are kept, not thrown.
+   * `readHost` false (the timer's and the watch's syncs): the host's manifest is read only when it can be needed
+   * ({@link hostQuiet}).
+   */
+  syncNow(id: string, readHost = true): Promise<void> {
     const state = this.syncs.get(id);
     if (!state) return Promise.resolve();
+    if (readHost) state.hostDue = true;
     if (state.running) {
       state.again = true;
       return state.running;
@@ -1785,7 +1820,12 @@ export class LinkHub {
     state.pending = [...new Set([...local.keys(), ...Object.keys(base)])].filter((p) => pushable(p) && (local.get(p) ?? null) !== (base[p] ?? null)).sort();
 
     await this.pushCapabilities(record, client);
+    // Nothing to push, and the host would have said if it changed: no read of the host's manifest.
+    if (!state.hostDue && !state.pending.length && this.hostQuiet(remote.name, state.hostReadAt)) return;
+    state.hostDue = false;
+    const readAt = Date.now();
     const manifest = await client.manifest(id);
+    state.hostReadAt = readAt;
     const host = new Map<string, string>();
     for (const [path, file] of Object.entries(manifest.files ?? {})) {
       if (linkSynced(path) && file && typeof file.etag === 'string') host.set(path, file.etag);
@@ -1953,7 +1993,7 @@ export class LinkHub {
     if (this.closed) return;
     const have = this.streams.get(name);
     if (have && !have.abort.signal.aborted) return;
-    const stream: EventStream = { abort: new AbortController(), connected: false, attempt: 0, lastError: null, lastCode: null };
+    const stream: EventStream = { abort: new AbortController(), connected: false, attempt: 0, lastError: null, lastCode: null, connectedAt: 0 };
     this.streams.set(name, stream);
     void this.runStream(name, stream);
   }
@@ -1975,6 +2015,7 @@ export class LinkHub {
         this.follows.delete(name);
         for (const item of this.o.sentFrom?.(name) ?? []) this.requestState(name, item.artifactId, item);
         stream.connected = true;
+        stream.connectedAt = Date.now();
         stream.attempt = 0;
         stream.lastError = null;
         stream.lastCode = null;

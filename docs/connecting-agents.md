@@ -274,6 +274,9 @@ session, answered `"title": "Team board"`). Opening the web address shows the ch
 - It becomes a **working copy**. The site holds the artifact now. Files the agent writes in the folder are sent to the
   site within seconds (seen: a new whiteboard element appeared on the site within 5 s), and changes people make on the
   site come back to the folder.
+- The site tells the daemon about changes on its event stream, so an artifact that nobody changes costs the site almost
+  nothing: the daemon reads the site's file list only after a change on either side, after the stream reconnects, and
+  once every 15 minutes as a safety check (`OPEN_ARTIFACTS_LINK_HOST_CHECK_MS`).
 - If both change the same thing, the site's version wins and yours is kept in `_agent/conflicts/` in the folder.
 - Opening the artifact on your computer (`/a/<id>` on the local port) sends you to the web address while the site can
   be reached; when it cannot, the local page shows the working copy and changes wait.
