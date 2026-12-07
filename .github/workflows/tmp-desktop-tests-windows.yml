@@ -1,5 +1,5 @@
-# TEMPORARY (removed before the branch is merged): the desktop suite on windows-latest, at the runner's own screen
-# and at 1920x1080, to find why it fails there.
+# TEMPORARY (removed before the branch is merged): the desktop suite on windows-latest at 1920x1080, as the Desktop
+# release's Windows job runs it, twice, to show it passes there steadily.
 name: Desktop tests on Windows (temporary)
 
 on:
@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        screen: [runner, 1920x1080]
-    name: Desktop check (Windows, ${{ matrix.screen }})
+        run: [1, 2]
+    name: Desktop check (Windows, run ${{ matrix.run }})
     defaults:
       run:
         shell: bash
@@ -25,10 +25,10 @@ jobs:
       - run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
-      - name: The screen
+      - name: A screen the app's window fits
         shell: pwsh
         run: |
-          if ('${{ matrix.screen }}' -eq '1920x1080') { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Add-Type -AssemblyName System.Windows.Forms
           $s = [System.Windows.Forms.Screen]::PrimaryScreen
           "bounds $($s.Bounds.Width)x$($s.Bounds.Height), work area $($s.WorkingArea.Width)x$($s.WorkingArea.Height)"
