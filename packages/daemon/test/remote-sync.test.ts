@@ -312,6 +312,47 @@ test('uploads under _blobs/ travel both ways', async () => {
   assert.equal(host.writes.some((w) => w.path === there), false, 'the pull is not pushed back');
 });
 
+test('an idle artifact reads the host’s manifest only for an event, a local change, or the periodic check', async () => {
+  const id = await create('Idle card');
+  await publish(id);
+  await waitFor(() => host.streamCount === 1);
+  const reads = (): number => host.manifestReads.get(id) ?? 0;
+  type Synced = { running: Promise<void> | null; lastSyncAt: string | null };
+  const sync = (daemon.link as unknown as { syncs: Map<string, Synced> }).syncs.get(id)!;
+  const settle = async (): Promise<void> => {
+    await until(() => sync.lastSyncAt !== null && sync.running === null, 4000);
+    // The catch-up syncs after the watch started, and the host's echo of the publish.
+    await new Promise((resolve) => setTimeout(resolve, 1_800));
+  };
+  await settle();
+
+  // Several rescans (400 ms here) with nothing changed on either side: no read.
+  const idle = reads();
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  assert.equal(reads(), idle, 'the timer reads nothing while the stream is connected');
+
+  // A person's edit on the host comes as an event, which reads the manifest and pulls.
+  host.edit(id, 'index.html', '<h1>Edited on the site</h1>');
+  await waitFor(() => local(id, 'index.html') === '<h1>Edited on the site</h1>');
+  assert.ok(reads() > idle);
+
+  // A local write is pushed at once.
+  writeFileSync(join(rootOf(id), 'local.txt'), 'written here');
+  await waitFor(() => host.text(id, 'local.txt') === 'written here');
+
+  // A host change no event told of is found by the periodic check.
+  await settle();
+  const check = process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS;
+  process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS = '600';
+  try {
+    host.artifacts.get(id)!.files.set('silent.txt', Buffer.from('no event'));
+    await waitFor(() => local(id, 'silent.txt') === 'no event');
+  } finally {
+    if (check === undefined) delete process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS;
+    else process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS = check;
+  }
+});
+
 test('a write made while the watch is armed is pushed by the catch-up sync, with no rescan timer', async () => {
   const id = await create('Arming card');
   const rescan = process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS;
