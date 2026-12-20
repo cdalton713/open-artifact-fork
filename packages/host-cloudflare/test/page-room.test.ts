@@ -129,7 +129,8 @@ function fakeMediaBucket(objects: Record<string, { bytes: Buffer; contentType: s
     return {
       size: found.bytes.length,
       httpEtag: etagOf(key),
-      ...(range ? { range } : {}),
+      // As R2 does: every read reports its range, with each key named (undefined where it does not apply).
+      ...(withBody ? { range: { offset: range?.offset ?? 0, length: range?.length ?? found.bytes.length, suffix: undefined } } : {}),
       ...(withBody ? { body: new Response(new Uint8Array(bytes)).body! } : {}),
       writeHttpMetadata: (headers: Headers) => headers.set('content-type', found.contentType),
     };
@@ -539,6 +540,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(full.body, '0123456789');
     assert.equal(full.headers.get('content-type'), 'image/jpeg');
     assert.equal(full.headers.get('content-length'), '10');
+    assert.equal(full.headers.get('content-range'), null);
     assert.equal(full.headers.get('cache-control'), 'private, max-age=86400');
     assert.equal(full.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(full.headers.get('content-security-policy'), installedTypeCsp([]));

@@ -10,7 +10,11 @@
 export const MEDIA_PREFIX = '/_media/';
 
 /** What a range request read of an object (R2's `R2Range`). */
-export type MediaRange = { offset: number; length?: number } | { offset?: number; length: number } | { suffix: number };
+export interface MediaRange {
+  offset?: number;
+  length?: number;
+  suffix?: number;
+}
 
 /** An R2 object, as far as media uses one (`R2Object` / `R2ObjectBody`). */
 export interface MediaObject {
@@ -51,7 +55,8 @@ function plain(status: number, message: string, extra: Record<string, string> = 
 
 /** The first and last byte a range read covers. */
 function span(range: MediaRange, size: number): { start: number; end: number } {
-  if ('suffix' in range) return { start: Math.max(0, size - range.suffix), end: size - 1 };
+  // R2 names every key, with undefined for those that do not apply.
+  if (range.suffix !== undefined) return { start: Math.max(0, size - range.suffix), end: size - 1 };
   const start = range.offset ?? 0;
   return { start, end: range.length === undefined ? size - 1 : Math.min(size, start + range.length) - 1 };
 }
@@ -89,7 +94,8 @@ export async function serveMedia(request: Request, bucket: MediaBucket | undefin
     const notModified = request.headers.has('if-none-match') || request.headers.has('if-modified-since');
     return new Response(null, { status: notModified ? 304 : 412, headers });
   }
-  if (object.range && object.body) {
+  // R2 reports a range on every read, a whole one too: 206 only when the request asked for one.
+  if (ranged && object.range && object.body) {
     const { start, end } = span(object.range, object.size);
     headers.set('content-range', `bytes ${start}-${end}/${object.size}`);
     headers.set('content-length', String(end - start + 1));
