@@ -5,6 +5,7 @@
 
 import type { D1Database } from './d1.ts';
 import type { FetchStub } from './room-calls.ts';
+import type { MediaBucket } from './media.ts';
 import type { AssetsBinding } from './room.ts';
 
 /** A Durable Object id. */
@@ -34,5 +35,7 @@ export interface ProductEnv {
   HUB: DurableObjectNamespace;
   /** The built editors, Shell and home page (`dist/assets`). */
   ASSETS: AssetsBinding;
+  /** Optional: an R2 bucket of page media, read at `/_media/<path>` on a page host (`media.ts`). */
+  OA_MEDIA?: MediaBucket;
   [variable: string]: unknown;
 }

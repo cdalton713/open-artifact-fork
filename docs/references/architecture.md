@@ -953,6 +953,8 @@ at a file that exists in this repository.
   and the live role again. `hostKindOf` names page hosts (`kind: "page"`), TLS ask allows only placed ones, and with
   `OA_CONTENT_SAME_SITE` the engine is off. The site MCP's `publish` takes `capabilities` for a page (owner only);
   `link.import` and library uploads take a page by its `.artifact.json` (`importArchive`'s `markerTypes`).
+  On Cloudflare, `RoomFrames` (`host-cloudflare/src/frames.ts`) also answers `/_media/<path>` on a placed page host
+  from the optional R2 binding `OA_MEDIA` (`host-cloudflare/src/media.ts`), key `<artifact id>/<path>`.
 
 - **Site discovery** (`packages/host/src/core/app/discovery.ts`): `GET /.well-known/open-artifacts` on the app origin of both hosts (answered in `createAppHandler`, ahead of the cookie guard, never on a content host), built with `buildSiteDiscovery` from `OA_APP_ORIGIN`, `OA_SITE_NAME`, `OA_SITE_ICON`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE` and `OA_SHARE_PEOPLE` (`live.people`); `link.hello` gives the same name as `site: {name}` (`siteNameOf`); the per-account `capabilities` of `link.hello` come from the plugins' `capabilities` hook (`accountCapsOf`, checked like a client reads it, fails open). Reference: `docs/spec/site-discovery.md`.
 - **Sharing from the linked computer** (`link.share`, `packages/host/src/core/link/routes.ts`): `GET ?id=` answers the

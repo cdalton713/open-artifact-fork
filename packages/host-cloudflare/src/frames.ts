@@ -48,6 +48,7 @@ import type { TypeApiLike } from '@openartifactsai/type-server';
 import type { HostedSocket, WebSocketPairFactory } from './bridge/ws.ts';
 import { ATTACHMENT_VERSION, urlFits, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
 import { ROOM_CHECK_MS, type CatalogFrameTypes } from './site-types.ts';
+import { MEDIA_PREFIX, serveMedia, type MediaBucket } from './media.ts';
 
 /** The type a page artifact names in its `.artifact.json`. */
 export const PAGE_TYPE = 'page';
@@ -380,6 +381,8 @@ export interface RoomFramesOptions {
   sockets: RoomSockets;
   /** Small values the room keeps in its storage across evictions (the core's broker generation). */
   meta?: { get(key: string): string | null; set(key: string, value: string): void };
+  /** The site's media bucket (`OA_MEDIA`): `/_media/<path>` on a page host (`media.ts`); absent, that path is 404. */
+  media?: MediaBucket;
 }
 
 /** A refusal as the page reads it: plain text, no cache, no referrer. */
@@ -537,6 +540,12 @@ export class RoomFrames {
     if (request.headers.get('upgrade')) return refuse(403, 'Not with this address.');
     const placed = await this.#place(() => this.#o.pages.placeReader(this.#o.id, url.host, this.#o.index));
     if (!placed) return refuse(403, 'Not with this address.');
+    // Media is read only here, after the page host placed its reader: the same access as the page's own files. It
+    // needs no core, only the page's CSP (as `#envOf` decides it).
+    if (url.pathname.startsWith(MEDIA_PREFIX)) {
+      const policy = this.#core?.contentSecurityPolicy ?? ((await this.#o.pages.types.typeOf(placed.artifact.type))?.policy ?? this.#o.pages.policy).contentSecurityPolicy;
+      return serveMedia(request, this.#o.media, this.#o.id, policy);
+    }
     const core = await this.#open(placed);
     return fetchResponse(request, await core.contentRequest(frameRequest(request, url.pathname + url.search, placed)));
   }
