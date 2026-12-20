@@ -75,6 +75,9 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
   `https`, any https origin too, and `network.origins()` then answers `["https:"]`. `OA_PAGE_CDN_ORIGINS` lists CDN
   origins scripts, stylesheets and fonts may also load from (unset by default). On this computer the built-in page
   type runs without this policy, so a page that loads from a CDN works here and may not on a site.
+- **Media** (Cloudflare sites with an `OA_MEDIA` bucket): large files live in the bucket under
+  `<artifact id>/<path>`, not in the folder. The page loads them from its own page host, for example
+  `<img src="/_media/photos/IMG_0001.jpg">`, with the page's own access. Elsewhere `/_media/` is 404.
 - **Not on a site**: snapshots (pictures) are made on this computer from the working copy, as for other types.
 
 ### Key rules for agents

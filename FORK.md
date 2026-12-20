@@ -23,3 +23,16 @@ Files: `packages/protocol/src/{wake,library,tools}.ts`, `packages/host/src/core/
 `packages/host/src/core/{events.ts,app/stream.ts,mcp/tools.ts}`, `packages/daemon/src/tools.ts`,
 `packages/shell/src/shell/{model.ts,actions.ts,components/AskPane.tsx}`, `plugins/hermes/schemas.json`, and tests in
 `packages/host/test/{catalog,catalog-folders,mcp-tools}.test.ts` and `packages/shell/test/ask-taken.test.ts`.
+
+## Page media from R2 (`OA_MEDIA`)
+
+A page's folder lives in its Durable Object and an upload is at most 32 MB, so large photos do not fit. This fork adds
+an optional R2 binding, `OA_MEDIA`. A page host answers `GET`/`HEAD /_media/<path>` with the object
+`<artifact id>/<path>`, after `placeReader` placed the reader (the same access as the page's files): ETag and 304,
+byte ranges, `Cache-Control: private, max-age=86400`, `nosniff`, the page's CSP. Empty, `.`, `..` and hidden segments
+and encoded `/`, `\` or NUL are 404. Without the binding the path is 404. The site never writes the bucket: upload
+with `wrangler r2 object put`.
+
+Files: `packages/host-cloudflare/src/{media,frames,room,bindings}.ts`, tests in
+`packages/host-cloudflare/test/{media,page-room}.test.ts`, docs in `docs/hosting-cloudflare*.md`,
+`docs/types/page*.md`, `deploy/cloudflare/README.md`, `docs/references/architecture.md`.

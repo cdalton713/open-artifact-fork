@@ -76,6 +76,7 @@ import { watcherCount } from './fs/watch.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
 import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
 import { ATTACHMENT_VERSION, keptHeaders, urlFits, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
+import type { MediaBucket } from './media.ts';
 
 /** Where the editors are mounted (read-only, fetched from the assets binding). */
 export const ASSETS_ROOT = '/_assets';
@@ -151,6 +152,8 @@ export interface AssetsBinding {
 /** The bindings a room reads. */
 export interface RoomEnv {
   ASSETS: AssetsBinding;
+  /** The site's media bucket (R2), served to page hosts at `/_media/<path>` (`media.ts`); optional. */
+  OA_MEDIA?: MediaBucket;
 }
 
 export interface RoomOptions {
@@ -844,6 +847,7 @@ export class ArtifactRoom {
       sseHeartbeatMs: this.sseHeartbeatMs,
       onIdle: () => this.host.idle?.(id),
       sockets: this.sockets,
+      ...(this.env.OA_MEDIA ? { media: this.env.OA_MEDIA } : {}),
       meta: {
         get: (key) => this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = ?`, key).toArray()[0]?.value ?? null,
         set: (key, value) => void this.state.storage.sql.exec(`INSERT OR REPLACE INTO ${META_TABLE} (key, value) VALUES (?, ?)`, key, value),

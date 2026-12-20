@@ -119,6 +119,37 @@ function sockets() {
   return { made, pair };
 }
 
+/** An R2 bucket for media, with R2's conditional and range reads as far as `media.ts` uses them. */
+function fakeMediaBucket(objects: Record<string, { bytes: Buffer; contentType: string }>) {
+  const reads: string[] = [];
+  const etagOf = (key: string): string => `"${key.length}-${objects[key]!.bytes.length}"`;
+  const entry = (key: string, withBody: boolean, range?: { offset: number; length: number }) => {
+    const found = objects[key]!;
+    const bytes = range ? found.bytes.subarray(range.offset, range.offset + range.length) : found.bytes;
+    return {
+      size: found.bytes.length,
+      httpEtag: etagOf(key),
+      ...(range ? { range } : {}),
+      ...(withBody ? { body: new Response(new Uint8Array(bytes)).body! } : {}),
+      writeHttpMetadata: (headers: Headers) => headers.set('content-type', found.contentType),
+    };
+  };
+  return {
+    reads,
+    async head(key: string) {
+      reads.push(key);
+      return objects[key] ? entry(key, false) : null;
+    },
+    async get(key: string, options: { onlyIf?: Headers; range?: Headers } = {}) {
+      reads.push(key);
+      if (!objects[key]) return null;
+      if (options.onlyIf?.get('if-none-match') === etagOf(key)) return entry(key, false);
+      const match = /^bytes=(\d+)-(\d+)$/.exec(options.range?.get('range') ?? '');
+      return entry(key, true, match ? { offset: Number(match[1]), length: Number(match[2]) - Number(match[1]) + 1 } : undefined);
+    },
+  };
+}
+
 async function until(check: () => boolean | Promise<boolean>, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
   while (!(await check())) {
@@ -162,14 +193,14 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
   const live = new Map<string, Live>();
   let pagesOn: { types: import('../src/frames.ts').RoomFrameTypes; network: 'self' };
 
-  const objectOf = async (artifact: ArtifactRow, files?: Record<string, string>, options: { pages?: boolean; idleCloseMs?: number } = {}): Promise<Live> => {
+  const objectOf = async (artifact: ArtifactRow, files?: Record<string, string>, options: { pages?: boolean; idleCloseMs?: number; media?: import('../src/media.ts').MediaBucket } = {}): Promise<Live> => {
     const known = live.get(artifact.id);
     if (known) return known;
     const ws = sockets();
     let room: InstanceType<Rooms['ArtifactRoom']> | null = null;
     const host = roomHosts.createProductRoomHost({ config, catalog, hub, rootOf: (id) => room!.rootOf(id), ...(options.pages === false ? {} : { pages: pagesOn }) });
     const storage = testStorage();
-    room = new rooms.ArtifactRoom({ storage, id: { toString: () => artifact.id, name: artifact.id } }, { ASSETS: assets }, {
+    room = new rooms.ArtifactRoom({ storage, id: { toString: () => artifact.id, name: artifact.id } }, { ASSETS: assets, ...(options.media ? { OA_MEDIA: options.media } : {}) }, {
       host: host.host,
       pair: ws.pair,
       upgraded: (_client, headers) => new Response(null, { status: 204, headers: { 'x-upgraded': '1', ...(headers ?? {}) } }),
@@ -494,6 +525,57 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await room.stats()).open, 1);
     await until(async () => (await room.stats()).open === 0);
     assert.equal((await at(quiet, contentHost(quiet.id), `${await shellPath(quiet, user(ada), 'owner')}api/frame/session`)).status, 200);
+  });
+
+  it('serves media from the OA_MEDIA bucket on the page host only, under its own artifact id', async () => {
+    const album = await catalog.createArtifact({ type: 'page', title: 'Album', ownerUser: ada.id });
+    const photo = Buffer.from('0123456789');
+    const bucket = fakeMediaBucket({ [`${album.id}/journals/IMG_0001.jpg`]: { bytes: photo, contentType: 'image/jpeg' }, [`${other.id}/secret.jpg`]: { bytes: photo, contentType: 'image/jpeg' } });
+    await objectOf(album, pageFiles(album, 'album'), { media: bucket });
+    const { host } = await pageHostFor(album, user(ada), 'owner');
+
+    const full = await at(album, host, '/_media/journals/IMG_0001.jpg');
+    assert.equal(full.status, 200, full.body);
+    assert.equal(full.body, '0123456789');
+    assert.equal(full.headers.get('content-type'), 'image/jpeg');
+    assert.equal(full.headers.get('content-length'), '10');
+    assert.equal(full.headers.get('cache-control'), 'private, max-age=86400');
+    assert.equal(full.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(full.headers.get('content-security-policy'), installedTypeCsp([]));
+    const etag = full.headers.get('etag')!;
+    assert.ok(etag);
+    assert.equal((await at(album, host, '/_media/journals/IMG_0001.jpg', { 'if-none-match': etag })).status, 304);
+    const part = await at(album, host, '/_media/journals/IMG_0001.jpg', { range: 'bytes=2-4' });
+    assert.equal(part.status, 206);
+    assert.equal(part.body, '234');
+    assert.equal(part.headers.get('content-range'), 'bytes 2-4/10');
+    const head = await at(album, host, '/_media/journals/IMG_0001.jpg', {}, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.body, '');
+    assert.equal(head.headers.get('content-length'), '10');
+    assert.equal((await at(album, host, '/_media/journals/IMG_0001.jpg', {}, { method: 'POST', body: 'x' })).status, 405);
+
+    // Only this artifact's prefix: another artifact's object, an escape by `..` or an encoded slash, a missing file.
+    assert.equal((await at(album, host, '/_media/secret.jpg')).status, 404);
+    for (const path of [`/_media/%2e%2e/${other.id}/secret.jpg`, `/_media/x%2F..%2F..%2F${other.id}%2Fsecret.jpg`, '/_media/journals/.hidden', '/_media/', '/_media/journals/none.jpg']) {
+      const answer = await at(album, host, path);
+      assert.equal(answer.status, 404, path);
+      assert.equal(answer.body.includes('0123'), false, path);
+    }
+    // No page host, no media: the content host, a forged page host, a page host sent to another object.
+    const opaque = core.pageHostOf(config, host)!.opaque;
+    const forged = new URL(core.pageOriginOf(config, album.id, opaque.replace(/^./, (c) => (c === 'a' ? 'b' : 'a')))).host;
+    for (const [where, artifact] of [[contentHost(album.id), album], [forged, album], [host, other]] as const) {
+      const answer = await at(artifact, where, '/_media/journals/IMG_0001.jpg');
+      assert.notEqual(answer.status, 200, where);
+      assert.equal(answer.body.includes('0123'), false, where);
+    }
+    assert.ok(bucket.reads.every((key) => key.startsWith(`${album.id}/`)), 'the bucket was read only under the artifact id');
+
+    // A site without the binding: 404.
+    const bare = await catalog.createArtifact({ type: 'page', title: 'Bare', ownerUser: ada.id });
+    await objectOf(bare, pageFiles(bare, 'bare'));
+    assert.equal((await at(bare, (await pageHostFor(bare, user(ada), 'owner')).host, '/_media/journals/IMG_0001.jpg')).status, 404);
   });
 
   it('destroy drops the page hosts\' index with the rest; the page host reads nothing after', async () => {

@@ -625,6 +625,14 @@ Object, next to its files and database.
   deep, and need the same paid certificate.
 - The Worker sends a page host to the artifact's object with no cookie, and the object checks the part after `--`
   against the person's access now: it stops working when they lose access and when everyone is signed out.
+- **Page media (`OA_MEDIA`, optional)**: an R2 bucket bound as `OA_MEDIA` holds files too large for an artifact's
+  folder (photos, video). A page reads `/_media/<path>` on its own page host, which serves the object
+  `<artifact id>/<path>` after the same check as the page's files: no second sign-in, no cookie, no CORS. Only `GET`
+  and `HEAD`; ETag (304), byte ranges (206), `Cache-Control: private, max-age=86400`, `nosniff` and the page's CSP.
+  A path with an empty, `.` or `..` part, or an encoded `/`, `\` or NUL, is 404, so a page reads only its own
+  artifact's prefix. Keep the bucket private (no `r2.dev`, no custom domain) and upload with
+  `wrangler r2 object put <bucket>/<artifact id>/<path> --file … --content-type … --remote`. Without the binding,
+  `/_media/` is 404.
 - **`OA_PAGE_NETWORK`** (a `vars` entry): `self` (default), a page reaches only its own origin; `https`, it may also
   fetch any https origin. Another value stops the site with a configuration error naming it.
 - **`OA_PAGE_CDN_ORIGINS`** (a `vars` entry): https origins, separated by commas, that a page may load scripts,
