@@ -10,6 +10,8 @@ import type { ConflictAnswer } from '@openartifactsai/protocol';
 import { wholeFiles } from './whole-files.ts';
 import { FakeHost } from './fake-host.ts';
 import { Computer } from './replica-rig.ts';
+import { runDoctor } from '../src/doctor.ts';
+import { SYNC_CHECKS } from '../src/doctor-sync.ts';
 
 let host: FakeHost;
 let pc: Computer;
@@ -148,6 +150,30 @@ test('a push refused because the site changed meanwhile is merged again', async 
   const lost = await pc.sync(id);
   assert.notEqual(lost.status.state, 'synced');
   assert.equal(pc.read(id, 'a.txt'), 'again');
+});
+
+test('doctor says how many syncs found changes on both sides, and how many had to ask', async () => {
+  const counted = async (): Promise<string> => (await runDoctor({ checks: SYNC_CHECKS })).findings.map(({ message }) => message).join();
+  const id = await pc.publish('Counted', { 'a.txt': 'one', 'b.txt': 'one' });
+  await pc.sync(id);
+  rmSync(join(pc.home, 'replicas', 'counts.json'), { force: true });
+  assert.equal(await counted(), 'Local copies: nothing synced yet');
+  // Nothing new: not counted.
+  await pc.sync(id);
+  assert.equal(await counted(), 'Local copies: nothing synced yet');
+  pc.write(id, 'a.txt', 'two');
+  await pc.sync(id);
+  assert.match(await counted(), /^Local copies on \S+: 1 sync with changes since \d{4}-\d\d-\d\d, none with changes on both sides$/);
+  pc.write(id, 'a.txt', 'three');
+  host.edit(id, 'b.txt', 'three');
+  await pc.sync(id);
+  // One conflict is one, however often it is looked at, and its answer is no other.
+  pc.write(id, 'a.txt', 'here');
+  host.edit(id, 'a.txt', 'there');
+  await pc.sync(id);
+  await pc.sync(id);
+  await pc.sync(id, { answers: [{ path: 'a.txt', use: 'mine' }] });
+  assert.match(await counted(), /: 4 syncs with changes since \S+, 2 with changes on both sides \(0 joined them in one file, 1 asked you to choose\)$/);
 });
 
 test('a conflict sends nothing and touches no file until it is answered; other artifacts go on', async () => {

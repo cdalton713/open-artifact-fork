@@ -29,6 +29,12 @@
  * signed in) and {@link FakeHost.siteName} (`hello.site.name`). With {@link FakeHost.folders} (and `share`) on it
  * takes library folders shared from the computer (`link.folders`, `link.folders.stop`, `link.folder.share`) with the
  * real host's checks: the `share` scope for each, only the person's own artifacts (404), one folder per key.
+ *
+ * Several people can use it: a computer is the one's it was connected for ({@link FakeHost.connect}), {@link FakeHost.user}'s
+ * when none is named. An artifact is its {@link FakeArtifact.owner}'s, and others do with it what {@link FakeHost.letIn} gave
+ * them. While {@link FakeHost.shared} is on (`features.shared`) they read its manifest, files and archive and, as an
+ * editor, write its files, held to what their page there could do ({@link editorRefusal}); every other route, and somebody
+ * with no role, gets the 404 an unknown id gets.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -41,6 +47,7 @@ import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/serv
 import { zipBytes } from '@openartifactsai/server-sdk/zip';
 import type { LinkAgentState, CloudMember, GeneralAccess, LinkArtifact, LinkChanges, LinkEvent, LinkFile, LinkFilesRequest, LinkFilesResult, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { ownStorePath, serverWrittenPath, STORE_ACTIONS } from '@openartifactsai/protocol';
+import { isDeepStrictEqual } from 'node:util';
 import { runStoreAction } from '../../type-server/src/store-sync.ts';
 import { parseTitleFrom, TITLE_FROM, valueAtPointer } from '../../type-server/src/title.ts';
 import { readZip } from '../../type-server/src/unzip.ts';
@@ -69,6 +76,83 @@ function titleOf(artifact: FakeArtifact): string | undefined {
   }
 }
 
+/** Somebody who has an account on the fake host. */
+export interface FakePerson {
+  id: string;
+  name: string;
+}
+
+type Loose = Record<string, any>;
+
+/**
+ * Why a site does not take these writes from an editor who does not own the artifact: a path their page could not write
+ * (400), or a comment or its picture that is not theirs (422 `invalid_comments`). An editor deletes any comment.
+ */
+function editorRefusal(artifact: FakeArtifact, writes: readonly LinkWrite[], me: FakePerson): { status: number; code: string; message: string } | null {
+  const builtin = artifact.type !== 'page' && artifact.type !== 'written' && artifact.type !== 'card';
+  for (const { path } of writes) {
+    const [first = '', ...rest] = path.split('/');
+    const may = path === 'comments.json' || first === '_comments' || (first === '_blobs' && rest.length === 1) || (first === 'db' && path.endsWith('.json') && rest.length % 2 === 0) ||
+      (builtin ? serverWrittenPath(path) || (first === 'project' && rest.length > 0) : !first.startsWith('_') && !path.split('/').some((step) => step.startsWith('.')) && path.toLowerCase() !== 'skill.md');
+    if (!may) return { status: 400, code: 'invalid_argument', message: `${path} is not a file an editor of this artifact can change.` };
+    if (path.startsWith('db/owner/')) return { status: 400, code: 'invalid_argument', message: `${path} is a document its page lets no editor write.` };
+  }
+  const refuse = (message: string) => ({ status: 422, code: 'invalid_comments', message });
+  const isMine = (author: Loose | undefined): boolean => author?.kind === 'user' && author.name === me.name && (author.principal === undefined || author.principal === me.id);
+  const isNew = (author: Loose | undefined): boolean => isMine(author) || (author?.kind === 'agent' && typeof author.name === 'string');
+  const read = (bytes: Buffer | undefined): Loose[] => (bytes ? ((JSON.parse(bytes.toString('utf8')) as Loose).threads ?? []) : []);
+  const messagesOf = (threads: Loose[]): Map<string, Loose> => new Map(threads.flatMap((thread) => (thread.messages as Loose[]).map((one) => [one.id as string, one] as const)));
+  const without = (one: Loose, keys: readonly string[]): Loose => Object.fromEntries(Object.entries(one).filter(([key, value]) => !keys.includes(key) && value !== undefined));
+  const sent = writes.find((write) => write.path === 'comments.json');
+  const before = read(artifact.files.get('comments.json'));
+  const after = sent ? read(sent.content === null ? undefined : Buffer.from(sent.content, 'base64')) : before;
+  const known = messagesOf(before);
+  const FREE = ['anchor', 'location', 'updatedAt', 'status', 'resolvedAt', 'resolvedBy', 'agent', 'delivery', 'messages'];
+  for (const thread of sent ? after : []) {
+    const was = before.find((one) => one.id === thread.id);
+    if (was && !isDeepStrictEqual(without(was, FREE), without(thread, FREE))) return refuse(`The thread ${thread.id} is another one than it was.`);
+    if (thread.resolvedBy && !isDeepStrictEqual(was?.resolvedBy, thread.resolvedBy) && !isNew(thread.resolvedBy)) return refuse(`The thread ${thread.id} is resolved by somebody else than ${me.name} or an agent.`);
+    for (const one of thread.messages as Loose[]) {
+      const earlier = known.get(one.id);
+      if (!earlier && !isNew(one.author)) return refuse(`The message ${one.id} is new and has another author than ${me.name} or an agent.`);
+      const mine = !!earlier && isMine(earlier.author);
+      if (earlier && !isDeepStrictEqual(without(earlier, mine ? ['text', 'to', 'editedAt', 'reactions'] : ['reactions']), without(one, mine ? ['text', 'to', 'editedAt', 'reactions'] : ['reactions']))) return refuse(`The message ${one.id} is not ${me.name}'s to change.`);
+      const others = (list: Loose[] = []): Loose[] => list.filter((reaction) => !isMine(reaction.author));
+      if (!isDeepStrictEqual(others(earlier?.reactions), others(one.reactions).filter((reaction) => reaction.author?.kind !== 'agent'))) return refuse(`The message ${one.id} has somebody else's reaction changed.`);
+    }
+  }
+  const now = messagesOf(after);
+  for (const { path, content } of writes) {
+    if (!path.startsWith('_comments/')) continue;
+    const of = now.get(path.split('/')[1]!);
+    if (content === null ? of && !isMine(of.author) : !isMine(of?.author)) return refuse(`${path} is the picture of a comment that is not ${me.name}'s.`);
+  }
+  return null;
+}
+
+/**
+ * A file of a doc or a workbook as a site keeps it from an editor who does not own it: what they suggested in a tab, and
+ * the edits they add to a workbook's log, have their id there.
+ */
+function inTheirName(me: FakePerson, path: string, content: string | null, before: Buffer | undefined): string | null {
+  if (content === null) return content;
+  const text = Buffer.from(content, 'base64').toString('utf8');
+  if (path === 'sheet/edits.jsonl') {
+    const known = before?.toString('utf8') ?? '';
+    const lines = text.slice(known.length).split('\n').map((line) => {
+      const edit = line ? (JSON.parse(line) as Loose) : null;
+      return !edit || edit.by === 'agent' || edit.by === me.id ? line : JSON.stringify({ opId: `sync_${sha256(Buffer.from(line)).slice(0, 32)}`, ...edit, by: me.id });
+    });
+    return Buffer.from(known + lines.join('\n')).toString('base64');
+  }
+  if (!path.startsWith('doc/tabs/')) return content;
+  const tab = JSON.parse(text) as Loose;
+  if (!tab.suggestions) return content;
+  const known = (before ? (JSON.parse(before.toString('utf8')) as Loose).suggestions : null) ?? {};
+  const suggestions = Object.fromEntries(Object.entries(tab.suggestions as Loose).map(([id, one]) => [id, known[id] ? { ...one, by: known[id].by } : { ...one, by: me.id }]));
+  return Buffer.from(`${JSON.stringify({ ...tab, suggestions }, null, 2)}\n`).toString('base64');
+}
+
 /** A device sign-in on the fake host. */
 export interface FakeDevice {
   deviceCode: string;
@@ -88,6 +172,12 @@ export interface FakeArtifact {
   files: Map<string, Buffer>;
   /** Its change number: {@link FakeHost.sync}. */
   change?: number;
+  /** Whose it is; {@link FakeHost.user}'s when it does not say. */
+  owner?: FakePerson;
+  /** What others may do with it, by their id. */
+  roles?: Map<string, ShareRole>;
+  /** `false`: its viewers may not download it. */
+  viewersCanExport?: boolean;
 }
 
 /** A folder of the person's tree on the fake host, put from the computer (`link.folders`). */
@@ -159,6 +249,8 @@ export class FakeHost {
   readonly connects: Array<string | null> = [];
   /** Every write a `link.files` POST was sent. */
   readonly writes: LinkWrite[] = [];
+  /** Why each push of somebody who does not own the artifact was refused. */
+  readonly refusedWrites: string[] = [];
   /** Atomic pushes that wrote nothing because a file had changed. */
   refusals = 0;
   /** Every `link.call`. */
@@ -244,6 +336,10 @@ export class FakeHost {
    * writes, change numbers and `skip` answer. `false`: an older site, which knows none of them.
    */
   sync = true;
+  /** Lets a computer keep a copy of an artifact someone else owns: `hello` says `features.shared` (with {@link sync}). */
+  shared = true;
+  /** Whom each token is for, when not {@link user}. */
+  private readonly persons = new Map<string, FakePerson>();
   /** Takes Docs and Sheets edited on a computer: `hello` says `features.stores`. */
   stores = false;
   /** What the next pushes are refused with, nothing written. */
@@ -254,7 +350,7 @@ export class FakeHost {
   /** The most changes, and events, one `link.changes` gives. */
   changesPage = 100;
   /** Artifacts taken off, by id, with the change that did it. */
-  readonly removedAt = new Map<string, { change: number; title: string }>();
+  readonly removedAt = new Map<string, { change: number; title: string; owner?: FakePerson }>();
   /** `hello.limits`. */
   limits = { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 };
   /** Every request but sign-ins, in order. */
@@ -284,7 +380,9 @@ export class FakeHost {
 
   /** Listens on a free port of 127.0.0.1. */
   async start(): Promise<this> {
-    this.server = createServer((req, res) => void this.handle(req, res));
+    this.server = createServer((req, res) => {
+      this.handle(req, res).catch((error: Error) => res.headersSent ? res.destroy() : res.writeHead(500).end(JSON.stringify({ error: { code: 'server_failed', message: String(error.stack) } })));
+    });
     this.server.on('connection', (socket: Socket) => {
       if (this.offline) {
         socket.destroy();
@@ -346,7 +444,7 @@ export class FakeHost {
     connection.handlers = { message: (text) => void (text === 'ping' && connection.sendText('pong')), close: () => this.eventSockets.delete(connection) };
     const after = url.searchParams.get('after');
     this.connects.push(after);
-    for (const event of this.eventsFor(this.computers.get(token) ?? '', after)) connection.sendText(JSON.stringify(event));
+    for (const event of this.eventsFor(this.computers.get(token) ?? '', after, this.persons.get(token))) connection.sendText(JSON.stringify(event));
   }
 
   /** How many requests came, of one route or of all. */
@@ -370,7 +468,7 @@ export class FakeHost {
     const artifact = this.artifacts.get(id);
     if (!artifact) throw new Error(`no artifact ${id}`);
     this.artifacts.delete(id);
-    this.removedAt.set(id, { change: ++this.changeNumber, title: artifact.title });
+    this.removedAt.set(id, { change: ++this.changeNumber, title: artifact.title, ...(artifact.owner ? { owner: artifact.owner } : {}) });
     this.emit({ type: 'artifact', artifact: id, removed: true });
   }
 
@@ -380,21 +478,22 @@ export class FakeHost {
   }
 
   /** The events after `after` that nobody acknowledged and `computer` did not pass over. */
-  private eventsFor(computer: string, after: string | null): LinkEvent[] {
+  private eventsFor(computer: string, after: string | null, person = this.user): LinkEvent[] {
     const from = after ? this.events.findIndex((e) => e.id === after) + 1 : 0;
-    return this.events.slice(from).filter((event) => !this.acked.has(event.id) && !this.skipped.get(computer)?.has(event.id));
+    const owner = (id: string): string => (this.artifacts.get(id)?.owner ?? this.removedAt.get(id)?.owner ?? this.user).id;
+    return this.events.slice(from).filter((event) => owner(event.artifact) === person.id && !this.acked.has(event.id) && !this.skipped.get(computer)?.has(event.id));
   }
 
-  private changesFor(computer: string, since: string | null, after: string | null): LinkChanges {
-    const waiting = this.eventsFor(computer, after);
+  private changesFor(computer: string, since: string | null, after: string | null, person = this.user): LinkChanges {
+    const waiting = this.eventsFor(computer, after, person);
     const events = waiting.slice(0, this.changesPage);
     const out: LinkChanges = { cursor: `${this.epoch}:${this.changeNumber}`, artifacts: [], events, ...(waiting.length > events.length ? { moreEvents: true } : {}) };
     if (since === null) return out;
     const [epoch, number] = since.split(':');
     if (epoch !== this.epoch) return { ...out, reset: true };
     const all = [
-      ...[...this.artifacts.values()].map(({ id, title, change = 0 }) => ({ id, title, change })),
-      ...[...this.removedAt].map(([id, { change, title }]) => ({ id, title, change, removed: true as const })),
+      ...[...this.artifacts.values()].filter((artifact) => this.roleOf(artifact, person) === 'owner').map(({ id, title, change = 0 }) => ({ id, title, change })),
+      ...[...this.removedAt].filter(([, { owner = this.user }]) => owner.id === person.id).map(([id, { change, title }]) => ({ id, title, change, removed: true as const })),
     ]
       .filter((one) => one.change > Number(number))
       .sort((a, b) => a.change - b.change);
@@ -613,7 +712,7 @@ export class FakeHost {
 
   /** `hello.features`. */
   private features(): Record<string, 1> {
-    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores };
+    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores, shared: this.sync && this.shared };
     return Object.fromEntries(Object.entries(on).flatMap(([name, has]) => (has ? [[name, 1 as const]] : [])));
   }
 
@@ -722,11 +821,24 @@ export class FakeHost {
   }
 
   /** Tokens for one more computer, as an approved sign-in gives them. */
-  connect(computer: string, scopes: string[] = ['link']): ReturnType<FakeHost['issue']> {
-    return this.issue(scopes, computer);
+  connect(computer: string, scopes: string[] = ['link'], person: FakePerson = this.user): ReturnType<FakeHost['issue']> {
+    return this.issue(scopes, computer, person);
   }
 
-  private issue(scopes: string[] = ['link'], computer = `pc_${this.computers.size + 1}`): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
+  /** Lets somebody do that with an artifact, in place of what they may do now; `null`: nothing any more. */
+  letIn(id: string, person: FakePerson, role: ShareRole | null): void {
+    const artifact = this.artifacts.get(id)!;
+    artifact.roles ??= new Map();
+    if (role) artifact.roles.set(person.id, role);
+    else artifact.roles.delete(person.id);
+  }
+
+  /** What somebody may do with an artifact now. */
+  private roleOf(artifact: FakeArtifact, person: FakePerson): ShareRole | 'owner' | null {
+    return (artifact.owner ?? this.user).id === person.id ? 'owner' : (artifact.roles?.get(person.id) ?? null);
+  }
+
+  private issue(scopes: string[] = ['link'], computer = `pc_${this.computers.size + 1}`, person: FakePerson = this.user): { access_token: string; refresh_token: string; expires_in: number; user: { id: string; name: string } } {
     const access = `at_${randomBytes(8).toString('hex')}`;
     const refresh = `rt_${randomBytes(8).toString('hex')}`;
     this.accessTokens.set(access, Date.now() + this.accessTtl * 1000);
@@ -735,7 +847,9 @@ export class FakeHost {
     this.scopes.set(refresh, scopes);
     this.computers.set(access, computer);
     this.computers.set(refresh, computer);
-    return { access_token: access, refresh_token: refresh, expires_in: this.accessTtl, user: this.user };
+    this.persons.set(access, person);
+    this.persons.set(refresh, person);
+    return { access_token: access, refresh_token: refresh, expires_in: this.accessTtl, user: person };
   }
 
   private send(res: ServerResponse, event: LinkEvent): void {
@@ -800,7 +914,7 @@ export class FakeHost {
         this.refreshes++;
         if (this.refreshDelayMs) await new Promise((done) => setTimeout(done, this.refreshDelayMs));
         // A refresh keeps the token's scopes: it never adds one.
-        return json(200, this.issue(this.scopes.get(token) ?? ['link'], this.computers.get(token)));
+        return json(200, this.issue(this.scopes.get(token) ?? ['link'], this.computers.get(token), this.persons.get(token)));
       }
       return json(400, { error: 'access_denied' });
     }
@@ -812,13 +926,30 @@ export class FakeHost {
     const about = url.searchParams.get('id') ?? (raw.length && raw[0] === 0x7b ? String(body().id ?? '') || null : null);
     this.requests.push({ method: req.method ?? 'GET', route, id: about, computer });
     await this.onRequest?.({ method: req.method ?? 'GET', route, id: about });
+    const me = this.persons.get(bearer) ?? this.user;
+    const reached = about !== null && route !== 'import' ? this.artifacts.get(about) : undefined;
+    const role = reached ? this.roleOf(reached, me) : 'owner';
+    if (reached && role !== 'owner') {
+      if (!this.shared || !this.sync || !role || !['manifest', 'files', 'export'].includes(route)) return fail(404, 'not_found', 'No such artifact.');
+      if (route !== 'manifest' && req.method === 'GET' && role === 'viewer' && reached.viewersCanExport === false) return fail(403, 'not_granted', 'The owner does not let viewers download this artifact.');
+      if (req.method === 'POST') {
+        const ask = body() as unknown as LinkFilesRequest;
+        if (role !== 'editor') return fail(403, 'not_granted', `You are a ${role} of this artifact, so what is changed in a copy of it stays there.`);
+        if (!ask.atomic) return fail(400, 'invalid_argument', 'Changes of an artifact somebody else owns go together: send them with atomic: true.');
+        const refusal = editorRefusal(reached, ask.writes, me);
+        if (refusal) {
+          this.refusedWrites.push(refusal.message);
+          return fail(refusal.status, refusal.code, refusal.message);
+        }
+      }
+    }
 
     switch (route) {
       case 'hello':
         return json(200, {
           openArtifacts: 1,
           version: '0.12.3',
-          user: this.user,
+          user: me,
           limits: this.limits,
           ...(Object.keys(this.features()).length ? { features: this.features() } : {}),
           ...(this.helloCapabilities() ? { capabilities: this.helloCapabilities() } : {}),
@@ -832,7 +963,7 @@ export class FakeHost {
       case 'artifacts': {
         const flags = url.searchParams.get('sharing') === '1' && this.share && this.scopes.get(bearer)?.includes('share');
         if (flags) this.summaryReads++;
-        const artifacts = [...this.artifacts.values()].map(({ id, type, title }) => {
+        const artifacts = [...this.artifacts.values()].filter((artifact) => this.roleOf(artifact, me) === 'owner').map(({ id, type, title }) => {
           const state = this.sharing.get(id);
           const shared = !!state && (state.members.length > 0 || state.access === 'public' || (state.access === 'link' && Object.values(state.links).some((link) => link.on)));
           return { id, type, title, url: `${this.url}/a/${id}`, ...(flags ? { shared } : {}) };
@@ -896,7 +1027,7 @@ export class FakeHost {
           const path = name.split('/').slice(1).join('/');
           if (path && !path.endsWith('/')) files.set(path, read());
         }
-        const artifact: FakeArtifact = { id, type: url.searchParams.get('type') ?? '', title: url.searchParams.get('title') ?? '', files };
+        const artifact: FakeArtifact = { id, type: url.searchParams.get('type') ?? '', title: url.searchParams.get('title') ?? '', files, ...(me === this.user ? {} : { owner: me }) };
         // As the real host: the title the content declares wins over the one in the query.
         artifact.title = titleOf(artifact) ?? artifact.title;
         if (url.searchParams.get('useDefaultFolder') === '1') this.defaultFolderImports.add(id);
@@ -917,11 +1048,13 @@ export class FakeHost {
       case 'manifest': {
         const artifact = this.artifacts.get(url.searchParams.get('id') ?? '');
         if (!artifact) return fail(404, 'not_found', 'No such artifact.');
-        return json(200, { id: artifact.id, title: artifact.title, files: this.manifestFiles(artifact), ...(this.sync ? { change: artifact.change ?? 0 } : {}) });
+        const theirs = role === 'owner' ? {} : { role, owner: { name: (artifact.owner ?? this.user).name } };
+        if (role !== 'owner' && url.searchParams.get('change') === String(artifact.change)) return json(200, { id: artifact.id, title: artifact.title, same: true, change: artifact.change, ...theirs });
+        return json(200, { id: artifact.id, title: artifact.title, files: this.manifestFiles(artifact), ...(this.sync ? { change: artifact.change ?? 0 } : {}), ...theirs });
       }
       case 'changes':
         if (!this.sync) return fail(404, 'not_found', `${route}: no such route`);
-        return json(200, this.changesFor(computer, url.searchParams.get('since'), url.searchParams.get('after')));
+        return json(200, this.changesFor(computer, url.searchParams.get('since'), url.searchParams.get('after'), me));
       case 'export': {
         const artifact = this.artifacts.get(url.searchParams.get('id') ?? '');
         if (!artifact) return fail(404, 'not_found', 'No such artifact.');
@@ -969,8 +1102,8 @@ export class FakeHost {
         }
         const inStore = store ? ask.writes.filter(({ path }) => serverWrittenPath(path)) : [];
         if (store && inStore.length) {
-          const files = inStore.map(({ path, content }) => ({ path, if_match: etagNow(path), content }));
-          const by = { id: 'owner', name: 'Ada', agent: true as const };
+          const files = inStore.map(({ path, content }) => ({ path, if_match: etagNow(path), content: role === 'owner' ? content : inTheirName(me, path, content, artifact.files.get(path)) }));
+          const by = role === 'owner' ? { id: 'owner', name: 'Ada', agent: true as const } : { id: me.id, name: me.name };
           try {
             await this.inFolder(artifact.id, (root) => runStoreAction(STORE_ACTIONS.apply, { store, root, hosted: true }, { files, by }));
           } catch (error) {
@@ -1013,7 +1146,7 @@ export class FakeHost {
         this.connects.push(after);
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
         res.write(': hello\n\n');
-        for (const event of this.eventsFor(computer, after)) this.send(res, event);
+        for (const event of this.eventsFor(computer, after, me)) this.send(res, event);
         this.streams.add(res);
         res.on('close', () => this.streams.delete(res));
         return;
@@ -1050,7 +1183,7 @@ export class FakeHost {
         const id = String(body().id);
         const gone = this.artifacts.get(id);
         if (!this.artifacts.delete(id)) return fail(404, 'not_found', 'No such artifact.');
-        this.removedAt.set(id, { change: ++this.changeNumber, title: gone!.title });
+        this.removedAt.set(id, { change: ++this.changeNumber, title: gone!.title, ...(gone!.owner ? { owner: gone!.owner } : {}) });
         this.sharing.delete(id);
         return json(200, {});
       }

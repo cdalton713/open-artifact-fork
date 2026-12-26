@@ -353,7 +353,7 @@ describe('importing a shared artifact from its link on the home page', { skip: s
 
       // Text that is not such a link: a hint, and still off.
       await page.type('hello');
-      assert.ok(await page.waitFor(`${q('#oa-import-hint')}?.textContent === 'This is not the link of an artifact shared to the web, or of a design canvas, slide deck, design system or page on claude.ai.'`, 5000), 'the hint shows');
+      assert.ok(await page.waitFor(`${q('#oa-import-hint')}?.textContent === 'This is not the link of an artifact shared to the web, the address of one on a site, or the link of a design canvas, slide deck, design system or page on claude.ai.'`, 5000), 'the hint shows');
       assert.equal(await page.evaluate(`${q(INPUT)}.getAttribute('aria-invalid')`), 'true');
       assert.equal(await page.evaluate(`${q(PRIMARY)}.disabled`), true);
 

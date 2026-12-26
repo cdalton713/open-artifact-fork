@@ -32,7 +32,7 @@ import { uploadFiles } from '../actions.ts';
 import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
 import { browserAddress, syncSettingsHash } from '../library/page.ts';
-import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
+import { keepCopyAction, siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
@@ -56,7 +56,7 @@ try {
 const api = siteApi({
   folders: signedIn,
   app: () => useHome.getState().host,
-  events: (onEvent) => subscribeLibraryEvents(onEvent),
+  events: (onEvent, onOpen) => subscribeLibraryEvents(onEvent, { onOpen }),
 });
 
 /** The site's library page's store: one for the page's life. */
@@ -77,6 +77,20 @@ export const siteStore = createPageStore({
     ...(signedIn ? { shareFolder: (folder: PageFolder) => useHome.getState().setSharingFolder({ id: folder.id, name: folder.name, ...(folder.role ? { role: folder.role } : {}) }) } : {}),
   }),
 });
+
+/** What the site adds to a card's menu. */
+const cardActions = signedIn
+  ? [
+      keepCopyAction({
+        appOrigin: cloud?.appOrigin || location.origin,
+        t,
+        copy: async (text) => {
+          if (!(await copyText(text))) throw new Error('the clipboard refused it');
+        },
+        say: (message, kind) => siteStore.getState().showToast(message, kind),
+      }),
+    ]
+  : [];
 
 /** The Settings sections this person has here (none: no Settings tab). */
 const sections = siteSections({ signedIn, siteAdmin: !!cloud?.siteAdmin, types: !!(cloud?.siteTypes || cloud?.builtinTypes), models: !!cloud?.sample, media: !!cloud?.media });
@@ -309,6 +323,7 @@ export function SiteHome() {
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
+              cardActions={cardActions}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>

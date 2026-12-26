@@ -6,7 +6,8 @@
 import type { ConflictChoice } from '@openartifactsai/protocol';
 import type { FileTree, MergeConflict, MergeInput, MergeOutput } from '../types.ts';
 import { alike, fieldNames, joinValue, type FieldJoin, type Shape } from './fields.ts';
-import { compareText, eitherBytes, encode, isObject, parseObject, sameBytes, type JsonObject } from './json.ts';
+import { mergeHtml } from './html-join.ts';
+import { compareText, decode, eitherBytes, encode, isObject, parseObject, sameBytes, type JsonObject } from './json.ts';
 
 export type Side = 'mine' | 'site';
 export const SIDES: readonly Side[] = ['mine', 'site'];
@@ -149,6 +150,26 @@ export class Plan {
     const kind = !mine ? 'deleted-here' : !site ? 'deleted-there' : 'changed';
     const title = labelOf(label?.());
     return this.ask({ path, kind, ...(title ? { label: title } : {}) }, copyable && kind === 'changed');
+  }
+
+  /**
+   * Joins an HTML file both sides changed, element by element, where that is certain; whether it did. Else it is left for
+   * {@link decide}, as is a file without a version both started from: two new files are two things.
+   */
+  joinHtml(path: string): boolean {
+    if (!this.contested(path)) return false;
+    const [base, mine, site] = [this.base, this.mine, this.site].map((tree) => decode(tree.get(path)));
+    if (base === undefined || mine === undefined || site === undefined) return false;
+    let joined: string | null;
+    try {
+      joined = mergeHtml(base, mine, site);
+    } catch {
+      // A file it trips over is one more a person looks at, not a sync that ends here each time.
+      return false;
+    }
+    if (joined === null) return false;
+    this.put(path, encode(joined));
+    return true;
   }
 
   /** Joins a file as a whole. */

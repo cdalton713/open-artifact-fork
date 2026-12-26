@@ -10,10 +10,11 @@
 //
 // No browser. Skipped (with the reason) when deploy/cloudflare has no node_modules.
 import assert from 'node:assert/strict';
-import { createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { buildWorkers, freePort, startWrangler, wranglerMissing } from './lib/cloudflare.mjs';
+import { authOf, signJwt, startIssuer } from './lib/fake-issuer.mjs';
 import { until } from './lib/http.mjs';
 import { removeTmp, tmpDir } from './lib/target.mjs';
 
@@ -21,44 +22,9 @@ const T = { timeout: 180000 };
 const OWNER_KEY = `owner-${randomBytes(12).toString('hex')}`;
 const OWNER = 'owner@corp.example';
 const SIGNING_KEY = randomBytes(32).toString('hex');
-const CLIENT = 'oa-e2e-client';
 const TEAM = 'https://oa-e2e.invalid';
 const AUD = 'oa-e2e-aud';
 const ACCESS_LINE = 'cloudflare access: assertion refused (keys: ';
-
-const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const JWK = { ...publicKey.export({ format: 'jwk' }), kid: 'e2e-1', alg: 'RS256', use: 'sig' };
-function signJwt(claims) {
-  const input = `${b64({ alg: 'RS256', typ: 'JWT', kid: JWK.kid })}.${b64(claims)}`;
-  return `${input}.${createSign('RSA-SHA256').update(input).sign(privateKey).toString('base64url')}`;
-}
-
-/** An OIDC issuer on 127.0.0.1: discovery, keys, and a token endpoint for the current sign-in. */
-async function fakeIssuer() {
-  const issuer = { seen: [], claims: {}, origin: '' };
-  issuer.server = http.createServer((request, response) => {
-    const route = (request.url ?? '').split('?')[0];
-    issuer.seen.push(`${request.method} ${route}`);
-    const json = value => {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(value));
-    };
-    const { origin } = issuer;
-    if (route === '/.well-known/openid-configuration') return json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, jwks_uri: `${origin}/keys` });
-    if (route === '/keys') return json({ keys: [JWK] });
-    if (route === '/token') {
-      const now = Math.floor(Date.now() / 1000);
-      const claims = { iss: origin, aud: CLIENT, iat: now, exp: now + 300, ...issuer.claims };
-      return json({ token_type: 'Bearer', access_token: 'at', id_token: signJwt(claims) });
-    }
-    response.writeHead(404);
-    response.end();
-  });
-  await new Promise(resolve => issuer.server.listen(0, '127.0.0.1', resolve));
-  issuer.origin = `http://127.0.0.1:${issuer.server.address().port}`;
-  return issuer;
-}
 
 /** A top-level visit, as a browser makes it (Node's fetch sends `Sec-Fetch-Mode: cors` itself; sign-in refuses that). */
 function visit(url, headers = {}) {
@@ -84,7 +50,7 @@ describe('cloudflare: signing in through OIDC and Cloudflare Access on workerd',
 
   before(async () => {
     buildWorkers();
-    ctx.issuer = await fakeIssuer();
+    ctx.issuer = await startIssuer();
     ctx.state = tmpDir('cloudflare-sign-in');
     ctx.port = await freePort();
     ctx.app = `http://localhost:${ctx.port}`;
@@ -100,7 +66,7 @@ describe('cloudflare: signing in through OIDC and Cloudflare Access on workerd',
         OA_SIGNUP: 'open',
         OA_ACCOUNT_LINKING: 'email',
         OA_AUTH: JSON.stringify([
-          { kind: 'oidc', id: 'corp', name: 'Corp SSO', issuer: ctx.issuer.origin, clientId: CLIENT, clientSecret: 'shh' },
+          authOf(ctx.issuer),
           { kind: 'cloudflare-access', teamDomain: TEAM, aud: AUD },
           { kind: 'owner-key' },
         ]),
@@ -111,7 +77,7 @@ describe('cloudflare: signing in through OIDC and Cloudflare Access on workerd',
 
   after(async () => {
     await ctx.server?.stop();
-    ctx.issuer?.server.close();
+    ctx.issuer?.close();
     removeTmp();
   });
 
@@ -121,7 +87,7 @@ describe('cloudflare: signing in through OIDC and Cloudflare Access on workerd',
     assert.equal(start.status, 303, `the start goes to the issuer (the Worker's log: ${ctx.server.log().split('\n').filter(l => /sign-in refused/.test(l)).join(' | ')})`);
     const authorize = new URL(start.location);
     assert.equal(`${authorize.origin}${authorize.pathname}`, `${issuer.origin}/authorize`);
-    issuer.claims = { ...identity, nonce: authorize.searchParams.get('nonce') };
+    Object.assign(issuer, { person: identity, nonce: authorize.searchParams.get('nonce') });
     const flow = cookieOf(start, 'oa_flow');
     assert.ok(flow, 'the flow cookie is set');
 

@@ -80,6 +80,7 @@ import type { FolderStore } from './folders.ts';
 import type { LinkHub } from './link.ts';
 import { personDecides, personStep } from './person-step.ts';
 import { projectMatcher } from './project.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
 import type { SharedFolderAt, WebShareHub } from './web-share.ts';
@@ -644,6 +645,10 @@ export class FolderShares {
     for (const { id } of content.artifacts) {
       const artifact = this.o.store.get(id);
       if (!artifact) continue;
+      if (isSomeoneElses(artifact)) {
+        skipped.push({ item: id, kind: 'artifact', code: 'not_granted', message: ownersOnly(artifact, 'share it').message });
+        continue;
+      }
       if (sync === 'live') {
         if (artifact.remote) {
           if (artifact.remote.name === entry.remote) reused.push(id);
@@ -916,7 +921,7 @@ export class FolderShares {
     for (const { id } of content.artifacts) {
       if (!allowed(id)) continue;
       const artifact = this.o.store.get(id);
-      if (!artifact) continue;
+      if (!artifact || isSomeoneElses(artifact)) continue;
       let key: string | null = null;
       if (sync === 'live') key = artifact.remote && artifact.remote.name === entry.remote ? artifact.id : null;
       else key = artifact.share && this.o.sites.siteIdOfEndpoint(artifact.share.endpoint) === entry.id ? artifact.share.id : null;

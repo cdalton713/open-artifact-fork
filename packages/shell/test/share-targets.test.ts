@@ -338,6 +338,22 @@ describe('a collapsed card’s line', () => {
   });
 });
 
+describe('somebody else’s artifact', () => {
+  it('its card says whose it is, and has nothing to change: no Stop, no settings, access on the site', () => {
+    const theirs = card(site('team', { caps: liveCaps, state: 'ready', signedIn: ['live'], account: { name: 'Kim' } as SiteView['account'] }), { target: liveTarget('team', { shared: true, owner: { name: 'Ada' } }), manage: 'site' });
+    assert.deepEqual(cardSummary(theirs), { key: 'shareCardTheirs', vars: { owner: 'Ada' } });
+    const blocks = blocksOf(theirs);
+    assert.deepEqual([blocks.stop, blocks.start, blocks.people, blocks.access, blocks.editable, blocks.manageOnSite, blocks.content], [false, false, false, false, false, true, 'live']);
+    assert.equal(cardSettingsOffered(theirs), false);
+    // The person's own, on the same site, as ever.
+    const own = card(theirs.site, { target: liveTarget('team', { shared: true }), manage: 'site' });
+    assert.deepEqual([blocksOf(own).stop, cardSettingsOffered(own), cardSummary(own).key], [true, true, 'shareCardLive']);
+    // A sync that failed says so first, and a site can have no name for them.
+    assert.equal(cardSummary(card(theirs.site, { target: liveTarget('team', { state: 'failed', owner: { name: 'Ada' } }) })).key, 'shareCardFailed');
+    assert.equal(cardSummary(card(theirs.site, { target: liveTarget('team', { shared: true, owner: { name: '' } }) })).key, 'shareCardLive');
+  });
+});
+
 describe('opening a card', () => {
   const ready = site('official', { caps: snapshotCaps, signedIn: ['snapshot'], state: 'ready' });
 

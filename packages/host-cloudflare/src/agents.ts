@@ -161,6 +161,8 @@ function contentTitle(site: AgentSite, id: string, type: string, paths?: string[
 export function cloudflareLinkServices(site: AgentSite, ctx: AppCtx): LinkServices {
   const siteTypes = site.siteTypes?.();
   return {
+    // Who may do what now, as the site's own routes read it: a person may keep a copy of what is shared with them.
+    access: ctx.access,
     ...(site.pages ? { pages: roomPageServices(site, ctx.events, ctx.catalog) } : {}),
     ...(siteTypes ? { siteTypes } : {}),
     titles: ctx.titles,

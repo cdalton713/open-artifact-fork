@@ -78,9 +78,10 @@ export interface PageArtifact {
   webShare?: { url: string; manage: string } | null;
   /**
    * Published to a live site: its address there, and how this computer works with it (`local`: a copy of its own that
-   * syncs with the site; `live`: on the site). Left out: not published.
+   * syncs with the site; `live`: on the site). `owner`: someone else's artifact, which this computer has a copy of: their
+   * name on the site ('' when it has none). Left out: not published.
    */
-  published?: { site: string; url: string; mode: ReplicaMode };
+  published?: { site: string; url: string; mode: ReplicaMode; owner?: string };
   /** The `updatedAt` its saved thumbnail was taken at; null when it has none. */
   thumbnail: string | null;
   /** Its thumbnail is one the person chose: the host does not take a picture of its page. */
@@ -134,6 +135,10 @@ export interface FolderList {
  */
 export interface ImportedArtifact extends PageArtifact {
   notes?: readonly string[];
+  /** From a site where the person may open the artifact, not edit it: the copy does not sync, and `notes` says so. */
+  unlinked?: true;
+  /** It was here already: nothing was made. */
+  already?: true;
 }
 
 /** A type a new session can make one of: every installed, runnable type. */

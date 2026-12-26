@@ -217,8 +217,8 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // The document leaves this computer for a place the person set up; setting one up takes its keys and a sign-in.
   send: { what: 'Sending an artifact to another service', panel: 'send it from the Export page of the artifact’s Share panel' },
   'send-targets': { what: 'Setting up, changing, testing or signing in to a send target', panel: 'do it in Settings → Send targets on the home page' },
-  // An artifact made with someone else's template contains their HTML. Lifting its limits requires full access.
-  'artifact-unrestrict': { what: "Lifting the restriction of an artifact made with someone else's template", panel: 'read it, then lift it from its page' },
+  // Made with someone else's template, or a copy of someone else's artifact: their HTML. Lifting its limits requires full access.
+  'artifact-unrestrict': { what: "Lifting the restriction of an artifact someone else wrote", panel: 'read it, then lift it from its page' },
 };
 
 // Sharing delegates individual artifacts and folders. Connecting accounts, sending live connector rows, installing

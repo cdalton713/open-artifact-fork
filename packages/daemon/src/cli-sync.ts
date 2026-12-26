@@ -6,12 +6,14 @@
  *   sync <artifact id|url>… [--json]                     these, whatever there is to do
  *   sync <artifact> [--mine <path>] [--site <path>] [--both <path>]   answers conflicts, then syncs (path `all`: the rest)
  *   sync <artifact>… --live | --local                    edits it on its site, or on this computer
- *   pull <link> [--json]                                 a copy here of one of the person's own artifacts on a site
+ *   pull <link> [--json]                                 a copy here of an artifact on a site, the person's own or one
+ *                                                        shared with them
  *
- * `sync` ends with exit code 1 when a conflict waits for an answer or a sync failed.
+ * `sync` ends with exit code 1 when a conflict waits for an answer or a sync failed. That somebody else's artifact is not
+ * the person's to edit now, or not shared with them any more, is said and is no failure.
  */
 
-import { OpenArtifactsError, REPLICA_ROUTES, type ArtifactView, type ConflictAnswer, type ConflictChoice, type ReplicaMode, type ReplicaSide, type ReplicaStatus, type ReplicaSyncResult, type ReplicaVersionText } from '@openartifactsai/protocol';
+import { OpenArtifactsError, REPLICA_ROUTES, type ArtifactView, type ConflictAnswer, type ConflictChoice, type ReplicaMode, type ReplicaPulled, type ReplicaSide, type ReplicaStatus, type ReplicaSyncResult, type ReplicaVersionText } from '@openartifactsai/protocol';
 import { count, type ShareCommandIo } from './cli-share.ts';
 import { conflictWords, modeText, shortened, syncText, syncUnsettled } from './replica-text.ts';
 import { partOf } from './replica/parts.ts';
@@ -26,8 +28,9 @@ export const SYNC_USAGE = `open-artifacts sync [<id|url>…] [--live | --local] 
 open-artifacts sync <id|url> [--mine <path>] [--site <path>] [--both <path>]   say which version a file that changed on
                                                      both sides takes: the one here, the site's, or both; the path
                                                      all answers every one that is left
-open-artifacts pull <link> [--json]                  a copy on this computer of an artifact of yours on a site you are
-                                                     signed in to (another computer's), from its address there`;
+open-artifacts pull <link> [--json]                  a copy on this computer of an artifact on a site you are signed in
+                                                     to, from its address there: one of yours (another computer's), or
+                                                     one shared with you. It syncs when you may edit the artifact`;
 
 const SHORT = 'sync [<artifact id|url>…] [--mine <path>] [--site <path>] [--both <path>] [--live | --local] [--json]';
 
@@ -164,7 +167,7 @@ export async function syncCommand(io: SyncCommandIo): Promise<number> {
       }
     }),
   );
-  const unsettled = all.some((done) => done.error || !done.result || syncUnsettled(done.result.status));
+  const unsettled = all.some((done) => done.error || !done.result || (!done.result.ended && syncUnsettled(done.result.status)));
   if (json) {
     io.out({ artifacts: all.map(({ id, title, result, error }) => ({ id, title, ...(result ?? {}), ...(error ? { failure: error } : {}) })) });
     return unsettled ? 1 : 0;
@@ -180,7 +183,7 @@ export async function syncCommand(io: SyncCommandIo): Promise<number> {
     const name = `${done.id} "${done.title}"`;
     if (error || !result) return io.out(`${name}: ${error?.message ?? 'nothing came back.'}${error?.fix ? `\n  Fix: ${error.fix}` : ''}`);
     const didNothing = !result.sent.length && !result.received.length && !result.merged.length && !result.delivered;
-    if (!ids.length && didNothing && !syncUnsettled(result.status)) return void quiet++;
+    if (!ids.length && didNothing && !syncUnsettled(result.status) && !(result.status.state === 'read_only' && result.status.changes)) return void quiet++;
     const words = [...(done.turned && didNothing ? [] : [syncText(result)]), ...(done.turned ? [modeText(result.status, 'person')] : [])];
     io.out([`${name}: ${words.join(' ')}`, ...(result.status.state === 'conflict' ? conflictLines(done.id, views[at]!.root ?? null, result.status, waiting[at]) : [])].join('\n'));
     if (result.status.state === 'signed_out') io.out(`  Sign in again: open-artifacts site login ${result.status.site}`);
@@ -189,13 +192,20 @@ export async function syncCommand(io: SyncCommandIo): Promise<number> {
   return unsettled ? 1 : 0;
 }
 
+/** What there is to know of a copy: whose artifact it is, and whether it syncs. */
+function pulledLines({ owner, role, unlinked, notes = [] }: ReplicaPulled): string[] {
+  const syncs = owner && role === 'editor' && !unlinked ? [`It is ${owner.name ? `${owner.name}'s` : "someone else's"} artifact, which you may edit: this copy syncs with it.`] : [];
+  return [...syncs, ...notes];
+}
+
 /** `open-artifacts pull <link>`. */
 export async function pullCommand(io: SyncCommandIo): Promise<number> {
   if (asksHelp(io)) return 0;
   const json = io.args.includes('--json');
   const [link, ...rest] = io.args.filter((arg) => arg !== '--json');
-  if (!link || link.startsWith('--') || rest.length) throw usage('pull <the address of an artifact of yours on a site> [--json]');
-  const answer = await io.call<{ id: string; url: string; view_url?: string; created: boolean }>(REPLICA_ROUTES.pull, { link });
-  io.out(json ? answer : `${answer.created ? 'Copied to this computer' : 'It is on this computer already'}: ${answer.url}${answer.view_url ? `\nIt opens at ${answer.view_url}` : ''}`);
+  if (!link || link.startsWith('--') || rest.length) throw usage('pull <the address of an artifact on a site> [--json]');
+  const answer = await io.call<ReplicaPulled>(REPLICA_ROUTES.pull, { link });
+  if (json) io.out(answer);
+  else io.out([`${answer.created ? 'Copied to this computer' : 'It is on this computer already'}: ${answer.url}`, ...(answer.view_url ? [`It opens at ${answer.view_url}`] : []), ...pulledLines(answer)].join('\n'));
   return 0;
 }

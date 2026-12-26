@@ -1,18 +1,18 @@
 /**
  * How this computer's copy of a published artifact stands, in the bar beside its title: "Local copy · 3 changes not
- * synced · synced 10 min ago". It opens a menu (what went wrong and what to do, the next step, a local copy or live,
- * the site's page), with the next step also as a button beside it. A narrow bar keeps the part that matters most, a
+ * synced · synced 10 min ago". It opens a menu (what went wrong and what to do, or whose the artifact is; the next step;
+ * for the person's own, a local copy or live; the site's page), with the next step also as a button beside it. A narrow bar keeps the part that matters most, a
  * phone the icon. The times move on by themselves; the state comes from the daemon's events (`copy-actions.ts`).
  */
 
-import { CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, ExternalLink, GitMerge, LoaderCircle, LogIn, Radio, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, ExternalLink, GitMerge, LoaderCircle, LogIn, PencilOff, Radio, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { ReplicaMode, ReplicaState, ReplicaStatus } from '@openartifactsai/protocol';
 import { IconButton, Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, cn } from '@openartifactsai/ui';
 import { ago } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { copyLine, copyProblem, shownState, showsCopy, type CopyTone } from '../../lib/local-copy.ts';
+import { copyLine, copyNote, copyProblem, shownState, showsCopy, type CopyTone } from '../../lib/local-copy.ts';
 import { openExternal } from '../bridge.ts';
-import { openConflicts, signInToCopySite, syncCopy, workOn } from '../copy-actions.ts';
+import { openConflicts, said, signInToCopySite, syncCopy, workOn } from '../copy-actions.ts';
 import { useNow } from '../hooks.ts';
 import { useShell } from '../store.ts';
 import { CopyConflicts } from './CopyConflicts.tsx';
@@ -23,7 +23,7 @@ const TONE: Record<CopyTone, string> = { quiet: 'text-fg-muted', attention: 'tex
 export function StateIcon({ state, live = false, className }: { state: ReplicaState; live?: boolean; className: string }) {
   if (state === 'syncing') return <LoaderCircle className={cn(className, 'animate-spin motion-reduce:animate-none')} />;
   if (live) return <Radio className={className} />;
-  const Icon = { synced: CloudCheck, changed: CloudUpload, behind: CloudDownload, conflict: TriangleAlert, offline: CloudOff, signed_out: CloudOff, failed: CloudAlert }[state];
+  const Icon = { synced: CloudCheck, changed: CloudUpload, behind: CloudDownload, conflict: TriangleAlert, offline: CloudOff, signed_out: CloudOff, failed: CloudAlert, read_only: PencilOff }[state];
   return <Icon className={className} />;
 }
 
@@ -45,7 +45,7 @@ function Way({ mode, name, note }: { mode: ReplicaMode; name: string; note: stri
   );
 }
 
-/** The menu's first lines: the whole state, and why a sync did not go through. */
+/** The menu's first lines: the whole state, and why a sync did not go through, or whose the artifact is. */
 function Head({ status, line }: { status: ReplicaStatus; line: string }) {
   const problem = copyProblem(status);
   const live = status.mode === 'live';
@@ -53,7 +53,7 @@ function Head({ status, line }: { status: ReplicaStatus; line: string }) {
     <div className="px-2 pb-1.5 pt-1.5">
       <div className="font-medium first-letter:uppercase">{line}</div>
       <p className={cn('m-0 mt-0.5 text-xs leading-4 [overflow-wrap:anywhere]', problem ? (status.state === 'failed' ? 'text-danger' : 'text-warning') : 'text-fg-muted')} data-copy-problem={problem ? status.state : undefined}>
-        {problem ? t(problem.key, problem.vars) : live ? t('localCopyReturns') : t('localCopyWhole', { site: status.siteName })}
+        {problem ? t(problem.key, problem.vars) : said(copyNote(status))}
         {!problem && !live && status.policy === 'manual' ? ` ${t('localCopyManual')}` : ''}
       </p>
     </div>
@@ -112,11 +112,16 @@ export function CopyStatus() {
             </MenuItem>
           )}
           <MenuSeparator />
-          <MenuRadioGroup label={t('localCopyWay')} value={status.mode} onValueChange={(mode: ReplicaMode) => void workOn(mode)}>
-            <Way mode="local" name={t('localCopyWayLocal')} note={t('localCopyWayLocalNote', { site })} />
-            <Way mode="live" name={t('localCopyWayLive')} note={t('localCopyWayLiveNote', { site })} />
-          </MenuRadioGroup>
-          <MenuSeparator />
+          {/* Somebody else's is worked on live on its page there, which the item under this opens. */}
+          {status.owner ? null : (
+            <>
+              <MenuRadioGroup label={t('localCopyWay')} value={status.mode} onValueChange={(mode: ReplicaMode) => void workOn(mode)}>
+                <Way mode="local" name={t('localCopyWayLocal')} note={t('localCopyWayLocalNote', { site })} />
+                <Way mode="live" name={t('localCopyWayLive')} note={t('localCopyWayLiveNote', { site })} />
+              </MenuRadioGroup>
+              <MenuSeparator />
+            </>
+          )}
           <MenuItem icon={<ExternalLink className="size-3.5" />} onSelect={() => openExternal(status.url)} data={{ 'data-copy-open-site': '' }}>
             {t('localCopyOpenSite', { site })}
           </MenuItem>

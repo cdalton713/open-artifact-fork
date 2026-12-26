@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LINK_API_PREFIX, STORE_ACTIONS } from '@openartifactsai/protocol';
+import { EDITOR_PUSHES } from '../../host/test/editor-pushes.ts';
 import { b64, DOC, pair, push, STORE_PUSHES, textOf, untouched, WORKBOOK, writesFrom, type PushHost, type PushSite } from '../../host/test/store-pushes.ts';
 import { fakeD1 } from './d1-fake.ts';
 import { testStorage } from './sqlite.ts';
@@ -72,6 +73,9 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
     const catalog = new core.Catalog(driver, { signingKeys: KEYS });
     const ada = await catalog.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
     const issued = await catalog.issueAgentToken({ userId: ada.id, label: 'Laptop', scopes: ['link'], accessTtlMs: 3600_000 });
+    const bob = await catalog.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
+    const bobsToken = (await catalog.issueAgentToken({ userId: bob.id, label: 'Bob\'s laptop', scopes: ['link'], accessTtlMs: 3600_000 })).accessToken;
+    const reached = new Map<string, number>();
     const events = new core.HostEvents();
     const touched: Array<{ id: string } & Record<string, unknown>> = [];
     events.on('artifact-touched', (payload) => void touched.push(payload));
@@ -81,12 +85,12 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
       build: { version: '0.0.0-test', types: [] },
       // As the Worker reaches an artifact's object: a request, with nothing shared but its bytes.
       room: (id: string) =>
-        new calls.RoomClient({ fetch: async (request) => calls.handleRoomCall(roomOf(id), { refresh: async () => ({ dropped: 0 }) }, new Request(request.url, { method: request.method, headers: request.headers, ...(request.body ? { body: await request.arrayBuffer() } : {}) })) }, id),
+        new calls.RoomClient({ fetch: async (request) => (reached.set(id, (reached.get(id) ?? 0) + 1), calls.handleRoomCall(roomOf(id), { refresh: async () => ({ dropped: 0 }) }, new Request(request.url, { method: request.method, headers: request.headers, ...(request.body ? { body: await request.arrayBuffer() } : {}) }))) }, id),
       removeArtifact: async () => undefined,
       hub: { stream: async () => new Response(null, { status: 404 }) },
     };
     const dispatch = agents.linkDispatch(site);
-    const ctx = { config, catalog, now: () => new Date(), log: () => undefined, events } as unknown as import('@openartifactsai/host').AppCtx;
+    const ctx = { config, catalog, now: () => new Date(), log: () => undefined, events, access: new core.AccessCache(catalog, config, { maxAgeMs: 2000 }) } as unknown as import('@openartifactsai/host').AppCtx;
 
     const make = async (type: string, files: Record<string, string>): Promise<PushSite> => {
       const row = await catalog.createArtifact({ type, title: 'Plan', ownerUser: ada.id });
@@ -107,22 +111,27 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
       });
       live.set(row.id, room);
       await room.seed(row.id, Object.fromEntries(Object.entries(files).map(([path, content]) => [path, new Uint8Array(Buffer.from(content, 'base64'))])));
-      const token = await core.signPageToken(core.pageTokenClaims({ artifact: row.id, principal: { kind: 'user', id: ada.id, name: ada.name, siteRole: ada.siteRole }, role: 'owner', grantsVersion: row.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
+      const pageOf = async ({ id, name, siteRole }: typeof ada, role: 'owner' | 'editor'): Promise<string> => {
+        const { grantsVersion } = (await catalog.getArtifact(row.id))!;
+        const token = await core.signPageToken(core.pageTokenClaims({ artifact: row.id, principal: { kind: 'user', id, name, siteRole }, role, grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
+        return `/${type}/${encodeURIComponent(token)}/`;
+      };
       const origin = core.contentOriginOf(config, row.id);
-      const page = `/${type}/${encodeURIComponent(token)}/`;
-      const api = (route: string, body?: unknown): Promise<Response> =>
-        dispatch(new Request(`${config.appOrigin}${LINK_API_PREFIX}${route}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${issued.accessToken}`, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), ctx);
+      const page = await pageOf(ada, 'owner');
+      const ask = async (path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const answer = await room!.fetch(new Request(`${origin}${path}`, { method: 'POST', headers: { [rooms.ARTIFACT_HEADER]: row.id, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+        const text = await answer.text();
+        let parsed: Record<string, unknown> = { text };
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        } catch {}
+        return { status: answer.status, body: parsed };
+      };
+      const api = (route: string, body?: unknown, bearer = issued.accessToken): Promise<Response> =>
+        dispatch(new Request(`${config.appOrigin}${LINK_API_PREFIX}${route}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), ctx);
       return {
         id: row.id,
-        async page(route, body = {}) {
-          const answer = await room!.fetch(new Request(`${origin}${route.startsWith('/') ? route : `${page}${route}`}`, { method: 'POST', headers: { [rooms.ARTIFACT_HEADER]: row.id, 'content-type': 'application/json' }, body: JSON.stringify(body) }));
-          const text = await answer.text();
-          let parsed: Record<string, unknown> = { text };
-          try {
-            parsed = JSON.parse(text) as Record<string, unknown>;
-          } catch {}
-          return { status: answer.status, body: parsed };
-        },
+        page: (route, body = {}) => ask(route.startsWith('/') ? route : `${page}${route}`, body),
         async connect() {
           const answer = await room!.fetch(new Request(`${origin}${page}_api/events?client=listening`, { headers: { [rooms.ARTIFACT_HEADER]: row.id, upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13' } }));
           assert.equal(answer.headers.get('x-upgraded'), '1', `HTTP ${answer.status}`);
@@ -142,6 +151,23 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
           return { title, change: change! };
         },
         touched: () => touched.filter(({ id }) => id === row.id),
+        bob: {
+          id: bob.id,
+          async share(role) {
+            if (role) await catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bob.id, role, createdBy: ada.id });
+            else await catalog.removeGrant(row.id, 'user', bob.id);
+          },
+          page: async (route, body = {}) => ask(`${await pageOf(bob, 'editor')}${route}`, body),
+          async link(route, body) {
+            const answer = await api(route, { id: row.id, ...body }, bobsToken);
+            return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+          },
+          async manifest(query = '') {
+            const answer = await api(`manifest?id=${row.id}${query}`, undefined, bobsToken);
+            return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+          },
+        },
+        reached: () => reached.get(row.id) ?? 0,
       };
     };
     host = {
@@ -158,6 +184,7 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
   });
 
   for (const { what, run } of STORE_PUSHES) it(what, () => run(host));
+  for (const { what, run } of EDITOR_PUSHES) it(`an editor: ${what}`, () => run(host));
 
   it('workbook: cells that take more memory than the room has are refused, and fewer of them arrive', async () => {
     const { site, base } = await pair(host, WORKBOOK);

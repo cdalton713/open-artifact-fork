@@ -37,6 +37,7 @@ import {
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { cachedRead, type CachedRead } from './marketplaces.ts';
+import { SCRIPTED_BASES } from './restriction.ts';
 import { loadSettings } from './settings.ts';
 import { FILE_STARTER_BASES, starterFiles } from './template-files.ts';
 import { startFilesOf, type StartedRequest } from './start-request.ts';
@@ -147,9 +148,6 @@ export function templateCapabilities(type: Pick<TypeInfo, 'openArtifacts'>): Rec
   if (raw && typeof raw === 'object' && Object.keys(raw).length) return JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
   return null;
 }
-
-/** The bases whose files hold scripts that run when the artifact is open: a page's own, artboards', previews'. */
-export const SCRIPTED_BASES: readonly string[] = Object.freeze(['page', 'design', 'design-system']);
 
 /**
  * The restriction of an artifact made with a template the person did not write (an installed one, or one of a project

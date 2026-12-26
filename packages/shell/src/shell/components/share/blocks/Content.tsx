@@ -178,7 +178,8 @@ export function LiveContent({ card }: { card: ShareSiteView }) {
         <FoldersOf card={card} />
         <CopySyncLine />
         <WorkOnIt status={copy} />
-        {detail.dataPublish !== null ? <PublishedData host={hostLabel(host)} showError /> : null}
+        {/* Whether somebody else's data is on the site is theirs to say. */}
+        {detail.dataPublish !== null && !copy.owner ? <PublishedData host={hostLabel(host)} showError /> : null}
       </section>
     );
   const sync = liveSync(card.site, detail);

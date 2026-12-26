@@ -242,6 +242,11 @@ export interface FrameEngine {
   typeChanged(type: string): void;
   /** Hands the core changes the host wrote itself (a Link push, the site's MCP): open pages hear of them. */
   noteChanges(id: string, paths: string[]): void;
+  /**
+   * Which documents the page lets this editor write, by their path in segments (its `db` rules, for the page of somebody
+   * who edits the artifact); null for an artifact that does not run here.
+   */
+  documentRules(id: string, editor: { id: string }): Promise<((document: readonly string[]) => boolean) | null>;
   /** Runs an action on a page artifact for the host: `info`, `open-artifacts.db.*`, `open-artifacts.comments.*`. */
   action(id: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   /** Closes one artifact (it opens again on the next request): after it was removed or replaced. */
@@ -642,6 +647,16 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
 
     noteChanges(id, paths) {
       rooms.get(id)?.core.noteChanges(paths);
+    },
+
+    async documentRules(id, editor) {
+      const artifact = await catalog.getArtifact(id);
+      if (!artifact || !types.typeOf(artifact.type)) return null;
+      await options.folders.ready(id);
+      const room = await open(artifact);
+      room.lastUsed = Date.now();
+      const viewer = { id: editor.id, level: frameLevelOf('editor').level } as FrameViewer;
+      return (document) => room.core.mayDb(viewer, document, 'write');
     },
 
     async action(id, name, args) {

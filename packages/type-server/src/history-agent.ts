@@ -7,7 +7,7 @@
  * | `open-artifacts.history.list` | `{all?}` | `{versions, more?}`: newest first, after catching up with the files |
  * | `open-artifacts.history.read` | `{n, paths?, encoding?}` | `{n, files}`: the files version `n` left (all of them without `paths`) |
  * | `open-artifacts.history.start` | `{}` | `{started}`: an empty history first records the files as they are |
- * | `open-artifacts.history.record` | `{paths, author: {id, name}}` | `{n}`: a host's write of `paths`, as that agent's |
+ * | `open-artifacts.history.record` | `{paths, author: {id, name, kind?}}` | `{n}`: a host's write of `paths`, as that agent's, or with `kind: "person"` that person's |
  *
  * Paths are the agent's (`project/canvas.json`, `db/elements/n1.json`); the history keeps a document as `db/elements/n1`.
  * A doc and a Sheet keep their own versions, so these actions refuse them.
@@ -124,10 +124,10 @@ async function contentsOnDisk(root: string, paths: readonly string[], tracks: Do
 }
 
 function authorOf(raw: unknown): HistoryAuthor {
-  const given = raw && typeof raw === 'object' ? (raw as { id?: unknown; name?: unknown }) : {};
+  const given = raw && typeof raw === 'object' ? (raw as { kind?: unknown; id?: unknown; name?: unknown }) : {};
   const id = typeof given.id === 'string' && given.id ? given.id.slice(0, 200) : 'agent';
   const name = typeof given.name === 'string' && given.name.trim() ? given.name.trim().slice(0, 200) : 'Agent';
-  return { kind: 'agent', id, name };
+  return { kind: given.kind === 'person' && given.id && given.name ? 'person' : 'agent', id, name };
 }
 
 /** Version `n` of the artifact at `root`, checked: refused for a type that keeps its own versions, `not_found` when not kept. */

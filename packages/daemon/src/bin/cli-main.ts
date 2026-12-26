@@ -172,6 +172,7 @@ open-artifacts import <artifact.zip | link> [--folder <dir>]   an artifact's arc
                                                      film's source ZIP (Motion's Export, or claude.ai's) as a
                                                      motion artifact; or a copy of an artifact shared to the web,
                                                      from its copy link (https://…/a/<id>/copy) or its page link;
+                                                     or an artifact on a site you are signed in to, as pull does;
                                                      or a design canvas, a slide deck, a design system or a page
                                                      shared on claude.ai (https://claude.ai/artifact/<id>)
 open-artifacts artifact '<json args>'                 the Artifact tool; also: open-artifacts data '<json>', open-artifacts comments '<json>'
@@ -1088,11 +1089,12 @@ async function daemonUpload<T>(name: string, bytes: Uint8Array, query: Record<st
 /**
  * `open-artifacts import <zip | link> [--folder <dir>]`: an artifact's archive or a Motion film's source ZIP, or a copy
  * of an artifact shared to the web or of a design canvas, a slide deck, a design system or a page shared on claude.ai
- * (the daemon downloads it), made into an artifact of this computer.
+ * (the daemon downloads it), made into an artifact of this computer. The address of an artifact on a site the person is
+ * signed in to makes the same copy as `open-artifacts pull`.
  */
 async function importCommand(file: string | undefined): Promise<void> {
   const folder = flag('folder');
-  if (!file) die('import <artifact.zip | copy link | claude.ai artifact link> [--folder <dir>]');
+  if (!file) die('import <artifact.zip | copy link | address of an artifact on a site | claude.ai artifact link> [--folder <dir>]');
   if (isAddress(file)) {
     out(await daemonCall<{ id: string; url?: string; root?: string; type?: string }>(LIBRARY_ROUTES.import, { url: file, ...(folder ? { folder: resolveFromCwd(folder) } : {}) }));
     return;

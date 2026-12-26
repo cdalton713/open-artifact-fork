@@ -35,7 +35,7 @@ import { NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
-import { importFailure, sharedLinkIn } from './import-link.ts';
+import { importFailure, isHere, sharedLinkIn } from './import-link.ts';
 import { templateFlow, type GalleryCard } from './gallery/logic.ts';
 import { carryStartForm, needsStartForm, sameStartForm, startFormProblems, startFormView, startRequestOf, type StartFormState, type StartFormView } from './start-form.ts';
 import { errorCode, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
@@ -76,9 +76,10 @@ export interface ImportDialogState {
   error: string;
   /**
    * The copy made, while the dialog says what it left out (the daemon's sentences) before the person opens it: on the
-   * daemon's own page opening goes to the copy's page, where no notice would be seen. Left out until then.
+   * daemon's own page opening goes to the copy's page, where no notice would be seen. Left out until then. `unlinked`:
+   * nothing was left out, and the notes say why the copy does not sync with its site.
    */
-  done?: { artifact: PageArtifact; notes: readonly string[] };
+  done?: { artifact: PageArtifact; notes: readonly string[]; unlinked?: true };
 }
 
 /**
@@ -145,6 +146,9 @@ interface ImportedCopy {
   /** The folder at the start of the import. */
   folder: PageFolder | null;
   retry?: boolean;
+  /** A copy of an artifact on a site that does not sync (`notes` says why), or one that was here already. */
+  unlinked?: true;
+  already?: true;
 }
 
 /** What the store holds. */
@@ -673,10 +677,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       const title = artifact.title;
       const show = !stopped && !copy.retry && here(copy);
       if (show && notes.length && state.importDialog) {
-        set({ ...finished, importDialog: { ...state.importDialog, done: { artifact, notes } } });
+        set({ ...finished, importDialog: { ...state.importDialog, done: { artifact, notes, ...(copy.unlinked ? { unlinked: true as const } : {}) } } });
         return;
       }
+      const synced = artifact.published?.mode === 'local' ? artifact.published : null;
       const words = source === 'zip' ? t('importLink.uploaded', { title })
+        : copy.already ? t('importLink.already', { title })
+        : copy.unlinked ? [t('importLink.done', { title }), ...notes].join(' ')
+        : synced ? t('copy.nowLocal', { title, site: siteLabel(t, synced.site) })
         : notes.length ? t('importLink.doneNotesToast', { title, notes: notes.join(' ') }) : t('importLink.done', { title });
       if (show) {
         set({ ...finished, importDialog: null });
@@ -710,7 +718,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
     /** Only the move is retried. Keep `from: null` even after a preview so we cannot undo someone else's move. */
     const fileImport = async (copy: ImportedCopy, confirm?: string, publish?: boolean): Promise<void> => {
       const { folder, artifact } = copy;
-      if (!folder) return finishImport(copy);
+      // One that was here already stays in the folder it is in.
+      if (!folder || copy.already) return finishImport(copy);
       if (!api.folders || !folder.can.includes('add_artifact')) return finishImport(copy, true, t('importLink.noAccess'));
       const move = { what: { kind: 'artifact' as const, id: artifact.id }, to: folder.id, from: null, title: artifact.title, quiet: true };
       const result = await sendMove(api.folders, move, confirm, publish);
@@ -1020,7 +1029,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const ends: CopyEnd[] = [];
         await each(asked, 3, async (artifact) => {
           try {
-            const { status } = await copies.sync(artifact.id);
+            const { status, ended } = await copies.sync(artifact.id);
+            // Somebody else's, not shared with the person any more: an artifact of this computer now.
+            if (ended) {
+              const { [artifact.id]: _gone, ...left } = get().copies;
+              const { published: _published, ...rest } = artifact;
+              set({ copies: left, artifacts: get().artifacts.map((a) => (a.id === artifact.id ? rest : a)) });
+              ends.push({ title: artifact.title, gone: ended.siteName });
+              return;
+            }
             tellCopy(status);
             ends.push({ title: artifact.title, status });
           } catch (error) {
@@ -1181,7 +1198,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
             timer = setTimeout(() => {
               if (types) get().templatesChanged();
               types = false;
-              void get().reload();
+              // A list being read may be from before the change: it is read once more after that one.
+              if (loading) void loading.then(() => get().reload());
+              else void get().reload();
             }, eventDelayMs);
           },
           () => {
@@ -1204,6 +1223,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       openImport(link) {
         if (typeof api.importLink !== 'function') return;
+        if (link !== undefined && isHere(link, get().artifacts)) return;
         // While a copy runs the dialog shows that one, its input off: another link waits until it is done. A dialog
         // that said a copy was made starts again.
         set({ importDialog: { link: get().importing ? copying : (link ?? ''), error: '' }, menuFor: null, dialog: null });
@@ -1230,8 +1250,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           if (open === null) get().showToast(words, 'error');
           return;
         }
-        const { notes = [], ...artifact } = made;
-        await fileImport({ source: 'link', folder, artifact, notes });
+        const { notes = [], unlinked, already, ...artifact } = made;
+        await fileImport({ source: 'link', folder, artifact, notes, ...(unlinked ? { unlinked } : {}), ...(already ? { already } : {}) });
       },
 
       async finishUpload(artifact, folder) {

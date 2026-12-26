@@ -6,9 +6,9 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { OpenArtifactsError, type ArtifactRecord, type ConflictAnswer, type LocalRefusal, type ReplicaConflict, type ReplicaMode, type ReplicaSide, type ReplicaStatus, type ReplicaSyncResult, type ReplicaVersionText } from '@openartifactsai/protocol';
+import { OpenArtifactsError, type ArtifactRecord, type ArtifactRemote, type ConflictAnswer, type LocalRefusal, type ReplicaConflict, type ReplicaMode, type ReplicaSide, type ReplicaStatus, type ReplicaSyncResult, type ReplicaVersionText } from '@openartifactsai/protocol';
 import { readVersion } from '../src/replica/conflicts.ts';
-import type { Replicas, SyncReason } from '../src/replica/types.ts';
+import type { PulledCopy, Replicas, SyncReason } from '../src/replica/types.ts';
 import type { ArtifactStore } from '../src/store.ts';
 import { tempDir } from './helpers.ts';
 
@@ -42,6 +42,8 @@ export class FakeReplicas implements Replicas {
   /** What the next sync of an artifact did; its status is {@link given} after `then`. */
   next = new Map<string, Partial<Omit<ReplicaSyncResult, 'status'>> & { then?: Partial<ReplicaStatus> }>();
   refuses: LocalRefusal | null = null;
+  /** What an artifact's address on the site made here, by its id. */
+  pulls = new Map<string, PulledCopy>();
   /** What a side has of a part of a doc or a workbook: `<path> <side>` → its words. */
   words = new Map<string, string | null>();
   pulled: string[] = [];
@@ -68,6 +70,7 @@ export class FakeReplicas implements Replicas {
       conflicts: [],
       error: null,
       policy: 'auto',
+      ...(remote.owner ? { owner: remote.owner, role: remote.role } : {}),
       ...this.given.get(id),
     };
   }
@@ -102,9 +105,11 @@ export class FakeReplicas implements Replicas {
     return { ...this.status(id)!, ...(options?.returnsToLocal ? { returnsToLocal: true as const } : {}) };
   }
 
-  async pull(link: string): Promise<{ id: string; created: boolean }> {
+  async pull(link: string): Promise<PulledCopy> {
     this.pulled.push(link);
     const id = /art_[0-9a-z]+/.exec(link)?.[0];
+    const made = id && this.pulls.get(id);
+    if (made) return made;
     if (!id || !this.store.get(id)) throw new OpenArtifactsError('not_found', 'No connected site has an artifact of yours at this address.', { fix: 'Sign in to its site first: open-artifacts site add <url>.' });
     return { id, created: false };
   }
@@ -147,13 +152,14 @@ export class FakeReplicas implements Replicas {
     this.pulled = [];
     this.given.clear();
     this.next.clear();
+    this.pulls.clear();
     this.words.clear();
     this.refuses = null;
   }
 }
 
-/** An artifact with files that is published to {@link SITE}; `mode` as the record keeps it. */
-export function publishedCopy(store: ArtifactStore, title: string, options: { mode?: ReplicaMode; type?: string; files?: Record<string, string>; owner?: ArtifactRecord['owner'] } = {}): string {
+/** An artifact with files that is published to {@link SITE}; `mode` as the record keeps it, `theirs` for somebody else's. */
+export function publishedCopy(store: ArtifactStore, title: string, options: { mode?: ReplicaMode; type?: string; files?: Record<string, string>; owner?: ArtifactRecord['owner']; theirs?: Pick<ArtifactRemote, 'owner' | 'role'> } = {}): string {
   const root = tempDir('open-artifacts-copy-');
   const files = options.files ?? { 'index.html': `<!doctype html><title>${title}</title>` };
   for (const [path, text] of Object.entries(files)) {
@@ -162,6 +168,7 @@ export function publishedCopy(store: ArtifactStore, title: string, options: { mo
   }
   const record = store.create({ type: options.type ?? 'page', title, root, owner: options.owner ?? null });
   publishHere(store, record.id, options.mode ?? 'local');
+  if (options.theirs) store.update(record.id, { remote: { ...store.require(record.id).remote!, ...options.theirs } });
   return record.id;
 }
 

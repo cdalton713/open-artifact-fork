@@ -76,6 +76,18 @@ export interface CopyState {
   coming: Record<string, string | null>;
   /** The ones of {@link coming} it has written: both sides had that content, whatever is done to the file since. */
   written: string[];
+  /**
+   * Of {@link coming}, the files the site does not get, as someone else's artifact is not to be changed there now: what it
+   * has of each (`null`: no file). That is what both sides agree on once the file is written here.
+   */
+  held?: Record<string, string | null>;
+  /** The site lets the person see someone else's artifact, but not download it: nothing of it comes here. */
+  noDownload?: true;
+  /**
+   * Someone else's artifact: files changed here that its site takes from nobody but the owner, as it said, and pictures
+   * whose comment is not written yet. They stay here and wait for nothing.
+   */
+  owners?: string[];
 }
 
 export const newCopyState = (): CopyState => ({ people: {}, agents: [], conflicts: [], answers: [], told: [], sending: {}, coming: {}, written: [] });
@@ -131,6 +143,9 @@ function stateOf(value: unknown): CopyState | null {
     sending,
     coming,
     written: strings(value.written).filter((path) => path in coming),
+    ...(isObject(value.held) ? { held: Object.fromEntries(Object.entries(value.held).filter(([path]) => path in coming).map(([path, etag]) => [path, etagOrNull(etag)])) } : {}),
+    ...(value.noDownload === true ? { noDownload: true } : {}),
+    ...(strings(value.owners).length ? { owners: strings(value.owners) } : {}),
   };
 }
 
@@ -140,6 +155,26 @@ function privateDir(dir: string): void {
   // The process's umask can only take away; one that took the owner's own bits would leave a folder nobody can use.
   if (process.platform !== 'win32') chmodSync(dir, 0o700);
 }
+
+/** What the syncs with one site came to, counted on this computer and sent nowhere. */
+export interface SyncCounts {
+  /** When the counting began (ISO). */
+  since: string;
+  /** Syncs that had something to do. */
+  syncs: number;
+  /** Of these, the ones that found changes on both sides. */
+  both: number;
+  /** Of {@link both}, the ones that joined two changes of one file. */
+  joined: number;
+  /** Of {@link both}, the ones that found something only a person can choose. */
+  asked: number;
+}
+
+/** What one sync did, as it is counted. */
+export type SyncCounted = Record<'both' | 'joined' | 'asked', boolean>;
+
+const COUNTS_FILE = 'counts.json';
+const wholeNumber = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 0);
 
 /** The kept part of every local copy. */
 export class ReplicaStore {
@@ -235,6 +270,33 @@ export class ReplicaStore {
     } catch {
       /* the next sync tries again */
     }
+  }
+
+  /** What the syncs came to, by the site's name on this computer. */
+  counts(): Map<string, SyncCounts> {
+    let file: unknown;
+    try {
+      file = JSON.parse(readFileSync(join(this.home, COUNTS_FILE), 'utf8'));
+    } catch {
+      return new Map();
+    }
+    const sites = isObject(file) && isObject(file.sites) ? file.sites : {};
+    return new Map(
+      Object.entries(sites).flatMap(([name, counts]): [string, SyncCounts][] =>
+        isObject(counts) && typeof counts.since === 'string'
+          ? [[name, { since: counts.since, syncs: wholeNumber(counts.syncs), both: wholeNumber(counts.both), joined: wholeNumber(counts.joined), asked: wholeNumber(counts.asked) }]]
+          : [],
+      ),
+    );
+  }
+
+  /** Counts one more sync with a site. */
+  count(site: string, did: SyncCounted): void {
+    const all = this.counts();
+    const { since, syncs, both, joined, asked } = all.get(site) ?? { since: new Date().toISOString(), syncs: 0, both: 0, joined: 0, asked: 0 };
+    all.set(site, { since, syncs: syncs + 1, both: both + Number(did.both), joined: joined + Number(did.joined), asked: asked + Number(did.asked) });
+    privateDir(this.home);
+    whenFree(() => writeJson(join(this.home, COUNTS_FILE), { version: 1, sites: Object.fromEntries(all) }, 0o600));
   }
 
   /** Forgets a copy whole. */

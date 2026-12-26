@@ -12,7 +12,7 @@ import type { ArtifactRecord, ArtifactRemote, LinkChange, LinkEvent, OpenArtifac
 import type { LinkHub } from '../link.ts';
 import { parseLinkEvent, type SseMessage } from '../remote.ts';
 import type { ArtifactStore } from '../store.ts';
-import { isLocalCopy } from './mode.ts';
+import { isLocalCopy, isSomeoneElses } from './mode.ts';
 
 /** What asking a site gave. */
 export interface Asked {
@@ -114,8 +114,9 @@ export class SiteWatch {
       if (!remote || this.o.closed()) return out;
       const news = await hub.client(name).changes(remote.changesCursor, remote.lastEventId);
       await step('asked');
-      // Nothing to count from (the first time), or the site's numbers are not the ones the records have.
-      if (remote.changesCursor === undefined || news.reset) for (const record of this.copiesOf(name)) this.o.unsure(record.id);
+      // Nothing to count from (the first time), or the site's numbers are not the ones the records have. Copies of other
+      // people's artifacts are not in these answers: each asks for its own number.
+      if (remote.changesCursor === undefined || news.reset) for (const record of this.copiesOf(name)) if (news.reset || !isSomeoneElses(record)) this.o.unsure(record.id);
       if (news.reset) this.startOver(name);
       for (const change of Array.isArray(news.artifacts) ? news.artifacts : []) this.changed(name, change);
       await step('seen');

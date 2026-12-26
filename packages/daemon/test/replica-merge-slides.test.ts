@@ -60,19 +60,33 @@ test('the title and another field changed on two sides are both kept; the same f
   assert.deepEqual(merge(changed).conflicts, [{ path: DECK, kind: 'changed', label: 'Mine', fields: ['title'], offers: ['mine', 'site'] }]);
 });
 
-test('a slide both sides changed is a conflict named by its title', () => {
-  const changed = sides({ [slide('b')]: html('Beta', '<p>mine</p>') }, { [slide('b')]: html('Beta', '<p>site</p>') });
-  assert.deepEqual(merge(changed).conflicts, [{ path: slide('b'), kind: 'changed', label: 'Beta', offers: ['both', 'mine', 'site'] }]);
+test('a slide both sides changed in different places has both changes, and what the deck says of it is joined too', () => {
+  const start = edit(base, { [slide('b')]: html('Our plan for the year', '<p style="color: red">One</p><p>Two</p>') });
+  const changed: Sides = {
+    type: 'slides',
+    base: start,
+    local: edit(start, { [slide('b')]: html('Our new plan for the year', '<p style="color: red">One</p><p>Two</p>'), ...deck((index) => void (index.attachments.b = ['plan.pdf', 'mine.pdf'])) }),
+    site: edit(start, { [slide('b')]: html('Our plan for the year', '<p style="color: blue">One</p><p>Two</p><p>Three</p>'), ...deck((index) => void (index.moves.b = 'push')) }),
+  };
+  const files = joined(changed);
+  assert.equal(text(files, slide('b')), html('Our new plan for the year', '<p style="color: blue">One</p><p>Two</p><p>Three</p>'));
+  assert.deepEqual([json(files, DECK).attachments, json(files, DECK).moves], [{ b: ['plan.pdf', 'mine.pdf'] }, { b: 'push' }]);
+  assert.deepEqual(merge(changed).merged, [DECK, slide('b')]);
+});
+
+test('a slide whose same words both sides changed is a conflict named by its title', () => {
+  const changed = sides({ [slide('b')]: html('Beta one', '<p>mine</p>') }, { [slide('b')]: html('Beta two', '<p>site</p>') });
+  assert.deepEqual(merge(changed).conflicts, [{ path: slide('b'), kind: 'changed', label: 'Beta one', offers: ['both', 'mine', 'site'] }]);
 });
 
 test('"both" keeps this computer\'s slide and adds the site\'s right after it, marked', () => {
-  const changed = sides({ [slide('b')]: html('Beta', '<p>mine</p>') }, { [slide('b')]: html('Beta', '<p>site</p>').replace('<section', '<section id="b"'), ...deck((index) => void (index.attachments.b = ['site.pdf'])) });
+  const changed = sides({ [slide('b')]: html('Beta one', '<p>mine</p>') }, { [slide('b')]: html('Beta two', '<p>site</p>').replace('<section', '<section id="b"'), ...deck((index) => void (index.attachments.b = ['site.pdf'])) });
   const { files, conflicts } = merge(changed, [{ path: slide('b'), use: 'both' }]);
   assert.deepEqual(conflicts, []);
   const index = json(files, DECK);
   assert.deepEqual(index.order, ['a', 'b', 'b-2', 'c', 'd']);
   assert.match(text(files, slide('b'))!, /mine/);
-  assert.match(text(files, slide('b-2'))!, /^<section id="b-2".*Beta \(2\)<\/h1><p>site/, 'the copy goes by its own id');
+  assert.match(text(files, slide('b-2'))!, /^<section id="b-2".*Beta two \(2\)<\/h1><p>site/, 'the copy goes by its own id');
   assert.deepEqual(index.attachments, { b: ['site.pdf'], 'b-2': ['site.pdf'] });
   assert.equal(index.moves['b-2'], 'fade');
 });

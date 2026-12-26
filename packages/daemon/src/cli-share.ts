@@ -516,6 +516,7 @@ function cardLine(card: ShareSiteView, lingering = false, role?: ShareRole): str
   let state = 'shared';
   if (t.state === 'failed') state = `failed${t.error ? `: ${t.error.message}` : ''}`;
   else if (t.state === 'working') state = 'working';
+  else if (t.owner) state = `shared by ${t.owner.name || 'its owner'}`;
   else if (t.shared === null) state = 'sharing unconfirmed (check on site)';
   else if (t.shared === false) state = t.site === LOCAL_SITE ? 'links off' : 'sync only';
   const invite = lingering ? null : invitation(card, role);
@@ -531,7 +532,7 @@ function cardLine(card: ShareSiteView, lingering = false, role?: ShareRole): str
     t.sync,
     state,
     ...(t.sync === 'live' ? live : [t.url ?? '(links off)']),
-    ...(t.shared === null && !t.links ? [] : [t.access + (t.role && t.sync === 'snapshot' ? ` ${t.role}` : '')]),
+    ...((t.shared === null || t.owner) && !t.links ? [] : [t.access + (t.role && t.sync === 'snapshot' ? ` ${t.role}` : '')]),
     ...(t.guests === false && t.access === 'link' ? ['anyone signed in with the link'] : []),
     ...(t.redirectedFrom ? [`was the snapshot ${t.redirectedFrom}, which redirects here`] : []),
     ...(t.behind ? ['changed since'] : []),

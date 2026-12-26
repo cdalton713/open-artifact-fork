@@ -684,8 +684,8 @@ export class LinkClient {
     return this.json<LinkRenameResult>(LINK_ROUTES.rename, { method: 'POST', json: request });
   }
 
-  manifest(id: string): Promise<LinkManifest> {
-    return this.json<LinkManifest>(LINK_ROUTES.manifest, { query: { id } });
+  manifest(id: string, change?: number): Promise<LinkManifest> {
+    return this.json<LinkManifest>(LINK_ROUTES.manifest, { query: { id, change: change === undefined ? undefined : String(change) } });
   }
 
   /** One file's bytes and etag; `null` when the host has no such file. */

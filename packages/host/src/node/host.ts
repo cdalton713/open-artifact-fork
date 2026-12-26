@@ -459,7 +459,7 @@ async function assemble(options: StartHostOptions, ground: Ground, log: (line: s
     if (artifactId) await rooms.refresh(artifactId);
     else await rooms.refreshAll();
   };
-  const link = nodeLinkServices({ rooms, catalog, events, presence: linkPresence, archive: services.archive, version: HOST_VERSION, log, siteOrigin: config.appOrigin });
+  const link = nodeLinkServices({ rooms, catalog, events, presence: linkPresence, archive: services.archive, version: HOST_VERSION, log, siteOrigin: config.appOrigin, access: services.access });
   if (pages) log(`types: published types ${config.typesPublish === 'off' ? 'off (OA_TYPES_PUBLISH=off)' : `by ${config.typesPublish ?? 'admins'} (OA_TYPES_PUBLISH)`}; kept under ${join(env.dataDir, 'types')}`);
 
   // The app origin's routes: the app's own, then the Link API.

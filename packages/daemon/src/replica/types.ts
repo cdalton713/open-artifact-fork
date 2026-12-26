@@ -10,6 +10,7 @@ import type {
   ConflictChoice,
   LocalRefusal,
   ReplicaMode,
+  ReplicaPulled,
   ReplicaSide,
   ReplicaStatus,
   ReplicaSyncResult,
@@ -67,6 +68,19 @@ export interface MergeOutput {
  */
 export type MergeFiles = (input: MergeInput) => MergeOutput;
 
+/** What {@link Replicas.pull} made of an artifact's address on a site. */
+export type PulledCopy = Pick<ReplicaPulled, 'id' | 'created' | 'unlinked' | 'owner' | 'role' | 'notes'>;
+
+/** Where a copy goes, and whose it becomes, when not as the daemon does it for its own pages. */
+export interface PullHow {
+  /** A folder that is not there yet, absolute, for an artifact of that title. */
+  place?: (title: string) => string;
+  /** Adds the folder of a copy that does not sync as an artifact. */
+  adopt?: (root: string, title: string | undefined) => Promise<ArtifactRecord | null>;
+  /** Who asked, for the log. */
+  asked?: string;
+}
+
 // ---- the service ---------------------------------------------------------------------------------------------------
 
 /** Why a sync starts: it decides whether one that found nothing is worth another request. */
@@ -90,8 +104,11 @@ export interface Replicas {
   version(id: string, path: string, side: ReplicaSide): ReplicaVersionText | null;
   /** Changes the mode ({@link ReplicaStatus}); throws `unsupported`, or `conflict` while one waits. */
   setMode(id: string, mode: ReplicaMode, options?: { returnsToLocal?: boolean }): Promise<ReplicaStatus>;
-  /** A copy here of one of the person's own artifacts on a connected site, by its link. `created: false`: it was here. */
-  pull(link: string): Promise<{ id: string; created: boolean }>;
+  /**
+   * A copy here of an artifact on a connected site, by its link: one that syncs of the person's own, and of one they may
+   * edit there; of one they may only see, an artifact of this computer (`unlinked`). `created: false`: it was here.
+   */
+  pull(link: string, how?: PullHow): Promise<PulledCopy>;
 
   // What happened, for `sharing.sync: "auto"`. Each returns at once; a sync it starts runs in the background.
   /** The person opened its page, or an agent's session came to it: ask the site whether anything is new. */

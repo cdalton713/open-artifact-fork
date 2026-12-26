@@ -24,6 +24,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installedTypeCsp } from '@openartifactsai/protocol';
 import { testStorage, type TestStorage } from './sqlite.ts';
+import { assertRulesHold, RULED_PAGE } from '../../host/test/editor-pushes.ts';
 import { fakeD1 } from './d1-fake.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -662,6 +663,16 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.notEqual(after, before, 'the open core saw the write');
     const { host } = await pageHostFor(page, user(ada), 'owner');
     assert.equal((await at(page, host, `/_f/${after}/app.js`)).body, '/* poll 2 */');
+  });
+
+  it('an editor\'s computer writes the page\'s files and the documents its rules let an editor write, and no other', async () => {
+    const row = await catalog.createArtifact({ type: 'page', title: 'Poll', ownerUser: ada.id });
+    const { room } = await objectOf(row, { ...RULED_PAGE, '.artifact.json': RULED_PAGE['.artifact.json'](row.id) });
+    await assertRulesHold({
+      write: (writes) => room.writeFiles(writes as never, eve.name, { atomic: true, editor: { id: eve.id, name: eve.name, type: 'page' } }) as Promise<never>,
+      manifest: () => room.manifest(),
+      ids: { bob: eve.id, ada: ada.id },
+    });
   });
 
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {

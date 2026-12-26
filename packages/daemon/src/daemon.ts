@@ -63,6 +63,7 @@ import {
   artifactIdOf,
   installedTypeCsp,
   restrictedTypeNotice,
+  artifactAddress,
   artifactUrl,
   askRequestText,
   attachmentLines,
@@ -166,6 +167,7 @@ import {
   REPLICA_ROUTES,
   STORE_ACTIONS,
   type ReplicaMode,
+  type ReplicaPulled,
   type ReplicaState,
   type ReplicaStatus,
   type ReplicaVersionText,
@@ -270,6 +272,7 @@ import { ownRuntime } from './client.ts';
 import { APP_PID_VARIABLE, startDaemonProcess } from '@openartifactsai/harness-kit';
 import { pidOf, whenProcessGone } from '@openartifactsai/server-sdk/child';
 import { configSet, syncEveryOf, SYNC_EVERY_WORDS } from './config.ts';
+import { isSomeoneElses, ownerOf, ownersOnly } from './replica/mode.ts';
 import { ReplicaService } from './replica/service.ts';
 import { STORE_CALL_MS } from './replica/stores.ts';
 import { mergeFiles } from './replica/merge/index.ts';
@@ -1276,13 +1279,20 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         pull: {
           types: this.types,
           workspace: () => this.settings.homeWorkspace ?? null,
-          place: (title) => {
-            const base = this.tools.resolveFolder(undefined, { harness: 'home', session: null, workspace: this.settings.homeWorkspace ?? null }, title);
-            let dest = base;
-            for (let n = 2; existsSync(dest); n++) dest = `${base}-${n}`;
-            return dest;
+          place: (title) => this.newHomeFolder(title),
+          unlinked: async (zip, what, { place, adopt, asked }) => {
+            const done = await this.importArchive(zip, {
+              label: what.label,
+              copyOf: what.label,
+              workspace: this.settings.homeWorkspace ?? null,
+              where: (read) => (place ?? ((title) => this.newHomeFolder(title)))(what.title || read.top),
+              adopt: (root) => (adopt ? adopt(root, what.title || undefined) : this.adoptFolder(root, what.title || undefined)),
+              asked: asked ?? 'the person',
+            });
+            return done.record;
           },
         },
+        userName: safeUserName(),
         siteName: (remote) => {
           const site = this.sites.get(this.sites.siteIdOfRemote(remote));
           return site ? this.sites.view(site).name : null;
@@ -1340,6 +1350,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       webShare: this.webShare,
       local: (record) => this.shareOf(record),
       localRefusal: (record) => {
+        if (isSomeoneElses(record)) return ownersOnly(record, 'share it').message;
         const type = this.typeOf(record);
         const entry = type?.entry;
         return type && entry && entry.kind !== 'static' && entry.share ? null : `${type?.title ?? record.type} pages cannot be shared on the network.`;
@@ -1471,6 +1482,12 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       replyRequest: (id, threadId, text, opts) => this.requests.reply(id, threadId, text, opts)?.id ?? null,
       handOff: (id, owner, how) => this.wake.handOff(id, owner, how),
       importShared: async (source, how) => {
+        if (artifactAddress(source)) {
+          const pulled = await this.replicas.pull(source, { asked: how.asked, place: how.dest, adopt: how.adopt });
+          const record = this.store.require(pulled.id);
+          if (pulled.created && !pulled.unlinked) this.log(`audit: made a local copy ${record.id} of a published artifact, asked by ${how.asked}`);
+          return { record, copiedFrom: source, pulled, ...(pulled.notes ? { notes: pulled.notes } : {}) };
+        }
         const copy = await fetchLinkedCopy(source, { findType: copyTypeFinder(this.types, how.workspace) });
         const title = copy.title;
         const done = await this.importArchive(copy.archive, {
@@ -3281,8 +3298,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
             syncedAt: record.remote.syncedAt,
             ...(record.remote.mode ? { mode: record.remote.mode } : {}),
             ...(record.remote.returnsToLocal ? { returnsToLocal: true as const } : {}),
+            ...(record.remote.owner ? { owner: record.remote.owner, ...(record.remote.role ? { role: record.remote.role } : {}) } : {}),
           }
         : null,
+      ...(record.endedCopy && !record.remote ? { endedCopy: record.endedCopy } : {}),
       // Where a reader opens it: its own link (also when it was shared through a shared folder).
       webShare: record.share
         ? { url: record.share.url, endpoint: record.share.endpoint, updated_at: record.share.updated_at, auto: record.share.auto, allow_copy: record.share.allow_copy }
@@ -3992,14 +4011,15 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (folder && !isAbsolute(folder)) throw new OpenArtifactsError('invalid_argument', 'folder: where to put it, as an absolute path.');
     const workspace = this.settings.homeWorkspace ?? null;
     // In the home's artifacts folder, named from the archive's folder or the share's title, unless `folder` says where.
-    const where = (named: string): string => {
-      if (folder) return resolve(folder);
-      const base = this.tools.resolveFolder(undefined, { harness: 'home', session: null, workspace }, named);
-      let dest = base;
-      for (let n = 2; existsSync(dest); n++) dest = `${base}-${n}`;
-      return dest;
-    };
+    const where = (named: string): string => (folder ? resolve(folder) : this.newHomeFolder(named));
     if (!bytes && json && typeof body.url === 'string' && body.url) {
+      // An artifact on a site this computer is connected to: a copy that syncs where the person may edit it there.
+      if (artifactAddress(body.url)) {
+        const copy = await this.replicas.pull(body.url, { asked: this.askedBy(req, name), place: where });
+        if (copy.created && !copy.unlinked) this.log(`audit: made a local copy ${copy.id} of a published artifact, asked by ${this.askedBy(req, name)}`);
+        const { id: _id, ...said } = copy;
+        return sendJson(res, copy.created ? 201 : 200, { ...this.artifactView(this.store.require(copy.id)), ...said, copied_from: body.url });
+      }
       // A copy link of a share, or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai.
       const copy = await fetchLinkedCopy(body.url, { findType: copyTypeFinder(this.types, workspace) });
       const title = copy.title;
@@ -4018,6 +4038,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
     const done = await this.importArchive(bytes, { label, workspace, where: (read) => where(read.top), adopt: (root) => this.adoptFolder(root), asked: this.askedBy(req, name) });
     return sendJson(res, 201, { ...this.artifactView(done.record), files: done.files, bytes: done.bytes, ...(done.notes.length ? { notes: done.notes } : {}) });
+  }
+
+  /** A folder that is not there yet for an artifact of that title, in the home's artifacts folder. */
+  private newHomeFolder(title: string): string {
+    const base = this.tools.resolveFolder(undefined, { harness: 'home', session: null, workspace: this.settings.homeWorkspace ?? null }, title);
+    let dest = base;
+    for (let n = 2; existsSync(dest); n++) dest = `${base}-${n}`;
+    return dest;
   }
 
   /**
@@ -4299,6 +4327,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   /** The artifact's LAN sharing, through its type server's `/__open-artifacts/share`. */
   private async shareOf(record: ArtifactRecord): Promise<ShareAccess> {
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     const type = this.typeOf(record);
     const entry = type?.entry;
     if (type && entry && entry.kind !== 'static' && entry.share) {
@@ -4457,7 +4486,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           view_url: this.viewUrl(record.id),
           // The type server serves a read-only artifact's pages as a viewer's (release-guard.ts).
           ...releaseView(record, this.typeOf(record)?.version ?? null),
-          // A page made with a template the person did not write: frame-host runs it restricted (templates.ts).
+          // A page made with a template the person did not write, or somebody else's: frame-host runs it restricted (templates.ts).
           ...(record.restricted ? { restricted: { network: record.restricted.network, capabilities: record.restricted.capabilities } } : {}),
         };
         return sendJson(res, 200, answer);
@@ -5924,16 +5953,20 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (get) throw new OpenArtifactsError('invalid_argument', `${name} is a POST.`, { status: 405 });
         const refusal =
           this.originRefusal(req, name) ??
-          (this.agentDenied(req, 'artifact-unrestrict') ? `Lifting the restriction of an artifact made with someone else's template is for the person to decide, once they have read it: they use the button on its page${oursOnly(', or run open-artifacts unrestrict <id> in their own terminal') ?? ''}.` : null);
+          (this.agentDenied(req, 'artifact-unrestrict') ? `Lifting the restriction of an artifact someone else wrote is for the person to decide, once they have read it: they use the button on its page${oursOnly(', or run open-artifacts unrestrict <id> in their own terminal') ?? ''}.` : null);
         if (refusal) {
           req.resume();
           return sendJson(res, 403, { code: 'not_granted', message: refusal });
         }
         const body = await readJsonBody<{ id?: unknown; url?: unknown }>(req);
         const record = this.store.require(typeof body.id === 'string' ? body.id : typeof body.url === 'string' ? body.url : null);
+        // Its owner and its editors go on writing in it: what the person has read is not what runs after the next sync.
+        if (isSomeoneElses(record)) {
+          throw new OpenArtifactsError('unsupported', `${artifactUrl(record.id)} is a copy of ${ownerOf(record)}'s artifact, which they and its editors go on changing: it runs restricted for as long as it syncs.`, { status: 400, fix: `Its page on the site has what the site allows: ${record.remote?.url ?? ''}` });
+        }
         if (!record.restricted) return sendJson(res, 200, { ...this.artifactView(record, req), changed: false });
         const next = this.store.update(record.id, { restricted: null });
-        this.log(`audit: lifted the restriction of ${record.id} (made with template ${record.template?.slug ?? '?'}), asked by ${this.askedBy(req, name)}`);
+        this.log(`audit: lifted the restriction of ${record.id} (${record.restricted.by === 'person' ? 'it was a copy of someone else\'s artifact' : `made with template ${record.template?.slug ?? '?'}`}), asked by ${this.askedBy(req, name)}`);
         // Its page opens again unrestricted: open pages reconnect to the new mount.
         if (this.pages.has(record.id)) await this.reopenPage(next).catch((error) => this.log(`unrestrict ${record.id}: reopening its page failed: ${(error as Error).message}`));
         this.broadcast({ type: 'artifacts/changed', id: record.id });
@@ -6679,6 +6712,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const body = await readJsonBody<{ id: string; url: string; publish: boolean; refresh: boolean }>(req);
         const record = this.store.require(body.id ?? body.url);
         if (record.type !== DATA_TYPE) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not a Data dashboard.`);
+        if (isSomeoneElses(record) && (body.publish === true || body.refresh === true)) throw ownersOnly(record, 'publish its data');
         if (typeof body.publish === 'boolean') {
           if (body.publish !== (record.dataPublish === true)) {
             this.log(`audit: ${body.publish ? 'confirmed publishing the data of' : 'stopped publishing the data of'} ${record.id}, asked by ${this.askedBy(req, name)}`);
@@ -6696,6 +6730,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const body = await readJsonBody<{ id: string; url: string }>(req);
         const record = this.store.require(body.id ?? body.url);
         const from = record.remote?.name;
+        if (isSomeoneElses(record)) throw ownersOnly(record, 'take it off the site');
         if (this.agentDenied(req, 'unpublish', from)) throw new OpenArtifactsError('not_granted', 'This agent session may not unpublish from that site.');
         // Nothing changed here since the last sync, nor anything new there, is lost with the site's copy.
         await this.shares.syncBeforeLeaving(record);
@@ -6736,10 +6771,23 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case REPLICA_ROUTES.pull: {
         if (get) throw new OpenArtifactsError('invalid_argument', `${REPLICA_ROUTES.pull} is a POST.`, { status: 405 });
         const { link } = await readJsonBody<{ link: unknown }>(req);
-        if (typeof link !== 'string' || !link.trim()) throw new OpenArtifactsError('invalid_argument', "link: the address of one of the person's own artifacts on a connected site.");
-        const { id, created } = await this.replicas.pull(link.trim());
-        if (created) this.log(`audit: made a local copy ${id} of a published artifact, asked by ${this.askedBy(req, name)}`);
-        return sendJson(res, 200, { id, url: artifactUrl(id), view_url: this.viewUrl(id), created });
+        if (typeof link !== 'string' || !link.trim()) throw new OpenArtifactsError('invalid_argument', "link: the address of an artifact on a connected site.");
+        const asked = this.askedBy(req, name);
+        const copy = await this.replicas.pull(link.trim(), { asked });
+        // One that does not sync was logged as the import it is.
+        if (copy.created && !copy.unlinked) this.log(`audit: made a local copy ${copy.id} of a published artifact, asked by ${asked}`);
+        const answer: ReplicaPulled = { ...copy, url: artifactUrl(copy.id), view_url: this.viewUrl(copy.id) };
+        return sendJson(res, 200, answer);
+      }
+      case REPLICA_ROUTES.ended: {
+        if (get) throw new OpenArtifactsError('invalid_argument', `${REPLICA_ROUTES.ended} is a POST.`, { status: 405 });
+        const body = await readJsonBody<{ id: string; url: string }>(req);
+        const record = this.store.require(body.id ?? body.url);
+        if (record.endedCopy) {
+          this.store.update(record.id, { endedCopy: undefined, updatedAt: record.updatedAt });
+          this.broadcast({ type: 'artifacts/changed', id: record.id });
+        }
+        return sendJson(res, 200, {});
       }
       case R.runtimeStatus: {
         if (!get) throw new OpenArtifactsError('invalid_argument', `${R.runtimeStatus} is a read (GET).`);

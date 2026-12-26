@@ -697,7 +697,7 @@ ssh -N -L 4800:127.0.0.1:4800 you@server      # 在你的电脑上运行，然�
 open-artifacts doctor --harness claude-code      # 在项目里运行；--workspace <dir> 指定另一个文件夹
 ```
 
-它的检查里有五项和这一页有关：
+它的检查里有六项和这一页有关：
 
 | 检查 | 说明 |
 | --- | --- |
@@ -705,6 +705,7 @@ open-artifacts doctor --harness claude-code      # 在项目里运行；--worksp
 | `artifacts-location` | 这个应用在这个文件夹里的会话把新作品放在哪，是谁选的。位置是你的 Open Artifacts 文件夹、而这个应用只让 agent 写工作文件夹时（Claude Code、Codex、Copilot CLI、Cursor），给出警告和要加的设置。对 Claude Code 和 Codex，doctor 会读应用自己的设置（`~/.claude/settings.json` 和项目里的 `.claude/settings*.json`；`~/.codex/config.toml`），里面已经放行这个文件夹就报 ok；命令行上给的 `--add-dir` 它看不到。 |
 | `project-settings` | 项目的设置文件和它设了什么；有没被采用的键，或者文件不是 JSON 对象时给出警告；还有你对这个项目自己的设置。 |
 | `settings-projects` | 你的设置里 `projects` 的条目，文件夹已经不在了，或者不是用绝对路径命名的，给出警告。 |
+| `local-copies` | 你在每个站点的[本地副本](connecting-agents.zh-CN.md#你电脑上的副本)：从第一次同步到现在，有多少次同步带来或送出了改动，其中多少次两边都有改动，又有多少次要你来选。只在这台电脑上计数，不发到任何地方；经常要你选，就可以让它同步得勤一些（`sharing.syncEvery`）。 |
 | `media` | 语音、转写、图片、配乐、音效和视频各由谁来做，以及 providers 包在哪。某个来源的密钥来自一个这里没设的环境变量，或者绑定的连接器在 `connectors.json` 里没有或被关掉时，给出警告。它只读 `models.json` 和 `connectors.json`：不运行任何来源或连接器，什么都不发出去。 |
 
 它的 `home` 检查会说 0.23 之前的主目录是不是已经挪过来；旧目录还在用（两个目录都在，或者挪不动）时给出警告和

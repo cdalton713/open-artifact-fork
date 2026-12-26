@@ -51,7 +51,7 @@ import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
 import { folderFacts, packageDigest, typeChanges } from './type-changes.ts';
 import { previewPromptLine } from './template-discovery.ts';
-import { SCRIPTED_BASES } from './templates.ts';
+import { SCRIPTED_BASES } from './restriction.ts';
 import type { TypeInfo, TypeRegistry } from './types.ts';
 
 /** The most bytes `types install <url>` reads: a package's own limit and room for its zip headers. */

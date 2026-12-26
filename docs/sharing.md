@@ -347,7 +347,8 @@ From the command line, `open-artifacts sync` syncs every local copy, `open-artif
 #### When both sides changed the same thing
 
 A sync joins changes to different slides, boards, files or settings by itself, and in a doc or a sheet the words and cells
-of both sides, also when two people wrote in the same paragraph. When both sides changed the same thing, for example the
+of both sides, also when two people wrote in the same paragraph. Changes to different parts of one slide or board are joined
+when it is certain what belongs where. When both sides changed the same thing, for example the
 same cell, or one side deleted a paragraph the other wrote in, it is a conflict: nothing of the artifact is sent until you say what to keep. You can go on working meanwhile, and your
 other artifacts still sync.
 
@@ -365,6 +366,24 @@ everything in one sync.
 
 **Ask** your agent **to join them** instead when you want parts of both: the agent reads the versions, joins them in the
 file, and syncs.
+
+#### An artifact someone shared with you
+
+An artifact somebody else shared with you on a site as an **Editor** can have a local copy on your computer too. Give its
+address to **Import from link…** in the library, to `open-artifacts pull <link>` or to your agent. It opens, syncs and
+settles conflicts like a copy of your own. As a commenter or a viewer you get a copy of your own that does not sync.
+
+The status and the card in the Share panel say whose artifact it is. How it is shared, its name on the site and taking it
+off are up to its owner, so the panel has a link to its page there instead of settings. **Work live** is not in the menu
+either: open the page on the site for that. Two more states can show:
+
+| It says | It means |
+| --- | --- |
+| **changes come in, none go out** | You may only view or comment on it now. Changes on the site still come here. |
+| **3 changes stay here** | The same, and three files you changed wait on your computer until you can edit it again. |
+
+When it is not shared with you any more, or was deleted, the copy stays on your computer as an artifact of your own, and
+a line above the page says so. More in [Connecting your computers and agents](connecting-agents.md#an-artifact-someone-shared-with-you).
 
 ### Turning a share into the other way
 
@@ -407,6 +426,12 @@ which asks you to approve this computer again (a `scope_missing` answer means th
 published stays linked and keeps syncing; change who may open it on the site.
 
 This is the same for a local copy: people, access and links are kept by the site, so changing them needs the site.
+
+**What people can keep.** An editor can have a whole copy of the artifact on their computer, with its comments and data,
+and go on working on it there without a network. A viewer or commenter can download it, viewers only while **Viewers can
+download and export** is on. The site cannot take back what was downloaded. When you lower somebody's role, stop sharing
+with them or delete the artifact, their computer gets and sends nothing new, and what it has stays there. For something that must
+not stay on other computers, turn that setting off and share it with viewers only.
 
 ### The older commands still work
 
@@ -644,7 +669,8 @@ copy also offers the files as a `.zip` to download, for someone without Open Art
 Without an agent, make the copy on the home page (`open-artifacts open`, the library page Open Artifacts Desktop shows
 as its home tab too). **Import from link…** (in the **+** menu at the top of the library; in Desktop in the **+** menu
 of the tab bar, and **File > Import from Link…**) asks for the link, either the copy link or the share page's own address, and **Make a copy** makes the
-copy in your Open Artifacts folder and opens it. It takes the link of a design canvas, a slide deck, a design system or a page shared on claude.ai too
+copy in your Open Artifacts folder and opens it. It takes the address of an artifact on a site you are signed in to
+([a copy of someone else's](#an-artifact-someone-shared-with-you)), and the link of a design canvas, a slide deck, a design system or a page shared on claude.ai too
 ([design](types/design.md#bring-a-design-over-from-claudeai), [slides](types/slides.md#bring-a-deck-over-from-claudeai), [design system](types/design-system.md#bring-a-design-system-over-from-claudeai), [page](types/page.md#bring-a-page-over-from-claudeai)). A link pasted on the page
 outside any field, or dragged onto it, opens the same dialog with the link in it; nothing is copied until you choose
 Make a copy. A copy that cannot be made says why in the dialog, or in a notice when the dialog was closed meanwhile.

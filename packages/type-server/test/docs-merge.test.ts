@@ -234,5 +234,9 @@ test('without the files both sides had, each file that differs is asked about wh
   type(mine.store, first, 'two', ' or three');
   type(site.store, first, 'in', ' early');
   const { conflicts } = join3(new Map(), mine, site);
-  assert.deepEqual(conflicts.map(({ path }) => path), ['doc/doc.json', `doc/tabs/${first}.json`]);
+  // Written in the same millisecond, `doc/doc.json` is the same in both.
+  const there = filesOf(site.root);
+  const differ = [...filesOf(mine.root)].filter(([path, bytes]) => !Buffer.from(bytes).equals(there.get(path) ?? Buffer.alloc(0))).map(([path]) => path);
+  assert.ok(differ.includes(`doc/tabs/${first}.json`));
+  assert.deepEqual(conflicts.map(({ path }) => path).sort(), differ.sort());
 });

@@ -38,6 +38,7 @@ import { startHost } from '../src/node/host.ts';
 import { createRooms, type HostRooms } from '../src/node/rooms.ts';
 import { createArtifactFiles } from '../src/node/files.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { assertRulesHold, RULED_PAGE } from './editor-pushes.ts';
 import { assertNumbered, assertQuiet, PAGE_CHANGES, type ChangeSite } from './change-kinds.ts';
 
 const KEYS = ['p'.repeat(40)];
@@ -752,6 +753,24 @@ describe('page artifacts on the site', () => {
       await link.files.write(page.id, [{ path: 'comments.json', content: Buffer.from(JSON.stringify(comments)).toString('base64') }], LINK_AUTHOR);
       await until(() => /"t":"comments"/.test(open.text()));
       open.close();
+    } finally {
+      link.stop();
+    }
+  });
+
+  it('an editor\'s computer writes the page\'s files and the documents its rules let an editor write, and no other', async () => {
+    const row = await catalog.createArtifact({ type: 'page', title: 'Poll', ownerUser: ada.id });
+    const root = rooms.rootOf(row.id);
+    await mkdir(join(root, 'db', 'data'), { recursive: true });
+    await writeFile(join(root, '.artifact.json'), RULED_PAGE['.artifact.json'](row.id));
+    for (const path of ['index.html', 'db/data/settings.json'] as const) await writeFile(join(root, path), RULED_PAGE[path]);
+    const link = nodeLinkServices({ rooms, catalog, events, presence: createLinkPresence(), archive: (async () => { throw new Error('no export here'); }) as never, version: 'test' });
+    try {
+      await assertRulesHold({
+        write: (writes) => link.files.write(row.id, writes as never, eve.name, { atomic: true, editor: { id: eve.id, name: eve.name, type: 'page' } }) as Promise<never>,
+        manifest: () => link.files.manifest(row.id),
+        ids: { bob: eve.id, ada: ada.id },
+      });
     } finally {
       link.stop();
     }

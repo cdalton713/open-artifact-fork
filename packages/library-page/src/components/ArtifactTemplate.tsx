@@ -53,7 +53,7 @@ export function useTemplateDialogs(): { open(kind: Open['kind'], artifact: PageA
 export function TemplateMenuItems({ artifact, t, onSave, onLift }: { artifact: PageArtifact; t: Translate; onSave(): void; onLift(): void }) {
   const { settings } = usePageEnv();
   const save = settings !== undefined && canSaveAsTemplate(artifact);
-  const lift = settings !== undefined && artifact.restricted !== undefined && artifact.role === undefined;
+  const lift = settings !== undefined && artifact.restricted !== undefined && artifact.role === undefined && artifact.published?.owner === undefined;
   if (!artifact.template && !artifact.restricted && !save) return null;
   const name = artifact.template ? artifact.template.name || artifact.template.slug : '';
   return (

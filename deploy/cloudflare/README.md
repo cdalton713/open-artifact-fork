@@ -513,6 +513,11 @@ the artifact's own shares and links are.
 A Link API or `/mcp` request learns who asks in one query too: the access token, its person, their groups and the OAuth
 grant it came from. Marking the token used is one more, a write made only now and then.
 
+A computer that keeps a copy of an artifact somebody else owns asks for its manifest with the change number it has
+(`link.manifest?id=&change=<n>`). While nothing changed, the Worker answers from D1 and wakes no Durable Object, neither the
+artifact's nor the site hub's: 4 round trips, 7 when the person's access was not looked up in the last 2 seconds
+(`packages/host-cloudflare/test/round-trips.test.ts`).
+
 In one artifact's object, importing the sample whiteboard and then pushing files of 1, 8 and 16 MiB through the Link
 took 2443 SQLite statements, 2305 rows read and 528 rows written (107 of them file chunks), and no D1 query.
 

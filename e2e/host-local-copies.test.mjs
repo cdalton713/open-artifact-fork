@@ -8,7 +8,8 @@ import path from 'node:path';
 import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { startSite } from './lib/linked-site.mjs';
-import { localCopyCases, startTwoComputers } from './lib/local-copies.mjs';
+import { startIssuer } from './lib/fake-issuer.mjs';
+import { localCopyCases, morePeople, startFriend, startTwoComputers } from './lib/local-copies.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 function skip() {
@@ -23,16 +24,19 @@ describe('two computers with copies of published artifacts, and a Node site', { 
 
   before(async () => {
     const root = tmpDir('host-local-copies');
-    ctx.site = await startSite({ root });
+    ctx.issuer = await startIssuer();
+    ctx.site = await startSite({ root, env: morePeople(ctx.issuer) });
     ctx.owner = await launch({ width: 1280, height: 860 });
     await ctx.site.signIn(ctx.owner);
     [ctx.desk, ctx.laptop] = await startTwoComputers({ root, site: ctx.site, owner: ctx.owner });
+    ctx.friend = await startFriend({ root, site: ctx.site, issuer: ctx.issuer });
   });
 
   after(async () => {
-    await ctx.owner?.close();
-    await Promise.all([ctx.desk?.stop(), ctx.laptop?.stop()]);
+    await Promise.all([ctx.owner?.close(), ctx.friend?.browser.close()]);
+    await Promise.all([ctx.desk?.stop(), ctx.laptop?.stop(), ctx.friend?.computer.stop()]);
     await ctx.site?.stop();
+    ctx.issuer?.close();
     removeTmp();
   });
 

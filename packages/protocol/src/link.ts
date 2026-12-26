@@ -553,8 +553,9 @@ export interface LinkHello {
    * `agents: 1`: {@link LINK_ROUTES.agents} (whether the session of an artifact can be woken).
    * `sync: 1`: {@link LINK_ROUTES.changes}, `atomic` writes with `by`, change numbers and events per computer.
    * `stores: 1`: `atomic` writes take joined files of a doc or a workbook (`doc/`, `sheet/`).
+   * `shared: 1`: a computer may keep a copy of an artifact someone else owns ({@link LinkManifest.role}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; shared?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**
@@ -618,6 +619,14 @@ export interface LinkManifest {
   files: Record<string, LinkFile>;
   /** With `features.sync`: the artifact's change number, read before its files. */
   change?: number;
+  /**
+   * With `features.shared`, for an artifact someone else owns: what the person may do with it now, and whose it is.
+   * Absent for the person's own.
+   */
+  role?: ShareRole;
+  owner?: { name: string };
+  /** The answer to `?change=<n>` of an artifact whose change number is still `n`: it has no `files`. */
+  same?: true;
 }
 
 /** An artifact of the person's that changed ({@link LinkChanges}). */

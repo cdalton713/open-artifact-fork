@@ -32,6 +32,7 @@ import {
   type WebShareFlattened,
   type WebShareOrigin,
 } from '@openartifactsai/protocol';
+import { COPIED_PAGE_CAPABILITIES } from './restriction.ts';
 import { markerSourceOf, typeMismatch } from './type-packages.ts';
 import { hereFirst, isSiteKindType, type TypeInfo, type TypeRegistry } from './types.ts';
 import { isSharedPicture, listSharedFiles, type HashCache, type SharedFile, type SharedListing } from './web-share-files.ts';
@@ -268,13 +269,6 @@ export function copyTypeFinder(registry: Pick<TypeRegistry, 'list'>, workspace: 
     return type.enabled === false ? { id: type.id, off: true } : { id: type.id };
   };
 }
-
-/**
- * The capabilities a page copied from a flattened share keeps of its type's: what works on a copied page and asks the
- * person for nothing. A model (`sample`), connectors (`mcp`) and other sites (`network`) are left out: the page came
- * from the web.
- */
-export const COPIED_PAGE_CAPABILITIES: readonly string[] = ['db', 'artifact', 'assets', 'downloads', 'comments', 'user', 'room', 'permissions', 'embed'];
 
 /** How a copy is made: its marker, which of the share's folder paths it keeps, what it says, and the type it is again. */
 export interface CopyPlan {

@@ -777,6 +777,8 @@ export interface ShareTarget {
   url: string | null;
   /** Access beyond the owner, independent of syncing. `null`: unconfirmed. Older daemons omit it. */
   shared?: boolean | null;
+  /** `live`: somebody else's artifact, which this computer has a copy of. How it is shared is theirs to change, on the site. */
+  owner?: { name: string };
   access: GeneralAccess;
   /** `link` access: the widest role a link gives. */
   role?: ShareRole;

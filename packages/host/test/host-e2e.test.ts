@@ -307,4 +307,28 @@ describe('host end to end (P1)', () => {
     assert.equal((await at('POST', '/api/open-artifacts.artifacts.restore', owner, { id })).status, 200);
     assert.equal((await at('GET', `/a/${id}`, owner)).status, 200);
   });
+
+  it('an editor\'s computer keeps a copy of a board shared with them, until it is shared no more', async () => {
+    const { catalog } = host;
+    const [cleo, dan] = [await catalog.createUser({ name: 'Cleo', email: 'cleo@example.com', emailVerified: true }), await catalog.createUser({ name: 'Dan', email: 'dan@example.com', emailVerified: true })];
+    const board = await catalog.createArtifact({ type: 'whiteboard', title: 'Board', ownerUser: cleo.id });
+    await mkdir(join(host.rooms.rootOf(board.id), 'db', 'board'), { recursive: true });
+    await writeFile(join(host.rooms.rootOf(board.id), 'db', 'board', 'meta.json'), '{"v":1,"title":"Board","order":[]}');
+    const { accessToken } = await catalog.issueAgentToken({ userId: dan.id, label: 'Dan\'s laptop', scopes: ['link'], accessTtlMs: 3600_000 });
+    const link = (method: string, route: string, body?: unknown): Promise<Answer> =>
+      at(method, `/api/open-artifacts.link.${route}`, undefined, body === undefined ? undefined : JSON.stringify(body), { authorization: `Bearer ${accessToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) });
+    assert.equal(json<{ features: { shared?: number } }>(await link('GET', 'hello')).features.shared, 1);
+    const manifest = (): Promise<Answer> => link('GET', `manifest?id=${board.id}`);
+    assert.equal((await manifest()).status, 404);
+    await catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: dan.id, role: 'editor', createdBy: cleo.id });
+    const read = json<{ role: string; owner: { name: string }; files: Record<string, unknown> }>(await manifest());
+    assert.deepEqual([read.role, read.owner.name, Object.keys(read.files)], ['editor', 'Cleo', ['db/board/meta.json']]);
+    const writes = [{ path: 'db/elements/n1.json', if_match: null, content: Buffer.from('{"kind":"sticky","text":"From the train"}').toString('base64'), by: 'person' }];
+    const sent = await link('POST', 'files', { id: board.id, atomic: true, writes });
+    assert.equal(sent.status, 200, sent.body);
+    assert.match(await readFile(join(host.rooms.rootOf(board.id), 'db', 'elements', 'n1.json'), 'utf8'), /From the train/);
+    await catalog.removeGrant(board.id, 'user', dan.id);
+    assert.equal((await link('POST', 'files', { id: board.id, atomic: true, writes: [{ ...writes[0]!, path: 'db/elements/n2.json' }] })).status, 404);
+    assert.equal((await manifest()).status, 404);
+  });
 });

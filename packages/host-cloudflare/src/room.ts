@@ -919,6 +919,7 @@ export class ArtifactRoom {
         },
         exclusive: (id, task) => (this.typeServer ? this.typeServer.exclusive(id, task) : task()),
         storeTooLarge,
+        documentRules: async (_, editor) => (this.host.pages ? this.framesOf(this.host.pages).documentRules(editor) : null),
       },
     );
     return this.files;

@@ -55,6 +55,7 @@ import {
   sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import { sleepFor } from './remote.ts';
 import type { ArtifactStore } from './store.ts';
 import { WebShareClient, checkShareEndpoint, notSignedIn, pollShareDevice, webShareDetail } from './web-share-client.ts';
@@ -666,6 +667,7 @@ export class WebShareHub {
   /** Shares the artifact: create, upload, commit. Resolves once it is live. */
   async share(rawId: unknown, options: WebShareStartOptions = {}): Promise<WebShareStatusView> {
     const record = this.record(rawId);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     if (record.share) {
       throw new OpenArtifactsError('conflict', `${record.id} is shared already (${record.share.url}).`, { status: 409, fix: `Update it: open-artifacts share ${record.id} --update.` });
     }

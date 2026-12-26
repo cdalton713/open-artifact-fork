@@ -51,7 +51,7 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     shared: !!a.shared,
     ...(Array.isArray(a.shares) ? { shares: sharesOf(a.shares) } : {}),
     webShare: a.webShare?.url ? { url: a.webShare.url, manage: webShareAccountUrl(a.webShare.endpoint) } : null,
-    ...(a.remote?.url ? { published: { site: a.remote.name, url: a.remote.url, mode: a.remote.mode === 'local' ? ('local' as const) : ('live' as const) } } : {}),
+    ...(a.remote?.url ? { published: { site: a.remote.name, url: a.remote.url, mode: a.remote.mode === 'local' ? ('local' as const) : ('live' as const), ...(a.remote.owner ? { owner: String(a.remote.owner.name ?? '') } : {}) } } : {}),
     thumbnail: thumbnailStamp(a.thumbnail),
     ...(a.thumbnailPicked ? { picked: true } : {}),
     ...(a.thumbnailDark ? { darkThumbnail: true } : {}),
@@ -75,12 +75,13 @@ const isRole = (role: unknown): role is ArtifactRole => typeof role === 'string'
 
 /**
  * The import route's answer (`artifacts.import` with a `url`) as the page reads it: the copy ({@link pageView}), with
- * the daemon's `notes` when it sent any (a list of sentences, only when not empty).
+ * the daemon's `notes` when it sent any (a list of sentences, only when not empty), and what it says of a copy of an
+ * artifact on a connected site (`unlinked`, `created`).
  */
-export function importedView(a: Partial<ArtifactView> & { notes?: unknown }, harness: string): ImportedArtifact {
+export function importedView(a: Partial<ArtifactView> & { notes?: unknown; unlinked?: unknown; created?: unknown }, harness: string): ImportedArtifact {
   const view = pageView(a, harness);
   const notes = Array.isArray(a.notes) ? a.notes.filter((note): note is string => typeof note === 'string' && note !== '') : [];
-  return notes.length ? { ...view, notes } : view;
+  return { ...view, ...(notes.length ? { notes } : {}), ...(a.unlinked === true ? { unlinked: true } : {}), ...(a.created === false ? { already: true } : {}) };
 }
 
 /** The marketplace entry a type was installed from (`<marketplace>:<slug>@<at>`), as a tile's `entry`. */

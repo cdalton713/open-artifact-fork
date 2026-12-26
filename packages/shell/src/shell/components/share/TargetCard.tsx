@@ -70,6 +70,7 @@ import {
   startShare,
   toggleCard,
 } from '../../share-actions.ts';
+import { said as inWords } from '../../copy-actions.ts';
 import { useBoot, useShell } from '../../store.ts';
 import { AccessBlock, NetworkAccess, SiteAccess } from './blocks/Access.tsx';
 import { LiveContent, SnapshotContent } from './blocks/Content.tsx';
@@ -271,7 +272,8 @@ function SharingBlocks({ card, sync }: { card: ShareSiteView; sync: SyncMode | n
       ) : null}
       {blocks.manageOnSite && (card.live?.view_url ?? card.target?.url ?? card.site.url) ? (
         <p data-share-manage-site={site} className="mb-0 mt-3 text-note text-fg-muted">
-          {t('manageOnSiteNote', { site: name })} <OutLink href={(card.live?.view_url ?? card.target?.url ?? card.site.url)!}>{t('manageOnSite')}</OutLink>
+          {card.target.owner ? inWords({ key: 'shareTheirsNote', vars: { site: name, owner: card.target.owner.name } }) : t('manageOnSiteNote', { site: name })}{' '}
+          <OutLink href={(card.live?.view_url ?? card.target?.url ?? card.site.url)!}>{card.target.owner ? t('localCopyOpenSite', { site: name }) : t('manageOnSite')}</OutLink>
         </p>
       ) : null}
     </>

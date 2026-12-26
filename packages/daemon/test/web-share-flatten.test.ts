@@ -14,8 +14,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { WEB_SHARE_ORIGIN_PATH, readWebShareOrigin, type ArtifactTemplateRef, type WebShareOrigin } from '@openartifactsai/protocol';
 import { listSharedFiles, listingDigest, manifestFiles, readShared } from '../src/web-share-files.ts';
+import { COPIED_PAGE_CAPABILITIES } from '../src/restriction.ts';
 import {
-  COPIED_PAGE_CAPABILITIES,
   copyPlan,
   copyTypeFinder,
   flattenedFacts,

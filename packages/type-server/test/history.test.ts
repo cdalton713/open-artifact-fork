@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import type { HistoryFileDiff, HistoryListing, HistoryRestoreResult } from '@openartifactsai/runtime/capabilities';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, undoes } from '../src/history.ts';
+import { runHistoryAction } from '../src/history-agent.ts';
 import { createTypeServer, main, sha256, type TypeServer } from '../src/index.ts';
 
 const ADA = { kind: 'person' as const, id: 'owner', name: 'Ada' };
@@ -91,6 +92,23 @@ describe('History store', () => {
   });
   after(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("records a host's write as an agent's, or as the person's it says", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'oa-history-host-'));
+    try {
+      await mkdir(join(root, 'project'));
+      const target = { root, type: 'slides' as const };
+      const record = async (text: string, author: object): Promise<void> => {
+        await writeFile(join(root, 'project', 'deck.json'), text);
+        await runHistoryAction('open-artifacts.history.record', target, { paths: ['project/deck.json'], author });
+      };
+      await record('{"title":"One"}', { id: 'agt_1', name: 'Agent of Ada' });
+      await record('{"title":"Two"}', { id: 'usr_1', name: 'Ada', kind: 'person' });
+      assert.deepEqual(new History(root).versions().map(({ author }) => author).slice(-2), [{ kind: 'agent', id: 'agt_1', name: 'Agent of Ada' }, { kind: 'person', id: 'usr_1', name: 'Ada' }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('joins an author’s burst of changes into one version, and leaves out no-ops', async () => {

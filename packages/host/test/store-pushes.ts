@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { StoreMergeRequest, StoreMergeResult } from '@openartifactsai/protocol';
 
-type Json = Record<string, any>;
+export type Json = Record<string, any>;
 /** Files by path, as base64. */
-type Files = Record<string, string>;
+export type Files = Record<string, string>;
 
 /** An artifact of a real room, as its owner's page, their agent and their linked computer reach it. */
 export interface PushSite {
@@ -27,6 +27,17 @@ export interface PushSite {
   row(): Promise<{ title: string; change: number }>;
   /** The `artifact-touched` events of the site about it. */
   touched(): Json[];
+  /** Bob, whom the owner may let in, with a linked computer of his own. */
+  bob: {
+    id: string;
+    /** The role the owner gives him, or none. */
+    share(role: 'viewer' | 'commenter' | 'editor' | null): Promise<void>;
+    page: PushSite['page'];
+    link: PushSite['link'];
+    manifest(query?: string): Promise<{ status: number; body: Json }>;
+  };
+  /** How often the Link routes went past the catalog for it: its folder, its room or its object. */
+  reached(): number;
 }
 
 export interface PushHost {
@@ -42,27 +53,27 @@ export interface PushHost {
 
 export const b64 = (text: string): string => Buffer.from(text).toString('base64');
 export const textOf = (content: string): string => Buffer.from(content, 'base64').toString('utf8');
-const etag = (content: string | undefined): string | null => (content === undefined ? null : createHash('sha256').update(Buffer.from(content, 'base64')).digest('hex'));
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-async function until(check: () => boolean, what: string, ms = 5000): Promise<void> {
+export const etag = (content: string | undefined): string | null => (content === undefined ? null : createHash('sha256').update(Buffer.from(content, 'base64')).digest('hex'));
+export const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+export async function until(check: () => boolean, what: string, ms = 5000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error(`timed out: ${what}`);
     await sleep(10);
   }
 }
-const ok = ({ status, body }: { status: number; body: Json }): Json => {
+export const ok = ({ status, body }: { status: number; body: Json }): Json => {
   assert.equal(status, 200, JSON.stringify(body));
   return body;
 };
 /** The files each copy keeps for itself. */
 const isOwn = (path: string): boolean => /^doc\/(history\/|\.sessions\.json$)/.test(path);
-const shared = async (site: PushSite): Promise<Files> => Object.fromEntries(Object.entries(await site.files()).filter(([path]) => !isOwn(path)));
+export const shared = async (site: PushSite): Promise<Files> => Object.fromEntries(Object.entries(await site.files()).filter(([path]) => !isOwn(path)));
 /** What turns `from` into `to`. */
 export const writesFrom = (from: Files, to: Files): Json[] => [...new Set([...Object.keys(from), ...Object.keys(to)])].filter((path) => from[path] !== to[path]).map((path) => ({ path, if_match: etag(from[path]), content: to[path] ?? null }));
 
 /** What both kinds of store have in common here. */
-interface Kind {
+export interface Kind {
   type: string;
   store: 'doc' | 'workbook';
   dir: string;
@@ -80,7 +91,7 @@ interface Kind {
   broken: string;
 }
 
-const act = async (site: PushSite, action: string, args: Json): Promise<Json> => ok(await site.link('call', { action, args }));
+export const act = async (site: PushSite, action: string, args: Json): Promise<Json> => ok(await site.link('call', { action, args }));
 let typed = 0;
 
 export const DOC: Kind = {
@@ -150,10 +161,10 @@ export async function joined(host: PushHost, kind: Kind, { site, home, base }: {
   return { files, writes: writesFrom(theirs, files) };
 }
 
-export const push = (site: PushSite, writes: Json[], more: Json = { atomic: true }): Promise<{ status: number; body: Json }> => site.link('files', { writes, ...more });
+export const push = (site: Pick<PushSite, 'link'>, writes: Json[], more: Json = { atomic: true }): Promise<{ status: number; body: Json }> => site.link('files', { writes, ...more });
 
 /** The site once what was written by other means has its number: then only a push gives a new one. */
-async function settled(site: PushSite): Promise<{ title: string; change: number }> {
+export async function settled(site: PushSite): Promise<{ title: string; change: number }> {
   let last = await site.row();
   for (let quiet = 0; quiet < 3; ) {
     await sleep(100);

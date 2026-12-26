@@ -11,7 +11,7 @@ import { fetchSharedCopy, plain, type SharedCopyOptions } from './share-copy.ts'
 
 /** What to give instead of a link that is neither. */
 export const IMPORT_LINK_FIX =
-  'Give the copy link of an artifact shared to the web (https://<host>/a/<id>/copy, or its share page https://<host>/a/<id>), or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).';
+  'Give the copy link of an artifact shared to the web (https://<host>/a/<id>/copy, or its share page https://<host>/a/<id>), the address of an artifact on a site this computer is connected to (https://<site>/a/art_…), or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).';
 
 /** A link's copy, downloaded and checked, ready to be imported. */
 export interface LinkedCopy {

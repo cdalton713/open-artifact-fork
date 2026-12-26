@@ -9,13 +9,15 @@ import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { t } from '../lib/i18n.ts';
 import { answerRest, answersToSend, copyProblem, EMPTY_COPY, joinRequest, syncEnded, withAnswer, withRead, type CopySaid, type LocalCopyState } from '../lib/local-copy.ts';
+import { refreshArtifact } from './actions.ts';
 import { openExternal } from './bridge.ts';
 import { deliveryOf } from './model.ts';
 import { openCard, signInSite } from './share-actions.ts';
 import { snapshotOf } from './snapshot.ts';
 import { useShell } from './store.ts';
 
-const said = (what: CopySaid): string => t(what.key, what.vars);
+/** What the copy says, in the person's language; a site may have no name for an artifact's owner. */
+export const said = ({ key, vars }: CopySaid): string => t(key, vars?.owner === '' ? { ...vars, owner: t('localCopySomeone') } : vars);
 
 /** The artifact whose copy this Shell shows: on this computer's own daemon, not a site's, a type server's or a snapshot. */
 function servedId(): string | null {
@@ -68,7 +70,13 @@ export async function syncCopy(answers?: ConflictAnswer[]): Promise<boolean> {
   if (!id || !status || running) return false;
   update(id, (copy) => ({ ...copy, running: 'sync', failed: '', said: '' }));
   try {
-    const { status: after } = await api.syncNow(id, answers);
+    const { status: after, ended } = await api.syncNow(id, answers);
+    // Somebody else's, not shared with the person any more: there is no copy to show, and the page says what happened.
+    if (ended) {
+      update(id, (copy) => ({ ...EMPTY_COPY, seen: copy.seen + 1 }));
+      await refreshArtifact();
+      return false;
+    }
     update(id, (copy) => ({ ...withAnswer(copy, after, seen), said: said(syncEnded(after)) }));
     return after.state === 'synced' || after.state === 'changed';
   } catch (error) {
@@ -112,6 +120,18 @@ export async function workOn(mode: ReplicaMode): Promise<void> {
     errorToast(failed);
     await readCopy();
     if (settle) openConflicts();
+  }
+}
+
+/** The person has read that the copy ended (`ArtifactView.endedCopy`): no page says it again. */
+export async function endedRead(): Promise<void> {
+  const id = servedId();
+  if (!id) return;
+  try {
+    await api.syncEnded(id);
+    await refreshArtifact();
+  } catch (error) {
+    errorToast(errorText(error));
   }
 }
 

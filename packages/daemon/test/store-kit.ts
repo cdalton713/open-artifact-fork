@@ -4,7 +4,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { blockText, docFromDisk, type DocState } from '@openartifactsai/docs-core';
 import { ownStorePath, serverWrittenPath } from '@openartifactsai/protocol';
@@ -36,6 +36,14 @@ async function ops(root: string, list: JsonObject[]): Promise<void> {
 }
 const markdown = (content: string): JsonObject => ({ as: 'markdown', from: { kind: 'inline', content } });
 export const addParagraph = (root: string, text: string): Promise<void> => ops(root, [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: markdown(text) }]);
+/** A paragraph at the end, suggested. */
+export async function suggestParagraph(root: string, text: string): Promise<void> {
+  const list = [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: markdown(text) }];
+  const { status, body } = await runDocAction('update', { call: { ref: { object: 'node', id: firstTab(root) }, payload: { ops: list, suggest: true } } } as never, { root, owner });
+  assert.equal(status, 200, JSON.stringify(body));
+}
+/** Who made each open suggestion of the first tab. */
+export const suggestedBy = (root: string): (string | undefined)[] => Object.values(tabOf(root).suggestions ?? {}).map((one) => one.by);
 /** Puts `to` in the place of the words `from`. */
 export const reword = (root: string, from: string, to: string): Promise<void> => ops(root, [{ op: 'replace', target: { kind: 'find', text: from }, source: { text: to } }]);
 
@@ -56,6 +64,18 @@ export function inSheet<T>(root: string, change: (store: SheetStore) => T, title
 }
 export const writeCells = (root: string, topLeft: string, rows: Json[][], title?: string): void =>
   inSheet(root, (store) => void store.agentUpdate({ kind: 'applyEdits', base: store.revision, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft, rows }] }), title);
+
+/** The same as the person does it on the page: the log's last edit is theirs. */
+export function typeCells(root: string, topLeft: string, rows: Json[][]): void {
+  writeCells(root, topLeft, rows);
+  const file = join(root, SHEET_DIR, 'edits.jsonl');
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n');
+  const last = JSON.parse(lines.pop()!) as JsonObject;
+  delete last.opId;
+  writeFileSync(file, `${[...lines, JSON.stringify({ ...last, by: 'owner' })].join('\n')}\n`);
+}
+/** Who made each edit of the workbook. */
+export const editors = (root: string): string[] => readEdits(join(root, SHEET_DIR)).edits.map((edit) => edit.by);
 
 /** The cells of the first sheet by address, read from the log's first edit on. */
 export function cells(root: string): Record<string, unknown> {

@@ -36,6 +36,18 @@ test('a file both sides changed is a conflict; this computer\'s version stands i
   assert.equal(text(answered.files, 'index.html'), '<title>Site</title>');
 });
 
+test('an HTML file both sides changed is joined where that is certain, else a conflict', () => {
+  const page = (title: string, words: string, more = ''): string => `<!doctype html>\n<title>Page</title>\n<h1>${title}</h1>\n<p>${words}</p>\n${more}`;
+  const sides = (local: string, site: string, from: Record<string, string> = { 'index.html': page('Our plan for the year', 'First words') }): Sides => ({ type: 'page', base: tree(from), local: tree({ 'index.html': local }), site: tree({ 'index.html': site }) });
+  assert.equal(text(joined(sides(page('Our new plan for the year', 'First words'), page('Our plan for the year', 'First words', '<p>New</p>\n'))), 'index.html'), page('Our new plan for the year', 'First words', '<p>New</p>\n'));
+  for (const [what, each] of Object.entries({
+    'the same words': sides(page('Our new plan for the year', 'First words'), page('Our old plan for the year', 'First words')),
+    'no version both started from': sides(page('Our new plan for the year', 'First words'), page('Our plan for the year', 'First words', '<p>New</p>\n'), {}),
+    'a tag that never closes': sides(page('Our new plan for the year', 'First words'), page('Our plan for the year', 'First words', '<div>New')),
+  }))
+    assert.deepEqual(named(merge(each).conflicts), ['changed index.html'], what);
+});
+
 test('a file deleted on one side and changed on the other is a conflict: the edited version is offered first', () => {
   const changed = sides({ 'style.css': null, 'index.html': 'mine' }, { 'style.css': 'p {}', 'index.html': null });
   assert.deepEqual(merge(changed).conflicts, [

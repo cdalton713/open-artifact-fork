@@ -13,6 +13,7 @@ import {
   conflictName,
   conflictSaid,
   copyLine,
+  copyNote,
   copyProblem,
   EMPTY_COPY,
   fieldsInWords,
@@ -105,6 +106,26 @@ test('the end of a sync is one sentence for a screen reader', () => {
   assert.equal(say(syncEnded(status({ state: 'changed', changes: 1 }))), 'Synced with Team site.');
   assert.equal(say(syncEnded(status({ state: 'conflict', conflicts: [conflict('a'), conflict('b')] }))), 'Not synced: 2 conflicts to settle.');
   assert.match(say(syncEnded(status({ state: 'offline' })))!, /Can’t reach Team site/);
+});
+
+test('the note says whose the artifact is, and what becomes of changes while it is not the person’s to edit', () => {
+  assert.match(say(copyNote(status()))!, /^This artifact’s copy on your computer\. It syncs with Team site\.$/);
+  assert.match(say(copyNote(status({ mode: 'live', returnsToLocal: true })))!, /^Live for now\./);
+  const ada = { owner: { name: 'Ada' } };
+  assert.equal(say(copyNote(status({ ...ada, role: 'editor' }))), 'Ada’s artifact, which you can edit. This copy syncs with Team site.');
+  const waits = (role: 'viewer' | 'commenter', over: Partial<ReplicaStatus> = {}): ReplicaStatus => status({ ...ada, role, state: 'read_only', error: { code: 'not_editor', message: 'x' }, ...over });
+  assert.match(say(copyNote(waits('viewer')))!, /can only view now\. Changes on Team site still come here\. Yours stay on this computer/);
+  assert.match(say(copyNote(waits('commenter')))!, /can only view and comment on now\./);
+  assert.match(say(copyNote(waits('viewer', { noDownload: true })))!, /not download\. Nothing comes from Team site or goes there\./);
+  // No failure: the line is quiet, and there is no problem to mend.
+  assert.equal(copyProblem(waits('viewer')), null);
+  assert.equal(line(waits('viewer')), 'changes come in, none go out');
+  assert.equal(line(waits('viewer', { changes: 1 })), '1 change stays here');
+  assert.equal(line(waits('viewer', { changes: 2 })), '2 changes stay here');
+  assert.deepEqual([false, true].map((noDownload) => copyLine({ status: waits('viewer', noDownload ? { noDownload } : {}), running: null })).map((one) => [one?.tone, one?.time]), [['quiet', true], ['quiet', false]]);
+  assert.equal(say(syncEnded(waits('viewer'))), 'Synced with Team site.');
+  assert.equal(say(syncEnded(waits('viewer', { changes: 1 }))), 'Synced with Team site. Your changes stay on this computer.');
+  assert.match(say(syncEnded(waits('viewer', { noDownload: true })))!, /Nothing comes from Team site/);
 });
 
 test('live only says why, and the offer goes once to artifacts that could be local', () => {

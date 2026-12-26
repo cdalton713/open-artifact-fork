@@ -39,6 +39,9 @@ const TYPES: Readonly<Record<string, (plan: Plan) => void>> = {
 /** A document of the artifact's database, whatever the type. */
 const DATABASE = /^db\/.+\.json$/;
 
+/** A page, a preview, or any other HTML file of an artifact. */
+const HTML = /\.html?$/i;
+
 const sameTree = (a: FileTree, b: FileTree): boolean => a.size === b.size && [...a].every(([path, bytes]) => sameBytes(bytes, b.get(path)));
 const whole = (tree: FileTree): MergeOutput => ({ files: new Map(tree), merged: [], conflicts: [] });
 
@@ -50,7 +53,7 @@ export const mergeFiles: MergeFiles = (input) => {
   if (Object.hasOwn(TYPES, input.type)) TYPES[input.type]!(plan);
   for (const path of plan.left()) {
     if (DATABASE.test(path)) plan.joinDocument(path);
-    else plan.joinFile(path);
+    else if (!HTML.test(path) || !plan.joinHtml(path)) plan.joinFile(path);
   }
   return plan.output();
 };

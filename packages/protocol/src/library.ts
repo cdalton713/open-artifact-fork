@@ -15,10 +15,10 @@ import type { ArtifactWebShare, WebShareProgress } from './share.ts';
 import type { ShareTargetSummary, SitePeopleKind } from './sites.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { SessionRef } from './refs.ts';
-import type { ArtifactRole, ShareCloudView } from './type-server.ts';
+import type { ArtifactRole, ShareCloudView, ShareRole } from './type-server.ts';
 import type { WorkspaceDirectoryIdentity } from './workspace-files.ts';
 import type { SiteMediaConfig } from './media-site.ts';
-import type { REPLICA_EVENT, ReplicaMode, ReplicaStatus } from './replica.ts';
+import type { EndedCopy, REPLICA_EVENT, ReplicaMode, ReplicaStatus } from './replica.ts';
 import { SAMPLE_LIBRARY_ROUTES, type SampleLibraryEvent } from './sample.ts';
 import { MEDIA_LIBRARY_ROUTES } from './media.ts';
 import { SEND_LIBRARY_ROUTES, type SendLibraryEvent } from './send.ts';
@@ -67,9 +67,12 @@ export interface ArtifactRecord {
    * (`installedTypeCsp`), and the editor of the other two adds the same limits (`restrictedEditorCsp`), reaching only
    * `network` (the template's `openArtifacts.network`), with no capability beyond `capabilities` (the
    * template's `openArtifacts.capabilities`). Lifting it (`artifacts.unrestrict`) in an agent session requires full access.
-   * Absent: not restricted.
+   *
+   * `by: 'person'`: the same limits on this computer's copy of an artifact someone else owns ({@link ArtifactRemote.owner}),
+   * as other people go on writing what runs in it: no other site, and of a page's capabilities those that ask for nothing
+   * of this computer. Not lifted while it is such a copy. Absent: not restricted.
    */
-  restricted?: { by: 'template'; network: string[]; capabilities: string[] } | null;
+  restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
   /** The session that owns it: comments wake this session. */
   owner: SessionRef | null;
   /**
@@ -126,6 +129,11 @@ export interface ArtifactRecord {
    * folder still is. Not where its files are ({@link root}): filing it moves no file.
    */
   folderId?: string | null;
+  /**
+   * It was a copy of an artifact someone else owns, which its site does not show the person any more: an artifact of
+   * this computer since. Kept until a page has told the person ({@link REPLICA_ROUTES.ended}).
+   */
+  endedCopy?: EndedCopy;
 }
 
 /** Where an artifact is published on a cloud host, as {@link ArtifactRecord.remote}. */
@@ -152,6 +160,12 @@ export interface ArtifactRemote {
   /** The site's change number at the last sync, and the highest one heard of ({@link LinkChange.change}). */
   change?: number;
   seen?: number;
+  /**
+   * Someone else's artifact, of which this is the person's copy: whose it is, and what the person may do with it there,
+   * as the site said last. Always a `local` copy. Absent: the person's own.
+   */
+  owner?: { name: string };
+  role?: ShareRole;
 }
 
 /** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping. */
@@ -161,9 +175,10 @@ export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities' | 
  * Why a remote or a published artifact's last sync failed, as a stable code beside its English `lastError`: the host
  * could not be reached (`unreachable`), the person must sign in again (`signed_out`), the id is taken there
  * (`conflict`), the artifact is larger than the host takes (`too_large`), the host refused otherwise (`refused`), or
- * anything else (`error`).
+ * anything else (`error`). `not_editor` is no failure: the artifact is someone else's and the person may not change it
+ * there now, so what comes from there comes and nothing is sent.
  */
-export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'refused' | 'error';
+export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'refused' | 'not_editor' | 'error';
 
 /** `.artifact.json` in the artifact folder: lets a moved folder be recognized. */
 export interface ArtifactMarker {
@@ -239,7 +254,7 @@ export interface ArtifactView {
    */
   template?: (ArtifactTemplateRef & { name: string | null; installed: boolean }) | null;
   /** Set by the daemon: {@link ArtifactRecord.restricted}. A cloud host leaves it out. */
-  restricted?: { by: 'template'; network: string[]; capabilities: string[] } | null;
+  restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
   root: string;
   /**
    * Set by the daemon: no folder is at `root` any more (it was moved, renamed or deleted outside Open Artifacts). The
@@ -337,6 +352,8 @@ export interface ArtifactView {
    * only. The sync state is `GET remotes`'s. A cloud host leaves it out.
    */
   remote?: ArtifactRemoteView | null;
+  /** Set by the daemon while the person has not read it: it was a copy of someone else's artifact, and is one no more. */
+  endedCopy?: EndedCopy;
   /**
    * Set by the daemon: the artifact is shared to the web (the share service: anyone with `url` can see it, read-only),
    * or `null`. `url` is its own link, also when it was shared through a shared folder. Its upload and automatic

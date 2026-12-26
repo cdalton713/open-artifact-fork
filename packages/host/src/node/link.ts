@@ -17,6 +17,7 @@
 import { basename, dirname } from 'node:path';
 import { siteTypePagePath } from '@openartifactsai/protocol';
 
+import type { AccessCache } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
 import type { HostEvents } from '../core/events.ts';
 import { startLinkFeed } from '../core/link/outbox.ts';
@@ -60,12 +61,20 @@ export function nodeLinkServices(input: {
   log?: (line: string) => void;
   /** The site's app origin: an artifact made here of a published type records its type page as where the type came from. */
   siteOrigin?: string;
+  /** Who may do what with an artifact now (the pages' own answer): lets a person keep copies of what is shared with them. */
+  access?: Pick<AccessCache, 'role'>;
 }): LinkServices & { stop(): void } {
   const { rooms, catalog, events } = input;
   const titles = nodeTitles(rooms);
   const stopFeed = startLinkFeed({ catalog, events, ...(input.log ? { log: input.log } : {}) });
   return {
-    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: filesWritten(rooms), folders: rooms.folders, ...(rooms.exclusive ? { exclusive: rooms.exclusive } : {}) }),
+    ...(input.access ? { access: input.access } : {}),
+    files: createArtifactFiles((id) => rooms.rootOf(id), {
+      afterWrite: filesWritten(rooms),
+      folders: rooms.folders,
+      ...(rooms.exclusive ? { exclusive: rooms.exclusive } : {}),
+      ...(rooms.frames ? { documentRules: (id, editor) => rooms.frames!.documentRules(id, editor) } : {}),
+    }),
     importArchive: (id, bytes) =>
       makeFolder(
         rooms.folders,

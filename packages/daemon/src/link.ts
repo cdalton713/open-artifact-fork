@@ -49,6 +49,7 @@ import {
   serverWrittenPath,
   type ArtifactRecord,
   type ArtifactRemote,
+  type EndedCopy,
   type CloudPublishMode,
   type CloudSettings,
   type LinkDeviceStart,
@@ -110,7 +111,8 @@ import {
   type StoredRemote,
 } from './remote.ts';
 import { sameJson } from './replica/about.ts';
-import { isLocalCopy } from './replica/mode.ts';
+import { isLocalCopy, isSomeoneElses, ownersOnly } from './replica/mode.ts';
+import { endedCopyText } from './replica-text.ts';
 import { sessionKeyOf, userEditsAfter, type ArtifactStore } from './store.ts';
 import { fetchTypePackageAnswer } from './type-packages.ts';
 import { PAGE_NO_SITE, typePublishRefusal, type TypeInfo } from './types.ts';
@@ -908,14 +910,15 @@ export class LinkHub {
 
   /** Tells the remote who has these local copies here, just synced; a site that keeps no such record is told nothing. */
   async sayCopies(name: string, ids: string[]): Promise<void> {
-    if (!this.o.agentOf || this.closed) return;
+    // Someone else's artifact has its owner's agent there.
+    if (!this.o.agentOf || this.closed || ids.every((id) => isSomeoneElses(this.o.store.get(id)))) return;
     try {
       const keeps = await this.keepsOf(name);
       if (!keeps.agents || !keeps.sync) return;
       const agents: LinkAgentState[] = [];
       for (const id of ids) {
         const record = this.o.store.get(id);
-        if (record?.remote?.name === name && this.isCopy(record)) agents.push({ artifact: id, ...(await this.o.agentOf(record)), copy: true });
+        if (record?.remote?.name === name && this.isCopy(record) && !isSomeoneElses(record)) agents.push({ artifact: id, ...(await this.o.agentOf(record)), copy: true });
       }
       if (agents.length) await this.client(name).agents(agents);
     } catch (error) {
@@ -1353,6 +1356,14 @@ export class LinkHub {
     if (!this.remotes.get(name)) throw new OpenArtifactsError('not_found', `No remote ${name}.`);
     const published = this.o.store.list().filter((record) => record.remote?.name === name);
     if (published.length && !force) {
+      // Someone else's artifacts are not this person's to take off the site: their copies can only be kept here.
+      const own = published.filter((record) => !isSomeoneElses(record));
+      const copies = published.length - own.length;
+      if (!own.length) {
+        throw new OpenArtifactsError('conflict', `${copies} cop${copies === 1 ? 'y' : 'ies'} here of artifacts other people own ${copies === 1 ? 'syncs' : 'sync'} with ${name}: ${published.map((r) => r.id).join(', ')}.`, {
+          fix: `Pass --force to keep ${copies === 1 ? 'it' : 'them'} as artifacts of this computer that sync no more.`,
+        });
+      }
       throw new OpenArtifactsError('conflict', `${published.length} artifact${published.length === 1 ? ' is' : 's are'} published to ${name}: ${published.map((r) => r.id).join(', ')}.`, {
         fix: `Unpublish ${published.length === 1 ? 'it' : 'them'} first (open-artifacts unpublish <id>), or pass --force to keep ${published.length === 1 ? 'it' : 'them'} local only.`,
       });
@@ -1560,6 +1571,17 @@ export class LinkHub {
     return (await this.hello(name, maxAgeMs)).features?.stores === 1;
   }
 
+  /** Whether the site lets a computer keep a copy of an artifact someone else owns, asked again as {@link takesStores} is. */
+  async sharesCopies(name: string, maxAgeMs: number): Promise<boolean> {
+    return (await this.hello(name, maxAgeMs)).features?.shared === 1;
+  }
+
+  /** The person as the site knows them, as it said at most `maxAgeMs` ago. */
+  async personOn(name: string, maxAgeMs: number): Promise<{ id: string; name: string }> {
+    const { user } = await this.hello(name, maxAgeMs);
+    return { id: user?.id ?? '', name: user?.name || this.remotes.get(name)?.user?.name || '' };
+  }
+
   /** Forgets the remote's last `link.hello` (a refusal said this computer's token is not what it said). */
   forgetHello(name: string): void {
     this.hellos.delete(name);
@@ -1568,12 +1590,14 @@ export class LinkHub {
   /** `GET link.share`: the published artifact's sharing on its site. */
   shareView(record: ArtifactRecord, timeoutMs?: number): Promise<ShareView> {
     if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it there');
     return this.client(record.remote.name).shareView(record.id, timeoutMs ? { timeoutMs } : {});
   }
 
   /** `POST link.share`: changes the published artifact's sharing on its site; the site's refusals as it said them. */
   changeShare(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
     if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it there');
     return this.client(record.remote.name).changeShare({ ...change, id: record.id });
   }
 
@@ -1623,6 +1647,7 @@ export class LinkHub {
   async publish(record: ArtifactRecord, name: string, o: { withType?: boolean; partOfFolder?: boolean } = {}): Promise<ArtifactRecord> {
     const localOnly = this.o.localOnly?.(record);
     if (localOnly) throw new OpenArtifactsError('unsupported', localOnly, { fix: 'Keep it on this computer for now; open it here with Artifact {action: "open"}.' });
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'publish it');
     if (record.remote) {
       if (record.remote.name === name) return record;
       throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} is published to ${record.remote.name} already.`, { fix: 'Unpublish it first (open-artifacts unpublish <id>).' });
@@ -1849,6 +1874,7 @@ export class LinkHub {
   /** Takes an artifact off its host: a last sync brings the host's version home, then the record is local only. */
   async unpublish(record: ArtifactRecord): Promise<ArtifactRecord> {
     if (!record.remote) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not published.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'take it off the site');
     const client = this.client(record.remote.name);
     if (this.isCopy(record)) await this.copies!.bringHome(record);
     else await this.syncNow(record.id);
@@ -1903,6 +1929,7 @@ export class LinkHub {
   async rename(record: ArtifactRecord, title: string): Promise<void> {
     const { id, remote } = record;
     if (!remote) throw new OpenArtifactsError('invalid_argument', 'This artifact is not published.');
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'rename it there');
     if (this.isCopy(record)) throw notOnSite(record);
     if (!this.syncs.has(id)) this.track(id);
     const client = this.client(remote.name);
@@ -2522,6 +2549,26 @@ export class LinkHub {
         (copy ? 'as it is, with what was changed here since the last sync.' : 'as it was at the last sync. Its view_url is local again.'),
     );
     this.dropIdleStream(name);
+  }
+
+  /**
+   * The site shows the person someone else's artifact no more: they took the person's access away, or deleted it. The copy
+   * is an artifact of this computer from here on, everything in its folder as it is, in one write of its record, which
+   * remembers whose it was until the person has read it.
+   */
+  accessEnded(record: ArtifactRecord & { remote: ArtifactRemote }, siteName: string): EndedCopy {
+    const { name, url, owner } = record.remote;
+    const endedCopy: EndedCopy = { title: record.title, owner: owner?.name ?? '', siteName, url, at: new Date().toISOString() };
+    this.untrack(record.id);
+    this.o.store.update(record.id, { remote: null, autoPublish: 'off', endedCopy, updatedAt: record.updatedAt, ...this.localName(record.id) });
+    this.copies?.forget(record.id);
+    this.o.log(`link: ${record.id} is not shown to this person on ${name} any more: an artifact of this computer now`);
+    this.tell(
+      record,
+      `[Open Artifacts] ${endedCopyText(endedCopy, 'agent')} Its folder is ${record.root}, and ${artifactUrl(record.id)} is an artifact of this computer now. Tell the person when you next answer them.`,
+    );
+    this.dropIdleStream(name);
+    return endedCopy;
   }
 
   private async applyTo(record: ArtifactRecord & { remote: ArtifactRemote }, name: string, event: LinkEvent, streamed: boolean): Promise<void> {

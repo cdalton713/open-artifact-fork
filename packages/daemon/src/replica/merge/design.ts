@@ -171,6 +171,7 @@ export function joinDesign(plan: Plan): void {
       plan.take(path, decision);
       continue;
     }
+    if (plan.joinHtml(path)) continue;
     const version = plan.decide(path, label, true);
     if (plan.contested(path)) decided.set(key, version === 'site' ? 'site' : 'mine');
     plan.take(path, version === 'both' ? 'mine' : version);

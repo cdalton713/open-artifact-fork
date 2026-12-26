@@ -166,7 +166,8 @@ export interface ArtifactArgs {
   /** move: only when the artifact is in this folder now (`fld_…`, or {@link LIBRARY_TOP}); else `moved_elsewhere`. */
   from?: string;
   /**
-   * import: the copy link of an artifact shared to the web (`https://<host>/a/<id>/copy`), or its share page
+   * import: the address of an artifact on a site the person is signed in to (`https://<site>/a/art_…`), a copy that
+   * syncs when they may edit it; or the copy link of an artifact shared to the web (`https://<host>/a/<id>/copy`), or its share page
    * (`https://<host>/a/<id>`); or the link of a design canvas, a slide deck, a design system or a page shared on
    * claude.ai (`https://claude.ai/artifact/<id>`).
    */
@@ -512,7 +513,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     },
     source: {
       type: 'string',
-      description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).',
+      description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the address of an artifact on a site the person is signed in to (https://<site>/a/art_…); or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).',
     },
     url: { type: 'string', description: 'An artifact: open-artifacts://artifact/<id>, as publish returned it.' },
     files: {
@@ -644,7 +645,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export page for them.',
     "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.",
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
-    '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>), as an artifact of that type (design, slides, design-system or page).',
+    '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>), as an artifact of that type (design, slides, design-system or page). An artifact on a site the person is signed in to (https://<site>/a/art_…), theirs or shared with them, becomes a copy that syncs with it when they may edit it there, else a separate copy; the result says which.',
     "- share {url}: whether it is shared on the local network, and its links. Use cloud to publish to an authorized site, or open the Share panel for the person.",
     '- sync {url, answers?, mode?}: join this computer\'s copy of a published artifact with its site: sends what changed here, brings what changed there. Copies sync by themselves; call it when the person asks, before you rely on the site\'s newest version, or to answer the conflicts it lists.',
     '- delete {url}: forget an artifact; its folder stays. Only when the person asks.',

@@ -264,6 +264,8 @@ export interface LibraryApi {
   syncMode(id: string, mode: ReplicaMode): Promise<ReplicaStatus>;
   /** `GET artifacts.sync.version`: one version of a conflict's file, as text. */
   syncVersion(id: string, path: string, side: ReplicaSide): Promise<ReplicaVersionText>;
+  /** `POST artifacts.sync.ended`: the person has read that the copy ended. */
+  syncEnded(id: string): Promise<void>;
   /** `POST artifacts.unpublish`: takes it off its site (the folder stays). */
   unpublish(id: string): Promise<{ url: string; id: string; view_url: string }>;
   /**
@@ -561,6 +563,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     syncNow: (id, answers) => call<ReplicaSyncResult>(REPLICA_ROUTES.sync, { body: { id, ...(answers?.length ? { answers } : {}) } }),
     syncMode: (id, mode) => call<ReplicaStatus>(REPLICA_ROUTES.mode, { body: { id, mode } }),
     syncVersion: (id, path, side) => call<ReplicaVersionText>(REPLICA_ROUTES.version, { query: { id, path, side } }),
+    syncEnded: async (id) => void (await call<unknown>(REPLICA_ROUTES.ended, { body: { id } })),
     dataPublish: (id, patch = {}) => call<DataPublishInfo>('artifacts.data', { body: { id, ...patch } }),
     modelsList: () => call<ModelsListResponse>(SAMPLE_LIBRARY_ROUTES.modelsList),
     modelsSet: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.modelsSet, { body: request }),

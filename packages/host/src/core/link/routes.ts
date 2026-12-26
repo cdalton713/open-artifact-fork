@@ -4,8 +4,17 @@
  *
  * Every route but `device` and `token` (see `device.ts`) takes `Authorization: Bearer <access token>` only (a
  * session cookie does not count): a token that is expired, revoked or unknown is answered 401 with a
- * `WWW-Authenticate` challenge, a token without the `link` scope 403. In this version Link reaches only the
- * artifacts the token's user owns (decision 14): any other artifact, and a trashed one, is `not_found`.
+ * `WWW-Authenticate` challenge, a token without the `link` scope 403.
+ *
+ * Link reaches the artifacts the token's user owns (decision 14), and of the others only what a computer needs that keeps
+ * a copy of one somebody shared with them (where the platform gives `services.access`; `hello` says `features.shared`):
+ * `manifest`, `files` and `export`, by the role the person has now, read again on every request. Everybody may read the
+ * manifest, which then says the role and whose the artifact is; the files as the site lets them download it; an editor may
+ * send changes, all or none, held to what their page there could do (`ArtifactFiles.write`, `editor`). Those are the
+ * person's, or their agent's, in the artifact's versions and in the audit log, and the owner's computers hear of them as of
+ * any person's edit. Every other route is the owner's. An artifact somebody else owns that the person has no role on, one
+ * in the trash and an id nobody has are one `not_found`. `changes`, `events` and `ack` name no artifact of others: a copy
+ * asks `manifest?change=<n>`, which the catalog alone answers while the artifact's change number is still `n`.
  *
  * `events` is a server-sent-event stream: while it is open the user's Link counts as online (presence). It first
  * sends the outbox rows this computer has not had after `?after=` (or `Last-Event-ID`), then each new row as it is
@@ -32,7 +41,7 @@
  * same scope, and `hello` says `features.folders`.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, STORE_ACTIONS, currentActionName, serverWrittenPath, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, STORE_ACTIONS, currentActionName, serverWrittenPath, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite, type ShareRole } from '@openartifactsai/protocol';
 import type { ArtifactAgent } from '../catalog/catalog.ts';
 import { fileInDefaultFolder } from '../default-filing.ts';
 import { renameArtifact } from '../titles.ts';
@@ -41,6 +50,7 @@ import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '
 import type { AgentPrincipal, ArtifactRow } from '../types.ts';
 import { accountCapsOf, siteNameOf } from '../app/discovery.ts';
 import { changeShare, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
+import { mayExport } from '../app/library.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
 import { linkChangesOf } from './changes.ts';
@@ -102,12 +112,34 @@ function withAgent<C extends BaseCtx>(handler: AgentHandler<C>): (request: Reque
   };
 }
 
-/** The artifact `id` names when the token's user owns it and it is not in the trash; else `not_found`. */
-async function ownedArtifact(ctx: BaseCtx, agent: AgentPrincipal, id: unknown): Promise<ArtifactRow> {
+/** An artifact the token's user reaches. `role`: what they may do with one somebody else owns; absent for their own. */
+interface Reached {
+  artifact: ArtifactRow;
+  role?: ShareRole;
+}
+
+/**
+ * The artifact `id` names, when it is not in the trash and the token's user owns it or, with `access`, has a role on it
+ * now; else `not_found`, in the same words whatever the reason.
+ */
+async function reachedArtifact(ctx: BaseCtx, agent: AgentPrincipal, id: unknown, access: LinkServices['access']): Promise<Reached> {
   if (typeof id !== 'string' || !ARTIFACT_ID.test(id)) throw invalid('id is an artifact id.');
   const artifact = await ctx.catalog.getArtifact(id);
-  if (!artifact || artifact.ownerUser !== agent.user.id || artifact.trashedAt !== null) throw httpError('not_found', `No artifact ${id} of yours on this host.`, { status: 404 });
-  return artifact;
+  if (artifact && artifact.trashedAt === null) {
+    if (artifact.ownerUser === agent.user.id) return { artifact };
+    const now = await access?.role(id, { kind: 'agent', id: agent.id });
+    // An admin of the site may do on its pages all that an owner may; a copy of theirs is an editor's.
+    if (now && now.artifact.trashedAt === null) return { artifact: now.artifact, role: now.role === 'owner' ? 'editor' : now.role };
+  }
+  throw httpError('not_found', `No artifact ${id} of yours on this host.`, { status: 404 });
+}
+
+/** The artifact `id` names when the token's user owns it and it is not in the trash; else `not_found`. */
+const ownedArtifact = async (ctx: BaseCtx, agent: AgentPrincipal, id: unknown): Promise<ArtifactRow> => (await reachedArtifact(ctx, agent, id, undefined)).artifact;
+
+/** Refuses a person the owner lets see the artifact and not download it. */
+function needDownload({ artifact, role }: Reached): void {
+  if (role && !mayExport(role, artifact)) throw httpError('not_granted', 'The owner does not let viewers download this artifact.', { status: 403, fix: 'Ask the owner to let viewers download it, or to make you an editor.' });
 }
 
 /** A JSON body that is an object with a string `id`. */
@@ -128,6 +160,54 @@ function writesOf(value: unknown): LinkWrite[] {
     if (write.by !== undefined && write.by !== 'person' && write.by !== 'agent') throw invalid(`writes[${index}].by is "person", "agent", or left out.`);
     return { path: write.path, content: write.content, ...(write.if_match !== undefined ? { if_match: write.if_match } : {}), ...(write.by !== undefined ? { by: write.by } : {}) };
   });
+}
+
+/** What a version history of the type server keeps: a doc and a workbook have their own, a free page has none. */
+const hasVersions = (type: string, path: string): boolean => type !== 'page' && (path.startsWith('project/') || path.startsWith('db/'));
+/** The most paths an audit entry names. */
+const AUDIT_PATHS = 50;
+
+/**
+ * Writes what the token's person, an editor of somebody else's artifact, or their agent changed on their computer. It is
+ * theirs wherever the site says who made it: the versions, the audit log and what the owner's computers hear. Nobody's agent
+ * is woken by it. (There is no plugin guard for an edit of an artifact, by a page or by MCP: plugins hear of it.)
+ */
+async function writeAsEditor(ctx: BaseCtx, services: LinkServices, agent: AgentPrincipal, artifact: ArtifactRow, writes: LinkWrite[]): Promise<LinkFilesResult> {
+  const { id, type } = artifact;
+  const person = { id: agent.user.id, name: agent.user.name };
+  const byPerson = new Set(writes.filter((write) => write.by === 'person').map((write) => write.path));
+  const stored = writes.filter((write) => serverWrittenPath(write.path));
+  // A connection's name ("Open Artifacts daemon") does not say whose agent it is.
+  const agentName = `${agent.label} (${person.name})`;
+  // A version of a doc has the person's id also when their agent made it, as one made on their page does.
+  const by = stored.every((write) => byPerson.has(write.path)) ? person : { id: person.id, name: agentName, agent: true as const };
+  const versioned = writes.some((write) => hasVersions(type, write.path));
+  // The files as they were come first, when the artifact has no version yet. A type without versions refuses: nothing is lost.
+  if (versioned) await services.action(id, HISTORY_ACTIONS.start, {}).catch(() => undefined);
+  const results = await services.files.write(id, writes, person.name, { atomic: true, by, editor: { ...person, type } });
+  if (results.some((result) => 'conflict' in result)) return { results, refused: true };
+  const paths = results.map((result) => result.path);
+  if (versioned) {
+    // `kind`: whose version it is, for a type server that tells them apart here.
+    for (const [author, whose] of [
+      [{ ...person, kind: 'person' }, (path: string) => byPerson.has(path)],
+      [{ id: agent.id, name: agentName }, (path: string) => !byPerson.has(path)],
+    ] as const) {
+      const made = paths.filter((path) => hasVersions(type, path) && whose(path));
+      if (made.length) await services.action(id, HISTORY_ACTIONS.record, { paths: made, author }).catch(() => undefined);
+    }
+  }
+  const { title, change } = await ctx.catalog.touchWritten(artifact, () => services.contentTitle(id, type, artifact.titlePending ? undefined : paths));
+  services.events.emit('artifact-touched', { id, author: person.name, paths, ...(title ? { title } : {}) });
+  emitEvent(ctx, 'artifact.changed', { ...eventBase(title ? { ...artifact, title } : artifact, agent), changes: { files: paths, ...(title ? { title } : {}) } });
+  await ctx.catalog.appendAudit({
+    actorKind: 'agent',
+    actorId: agent.id,
+    artifactId: id,
+    action: 'link.files',
+    detail: { user: person.id, by: byPerson.size === 0 ? 'agent' : byPerson.size === paths.length ? 'person' : 'both', count: paths.length, paths: paths.slice(0, AUDIT_PATHS) },
+  });
+  return { results, ...(title ? { title } : {}), ...(change ? { change } : {}) };
 }
 
 /** Event ids as a computer sends them (`ids`, `skip`). */
@@ -166,6 +246,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
         ...(services.eventSocket ? { eventSocket: 1 as const } : {}),
+        ...(services.access ? { shared: 1 as const } : {}),
       };
       const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
@@ -272,7 +353,9 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   router.get(
     route(LINK_ROUTES.export),
     withAgent<C>(async (request, ctx, agent) => {
-      const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
+      const reached = await reachedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'), services.access);
+      needDownload(reached);
+      const { artifact } = reached;
       await guards.export(ctx, agent, artifact, { format: 'zip' });
       return services.archive(artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET');
     }),
@@ -294,10 +377,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   router.get(
     route(LINK_ROUTES.manifest),
     withAgent<C>(async (request, ctx, agent) => {
-      const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
+      const query = new URL(request.url).searchParams;
+      const { artifact, role } = await reachedArtifact(ctx, agent, query.get('id'), services.access);
       // The number is the row's, read before the files: they hold at least what it stands for.
-      const manifest: LinkManifest = { id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id), ...(artifact.change !== undefined ? { change: artifact.change } : {}) };
-      return json(manifest);
+      const change = artifact.change !== undefined ? { change: artifact.change } : {};
+      if (!role) return json({ id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id), ...change } satisfies LinkManifest);
+      const theirs = { ...change, role, owner: { name: (await ctx.catalog.getUser(artifact.ownerUser))?.name ?? 'Owner' } };
+      // Nothing changed: the catalog knows, and the artifact's files are left alone.
+      if (artifact.change !== undefined && query.get('change') === String(artifact.change)) {
+        return json({ id: artifact.id, title: artifact.title, same: true, ...theirs } satisfies Omit<LinkManifest, 'files'>);
+      }
+      return json({ id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id), ...theirs } satisfies LinkManifest);
     }),
   );
 
@@ -305,7 +395,9 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.files),
     withAgent<C>(async (request, ctx, agent) => {
       const query = new URL(request.url).searchParams;
-      const artifact = await ownedArtifact(ctx, agent, query.get('id'));
+      const reached = await reachedArtifact(ctx, agent, query.get('id'), services.access);
+      needDownload(reached);
+      const { artifact } = reached;
       const path = query.get('path') ?? '';
       const file = path ? await services.files.read(artifact.id, path) : null;
       if (!file) throw httpError('not_found', `No file ${path} in ${artifact.id}.`, { status: 404 });
@@ -319,10 +411,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.files),
     withAgent<C>(async (request, ctx, agent) => {
       const body = await bodyWithId(request, LINK_MAX_BODY_BYTES);
-      const artifact = await ownedArtifact(ctx, agent, body.id);
+      const { artifact, role } = await reachedArtifact(ctx, agent, body.id, services.access);
+      if (role && role !== 'editor') {
+        throw httpError('not_granted', `You are a ${role} of this artifact, so what is changed in a copy of it stays there.`, { status: 403, fix: 'Its owner can make you an editor; then the changes can be sent.' });
+      }
       const writes = writesOf(body.writes);
       if (body.atomic !== undefined && typeof body.atomic !== 'boolean') throw invalid('atomic is true, or left out.');
       const atomic = body.atomic === true;
+      if (role) {
+        if (!atomic) throw invalid('Changes of an artifact somebody else owns go together: send them with atomic: true.');
+        return json(await writeAsEditor(ctx, services, agent, artifact, writes));
+      }
       // A doc's version is the person's when all of the change is; the type server knows the owner by this id.
       const stored = writes.filter((write) => serverWrittenPath(write.path));
       const isPersons = stored.length > 0 && stored.every((write) => write.by === 'person');

@@ -319,6 +319,9 @@ Requests from other web pages are refused. A bar above the page lists the sites 
 More actions menu on the home page) asks you first. After you confirm, every local tab showing that page reloads
 without the restriction. The artifact's title menu and its card's More actions menu name the template it was made with.
 
+A synced copy of [an artifact someone shared with you](connecting-agents.md#an-artifact-someone-shared-with-you) runs
+restricted too, and reaches no other site. It cannot be lifted while the copy syncs.
+
 ### Start one from the home page
 
 A type with `inputs` or start prompts opens a form when you click its card in the home page's **Templates** (or pick it

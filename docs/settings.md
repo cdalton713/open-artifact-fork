@@ -849,7 +849,7 @@ the daemon passes them to the type's server. What one page keeps in your browser
 open-artifacts doctor --harness claude-code      # in the project; --workspace <dir> names another folder
 ```
 
-Among its checks, five are about this page:
+Among its checks, six are about this page:
 
 | Check | Says |
 | --- | --- |
@@ -857,6 +857,7 @@ Among its checks, five are about this page:
 | `artifacts-location` | Where a session of that app in this folder keeps new artifacts, and who chose it. When that is your Open Artifacts folder and the app keeps its agent to the working folder (Claude Code, Codex, Copilot CLI, Cursor), a warning with the setting to add. For Claude Code and Codex doctor reads the app's own settings (`~/.claude/settings.json` and the project's `.claude/settings*.json`; `~/.codex/config.toml`) and says ok when they already allow the folder; it cannot see a `--add-dir` given on the command line. |
 | `project-settings` | The project's settings file and what it sets; a warning naming the keys that are not used, or a file that is not a JSON object; and your own entry for the project. |
 | `settings-projects` | A warning for entries of `projects` in your settings whose folder is gone, or that are not named by an absolute path. |
+| `local-copies` | For each site you have [local copies](connecting-agents.md#the-copy-on-your-computer) of: how many syncs had changes to bring since the first one, how many of them found changes on both sides, and how many asked you to choose. Counted on this computer and sent nowhere; many choices are a reason to sync more often (`sharing.syncEvery`). |
 | `media` | Who makes speech, transcripts, pictures, music, sound effects and video, and where the providers package is. A warning when a source takes its key from a variable that is not set here, or binds a tool of a connector that `connectors.json` lacks or turns off. It reads `models.json` and `connectors.json` only: no source or connector runs, nothing is sent. |
 
 Its `home` check says when the home from before 0.23 was moved, and warns when it is still in use (both folders are

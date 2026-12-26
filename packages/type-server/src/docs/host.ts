@@ -225,6 +225,7 @@ export class DocHost {
   /** Another process wrote the doc: the pages hear it as the agent's work. */
   private heardOutside(write: OutsideWrite): void {
     this.options.log(`doc written outside the server${write.tabs.length ? ` (${write.tabs.length} tab(s))` : ''}; read again`);
+    this.people.reread();
     this.announce({ project: true, tabs: write.tabs, enums: write.enums }, { by: 'agent', touched: touchedBlocks(write.before, this.store, write.tabs) });
     this.options.outsideWrite?.();
   }
@@ -232,6 +233,7 @@ export class DocHost {
   /** Puts a doc joined with another copy of it in the folder ({@link DocStore.apply}): the pages hear it as the agent's work. */
   apply(files: ReadonlyMap<string, Uint8Array | null>, writer: Writer): void {
     const write = this.store.apply(files, writer);
+    this.people.reread();
     if (write) this.announce({ project: true, tabs: write.tabs, enums: write.enums }, { by: 'agent', touched: touchedBlocks(write.before, this.store, write.tabs) });
   }
 

@@ -42,7 +42,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { ConfigError, type ArtifactRole, type CurrentAccess, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
+import { ConfigError, frameLevelOf, type ArtifactRole, type CurrentAccess, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
 import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
 import type { FrameClientFiles, FrameEmbedTarget, FrameEnv, FrameFile, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
@@ -924,6 +924,23 @@ export class RoomFrames {
     try {
       const core = await this.#open({ artifact });
       return await action.run({ id: this.#o.id, root: core.root, title: artifact.title, site: core as never }, args);
+    } finally {
+      this.#busy(-1);
+    }
+  }
+
+  /**
+   * Which documents the page lets this editor write, by their path in segments (its `db` rules, for the page of somebody
+   * who edits the artifact); null for an artifact that does not run here.
+   */
+  async documentRules(editor: { id: string }): Promise<((document: readonly string[]) => boolean) | null> {
+    const artifact = await this.#o.pages.artifact(this.#o.id);
+    if (!artifact || !(await this.#o.pages.types.typeOf(artifact.type))) return null;
+    this.#busy(+1);
+    try {
+      const core = await this.#open({ artifact });
+      const viewer = { id: editor.id, level: frameLevelOf('editor').level } as FrameViewer;
+      return (document) => core.mayDb(viewer, document, 'write');
     } finally {
       this.#busy(-1);
     }

@@ -12,7 +12,7 @@ import type { ArtifactView, FolderMovePreview, FolderShareView, HomeToHost, Libr
 import { folderListHref, folderOfPath, keepReadingArtifact, openingFolder, pathFolderAddress, pathOfFolder, readingFolder, syncFolderAddress, type FolderStore } from '../src/home/folder-address.ts';
 import { hashFolderAddress } from '../src/home/library/page.ts';
 import type { HomeHost } from '../src/home/host.ts';
-import { siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteMediaRoutes, type SiteModelRoutes } from '../src/home/site-library.ts';
+import { keepCopyAction, siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteWords, type SiteHostEnv, type SiteMediaRoutes, type SiteModelRoutes } from '../src/home/site-library.ts';
 import {
   applyFolderShareChange,
   FOLDER_ACCESS,
@@ -156,13 +156,14 @@ describe('site library: routes', () => {
     });
   });
 
-  it('reads the list again on artifact and folder events only', () => {
+  it('reads the list again on artifact and folder events only, and when the events come through', () => {
     let send: ((event: LibraryEvent) => void) | null = null;
+    let open: (() => void) | null = null;
     let stopped = false;
     const api = siteApi({
       fetcher: fakeFetch({}).fetcher,
       folders: true,
-      events: (on) => ((send = on), () => (stopped = true)),
+      events: (on, onOpen) => ((send = on), (open = onOpen), () => (stopped = true)),
     });
     let reads = 0;
     const stop = api.events!(() => reads++, () => {});
@@ -170,6 +171,9 @@ describe('site library: routes', () => {
     send!({ type: 'folders/changed' } as LibraryEvent);
     send!({ type: 'comments/changed' } as unknown as LibraryEvent);
     assert.equal(reads, 2);
+    // What changed while they were away, or before they were there, was told to nobody.
+    open!();
+    assert.equal(reads, 3);
     (stop as () => void)();
     assert.equal(stopped, true);
     assert.equal(siteApi({ fetcher: fakeFetch({}).fetcher, folders: true }).events!(() => {}, () => {}), null);
@@ -256,6 +260,29 @@ describe('site library: the home page', () => {
     assert.equal(siteWords('zh-CN', home, 'Acme Artifacts')('title'), 'Acme Artifacts');
     assert.equal(siteWords('en', home)('title'), 'Open Artifacts');
     assert.equal(siteWords('en', home, '')('title'), 'Open Artifacts');
+  });
+});
+
+describe("site library: a copy of somebody else's artifact", () => {
+  const card = (role?: 'owner' | 'editor' | 'commenter' | 'viewer') => siteArtifact({ id: 'art_plan', title: 'Plan', type: 'docs', ...(role ? { role } : {}) });
+  const words = (key: string, vars?: Record<string, string>) => `${key}${vars ? ` ${JSON.stringify(vars)}` : ''}`;
+
+  it('is offered for one the person may edit, and copies its address with where to paste it', async () => {
+    const copied: string[] = [];
+    const said: unknown[][] = [];
+    const action = keepCopyAction({ appOrigin: 'https://team.example', t: words, copy: async (text) => void copied.push(text), say: (...args) => said.push(args) });
+    assert.deepEqual((['editor', 'commenter', 'viewer', 'owner', undefined] as const).map((role) => action.for!(card(role))), [true, false, false, false, false]);
+    action.run(card('editor'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(copied, ['https://team.example/a/art_plan']);
+    assert.deepEqual(said, [['keepCopySaid {"title":"Plan"}']]);
+  });
+
+  it('says why when the clipboard refuses', async () => {
+    const said: unknown[][] = [];
+    keepCopyAction({ appOrigin: 'https://team.example', t: words, copy: async () => Promise.reject(new Error('no clipboard')), say: (...args) => said.push(args) }).run(card('editor'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(said, [['no clipboard', 'error']]);
   });
 });
 

@@ -9,7 +9,7 @@
 import type { LinkFile, LinkWrite, LinkWriteResult, StoreApplyRequest } from '@openartifactsai/protocol';
 import type { HostEvents } from '../events.ts';
 import type { SiteTypeCandidate, SiteTypeRow } from '../catalog/site-types.ts';
-import type { PrincipalRef } from '../authz/access.ts';
+import type { AccessCache, PrincipalRef } from '../authz/access.ts';
 
 /** How {@link ArtifactFiles.write} writes. */
 export interface LinkWriteOptions {
@@ -17,6 +17,17 @@ export interface LinkWriteOptions {
   atomic?: boolean;
   /** Who a version made of a doc is by. */
   by?: StoreApplyRequest['by'];
+  /** The writes are of somebody who may edit the artifact and does not own it: they are held to what their page there could do. */
+  editor?: LinkEditor;
+}
+
+/** Whose computer sends changes of an artifact somebody else owns. */
+export interface LinkEditor {
+  /** Their user id on the site, and the name its comments give them. */
+  id: string;
+  name: string;
+  /** The artifact's type. */
+  type: string;
 }
 
 /** The files of an artifact by archive path (the paths `archiveKeeps` allows), with sha256 etags. */
@@ -33,6 +44,10 @@ export interface ArtifactFiles {
    * that does not hold refuses all of them; the answer then names the conflicts and nothing was written. Such a request
    * may hold files under `doc/` and `sheet/`, joined with what is here: the artifact's type server puts them in place,
    * with a version `by` whoever made them, and may refuse them all (422 `invalid_store`, 423 `locked`, 413 `too_large`).
+   *
+   * `editor` (only with `atomic`): the writes come from the computer of somebody who does not own the artifact. A path
+   * their page could not write is refused as the others are. What only others may write in the files they may (somebody
+   * else's comment, the lock of a doc) refuses all of it as well: 422 `invalid_comments` or `invalid_store`, 423 `locked`.
    */
   write(artifactId: string, writes: LinkWrite[], author: string, options?: LinkWriteOptions): Promise<LinkWriteResult[]>;
 }
@@ -48,6 +63,11 @@ export interface LinkPresenceRegistry {
 }
 
 export interface LinkServices {
+  /**
+   * The role a person has now on an artifact somebody else owns (`link.hello` says `features.shared`): with one, their
+   * computer may keep a copy of it. Absent: Link reaches only the artifacts its person owns.
+   */
+  access?: Pick<AccessCache, 'role'>;
   /** Absent on a service that only carries event streams. */
   titles?: import('../titles.ts').SiteTitles;
   files: ArtifactFiles;

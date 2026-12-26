@@ -69,6 +69,27 @@ test('a state that cannot be read is a new one that compares with the site first
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).title, 7);
 });
 
+test('what the syncs came to is counted for each site, and a damaged count begins again', () => {
+  const home = join(tempDir('oa-replica-store-'), 'replicas');
+  const store = new ReplicaStore(home);
+  assert.deepEqual([...store.counts()], []);
+  store.count('work', { both: false, joined: false, asked: false });
+  store.count('work', { both: true, joined: true, asked: false });
+  store.count('work', { both: true, joined: true, asked: true });
+  store.count('home', { both: false, joined: false, asked: false });
+  const counts = new ReplicaStore(home).counts();
+  const { since, ...work } = counts.get('work')!;
+  assert.deepEqual(work, { syncs: 3, both: 2, joined: 2, asked: 1 });
+  assert.ok(Date.now() - Date.parse(since) < 60_000);
+  assert.equal(counts.get('home')!.syncs, 1);
+  assert.deepEqual(store.ids(), []);
+  writeFileSync(join(home, 'counts.json'), JSON.stringify({ sites: { work: { since, syncs: -4, both: 'x' }, other: 3 } }));
+  assert.deepEqual([...store.counts()], [['work', { since, syncs: 0, both: 0, joined: 0, asked: 0 }]]);
+  writeFileSync(join(home, 'counts.json'), '{');
+  store.count('work', { both: false, joined: false, asked: false });
+  assert.equal(store.counts().get('work')!.syncs, 1);
+});
+
 test('only artifact ids and hashes name anything in it', () => {
   const home = tempDir('oa-replica-store-');
   const store = new ReplicaStore(home);

@@ -110,6 +110,9 @@ function take(view: SharesView): void {
   const local = view.sites.find((card) => card.site.id === LOCAL_SITE);
   if (local?.local) state.patchShare({ view: local.local, unsupported: false });
   else if (local?.refusal?.code === 'unsupported') state.patchShare({ view: null, unsupported: true });
+  // The one card of somebody else's artifact is open: it says whose it is and how the copy stands.
+  const theirs = view.sites.find((card) => card.target?.owner)?.site.id;
+  if (theirs && useShell.getState().sharing.open[theirs] === undefined) setCardOpen(theirs, true);
   // A dashboard shared live: its data on the site, for the content block.
   if (state.boot?.type === 'data' && view.sites.some((card) => card.target?.sync === 'live')) void refreshDataPublish();
 }

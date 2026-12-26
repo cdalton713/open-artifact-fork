@@ -21,7 +21,7 @@ import type { FileTree, MergeFiles } from '../src/replica/types.ts';
 import { wholeFiles } from './whole-files.ts';
 import { ArtifactStore, sessionKeyOf } from '../src/store.ts';
 import type { TypeInfo } from '../src/types.ts';
-import type { FakeHost } from './fake-host.ts';
+import type { FakeHost, FakePerson } from './fake-host.ts';
 
 /** A site a computer signs in to: a {@link FakeHost}, or the real one with the tokens it gave. */
 export type Site = Pick<FakeHost, 'url' | 'connect'>;
@@ -36,6 +36,9 @@ export interface ComputerOptions extends Partial<Pick<ReplicaOptions, 'merge' | 
   /** File events of the system: slow to end on some computers, so only where a test is about them. */
   watch?: boolean;
   sharing?: OpenArtifactsSettings['sharing'];
+  /** Whose computer it is, when not {@link FakeHost.user}'s, and the name its pages give them. */
+  person?: FakePerson;
+  userName?: string;
   /** Types that are here besides {@link TYPES}, or instead of one of them. */
   types?: Record<string, Partial<TypeInfo>>;
 }
@@ -101,7 +104,7 @@ export class Computer {
     this.options = options;
     this.settings = { ...DEFAULT_SETTINGS, ...(options.sharing ? { sharing: options.sharing } : {}) };
     this.start();
-    const tokens = host.connect(this.name);
+    const tokens = host.connect(this.name, undefined, options.person);
     this.hub.remotes.set('dev', {
       host: host.url, user: tokens.user, accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
       expiresAt: new Date(Date.now() + 3_600_000).toISOString(), lastEventId: null, addedAt: new Date().toISOString(),
@@ -158,6 +161,7 @@ export class Computer {
         apply: (record, request) => this.storeAction(record, STORE_ACTIONS.apply, request),
       },
       ...(this.options.pull ? { pull: this.options.pull } : {}),
+      ...(this.options.userName ? { userName: this.options.userName } : {}),
       log: (line) => void this.logs.push(line),
       kept: new ReplicaStore(join(this.home, 'replicas')),
       watch: this.options.watch === true,

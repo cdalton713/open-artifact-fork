@@ -690,7 +690,7 @@ describe('the command line', () => {
     const id = artifactIdOf(String(page.url))!;
     const refused = await run(['unrestrict', id], { CLAUDECODE: '1' });
     assert.notEqual(refused.code, 0);
-    assert.match(refused.err, /Lifting the restriction of an artifact made with someone else's template is the person's decision/);
+    assert.match(refused.err, /Lifting the restriction of an artifact someone else wrote is the person's decision/);
     assert.ok(record(id).restricted, 'still restricted');
     const done = await run(['unrestrict', id]);
     assert.equal(done.code, 0, done.err);

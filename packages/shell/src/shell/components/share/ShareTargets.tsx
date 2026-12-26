@@ -312,7 +312,8 @@ export function ShareTargets() {
           ))}
         </section>
       ) : null}
-      <AddSite />
+      {/* Somebody else's is shared where they share it. */}
+      {view.sites.some((card) => card.target?.owner) ? null : <AddSite />}
     </div>
   );
 }

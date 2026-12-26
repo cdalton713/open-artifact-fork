@@ -24,6 +24,7 @@ import { AskPane } from './components/AskPane.tsx';
 import { DevicePermissions } from './components/DevicePermissions.tsx';
 import { GrantDialog } from './components/GrantDialog.tsx';
 import { ConnectorsDialog } from './components/ConnectorsDialog.tsx';
+import { EndedCopyNotice } from './components/EndedCopyNotice.tsx';
 import { Stage } from './components/Stage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { addressWithout, inlineView, panelOf } from './model.ts';
@@ -122,6 +123,7 @@ function Shell() {
     <div className="flex h-full flex-col overflow-hidden bg-canvas text-fg">
       {barHidden ? null : <TopBar />}
       {barHidden || snapshot ? null : <UsageNoticeBar />}
+      {snapshot ? null : <EndedCopyNotice />}
       <div className="relative flex min-h-0 flex-1">
         <Stage />
         {inPageNotice && !snapshot ? (

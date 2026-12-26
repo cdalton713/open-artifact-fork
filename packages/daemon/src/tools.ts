@@ -10,6 +10,7 @@ import { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, re
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { agentMay } from './agent-session.ts';
 import { localThreadPictures } from './comment-pictures.ts';
 import {
@@ -40,6 +41,7 @@ import {
   catalogNoteOf,
   templatesOnTypeNext,
   NO_TYPES_NEXT,
+  artifactAddress,
   artifactUrl,
   errorBody,
   parseTitleFrom,
@@ -81,6 +83,7 @@ import {
   type TypeSummary,
   RESERVED_TYPE_IDS,
   PAGE_CONTENT_NOTICE,
+  SHARED_CONTENT_NOTICE,
   TEMPLATE_CONTENT_NOTICE,
   PUBLISH_FILES_FIX,
   publishFilesOfList,
@@ -131,8 +134,9 @@ import { chosenTemplateNote, lastUsedByType, promptTypes, quickstartCandidates }
 import { AUTHORING_GUIDE_URL, authoringGuide } from './template-authoring.ts';
 import { mcpPublishCheck } from './page-mcp.ts';
 import { conflictAnswersOf, conflictNext, conflictWords, localCopyNote, modeText, shortened, syncFix, syncText, syncUnsettled } from './replica-text.ts';
+import { isSomeoneElses, ownerOf, ownersOnly } from './replica/mode.ts';
 import { partOf } from './replica/parts.ts';
-import type { Replicas } from './replica/types.ts';
+import type { PulledCopy, PullHow, Replicas } from './replica/types.ts';
 import { isHere, isPageType, isTemplateType, siteRefusal, skillBody, typeLocation, type ListedType, type TypeInfo, type TypeRegistry } from './types.ts';
 import {
   baseRefusal,
@@ -676,12 +680,15 @@ export interface SharedImport {
 /** What {@link ToolsOptions.importShared} made. */
 export interface SharedImported {
   record: ArtifactRecord;
-  files: number;
-  bytes: number;
+  /** Left out for an artifact on a site. */
+  files?: number;
+  bytes?: number;
   /** The page it is a copy of. */
   copiedFrom: string;
   /** What the copy leaves out, in a sentence each (an upload claude.ai no longer has). */
   notes?: string[];
+  /** The link was of an artifact on a site this computer is connected to: what was made of it ({@link Replicas.pull}). */
+  pulled?: PulledCopy;
 }
 
 /** One file in a listing. */
@@ -1020,11 +1027,14 @@ export class Tools {
 
   /**
    * `third_party_notice` on what is read back from an artifact of a restricted type (its files, comments and
-   * documents): {@link PAGE_CONTENT_NOTICE}, since the type's page, its publisher's code, may have written them.
+   * documents): {@link PAGE_CONTENT_NOTICE}, since the type's page, its publisher's code, may have written them. The same
+   * for what a template's scripts, or the people of an artifact someone else owns, may have written.
    */
   private pageContentFields(record: ArtifactRecord): { third_party_notice?: string } {
     const type = this.o.types.get(record.type, record.owner?.workspace ?? undefined);
-    return type && !type.trusted ? { third_party_notice: PAGE_CONTENT_NOTICE } : record.restricted ? { third_party_notice: TEMPLATE_CONTENT_NOTICE } : {};
+    if (type && !type.trusted) return { third_party_notice: PAGE_CONTENT_NOTICE };
+    if (isSomeoneElses(record) || record.restricted?.by === 'person') return { third_party_notice: SHARED_CONTENT_NOTICE };
+    return record.restricted ? { third_party_notice: TEMPLATE_CONTENT_NOTICE } : {};
   }
 
   /**
@@ -2061,7 +2071,11 @@ export class Tools {
         fix: 'To store a picture, font or other upload: Artifact {action: "call", url, name: "upload", args: {file: "<absolute path>"}}, and use the /_blob/<id> url it returns. To write a file of the artifact: files: {"<rel/path>": "<text>"} ({content, encoding: "base64"} for bytes).',
       });
     }
-    const capabilities = args.capabilities === undefined ? undefined : capabilitiesOf(args.capabilities, type);
+    let capabilities = args.capabilities === undefined ? undefined : capabilitiesOf(args.capabilities, type);
+    if (capabilities !== undefined && isSomeoneElses(record)) {
+      if (!isDeepStrictEqual(capabilities, record.capabilities ?? {})) throw ownersOnly(record, 'change what its page may use');
+      capabilities = undefined;
+    }
     // A page's capabilities may change alone, with no files.
     const given = (args.files === undefined && capabilities !== undefined ? {} : args.files) as unknown;
     if (!given || typeof given !== 'object') {
@@ -2505,7 +2519,7 @@ export class Tools {
 
   /** `cloud` in a result: the site a published artifact is on, its address there and how this computer works with it. */
   private cloudOf(record: ArtifactRecord, remote: NonNullable<ArtifactRecord['remote']>): Record<string, unknown> {
-    const base = { remote: remote.name, host: remote.host, view_url: remote.url, syncedAt: remote.syncedAt };
+    const base = { remote: remote.name, host: remote.host, view_url: remote.url, syncedAt: remote.syncedAt, ...(remote.owner ? { owner: remote.owner.name, role: remote.role } : {}) };
     if (!this.local(record)) return { ...base, ...offlineOf(this.o.link, record) };
     const status = this.o.replicas!.status(record.id);
     return { ...base, ...(status ? { syncedAt: status.syncedAt, state: status.state, changes: status.changes } : {}), mode: 'local', note: localCopyNote(status, remote.host) };
@@ -2564,6 +2578,9 @@ export class Tools {
     const record = this.o.store.require(id);
     const did = mode.turned && !result.sent.length && !result.received.length && !result.merged.length ? [] : [syncText(result)];
     const summary = [...did, ...(mode.turned ? [modeText(status)] : []), ...(mode.kept ? [`It is still ${status.mode === 'local' ? 'worked on here' : `edited on ${status.siteName}`}: the change waits for the sync to go through.`] : [])].join(' ');
+    if (result.ended) {
+      return { url: artifactUrl(id), view_url: this.o.viewUrl(id), root: record.root, ended: true, summary, next: 'It is an artifact of this computer now, and there is nothing left to sync. Tell the person what happened; nothing they changed is lost.' };
+    }
     const fix = syncFix(status);
     return {
       url: artifactUrl(id),
@@ -2591,6 +2608,7 @@ export class Tools {
             next: conflictNext(id, status.conflicts),
           }
         : {}),
+      ...(status.state === 'read_only' ? { next: `Tell the person once that their changes stay here until ${status.owner?.name || 'the owner'} makes them an editor on ${status.siteName}. Syncing again does not send them.` } : {}),
       ...(fix ? { error: { code: status.error?.code ?? status.state, message: summary, fix } } : {}),
     };
   }
@@ -2607,6 +2625,8 @@ export class Tools {
         fix: 'Artifact {action: "open", url, panel: "share"} opens the panel for the person.',
       });
     }
+    const others = isSomeoneElses(record);
+    if (others && (network || args.cloud !== undefined)) throw ownersOnly(record, 'share it');
     if (network || args.cloud !== undefined) this.allow(caller, 'modify', 'Artifact share');
     if (network) {
       const role = args.role ?? 'viewer';
@@ -2638,7 +2658,9 @@ export class Tools {
           url: artifactUrl(record.id),
           view_url: this.o.viewUrl(record.id),
           cloud: this.cloudOf(record, record.remote),
-          note: `Published to ${record.remote.host}: people open it at cloud.view_url, as its owner shares it there. A whole copy stays on this computer, at view_url: keep working in the folder. The Share panel shows access.`,
+          note: others
+            ? `It is ${ownerOf(record)}'s artifact on ${record.remote.host}, which they share there: only they decide who else opens it. The person works on a copy on this computer, at view_url, that syncs with it. Give nobody the copy: cloud.view_url is the artifact's address.`
+            : `Published to ${record.remote.host}: people open it at cloud.view_url, as its owner shares it there. A whole copy stays on this computer, at view_url: keep working in the folder. The Share panel shows access.`,
         };
       }
       return {
@@ -3091,14 +3113,15 @@ export class Tools {
   /**
    * `import {source, folder?, location?, open?}`: a local copy of an artifact shared to the web, from its copy link or
    * its share page link, or of a design canvas, a slide deck, a design system or a page shared on claude.ai, from its
-   * link. The daemon downloads and checks every file and adds the copy the way an import of an artifact archive does;
+   * link. An artifact's address on a site this computer is connected to makes a copy that syncs, where the person may
+   * edit it there ({@link Replicas.pull}). The daemon downloads and checks every file and adds the copy the way an import of an artifact archive does;
    * the new artifact is the caller's, in the folder {@link place} chooses from the title (or `folder`, which must not
    * exist yet), and opens at once unless `open: "never"`.
    */
   private async importShared(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
     const source = typeof args.source === 'string' ? args.source.trim() : '';
-    if (!source) throw new OpenArtifactsError('invalid_argument', 'import takes source: the copy link of an artifact shared to the web, or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai.', { fix: IMPORT_LINK_FIX });
-    importLinkOf(source);
+    if (!source) throw new OpenArtifactsError('invalid_argument', 'import takes source: the copy link of an artifact shared to the web, the address of an artifact on a site this computer is connected to, or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai.', { fix: IMPORT_LINK_FIX });
+    if (!artifactAddress(source)) importLinkOf(source);
     if (args.open !== undefined && args.open !== 'now' && args.open !== 'never') {
       throw new OpenArtifactsError('invalid_argument', 'open: "now" (the default: the copy opens once it is made) or "never".');
     }
@@ -3127,15 +3150,21 @@ export class Tools {
       },
     });
     if (ignore) this.keepOutOfGit(ignore);
-    const record = made.record;
+    const { pulled } = made;
+    // One that syncs came with no owner here: the session that asked for it works on it, as after an adopt.
+    if (pulled?.created && !pulled.unlinked) await this.adopt({ action: 'adopt', url: artifactUrl(made.record.id) }, caller);
+    const record = this.o.store.require(made.record.id);
     const url = artifactUrl(record.id);
-    this.o.log(`imported ${record.id} (${record.type}) at ${record.root} for ${key ?? 'nobody'}, a copy of ${made.copiedFrom}`);
+    if (!pulled || pulled.created) this.o.log(`imported ${record.id} (${record.type}) at ${record.root} for ${key ?? 'nobody'}, a copy of ${made.copiedFrom}`);
     // open: "now" (the default) shows it in the caller's own app; where only the computer's browser could, the agent
     // shows it, in its app's built-in browser when it has one.
     const wanted = args.open ?? 'now';
     const opened = wanted === 'now' && this.o.harnesses().canOpen(caller) && (await this.open({ action: 'open', url }, caller)).opened === true;
     const outside = !!caller.workspace && caller.harness !== HOME_HARNESS && !inFolder(record.root, caller.workspace);
-    const copied = `A copy of ${made.copiedFrom}, made on this computer: a new artifact of its own, so changing it changes nothing on the web.`;
+    const syncs = !!pulled && !pulled.unlinked && !!record.remote;
+    const copied = syncs
+      ? `${pulled.created ? 'A copy' : 'It is on this computer already: a copy'} of ${record.remote!.url} that syncs with it${pulled.owner ? `. It is ${ownerOf(record)}'s artifact, which the person may edit: what changes here goes there` : ''}.`
+      : `A copy of ${made.copiedFrom}, made on this computer: a new artifact of its own, so changing it changes nothing on the web.`;
     return {
       url,
       root: record.root,
@@ -3144,9 +3173,10 @@ export class Tools {
       title: record.title,
       type: record.type,
       type_url: typeUrl(record.type),
-      files: made.files,
-      bytes: made.bytes,
+      ...(made.files !== undefined ? { files: made.files } : {}),
+      ...(made.bytes !== undefined ? { bytes: made.bytes } : {}),
       copied_from: made.copiedFrom,
+      ...(syncs ? { cloud: this.cloudOf(record, record.remote!) } : {}),
       ...(opened ? { open: 'now' } : {}),
       note: opened || wanted === 'never' ? copied : `${copied} ${this.o.harnesses().canShow(caller) ? `Nothing opened by itself here: ${SHOW_IT}.` : OPEN_NOT_AVAILABLE}`,
       next: opened

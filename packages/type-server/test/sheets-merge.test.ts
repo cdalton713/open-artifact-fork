@@ -9,7 +9,7 @@ import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import type { ConflictAnswer, ConflictChoice, StoreConflict } from '@openartifactsai/protocol';
 import { isOwnFile, mergeSheetFiles } from '../src/sheets/merge.ts';
 import { Axis } from '../src/sheets/merge-ops.ts';
-import { versionOf } from '../src/sheets/merge-log.ts';
+import { identityOf, versionOf } from '../src/sheets/merge-log.ts';
 import { parseEdits, type StoredEdit } from '../src/sheets/store.ts';
 import type { StoreMerge } from '../src/store-merge.ts';
 
@@ -460,6 +460,23 @@ describe('a join made again', () => {
     const { conflicts } = merge(three);
     assert.equal(conflicts.length, 2);
     for (const use of ['mine', 'site'] as const) assert.deepEqual(merge(three, answered(conflicts, use)), merge(three, answered(conflicts, use)));
+  });
+
+  test('an edit the site took from here and gave another author, with an op id, is the same edit', () => {
+    const three = sides();
+    three.mine.edit(set(r(4), c(1), 'Taxi'));
+    const { opId: _, ...plain } = three.mine.edits.pop()!;
+    three.mine.edits.push(plain as StoredEdit);
+    // What the site keeps of it: its own person, and the id a join tells it by.
+    three.site.edits.push({ ...plain, opId: identityOf(plain as StoredEdit), by: 'usr_ada' } as StoredEdit);
+    const before = three.site.edits.length;
+    three.mine.edit(set(r(4), c(2), 45));
+    three.site.edit(set(r(5), c(1), 'Gym'));
+    const joined = merge(three);
+    assert.deepEqual(joined.conflicts, []);
+    const after = read(joined.files);
+    assert.deepEqual([after.cells().A4, after.cells().B4, after.cells().A5], ['Taxi', 45, 'Gym']);
+    assert.deepEqual([after.edits.slice(0, before), after.edits.length], [three.site.edits.slice(0, before), before + 2]);
   });
 
   test('both sides starting new workbooks', () => {

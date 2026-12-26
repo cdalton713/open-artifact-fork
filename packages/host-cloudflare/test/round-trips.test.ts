@@ -116,3 +116,31 @@ test('a Bearer request knows who asks in one D1 round trip, and a revoked or exp
     await app.close();
   }
 });
+
+test('the manifest of an artifact somebody else shares, unchanged, wakes no object: a few D1 round trips answer it', async () => {
+  const app = await makeApp();
+  try {
+    const [ada, bob] = [await app.person('Ada'), await app.person('Bob')];
+    const board = await app.artifact(ada.user, { title: 'Board' });
+    await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: bob.user.id, role: 'editor', createdBy: ada.user.id });
+    const { accessToken } = await app.catalog.issueAgentToken({ userId: bob.user.id, label: 'Laptop', scopes: ['link'], accessTtlMs: 3600_000 });
+    const headers = { authorization: `Bearer ${accessToken}` };
+    const woken: string[] = [];
+    for (const objects of [app.site.env.ROOMS, app.site.env.HUB] as unknown as Array<{ get: (id: unknown) => unknown }>) {
+      const get = objects.get.bind(objects);
+      objects.get = (id) => (woken.push(String(id)), get(id));
+    }
+    const { change } = (await app.catalog.getArtifact(board.id))!;
+    const manifest = `/api/open-artifacts.link.manifest?id=${board.id}`;
+    const answer = await app.fetch(`${manifest}&change=${change}`, { headers });
+    assert.deepEqual([answer.status, await answer.json()], [200, { id: board.id, title: 'Board', same: true, change, role: 'editor', owner: { name: 'Ada' } }]);
+    // Who asks; the artifact; its row and the site's epoch again for the role; the owner's name. And cold, what the role is made of.
+    assert.equal(await roundTrips(app, `${manifest}&change=${change}`, { headers }), 4);
+    assert.equal(await roundTrips(app, `${manifest}&change=${change}`, { headers }, true), 7);
+    assert.deepEqual(woken, []);
+    await (await app.fetch(`${manifest}&change=${change! - 1}`, { headers })).arrayBuffer();
+    assert.deepEqual(woken, [board.id], 'another number asks the object');
+  } finally {
+    await app.close();
+  }
+});

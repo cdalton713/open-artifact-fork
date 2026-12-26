@@ -14,20 +14,24 @@
  *   of a type that keeps none, or that each copy keeps for itself; `.artifact.json`, `history/` (each server's own
  *   version history: `linkSynced` in the protocol), `_agent/`, paths an archive leaves out, paths that climb out of the
  *   folder or through a symbolic link, and content past the path's size limit (`importFileLimit`, as an import).
+ * - Of somebody who does not own the artifact (`editor`), also what their page could not do: `editor-writes.ts`. That is
+ *   checked with the files as they are when the changes go in, in the same step.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, lstatSync, mkdirSync, renameSync, rmSync, unlinkSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { lstat, mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { keptHashHolds, serverWrittenPath, type KeptFileHash, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode, type StoreApplyRequest, type StoreApplyResult } from '@openartifactsai/protocol';
+import { keptHashHolds, MEDIA_PROVENANCE_FILE, serverWrittenPath, type KeptFileHash, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode, type StoreApplyRequest, type StoreApplyResult } from '@openartifactsai/protocol';
 import { readAtOnce, readWhole } from '@openartifactsai/protocol/workspace-files';
 import type { ArtifactTurn, TurnStore } from '@openartifactsai/type-server';
 // The archive rules alone, not the type server's entry: this module is also bundled into a Worker (the Cloudflare room).
 import { archiveEntries, archiveKeeps, importFileLimit } from '@openartifactsai/type-server/archive';
 import { httpError } from '../core/http.ts';
-import type { ArtifactFiles } from '../core/link/services.ts';
+import type { ArtifactFiles, LinkEditor } from '../core/link/services.ts';
 import type { ArtifactFolders } from './artifact-folders.ts';
+import { mayDeleteUpload, noteUploads, storeWritesOf } from './editor-stores.ts';
+import { COMMENT_PICTURES, COMMENTS_FILE, commentPictureRefusal, commentsRefusal, documentOf, DOCUMENTS, editorPathRefusal, isBuiltIn, UPLOADS } from './editor-writes.ts';
 
 /** How many file etags are remembered before the cache starts over. */
 const MAX_CACHED = 100_000;
@@ -96,6 +100,32 @@ export function linkWriteRefusal(path: string, stores = false): string | null {
   return null;
 }
 
+/** Throws why an editor's changes are not theirs to make, by the files as they are now (`etags`, of each of `planned`). */
+function checkEditor(root: string, planned: readonly Planned[], etags: readonly (string | null)[], editor: LinkEditor): void {
+  let known: string | null = null;
+  try {
+    known = readFileSync(join(root, COMMENTS_FILE), 'utf8');
+  } catch {
+    /* no comments yet */
+  }
+  const sent = planned.find(({ write }) => write.path === COMMENTS_FILE);
+  const comments = sent ? (sent.bytes?.toString('utf8') ?? null) : known;
+  const why = sent && commentsRefusal(known, comments, editor);
+  if (why) throw httpError('invalid_comments', `${COMMENTS_FILE} holds what ${editor.name} cannot change here: ${why}`, { status: 422 });
+  for (const [i, { write, bytes }] of planned.entries()) {
+    if (write.path.startsWith(COMMENT_PICTURES)) {
+      const refusal = commentPictureRefusal(write.path, bytes === null, comments, editor);
+      if (refusal) throw httpError('invalid_comments', `${write.path} ${refusal}.`, { status: 422 });
+    } else if (write.path.startsWith(UPLOADS) && etags[i] !== null) {
+      // Named by what it holds, but for the record beside one, and that of how files were made, which a page adds to.
+      const record = write.path === MEDIA_PROVENANCE_FILE || (write.path.endsWith('.json') && existsSync(join(root, write.path.slice(0, -'.json'.length))));
+      if (bytes !== null && !record && sha256(bytes) !== etags[i]) throw httpError('invalid_argument', `${write.path} is an upload, which is added or deleted and never changed.`);
+      if (bytes === null && write.path === MEDIA_PROVENANCE_FILE) throw httpError('invalid_argument', `${write.path} says how the files of this artifact were made: it is not deleted.`);
+      if (bytes === null && !mayDeleteUpload(root, write.path, editor)) throw httpError('invalid_argument', `${write.path} was added by somebody else: only they and the owner can delete it.`);
+    }
+  }
+}
+
 const isBase64 = (text: string): boolean => text.length % 4 === 0 && BASE64.test(text);
 
 /** Has the type server put its files in place; what it refuses them for is this request's answer. */
@@ -122,6 +152,8 @@ function applyTo(store: TurnStore, request: StoreApplyRequest): StoreApplyResult
  * pushed it takes the answer as what the site has, and would pull an older file over its own if the write were lost.
  *
  * `storeTooLarge` says why the joined files of a doc or a workbook in a request are more than this host can take, or null.
+ *
+ * `documentRules` says which documents of a page artifact, or of one of a published type, an editor's page may write.
  */
 export function createArtifactFiles(
   rootOf: (artifactId: string) => string,
@@ -130,6 +162,7 @@ export function createArtifactFiles(
     exclusive?: <T>(artifactId: string, task: (turn?: ArtifactTurn) => Promise<T>) => Promise<T>;
     folders?: Pick<ArtifactFolders, 'ready' | 'saved' | 'listing'>;
     storeTooLarge?: (writes: readonly LinkWrite[]) => string | null;
+    documentRules?: (artifactId: string, editor: LinkEditor) => Promise<((document: readonly string[]) => boolean) | null>;
   } = {},
 ): ArtifactFiles & { clearCache(): void } {
   const cache = new Map<string, Cached>();
@@ -224,7 +257,7 @@ export function createArtifactFiles(
    * the disk refuses a rename, between two of those writes. Then the first files are in place and the rest are not. The
    * computer gets no answer, finds the files it had sent when it reads the manifest again, and sends the rest.
    */
-  const writeTogether = async (root: string, planned: readonly Planned[], by: StoreApplyRequest['by'], placed: (path: string) => void, tell: () => void, inTurn: InTurn): Promise<LinkWriteResult[]> => {
+  const writeTogether = async (root: string, planned: readonly Planned[], by: StoreApplyRequest['by'], placed: (path: string) => void, tell: () => void, inTurn: InTurn, editor?: LinkEditor): Promise<LinkWriteResult[]> => {
     const aside = new Map<Planned, string>();
     const stored = planned.filter(({ inStore }) => inStore).map(({ write }) => write);
     /** Checks and places. A document or a comment is written in one step, whoever's turn it is: hence the second look. */
@@ -241,10 +274,11 @@ export function createArtifactFiles(
           return planned.map(({ write }, i): LinkWriteResult => (write.if_match !== undefined && write.if_match !== etags[i] ? { path: write.path, conflict: true, etag: etags[i]! } : { path: write.path, etag: etags[i]! }));
         }
         // Nothing below waits for anything.
+        if (editor) checkEditor(root, planned, etags, editor);
         try {
           const applied = new Map<string, string | null>();
           if (store) {
-            const answer = applyTo(store, { files: stored.map(({ path, if_match, content }) => ({ path, if_match: if_match!, content })), by });
+            const answer = applyTo(store, { files: editor ? storeWritesOf(root, stored, editor) : stored.map(({ path, if_match, content }) => ({ path, if_match: if_match!, content })), by });
             if ('refused' in answer) {
               const refused = new Map(answer.refused.map(({ path, etag }) => [path, etag]));
               return planned.map(({ write: { path } }, i): LinkWriteResult => (refused.has(path) ? { path, conflict: true, etag: refused.get(path)! } : { path, etag: etags[i]! }));
@@ -259,7 +293,7 @@ export function createArtifactFiles(
             unlinkSync(file);
             placed(write.path);
           }
-          return planned.map((item): LinkWriteResult => {
+          const results = planned.map((item): LinkWriteResult => {
             const { write, file, bytes, clears, inStore } = item;
             cache.delete(file);
             if (inStore) return { path: write.path, etag: applied.get(write.path) ?? null };
@@ -271,6 +305,8 @@ export function createArtifactFiles(
             placed(write.path);
             return { path: write.path, etag: sha256(bytes) };
           });
+          if (editor) noteUploads(root, planned.filter(({ bytes }) => bytes !== null).map(({ write }) => write.path), editor);
+          return results;
         } finally {
           tell();
         }
@@ -382,15 +418,16 @@ export function createArtifactFiles(
       }
     },
 
-    write(artifactId, writes, author, { atomic = false, by = { id: author, name: author, agent: true as const } } = {}) {
+    write(artifactId, writes, author, { atomic = false, by = { id: author, name: author, agent: true as const }, editor } = {}) {
       return serialized(artifactId, async () => {
         const root = await folderOf(artifactId);
+        if (editor && !atomic) throw httpError('invalid_argument', 'Changes of an artifact somebody else owns go together: send them with atomic.');
         // Check everything first: a refused path fails the whole request.
         const planned: Planned[] = [];
         const seen = new Set<string>();
         const deleted = atomic ? new Set(writes.filter((write) => write.content === null).map((write) => resolve(root, ...write.path.split('/')))) : undefined;
         for (const write of writes) {
-          const refusal = linkWriteRefusal(write.path, atomic);
+          const refusal = linkWriteRefusal(write.path, atomic) ?? (editor ? editorPathRefusal(write.path, editor.type) : null);
           if (refusal) throw httpError('invalid_argument', `${write.path} ${refusal}.`);
           if (seen.has(write.path)) throw httpError('invalid_argument', `${write.path} is written twice in one request.`);
           seen.add(write.path);
@@ -406,6 +443,11 @@ export function createArtifactFiles(
           const bytes = write.content === null || inStore ? null : Buffer.from(write.content, 'base64');
           planned.push({ write, ...(await assertContained(root, write.path, deleted)), bytes, ...(inStore ? { inStore } : {}) });
         }
+        if (editor && !isBuiltIn(editor.type)) {
+          const documents = writes.filter(({ path }) => path.startsWith(DOCUMENTS));
+          const mayWrite = documents.length ? await options.documentRules?.(artifactId, editor) : null;
+          for (const { path } of documents) if (!mayWrite?.(documentOf(path)!)) throw httpError('invalid_argument', `${path} is a document its page lets no editor write.`);
+        }
         const stored = planned.filter(({ inStore }) => inStore).map(({ write }) => write);
         const tooLarge = stored.length ? options.storeTooLarge?.(stored) : null;
         if (tooLarge) throw httpError('too_large', tooLarge);
@@ -420,7 +462,7 @@ export function createArtifactFiles(
         try {
           const inTurn: InTurn = (task) => (options.exclusive ? options.exclusive(artifactId, task) : task());
           const placed = (path: string): void => void changed.push(path);
-          results = atomic ? await writeTogether(root, planned, by, placed, tell, inTurn) : await inTurn(() => writeEach(planned, placed));
+          results = atomic ? await writeTogether(root, planned, by, placed, tell, inTurn, editor) : await inTurn(() => writeEach(planned, placed));
         } finally {
           // Also of a request that failed on the way: what it wrote is there.
           tell();

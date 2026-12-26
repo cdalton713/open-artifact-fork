@@ -52,7 +52,7 @@ import { DESIGN_SYSTEM_TYPE, folderChainIds, folderDesignSystemChoices } from '@
 import type { PageArtifact, PageFolder, TypeTile } from '../library/routes.ts';
 import { usePageEnv, useSessionTitle } from '../env.tsx';
 import { countByType, DATES, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, sharedOn, sharingSites, SHARINGS, siteLabel, SORTS, visibleArtifacts, type Filters, type ProjectChoice } from '../filters.ts';
-import { copyMarkOf, isLocalCopy, linkOf } from '../copies.ts';
+import { copyMarkOf, isLocalCopy, linkOf, ownerWords } from '../copies.ts';
 import { isKey, type Translate } from '../i18n.ts';
 import { dragOffersLink, droppedLink, isEditableTarget, sharedLinkIn } from '../import-link.ts';
 import { ArtifactsIcon, BETA, Doodle, Drawn, Icon, ICON, inTypeOrder, svg, TileIcon, tileLook, TypeIcon, typeStyle } from '../look.tsx';
@@ -275,11 +275,15 @@ function FilterMenu({ anchor, filters, setFilters, types, counts, projects, site
 
 type Act = 'pin' | 'rename' | 'duplicate' | 'copy' | 'share' | 'delete';
 
-/** A host's own item in a card's "More" menu (after Share): its words, an optional icon (a 16×16 path), and what it does. */
+/**
+ * A host's own item in a card's "More" menu (after Share): its words, an optional icon (a 16×16 path), which artifacts it
+ * is for (all, when it does not say), and what it does.
+ */
 export interface CardAction {
   id: string;
   label: string;
   icon?: string;
+  for?(artifact: PageArtifact): boolean;
   run(artifact: PageArtifact): void;
 }
 
@@ -591,7 +595,7 @@ function ImportDialog({ t, returnFocus }: { t: Translate; returnFocus: HTMLEleme
         )}
         {done !== null && (
           <p className="oa-import-note" role="status" data-kind="notes">
-            {t('importLink.doneNotes', { title: done.artifact.title })}
+            {t(done.unlinked ? 'importLink.done' : 'importLink.doneNotes', { title: done.artifact.title })}
             {done.notes.map((note, index) => (
               <Fragment key={index}>
                 {' '}
@@ -753,6 +757,7 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
               <CopyState id={artifact.id} t={t} />
               <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
+              {ownerWords(artifact, t) && <span className="oa-place" data-theirs="">{ownerWords(artifact, t)} · </span>}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
             </span>
@@ -781,6 +786,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             <>
               <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
+              {ownerWords(artifact, t) && <span className="oa-place" data-theirs="">{ownerWords(artifact, t)} · </span>}
               {artifact.project ? <span className="oa-project" data-project={artifact.project}>{projectName(artifact.project)} · </span> : null}
               {ago(artifact.openedAt, now, t)}
             </>
@@ -808,7 +814,10 @@ function CopyState({ id, t }: { id: string; t: Translate }) {
   );
 }
 
-/** A published artifact's menu: Sync now for a local copy, and the other way of working on it. */
+/**
+ * A published artifact's menu: Sync now for a local copy, and the other way of working on it. Somebody else's is always a
+ * copy here: what else there is to do with it is on its page on the site, which the menu opens.
+ */
 function CopyItems({ artifact, t, onEnter, onDone }: { artifact: PageArtifact; t: Translate; onEnter(): void; onDone(): void }) {
   const status = usePage((s) => s.copies[artifact.id]);
   const busy = usePage((s) => !!s.copyBusy[artifact.id]);
@@ -818,6 +827,7 @@ function CopyItems({ artifact, t, onEnter, onDone }: { artifact: PageArtifact; t
   useEffect(() => void readCopy(artifact), [readCopy, artifact]);
   const local = isLocalCopy(artifact);
   const refused = !local && !!status?.localRefusal;
+  const theirs = artifact.published?.owner !== undefined;
   const item = (id: string, icon: ReactNode | string, label: string, run: () => void, off: boolean, value = '') => (
     <button
       type="button"
@@ -840,7 +850,12 @@ function CopyItems({ artifact, t, onEnter, onDone }: { artifact: PageArtifact; t
   return (
     <>
       {local && item('copy-sync', ICON.refresh, t(busy ? 'copy.syncing' : 'copy.sync'), () => void syncCopies([artifact]), busy)}
-      {local
+      {theirs ? (
+        <a className="oa-menu-item" role="menuitem" data-testid="copy-open-site" href={artifact.published!.url} target="_blank" rel="noopener noreferrer" onMouseEnter={onEnter} onClick={onDone}>
+          <Icon d={ICON.globe} />
+          <span className="oa-menu-label">{t('copy.openSite', { site: status?.siteName ?? siteLabel(t, artifact.published!.site) })}</span>
+        </a>
+      ) : local
         ? item('copy-live', ICON.globe, t('copy.workLive'), () => void workOn(artifact, 'live'), busy)
         : item('copy-local', ICON.computer, t('copy.workLocal'), () => void workOn(artifact, 'local'), busy || !status || refused, refused ? t('copy.onlyLive') : '')}
     </>
@@ -2054,7 +2069,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           t={t}
           onClose={closePopup}
           duplicate={typeof api.duplicate === 'function'}
-          extra={cardActions}
+          extra={cardActions?.filter((action) => action.for?.(actionsFor) ?? true)}
           template={
             <TemplateMenuItems
               artifact={actionsFor}

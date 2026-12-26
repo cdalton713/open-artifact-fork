@@ -8,7 +8,7 @@
  *
  * Nothing here touches the DOM when imported, so the tests run it in Node.
  */
-import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
+import type { CardAction, PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
 import type { Key } from '@openartifactsai/library-page/words';
 import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent } from '@openartifactsai/protocol';
@@ -42,8 +42,11 @@ export interface SiteApiOptions {
   app?: () => Pick<HomeHost, 'library'> | null;
   /** The person is signed in: the site keeps folders for them (`GET folders` answers 401 to anyone else). */
   folders: boolean;
-  /** The site's library events (`subscribeLibraryEvents`); returns a stop. None: the list is read on its own only. */
-  events?: (onEvent: (event: LibraryEvent) => void) => () => void;
+  /**
+   * The site's library events (`subscribeLibraryEvents`); returns a stop. `onOpen`: they came through, for the first time
+   * or again. None: the list is read on its own only.
+   */
+  events?: (onEvent: (event: LibraryEvent) => void, onOpen: () => void) => () => void;
 }
 
 /** The folder a `folders.create` or `folders.update` answers, in the page's shape. */
@@ -108,9 +111,13 @@ export function siteApi(options: SiteApiOptions): PageApi {
       : {}),
     events(onEvent) {
       if (!options.events) return null;
-      return options.events((event) => {
-        if (SITE_LIST_EVENTS.has(event.type)) onEvent();
-      });
+      return options.events(
+        (event) => {
+          if (SITE_LIST_EVENTS.has(event.type)) onEvent();
+        },
+        // What changed after the list was read and before the events came through was told to nobody.
+        () => onEvent(),
+      );
     },
   };
 }
@@ -163,6 +170,34 @@ export function siteHost(env: SiteHostEnv): PageHost {
     copy: (text) => env.copy(text),
     visible: () => env.visible(),
     storage: env.storage,
+  };
+}
+
+/** What {@link keepCopyAction} needs; replaceable in tests. */
+export interface KeepCopyEnv {
+  /** The site's own address (`https://<host>`). */
+  appOrigin: string;
+  t: (key: MessageKey, vars?: Record<string, string>) => string;
+  copy(text: string): Promise<void>;
+  say(message: string, kind?: 'info' | 'error'): void;
+}
+
+/**
+ * "Keep a copy on your computer" on the card of somebody else's artifact that the person may edit: a copy there syncs
+ * with this site. A site's page reaches no computer, so it copies the artifact's address and says where to paste it.
+ */
+export function keepCopyAction({ appOrigin, t, copy, say }: KeepCopyEnv): CardAction {
+  return {
+    id: 'keep-copy',
+    label: t('keepCopy'),
+    // A laptop.
+    icon: 'M4 3.5h8a1 1 0 0 1 1 1v5.25H3V4.5a1 1 0 0 1 1-1ZM1.75 12.25h12.5',
+    for: (artifact) => artifact.role === 'editor',
+    run: (artifact) =>
+      void copy(`${appOrigin}/a/${artifact.id}`).then(
+        () => say(t('keepCopySaid', { title: artifact.title })),
+        (error: unknown) => say(error instanceof Error ? error.message : String(error), 'error'),
+      ),
   };
 }
 

@@ -1111,6 +1111,8 @@ describe('what the home page may ask', () => {
     const canvas = 'https://claude.ai/artifact/Dzm1D2F2hB1Eg4wwGtfua2#page-dcb81aee8d83';
     assert.equal(linkArg(` ${canvas} `), canvas);
     assert.equal(linkArg('https://claude.ai/code/artifact/693e2d4e-459c-4f63-9946-2860cf8628cb'), 'https://claude.ai/code/artifact/693e2d4e-459c-4f63-9946-2860cf8628cb');
+    // An artifact's address on a site: the daemon knows whether this computer is connected to it.
+    assert.equal(linkArg('https://team.example/a/art_abcdefghijkl'), 'https://team.example/a/art_abcdefghijkl');
     for (const bad of [
       'https://example.com/',
       'http://openartifacts.net/a/abcdefghij0123456789',
@@ -1124,7 +1126,7 @@ describe('what the home page may ask', () => {
     ]) {
       assert.throws(
         () => linkArg(bad),
-        (error: unknown) => error instanceof LibraryError && error.code === 'invalid_argument' && error.message === 'This is not the link of an artifact shared to the web, or of a design canvas, slide deck, design system or page on claude.ai.',
+        (error: unknown) => error instanceof LibraryError && error.code === 'invalid_argument' && error.message === 'This is not the link of an artifact shared to the web, the address of one on a site, or the link of a design canvas, slide deck, design system or page on claude.ai.',
         String(bad).slice(0, 60),
       );
     }

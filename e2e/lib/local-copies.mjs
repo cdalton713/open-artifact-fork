@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownStorePath } from '../../packages/protocol/src/archive-paths.ts';
 import { linkSynced } from '../../packages/protocol/src/link.ts';
-import { screenshots } from './browser.mjs';
+import { launch, screenshots } from './browser.mjs';
+import { authOf } from './fake-issuer.mjs';
 import { clickOn, inFrame, writeNote } from './host-page.mjs';
 import { until } from './http.mjs';
 import { startComputer } from './linked-site.mjs';
@@ -18,7 +19,12 @@ const shots = screenshots();
 const IGNORE = [/favicon\.ico/, /fonts\.g/, /Failed to load resource/, /ERR_/];
 const sample = (...at) => path.join(repoRoot, 'test-artifacts', ...at);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const BOB = 'bob@corp.example';
+/** In the frame of a deck's page on the computer itself. */
+const LOCAL_DECK = "window !== top && location.pathname.startsWith('/slides/') && document.querySelector('section') !== null";
 const slide = id => `project/slides/${id}.html`;
+/** Words of the deck's first slide. */
+const ROUTE_WORDS = 'One boat calls at three piers';
 
 /** The files of an artifact's folder that travel, with their contents' hashes. */
 function filesOf(folder) {
@@ -42,21 +48,36 @@ function edit(folder, file, from, to) {
 }
 
 /** Two computers of one person that sync when asked, linked to `site` in the browser that is signed in there. */
-export async function startTwoComputers({ root, site, owner }) {
+export const startTwoComputers = ({ root, site, owner }) => startComputers({ root, site, browser: owner, names: ['desk', 'laptop'] });
+
+/** Sets the site up for more than one person: the variables that let them sign in through `issuer`. */
+export const morePeople = issuer => ({ OA_AUTH: JSON.stringify([authOf(issuer), { kind: 'owner-key' }]), OA_SIGNUP: 'open' });
+
+/** A second person, Bob: signed in to the site in a Chrome of his own, with a computer linked there. */
+export async function startFriend({ root, site, issuer }) {
+  issuer.person = { sub: 'sub-bob', email: BOB, email_verified: true, name: 'Bob' };
+  const browser = await launch({ width: 1280, height: 860 });
+  const page = await browser.load(`${site.app}/auth/oidc:corp/start`, { ready: `location.href === ${JSON.stringify(`${site.app}/`)}`, ignore: IGNORE });
+  await page.close();
+  const [computer] = await startComputers({ root, site, browser, names: ['friend'] });
+  return { browser, computer };
+}
+
+async function startComputers({ root, site, browser, names }) {
   const computers = [];
-  for (const name of ['desk', 'laptop']) {
+  for (const name of names) {
     const at = path.join(root, name);
     fs.mkdirSync(at, { recursive: true });
     const env = { OPEN_ARTIFACTS_LINK_RESCAN_MS: '250', OPEN_ARTIFACTS_SYNC_QUIET_MS: '600', OPEN_ARTIFACTS_LINK_RETRY_MS: '200' };
     const computer = await startComputer({ root: at, session: `e2e-${name}`, env });
     computers.push(computer);
     await computer.ok(['config', 'set', 'sharing.sync', 'manual']);
-    await computer.link(site, owner);
+    await computer.link(site, browser);
   }
   return computers;
 }
 
-/** The cases. `ctx` has `site`, `owner` (its browser), `desk` and `laptop`. */
+/** The cases. `ctx` has `site`, `owner` (its browser), `desk` and `laptop`; and `friend`, somebody else with a `browser` and a `computer`. */
 export function localCopyCases(it, ctx) {
   const url = id => `${ctx.site.app}/a/${id}`;
   /** `sync --json` of one artifact: its exit code and its one answer. */
@@ -134,21 +155,26 @@ export function localCopyCases(it, ctx) {
     edit(folder, slide('boarding'), 'Meet at the blue gate', 'Meet at the red gate');
     edit(folder, 'project/deck.json', 'Crossing the bay', 'Across the bay');
     edit(there, slide('timetable'), '</section>', '<p class="foot">Written on the laptop</p></section>');
+    // One slide, in two places: its words there, a line more here.
+    edit(folder, slide('route'), '</section>', '<p class="foot">Written on the desk</p></section>');
+    edit(there, slide('route'), ROUTE_WORDS, `${ROUTE_WORDS} in the evening`);
     edit(there, 'project/deck.json', 'The evening ferry', 'The late ferry');
     const away = await sync(desk, id);
     assert.deepEqual([away.code, away.status.state], [1, 'offline'], JSON.stringify(away));
-    assert.equal(away.status.changes, 2);
+    assert.equal(away.status.changes, 3);
     site.relay.mend();
 
     const first = await synced(laptop, id);
-    assert.deepEqual([...first.sent].sort(), ['project/deck.json', slide('timetable')]);
+    assert.deepEqual([...first.sent].sort(), ['project/deck.json', slide('route'), slide('timetable')]);
     const second = await synced(desk, id);
-    assert.deepEqual([second.received, second.merged], [[slide('timetable')], ['project/deck.json']], JSON.stringify(second));
+    assert.deepEqual([second.received, second.merged], [[slide('timetable')], ['project/deck.json', slide('route')]], JSON.stringify(second));
     await synced(laptop, id);
     assert.deepEqual(filesOf(there), filesOf(folder));
     const deck = JSON.parse(fs.readFileSync(path.join(there, 'project', 'deck.json'), 'utf8'));
     assert.deepEqual([deck.title, deck.sections.crossing.description], ['The late ferry', 'Across the bay']);
     assert.match(fs.readFileSync(path.join(there, slide('boarding')), 'utf8'), /Meet at the red gate/);
+    const route = fs.readFileSync(path.join(there, slide('route')), 'utf8');
+    assert.ok(route.includes(`${ROUTE_WORDS} in the evening`) && route.includes('Written on the desk'), route);
   });
 
   it('the same words changed on both computers wait for an answer; with both kept, the deck opens here and on the site with both slides', T, async () => {
@@ -397,5 +423,103 @@ export function localCopyCases(it, ctx) {
     assert.match(fs.readFileSync(file, 'utf8'), /Written here/);
     assert.ok(await shows(page, 'Written here'), 'the open page of the site does not show what was sent');
     await page.close();
+  });
+
+  it('somebody else, made an editor, keeps a copy that syncs: both have all edits, and the site says who made them; when the role is lowered or taken away, nothing is lost', T, async () => {
+    const { desk, friend, owner } = ctx;
+    const bob = friend.computer;
+    const { id, folder } = await desk.adopt(sample('slides', 'ferry'), 'slides', 'shared-deck');
+    await desk.ok(['publish', folder]);
+    await synced(desk, id);
+    const home = await owner.load(`${ctx.site.app}/`, { ready: "document.readyState === 'complete'", ignore: IGNORE });
+    // Invited by address, then changed as the member the site lists.
+    let member = `email:${BOB}`;
+    const share = async role => {
+      const answer = await home.evaluate(`fetch('/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id, members: { [member]: role } }))} }).then(async r => ({ status: r.status, ...(await r.json()) }))`);
+      const listed = answer.cloud?.members?.find(({ email }) => email === BOB);
+      assert.deepEqual([answer.status, listed?.role], [200, role ?? undefined], `sharing with Bob as ${role}: ${JSON.stringify(answer)}`);
+      if (listed) member = listed.id;
+    };
+    const refused = await bob.cli(['pull', url(id)]);
+    assert.notEqual(refused.code, 0, `Bob got a copy of an artifact nobody shared with him: ${refused.stdout}`);
+
+    // Its address in Import from link, on the home page of Bob's own computer: refused, then the same after it is shared.
+    const library = await friend.browser.load(`${bob.url}/`, { ready: "!!document.querySelector('.oa-tools .oa-tool[aria-label=New]')", timeout: 45000, ignore: IGNORE });
+    const dialog = '[data-testid=import-link-dialog]';
+    await clickOn(library, "document.querySelector('.oa-tools .oa-tool[aria-label=New]')", 'New');
+    await clickOn(library, "document.querySelector('.oa-menu [data-testid=import-link]')", 'Import from link');
+    assert.ok(await library.waitFor(`!!document.activeElement?.closest('${dialog}')`, 10000), 'the dialog is open');
+    await library.type(url(id));
+    await library.press('Enter');
+    assert.ok(await library.waitFor(`document.querySelector('${dialog} [role=alert]')?.textContent.startsWith('This is not an artifact you can open on a site you are connected to.')`, 30000), `the dialog says why: ${await library.evaluate(`document.querySelector('${dialog}')?.innerText`)}`);
+    await share('editor');
+    await clickOn(library, `document.querySelector('${dialog} button[type=submit]')`, 'Make a copy');
+    assert.ok(await library.waitFor(`location.pathname === '/a/${id}'`, 45000), `the copy did not open: ${await library.evaluate("location.href + ' ' + document.body.innerText.slice(0, 600)")}`);
+    await library.close();
+    const pull = JSON.parse(await bob.ok(['pull', url(id), '--json']));
+    assert.deepEqual([pull.id, pull.role, pull.created, pull.unlinked], [id, 'editor', false, undefined], JSON.stringify(pull));
+    const there = (await bob.view(id)).root;
+    assert.deepEqual(filesOf(there), filesOf(folder), "Bob's copy differs from the original");
+
+    // One slide each, and one in two places; and a comment Bob writes on his own page.
+    edit(there, slide('boarding'), 'Meet at the blue gate', "Meet at Bob's gate");
+    edit(there, slide('route'), '</section>', '<p class="foot">A line of Bob</p></section>');
+    edit(folder, slide('timetable'), '</section>', '<p class="foot">A line of the owner</p></section>');
+    edit(folder, slide('route'), ROUTE_WORDS, `${ROUTE_WORDS} in the evening`);
+    const local = await friend.browser.load(`${bob.url}/a/${id}`, { ready: LOCAL_DECK, timeout: 45000, ignore: IGNORE });
+    const created = `fetch(location.origin + location.pathname + '_api/comments/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ input: { anchor: '{"slide":"boarding"}', label: 'Boarding', text: 'Is this the right gate?' } }))} }).then(async r => r.status + ' ' + (await r.text()))`;
+    const commented = (await local.evaluateAll(`${LOCAL_DECK} ? ${created} : undefined`)).filter(Boolean);
+    assert.match(commented.join(), /^200 /, 'the comment on the local page');
+    await local.close();
+
+    await synced(desk, id);
+    const done = await synced(bob, id);
+    assert.ok(done.sent.includes(slide('boarding')) && done.received.includes(slide('timetable')) && done.merged.includes(slide('route')), JSON.stringify(done));
+    assert.deepEqual([done.status.owner?.name !== undefined, done.status.role], [true, 'editor'], JSON.stringify(done.status));
+    const isHome = async () => {
+      await synced(desk, id);
+      return fs.existsSync(path.join(folder, 'comments.json')) && /Is this the right gate/.test(fs.readFileSync(path.join(folder, 'comments.json'), 'utf8'));
+    };
+    assert.ok(await until(isHome, 30000, 1000), "Bob's comment is not with the owner");
+    await synced(bob, id);
+    assert.deepEqual(filesOf(there), filesOf(folder));
+    const route = fs.readFileSync(path.join(folder, slide('route')), 'utf8');
+    assert.ok(route.includes('A line of Bob') && route.includes(`${ROUTE_WORDS} in the evening`), route);
+    const thread = JSON.parse(fs.readFileSync(path.join(folder, 'comments.json'), 'utf8')).threads.at(-1);
+    assert.deepEqual([thread.messages[0].author.kind, thread.messages[0].author.name], ['user', 'Bob']);
+
+    // The site's own versions name him, not the owner.
+    const page = await owner.load(url(id), { ready: "location.hostname.endsWith('.content.localhost') && document.querySelector('section')", timeout: 45000, ignore: IGNORE });
+    const { versions } = await inFrame(page, `async (base) => (await fetch(base + '_api/history')).json()`);
+    assert.ok(versions.some(({ author }) => author.name.includes('Bob')), JSON.stringify(versions.map(({ author }) => author)));
+    await page.close();
+
+    // He may only comment now: what changes there comes, what he changes stays with him, and is sent once he may edit again.
+    await share('commenter');
+    edit(there, slide('boarding'), "Meet at Bob's gate", 'Meet at the late gate');
+    edit(folder, slide('timetable'), 'A line of the owner', 'Another line of the owner');
+    await synced(desk, id);
+    const held = await sync(bob, id);
+    assert.deepEqual([held.code, held.status.state, held.received, held.sent], [0, 'read_only', [slide('timetable')], []], JSON.stringify(held));
+    assert.match(fs.readFileSync(path.join(there, slide('boarding')), 'utf8'), /Meet at the late gate/);
+    await share('editor');
+    assert.deepEqual((await synced(bob, id)).sent, [slide('boarding')]);
+    assert.deepEqual((await synced(desk, id)).received, [slide('boarding')]);
+
+    // Not shared with him any more: his copy stays, with everything in it, and is an artifact of his computer.
+    edit(there, slide('boarding'), 'Meet at the late gate', 'Meet at the last gate');
+    const before = filesOf(there);
+    await share(null);
+    const ended = await sync(bob, id);
+    assert.equal(ended.code, 0, JSON.stringify(ended));
+    assert.ok(ended.ended, JSON.stringify(ended));
+    assert.deepEqual(filesOf(there), before);
+    assert.equal((await bob.view(id)).remote ?? null, null);
+    const opened = await friend.browser.load(`${bob.url}/a/${id}`, { ready: `document.querySelector('[data-copy-ended]')`, timeout: 45000, ignore: IGNORE });
+    assert.deepEqual(opened.problems, [], 'the page of the copy that ended');
+    assert.match(await opened.evaluate(`document.querySelector('[data-copy-ended]').textContent`), /Owner/);
+    await opened.close();
+    await home.close();
+    assert.ok(!filesOf(folder)[slide('boarding')] || !/last gate/.test(fs.readFileSync(path.join(folder, slide('boarding')), 'utf8')));
   });
 }

@@ -22,6 +22,12 @@ export const isLocalCopy = (artifact: Pick<PageArtifact, 'published'>): boolean 
 /** The address to give other people: the site's for a published artifact, else its page here. */
 export const linkOf = (artifact: Pick<PageArtifact, 'published' | 'viewUrl'>): string => artifact.published?.url || artifact.viewUrl;
 
+/** Whose artifact a card's is, for its line, when it is not the person's own; '' when it is. */
+export function ownerWords({ published }: Pick<PageArtifact, 'published'>, t: Translate): string {
+  if (published?.owner === undefined) return '';
+  return published.owner ? t('folder.by', { name: published.owner }) : t('copy.someoneElses');
+}
+
 /** A card's mark: `waiting` (changes here are not on the site yet), or `problem` (the person has something to do). */
 export interface CopyMark {
   kind: 'waiting' | 'problem';
@@ -39,14 +45,21 @@ export function copyMarkOf(status: ReplicaStatus | undefined, t: Translate): Cop
       return { kind: 'problem', text: t('copy.markSignIn', { site }) };
     case 'failed':
       return { kind: 'problem', text: t('copy.markFailed', { site, message: status.error?.message ?? '' }).trim() };
+    // Somebody else's, not the person's to edit now: what they changed waits, and nothing is to be done here.
+    case 'read_only':
+      if (status.changes <= 0) return null;
+      return { kind: 'waiting', text: status.changes === 1 ? t('copy.markStaysOne', { site }) : t('copy.markStays', { site, count: String(status.changes) }) };
     default:
       if (status.changes <= 0) return null;
       return { kind: 'waiting', text: status.changes === 1 ? t('copy.markWaitingOne', { site }) : t('copy.markWaiting', { site, count: String(status.changes) }) };
   }
 }
 
-/** How a sync of one copy ended: its status, or why there is none. */
-export type CopyEnd = { title: string } & ({ status: ReplicaStatus } | { error: string });
+/**
+ * How a sync of one copy ended: its status, or why there is none. `gone`: somebody else's artifact is not shared with the
+ * person any more, or was deleted on that site, and the copy is one no more.
+ */
+export type CopyEnd = { title: string } & ({ status: ReplicaStatus } | { error: string } | { gone: string });
 
 /** Whether a sync ended with both sides the same. */
 const joined = (end: CopyEnd): boolean => 'status' in end && end.status.state !== 'conflict' && !troubleOf(end.status);
@@ -62,19 +75,24 @@ function troubleOf(status: ReplicaStatus, t?: Translate): string {
 /** What a sync asked for on this page ended with, for its notice: one copy by name, several by their numbers. */
 export function syncEnded(ends: readonly CopyEnd[], t: Translate): { text: string; kind: 'info' | 'error' } {
   const stuck = ends.filter((end) => 'status' in end && end.status.state === 'conflict');
-  const missed = ends.filter((end) => !joined(end) && !stuck.includes(end));
-  const why = (end: CopyEnd) => ('error' in end ? end.error : troubleOf(end.status, t));
+  const gone = ends.filter((end): end is CopyEnd & { gone: string } => 'gone' in end);
+  const missed = ends.filter((end) => !joined(end) && !stuck.includes(end) && !('gone' in end));
+  const why = (end: CopyEnd) => ('error' in end ? end.error : 'status' in end ? troubleOf(end.status, t) : '');
+  const wentOne = (end: { title: string; gone: string }) => t('copy.ended', { title: end.title, site: end.gone });
   const kind = missed.length ? 'error' : 'info';
   if (ends.length === 1) {
     const [end] = ends as [CopyEnd];
+    if ('gone' in end) return { text: wentOne(end), kind };
     if (stuck.length) return { text: t('copy.needsAnswer', { title: end.title }), kind };
     if (missed.length) return { text: t('copy.notSynced', { title: end.title, message: why(end) }), kind };
+    if ('status' in end && end.status.state === 'read_only' && end.status.changes > 0) return { text: t('copy.syncedStays', { title: end.title, site: end.status.siteName }), kind };
     return { text: t('copy.synced', { title: end.title }), kind };
   }
-  if (!stuck.length && !missed.length) return { text: t('copy.syncedAll', { count: String(ends.length) }), kind };
-  const parts = [t('copy.syncedSome', { done: String(ends.length - stuck.length - missed.length), count: String(ends.length) })];
+  if (!stuck.length && !missed.length && !gone.length) return { text: t('copy.syncedAll', { count: String(ends.length) }), kind };
+  const parts = [t('copy.syncedSome', { done: String(ends.length - stuck.length - missed.length - gone.length), count: String(ends.length) })];
   if (stuck.length) parts.push(stuck.length === 1 ? t('copy.needsAnswer', { title: stuck[0]!.title }) : t('copy.needAnswers', { count: String(stuck.length) }));
   if (missed.length) parts.push(missed.length === 1 ? t('copy.notSynced', { title: missed[0]!.title, message: why(missed[0]!) }) : t('copy.notSyncedMany', { count: String(missed.length), message: why(missed[0]!) }));
+  if (gone.length) parts.push(gone.length === 1 ? wentOne(gone[0]!) : t('copy.endedMany', { count: String(gone.length) }));
   return { text: parts.join(' '), kind };
 }
 

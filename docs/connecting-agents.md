@@ -340,7 +340,10 @@ Check that the app may write that file, then run `open-artifacts sync <id>`.
 
 Changes to different files, slides, elements or fields are joined. So are the words of a doc, also when both sides wrote
 in the same paragraph (but not when both put other words in the place of the same ones), and the cells, rows and formats
-of a workbook. When you and someone on the site changed the same
+of a workbook. One slide, artboard, page or preview that both sides changed is joined too when the changes are in
+different elements, words or styles and it is certain what belongs where; else the whole slide or file is asked about. The
+more both sides changed in it, the likelier that is: with a change or two on each side most are joined, after a dozen on
+each few are. When you and someone on the site changed the same
 thing in different ways, or one deleted what the other changed, the sync stops and asks. Neither side wins by itself,
 and nothing of the artifact is sent until every such place has an answer. You can go on editing the artifact, and your
 other artifacts sync on.
@@ -424,14 +427,64 @@ It opens at http://127.0.0.1:4800/a/art_0mwrwt1jtf8c269e185698c2e
 ```
 
 Both copies sync with the site, each when its computer does. Comments and requests for the artifact's agent reach the
-agent of each computer that has a copy. Only artifacts you own can be pulled: for one that someone shared with you, open
-its address, or duplicate it on the site.
+agent of each computer that has a copy.
+
+### An artifact someone shared with you
+
+`pull` takes the address of an artifact somebody else owns on the site too, when they shared it with you:
+
+```bash
+open-artifacts pull https://artifacts.example.com/a/art_0mwrwt1jtf8c269e185698c2e
+```
+
+```
+Copied to this computer: open-artifacts://artifact/art_0mwrwt1jtf8c269e185698c2e
+It opens at http://127.0.0.1:4800/a/art_0mwrwt1jtf8c269e185698c2e
+It is Ada's artifact, which you may edit: this copy syncs with it.
+```
+
+You get the same with **Import from link…** in the library, or by asking your agent to import the address. On the
+site's library page, **Keep a copy on your computer** in the artifact's menu copies the address to paste there. What the
+copy is depends on your role at the moment you make it:
+
+- **Editor.** A copy that syncs, as those of your own artifacts do. Several people's copies and the page on the site can
+  change at the same time; what was changed in different places is joined, and the same place is a
+  [conflict](#when-both-sides-changed-the-same-thing) on the computer that syncs later.
+- **Commenter or viewer.** An artifact of your own with the same content, which has no link to the site. The answer says
+  so. Where the owner turned off downloads for viewers, a viewer gets none.
+
+What to know of a copy that syncs with someone else's artifact:
+
+- **Whose it is.** The owner's name is in the copy's status on its page, on its card in the library and in your agent's
+  results.
+- **What only the owner does.** Publish and unpublish it, share it, name it on the site, decide what a page may do, and
+  publish a dashboard's data. Your computer refuses these and names the owner and the artifact's address on the site. A
+  title you change here goes to the site only for the types that keep it in their files. Work live on it with others on
+  its page on the site.
+- **Scripts run restricted.** Other people go on writing in it, so a page, a design or a design system reaches only its
+  own files here (the editors also load Google Fonts), and a page gets no model, connector, camera or microphone. A bar
+  above it says so. This cannot be lifted while the copy syncs; the page on the site has what the site allows.
+- **What is not sent.** Files only the owner may change on the site stay on your computer, and the sync names them.
+- **Comments** you write in the copy are on the site after the next sync, under the name you have there. Nobody else's
+  comment changes. A request you send from the copy goes to your own agent. To ask the owner's agent, use the page on the
+  site.
+- **When your role is lowered** to commenter or viewer, changes from the site still come to the copy (not to a viewer's
+  while downloads are off for viewers), and nothing goes there. What you change waits on your computer. The copy says so,
+  and sends it when you are an editor again.
+- **When the artifact is not shared with you any more, or is deleted**, the copy becomes an ordinary artifact of your
+  computer, with everything in it, at the next sync. Its page says so once, and so do the `sync` command and your agent's
+  session. What ran restricted still does, until you lift it on its page. It does not link itself again. If the artifact is shared with you again, delete the copy from your library and
+  its folder, then pull it.
+
+The site has to be able to do this. One that needs an update says so, and nothing is made on your computer.
 
 ### What stays on this computer
 
 A copy is ordinary files in the artifact's folder. The site cannot take them back:
 
 - When you unpublish the artifact, or it is deleted on the site, the folder stays, as an artifact of this computer only.
+  The same goes for a copy of [someone else's](#an-artifact-someone-shared-with-you): taking away a person's role stops
+  the syncs and takes back nothing they have.
 - When the site signs this computer out ([sessions ended](hosting.md#member-sessions), an account closed, a remote
   removed with `--force`), syncing stops. What was on this computer until then can still be opened and copied here.
 - For content that must not stay on computers, edit it on the site only: open the site's address, and use
@@ -515,7 +568,8 @@ those rows, the agent can use `open-artifacts share <id> --site <site> --sync li
 
 ### Rename a published artifact
 
-Rename a local copy on this computer; the site has the new name after the next sync.
+Rename a local copy on this computer; the site has the new name after the next sync. Only the owner names an artifact on
+the site: a copy of someone else's has a name of its own here.
 
 For an artifact edited on the site, **Rename** on this computer asks the site to save the name and syncs the result back.
 If the site is offline, reconnect before renaming. If it runs an older version without this Link operation,

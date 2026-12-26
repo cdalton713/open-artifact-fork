@@ -46,7 +46,8 @@ export function isLocal(card: Pick<ShareSiteView, 'site'>): boolean {
  * sign out of. This network's card has none: its Stop sharing stays in its footer.
  */
 export function cardSettingsOffered(card: Pick<ShareSiteView, 'site' | 'target'>): boolean {
-  return !isLocal(card) && (!!card.target || accountLines(card.site).length > 0);
+  // How somebody else's artifact is shared is theirs to change.
+  return !isLocal(card) && !card.target?.owner && (!!card.target || accountLines(card.site).length > 0);
 }
 
 // ---- the way a card shares ------------------------------------------------------------------------------------------
@@ -525,7 +526,7 @@ export function blocksOf(card: ShareSiteView, picked?: SyncMode | null): CardBlo
     content: target ? target.sync : null,
     manageOnSite: mode === 'site',
     reconnect: mode === 'reconnect',
-    stop: !!target,
+    stop: !!target && !target.owner,
   };
 }
 
@@ -588,6 +589,7 @@ export function cardSummary(card: ShareSiteView, type?: string): Said {
     if (target.error?.code === 'conflict' && target.sync === 'live') return { key: 'shareCardConflict' };
     if (target.state === 'failed') return { key: 'shareCardFailed' };
     if (target.sync === 'snapshot') return { key: 'shareCardSnapshot' };
+    if (target.owner?.name) return { key: 'shareCardTheirs', vars: { owner: target.owner.name } };
     if (target.shared === null) return { key: 'shareUnknown' };
     if (target.shared === false) return { key: 'syncOnly' };
     return { key: 'shareCardLive' };

@@ -13,7 +13,7 @@ import { type Engine, engineOf, isObject } from '@openartifactsai/sheets-core';
 import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import { bytesOf, FilesJoin, jsonOf, sameBytes, type StoreFiles, type StoreMerge } from '../store-merge.ts';
 import { IMPORTS_DIR } from './files.ts';
-import { type Asked, joinLogs, logReplaced } from './merge-log.ts';
+import { type Asked, identityOf, joinLogs, logReplaced } from './merge-log.ts';
 import { EDITS_FILE, META_FILE, parseEdits, SHEET_DIR, type StoredEdit, VERSION_NAMES_FILE, WRITE_LOCK_FILE } from './store.ts';
 import { REFRESHES_FILE, TABLES_DIR } from './tables.ts';
 import { WIDGETS_DIR } from './widgets.ts';
@@ -56,9 +56,9 @@ function logOf(bytes: Uint8Array | undefined): Log {
   return { edits, bytes: whole === text && bytes ? bytes : new TextEncoder().encode(whole), isDamaged: damaged !== null };
 }
 
-/** How many edits both logs start with. */
+/** How many edits both logs start with. A site may name another author, and an op id, for an edit a copy of somebody else's workbook sent. */
 function commonStart(a: readonly StoredEdit[], b: readonly StoredEdit[]): number {
-  const isSame = (one: StoredEdit, other: StoredEdit | undefined): boolean => !!other && one.at === other.at && one.opId === other.opId && one.by === other.by && one.v === other.v && JSON.stringify(one.ops) === JSON.stringify(other.ops);
+  const isSame = (one: StoredEdit, other: StoredEdit | undefined): boolean => !!other && one.at === other.at && identityOf(one) === identityOf(other) && one.v === other.v && JSON.stringify(one.ops) === JSON.stringify(other.ops);
   const at = a.findIndex((edit, k) => !isSame(edit, b[k]));
   return at < 0 ? a.length : at;
 }

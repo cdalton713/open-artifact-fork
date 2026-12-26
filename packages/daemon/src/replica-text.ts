@@ -3,7 +3,7 @@
  * `open-artifacts sync`, in one place so both say the same.
  */
 
-import { artifactUrl, OpenArtifactsError, type ConflictAnswer, type ConflictChoice, type ReplicaConflict, type ReplicaStatus, type ReplicaSyncResult } from '@openartifactsai/protocol';
+import { artifactUrl, OpenArtifactsError, type ConflictAnswer, type ConflictChoice, type EndedCopy, type ReplicaConflict, type ReplicaStatus, type ReplicaSyncResult } from '@openartifactsai/protocol';
 import { personStep } from './person-step.ts';
 import { joinByHand } from './replica/conflicts.ts';
 import { partOf } from './replica/parts.ts';
@@ -59,10 +59,34 @@ function waitingText(status: ReplicaStatus): string {
 /** Whether the sync left something for someone to do: a conflict without an answer, or a failure. */
 export const syncUnsettled = (status: ReplicaStatus): boolean => ['conflict', 'offline', 'signed_out', 'failed'].includes(status.state);
 
+/** Whose an artifact is, before what it is: "Kim's". */
+const whose = (owner: string | undefined): string => (owner ? `${owner}'s` : "someone else's");
+
+/**
+ * What became of a copy of an artifact someone else owns, once its site does not show it any more. A site gives the same
+ * answer for both reasons.
+ */
+export function endedCopyText(copy: EndedCopy, reader: 'agent' | 'person' = 'person'): string {
+  const you = reader === 'person' ? 'you' : 'the person';
+  return `"${copy.title}", ${whose(copy.owner)} artifact on ${copy.siteName}, is not shared with ${you} any more, or was deleted there. The copy on this computer stays as it is, with everything that was changed here, and it does not sync any more.`;
+}
+
+/** Why nothing is sent of a copy of someone else's artifact the person may not edit now. */
+export function notEditorText(record: { owner?: { name: string }; role?: string }, siteName: string, download = true): string {
+  const owner = record.owner?.name;
+  const may = record.role === 'commenter' ? 'comment on it there, not edit it' : 'view it there, not edit it';
+  return (
+    `This is ${whose(owner)} artifact, and you may ${may}, for now. ` +
+    (download ? `What changes on ${siteName} still comes here; what you change here stays on this computer.` : `${siteName} does not let you download it either, so nothing comes here or goes there. The copy stays as it is.`) +
+    ` ${owner || 'Its owner'} can make you an editor again, and then your changes are sent.`
+  );
+}
+
 /** What a sync did, or why it did nothing, in a few plain sentences. */
 export function syncText(result: ReplicaSyncResult): string {
   const { status } = result;
   const site = status.siteName;
+  if (result.ended) return endedCopyText(result.ended);
   const handed = result.delivered ? ` ${count(result.delivered, 'comment or request', 'comments and requests')} from ${site} ${result.delivered === 1 ? 'was' : 'were'} handed to the artifact's agent.` : '';
   switch (status.state) {
     case 'conflict':
@@ -79,12 +103,17 @@ export function syncText(result: ReplicaSyncResult): string {
     ...(result.received.length ? [`brought ${count(result.received.length, 'file')} from ${result.sent.length ? 'there' : site}`] : []),
     ...(result.merged.length ? [`joined both sides' changes in ${count(result.merged.length, 'file')}`] : []),
   ];
+  /** Someone else's artifact, not this person's to edit now: what is changed here is not sent, and that is no failure. */
+  const held = status.state === 'read_only' ? ` ${ended(status.error?.message ?? '')}${status.changes ? ` ${count(status.changes, 'changed file')} ${status.changes === 1 ? 'waits' : 'wait'} here.` : ''}` : '';
+  const { stays = [] } = result;
+  const own = stays.length ? ` ${stays.slice(0, 3).join(', ')}${stays.length > 3 ? ` and ${stays.length - 3} more` : ''} ${stays.length === 1 ? 'stays' : 'stay'} on this computer: on ${site} only ${status.owner?.name || 'its owner'} may change ${stays.length === 1 ? 'it' : 'them'}.` : '';
   if (!did.length) {
+    if (held) return `Nothing new came from ${site}.${held}`;
     if (status.mode === 'live') return `It is edited on ${site}: changes go both ways as they happen, so there is nothing to sync.${handed}`;
-    return `This computer and ${site} hold the same files.${handed}`;
+    return own ? `Nothing else is new on either side.${own}${handed}` : `This computer and ${site} hold the same files.${handed}`;
   }
   const text = did.length > 1 ? `${did.slice(0, -1).join(', ')} and ${did.at(-1)}` : did[0]!;
-  return `${text[0]!.toUpperCase()}${text.slice(1)}.${handed}`;
+  return `${text[0]!.toUpperCase()}${text.slice(1)}.${own}${handed}${held}`;
 }
 
 /** What to do about a sync that failed; `null` when it did not. */
@@ -127,12 +156,23 @@ export function localCopyNote(status: ReplicaStatus | null, host: string): strin
       : 'It syncs by itself: after your turn, when its pages close, and when it is opened again';
   const base = `view_url is the copy on this computer, where you and the person work; what changes there is on ${host} after the next sync. ${when}. To give someone a link, use cloud.view_url, its address on ${host}.`;
   if (!status) return base;
-  if (status.state === 'conflict') return `${base} Its sync waits for an answer to ${count(status.conflicts.length, 'conflict')}: Artifact {action: "sync", url} lists them.`;
-  if (status.state === 'signed_out') {
-    const again = personStep('sharing', 'sign in again', '');
-    return `${base} This computer is signed out of ${host}${again ? `. ${again}` : `: the person signs in again with open-artifacts site login ${status.site}.`}`;
+  // Whose it is counts for everything the agent does next: what only the owner may do is done on the site.
+  const whoseIs = status.owner ? ` It is ${whose(status.owner.name)} artifact, and this is the person's copy of it: only the owner shares, renames or unpublishes it, on its page on ${host}.` : '';
+  const all = `${base}${whoseIs}`;
+  switch (status.state) {
+    case 'conflict':
+      return `${all} Its sync waits for an answer to ${count(status.conflicts.length, 'conflict')}: Artifact {action: "sync", url} lists them.`;
+    case 'signed_out': {
+      const again = personStep('sharing', 'sign in again', '');
+      return `${all} This computer is signed out of ${host}${again ? `. ${again}` : `: the person signs in again with open-artifacts site login ${status.site}.`}`;
+    }
+    case 'offline':
+      return `${all} ${host} did not answer the last time; it is tried again.`;
+    case 'read_only':
+      return `${all} The person may not edit it there now, so what is changed here is not sent: tell them before you change anything.`;
+    case 'failed':
+      return status.error ? `${all} The last sync failed: ${ended(status.error.message)}` : all;
+    default:
+      return all;
   }
-  if (status.state === 'offline') return `${base} ${host} did not answer the last time; it is tried again.`;
-  if (status.state === 'failed' && status.error) return `${base} The last sync failed: ${ended(status.error.message)}`;
-  return base;
 }

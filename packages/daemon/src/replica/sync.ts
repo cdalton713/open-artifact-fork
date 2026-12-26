@@ -41,6 +41,7 @@ import {
   type ArtifactRecord,
   type ArtifactRemote,
   type ConflictAnswer,
+  type EndedCopy,
   type LinkFilesResult,
   type LinkManifest,
   type LinkWrite,
@@ -49,11 +50,15 @@ import { etagNow, etagOf, type FolderEtags } from '../link-files.ts';
 import type { LinkHub } from '../link.ts';
 import { inside, writeFileAtomic } from '../paths.ts';
 import type { LinkClient } from '../remote.ts';
+import { sharedRestriction } from '../restriction.ts';
 import { userEditsAfter, type ArtifactStore } from '../store.ts';
 import type { TypeInfo } from '../types.ts';
 import { ABOUT_PATH, aboutText, joinAbout, sameJson, type About, type Capabilities } from './about.ts';
 import { kindOf, offersOf, removeVersions, writeVersions, type Versions } from './conflicts.ts';
-import { isLocalCopy } from './mode.ts';
+import { COMMENTS_FILE } from './merge/comments.ts';
+import { editorWrites, refusedPath } from './editor-paths.ts';
+import { isLocalCopy, isSomeoneElses, mayEdit, ownerOf } from './mode.ts';
+import { commentsAsTheirs, messagesIn, type OnSite } from './own-comments.ts';
 import { FileParts, SHEET_LOG, fileOf, partOf } from './parts.ts';
 import type { Asked } from './site.ts';
 import { applyStore, hasServerStore, mergeStore, pathsOf, type CopyPaths, type StoreActions } from './stores.ts';
@@ -89,7 +94,7 @@ async function notTaken(error: OpenArtifactsError, o: SyncOptions, record: Publi
     case 422:
       return new NotTaken('invalid_store', `${site} did not take the ${what}, as it would not be whole there: ${error.message} Nothing was sent, and your changes stay here.`, { status: 422 });
     case 423:
-      return new NotTaken('locked', `The ${what} is locked, so ${site} takes no changes to it. Unlock it there or here, then sync again. Your changes stay here meanwhile.`, { status: 423 });
+      return new NotTaken('locked', `The ${what} is locked, so ${site} takes no changes to it. ${isSomeoneElses(record) ? `Only ${ownerOf(record)} can unlock it there; then sync again.` : 'Unlock it there or here, then sync again.'} Your changes stay here meanwhile.`, { status: 423 });
     case 413:
       return new NotTaken('too_large', `The ${what} is larger than ${site} takes. Nothing was sent, and your changes stay here.`, { status: 413 });
   }
@@ -111,6 +116,10 @@ export interface SyncDone {
   received: Set<string>;
   merged: Set<string>;
   delivered: number;
+  /** Files of someone else's artifact changed here that only its owner may change on the site. */
+  stays?: string[];
+  /** The site shows the artifact, someone else's, to the person no more: it is no copy since this sync. */
+  ended?: EndedCopy;
 }
 
 export interface SyncOptions {
@@ -123,6 +132,15 @@ export interface SyncOptions {
   typeOf: (record: ArtifactRecord) => TypeInfo | null;
   /** Asks the site what is new, shared with the syncs that start at the same time. */
   ask: (name: string) => Promise<Asked>;
+  /**
+   * Asks it about someone else's artifact, which it names in no answer to {@link ask}: its manifest, without files when
+   * its change number is still `change`.
+   */
+  about: (id: string, change: number | undefined) => Promise<LinkManifest>;
+  /** The site shows the person someone else's artifact no more: makes the copy an artifact of this computer. */
+  ended: (record: Published) => EndedCopy;
+  /** The name this computer's pages give the person. */
+  localName: string;
   /**
    * Records `paths` as they are here in the artifact's history: `here` before the site's versions go into them, `site`
    * once they did.
@@ -143,6 +161,8 @@ export interface SyncOptions {
 /** Times a request may be refused, or a folder change under the sync, before it is given up. */
 const REFUSALS = 3;
 const RESTARTS = 5;
+/** Files a site may refuse of someone else's artifact, one request after another, before the sync is given up. */
+const OWNERS_MAX = 50;
 /** Times a sync goes on at once because something else changed on the site while it ran. */
 const NEWS = 2;
 /** How often a file that is no JSON is read again before the sync is left for later, and how long after each time, ms. */
@@ -179,12 +199,17 @@ export function capabilitiesHere(record: ArtifactRecord, type: TypeInfo | null):
   return record.capabilities && typeof record.capabilities === 'object' ? record.capabilities : {};
 }
 
+/** Whether only the owner of an artifact may change the file on its site; `said`: the ones the site said that of. */
+const ownersFile = (path: string, type: TypeInfo | null, said: readonly string[] = []): boolean => !editorWrites(path, type) || said.includes(path);
+
 /** The paths of a copy that differ from what both sides last agreed on; {@link ABOUT_PATH} when its title or capabilities do. */
 export function changedHere(record: Published, type: TypeInfo | null, state: CopyState, local: Etags): string[] {
   const paths = pathsOf(type);
   const base = baseOf(record.remote, paths);
   const out: string[] = [];
   for (const path of new Set([...local.keys(), ...base.keys()])) if (!paths.isTheirs(path) && at(local, path) !== at(base, path)) out.push(path);
+  // Someone else's artifact: its title and capabilities are theirs to change there, as some files are. Those stay here.
+  if (isSomeoneElses(record)) return out.filter((path) => !ownersFile(path, type, state.owners)).sort();
   const capabilities = capabilitiesHere(record, type);
   const renamed = state.title !== undefined && record.title !== state.title && record.title !== state.titleRefused;
   if (renamed || (capabilities && record.remote.capabilities && !sameJson(capabilities, record.remote.capabilities))) out.push(ABOUT_PATH);
@@ -216,6 +241,8 @@ export async function syncCopy(copy: SyncedCopy, o: SyncOptions, done: SyncDone)
   const save = (): void => o.kept.write(id, copy.state);
 
   let news = 0;
+  /** What the site was sent, and keeps in words of its own ({@link Exchange.echo}). */
+  let echo: ReadonlySet<string> | undefined;
   for (let restarts = 0; ; restarts++) {
     if (restarts > RESTARTS + news) throw unsettled('The artifact');
     // 1. The folder.
@@ -223,7 +250,11 @@ export async function syncCopy(copy: SyncedCopy, o: SyncOptions, done: SyncDone)
     await step('hashed');
     // 2. The site.
     const { name } = current().remote;
-    const asked = await o.ask(name);
+    const others = isSomeoneElses(current());
+    const asked: Asked = others ? { numbers: true, delivered: new Map() } : await o.ask(name);
+    const first = others ? await aboutTheirs(copy, o, done, current, step) : undefined;
+    // It is the person's own by now: `ask` names it from here on.
+    if (others && !isSomeoneElses(current())) continue;
     done.delivered += asked.delivered.get(id) ?? 0;
     asked.delivered.delete(id);
     // Hashed with the record it is compared with: what the site sent may have brought a picture home, in both.
@@ -234,19 +265,68 @@ export async function syncCopy(copy: SyncedCopy, o: SyncOptions, done: SyncDone)
     const { remote } = record;
     const { state } = copy;
     const settled = !state.look && !state.siteCapabilities && !state.conflicts.length && !unfinished(state);
-    if (asked.numbers && remote.change !== undefined && (remote.seen ?? 0) <= remote.change && settled && !changedHere(record, o.typeOf(record), state, local).length) {
+    if (first?.same && settled && (!mayEdit(record) || !changedHere(record, o.typeOf(record), state, local).length)) {
+      const agreedOn = baseOf(remote, pathsOf(o.typeOf(record)));
+      if (mayEdit(record)) done.stays = [...new Set([...local.keys(), ...agreedOn.keys()])].filter((path) => at(local, path) !== at(agreedOn, path)).sort();
+      o.store.update(id, { remote: { ...remote, syncedAt: new Date().toISOString() }, updatedAt: record.updatedAt });
+      return;
+    }
+    if (!others && asked.numbers && remote.change !== undefined && (remote.seen ?? 0) <= remote.change && settled && !changedHere(record, o.typeOf(record), state, local).length) {
       o.store.update(id, { remote: { ...remote, syncedAt: new Date().toISOString() }, updatedAt: record.updatedAt });
       await o.hub.reportHeld(name);
       return;
     }
-    const ended = await exchange(copy, o, done, { local, base: baseOf(remote, pathsOf(o.typeOf(record))), since, numbers: asked.numbers, current, step, save });
+    const x: Exchange = { local, base: baseOf(remote, pathsOf(o.typeOf(record))), since, numbers: asked.numbers, ...(first && !first.same ? { first } : {}), ...(echo ? { echo } : {}), current, step, save };
+    const ended = await exchange(copy, o, done, x);
     if (ended === 'folder') continue;
+    echo = x.sentStore;
     if (ended === 'news' && news++ < NEWS) continue;
+    if (others) return void (await step('said'));
     await o.hub.reportHeld(name);
     if (ended !== 'conflict') await o.hub.sayCopies(name, [id]);
     await step('said');
     return;
   }
+}
+
+/**
+ * Step 2 for someone else's artifact: what is new there since the last sync, whose it is, and what the person may do with
+ * it now. One the site does not show the person any more is a copy no more.
+ */
+async function aboutTheirs(copy: SyncedCopy, o: SyncOptions, done: SyncDone, current: () => Published, step: (name: string) => Promise<void>): Promise<LinkManifest> {
+  const { remote } = current();
+  const manifest = await o.about(copy.id, copy.state.look ? undefined : remote.change).catch(async (error: unknown) => {
+    if ((error as OpenArtifactsError).status !== 404) throw error;
+    return endCopy(o, done, current);
+  });
+  await step('asked');
+  noteOwner(o, current(), manifest);
+  await step('owner');
+  return manifest;
+}
+
+/** Keeps whose the artifact is, and the person's role, as the manifest says; whether it went from one person to another. */
+function noteOwner(o: SyncOptions, record: Published, manifest: LinkManifest): boolean {
+  const { owner: was, role: before, ...remote } = record.remote;
+  // Only a site that lets others have copies says either, and it says both.
+  const owner = manifest.owner && manifest.role ? { name: String(manifest.owner.name ?? '') } : undefined;
+  if (owner?.name !== was?.name || (owner && manifest.role !== before)) {
+    // From now on somebody else decides what runs in it.
+    const restricted = owner && !was && !record.restricted ? sharedRestriction(record.type) : null;
+    o.store.update(record.id, { remote: { ...remote, ...(owner ? { owner, role: manifest.role } : {}) }, ...(restricted ? { restricted } : {}), updatedAt: record.updatedAt });
+  }
+  return !owner !== !was;
+}
+
+/** Someone else's artifact is not on the site for this person. A site that lets nobody have such copies any more says the same. */
+async function endCopy(o: SyncOptions, done: SyncDone, current: () => Published): Promise<never> {
+  const { remote } = current();
+  o.hub.forgetHello(remote.name);
+  if (!(await o.hub.sharesCopies(remote.name, 0))) {
+    throw new NotTaken('unsupported', `${o.siteName(remote)} needs an update before copies of other people's artifacts sync with it. The copy stays here with your changes.`, { status: 400 });
+  }
+  done.ended = o.ended(current());
+  throw new SyncStopped();
 }
 
 /** Whether a sync of the copy was cut off after it said what it sends or writes. */
@@ -276,16 +356,31 @@ interface Exchange {
   base: Map<string, string>;
   since: string;
   numbers: boolean;
+  /** The manifest the site was just asked for, for the first try. */
+  first?: LinkManifest;
+  /** Someone else's artifact: the site did not take the comments as its page would send them ({@link commentsAsTheirs}). */
+  strict?: true;
+  /** It refused a write, and says yet that the person may edit. */
+  forbidden?: OpenArtifactsError;
+  /** Paths it said only the owner may change. */
+  owners?: Set<string>;
+  /**
+   * Files of a doc or a workbook it was sent just before. In someone else's it puts the person's name there to what they
+   * made, so these come back: they are what was sent, not news.
+   */
+  echo?: ReadonlySet<string>;
+  /** The ones this exchange sent. */
+  sentStore?: ReadonlySet<string>;
   current: () => Published;
   step: (name: string) => Promise<void>;
   save: () => void;
 }
 
-/** A side changed under the sync: `folder` starts it over, `site` reads the site again. */
+/** A side changed under the sync: `folder` starts it over, `site` reads the site again. `less`: so with fewer files to send. */
 class Moved extends Error {
-  readonly side: 'folder' | 'site';
+  readonly side: 'folder' | 'site' | 'less';
 
-  constructor(side: 'folder' | 'site') {
+  constructor(side: 'folder' | 'site' | 'less') {
     super(`the ${side} changed`);
     this.side = side;
   }
@@ -299,9 +394,15 @@ async function exchange(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x: Exc
     try {
       return await exchangeOnce(copy, o, done, x);
     } catch (error) {
-      if (!(error instanceof Moved)) throw error;
+      if (!(error instanceof Moved)) {
+        if ((error as OpenArtifactsError).status !== 403 || error instanceof NotTaken || mayEdit(x.current())) throw error;
+        // They may see it, but its owner lets nobody who only views it download it: nothing comes, and that is no failure.
+        copy.state.noDownload = true;
+        x.save();
+        return 'done';
+      }
       if (error.side === 'folder') return 'folder';
-      if (++refusals > REFUSALS) throw unsettled('The artifact on the site');
+      if (error.side === 'less' ? x.owners!.size > OWNERS_MAX : ++refusals > REFUSALS) throw unsettled('The artifact on the site');
     }
   }
 }
@@ -321,8 +422,13 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   if (hasServerStore(type) && !(x.numbers && (await o.hub.takesStores(remote.name, HELLO_MS)))) throw noStores(o.siteName(remote));
 
   // 4. What the site has.
-  const manifest = await manifestOf(client, id, o, current);
+  const manifest = x.first ?? (await manifestOf(client, id, o, done, current));
+  x.first = undefined;
   await step('manifest');
+  if (noteOwner(o, current(), manifest)) return 'folder';
+  const others = isSomeoneElses(current());
+  const editor = mayEdit(current());
+  if (editor && x.forbidden) throw new NotTaken('not_granted', `${o.siteName(remote)} did not take your changes: ${x.forbidden.message} Nothing was sent, and they stay here.`, { status: 403 });
   const there = new Map<string, string>();
   for (const [path, file] of Object.entries(manifest.files ?? {})) if (isCarried(path) && typeof file?.etag === 'string') there.set(path, file.etag);
   /** What it had before a request it did not finish: what is joined. Only what is sent is compared with `there`. */
@@ -332,16 +438,19 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   const joined = all.filter((path) => !isBlob(path) && !isTheirs(path));
   const contents = new Contents(id, root, client, o.kept, { local, site, base }, isTheirs);
   await untilWhole(root, joined.filter((path) => at(local, path) !== at(site, path) && at(local, path) !== at(base, path)), contents, { local, base });
+  const me = others ? await o.hub.personOn(remote.name, HELLO_MS) : null;
+  /** This computer's side: the folder, with the comments of someone else's artifact as the person may send them. */
+  const here = me ? await withOwnComments(contents, { base, local, site }, me, o.localName, x.strict === true) : local;
   const siteChanged = (path: string): boolean => at(site, path) !== at(base, path);
-  const localChanged = (path: string): boolean => at(local, path) !== at(base, path);
+  const localChanged = (path: string): boolean => at(here, path) !== at(base, path);
 
   // 5. Joined, with the answers given to the versions there are still.
   const record = current();
   const answersFor = (wanted: (path: string) => boolean): ConflictAnswer[] =>
-    state.answers.flatMap(({ path, use, local: here, site: thereThen }) => {
+    state.answers.flatMap(({ path, use, local: hereThen, site: thereThen }) => {
       if (path === ABOUT_PATH || !wanted(path)) return [];
-      const now = versionsAt(path, { base, local, site }, contents);
-      return use === 'both' || (use === 'mine' ? thereThen === now.site : here === now.local) ? [{ path, use }] : [];
+      const now = versionsAt(path, { base, local: here, site }, contents);
+      return use === 'both' || (use === 'mine' ? thereThen === now.site : hereThen === now.local) ? [{ path, use }] : [];
     });
   const answers = answersFor((path) => !isStore(path));
   const conflicts: MergeConflict[] = [];
@@ -354,7 +463,7 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
     else next.delete(path);
   };
   /** The side whose files stand, when only one of them changed any. */
-  const changedAlone = (paths: readonly string[]): Etags | null => (!paths.some(siteChanged) ? local : !paths.some(localChanged) ? site : null);
+  const changedAlone = (paths: readonly string[]): Etags | null => (!paths.some(siteChanged) ? here : !paths.some(localChanged) ? site : null);
   const alone = changedAlone(joined);
   if (alone) for (const path of joined) take(path, alone);
   else {
@@ -369,9 +478,9 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
     for (const path of files) {
       if (!base.has(path) || contents.has(base.get(path)!)) continue;
       const use = answers.find((answer) => answer.path === path)?.use;
-      lost.set(path, use === 'site' ? site : local);
-      if (at(local, path) === at(site, path) || use === 'site' || use === 'mine') continue;
-      const kind = kindOf(at(local, path), at(site, path));
+      lost.set(path, use === 'site' ? site : here);
+      if (at(here, path) === at(site, path) || use === 'site' || use === 'mine') continue;
+      const kind = kindOf(at(here, path), at(site, path));
       conflicts.push({ path, kind, offers: offersOf(kind) });
     }
     const tree = (paths: readonly string[], etags: Etags): Map<string, Uint8Array> => {
@@ -390,7 +499,7 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
       conflicts.push(...merged.conflicts.filter((conflict) => !conflicts.some((one) => one.path === conflict.path)));
       merges.push(...merged.merged);
     };
-    join(o.merge({ type: record.type, base: tree(files, base), local: tree(files, local), site: tree(files, site), answers: answers.filter((answer) => !lost.has(answer.path)) }), (path) => !isStore(path) && !isTheirs(path));
+    join(o.merge({ type: record.type, base: tree(files, base), local: tree(files, here), site: tree(files, site), answers: answers.filter((answer) => !lost.has(answer.path)) }), (path) => !isStore(path) && !isTheirs(path));
 
     const stands = changedAlone(inStore);
     if (stands) for (const path of inStore) take(path, stands);
@@ -410,8 +519,19 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   joinBlobs(blobs, { base, local, site }, next, answers, conflicts, (blob) => contents.names(next, blob));
   // The site's own files come home as they are, whatever is here.
   for (const path of all) if (isTheirs(path)) take(path, site);
+  // Only who added an upload to a doc may delete it there, and only the site knows who: one deleted here comes back.
+  if (others && isStore(DOC_MANIFEST)) for (const path of blobs) if (!next.has(path) && at(there, path)) take(path, there);
+  /** What differs from the site and is not sent: the person may not change someone else's artifact now, or not in that. */
+  const held = new Set<string>(me ? await picturesOfNobody(contents, all, { base, local, site }, there, next, me) : []);
 
   const about = aboutBoth(record, type, state, manifest);
+  if (others) {
+    // Its owner's to change there. One given here stays here, and is said nowhere.
+    const title = record.title === state.title ? about.site.title : record.title;
+    about.local = { title };
+    about.site = { title: about.site.title };
+    about.base = { title: about.site.title };
+  }
   const aboutAnswer = state.answers.find((a) => a.path === ABOUT_PATH && (a.use === 'mine' ? a.site === etagOf(aboutText(about.site)) : a.local === etagOf(aboutText(about.local))))?.use;
   const joinedAbout = joinAbout(about.base, about.local, about.site, aboutAnswer);
   if (about.fromContent) {
@@ -423,17 +543,23 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
 
   // 6. What cannot be joined waits.
   if (conflicts.length) {
-    await keepConflicts(copy, o, root, conflicts, { base, local, site }, contents, about);
+    await keepConflicts(copy, o, root, conflicts, { base, local: here, site }, contents, about);
     await step('conflicts');
     return 'conflict';
   }
   for (const path of merges) done.merged.add(path);
 
   const home = [...new Set([...next.keys(), ...local.keys()])].filter((path) => at(next, path) !== at(local, path)).sort();
-  const writes = [...new Set([...next.keys(), ...there.keys()])].filter((path) => !isTheirs(path) && at(next, path) !== at(there, path)).sort();
+  const differs = [...new Set([...next.keys(), ...there.keys()])].filter((path) => !isTheirs(path) && at(next, path) !== at(there, path)).sort();
+  const stays = others && editor ? differs.filter((path) => ownersFile(path, type, [...(x.owners ?? [])])) : [];
+  for (const path of editor ? stays : differs) held.add(path);
+  const writes = differs.filter((path) => !held.has(path));
   /** The files whose contents are kept, or written here: all in memory from here on. */
   const whole = [...next.keys()].filter((path) => !isBlob(path) && (home.includes(path) || (!isTheirs(path) && (base.get(path) !== next.get(path) || !o.kept.has(id, next.get(path)!)))));
   await contents.load(whole.filter((path) => !contents.has(next.get(path)!)), next);
+  // What the next sync compares both sides with, where they do not hold the same after this one.
+  const unsent = [...held].filter((path) => !isBlob(path) && at(there, path));
+  await contents.load(unsent, there);
   await step('ready');
 
   // 7. A version of the folder as it is, then the pictures and films it will name: they are harmless by themselves.
@@ -463,9 +589,10 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   const taken = (paths: readonly string[]): void => {
     for (const path of paths) if (!done.merged.has(path)) done.sent.add(path);
   };
-  if (writes.length) await send(copy, o, x, { client, contents, next, site: there, before: site, writes, isStore, took, taken });
+  if (writes.length) await send(copy, o, { ...x, local: here }, { client, contents, next, site: there, before: site, writes, isStore, took, taken, ...(others ? { refused: (error, sent) => refusedTheirs(error, o, x, sent) } : {}) });
+  if (others) x.sentStore = new Set(writes.filter(isStore));
   const goal = joinedAbout.about;
-  if (goal.title !== siteTitle && !about.fromContent && goal.title !== state.titleRefused) {
+  if (!others && goal.title !== siteTitle && !about.fromContent && goal.title !== state.titleRefused) {
     try {
       siteTitle = (await client.rename({ id, title: goal.title, expectedTitle: siteTitle })).title || goal.title;
       goal.title = siteTitle;
@@ -487,10 +614,14 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   // 9. What the folder lacks. The contents both sides will have are kept first, and which files come: a daemon stopped
   // here still knows whose edits they are, and which of them it wrote.
   for (const path of whole) if (!isTheirs(path)) o.kept.put(id, contents.get(next.get(path)!), next.get(path)!);
+  for (const path of unsent) o.kept.put(id, contents.get(at(there, path)!), at(there, path)!);
   await step('contents');
   const files = home.filter((path) => !(isBlob(path) && next.has(path)));
   if (files.length) {
     state.coming = { ...state.coming, ...Object.fromEntries(files.map((path) => [path, at(next, path)])) };
+    const stays = { ...Object.fromEntries(Object.entries(state.held ?? {}).filter(([path]) => !files.includes(path))), ...Object.fromEntries(files.filter((path) => held.has(path)).map((path) => [path, at(there, path)])) };
+    if (Object.keys(stays).length) state.held = stays;
+    else delete state.held;
     save();
     await step('coming');
   }
@@ -528,11 +659,14 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   // 10. Both sides hold the same: the record says so, then the state forgets how it came to be.
   const fresh = current();
   const came = [...new Set([...Object.keys(state.coming), ...files])];
-  for (const path of came) if (!done.merged.has(path)) done.received.add(path);
-  const people = came.filter((path) => !isComment(path) && !isBlob(path) && !isTheirs(path) && !(isStore(path) && basename(path).startsWith('.')) && !agents.has(path));
+  // A comment that has the person's name on the site now came from here.
+  for (const path of came) if (!done.merged.has(path) && !x.echo?.has(path) && !(others && path === COMMENTS_FILE && at(next, path) === at(here, path))) done.received.add(path);
+  const people = came.filter((path) => !isComment(path) && !x.echo?.has(path) && !isBlob(path) && !isTheirs(path) && !(isStore(path) && basename(path).startsWith('.')) && !agents.has(path));
   const now = new Date().toISOString();
   const patch: Partial<ArtifactRecord> = { updatedAt: fresh.updatedAt };
-  patch.remote = { ...fresh.remote, base: Object.fromEntries([...next].sort(([a], [b]) => (a < b ? -1 : 1))), syncedAt: now };
+  const agreedOn = new Map([...next].filter(([path]) => !held.has(path)));
+  for (const path of held) if (at(there, path)) agreedOn.set(path, at(there, path)!);
+  patch.remote = { ...fresh.remote, base: Object.fromEntries([...agreedOn].sort(([a], [b]) => (a < b ? -1 : 1))), syncedAt: now };
   // The site may have begun to count anew while this ran: its numbers are read again with the next manifest.
   if (through === undefined || (record.remote.change !== undefined && fresh.remote.change === undefined)) {
     delete patch.remote.change;
@@ -563,12 +697,20 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   if (state.titleRefused !== undefined && state.titleRefused !== goal.title) delete state.titleRefused;
   delete state.siteCapabilities;
   delete state.look;
+  delete state.held;
+  delete state.noDownload;
+  delete state.owners;
+  const refused = editor ? [...held].filter((path) => !stays.includes(path) || x.owners?.has(path)) : [];
+  if (refused.length) state.owners = refused;
+  done.stays = stays;
+  // The site may have written another file than it was sent: the next round reads what it has.
+  if (x.sentStore?.size) state.look = 'unsure';
   save();
   await step('state');
   o.kept.collect(id, keptOf(o.store.require(id), type));
   await step('collected');
   // Something else changed there between its manifest and what was sent: read it too.
-  return through !== undefined && seen > through ? 'news' : 'done';
+  return x.sentStore?.size || (through !== undefined && seen > through) ? 'news' : 'done';
 }
 
 /** Whether the bytes are a JSON document. */
@@ -602,11 +744,12 @@ async function untilWhole(root: string, changed: readonly string[], contents: Co
 }
 
 /** The site's manifest. One that is not there any more is looked for once in its catalog before the artifact is let go. */
-async function manifestOf(client: LinkClient, id: string, o: SyncOptions, current: () => Published): Promise<LinkManifest> {
+async function manifestOf(client: LinkClient, id: string, o: SyncOptions, done: SyncDone, current: () => Published): Promise<LinkManifest> {
   try {
     return await client.manifest(id);
   } catch (error) {
     if ((error as OpenArtifactsError).status !== 404) throw error;
+    if (isSomeoneElses(current())) return endCopy(o, done, current);
     if ((await client.artifacts()).some((artifact) => artifact.id === id)) throw error;
     o.hub.removedThere(current());
     throw new SyncStopped();
@@ -643,7 +786,7 @@ async function agreed(copy: SyncedCopy, o: SyncOptions, { local, base, current, 
     if (path === SHEET_LOG) continue;
     if (!state.written.includes(path) && at(there, path) === sent.at(-1) && at(base, path) !== sent.at(-1)) set(base, path, from);
   }
-  for (const path of state.written) set(base, path, state.coming[path] ?? null);
+  for (const path of state.written) set(base, path, (state.held && path in state.held ? state.held[path] : state.coming[path]) ?? null);
   const record = current();
   o.store.update(id, { remote: { ...record.remote, base: Object.fromEntries(base) }, updatedAt: record.updatedAt });
   await step('agreed');
@@ -653,6 +796,70 @@ async function agreed(copy: SyncedCopy, o: SyncOptions, { local, base, current, 
   save();
   await step('agreed-state');
   return new Map(there);
+}
+
+/** The person's comments on someone else's artifact, as {@link commentsAsTheirs} makes them, in the folder's etags. */
+async function withOwnComments(contents: Contents, { base, local, site }: { base: Etags; local: Map<string, string>; site: Etags }, me: OnSite, localName: string, strict: boolean): Promise<Map<string, string>> {
+  const [was, mine, there] = [at(base, COMMENTS_FILE), at(local, COMMENTS_FILE), at(site, COMMENTS_FILE)];
+  if (!mine || mine === was || mine === there) return local;
+  await contents.load([COMMENTS_FILE]);
+  const known = was ? contents.last(was) : null;
+  const bytes = commentsAsTheirs({
+    base: known ?? undefined,
+    here: contents.get(mine),
+    site: there ? contents.get(there) : undefined,
+    me,
+    strict,
+    ...(was && !known ? { lost: { localName } } : {}),
+  });
+  return new Map(local).set(COMMENTS_FILE, contents.add(bytes!));
+}
+
+/**
+ * The pictures under `_comments/` that go with no comment of this person's: the site takes none of them from here. Of
+ * other people's comments the site's stand in `next`; one that is only here (a comment that is being written) stays here,
+ * and is answered.
+ */
+async function picturesOfNobody(contents: Contents, all: readonly string[], { base, local, site }: { base: Etags; local: Etags; site: Etags }, there: Etags, next: Map<string, string>, me: OnSite): Promise<string[]> {
+  const pictures = all.filter((path) => path.startsWith(`${ANNOTATION_DIR}/`) && (at(next, path) !== at(there, path) || at(local, path) !== at(there, path)));
+  if (!pictures.length) return [];
+  await contents.load([COMMENTS_FILE]);
+  const mine = new Set<string>();
+  for (const etags of [next, site, base]) {
+    const etag = at(etags, COMMENTS_FILE);
+    for (const id of messagesIn(etag ? (contents.last(etag) ?? undefined) : undefined, me)) mine.add(id);
+  }
+  const held: string[] = [];
+  for (const path of pictures) {
+    if (mine.has(path.split('/')[1]!)) continue;
+    set(next, path, at(there, path) ?? (at(base, path) ? null : at(local, path)));
+    if (at(next, path) !== at(there, path)) held.push(path);
+  }
+  return held;
+}
+
+/**
+ * The site refused what the person sends of someone else's artifact, and wrote nothing. A role that was lowered since is
+ * read again, with the comments it did not take made ones it does.
+ */
+function refusedTheirs(error: OpenArtifactsError, o: SyncOptions, x: Exchange, sent: readonly string[]): void {
+  const record = x.current();
+  const path = error.status === 400 ? refusedPath(error.message, sent) : undefined;
+  if (path) {
+    (x.owners ??= new Set()).add(path);
+    throw new Moved('less');
+  }
+  if (error.status === 404) throw new Moved('site');
+  if (error.status === 403) {
+    x.forbidden = error;
+    throw new Moved('site');
+  }
+  if (error.code !== 'invalid_comments') return;
+  if (x.strict) throw new NotTaken('invalid_comments', `${o.siteName(record.remote)} did not take the comments written here: ${error.message} Nothing was sent, and they stay here.`, { status: 422 });
+  // The person's name there may be another one by now.
+  o.hub.forgetHello(record.remote.name);
+  x.strict = true;
+  throw new Moved('site');
 }
 
 const set = (etags: Map<string, string>, path: string, etag: string | null): void => {
@@ -904,7 +1111,7 @@ async function send(
   copy: SyncedCopy,
   o: SyncOptions,
   { local, numbers, step, save, current }: Exchange,
-  s: { client: LinkClient; contents: Contents; next: Etags; site: Map<string, string>; before: Etags; writes: readonly string[]; isStore: (path: string) => boolean; took: (answer: LinkFilesResult) => void; taken: (paths: readonly string[]) => void },
+  s: { client: LinkClient; contents: Contents; next: Etags; site: Map<string, string>; before: Etags; writes: readonly string[]; isStore: (path: string) => boolean; took: (answer: LinkFilesResult) => void; taken: (paths: readonly string[]) => void; refused?: (error: OpenArtifactsError, sent: readonly string[]) => void },
 ): Promise<void> {
   const { id, state } = copy;
   const { client, contents, next, site, before, writes } = s;
@@ -954,7 +1161,9 @@ async function send(
   const sendEach = async (paths: readonly string[], what: string): Promise<void> => {
     for (const batch of batches(paths)) {
       if (weigh(batch) > maxBody) throw tooLarge(`${batch[0]} is larger`);
-      const answer = await client.writeFiles(id, batch.map(writeOf));
+      // A site takes nothing of someone else's artifact but whole or not at all.
+      const answer = await (s.refused ? client.writeFiles(id, batch.map(writeOf), true).catch(refusal) : client.writeFiles(id, batch.map(writeOf)));
+      if (answer.refused) throw new Moved('site');
       s.took(answer);
       await step(what);
       for (const result of answer.results ?? []) {
@@ -986,6 +1195,16 @@ async function send(
     await step('sending');
   };
 
+  /** What a refusal is for the person. The site wrote nothing. */
+  const refusal = async (error: unknown): Promise<never> => {
+    const status = (error as OpenArtifactsError).status ?? 0;
+    const stores = writes.some(s.isStore) && REFUSED.has(status);
+    if (!stores && !(s.refused && status >= 400 && status < 500)) throw error;
+    state.sending = earlier;
+    save();
+    s.refused?.(error as OpenArtifactsError, writes);
+    throw stores ? await notTaken(error as OpenArtifactsError, o, current()) : error;
+  };
   if (!numbers) {
     await remember();
     return sendEach([...writes.filter(isBlob), ...touched], 'answered');
@@ -999,14 +1218,7 @@ async function send(
     if (!rest.length) return;
   }
   await remember();
-  const answer = await client.writeFiles(id, rest.map(writeOf), true).catch(async (error: unknown) => {
-    const { status } = error as OpenArtifactsError;
-    if (!rest.some(s.isStore) || status === undefined || !REFUSED.has(status)) throw error;
-    // It wrote nothing.
-    state.sending = earlier;
-    save();
-    throw await notTaken(error as OpenArtifactsError, o, current());
-  });
+  const answer = await client.writeFiles(id, rest.map(writeOf), true).catch(refusal);
   await step('answered');
   if (answer.refused || (answer.results ?? []).some((result) => 'conflict' in result && result.conflict)) {
     // Nothing was written: nothing is on its way but what an earlier one left there.

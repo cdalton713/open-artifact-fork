@@ -108,7 +108,19 @@ export function copyLine(copy: Pick<LocalCopyState, 'status' | 'running'>): Copy
       return { main: { key: 'localCopySignedOut' }, tone: 'attention', time: false };
     case 'failed':
       return { main: { key: 'localCopyFailed' }, tone: 'danger', time: true };
+    // Somebody else's, not the person's to edit now: nothing went wrong, and nothing is to be done here.
+    case 'read_only':
+      return { main: status.changes ? counted('localCopyWaitsOne', 'localCopyWaits', status.changes) : { key: 'localCopyReadOnly' }, tone: 'quiet', time: !status.noDownload };
   }
+}
+
+/** What the copy is, when nothing is wrong with it: whose the artifact is, and what becomes of changes. `owner` can be empty. */
+export function copyNote(status: ReplicaStatus): CopySaid {
+  const site = status.siteName;
+  if (!status.owner) return { key: status.mode === 'live' ? 'localCopyReturns' : 'localCopyWhole', vars: { site } };
+  const vars = { site, owner: status.owner.name };
+  if (status.role === 'editor' || !status.role) return { key: 'localCopyTheirs', vars };
+  return { key: status.noDownload ? 'localCopyWhyNoDownload' : status.role === 'commenter' ? 'localCopyWhyCommenter' : 'localCopyWhyViewer', vars };
 }
 
 /** Why the last sync did not go through and what to do, in a sentence; `null` when it did. */
@@ -117,6 +129,8 @@ export function copyProblem(status: ReplicaStatus): CopySaid | null {
   const code = state === 'signed_out' ? 'signed_out' : state === 'offline' ? 'unreachable' : state === 'conflict' ? 'conflict' : error?.code;
   switch (code) {
     case undefined:
+    // No failure: {@link copyNote} says it.
+    case 'not_editor':
       return null;
     case 'conflict':
       return state === 'conflict' ? { key: 'localCopyWhyConflict', vars: { site } } : null;
@@ -136,6 +150,8 @@ export function copyProblem(status: ReplicaStatus): CopySaid | null {
 /** What a screen reader hears as a sync the person asked for ends. */
 export function syncEnded(status: ReplicaStatus): CopySaid {
   if (status.state === 'conflict') return counted('localCopySaidConflictOne', 'localCopySaidConflicts', status.conflicts.length);
+  if (status.state === 'read_only' && status.noDownload) return copyNote(status);
+  if (status.state === 'read_only' && status.changes) return { key: 'localCopySaidReadOnly', vars: { site: status.siteName } };
   const problem = status.state === 'synced' || status.state === 'changed' || status.state === 'behind' ? null : copyProblem(status);
   return problem ?? { key: 'localCopySaidSynced', vars: { site: status.siteName } };
 }

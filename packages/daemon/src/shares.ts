@@ -58,6 +58,7 @@ import {
 import { DATA_TYPE, type DataPublishStatus } from './data-refresh.ts';
 import type { LinkHub } from './link.ts';
 import { syncText, syncUnsettled } from './replica-text.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import type { Replicas } from './replica/types.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
@@ -357,7 +358,8 @@ export class Shares {
         site,
         sync: 'live',
         url: record.remote.url,
-        shared: flag ?? known?.shared ?? null,
+        // Someone else's artifact is shared, with this person at least; with whom else is its owner's to see.
+        shared: isSomeoneElses(record) || (flag ?? known?.shared ?? null),
         access: known?.access ?? 'restricted',
         ...(known?.role ? { role: known.role } : {}),
         state: status.lastError ? 'failed' : 'on',
@@ -392,6 +394,7 @@ export class Shares {
 
   /** The ways the artifact could be shared on a site now, and why none when there are none. */
   private offersOf(record: ArtifactRecord, entry: SiteEntry, enabled: boolean): { offers: SyncMode[]; refusal?: { code: string; message: string } } {
+    if (isSomeoneElses(record)) return { offers: [], refusal: { code: 'not_granted', message: ownersOnly(record, 'share it').message } };
     if (entry.id === LOCAL_SITE) {
       const why = this.o.localRefusal(record);
       return why ? { offers: [], refusal: { code: 'unsupported', message: why } } : { offers: ['live'] };
@@ -470,20 +473,22 @@ export class Shares {
 
   /**
    * How a live share stands with its site: the sync of its local copy, or, for an artifact edited on the site, what the
-   * link pushes and pulls. A copy whose sync waits for an answer counts as failed: nothing goes up until then.
+   * link pushes and pulls. A copy whose sync waits for an answer counts as failed: nothing goes up until then. One of an
+   * artifact that is not the person's to edit now has not failed: its changes only wait.
    */
   syncState(record: ArtifactRecord): Pick<NonNullable<ShareSiteView['live']>, 'syncedAt' | 'lastSyncAt' | 'pending' | 'lastError' | 'code'> {
     const known = record.remote?.syncedAt ?? null;
     const copy = this.o.replicas.isLocal(record) ? this.o.replicas.status(record.id) : null;
     if (copy) {
       const conflict = copy.state === 'conflict';
+      const error = copy.state === 'read_only' ? null : copy.error;
       return {
         syncedAt: copy.syncedAt ?? known,
         lastSyncAt: copy.syncedAt ?? known,
         // Only how many files wait is known, not which: so many empty names.
         pending: new Array<string>(copy.changes).fill(''),
-        lastError: conflict ? `Its sync waits for a choice: ${copy.conflicts.length === 1 ? 'a file' : `${copy.conflicts.length} files`} changed both here and on ${copy.siteName}.` : (copy.error?.message ?? null),
-        code: conflict ? 'conflict' : (copy.error?.code ?? null),
+        lastError: conflict ? `Its sync waits for a choice: ${copy.conflicts.length === 1 ? 'a file' : `${copy.conflicts.length} files`} changed both here and on ${copy.siteName}.` : (error?.message ?? null),
+        code: conflict ? 'conflict' : (error?.code ?? null),
       };
     }
     const status = this.o.link.artifactStatus(record.id);
@@ -496,6 +501,7 @@ export class Shares {
    */
   async syncBeforeLeaving(record: ArtifactRecord): Promise<void> {
     if (!record.remote || !this.o.replicas.isLocal(record)) return;
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'take it off the site');
     const result = await this.o.replicas.sync(record.id, { reason: 'asked' });
     const { status } = result;
     if (status.state === 'conflict') {
@@ -517,14 +523,15 @@ export class Shares {
     const site = this.sites.siteIdOfRemote(record.remote.name);
     const entry = this.sites.get(site);
     const caps = entry ? this.sites.caps(entry) : {};
-    const locked = this.lockedOf(record, site, caps, siteName ?? site);
+    const locked = isSomeoneElses(record) ? null : this.lockedOf(record, site, caps, siteName ?? site);
     const folders = this.o.foldersOf?.(record, site) ?? [];
     return {
       target: {
         site,
         sync: 'live',
         url: known?.link ?? record.remote.url,
-        shared: known?.shared ?? null,
+        shared: isSomeoneElses(record) || (known?.shared ?? null),
+        ...(record.remote.owner ? { owner: record.remote.owner } : {}),
         ...(folders.length ? { folders } : {}),
         access: known?.access ?? 'restricted',
         ...(known?.role ? { role: known.role } : {}),
@@ -620,6 +627,13 @@ export class Shares {
 
   /** A live share's card on its site: where its access is changed, and (`here`) that access, without waiting long for the site. */
   private async liveCard(record: ArtifactRecord, card: ShareSiteView, fresh = false): Promise<void> {
+    if (isSomeoneElses(record)) {
+      const theirs = this.liveTarget(record, null, card.site.name)!;
+      card.live = theirs.detail;
+      card.target = theirs.target;
+      card.manage = 'site';
+      return;
+    }
     const online = card.site.enabled && card.site.state !== 'offline' && !!record.remote && this.o.link.reachable(record.remote.name);
     const manage = online ? await this.liveManage(record) : null;
     let sharing: ShareView | null = null;
@@ -766,6 +780,8 @@ export class Shares {
       const card = goesTo ? out.sites.find((c) => c.site.id === goesTo) : undefined;
       if (card) card.autoShare = auto.lastError ? { state: 'failed', message: auto.lastError, ...(auto.code ? { code: auto.code } : {}) } : { state: 'pending' };
     }
+    // Somebody else's is shared where they share it, and nowhere from here.
+    if (isSomeoneElses(record)) out.sites = out.sites.filter((card) => card.target);
     const ended = this.o.webShare.endedOn(record.id);
     if (ended) out.ended = { [this.sites.siteIdOfEndpoint(ended.endpoint)]: ended.ended } as Record<string, WebShareEnded>;
     return out;
@@ -815,6 +831,7 @@ export class Shares {
   async facts(rawId: unknown, rawSite: unknown, rawSync: unknown): Promise<ShareFacts> {
     const record = this.o.store.require(rawId);
     const entry = this.site(rawSite);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     if (entry.id === LOCAL_SITE) throw new OpenArtifactsError('invalid_argument', 'Sharing on this network needs no confirmation: nothing leaves this computer.');
     const sync = this.syncFor(record, entry, rawSync);
     const convert = this.convertFacts(record, entry, sync);
@@ -930,6 +947,7 @@ export class Shares {
   /** `POST shares.start`. */
   async start(body: Partial<ShareStartRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode; converted?: true }> {
     const record = this.o.store.require(body.id ?? body.url);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     const entry = this.site(body.site);
     this.requireEnabled(entry);
     const sync = this.syncFor(record, entry, body.sync);
@@ -1160,6 +1178,7 @@ export class Shares {
   /** `POST shares.settings`. */
   async settings(body: Partial<ShareSettingsRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; said: string[] }> {
     const record = this.o.store.require(body.id ?? body.url);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'change how it is shared');
     const entry = this.site(body.site);
     const sync = this.sharedAs(record, entry);
     const said: string[] = [];

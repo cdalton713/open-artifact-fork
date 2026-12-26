@@ -11,11 +11,18 @@
  * What both sides changed in a way that cannot be joined is a conflict. The artifact's sync then waits, with nothing
  * sent, until each conflict has an answer; the copy stays editable and other artifacts sync on.
  *
+ * A person who may edit an artifact someone else owns can have a local copy of it too ({@link ReplicaStatus.owner}). What
+ * only its owner may do (publish, share, rename there, work live) is done on the site. While the person may not edit it,
+ * changes come home and nothing is sent (`read_only`); once the site shows it to them no more, the copy is an artifact of
+ * this computer, with everything in it ({@link EndedCopy}).
+ *
  * The daemon answers these over its own API ({@link REPLICA_ROUTES}); `Artifact {action: "sync"}` and
  * `open-artifacts sync` give the same views.
  */
 
 import type { RemoteErrorCode } from './library.ts';
+import { ARTIFACT_ID } from './refs.ts';
+import type { ShareRole } from './type-server.ts';
 
 /** How this computer works with a published artifact. */
 export type ReplicaMode = 'live' | 'local';
@@ -54,9 +61,10 @@ export interface ReplicaConflict {
 /**
  * Where the copy stands: `synced` (nothing waits here, nothing newer is known there), `changed` (something here is not
  * on the site), `behind` (the site has something newer, nothing here waits), `syncing`, `conflict` (waits for answers),
- * `offline` (the site did not answer the last time), `signed_out` (sign in again), `failed` (any other refusal).
+ * `offline` (the site did not answer the last time), `signed_out` (sign in again), `failed` (any other refusal),
+ * `read_only` (someone else's artifact the person may not change now: what changes there comes, what is changed here stays).
  */
-export type ReplicaState = 'synced' | 'changed' | 'behind' | 'syncing' | 'conflict' | 'offline' | 'signed_out' | 'failed';
+export type ReplicaState = 'synced' | 'changed' | 'behind' | 'syncing' | 'conflict' | 'offline' | 'signed_out' | 'failed' | 'read_only';
 
 /**
  * Why an artifact stays `live`: its site is too old for local copies of its type (`site`: Docs and Sheets need
@@ -84,7 +92,12 @@ export interface ReplicaStatus {
   /** When both sides last matched, ISO; `null` before the first time. */
   syncedAt: string | null;
   conflicts: ReplicaConflict[];
-  /** Why the last sync failed, in English, with its code; `null` when it did not. */
+  /** Someone else's artifact: whose it is, and what the person may do with it on its site. Absent for the person's own. */
+  owner?: { name: string };
+  role?: ShareRole;
+  /** `read_only`: the site does not let the person download it either, so nothing comes from there. */
+  noDownload?: true;
+  /** Why the last sync failed, in English, with its code; `null` when it did not. `not_editor`: `read_only`, no failure. */
   error: { code: RemoteErrorCode; message: string } | null;
   /** `sharing.sync`: whether syncs start by themselves. */
   policy: 'auto' | 'manual';
@@ -99,6 +112,25 @@ export interface ReplicaSyncResult {
   merged: string[];
   /** Comments and requests the site had for the artifact's agent, handed over. */
   delivered: number;
+  /** Someone else's artifact: files changed here that the site lets only its owner change. They stay on this computer. */
+  stays?: string[];
+  /** The site does not show the person the artifact any more: this sync made the copy an artifact of this computer. */
+  ended?: EndedCopy;
+}
+
+/**
+ * A copy of an artifact someone else owns that is one no more: they took the person's access away, or deleted it.
+ * Everything in the folder is as it was. Its site cannot tell the two apart for the person, so nobody claims to know.
+ */
+export interface EndedCopy {
+  title: string;
+  /** Whose it is, as the site named them last. */
+  owner: string;
+  siteName: string;
+  /** Its address there. */
+  url: string;
+  /** When the copy ended, ISO. */
+  at: string;
 }
 
 /** An answer to a conflict, or to many at once. */
@@ -139,9 +171,32 @@ export const REPLICA_ROUTES = {
    * side. 404 `not_found` when that conflict is gone or that side has no file.
    */
   version: 'artifacts.sync.version',
-  /** `POST {link}` → `{id, url, created}`: a copy here of one of the person's own artifacts on a connected site. */
+  /**
+   * `POST {link}` → {@link ReplicaPulled}: a copy here of an artifact on a connected site, by its address there. One of the
+   * person's own, or one they may edit, becomes a copy that syncs; one they may only see or comment on, an artifact of this
+   * computer that has no link to the site.
+   */
   pull: 'artifacts.pull',
+  /** `POST {id}` → `{}`: the person has read that the copy ended ({@link EndedCopy}); no page says it again. */
+  ended: 'artifacts.sync.ended',
 } as const;
+
+/** What {@link REPLICA_ROUTES.pull} made. */
+export interface ReplicaPulled {
+  id: string;
+  /** `open-artifacts://artifact/<id>`, and its page here. */
+  url: string;
+  view_url: string;
+  /** `false`: the copy was here already. */
+  created: boolean;
+  /** An artifact of this computer with no link to the site; else a copy that syncs with it. */
+  unlinked?: true;
+  /** Someone else's: whose it is, and what the person may do with it there. */
+  owner?: { name: string };
+  role?: ShareRole;
+  /** What there is to know of the copy, in a sentence each. */
+  notes?: string[];
+}
 
 /** The daemon's event when a {@link ReplicaStatus} changed: `{type, id, status}` on the library's and the page's events. */
 export const REPLICA_EVENT = 'artifacts/sync';
@@ -149,3 +204,15 @@ export const REPLICA_EVENT = 'artifacts/sync';
 /** `sharing.syncEvery`: 0 is off; else minutes between checks of a site in the background. */
 export const SYNC_EVERY_MIN = 5;
 export const SYNC_EVERY_MAX = 1440;
+
+/** The site and the id an artifact's address on a site names (`https://<site>/a/<id>`), or `null`. */
+export function artifactAddress(link: unknown): { origin: string; id: string } | null {
+  let url: URL;
+  try {
+    url = new URL(String(link ?? '').trim());
+  } catch {
+    return null;
+  }
+  const id = /^\/a\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  return (url.protocol === 'https:' || url.protocol === 'http:') && id && ARTIFACT_ID.test(id) ? { origin: url.origin, id } : null;
+}

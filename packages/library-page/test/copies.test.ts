@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ArtifactView, ReplicaMode, ReplicaStatus } from '@openartifactsai/protocol';
 import type { CopyApi, PageApi } from '../src/api.ts';
-import { copyEventOf, copyMarkOf, each, everyChoices, isLocalCopy, linkOf, syncEnded } from '../src/copies.ts';
+import { copyEventOf, copyMarkOf, each, everyChoices, isLocalCopy, linkOf, ownerWords, syncEnded } from '../src/copies.ts';
 import { fallbackTranslate as t } from '../src/i18n.ts';
 import { pageView } from '../src/library/shape.ts';
 import { RouteError, type PageArtifact } from '../src/library/routes.ts';
@@ -86,6 +86,48 @@ describe('the end of a sync', () => {
   });
 });
 
+describe("a copy of somebody else's artifact", () => {
+  const theirs = (id: string, name = 'Ada'): PageArtifact =>
+    pageView({ id, title: id.toUpperCase(), type: 'docs', remote: { name: 'team', host: 'https://team.example', url: `https://team.example/a/${id}`, syncedAt: null, mode: 'local', owner: { name }, role: 'editor' } } as Partial<ArtifactView>, '');
+
+  it('says whose it is; the person’s own says nothing', () => {
+    assert.deepEqual(theirs('a').published, { site: 'team', url: 'https://team.example/a/a', mode: 'local', owner: 'Ada' });
+    assert.deepEqual([theirs('a'), theirs('a', ''), artifact('b', 'local'), artifact('c')].map((one) => ownerWords(one, t)), ['By Ada', 'Someone else’s', '', '']);
+  });
+
+  it('while it may not be edited: changes wait here, and nothing is wrong', () => {
+    const held = (changes: number) => status('a', { state: 'read_only', changes, owner: { name: 'Ada' }, role: 'viewer', error: { code: 'not_editor', message: 'x' } });
+    assert.equal(copyMarkOf(held(0), t), null);
+    assert.deepEqual(copyMarkOf(held(1), t), { kind: 'waiting', text: '1 change stays here: you can’t edit it on Team site now' });
+    assert.deepEqual(copyMarkOf(held(2), t), { kind: 'waiting', text: '2 changes stay here: you can’t edit it on Team site now' });
+    assert.deepEqual(syncEnded([{ title: 'Plan', status: held(0) }], t), { text: '“Plan” is synced.', kind: 'info' });
+    assert.deepEqual(syncEnded([{ title: 'Plan', status: held(2) }], t), { text: '“Plan” is synced. Your changes stay here: you can’t edit it on Team site now.', kind: 'info' });
+    assert.deepEqual(syncEnded([{ title: 'Plan', status: held(2) }, { title: 'Deck', status: status('b') }], t), { text: '2 local copies synced.', kind: 'info' });
+  });
+
+  it('that ended: the notice says so, with no error', () => {
+    const plan = { title: 'Plan', gone: 'Team site' };
+    assert.deepEqual(syncEnded([plan], t), { text: '“Plan” is no longer shared with you on Team site, or was deleted there. The copy stays here with everything in it, and does not sync any more.', kind: 'info' });
+    assert.match(syncEnded([plan, { title: 'Deck', status: status('b') }], t).text, /^Synced 1 of 2\. “Plan” is no longer shared with you on Team site/);
+    assert.match(syncEnded([plan, plan, { title: 'Deck', status: status('b') }], t).text, /^Synced 1 of 3\. 2 are no longer shared with you/);
+  });
+
+  it('that ended is an artifact of this computer on the page', async () => {
+    const list = [theirs('a')];
+    const ended = { title: 'A', owner: 'Ada', siteName: 'Team site', url: 'https://team.example/a/a', at: '2026-12-26T10:00:00.000Z' };
+    const store = createPageStore({
+      api: { list: async () => ({ artifacts: list, types: [] }), events: () => () => {}, copies: { status: async (id: string) => status(id), sync: async (id: string) => ({ status: status(id), sent: [], received: [], merged: [], delivered: 0, ended }) } } as unknown as PageApi,
+      host: {} as PageHost,
+      t,
+      eventDelayMs: 0,
+    });
+    await store.getState().reload();
+    await store.getState().syncCopies(list);
+    assert.deepEqual([store.getState().artifacts[0]?.published, store.getState().copies, store.getState().copyBusy], [undefined, {}, {}]);
+    assert.match(store.getState().toast?.message ?? '', /no longer shared with you on Team site/);
+  });
+});
+
 describe('each', () => {
   it('runs a few at a time and goes on past one that fails', async () => {
     let running = 0;
@@ -146,6 +188,29 @@ describe('the store', () => {
     await store.getState().reload();
     await settled();
     assert.deepEqual(reads, ['a', 'a']);
+  });
+
+  it('reads the list once more when something changed while it was read', async () => {
+    let tell: () => void = () => {};
+    const answers: ((list: { artifacts: PageArtifact[]; types: [] }) => void)[] = [];
+    const api = {
+      list: () => new Promise((resolve) => answers.push(resolve)),
+      events: (onEvent: typeof tell) => ((tell = onEvent), () => {}),
+    } as unknown as PageApi;
+    const store = createPageStore({ api, host: { away: () => false } as unknown as PageHost, t, eventDelayMs: 0 });
+    const names = () => store.getState().artifacts.map(({ id }) => id);
+    store.getState().watchEvents();
+    const first = store.getState().reload();
+    tell();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(answers.length, 1, 'one read at a time');
+    answers[0]!({ artifacts: [], types: [] });
+    await first;
+    await settled();
+    assert.equal(answers.length, 2);
+    answers[1]!({ artifacts: [artifact('a')], types: [] });
+    await settled();
+    assert.deepEqual(names(), ['a']);
   });
 
   it("follows the daemon's events without reading the list again, and an answer older than one is dropped", async () => {

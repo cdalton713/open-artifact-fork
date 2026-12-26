@@ -561,7 +561,8 @@ when its controller is released, another replaces it or the page reloads.
   - `Artifact`: `quickstart`, `list`, `publish`, `read`, `open`, `call`, `adopt`, `import`, `delete`, `share`. `import`
     (kind `write`, needs `create`) makes a local copy of an artifact shared to the web from its copy link
     (`packages/daemon/src/share-copy.ts`), or of a design canvas, a slide deck, a design system or a page shared on
-    claude.ai from its link (`packages/daemon/src/claude-artifact.ts`); `packages/daemon/src/import-link.ts` tells the two apart (see
+    claude.ai from its link (`packages/daemon/src/claude-artifact.ts`); `packages/daemon/src/import-link.ts` tells the two apart. An
+    artifact's address on a connected site makes a local copy that syncs, where the person may edit it (`replica/pull.ts`) (see
     [Sharing to the web](#sharing-to-the-web-webshare)). The hosted MCP (`packages/host`) answers it `unsupported`.
     `read {type_url}` returns a type's instructions (its `SKILL.md` body: the part every artifact needs), and
     `read {type_url, path: "reference/<file>"}` one of the reference files those instructions name, on the daemon
@@ -741,8 +742,16 @@ when its controller is released, another replaces it or the page reloads.
     `live` mode nothing of this runs: calls are forwarded to the site.
   - *Replica folder*: `<OPEN_ARTIFACTS_HOME>/replicas/<id>/` (700, files 600) keeps the contents both sides last agreed on
     (`base/<sha256>`) and the open conflicts and their answers (`state.json`). Unpublishing or deleting removes it.
+    `replicas/counts.json` counts, for each site, the syncs with changes, the ones with changes on both sides and the ones
+    that asked the person; `doctor` shows them (`local-copies`), nothing sends them.
+  - *HTML both sides changed* (a slide, a board, a page, a preview): `Plan.joinHtml` asks `mergeHtml(base, mine, site)`
+    (`replica/merge/html-join.ts`), which pairs each side's elements with the base's and joins attributes, style
+    properties, words, children, style rules and a board's script. It reads the result again (tags close, nothing is lost
+    or doubled, every name in use exists, joining once more changes nothing). `null` where anything is unclear, and the
+    file is a conflict as a whole: it may ask too often, never join wrongly.
   - *Conflicts*: nothing is sent and no working file is touched. The three versions are written to
-    `_agent/conflicts/<path>/{base,local,site}`, the owner's session is told once (and no more once they are settled), and the answers come back through
+    `_agent/conflicts/<path>/{base,local,site}`, the owner's session is told once
+    (and no more once they are settled), and the answers come back through
     `Artifact {action: "sync", answers}`, `open-artifacts sync --mine | --site | --both` or the page. The words for all of
     them are in `replica-text.ts`. A conflict inside a store has a `#` in its path
     (`doc/tabs/<tab>.json#<block>`, `sheet/edits.jsonl#<sheet>/<row>/<column>`): the whole file's versions are written
@@ -760,6 +769,25 @@ when its controller is released, another replaces it or the page reloads.
     `local` has `returnsToLocal` and goes back when nobody uses it (`OPEN_ARTIFACTS_LIVE_IDLE_MS`, 30 min). `shares.ts`
     syncs before it unpublishes or makes a snapshot of a share, and refuses while a conflict waits.
     `local-copies-*.test.ts` hold this part with a fake service.
+  - *Someone else's artifact* (`ArtifactRemote.owner` and `role`, absent for the person's own; always `local`):
+    `replica/pull.ts` makes the copy for role `editor` (`artifacts.pull`, and `artifacts.import` or `Artifact import`
+    with an artifact's address on a site, `artifactAddress`), and an artifact with no link for the others. Nothing is
+    asked of a site without `features.shared`. The site reads the role anew on each request, and `link.changes` and
+    `link.events` never name these artifacts: a copy asks `link.manifest?change=` when it is opened or synced, whose
+    answer has the role and the owner's name, and `same` in place of the files when the number is the one it has. What
+    may be sent is narrower than for an owner. `replica/editor-paths.ts` leaves out the paths a site refuses from an
+    editor (it agrees with the site's `host/src/node/editor-writes.ts`: change both together), a refusal that names a
+    path leaves that one out too (`stays` in the result), and `replica/own-comments.ts` builds the `comments.json` that
+    is sent from the site's and this person's own changes: new messages carry the name of the last `hello`, and nobody
+    else's words, reactions or names change. While the role is lower than `editor` the state is `read_only` (code
+    `not_editor`): changes come home, none go out. A 404 on a sync, while the site still says `features.shared`, ends
+    the copy: one store write takes `remote` away and sets `endedCopy`, which the Shell shows (`EndedCopyNotice.tsx`)
+    until `artifacts.sync.ended` says it was read; the sync's answer and the owner's session have it too. What only the
+    owner may do is refused by `ownersOnly` (`replica/mode.ts`) with the owner's name and the address on the site:
+    publish, unpublish, every share, shared folders, the site's name for it, a page's capabilities and `artifacts.data`;
+    so is `artifacts.sync.mode` to `live` (`unsupported`). The Share panel has one card then (`ShareTarget.owner`), with
+    no settings and no Stop. `replica-shared.test.ts`, `replica-own-comments.test.ts` and `local-copies-shared.test.ts`
+    hold it.
   - *The site's side* (`features.sync`): each artifact in the catalog has a change number from one counter of the site that
     only grows (`artifacts.seq`, migration 22). The counter is raised and the number written in one transaction, so whoever
     reads a number has every lower one too. Everything that may change an artifact's manifest or title gives a new number
@@ -1782,6 +1810,9 @@ when its controller is released, another replaces it or the page reloads.
   A `design` or `design-system` (`SCRIPTED_BASES`) runs its artboards' and previews' scripts in frames of the editor's
   origin, which take the editor's policy, so `type-server` serves every file of such an artifact with
   `restrictedEditorCsp(network)`, read from the same Type API at each mount.
+  This computer's copy of an artifact someone else owns has the same limits (`restriction.ts`: `by: 'person'`, no network, a
+  page's `COPIED_PAGE_CAPABILITIES`), set by the pull or by the sync that learns of the new owner. `artifacts.unrestrict`
+  refuses it while `remote.owner` is there. What an agent reads from it carries `SHARED_CONTENT_NOTICE`.
   The Shell says so above the page (`RestrictedNotice.tsx`, with **Lift restriction…** behind a `ConfirmDialog` for the
   local owner role) and so does the library card's More actions menu (`ArtifactTemplate.tsx` in library-page, which
   also names the template and offers **Save as template…**: `types.from` with `asTemplate`, only for an artifact of a
@@ -2634,7 +2665,7 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 | `light-launcher.ts` | The launcher of a light plugin, exported as `@openartifactsai/daemon/light-launcher` and bundled with each plugin's settings (`LightPlugin`: harness, credential patterns, the lines for its agent, its folder) into the skill's `scripts/open-artifacts.mjs` (`plugins/doubao/src/`, `plugins/minimax/src/`): it picks the highest runtime here at least the plugin's version, within the pin and the Harness API range, downloads exactly that version when there is none (never for `hook`, which then exits 0), runs it with the plugin's harness and `OPEN_ARTIFACTS_PLUGIN_DIR`, the credentials taken out, and answers `runtime-path`. |
 | `minimax-package.ts` | The rules MiniMax Code loads a local plugin by, read from its code (`miniMaxPluginProblems`, `MINIMAX_LIMITS`): its limits (1024 files, 2048 entries, 16 MiB a file, 64 MiB in all; no links), portable ASCII paths, its manifest `.minimax-plugin/plugin.json` and no root `plugin.json`, the MCP file's schema, the hooks (known events, `type: "command"`, an integer timeout of 1 to 10 seconds, no `args`/`shell`/`if`/`async`) and each skill's front matter; `MINIMAX_HOOK_VARIABLES`, the variables its hooks get. The build checks `dist/plugins/minimax/` and the skill's `vendor/agent-plugins/minimax/` with it. |
 | `doubao-package.ts` | The Doubao Work plugin as the ZIP a person uploads directly (`open-artifacts-doubao.zip` on GitHub Releases, without a wrapper folder): the light skill's SKILL.md (`doubaoSkillFile`: the body rendered for harness `doubao` with the command line `node "<skill>/scripts/open-artifacts.mjs"`, a section on the launcher, front matter of `name`, a `description` of at most 300 characters and `metadata` with `generated-by`), the checks of Doubao Work's rules (`doubaoZipProblems`) and the ZIP itself (`writeDoubaoZip`, the same bytes for the same folder). |
-| `doctor.ts`, `doctor-checks.ts`, `doctor-location.ts`, `doctor-remote.ts`, `doctor-conformance.ts` | `open-artifacts doctor`: setup checks (including `node-children`, how type servers run), where artifacts go (`home-workspace`, `artifacts-location`, `project-settings`, `settings-projects`, for `--workspace` or the current folder), remote-type probes, and with `--session` the conformance run of a running app. |
+| `doctor.ts`, `doctor-checks.ts`, `doctor-location.ts`, `doctor-sync.ts`, `doctor-remote.ts`, `doctor-conformance.ts` | `open-artifacts doctor`: setup checks (including `node-children`, how type servers run), where artifacts go (`home-workspace`, `artifacts-location`, `project-settings`, `settings-projects`, for `--workspace` or the current folder), what the syncs of local copies came to (`local-copies`), remote-type probes, and with `--session` the conformance run of a running app. |
 | `local-proxy.ts` | The type servers' names on the daemon's own port: `<label>.type.localhost` and `<id>.frame.localhost` on any port, from this computer only, before the daemon's other routes. A static type's page is served by the daemon (`staticEntry`); any other goes to the type's server, and only to a managed server whose ready line said `localNames` (`Servers.byLabel`, `Servers.named`, which starts one stopped when idle). Requests stream, a WebSocket is joined after the server's 101, hop-by-hop headers are dropped; `proxiedTarget` refuses the daemon's `/__open-artifacts` routes (raw, decoded, resolved), `//`, backslashes and control characters. `Servers.addressByName` gives such a server's pages `http://<label>.type.localhost:<daemon port>`, and `retargetLocalName` moves the browser-facing answers (`ShellBoot.page`, `open`, `preview`) to the port the request came in on, so a forward to another port works; an agent's `page_url` keeps the daemon's. `typeHostLabel` (`@openartifactsai/protocol/local-names`) is a type id when it is a DNS label, else `t-` and a hash. `OPEN_ARTIFACTS_EDITOR_ADDRESSES=ports` gives the servers' own ports instead. A type server's and the SDK's `/__open-artifacts` routes answer only a literal loopback Host. |
 | `servers.ts`, `node-children.ts` | Type servers: start, ready, restart on a type change, idle stop. A server whose command is `node` runs as a child process (the daemon's executable with `ELECTRON_RUN_AS_NODE=1`) or, when the daemon runs inside an Electron process (`process.type` set, as in a utility process, which an app with the `RunAsNode` fuse off uses), in a worker thread of the daemon; decided from how the daemon runs, nothing is started to find out. `OPEN_ARTIFACTS_NODE_CHILDREN=process\|threads` forces one; the choice is in `/__open-artifacts/health` as `nodeChildren`. |
 

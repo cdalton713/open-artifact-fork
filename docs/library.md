@@ -92,6 +92,13 @@ with the site. On the library page of your computer and in Desktop:
 - **A card's menu** has **Sync now** and **Work live** for a local copy, and **Work on a local copy** for one you work on
   live. **Only live** there means that the site needs an update first, as some do for Docs and Sheets.
 - **Copy link** copies the address on the site, which other people can open.
+- **Someone else's artifact** of which you keep a copy has its owner's name on the card (**By Ada**). Its menu has **Sync
+  now**, and **Open on** the site instead of **Work live**. While you may not edit it there, the cloud on the card says
+  how many changes stay here.
+- **To get such a copy**, paste the artifact's address on the site into **Import from link…**. If you may edit the
+  artifact there, the copy syncs with it; else it is an artifact of your own, and the dialog says so. On the site's own
+  library page, **Keep a copy on your computer** in the menu of an artifact you may edit copies that address
+  ([more](connecting-agents.md#an-artifact-someone-shared-with-you)).
 
 **Settings → Sharing** has when they sync: **Sync local copies by themselves**, and **Also check the sites** every so many
 minutes.

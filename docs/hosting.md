@@ -643,6 +643,36 @@ connected ([Connecting agents](connecting-agents.md)). On the site you see this 
 - On a Node host the data folder has a file `watched-artifacts.txt` while the host runs: the artifacts that were open,
   which it looks at again after a crash for changes it had not recorded yet. It needs no backup.
 
+### Copies of artifacts shared with a person
+
+Somebody who may open an artifact on the site can keep a copy of it on their computer too, whoever owns it
+(`link.hello` says `features.shared`). There is nothing to turn on. The site reads the person's role again on each
+request, so what the owner changes in the Share panel holds at the next one (a change of somebody's sign-in groups within
+10 seconds):
+
+| Role | What their computer can do |
+| --- | --- |
+| Viewer | Take what is new. Not while the owner has turned off **Viewers can download and export**: then the computer learns only which files changed. |
+| Commenter | Take what is new. |
+| Editor | Take what is new and send changes back. |
+| None any more, or the artifact is in the trash | Nothing. The site answers as it does for an artifact that does not exist. The copy stays on the computer. |
+
+An editor's computer can do no more than the editor can on the artifact's page:
+
+- It writes the artifact's contents and uploads. The artifact's record, its history, its sharing and files a page does
+  not write are refused.
+- In comments, other people's words, reactions and names stay as they are. The editor can write as themselves or as their
+  agent, react, resolve, open again, move and delete, as on the page.
+- Only the owner locks and unlocks a doc. While it is locked, no computer changes it.
+- In a page, the documents its `db` rules keep from editors stay the owner's.
+
+A request with one change of another kind is refused whole. What a page may do, sharing and unpublishing stay the owner's.
+
+The artifact's versions name the editor, or their agent with the editor's name behind it. The audit log has the write too
+(`link.files`, with the person's user id, the token of their computer and the first 50 paths). The owner's computers and open pages hear of the change as of an edit made on
+the page. It wakes nobody's agent, also when a comment in it names one: to ask the owner's agent, a person writes on
+the artifact's page.
+
 ## What clients see of your site
 
 A person adds your site in Open Artifacts by its address. Before they sign in, their computer asks the site what it

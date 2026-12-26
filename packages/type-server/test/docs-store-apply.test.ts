@@ -103,6 +103,14 @@ test('the site takes the joined doc: its open page hears of it and writes on, an
   assert.deepEqual(filesOf(home), joined.files);
 });
 
+test('the names of people a sync brings are known here at once, and a later writer does not lose them', () => {
+  const names = { ...page.people.all(), usr_bo: 'Bo' };
+  page.apply(new Map([['.people.json', Buffer.from(JSON.stringify(names))]]), { by: 'human', user: 'usr_bo', sess: 'sync-1' });
+  assert.equal(page.people.nameOf('usr_bo'), 'Bo');
+  page.people.remember('usr_cy', 'Cy');
+  assert.deepEqual(JSON.parse(readFileSync(join(site, 'doc', '.people.json'), 'utf8')), { ...names, usr_cy: 'Cy' });
+});
+
 test('what came is a version of its own on each side', async () => {
   await append(home, 'Written at home.');
   const before = page.history(tab).versions.length;

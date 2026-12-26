@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { LINK_API_PREFIX, STORE_ACTIONS } from '@openartifactsai/protocol';
 import { runStoreAction } from '../../type-server/src/store-sync.ts';
+import { AccessCache } from '../src/core/authz/access.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
 import { Router } from '../src/core/http.ts';
@@ -24,6 +25,7 @@ import { createArtifactFiles } from '../src/node/files.ts';
 import { createLinkPresence, nodeLinkServices } from '../src/node/link.ts';
 import { createRooms, type HostRooms } from '../src/node/rooms.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { EDITOR_PUSHES } from './editor-pushes.ts';
 import { b64, DOC, joined, pair, STORE_PUSHES, type PushHost, type PushSite } from './store-pushes.ts';
 
 const KEYS = ['s'.repeat(40)];
@@ -35,6 +37,9 @@ describe('a joined store pushed to a Node site', () => {
   let catalog: Catalog;
   let rooms: HostRooms;
   let ada: UserRecord;
+  let bob: UserRecord;
+  let bobsToken: string;
+  const reached = new Map<string, number>();
   let stop: () => void;
   let link: Router;
   let token: string;
@@ -75,9 +80,10 @@ describe('a joined store pushed to a Node site', () => {
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), Buffer.from(content, 'base64'));
     }
-    const page = new URL((await rooms.pageFor(row, { kind: 'user', id: ada.id, name: ada.name, siteRole: ada.siteRole }, 'owner')).pageUrl).pathname;
-    const api = async (route: string, body?: unknown): Promise<Response> =>
-      link.handle(new Request(`${config.appOrigin}${LINK_API_PREFIX}${route}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), { config, catalog, now: () => new Date(), log: (line) => void logged.push(line) });
+    const pageOf = async ({ id, name, siteRole }: UserRecord, role: 'owner' | 'editor'): Promise<string> => new URL((await rooms.pageFor(row, { kind: 'user', id, name, siteRole }, role)).pageUrl).pathname;
+    const page = await pageOf(ada, 'owner');
+    const api = async (route: string, body?: unknown, bearer = token): Promise<Response> =>
+      link.handle(new Request(`${config.appOrigin}${LINK_API_PREFIX}${route}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), { config, catalog, now: () => new Date(), log: (line) => void logged.push(line) });
     return {
       id: row.id,
       page: (route, body = {}) => call(row, route.startsWith('/') ? route : `${page}${route}`, body),
@@ -106,6 +112,23 @@ describe('a joined store pushed to a Node site', () => {
         return { title, change: change! };
       },
       touched: () => touched.filter(({ id }) => id === row.id),
+      bob: {
+        id: bob.id,
+        async share(role) {
+          if (role) await catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bob.id, role, createdBy: ada.id });
+          else await catalog.removeGrant(row.id, 'user', bob.id);
+        },
+        page: async (route, body = {}) => call(row, `${await pageOf(bob, 'editor')}${route}`, body),
+        async link(route, body) {
+          const answer = await api(route, { id: row.id, ...body }, bobsToken);
+          return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+        },
+        async manifest(query = '') {
+          const answer = await api(`manifest?id=${row.id}${query}`, undefined, bobsToken);
+          return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+        },
+      },
+      reached: () => reached.get(row.id) ?? 0,
     };
   };
 
@@ -128,13 +151,28 @@ describe('a joined store pushed to a Node site', () => {
     ada = await catalog.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
     const issued = await catalog.issueAgentToken({ userId: ada.id, label: 'Laptop', scopes: ['link'], accessTtlMs: 3600_000 });
     token = issued.accessToken;
+    bob = await catalog.createUser({ name: 'Bob', email: 'bob@example.com', emailVerified: true });
+    bobsToken = (await catalog.issueAgentToken({ userId: bob.id, label: 'Bob\'s laptop', scopes: ['link'], accessTtlMs: 3600_000 })).accessToken;
 
     const events = new HostEvents();
     events.on('artifact-touched', (payload) => void touched.push(payload));
     const presence = createLinkPresence({ onChange: () => undefined });
     rooms = await createRooms({ config, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: presence, changeWatch: { settleMs: 60, lookMs: 150 }, log: (line) => void logged.push(line) });
     route = dispatchByHost({ rooms, app: (_req, res) => res.writeHead(404).end('app') });
-    const services = nodeLinkServices({ rooms, catalog, events, presence, archive: async () => new Response(null, { status: 404 }), version: '0.0.0-test' });
+    // Every way from the Link routes to an artifact's folder or room.
+    const counted = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(from, name) {
+          const value = Reflect.get(from, name) as unknown;
+          if (typeof value === 'object' && value !== null) return counted(value);
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]) => {
+            if (typeof args[0] === 'string') reached.set(args[0], (reached.get(args[0]) ?? 0) + 1);
+            return (value as (...args: unknown[]) => unknown).apply(from, args);
+          };
+        },
+      });
+    const services = nodeLinkServices({ rooms: counted(rooms), access: new AccessCache(catalog, config), catalog, events, presence, archive: async () => new Response(null, { status: 404 }), version: '0.0.0-test' });
     ({ stop } = services);
     link = linkApiRoutes(new Router(), services);
     host = {
@@ -156,6 +194,7 @@ describe('a joined store pushed to a Node site', () => {
   });
 
   for (const { what, run } of STORE_PUSHES) it(what, () => run(host));
+  for (const { what, run } of EDITOR_PUSHES) it(`an editor: ${what}`, () => run(host));
 
   it('a write that fails once the doc is in place fails the request, and the computer sends the rest again', async () => {
     const both = await pair(host, DOC);

@@ -87,6 +87,11 @@ export type OpenArtifactsErrorCode =
   | 'invalid_store'
   | 'locked'
   /**
+   * `comments.json` in changes to an artifact somebody else owns (`hello.features.shared`) holds what the person cannot
+   * change there: another person's comment, or one in another's name. Nothing of the request was written.
+   */
+  | 'invalid_comments'
+  /**
    * A site offers what was asked on another plan of the person's account there (`SiteCaps.upgrade`): sharing live on
    * a site whose plan for this account has no live artifacts. `current` is `{ url }`, the site's page to upgrade on;
    * nothing was sent.
