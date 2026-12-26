@@ -738,8 +738,9 @@ document is [Site discovery](spec/site-discovery.md).
 - **It never runs a browser.** Pictures, PDFs and videos of an artifact are made on someone's own computer: people
   export in their own browser (a Docs PDF through the browser's print dialog), and an agent with a connected computer
   makes snapshots and exports there, from the working copy. An agent that only uses remote MCP gets a short-lived
-  read-only page address instead of a picture. In a chat app that shows MCP Apps, `ShowArtifact` puts such a page in
-  the conversation as a card ([Remote MCP](connecting-agents.md#remote-mcp)).
+  read-only page address instead of a picture (not of a page artifact or a type published to the site, which have none).
+  In a chat app that shows MCP Apps, `ShowArtifact` puts such a page in the conversation as a card
+  ([Remote MCP](connecting-agents.md#remote-mcp)).
 - **It never runs connectors.** A Data dashboard's live queries run on the owner's computer. When the owner publishes
   the dashboard and confirms that its data goes with it, the owner's computer runs the queries and puts the answers on
   the site, and the page there says "Data as of <time>, from <owner>'s computer". See

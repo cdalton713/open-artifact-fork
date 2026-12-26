@@ -126,6 +126,19 @@ describe('MCP and the types published to the site', () => {
     assert.match(String(read.third_party_notice), /publisher/);
   });
 
+  // Its address had never opened: these run on the frame engine, as a page does (#219).
+  it('has no snapshot address of one: not listed with the type, and refused', async () => {
+    const type = await host.tool(boToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/poll-kit' });
+    assert.deepEqual((type.actions as Array<{ name: string }>).map((a) => a.name), []);
+    const made = await host.tool(boToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/poll-kit', title: 'Dinner poll' });
+    const refused = await host.tool(boToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
+    assert.equal(refused.page_url, undefined);
+    assert.equal((refused.error as { code: string }).code, 'unsupported');
+    // Someone it is not shared with still learns nothing of it.
+    const hidden = await host.tool(adaToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
+    assert.equal((hidden.error as { code: string }).code, 'not_found');
+  });
+
   it('makes one of a link type by its id; a private one not its publisher\'s is unknown', async () => {
     const link = await host.tool(boToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/link-kit', title: 'L' });
     assert.equal(link.error, undefined, JSON.stringify(link.error));

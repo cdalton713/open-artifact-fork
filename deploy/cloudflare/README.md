@@ -684,7 +684,7 @@ first use.
   backup is D1's and each artifact's export.
 - The device sign-in's rate limit across isolates (above).
 - The rooms test Worker must never be deployed (below).
-- A snapshot address of a `page` artifact (refused with a 403, as on Node), and `page` artifacts at all with one zone for
+- A snapshot address of a `page` artifact (the MCP call is refused, as on Node), and `page` artifacts at all with one zone for
   both (`OA_CONTENT_SAME_SITE`).
 
 ## Deploy to Cloudflare button

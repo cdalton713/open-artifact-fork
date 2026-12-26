@@ -214,6 +214,44 @@ describe('remote MCP on a Node host, end to end', () => {
     assert.equal((bad.error as { code: string }).code, 'invalid_argument');
   });
 
+  // `snapshot` gave every type an address, and a page's answered 403 from the first request on (#219).
+  it('gives a snapshot address only where it opens: a board has one, a page is refused with what to do instead', async () => {
+    /** What a clean browser (no cookie) gets for an address of the site. */
+    const statusOf = (address: string): Promise<number> =>
+      new Promise((done, fail) => {
+        const target = new URL(address);
+        const req = request({ host: '127.0.0.1', port: Number(new URL(app).port), path: target.pathname, headers: { host: target.host } }, (res) => (res.resume(), done(res.statusCode ?? 0)));
+        req.on('error', fail);
+        req.end();
+      });
+    const make = async (type: string): Promise<{ url: string; actions: string[] }> => {
+      const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: `open-artifacts://type/${type}`, title: 'Look at me' }));
+      assert.ok(!created.error, JSON.stringify(created));
+      const read = textOf(await client.callTool('Artifact', { action: 'read', url: String(created.url) }));
+      return { url: String(created.url), actions: (read.actions as Array<{ name: string }>).map((a) => a.name) };
+    };
+    const snapshots = async (): Promise<number> => (await host.catalog.listAudit({})).filter((a) => a.action === 'mcp.snapshot_link').length;
+
+    const board = await make('whiteboard');
+    assert.ok(board.actions.includes('snapshot'), board.actions.join(','));
+    const snap = textOf(await client.callTool('Artifact', { action: 'call', url: board.url, name: 'snapshot' }));
+    assert.equal(await statusOf(String(snap.page_url)), 200);
+
+    const page = await make('page');
+    assert.ok(!page.actions.includes('snapshot'), `a page lists ${page.actions.join(',')}`);
+    const before = await snapshots();
+    // The second as the page type's own instructions write it: the reason comes before what is wrong with its arguments.
+    for (const args of [{}, { width: 400, height: 900, scheme: 'dark' }]) {
+      const refused = textOf(await client.callTool('Artifact', { action: 'call', url: page.url, name: 'snapshot', args }));
+      assert.equal(refused.page_url, undefined, 'no address that cannot open');
+      const error = refused.error as { code: string; message: string; fix?: string };
+      assert.equal(error.code, 'unsupported', JSON.stringify(refused));
+      assert.match(String(error.fix), new RegExp(`/a/${page.url.replace('open-artifacts://artifact/', '')}`), 'it names the address to give the person');
+      assert.doesNotMatch(String(error.fix), /name: "check"/, 'a page has no check');
+    }
+    assert.equal(await snapshots(), before, 'nothing was handed out, so nothing is audited');
+  });
+
   // A snapshot showed the page as it is now: edits made after an approval showed in the pictures of it (#191).
   it('serves a snapshot address of a version as that version left the files, and the live page as it is', async () => {
     const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Approved boards' }));

@@ -716,8 +716,8 @@ Object, next to its files and database.
   a configuration error naming it.
 - **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages. `link.hello` does not say
   `features.pages`, publishing a page is refused with `unsupported`, and a page host gets the 421 of a stray name.
-- **A snapshot address of a page is not supported**: the site refuses it (403), as the Node site does. Share the page
-  instead.
+- **A snapshot address of a page is not supported**: remote MCP does not list `snapshot` for one and refuses the call
+  (`unsupported`), as the Node site does. Share the page instead.
 - The frame's own scripts are kept as Worker assets at `/_open-artifacts/frame/<hash>/`, a new path each build. The
   object reads them from there once per isolate and serves them to the page itself, uncached, as the Node site does.
 - An open page holds a WebSocket to its object, which can sleep while the page is open and idle, like the object of any

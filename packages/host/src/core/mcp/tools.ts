@@ -163,7 +163,7 @@ export const REMOTE_NOTE = [
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
-  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (with args: {at: n}, of the page as version n left it). To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
+  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (with args: {at: n}, of the page as version n left it). To see your work, open it with your browser tool if you have one; if not, run check and read the files instead. A free page (type page) and an artifact of a type published to this site have no such address, whatever their instructions say of snapshot: read their files, and ask the person to look at view_url.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
   '- When creating an artifact, omit library_folder to use the default folder the person chose on this site, including its sharing. Use library_folder: "top" when they ask for the top level.',
   '- Library folders here are the site\'s. Artifact {action: "list", scope: "folders"} lists the person\'s, and Artifact {action: "move", url, library_folder} files one of their own artifacts in one (or "top"). A move into or out of a folder shared with others changes who can open the artifact: it is refused here, and the person does it with Move to on the site. You do not make, rename, delete or share folders here.',
@@ -573,9 +573,17 @@ export class HostTools {
     }
   }
 
-  /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}), which every type has. */
+  /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}) where one opens. */
   #actions(type: McpTypeInfo): McpTypeAction[] {
-    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), SNAPSHOT_LINK_ACTION];
+    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), ...(this.#opensForToken(type.id) ? [SNAPSHOT_LINK_ACTION] : [])];
+  }
+
+  /**
+   * Whether an artifact of the type opens for a snapshot token: the site's own editors do. A page, and a type published
+   * here, run on the frame engine, which takes no such token: an address of one would answer 403 from the start.
+   */
+  #opensForToken(type: string): boolean {
+    return type !== PAGE_TYPE_ID && this.#s.types.get(type) !== null;
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -1217,11 +1225,11 @@ export class HostTools {
 
   /**
    * The page a chat card frames: read-only, as this agent's `viewer`, under a card's snapshot token (`page-token.ts`).
-   * It goes to the card in `_meta`, not to the model. None for what has no editor of the site's own: a page, and a
-   * type published here. Audited as a snapshot address is (`mcp.snapshot_link`, `card`).
+   * It goes to the card in `_meta`, not to the model. None where such a token opens nothing ({@link #opensForToken}).
+   * Audited as a snapshot address is (`mcp.snapshot_link`, `card`).
    */
   async #cardPage(artifact: ArtifactRow): Promise<CardPage | null> {
-    if (artifact.type === PAGE_TYPE_ID || !this.#s.types.get(artifact.type)) return null;
+    if (!this.#opensForToken(artifact.type)) return null;
     const claims = cardTokenClaims({ ...(await this.#tokenFor(artifact)), ttlSeconds: this.#config.snapshotTtlSeconds });
     const url = await this.#pageAddress(artifact, claims);
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_link', detail: { via: 'mcp', card: true, expiresAt: new Date(claims.exp * 1000).toISOString() } });
@@ -1360,6 +1368,12 @@ export class HostTools {
     const effect = found?.effect ?? 'write';
     const { artifact } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
+      // Before its arguments: a page's own instructions name some (`scheme`) that only the action on a computer takes.
+      if (!this.#opensForToken(artifact.type)) {
+        throw httpError('unsupported', `${artifact.type === PAGE_TYPE_ID ? 'A page' : 'An artifact of this type'} has no snapshot address on a hosted server.`, {
+          fix: `To check it, read its files with Artifact {action: "read", url, path}, and give the person view_url (${this.#viewUrl(artifact.id)}) to look at it. A picture of it is made on a computer: Artifact call snapshot there, on the copy that computer has.`,
+        });
+      }
       const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
       if (problem) throw invalid(problem);
       return this.#snapshotLink(artifact, given);

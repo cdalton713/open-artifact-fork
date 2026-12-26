@@ -313,6 +313,11 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const changed = await call('Artifact', { action: 'publish', url: `open-artifacts://artifact/${id}`, capabilities: wanted });
     assert.ok(!changed.error, JSON.stringify(changed));
     assert.ok(await until(() => declared()?.downloads === true, 30000), `the MCP change did not reach the folder: ${local('.artifact.json')}\n${ctx.daemonLog.slice(-1500)}`);
+    // The object opens no page for a snapshot token, so the MCP hands out no address of one (#219).
+    const listed = (await call('Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` })).actions.map(a => a.name);
+    assert.ok(listed.includes('info') && !listed.includes('snapshot'), listed.join(','));
+    const shot = await call('Artifact', { action: 'call', url: `open-artifacts://artifact/${id}`, name: 'snapshot' });
+    assert.equal(shot.error?.code, 'unsupported', JSON.stringify(shot));
 
     // 13. An uploaded zip that is a page's marker and its index.html is a page.
     const folder = tmpDir('cf-page-upload');
