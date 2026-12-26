@@ -589,6 +589,36 @@ describe('page sockets on the hibernation API', { skip: POSIX_ROOM }, () => {
     assert.equal((await second.room.stats()).connections, 2);
   });
 
+  it('page artifacts: a snapshot address opened before the object slept works on while it lasts, and a wake after its time closes it', async () => {
+    offsetMs = 0;
+    const artifact = await catalog.createArtifact({ type: 'page', title: 'Look', ownerUser: ada.id });
+    const state = fakeState(artifact.id);
+    const first = instance(state, true);
+    await first.room.seed(artifact.id, { '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: {} }), 'index.html': '<!doctype html><title>Look</title>', 'app.js': '/* look */' });
+    const { token } = await catalog.issueAgentToken({ userId: ada.id, label: 'Look agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const principal = { kind: 'agent' as const, id: token.id, label: token.label, scopes: token.scopes, user: { kind: 'user' as const, id: ada.id, name: ada.name, siteRole: ada.siteRole } };
+    const path = `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: artifact.id, principal, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: now() }), KEYS))}/`;
+    const session = (await (await first.room.fetch(request(artifact.id, `${path}api/frame/session`))).json()) as { contentOrigin: string; ver: string };
+    const file = `${session.contentOrigin}/_f/${session.ver}/app.js`;
+    const read = (room: InstanceType<Rooms['ArtifactRoom']>) => room.fetch(new Request(file, { headers: { [rooms.ARTIFACT_HEADER]: artifact.id } }));
+    assert.equal((await read(first.room)).status, 200);
+    assert.equal((await first.room.fetch(request(artifact.id, `${path}api/frame/events?c=lookframe0001`, { headers: { ...upgrade, origin: core.contentOriginOf(config, artifact.id) } }))).headers.get('x-upgraded'), '1');
+    const socket = state.sockets.at(-1)!;
+
+    // Two minutes on, the object woke by a read of the page host: the open look placed it again.
+    offsetMs = 120_000;
+    const second = instance(state, true);
+    assert.equal((await read(second.room)).status, 200);
+    assert.equal(socket.closed, null);
+
+    // Past its five minutes. A page token's socket goes on after its token; a snapshot's does not.
+    offsetMs = 301_000;
+    const third = instance(state, true);
+    assert.equal((await read(third.room)).status, 403);
+    assert.deepEqual(socket.closed, { code: 4001, reason: 'access changed' });
+    offsetMs = 0;
+  });
+
   it('the backstop: a connection whose access went with no refresh is dropped on the next request after REVALIDATE_MS, before it hears the change', async () => {
     offsetMs = 0;
     const { artifact, state, first } = await slidesRoom('Backstop deck');

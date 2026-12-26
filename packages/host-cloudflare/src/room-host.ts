@@ -27,10 +27,11 @@
  *   the current values as known.
  * - `live` tells the hub once per instance that the room has event connections (dropped by `idle`).
  * - `pages` (when the site runs page artifacts): who a page artifact's request is, as the Node site's frame engine
- *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch, never a
- *   snapshot), or a page host's opaque part (`placeReader`: the principal it was made for, from the object's index or
- *   worked out for the owner and the user grants, with their live role and the live epoch); and the artifact a page's
- *   `embed` link names, as that principal may open it now (`embed`).
+ *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch), or a page
+ *   host's opaque part (`placeReader`: the principal it was made for, from the object's index or worked out for the
+ *   owner and the user grants, with their live role and the live epoch); a snapshot token opens both too, read only and
+ *   until it ends (`SnapshotPages`); and the artifact a page's `embed` link names, as that principal may open it now
+ *   (`embed`).
  */
 
 import type { TypeApiPresence, TypeApiWakeResult } from '@openartifactsai/protocol';
@@ -42,6 +43,7 @@ import {
   frameColorOf,
   frameLevelOf,
   framePeople,
+  isPageSnapshot,
   recoverPageReader,
   pageHostFits,
   pageHostMatches,
@@ -63,7 +65,10 @@ import {
   mayExport,
   refKey,
   type Plugins,
+  snapshotAccess,
   snapshotOf,
+  SnapshotPages,
+  snapshotViewer,
   verifyPageToken,
   type ArtifactRole,
   type ArtifactRow,
@@ -72,6 +77,7 @@ import {
   type HostConfig,
   type HostEventMap,
   type HostEventName,
+  type PageTokenClaims,
   type PrincipalRef,
 } from '@openartifactsai/host';
 import { isTypeName, manifestFiles, readArtifactTitle, TITLE_FROM, type HostedSystemSource, type TypeApiLike } from '@openartifactsai/type-server';
@@ -312,6 +318,13 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       artifact: found.artifact,
       principal: found.principal,
     });
+    /** The page hosts of snapshot addresses (`snapshot-pages.ts`), until they end: never in the object's index. */
+    const snapshots = new SnapshotPages(config.signingKeys);
+    const lookAt = (claims: PageTokenClaims, found: CachedAccess, ref: PrincipalRef, opaque: string): PlacedPage => ({
+      ...placed(found, ref, opaque),
+      viewer: snapshotViewer(claims),
+      until: claims.exp * 1000,
+    });
     return {
       types,
       policy,
@@ -330,13 +343,16 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       threadReceipts: (id, ids) => catalog.pageThreadReceipts(id, ids),
       async placeShell(id, token, use, index, placing) {
         const claims = await verifyPageToken(token, config.signingKeys);
-        // A snapshot token: no snapshot of a page here (as on Node).
-        if (!claims || claims.s === 1) return null;
-        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: placing?.at !== undefined ? new Date(placing.at) : now(), use }).ok) return null;
+        const snapshot = claims?.s === 1;
+        if (!claims || (snapshot && !isPageSnapshot(claims))) return null;
+        // A socket the object kept while it slept goes on after its page token ended; a snapshot's end is final.
+        const at = placing?.at !== undefined && !snapshot ? new Date(placing.at) : now();
+        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: at, use }).ok) return null;
         if (!pageHostFits(id, config)) throw Object.assign(new Error(`The artifact id ${id} is too long for a page host name.`), { code: 'unsupported', status: 400 });
         const ref: PrincipalRef = { kind: claims.k, id: claims.p };
         const found = await accessOf(id, ref, use === 'api');
         if (!found || found.epoch !== claims.ep) return null;
+        if (snapshot) return lookAt(claims, found, ref, await snapshots.open(claims, now()));
         const opaque = await pageHostOpaque(config.signingKeys, id, ref, found.epoch);
         index.set(opaque, ref);
         return placed(found, ref, opaque);
@@ -344,6 +360,12 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       async placeReader(id, host, index) {
         const named = pageHostOf(config, host);
         if (!named || named.id !== id) return null;
+        const claims = snapshots.held(id, named.opaque, now());
+        if (claims) {
+          const agent: PrincipalRef = { kind: claims.k, id: claims.p };
+          const access = await accessOf(id, agent);
+          return access && access.epoch === claims.ep ? lookAt(claims, access, agent, named.opaque) : null;
+        }
         const ref = index.get(named.opaque) ?? (await recoverPageReader(catalog, config, id, named.opaque));
         if (!ref) return null;
         const found = await accessOf(id, ref);
@@ -353,7 +375,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
         index.set(named.opaque, ref);
         return placed(found, ref, named.opaque);
       },
-      people: (access) => framePeople(catalog, config, access, now()),
+      people: (placed) => framePeople(catalog, config, placed.viewer.snapshot ? snapshotAccess(placed) : placed, now()),
       // The access cache itself, not this object's 2 s memo: a sharing change of another artifact never clears the memo.
       embed: (link, ref) => pageEmbedTarget(link, ref, appOrigin, (target, viewer) => access.role(target, viewer)),
     };

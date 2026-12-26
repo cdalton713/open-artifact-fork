@@ -31,7 +31,7 @@ import type { FrameMcpService } from './mcp-relay.ts';
 import type { TypeApi } from '../daemon.ts';
 import type { FrameEmbeds, FrameEnv, FrameFile, FrameMediaService, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
 import { FrameError, LINK_GUARD, staysInside } from './files.ts';
-import type { FrameEvent, FrameSession } from './wire.ts';
+import type { FrameEvent } from './wire.ts';
 
 /**
  * Where the browser scripts and the shell page are: `$OPEN_ARTIFACTS_FRAME_CLIENT_DIR`,
@@ -72,58 +72,8 @@ export interface FrameSiteContext extends SiteContext {
 
 /** A snapshot visit's inner shell: `/snapshot/<credential>/…` on the shell's origin. */
 const SNAPSHOT_PATH = /^\/snapshot\/([A-Za-z0-9_-]{32})(\/[^?]*)?(\?.*)?$/;
-/** The viewers of snapshot visits, by identity: the owner's level and name, but every write refused. */
-const snapshotViewers = new WeakSet<FrameViewer>();
 /** The requests (`IncomingMessage`) of a snapshot visit, with its viewer: what {@link localFrameEnv} answers for them. */
 const snapshotRequests = new WeakMap<object, FrameViewer>();
-/**
- * What a snapshot's viewer may call: reads only. Anything else is refused with the code a viewer who may not do it
- * gets ({@link snapshotRefusal}); a capability the page was not granted answers as it always does.
- */
-const SNAPSHOT_READS = new Set([
-  'db.get',
-  'db.query',
-  'artifact.metadata',
-  'artifact.search',
-  'artifact.sync',
-  'assets.list',
-  'user.me',
-  'user.profile',
-  'user.email',
-  'user.profiles',
-  'user.access',
-  'user.search',
-  'permissions.state',
-  'permissions.request',
-  'comments.list',
-  'comments.canSendToAgent',
-  'room.peers',
-  'room.canSendToAgentSession',
-]);
-const SNAPSHOT_REFUSED = 'This is a snapshot of the page: it only reads, and nothing is written.';
-
-/** Whether `viewer` is a snapshot visit's. */
-export function isSnapshotViewer(viewer: FrameViewer): boolean {
-  return snapshotViewers.has(viewer);
-}
-
-/**
- * The error a snapshot's viewer gets for `cap.method`: the one the contract gives a viewer who may not, and `snapshot`
- * for `embed` (its inner shell answers that itself before asking).
- */
-function snapshotRefusal(cap: string): FrameError {
-  if (cap === 'db') return new FrameError('invalid_argument', SNAPSHOT_REFUSED);
-  if (cap === 'embed') return new FrameError('snapshot', SNAPSHOT_REFUSED);
-  if (cap === 'artifact' || cap === 'assets') return new FrameError('not_writer', SNAPSHOT_REFUSED);
-  if (cap === 'comments') return new FrameError('forbidden', SNAPSHOT_REFUSED);
-  return new FrameError('not_permitted', SNAPSHOT_REFUSED);
-}
-
-/** A JSON answer of the inner shell's API. */
-function jsonReply(status: number, body: unknown): FrameReply {
-  const text = Buffer.from(JSON.stringify(body));
-  return { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, body: text };
-}
 
 /** The owner, as every request on this computer is. */
 export function localUser(): FrameViewer {
@@ -537,14 +487,12 @@ export class FrameSite extends FrameCore implements Site {
    * Starts a snapshot visit: a one-time credential (unguessable, this artifact's only) and the address of the inner
    * shell under it, `<shell origin>/snapshot/<credential>/`. Until `end()`, every request under that address is a
    * read-only viewer of its own (the owner's level and name, so the page draws as the person sees it): it reads, each
-   * write is refused, it is no peer of anyone, and its event stream says `hello` and nothing more. After `end()` the
-   * address is not this site's any more (404). The credential is never logged.
+   * write is refused, it is no peer of anyone, and its event stream says `hello` and nothing more
+   * ({@link FrameViewer.snapshot}, as the core treats it). After `end()` the address is not this site's any more (404). The credential is never logged.
    */
   beginSnapshot(): { url: string; end(): void } {
     const credential = randomBytes(24).toString('base64url');
-    const viewer: FrameViewer = { ...localUser() };
-    snapshotViewers.add(viewer);
-    this.visits.set(credential, viewer);
+    this.visits.set(credential, { ...localUser(), snapshot: true });
     return { url: `${this.shellOrigin}/snapshot/${credential}/`, end: () => void this.visits.delete(credential) };
   }
 
@@ -559,59 +507,13 @@ export class FrameSite extends FrameCore implements Site {
     return !!m && this.visits.has(m[1]!);
   }
 
-  /**
-   * A snapshot visit's viewer stays one when its inner shell asks view-only (`card=read`), for which the core answers
-   * with a copy of it ({@link FrameCore.viewerOf}).
-   */
-  override viewerOf(req: FrameRequest): FrameViewer {
-    const viewer = super.viewerOf(req);
-    if (req.peer && snapshotRequests.has(req.peer)) snapshotViewers.add(viewer);
-    return viewer;
-  }
-
-  /** The visit's own session: no comments UI or agent in the inner shell, and `snapshot` (it waits for no one). */
-  override session(viewer: FrameViewer, req?: FrameRequest): FrameSession {
-    const session = super.session(viewer, req);
-    if (!isSnapshotViewer(viewer)) return session;
-    return { ...session, snapshot: true, comments: { available: false, count: 0 }, agent: { available: false, name: null } };
-  }
-
-  /** A snapshot's viewer reads only: every other call is refused before the core runs it. */
-  override async capability(cap: string, method: string, a: Record<string, unknown>, client: string, viewer: FrameViewer, forShell = false, req?: FrameRequest): Promise<unknown> {
-    if (isSnapshotViewer(viewer) && !SNAPSHOT_READS.has(`${cap}.${method}`) && !this.stubs[cap] && this.grantsFor(viewer).includes(cap)) {
-      throw snapshotRefusal(cap);
-    }
-    return super.capability(cap, method, a, client, viewer, forShell, req);
-  }
-
-  /** A snapshot's visit draws the page as it is: it asks no model. */
-  protected override sampleDisabled(viewer: FrameViewer): boolean {
-    return isSnapshotViewer(viewer) || super.sampleDisabled(viewer);
-  }
-
-  /**
-   * The inner shell's own POSTs other than capability calls, for a snapshot's viewer: an upload, a title, the agent
-   * and its activity are answered here, as for a viewer who may not, and never reach the core (null: the core answers).
-   */
-  private snapshotShellReply(req: FrameRequest): FrameReply | null {
-    if (req.method !== 'POST') return null;
-    const name = new URL(req.url || '/', 'http://local').pathname.replace(/^\/api\/frame\//, '');
-    if (name === 'cap') return null;
-    if (name === 'upload') return jsonReply(200, { error: { code: 'not_granted', message: SNAPSHOT_REFUSED } });
-    if (name === 'title') return jsonReply(200, { applied: false });
-    if (name === 'activity') return jsonReply(200, { working: false, available: false });
-    if (name === 'agent') return jsonReply(403, { error: { code: 'forbidden', message: SNAPSHOT_REFUSED } });
-    return null;
-  }
-
   // ---- requests on the inner shell's origin (under Site.page) ------------------------------------------------------
 
   async handle(req: IncomingMessage, res: ServerResponse | StreamResponse): Promise<void> {
     // A snapshot visit: its credential must be live, and the path below it is the inner shell's as usual.
     const visit = SNAPSHOT_PATH.exec(req.url ?? '/');
-    let snapshot: FrameViewer | undefined;
     if (visit) {
-      snapshot = this.visits.get(visit[1]!);
+      const snapshot = this.visits.get(visit[1]!);
       if (!snapshot) {
         req.resume?.();
         res.writeHead(404);
@@ -623,18 +525,16 @@ export class FrameSite extends FrameCore implements Site {
     }
     const plain = plainRequest(req);
     if (overSocket(res)) {
-      if (this.acceptsStream(plain)) return snapshot ? this.quietEvents(req, plain, res) : this.events(req, plain, res);
+      if (this.acceptsStream(plain)) return this.events(req, plain, res);
       res.writeHead(404);
       res.end();
       return;
     }
-    const refused = snapshot ? this.snapshotShellReply(plain) : null;
-    if (refused) return sendReply(req, res, refused);
     if (new URL(plain.url || '/', 'http://local').pathname === FRAME_SAMPLE_ROUTES.call) return this.sample(req, plain, res);
     if (new URL(plain.url || '/', 'http://local').pathname === FRAME_MCP_ROUTES.call) return this.sample(req, plain, res, true);
     if (new URL(plain.url || '/', 'http://local').pathname === FRAME_MEDIA_ROUTES.call) return this.sample(req, plain, res, 'media');
     const reply = await this.request(plain);
-    if ('events' in reply) return snapshot ? this.quietEvents(req, plain, res) : this.events(req, plain, res);
+    if ('events' in reply) return this.events(req, plain, res);
     sendReply(req, res, reply);
   }
 
@@ -663,28 +563,6 @@ export class FrameSite extends FrameCore implements Site {
       this.log(`sample: ${(error as Error)?.message ?? error}`);
     }
     if (!res.writableEnded && !res.destroyed) res.end();
-  }
-
-  /**
-   * A snapshot visit's event stream: `hello` (no peers), then nothing. It is not one of the core's connections, so no
-   * open view sees it among its peers, and nothing it would hear (a reload, a peer) changes the picture.
-   */
-  private quietEvents(req: IncomingMessage, plain: FrameRequest, res: ServerResponse | StreamResponse): void {
-    const client = String(new URL(plain.url || '/', 'http://local').searchParams.get('c') ?? '');
-    if (!FrameCore.validClient(client)) {
-      res.writeHead(400);
-      res.end();
-      return;
-    }
-    const sse = !overSocket(res);
-    if (sse) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-    else res.writeHead(200);
-    const hello: FrameEvent = { t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: [], count: 0 };
-    res.write(sse ? `data: ${JSON.stringify(hello)}\n\n` : JSON.stringify(hello));
-    const ping = sse ? setInterval(() => res.write(': ping\n\n'), 25_000) : null;
-    req.on('close', () => {
-      if (ping) clearInterval(ping);
-    });
   }
 
   /** The event stream of one inner shell: JSON objects, over a `baoyu-sse` WebSocket or as SSE. */

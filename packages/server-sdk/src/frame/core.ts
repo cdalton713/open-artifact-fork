@@ -51,6 +51,7 @@ import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, t
 import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
+import { snapshotRefusal, snapshotShellAnswer } from './snapshot-view.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
 import { MEDIA_BODY_MAX, MEDIA_STREAM_HEADERS, checkMediaBody, mediaErrorLine, mediaErrorReply, relayMedia } from './media-relay.ts';
@@ -146,6 +147,9 @@ export function pageDeclaration(root: string): Declaration {
   }
   return { key: 'page', capabilities: declaredCapabilities(isObject(marker) && isObject(marker.capabilities) ? marker.capabilities : null), monitoring: {} };
 }
+
+/** What a snapshot's documents tell search engines: its address is one agent's, for minutes. */
+const SNAPSHOT_ROBOTS = 'noindex, nofollow';
 
 /** What a page artifact shows before it has an index.html: a quiet empty page, which reloads once one is written. */
 const EMPTY_PAGE =
@@ -250,6 +254,8 @@ export class FrameCore {
   private typeVer: string;
   /** Open event connections, by viewer and client id. */
   private readonly clients = new Map<string, Client>();
+  /** How to end each snapshot's event connection ({@link FrameViewer.snapshot}): not one of the clients. */
+  private readonly looks = new Set<() => void>();
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
   /** Paths the page wrote, by the author the daemon records them under. */
   private readonly touchPaths = new Map<string, Set<string>>();
@@ -446,6 +452,8 @@ export class FrameCore {
     this.watcher = null;
     for (const c of this.clients.values()) c.end();
     this.clients.clear();
+    for (const end of this.looks) end();
+    this.looks.clear();
   }
 
   hasBlob(id: string): boolean {
@@ -678,6 +686,8 @@ export class FrameCore {
       if (p === FRAME_MEDIA_ROUTES.provenance && req.method === 'GET') return json(200, await this.mediaProvenance(String(url.searchParams.get('ref') ?? ''), viewer));
       if (p === FRAME_SITE_MEDIA_ROUTES.store && req.method === 'POST') return json(200, await this.siteMediaStore(req, url, viewer));
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
+      const refused = viewer.snapshot ? snapshotShellAnswer(name) : null;
+      if (refused) return json(refused.status, refused.body);
       if (name === 'upload') {
         const stale = this.gate('assets', numberOrUndefined(url.searchParams.get('gen')));
         if (stale) return json(200, stale);
@@ -869,10 +879,10 @@ export class FrameCore {
 
   /**
    * Whether `viewer` is granted `sample` but this view cannot use it (`capability_disabled`): the page's read-only
-   * token, and, in an adapter that has them, a snapshot's visit.
+   * token, and a snapshot, which draws the page as it is and asks no model.
    */
-  protected sampleDisabled(viewer: FrameViewer): boolean {
-    return !!viewer.readOnly;
+  private sampleDisabled(viewer: FrameViewer): boolean {
+    return !!viewer.readOnly || !!viewer.snapshot;
   }
 
   /** Why one view may not use `sample` at all, or null. */
@@ -1065,12 +1075,17 @@ export class FrameCore {
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
       canExport: viewer.level === 'owner' || viewer.canExport === true,
-      comments: { available: this.commentsOpenTo(viewer), count: viewer.canComment ? this.comments.openCount() : 0 },
-      agent: {
-        available: FrameCore.reachesAgent(viewer) && !!this.env.daemon?.available,
-        name: this.env.agentName ?? null,
-        ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
-      },
+      // A snapshot's inner shell waits for no one, and has no comments UI or agent.
+      ...(viewer.snapshot
+        ? { snapshot: true as const, comments: { available: false, count: 0 }, agent: { available: false, name: null } }
+        : {
+            comments: { available: this.commentsOpenTo(viewer), count: viewer.canComment ? this.comments.openCount() : 0 },
+            agent: {
+              available: FrameCore.reachesAgent(viewer) && !!this.env.daemon?.available,
+              name: this.env.agentName ?? null,
+              ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
+            },
+          }),
     };
   }
 
@@ -1102,11 +1117,20 @@ export class FrameCore {
    * Opens one inner shell's event connection (`client`, its own id), for the viewer of `req`: a connection of the same
    * viewer and id is ended first. `out` carries the events; the answer is to be called when the connection closes.
    * Throws `invalid_request` (400) for a client id that is not one ({@link FrameCore.validClient}).
+   *
+   * A snapshot's connection hears `hello` with no peers, then nothing: it is not one of the clients, so no open page
+   * sees it, and nothing it would hear (a reload, a peer) changes the picture.
    */
   connect(req: FrameRequest, client: string, out: { send(event: FrameEvent): void; end(): void }): () => void {
     if (!FrameCore.validClient(client)) throw new FrameError('invalid_request', 'Not a client id.', 400);
     const viewer = this.viewerOf(req);
     if (viewer.readOnly) throw new FrameError('forbidden', 'Not with this token.', 403);
+    if (viewer.snapshot) {
+      const end = (): void => out.end();
+      this.looks.add(end);
+      out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: [], count: 0 });
+      return () => void this.looks.delete(end);
+    }
     const key = `${viewer.id}\u0000${client}`;
     this.clients.get(key)?.end();
     const entry: Client = { id: client, viewer, send: out.send, presence: {}, end: out.end };
@@ -1214,6 +1238,8 @@ export class FrameCore {
     // The shell's own comment UI works on every page; a page's own calls need the declaration.
     const shellComments = forShell && cap === 'comments' && this.commentsOpenTo(viewer);
     if (!shellComments && !this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+    const refused = viewer.snapshot ? snapshotRefusal(cap, method) : null;
+    if (refused) throw refused;
     if (cap === 'sample') throw new FrameError('invalid_request', `sample calls are streamed: POST ${FRAME_SAMPLE_ROUTES.call}.`);
     if (cap === 'mcp') throw new FrameError('invalid_request', `mcp calls go through ${FRAME_MCP_ROUTES.call}.`);
     const path = (): string => String(a.path ?? '');
@@ -1890,6 +1916,7 @@ export class FrameCore {
         // No frame-ancestors: who framed it is checked when it is asked for (loadedByShell).
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
+        ...(reader.snapshot ? { 'X-Robots-Tag': SNAPSHOT_ROBOTS } : {}),
       },
       body: req.method === 'HEAD' ? null : body,
     };
@@ -1902,6 +1929,8 @@ export class FrameCore {
     }
     if (name === 'shell.html') {
       const { connectSrc, frameSrc } = this.originsOf(req);
+      // A site's snapshot address is for one window of its own: no page frames it, and no search engine keeps it.
+      const snapshot = !!this.viewerOf(req).snapshot;
       return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
         'Content-Security-Policy': [
           "default-src 'none'",
@@ -1915,7 +1944,9 @@ export class FrameCore {
           `frame-src ${frameSrc}`,
           "base-uri 'none'",
           "form-action 'none'",
+          ...(snapshot ? ["frame-ancestors 'none'"] : []),
         ].join('; '),
+        ...(snapshot ? { 'X-Robots-Tag': SNAPSHOT_ROBOTS } : {}),
         // The page frame sets its own `referrerpolicy="origin"`, so the page's origin still sees who framed it.
         'Referrer-Policy': 'no-referrer',
       });

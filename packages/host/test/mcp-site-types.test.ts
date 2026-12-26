@@ -46,6 +46,8 @@ describe('MCP and the types published to the site', () => {
         await create({ id: input.id, type: input.type, title: input.title });
       },
     };
+    // As both sites name one: the types they run as pages.
+    host.services.publishedType = (type) => (type === 'poll-kit' ? { name: 'Poll kit', description: 'Polls people answer.' } : null);
     await publish(ada, {}, 'site');
     await publish(ada, { id: 'secret-kit', uid: 'uid-secret', name: 'Secret kit' }, 'private');
     await publish(ada, { id: 'link-kit', uid: 'uid-link', name: 'Link kit' }, 'link');
@@ -126,14 +128,17 @@ describe('MCP and the types published to the site', () => {
     assert.match(String(read.third_party_notice), /publisher/);
   });
 
-  // Its address had never opened: these run on the frame engine, as a page does (#219).
-  it('has no snapshot address of one: not listed with the type, and refused', async () => {
+  // Its address had never opened: these run on the frame engine, as a page does, whatever their id (#219).
+  it('has a snapshot address of one, under the path the frame engine serves', async () => {
     const type = await host.tool(boToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/poll-kit' });
-    assert.deepEqual((type.actions as Array<{ name: string }>).map((a) => a.name), []);
+    assert.deepEqual((type.actions as Array<{ name: string }>).map((a) => a.name), ['snapshot']);
     const made = await host.tool(boToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/poll-kit', title: 'Dinner poll' });
-    const refused = await host.tool(boToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
-    assert.equal(refused.page_url, undefined);
-    assert.equal((refused.error as { code: string }).code, 'unsupported');
+    const look = await host.tool(boToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
+    assert.equal(look.error, undefined, JSON.stringify(look.error));
+    assert.match(new URL(String(look.page_url)).pathname, /^\/page\/v1\./);
+    // No card frames one (ShowArtifact): its card keeps to the Open button.
+    const card = await host.tool(boToken, 'ShowArtifact', { url: made.url });
+    assert.equal(card._meta, undefined);
     // Someone it is not shared with still learns nothing of it.
     const hidden = await host.tool(adaToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
     assert.equal((hidden.error as { code: string }).code, 'not_found');

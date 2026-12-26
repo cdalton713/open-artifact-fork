@@ -163,11 +163,17 @@ export const REMOTE_NOTE = [
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
-  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (with args: {at: n}, of the page as version n left it). To see your work, open it with your browser tool if you have one; if not, run check and read the files instead. A free page (type page) and an artifact of a type published to this site have no such address, whatever their instructions say of snapshot: read their files, and ask the person to look at view_url.`,
+  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (with args: {at: n}, of the page as version n left it, where the type keeps versions). To see your work, open it with your browser tool if you have one, and click, scroll or wait there: the address takes none of the arguments that do so on a computer. If you have no browser tool, run check where the type has it, and read the files instead.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
   '- When creating an artifact, omit library_folder to use the default folder the person chose on this site, including its sharing. Use library_folder: "top" when they ask for the top level.',
   '- Library folders here are the site\'s. Artifact {action: "list", scope: "folders"} lists the person\'s, and Artifact {action: "move", url, library_folder} files one of their own artifacts in one (or "top"). A move into or out of a folder shared with others changes who can open the artifact: it is refused here, and the person does it with Move to on the site. You do not make, rename, delete or share folders here.',
 ].join('\n');
+
+/** The window to open a `snapshot` address in. */
+const SNAPSHOT_WINDOW = {
+  width: { type: 'integer', description: 'Window width to open it at, 320 to 3840 pixels (default 1440).' },
+  height: { type: 'integer', description: 'Window height to open it at, 240 to 2160 pixels (default 900).' },
+};
 
 /**
  * `snapshot` here: not a PNG (the host runs no browser) but a page address for the agent's own browser tool. The same
@@ -180,9 +186,26 @@ export const SNAPSHOT_LINK_ACTION: McpTypeAction = {
   schema: {
     type: 'object',
     properties: {
-      width: { type: 'integer', description: 'Window width to open it at, 320 to 3840 pixels (default 1440).' },
-      height: { type: 'integer', description: 'Window height to open it at, 240 to 2160 pixels (default 900).' },
+      ...SNAPSHOT_WINDOW,
       at: { type: 'integer', description: 'A version number, as Artifact {action: "history"} lists them: the page as that version left it.' },
+    },
+    additionalProperties: false,
+  },
+};
+
+/**
+ * `snapshot` of a page (a free page, or an artifact of a type published to the site), which the frame engine runs: it
+ * keeps no versions, and draws light or dark as the window asks. What else the action takes on a computer (a click, a
+ * wait) the agent does in its own browser tool.
+ */
+const PAGE_SNAPSHOT_LINK_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  title: 'A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures)',
+  schema: {
+    type: 'object',
+    properties: {
+      ...SNAPSHOT_WINDOW,
+      scheme: { type: 'string', enum: ['light', 'dark'], description: 'The color scheme to open it with (prefers-color-scheme), where you want one of the two.' },
     },
     additionalProperties: false,
   },
@@ -573,17 +596,25 @@ export class HostTools {
     }
   }
 
-  /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}) where one opens. */
+  /** A type's actions here: its own, and `snapshot` as an address ({@link #snapshotAction}) where one opens. */
   #actions(type: McpTypeInfo): McpTypeAction[] {
-    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), ...(this.#opensForToken(type.id) ? [SNAPSHOT_LINK_ACTION] : [])];
+    const snapshot = this.#snapshotAction(type.id);
+    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), ...(snapshot ? [snapshot] : [])];
   }
 
   /**
-   * Whether an artifact of the type opens for a snapshot token: the site's own editors do. A page, and a type published
-   * here, run on the frame engine, which takes no such token: an address of one would answer 403 from the start.
+   * The first part of the path an artifact of the type opens under on its content host: its own type for the site's
+   * editors, `page` for what the frame engine runs (a free page, a type published here). Null: this site runs neither.
    */
-  #opensForToken(type: string): boolean {
-    return type !== PAGE_TYPE_ID && this.#s.types.get(type) !== null;
+  #pagePath(type: string): string | null {
+    if (this.#s.types.get(type)) return type;
+    return this.#s.publishedType?.(type) ? PAGE_TYPE_ID : null;
+  }
+
+  /** `snapshot` as an artifact of the type takes it here, or null where no address of one would open. */
+  #snapshotAction(type: string): McpTypeAction | null {
+    const path = this.#pagePath(type);
+    return path === null ? null : path === PAGE_TYPE_ID ? PAGE_SNAPSHOT_LINK_ACTION : SNAPSHOT_LINK_ACTION;
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -1225,11 +1256,11 @@ export class HostTools {
 
   /**
    * The page a chat card frames: read-only, as this agent's `viewer`, under a card's snapshot token (`page-token.ts`).
-   * It goes to the card in `_meta`, not to the model. None where such a token opens nothing ({@link #opensForToken}).
+   * It goes to the card in `_meta`, not to the model. The site's own editors have one; no card frames a page.
    * Audited as a snapshot address is (`mcp.snapshot_link`, `card`).
    */
   async #cardPage(artifact: ArtifactRow): Promise<CardPage | null> {
-    if (!this.#opensForToken(artifact.type)) return null;
+    if (artifact.type === PAGE_TYPE_ID || !this.#s.types.get(artifact.type)) return null;
     const claims = cardTokenClaims({ ...(await this.#tokenFor(artifact)), ttlSeconds: this.#config.snapshotTtlSeconds });
     const url = await this.#pageAddress(artifact, claims);
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_link', detail: { via: 'mcp', card: true, expiresAt: new Date(claims.exp * 1000).toISOString() } });
@@ -1244,7 +1275,7 @@ export class HostTools {
   /** The artifact's page under a token, on its content origin. */
   async #pageAddress(artifact: ArtifactRow, claims: PageTokenClaims): Promise<string> {
     const { config } = this.#ctx;
-    return new URL(`${artifact.type}/${encodeURIComponent(await signPageToken(claims, config.signingKeys))}/`, `${contentOriginOf(config, artifact.id)}/`).href;
+    return new URL(`${this.#pagePath(artifact.type) ?? artifact.type}/${encodeURIComponent(await signPageToken(claims, config.signingKeys))}/`, `${contentOriginOf(config, artifact.id)}/`).href;
   }
 
   async #share(args: ArtifactArgs): Promise<ToolCallResult> {
@@ -1368,14 +1399,17 @@ export class HostTools {
     const effect = found?.effect ?? 'write';
     const { artifact } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
-      // Before its arguments: a page's own instructions name some (`scheme`) that only the action on a computer takes.
-      if (!this.#opensForToken(artifact.type)) {
-        throw httpError('unsupported', `${artifact.type === PAGE_TYPE_ID ? 'A page' : 'An artifact of this type'} has no snapshot address on a hosted server.`, {
-          fix: `To check it, read its files with Artifact {action: "read", url, path}, and give the person view_url (${this.#viewUrl(artifact.id)}) to look at it. A picture of it is made on a computer: Artifact call snapshot there, on the copy that computer has.`,
+      const action = this.#snapshotAction(artifact.type);
+      if (!action) {
+        throw httpError('unsupported', `This site does not run the type ${artifact.type}, so an artifact of it has no page to look at here.`, {
+          fix: 'Read its files with Artifact {action: "read", url, path}.',
         });
       }
-      const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
-      if (problem) throw invalid(problem);
+      const page = action === PAGE_SNAPSHOT_LINK_ACTION;
+      if (page && given.at !== undefined) throw httpError('unsupported', 'A page keeps no version history.', { fix: 'Leave out at: the address shows the page as it is now.' });
+      const problem = checkArgs(name, action.schema, given);
+      // A page's own instructions name arguments of the picture a computer takes (a click, a wait): done in the browser here.
+      if (problem) throw invalid(problem, ...(page ? ['Here snapshot gives an address, not a picture: it takes width, height and scheme. Click, hover, scroll or wait in your browser tool, on the page the address opens.'] : []));
       return this.#snapshotLink(artifact, given);
     }
     if (LINK_REFUSED_ACTIONS.has(name)) {
@@ -1408,8 +1442,8 @@ export class HostTools {
   /**
    * `snapshot` on the host: a page address under a snapshot token (`page-token.ts`) for this agent, `viewer` whatever
    * the person may do, for {@link SNAPSHOT_TOKEN_TTL_SECONDS} (or the test setting): the page loads on its own, reads,
-   * and drops what it writes. Audited (`mcp.snapshot_link`). The size arguments are the local action's; an address
-   * cannot carry a window size, so they come back as the size to open it at.
+   * and drops what it writes. Audited (`mcp.snapshot_link`). The size arguments (and a page's `scheme`) are the local
+   * action's; an address cannot carry them, so they come back as the window to open it in.
    */
   async #snapshotLink(artifact: ArtifactRow, args: Record<string, unknown>): Promise<ToolCallResult> {
     const size = (value: unknown, min: number, max: number, fallback: number): number => {
@@ -1419,7 +1453,8 @@ export class HostTools {
     };
     const width = size(args.width, 320, 3840, 1440);
     const height = size(args.height, 240, 2160, 900);
-    const at = args.at;
+    const { at, scheme } = args;
+    const page = this.#pagePath(artifact.type) === PAGE_TYPE_ID;
     if (at !== undefined) {
       if (typeof at !== 'number' || !Number.isInteger(at) || at < 1) throw invalid('snapshot: at is a version number, as history lists them.', 'Artifact {action: "history", url} lists the versions.');
       // The version is kept (else not_found, with the versions kept), and the type keeps its versions here.
@@ -1438,10 +1473,11 @@ export class HostTools {
       expires_in: ttl,
       width,
       height,
+      ...(scheme !== undefined ? { scheme } : {}),
       ...(at !== undefined ? { version: at } : {}),
       read_only: true,
-      next: `Open page_url with your browser tool, in a window of ${width} × ${height}, to look at the artifact as a viewer sees it${at !== undefined ? `, as version ${at} left it (later changes do not show)` : ''}. If you have no browser tool, you cannot see it from here: run Artifact {action: "call", url, name: "check"} and read the files with Artifact {action: "read", url} instead.`,
-      note: `page_url is read-only (nothing you do on that page is saved, and nobody sees you there) and stops working at expires_at; call snapshot again for a new one. Do not give it to the person: give them view_url (${this.#viewUrl(artifact.id)}).`,
+      next: `Open page_url with your browser tool, in a window of ${width} × ${height}${scheme !== undefined ? ` set to prefer the ${String(scheme)} color scheme` : ''}, to look at the ${page ? 'page' : 'artifact'} as a viewer sees it${at !== undefined ? `, as version ${at} left it (later changes do not show)` : ''}. If you have no browser tool, you cannot see it from here: ${page ? '' : 'run Artifact {action: "call", url, name: "check"} and '}read the files with Artifact {action: "read", url} instead.`,
+      note: `page_url is read-only (nothing you do on that page is saved, and nobody sees you there${page ? '; what the page asks of a model, a connector or an agent is refused' : ''}) and stops working at expires_at; call snapshot again for a new one. Do not give it to the person: give them view_url (${this.#viewUrl(artifact.id)}).`,
     };
   }
 

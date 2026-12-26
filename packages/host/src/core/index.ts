@@ -6,6 +6,7 @@
  * - `crypto.ts`: random ids and tokens, SHA-256, HMAC with key rotation, AES-GCM for small strings (WebCrypto).
  * - `page-token.ts`: signed page tokens and content host names.
  * - `page-host.ts`: a page artifact's page hosts (`<idlabel>--<opaque>`), for both sites' frame engines.
+ * - `snapshot-pages.ts`: a page's snapshot addresses (an agent's look): their viewer, and page hosts that end with them.
  * - `frame-people.ts`: a page's named members and the recovery of a missing page host index entry.
  * - `page-embeds.ts`: the artifact a page's `embed` link names, as its viewer may open it (both sites' frame engines).
  * - `config.ts`: the configuration from environment variables.
@@ -27,6 +28,7 @@ export * from './http.ts';
 export * from './crypto.ts';
 export * from './page-token.ts';
 export * from './page-host.ts';
+export * from './snapshot-pages.ts';
 export * from './frame-people.ts';
 export * from './page-embeds.ts';
 export * from './config.ts';

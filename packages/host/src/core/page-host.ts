@@ -21,6 +21,9 @@
  *   reloads, sharing changes and restarts), and revoked when the epoch moves (a new HMAC) or the principal loses
  *   access (the site checks the live role on every request, as it does for page tokens).
  *
+ * A snapshot address (an agent's look at the page, minutes long) gets a page host of its own, which ends with it
+ * ({@link snapshotPageOpaque}, `snapshot-pages.ts`).
+ *
  * Pure (Web Crypto only), so the Cloudflare host can use it as the Node host does.
  */
 
@@ -105,9 +108,22 @@ function opaqueInput(artifactId: string, principal: PageHostPrincipal, epoch: nu
  * the one given: a lookup tries each key, so a rotation keeps working while the old key is listed).
  */
 export async function pageHostOpaque(keys: readonly string[], artifactId: string, principal: PageHostPrincipal, epoch: number): Promise<string> {
-  const mac = base64urlDecode(await hmacSign(opaqueInput(artifactId, principal, epoch), keys));
+  return opaqueOf(opaqueInput(artifactId, principal, epoch), keys);
+}
+
+async function opaqueOf(input: string, keys: readonly string[]): Promise<string> {
+  const mac = base64urlDecode(await hmacSign(input, keys));
   if (!mac) throw new Error('HMAC failed');
   return base32(mac, PAGE_HOST_OPAQUE_LENGTH);
+}
+
+/**
+ * The opaque part of a snapshot address's page host: as {@link pageHostOpaque}, but over the address's end too (`exp`,
+ * unix seconds) and under a tag of its own, so it is never a principal's lasting page host, and never another
+ * address's. Nothing can work out from it when it ends: who made it keeps that (`SnapshotPages`).
+ */
+export async function snapshotPageOpaque(keys: readonly string[], artifactId: string, principal: PageHostPrincipal, epoch: number, exp: number): Promise<string> {
+  return opaqueOf(`open-artifacts.snapshot-page-host.v1\n${artifactId}\n${principal.kind}\n${principal.id}\n${epoch}\n${exp}`, keys);
 }
 
 /** Whether `opaque` is the principal's for this artifact and epoch under any of the keys (constant time per key). */

@@ -200,10 +200,13 @@ type Any = any;
       backoff = 500;
     };
     ws.onclose = () => {
+      const had = connected;
       if (connected) {
         connected = false;
         toPage({ __frame_room_ev: true, kind: 'connection', connected: false });
       }
+      // A snapshot has heard all it will hear; a site ends the stream when its address does, for good.
+      if (had && session?.snapshot) return;
       setTimeout(openStream, backoff);
       backoff = Math.min(backoff * 2, 10_000);
     };

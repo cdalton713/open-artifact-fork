@@ -46,6 +46,11 @@ export interface FrameViewer {
    * files and the type's, nothing else. The core refuses it on every route of the inner shell's origin.
    */
   readOnly?: boolean;
+  /**
+   * An agent's look at the page (the `snapshot` action's visit, a site's snapshot address), whatever {@link level} says:
+   * it reads, every write is refused, no model or agent is asked, and nobody sees it among the peers (snapshot-view.ts).
+   */
+  snapshot?: boolean;
 }
 
 /** Someone who can reach this artifact, as `user.profiles` / `user.search` may answer about them. */

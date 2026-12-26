@@ -13,6 +13,9 @@
  * The core's environment members are synchronous, so each request is placed first (here, async) and carried to the
  * core on `FrameRequest.peer`; `viewer`, `reader`, `admit` and `pageOrigin` only read it.
  *
+ * A snapshot token (an agent's look at the page, `core/snapshot-pages.ts`) opens both hosts too, read only and until it
+ * ends: its page host is one of its own, which ends with it, and so does its event stream.
+ *
  * Levels: owner → `owner`, editor → `admin`, commenter → `view` and may comment, viewer → `view`. A guest (a share
  * link's) or an anonymous visit is `guest: true`. The page withholds identity as a site must (`withholdIdentity`),
  * runs restricted (CSP + sandbox) under {@link pageCsp}, and no watcher runs: every write goes through the core, and
@@ -46,7 +49,8 @@ import { pageEmbedTarget } from '../core/page-embeds.ts';
 import { ConfigError } from '../core/config.ts';
 import { httpError } from '../core/http.ts';
 import { pageHostFits, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf } from '../core/page-host.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, verifyPageToken, type PageTokenUse } from '../core/page-token.ts';
+import { isPageSnapshot, snapshotAccess, snapshotViewer, SnapshotPages } from '../core/snapshot-pages.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, verifyPageToken, type PageTokenClaims, type PageTokenUse } from '../core/page-token.ts';
 import type { ArtifactRow, HostConfig } from '../core/types.ts';
 import type { ArtifactFolders } from './artifact-folders.ts';
 import type { ChangeWatch } from './change-watch.ts';
@@ -148,7 +152,9 @@ interface Placed {
 const REF = Symbol('open-artifacts.frame.principal');
 const ACCESS = Symbol('open-artifacts.frame.access');
 const OPAQUE = Symbol('open-artifacts.frame.page-host');
-type SiteViewer = FrameViewer & { [REF]?: PrincipalRef; [ACCESS]?: CachedAccess; [OPAQUE]?: string };
+/** When a snapshot's viewer ends (ms). */
+const UNTIL = Symbol('open-artifacts.frame.until');
+type SiteViewer = FrameViewer & { [REF]?: PrincipalRef; [ACCESS]?: CachedAccess; [OPAQUE]?: string; [UNTIL]?: number };
 
 /** The viewer a principal's current access makes. */
 function viewerOf(access: CachedAccess, ref: PrincipalRef): SiteViewer {
@@ -170,6 +176,11 @@ function viewerOf(access: CachedAccess, ref: PrincipalRef): SiteViewer {
   viewer[REF] = ref;
   viewer[ACCESS] = access;
   return viewer;
+}
+
+/** The viewer of a snapshot address: `ref` and the access behind it are the agent's who asked, whose they stay. */
+function lookOf(claims: PageTokenClaims, access: CachedAccess, ref: PrincipalRef): SiteViewer {
+  return { ...snapshotViewer(claims), [REF]: ref, [ACCESS]: access, [UNTIL]: claims.exp * 1000 };
 }
 
 /** The principal a placed request is (its viewer's), or undefined when it was not placed. */
@@ -208,7 +219,7 @@ interface Room {
   env: FrameEnv;
   artifact: ArtifactRow;
   /** Open event connections: who, and how to end it. */
-  connections: Set<{ ref: PrincipalRef; role: ArtifactRole; end(): void }>;
+  connections: Set<{ ref: PrincipalRef; role: ArtifactRole; snapshot: boolean; end(): void }>;
   lastUsed: number;
   commentsTimer: NodeJS.Timeout | null;
   commentsBy: Set<string>;
@@ -227,7 +238,7 @@ export interface FrameEngine {
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>;
   /** Ends the connections whose holder's role moved or went (after a sharing change). */
   refresh(id: string): Promise<void>;
-  /** The principals with an event connection open now. */
+  /** The principals with an event connection open now (a snapshot's is nobody's). */
   connected(id: string): PrincipalRef[];
   /** The artifacts open here now. */
   openIds(): string[];
@@ -326,6 +337,8 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   /** Page hosts made, per artifact: opaque → principal (kept on disk too, so a restart keeps open pages working). */
   const index = new Map<string, Map<string, PrincipalRef>>();
   const indexDir = join(options.dataDir, 'page-hosts');
+  /** The page hosts of snapshot addresses, until they end: never in the index. */
+  const snapshots = new SnapshotPages(config.signingKeys);
 
   const loadIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
     let known = index.get(id);
@@ -398,7 +411,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       pageOrigin: (viewer) => pageOrigin(id, viewer),
       people: (viewer) => {
         const access = (viewer as SiteViewer)[ACCESS];
-        return access ? framePeople(catalog, config, access, now()) : [];
+        return access ? framePeople(catalog, config, viewer.snapshot ? snapshotAccess(access) : access, now()) : [];
       },
       withholdIdentity: true,
       admit: (req) => !!(req.peer as Placed | null)?.viewer,
@@ -484,11 +497,16 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     const id = artifactOfContentHost(config, req.headers.host);
     if (!id) return null;
     const claims = await verifyPageToken(token, config.signingKeys);
-    if (!claims || claims.s === 1) return null; // a snapshot token: no snapshot of a page here
+    if (!claims || (claims.s === 1 && !isPageSnapshot(claims))) return null;
     if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: now(), use }).ok) return null;
     const ref: PrincipalRef = { kind: claims.k, id: claims.p };
     const access = await accessOf(id, ref);
     if (!access || access.epoch !== claims.ep) return null;
+    if (claims.s === 1) {
+      const look = lookOf(claims, access, ref);
+      look[OPAQUE] = await snapshots.open(claims, now());
+      return { viewer: look, artifact: access.artifact };
+    }
     const viewer = viewerOf(access, ref);
     const opaque = await pageHostOpaque(config.signingKeys, id, ref, access.epoch);
     viewer[OPAQUE] = opaque;
@@ -500,6 +518,12 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const placeReader = async (host: string | undefined): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
     const named = pageHostOf(config, host);
     if (!named) return null;
+    const claims = snapshots.held(named.id, named.opaque, now());
+    if (claims) {
+      const agent: PrincipalRef = { kind: claims.k, id: claims.p };
+      const access = await accessOf(named.id, agent);
+      return access && access.epoch === claims.ep ? { viewer: lookOf(claims, access, agent), artifact: access.artifact } : null;
+    }
     const known = await loadIndex(named.id);
     const ref = known.get(named.opaque) ?? (await recoverPageReader(catalog, config, named.id, named.opaque));
     if (!ref) return null;
@@ -516,9 +540,14 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const useOf = (rest: string): PageTokenUse => (rest === '' || rest === '/' || rest === '/index.html' ? 'document' : rest === '/api/frame/events' ? 'socket' : 'api');
 
   const track = (room: Room, viewer: SiteViewer, end: () => void): (() => void) => {
-    const entry = { ref: viewer[REF]!, role: viewer[ACCESS]!.role, end };
+    const entry = { ref: viewer[REF]!, role: viewer[ACCESS]!.role, snapshot: viewer.snapshot === true, end };
     room.connections.add(entry);
+    // A snapshot address ends for good at its time, its open stream with it.
+    const until = viewer[UNTIL];
+    const timer = until === undefined ? null : setTimeout(end, Math.max(0, until - now().getTime()));
+    timer?.unref();
     return () => {
+      if (timer) clearTimeout(timer);
       room.connections.delete(entry);
       room.lastUsed = Date.now();
     };
@@ -618,7 +647,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     connected(id) {
       const room = rooms.get(id);
       const refs = new Map<string, PrincipalRef>();
-      for (const c of room?.connections ?? []) refs.set(refKey(c.ref), c.ref);
+      for (const c of room?.connections ?? []) if (!c.snapshot) refs.set(refKey(c.ref), c.ref);
       return [...refs.values()];
     },
 

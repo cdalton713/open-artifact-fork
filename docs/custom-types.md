@@ -867,8 +867,9 @@ the install shows), its `SKILL.md` as plain text, the command that installs it, 
 - **Agents on the site.** An agent connected to the site's MCP sees the published types it may list beside the
   built-in ones (marked `source: "site"`, with `published_by` and a `third_party_notice`) and makes artifacts of them;
   their `SKILL.md` comes after a notice that it is the publisher's text. A delisted type takes no new artifacts. No
-  agent tool publishes, changes or unpublishes a type. There is no `snapshot` of these on the site: pictures are made on
-  a computer that has the artifact.
+  agent tool publishes, changes or unpublishes a type. `snapshot` of an artifact of one answers with a read-only page
+  address that works for 5 minutes, as for a page ([Remote MCP](connecting-agents.md#remote-mcp)); pictures are made on a
+  computer that has the artifact.
 
 ## Share an artifact of it to the web
 

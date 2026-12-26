@@ -327,13 +327,16 @@ Cloudflare) on one more host name per person, under the same wildcard as the con
   epoch. It is never a page token and is never taken as one. It stays the same while the person keeps access, so the
   page keeps its origin (and what the browser stores for it) across reloads and restarts. It stops working when they
   lose access, and when everyone is signed out (a new epoch).
+- An agent's snapshot address of a page (`Artifact call snapshot` over [remote MCP](connecting-agents.md#remote-mcp))
+  gets a page host of its own, never the person's: it reads the same files and stops with the address, after 5 minutes.
 - **DNS** needs nothing new: the content origin's wildcard covers page hosts.
 - **Certificates: page artifacts need a wildcard certificate for the content domain** (`*.oa-content.example.net`).
   Every certificate a public authority issues is written to the Certificate Transparency logs, which anyone can
   search. A certificate made for one page host would publish that host's name, and with it that someone opened that
   page and when. So the on-demand ask endpoint (`/tls-ask`) refuses page hosts by default and only answers for the
   app host and content hosts. **`OA_PAGE_HOST_ON_DEMAND_TLS=true`** makes it also say yes to a page host while it
-  names someone with access; use it only where those logs are not a concern (a private authority, a test site). The
+  names someone with access; use it only where those logs are not a concern (a private authority, a test site). Each
+  snapshot address of a page then asks for a certificate of its own, which counts towards the authority's limits. The
   start-up line `tls-ask:` says which mode is on.
 - **`OA_PAGE_NETWORK`**: `self` (default), a page reaches only its own origin; `https`, it may also fetch any https
   origin, and `network.origins()` then answers `["https:"]`.
@@ -738,9 +741,8 @@ document is [Site discovery](spec/site-discovery.md).
 - **It never runs a browser.** Pictures, PDFs and videos of an artifact are made on someone's own computer: people
   export in their own browser (a Docs PDF through the browser's print dialog), and an agent with a connected computer
   makes snapshots and exports there, from the working copy. An agent that only uses remote MCP gets a short-lived
-  read-only page address instead of a picture (not of a page artifact or a type published to the site, which have none).
-  In a chat app that shows MCP Apps, `ShowArtifact` puts such a page in the conversation as a card
-  ([Remote MCP](connecting-agents.md#remote-mcp)).
+  read-only page address instead of a picture. In a chat app that shows MCP Apps, `ShowArtifact` puts such a page in
+  the conversation as a card ([Remote MCP](connecting-agents.md#remote-mcp)).
 - **It never runs connectors.** A Data dashboard's live queries run on the owner's computer. When the owner publishes
   the dashboard and confirms that its data goes with it, the owner's computer runs the queries and puts the answers on
   the site, and the page there says "Data as of <time>, from <owner>'s computer". See

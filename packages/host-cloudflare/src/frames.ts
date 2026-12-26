@@ -252,6 +252,8 @@ export interface PlacedPage extends CurrentAccess {
   ref: PrincipalRef;
   /** The viewer's page host's opaque part. */
   opaque: string;
+  /** When a snapshot address ends (ms): its open stream ends then. Absent for a person's page. */
+  until?: number;
 }
 
 /** The object's page hosts: what was made here, kept across evictions. */
@@ -277,7 +279,7 @@ export interface RoomPages {
   /** A page host's reader (the principal its opaque part was made for, with their live role), or null. */
   placeReader(artifactId: string, host: string | null, index: PageHostIndex): Promise<PlacedPage | null>;
   /** The people the viewer may see on this artifact. */
-  people(access: CurrentAccess): Promise<FramePerson[]>;
+  people(placed: PlacedPage): Promise<FramePerson[]>;
   /**
    * `embed`: the artifact a page's link names, as `viewer` may open it now (`@openartifactsai/host`'s
    * `pageEmbedTarget`), or null: the link names none here, the viewer has no access to it, or it is in the trash.
@@ -453,6 +455,8 @@ const PLAIN: FrameEnv['guard'] = Object.freeze({
 interface Connection {
   ref: PrincipalRef;
   role: ArtifactRole;
+  /** An agent's look through a snapshot address: nobody is told of it. */
+  snapshot: boolean;
   end(): void;
 }
 
@@ -684,10 +688,13 @@ export class RoomFrames {
 
   /** Counts a connection until it ends; `end` is how a refresh ends it. */
   #track(placed: PlacedPage, end: () => void): () => void {
-    const entry: Connection = { ref: placed.ref, role: placed.role, end };
+    const entry: Connection = { ref: placed.ref, role: placed.role, snapshot: placed.viewer.snapshot === true, end };
     this.#connections.add(entry);
     this.#settle();
+    // A snapshot address ends for good at its time, its open stream with it.
+    const timer = placed.until === undefined ? null : setTimeout(end, Math.max(0, placed.until - Date.now()));
     return () => {
+      if (timer) clearTimeout(timer);
       if (!this.#connections.delete(entry)) return;
       this.#settle();
     };
@@ -890,10 +897,10 @@ export class RoomFrames {
     }, COMMENTS_TOUCH_MS);
   }
 
-  /** The principals with an event connection open now (each once). */
+  /** The principals with an event connection open now (each once); a snapshot's is nobody's. */
   connected(): PrincipalRef[] {
     const refs = new Map<string, PrincipalRef>();
-    for (const c of this.#connections) refs.set(`${c.ref.kind}:${c.ref.id}`, c.ref);
+    for (const c of this.#connections) if (!c.snapshot) refs.set(`${c.ref.kind}:${c.ref.id}`, c.ref);
     return [...refs.values()];
   }
 

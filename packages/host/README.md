@@ -835,8 +835,10 @@ is made on someone's own computer:
 - **An agent with a linked daemon** uses the headless Chrome on its own computer, against the local working copy.
   This covers `snapshot`, every Docs `export` format (including PDF to a local path), and Motion `stills`, just as
   without a host. These are local, read-only actions and are never sent to the host.
-- **An agent that only uses the remote MCP endpoint** gets no pictures made on the server. It can check an artifact
-  with `check` and `summary`.
+- **An agent that only uses the remote MCP endpoint** gets no pictures made on the server. `snapshot` gives it a
+  read-only page address for 5 minutes instead, to open with its own browser (a `page` artifact and a published type
+  have one too, on a page host of its own that ends with the address: `src/core/snapshot-pages.ts`). It can also check
+  an artifact with `check` and `summary`, where the type has them.
 
 ## What else hosted mode leaves out
 

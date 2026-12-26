@@ -6,7 +6,8 @@
 // `ShowArtifact` answers the card a read-only page of the artifact, in `_meta`. The card shows it once the page says it has
 // drawn: the deck with its pager, the whiteboard as a picture that opens the artifact. An address that ran out is asked for
 // again; under a policy that keeps frames out the card is its title and buttons. An ordinary `snapshot` address stays out
-// of every frame.
+// of every frame. A page has one too: it opens in a browser signed in to nothing, light or dark as the window asks, and
+// writes nothing.
 //
 // Skipped (with the reason) with E2E_BROWSER=0, without Chrome, or before `npm run build`. OA_E2E_SHOTS=<folder> keeps pictures.
 import assert from 'node:assert/strict';
@@ -35,7 +36,7 @@ const inScript = value => JSON.stringify(value).replace(/</g, '\\u003c');
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
-  const built = ['dist/server/editors/slides/index.html', 'dist/server/editors/whiteboard/index.html', 'dist/server/support.js'];
+  const built = ['dist/daemon/frame-host/client/shell.html', 'dist/server/editors/slides/index.html', 'dist/server/editors/whiteboard/index.html', 'dist/server/support.js'];
   const missing = built.filter(f => !fs.existsSync(path.join(repoRoot, f)));
   return missing.length ? `the host's pages are not built (npm run build): no ${missing.join(', ')}` : false;
 }
@@ -239,5 +240,38 @@ describe('cloud host: the chat card of a remote MCP connection', { skip: skip() 
     };
     assert.equal(await framed(snapshot.page_url), false);
     assert.equal(await framed(ctx.shown.slides._meta[PAGE].url), true);
+  });
+
+  // The address answered 403 for every page (#219).
+  it('a page\'s snapshot address opens for the agent\'s own browser, drawn as asked, and writes nothing', T, async () => {
+    const artifact = args => ctx.mcp.tool('Artifact', args);
+    const made = await artifact({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Team poll', capabilities: { db: { rules: [{ path: 'votes', write: 'view' }] }, comments: true, user: true, artifact: true, sample: {} } });
+    const fixture = name => fs.readFileSync(path.join(repoRoot, 'e2e', 'fixtures', 'page-site', name), 'utf8');
+    const index = fixture('index.html').replace('</style>', '@media (prefers-color-scheme: dark) { body { background: rgb(20, 24, 32); color: rgb(230, 232, 238); } }</style>');
+    const wrote = await artifact({ action: 'publish', url: made.url, files: { 'index.html': index, 'logo.svg': fixture('logo.svg') } });
+    assert.ok(!wrote.error, JSON.stringify(wrote));
+    const vote = await ctx.mcp.tool('ArtifactData', { action: 'set', url: made.url, path: 'votes/ada', data: { choice: 'noodles' } });
+    assert.ok(!vote.error, JSON.stringify(vote));
+    const inPage = (page, expression) => page.evaluateAll(`/--[a-z2-7]{24}\\./.test(location.hostname) ? (${expression}) : undefined`).then(values => values.find(v => v !== undefined && v !== null), () => undefined);
+    for (const [scheme, background] of [['light', 'rgba(0, 0, 0, 0)'], ['dark', 'rgb(20, 24, 32)']]) {
+      const look = await artifact({ action: 'call', url: made.url, name: 'snapshot', args: { width: 900, height: 700, scheme } });
+      assert.ok(look.page_url, JSON.stringify(look));
+      const page = await ctx.browser.load(look.page_url, { ready: 'true', ignore: [/favicon\.ico/, /HTTP 40[134]/, /Failed to load resource/] });
+      try {
+        await page.colorScheme(scheme);
+        assert.ok(await until(async () => (await inPage(page, "document.querySelector('[data-vote=ada]')?.textContent")) === 'noodles', 20000), `it does not show the vote: ${JSON.stringify(await page.evaluateAll('location.href + " " + (document.body?.innerText ?? "").slice(0, 200)'))}`);
+        assert.equal(await inPage(page, 'getComputedStyle(document.body).backgroundColor'), background);
+        // The rules let every level vote; a look at the page still writes nothing.
+        assert.notEqual(await inPage(page, "pageTest.vote('look', 'soup')"), 'ok');
+        assert.equal(await inPage(page, "document.querySelector('[data-vote=look]')"), undefined);
+        // Nor does it ask a model: refused at once, with nobody's key around it to wait for.
+        assert.equal(await inPage(page, "window.openArtifacts.use('sample').then(sample => sample('hi')).then(() => 'answered', e => e?.code)"), 'capability_disabled');
+        await shots(page, `site-page-snapshot-${scheme}.png`);
+      } finally {
+        await page.close();
+      }
+    }
+    const kept = await ctx.mcp.tool('ArtifactData', { action: 'list', url: made.url, path: 'votes' });
+    assert.deepEqual(kept.docs?.map(doc => doc.id ?? doc.path), ['ada'], JSON.stringify(kept));
   });
 });

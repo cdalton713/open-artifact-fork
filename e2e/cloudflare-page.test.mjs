@@ -313,11 +313,25 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const changed = await call('Artifact', { action: 'publish', url: `open-artifacts://artifact/${id}`, capabilities: wanted });
     assert.ok(!changed.error, JSON.stringify(changed));
     assert.ok(await until(() => declared()?.downloads === true, 30000), `the MCP change did not reach the folder: ${local('.artifact.json')}\n${ctx.daemonLog.slice(-1500)}`);
-    // The object opens no page for a snapshot token, so the MCP hands out no address of one (#219).
+    // Its snapshot address opens in a browser that is signed in to nothing, and shows the page read only (#219).
     const listed = (await call('Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` })).actions.map(a => a.name);
-    assert.ok(listed.includes('info') && !listed.includes('snapshot'), listed.join(','));
-    const shot = await call('Artifact', { action: 'call', url: `open-artifacts://artifact/${id}`, name: 'snapshot' });
-    assert.equal(shot.error?.code, 'unsupported', JSON.stringify(shot));
+    assert.ok(listed.includes('info') && listed.includes('snapshot'), listed.join(','));
+    const shot = await call('Artifact', { action: 'call', url: `open-artifacts://artifact/${id}`, name: 'snapshot', args: { width: 900, height: 700, scheme: 'light' } });
+    assert.ok(shot.page_url, JSON.stringify(shot));
+    const stranger = await launch();
+    try {
+      const look = await stranger.load(shot.page_url, { ready: 'true', ignore: IGNORE });
+      assert.ok(await ready(look), `the snapshot address did not show the page: ${JSON.stringify(await look.evaluateAll('location.href + " " + (document.body?.innerText ?? "").slice(0, 200)'))}\n${wrangler()}`);
+      assert.ok(await until(async () => (await inPage(look, "document.querySelector('[data-vote=owner]')?.textContent")) === 'noodles', 20000), 'it shows the votes');
+      assert.deepEqual(JSON.parse(await inPage(look, "document.getElementById('me').textContent")), { owner: false, canEdit: false });
+      assert.notEqual(new URL(await inPage(look, 'location.href')).host, ownerHost, 'on a page host of its own');
+      // The db rules let every level vote; a look at the page still writes nothing.
+      assert.notEqual(await inPage(look, "pageTest.vote('look', 'soup')"), 'ok');
+      assert.equal(await inPage(look, 'pageTest.comments()'), false);
+      assert.equal(await inPage(page, "document.querySelector('[data-vote=look]')?.textContent"), undefined);
+    } finally {
+      await stranger.close();
+    }
 
     // 13. An uploaded zip that is a page's marker and its index.html is a page.
     const folder = tmpDir('cf-page-upload');

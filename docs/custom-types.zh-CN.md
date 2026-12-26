@@ -717,8 +717,9 @@ open-artifacts types unpublish trip-planner --remote work
   网站时，模板库会说明去哪里连接（「设置 → 分享」里的「添加站点」）。**设置 → 类型**里有一个去模板库的链接。
 - **网站上的 agent。** 连到网站 MCP 的 agent 会在内置类型旁边看到它能列出的已发布类型（标着 `source: "site"`，带
   `published_by` 和 `third_party_notice`），并能用它们做作品；它们的 `SKILL.md` 前面有一段说明，指出那是发布者写的
-  文字。已下架的类型不能再做新作品。agent 的工具都不能发布、修改或取消发布类型。站点上没有这些作品的 `snapshot`：图片在有这件
-  作品的电脑上生成。
+  文字。已下架的类型不能再做新作品。agent 的工具都不能发布、修改或取消发布类型。对这些作品调用
+  `snapshot`，得到的和页面一样，是一个 5 分钟内有效的只读页面地址
+  （[远程 MCP](connecting-agents.zh-CN.md#远程-mcp)）；图片在有这件作品的电脑上生成。
 
 ## 把它的作品分享到网上
 

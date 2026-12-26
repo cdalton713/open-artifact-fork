@@ -55,6 +55,8 @@ describe('remote MCP on a Node host, end to end', () => {
     const uiDir = join(dir, 'ui');
     await mkdir(join(uiDir, 'shell'), { recursive: true });
     await mkdir(join(uiDir, 'home'), { recursive: true });
+    await mkdir(join(uiDir, 'frame-host', 'client'), { recursive: true });
+    await writeFile(join(uiDir, 'frame-host', 'client', 'shell.html'), '<!doctype html><title>inner shell</title>');
     const port = await freePort();
     // The app answers only on its own host: the origin is the address the test's requests use.
     app = `http://127.0.0.1:${port}`;
@@ -215,12 +217,16 @@ describe('remote MCP on a Node host, end to end', () => {
   });
 
   // `snapshot` gave every type an address, and a page's answered 403 from the first request on (#219).
-  it('gives a snapshot address only where it opens: a board has one, a page is refused with what to do instead', async () => {
+  it('gives a board and a page a snapshot address that opens', async () => {
     /** What a clean browser (no cookie) gets for an address of the site. */
-    const statusOf = (address: string): Promise<number> =>
+    const get = (address: string): Promise<{ status: number; body: string }> =>
       new Promise((done, fail) => {
         const target = new URL(address);
-        const req = request({ host: '127.0.0.1', port: Number(new URL(app).port), path: target.pathname, headers: { host: target.host } }, (res) => (res.resume(), done(res.statusCode ?? 0)));
+        const req = request({ host: '127.0.0.1', port: Number(new URL(app).port), path: target.pathname, headers: { host: target.host } }, (res) => {
+          let body = '';
+          res.setEncoding('utf8').on('data', (text: string) => (body += text));
+          res.on('end', () => done({ status: res.statusCode ?? 0, body }));
+        });
         req.on('error', fail);
         req.end();
       });
@@ -235,21 +241,31 @@ describe('remote MCP on a Node host, end to end', () => {
     const board = await make('whiteboard');
     assert.ok(board.actions.includes('snapshot'), board.actions.join(','));
     const snap = textOf(await client.callTool('Artifact', { action: 'call', url: board.url, name: 'snapshot' }));
-    assert.equal(await statusOf(String(snap.page_url)), 200);
+    assert.equal((await get(String(snap.page_url))).status, 200);
 
     const page = await make('page');
-    assert.ok(!page.actions.includes('snapshot'), `a page lists ${page.actions.join(',')}`);
+    assert.ok(page.actions.includes('snapshot'), `a page lists ${page.actions.join(',')}`);
+    assert.ok(!textOf(await client.callTool('Artifact', { action: 'publish', url: page.url, files: { 'index.html': '<!doctype html><title>Look</title><p>As written</p>' } })).error);
     const before = await snapshots();
-    // The second as the page type's own instructions write it: the reason comes before what is wrong with its arguments.
-    for (const args of [{}, { width: 400, height: 900, scheme: 'dark' }]) {
-      const refused = textOf(await client.callTool('Artifact', { action: 'call', url: page.url, name: 'snapshot', args }));
-      assert.equal(refused.page_url, undefined, 'no address that cannot open');
-      const error = refused.error as { code: string; message: string; fix?: string };
-      assert.equal(error.code, 'unsupported', JSON.stringify(refused));
-      assert.match(String(error.fix), new RegExp(`/a/${page.url.replace('open-artifacts://artifact/', '')}`), 'it names the address to give the person');
-      assert.doesNotMatch(String(error.fix), /name: "check"/, 'a page has no check');
-    }
-    assert.equal(await snapshots(), before, 'nothing was handed out, so nothing is audited');
+    // As the page type's own instructions write the call.
+    const look = textOf(await client.callTool('Artifact', { action: 'call', url: page.url, name: 'snapshot', args: { width: 400, height: 900, scheme: 'dark' } }));
+    assert.ok(!look.error, JSON.stringify(look));
+    assert.deepEqual([look.width, look.height, look.scheme, look.read_only], [400, 900, 'dark', true]);
+    assert.match(String(look.next), /400 × 900.*dark/);
+    assert.doesNotMatch(String(look.next), /name: "check"/, 'a page has no check');
+    assert.equal(await snapshots(), before + 1);
+    const pageUrl = String(look.page_url);
+    assert.equal((await get(pageUrl)).status, 200);
+    const session = JSON.parse((await get(`${pageUrl}api/frame/session`)).body) as { snapshot?: boolean; contentOrigin: string; ver: string };
+    assert.equal(session.snapshot, true);
+    assert.match((await get(`${session.contentOrigin}/_f/${session.ver}/`)).body, /As written/);
+    // A page keeps no versions: said so, not shown as it is now.
+    const old = textOf(await client.callTool('Artifact', { action: 'call', url: page.url, name: 'snapshot', args: { at: 1 } }));
+    assert.equal((old.error as { code: string }).code, 'unsupported', JSON.stringify(old));
+    // What only the picture taken on a computer can do is refused, not left out in silence.
+    const click = textOf(await client.callTool('Artifact', { action: 'call', url: page.url, name: 'snapshot', args: { click: 'Send' } }));
+    assert.equal((click.error as { code: string }).code, 'invalid_argument', JSON.stringify(click));
+    assert.equal(await snapshots(), before + 1, 'nothing was handed out for those');
   });
 
   // A snapshot showed the page as it is now: edits made after an approval showed in the pictures of it (#191).

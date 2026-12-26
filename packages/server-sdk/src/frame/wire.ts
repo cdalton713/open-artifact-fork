@@ -83,8 +83,9 @@ export interface FrameSession {
   /** wakesIdle false: an idle agent is not woken; what is sent waits for its next turn. */
   agent: { available: boolean; name: string | null; wakesIdle?: boolean };
   /**
-   * The view of a `snapshot` on this computer (frame-host's headless Chrome): it reads only, shows no toast, and does
-   * not wait out the usual deadlines before it says what it shows is final. Absent: an ordinary view.
+   * An agent's look at the page (frame-host's headless Chrome on this computer, a site's snapshot address): it reads
+   * only, shows no toast, and does not wait out the usual deadlines before it says what it shows is final. Absent: an
+   * ordinary view.
    */
   snapshot?: boolean;
 }

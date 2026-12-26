@@ -8,7 +8,9 @@
  *   with the inner shell's subprotocol;
  * - each role's level; one page host per principal (a share link's guest too), kept in the object's index;
  * - what a page host's holder cannot do: call the API, read another artifact, keep reading after access went or the
- *   epoch moved; a snapshot token and the opaque part as a token open nothing;
+ *   epoch moved; the opaque part as a token opens nothing;
+ * - a snapshot address (an agent's look at the page): it reads and changes nothing, nobody sees it there, and the inner
+ *   shell and the page host both end with it;
  * - `embed`: another artifact of the site, of any type, as the principal of the call may open it now;
  * - the Worker's calls: actions, capabilities, writes handed to the open core, connections and refresh, stats, idle
  *   close, import by the marker, create, title, destroy (the index with it);
@@ -455,7 +457,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(answer.status, 200, answer.body);
   });
 
-  it('a page host cannot reach the API or another artifact; the opaque part and a snapshot token are no page token', async () => {
+  it('a page host cannot reach the API or another artifact; the opaque part and a chat card\'s token are no page token', async () => {
     const ownerPath = await shellPath(page, user(ada), 'owner');
     const { host, ver } = await pageHostFor(page, user(ada), 'owner');
     for (const path of [`${ownerPath}api/frame/session`, '/api/frame/session', ownerPath]) {
@@ -471,13 +473,79 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     // A page host sent to another artifact's object (a Worker mistake): refused, not served from that object.
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
     assert.equal((await at(page, contentHost(page.id), `/page/${opaque}/api/frame/session`)).status, 403);
-    const snap = await core.signPageToken(core.snapshotTokenClaims({ artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
-    assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(snap)}/api/frame/session`)).status, 403);
+    // No card frames a page, and a page keeps no versions to show.
+    const claims = { artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() };
+    for (const refused of [core.cardTokenClaims(claims), core.snapshotTokenClaims({ ...claims, at: 1 })]) {
+      const token = await core.signPageToken(refused, KEYS);
+      assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(token)}/api/frame/session`)).status, 403, JSON.stringify(refused));
+    }
     // Another artifact's token on this content host.
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(other, user(ada), 'owner')}api/frame/session`)).status, 403);
     // Someone with no access.
     const stranger = await catalog.createUser({ name: 'Zed' });
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(page, user(stranger), 'viewer')}api/frame/session`)).status, 403);
+  });
+
+  // Every address of a page answered 403, from its first request on (#219).
+  it('a snapshot address shows the page to an agent: it reads and writes nothing, nobody sees it, and both its hosts end with it', async () => {
+    let shown = await catalog.createArtifact({ type: 'page', title: 'Shown', ownerUser: ada.id });
+    await catalog.upsertGrant({ artifactId: shown.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    shown = (await catalog.getArtifact(shown.id))!;
+    const { room, ws, storage } = await objectOf(shown, {
+      ...pageFiles(shown, 'shown'),
+      '.artifact.json': JSON.stringify({ type: 'page', id: shown.id, capabilities: { db: true, comments: true, user: { scopes: ['profile', 'email'] } } }),
+      'db/votes/first.json': JSON.stringify({ meal: 'noodles' }),
+    });
+    const { token } = await catalog.issueAgentToken({ userId: ada.id, label: 'Look agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const agent: Principal = { kind: 'agent', id: token.id, label: token.label, scopes: token.scopes, user: user(ada) as Extract<Principal, { kind: 'user' }> };
+    const addressFor = async (ttlSeconds: number): Promise<string> =>
+      `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: shown.id, principal: agent, grantsVersion: shown.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ttlSeconds }), KEYS))}/`;
+    const lookAt = async (path: string): Promise<Record<string, any>> => {
+      const answer = await at(shown, contentHost(shown.id), `${path}api/frame/session`);
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body) as Record<string, any>;
+    };
+
+    const path = await addressFor(3);
+    const shell = await at(shown, contentHost(shown.id), path);
+    assert.equal(shell.status, 200, shell.body);
+    assert.match(shell.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    assert.equal(shell.headers.get('x-robots-tag'), 'noindex, nofollow');
+    const session = await lookAt(path);
+    assert.deepEqual([session.snapshot, session.me.isOwner, session.me.canEdit, session.me.email, session.comments.available, session.agent.available], [true, false, false, null, false, false]);
+    const host = new URL(session.contentOrigin as string).host;
+    assert.equal(core.pageHostOf(config, host)?.id, shown.id);
+    assert.notEqual(host, (await pageHostFor(shown, user(ada), 'owner')).host);
+    const file = `/_f/${session.ver}/app.js`;
+    assert.equal((await at(shown, host, file)).body, '/* shown */');
+
+    const cap = async (c: string, method: string, arg: unknown): Promise<any> =>
+      JSON.parse((await at(shown, contentHost(shown.id), `${path}api/frame/cap`, { 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ cap: c, method, args: [arg], client: 'snap-client-1', brokerGen: session.brokerGen }) })).body);
+    assert.deepEqual((await cap('db', 'get', { path: 'votes/first' })).result, { exists: true, data: { meal: 'noodles' } });
+    assert.equal((await cap('db', 'set', { path: 'votes/first', data: { meal: 'soup' } })).error?.code, 'invalid_argument');
+    assert.deepEqual((await cap('db', 'get', { path: 'votes/first' })).result.data, { meal: 'noodles' });
+    const people = (await cap('user', 'profiles', { ids: [ada.id, bob.id] })).result as Record<string, { id: string; email: string | null }>;
+    assert.deepEqual(Object.values(people).map((p) => [p.id, p.email]), [[ada.id, null]], 'the owner alone, as a guest is told');
+
+    const answer = await at(shown, contentHost(shown.id), `${path}api/frame/events?c=snap-client-2`, { upgrade: 'websocket', connection: 'Upgrade', origin: core.contentOriginOf(config, shown.id) });
+    assert.equal(answer.headers.get('x-upgraded'), '1', answer.body);
+    const socket = ws.made.at(-1)!;
+    await until(() => socket.sent.length > 0);
+    assert.deepEqual(JSON.parse(socket.sent[0]!).peers, []);
+    assert.deepEqual(room.connected(), [], 'the agent is not among who has it open');
+    // Its page host is in no lasting index: it ends with the address.
+    const rows = storage.db.prepare(`SELECT kind FROM ${frames.PAGE_HOSTS_TABLE}`).all() as Array<{ kind: string }>;
+    assert.deepEqual(rows.map((row) => row.kind), ['user']);
+
+    await until(() => socket.closed !== null, 6000);
+    await until(async () => (await at(shown, contentHost(shown.id), `${path}api/frame/session`)).status === 403);
+    assert.equal((await at(shown, host, file)).status, 403, 'the page host ended with the address');
+    const next = await lookAt(await addressFor(300));
+    assert.equal((await at(shown, new URL(next.contentOrigin as string).host, file)).status, 200);
+    assert.equal((await at(shown, host, file)).status, 403, 'a new address does not bring the old one back');
+    await catalog.revokeAgentToken(token.id);
+    await live.get(shown.id)!.host.refresh(room, shown.id);
+    assert.equal((await at(shown, new URL(next.contentOrigin as string).host, file)).status, 403, 'nor does it outlive the agent\'s access');
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {

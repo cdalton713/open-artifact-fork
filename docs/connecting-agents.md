@@ -801,8 +801,14 @@ example a "custom connector" or `mcp add --transport http`), see the app's docum
 
 What it can and cannot do: there is no picture made on the site. `Artifact {action: "call", name: "snapshot"}` answers
 with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself.
-`page` artifacts and types published to the site have no such address: `snapshot` is not among their actions, and a call
-is refused (`unsupported`) with what to do instead. An agent on a connected computer takes a picture of them there.
+The page there is read-only, whatever the person's role: nothing done on it is saved, nobody sees the agent there, and
+no other site can frame it.
+
+`page` artifacts and types published to the site have one too. Their `snapshot` takes `width`, `height` and `scheme`
+(`light` or `dark`), and answers them back as the window to open: clicks, scrolling and waiting the agent does in its own
+browser. The page shows as a viewer sees it, with only the owner named among its people, and what it asks of a model, a
+connector or an agent is refused. When the five minutes are over both of its hosts stop
+([Page artifacts](hosting.md#page-artifacts)); asking again gives a new address.
 
 In an app that shows MCP Apps, `ShowArtifact {url}` puts a card in the conversation with the artifact's page, **Open** and
 **Send comments** (a message asking the agent to read them). The page is read-only, whatever the person's role, and its
