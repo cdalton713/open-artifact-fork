@@ -51,7 +51,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from 'node:stream';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
+import { readWhole, WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 import { ARTIFACT_PICTURE_TIMEOUT_MS, DB_LIMITS, ROOM_MESSAGE_MAX_BYTES, canEdit, type AgentStatus, type FileListing, type HistoryAuthor, type Peer, type SystemCopyStatus, type Viewer } from '@openartifactsai/runtime/capabilities';
 import {
   API,
@@ -812,7 +812,7 @@ async function readArtifactMeta(root: string, files?: WorkspaceDirectory): Promi
 async function indexTitle(root: string, type: TypeName, files?: Pick<WorkspaceDirectory, 'resolve'>): Promise<string | undefined> {
   try {
     const path = join(root, contentDirOf(type), TYPES[type].marker);
-    const index = JSON.parse(await readFile(files?.resolve(path) ?? path, 'utf8')) as { title?: unknown; name?: unknown };
+    const index = JSON.parse((await readWhole(files?.resolve(path) ?? path)).toString('utf8')) as { title?: unknown; name?: unknown };
     const title = type === 'docs' ? index.name : index.title;
     return typeof title === 'string' && title.trim() ? title.trim() : undefined;
   } catch {

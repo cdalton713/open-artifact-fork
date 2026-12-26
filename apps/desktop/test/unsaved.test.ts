@@ -23,6 +23,7 @@ import { chmodSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -61,7 +62,7 @@ describe('unsaved work: closing a tab and quitting ask first', () => {
     assert.equal((await app.open(id)).ok, true);
     assert.ok(await until(async () => (await tab(id))?.status === 'ready', 30_000), js(await tab(id)));
     const view = await app.view(id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
     await sleep(500);
     return view;
   };

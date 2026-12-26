@@ -22,6 +22,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { APP, cleanEnv, closeHttpServer, daemonState, electronBinary, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -58,7 +59,7 @@ describe('navigation in a tab', () => {
     assert.ok(first.id && second.id, JSON.stringify({ first, second }));
     assert.equal((await app.open(first.id)).ok, true);
     view = await app.view(first.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     assert.ok(await until(async () => (await app.state()).tabs[0]?.status === 'ready', 15_000), 'the Shell never said it was ready');
   });
 
@@ -206,7 +207,7 @@ describe('navigation in a tab', () => {
     );
     assert.equal(await shellPath(), `/a/${first.id}`, 'the first tab stays on its artifact');
     const other = await app.view(second.id);
-    assert.ok(await other.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the second doc did not draw');
+    assert.ok(await waitForEditorPaint(other, inDocs, "!!document.querySelector('.doc-text p')"), 'the second doc did not draw');
     // Opening it again goes to its tab.
     assert.deepEqual(await app.open(first.id), { ok: true, id: first.id });
     assert.equal((await app.state()).current, first.id);

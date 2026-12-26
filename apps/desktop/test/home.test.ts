@@ -23,6 +23,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -117,7 +118,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await until(async () => (await state()).current === made.ferry.id, 15_000), js(await state()));
     assert.ok(await waitFor(`document.querySelector('[data-tab=${js(made.ferry.id)}]')?.getAttribute('aria-selected') === 'true'`));
     const view = await app.view(made.ferry.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     // The tab bar: the tab's title and its type's color; the sidebar row of the artifact is the current one.
     assert.equal(await run<string>(`document.querySelector('[data-tab=${js(made.ferry.id)}] [data-slot=tab-title]').textContent`), 'Ferry notes');
     assert.equal(await run<string | null>(`document.querySelector('[data-artifact=${js(made.ferry.id)}]').getAttribute('aria-current')`), 'page');
@@ -209,7 +210,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     made.crossing = await library(daemonState(profile), `artifact?id=${present(tab).id}`);
     assert.equal((await state()).current, present(tab).id);
     const view = await app.view(present(tab).id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     const placed = await view.inFrame<boolean>(
       inDocs,
       `(() => { const p = document.querySelector('.doc-text p'); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,

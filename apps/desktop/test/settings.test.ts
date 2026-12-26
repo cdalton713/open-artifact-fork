@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 180_000 };
@@ -65,7 +66,7 @@ describe('the look and the language in the artifact views', () => {
     const opened = await present(app).open(doc.id);
     assert.ok(opened.ok, js(opened));
     const view = await present(app).view(doc.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     return view;
   };
 

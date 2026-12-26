@@ -21,7 +21,7 @@ import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { focusFormulaBar } from './lib/editing.ts';
+import { focusFormulaBar, waitForEditorPaint } from './lib/editing.ts';
 import { closeHttpServer, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -137,7 +137,7 @@ describe('the menu bar', () => {
     doc = made.id;
     await ready(doc);
     const view = await app.view(doc);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     const rec = await record(doc);
     assert.equal(rec.type, 'docs');
     assert.equal(rec.owner, null);

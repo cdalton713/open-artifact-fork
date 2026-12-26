@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
 import { isShellOf, library } from './lib/app.ts';
 import { connectCdp, type Cdp } from './lib/cdp.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { APP, alive, cleanEnv, daemonState, freePort, leftovers, makeProfile, RUNTIME, sleep, stopDaemon, until } from './lib/env.ts';
 
 /**
@@ -82,7 +83,7 @@ const root = document.createElement('div'); document.body.append(root); createRo
     const docTarget = await connection.current!.waitTarget(isShellOf(doc.id));
     const docPage = await connection.current!.attach(docTarget.targetId);
     await docPage.send('Page.enable');
-    assert.ok(await docPage.waitInFrame((url) => /\/docs\/[0-9a-f]+\//.test(url), "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(docPage, (url) => /\/docs\/[0-9a-f]+\//.test(url), "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
     assert.ok(await page.waitFor(`desktop.state().then(s => s.tabs.find(t => t.id === ${JSON.stringify(doc.id)})?.saved === 'saved')`, 30_000), 'the doc did not report its initial saved state');
     await sleep(500);
     await page.evaluate(`desktop.test.saved(${JSON.stringify(doc.id)}, {state:'unsaved', leaveLosesWork:true})`);

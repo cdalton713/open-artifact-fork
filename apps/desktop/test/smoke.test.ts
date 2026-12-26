@@ -19,6 +19,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { alive, cleanEnv, daemonState, electronBinary, freePort, leftovers, makeProfile, RUNTIME, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -78,7 +79,7 @@ describe('the app, in test mode', () => {
     const opened = await app.open(made.id);
     assert.deepEqual(opened, { ok: true, id: made.id });
     view = await app.view(made.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     const state = await app.state();
     assert.equal(state.current, made.id);
     assert.equal(state.tabs.length, 1);

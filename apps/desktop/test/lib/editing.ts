@@ -39,8 +39,20 @@ export function treeText(dir: string) {
 const keyIn = (key: string) =>
   `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', code: '${key}', keyCode: ${key === 'Enter' ? 13 : 27}, bubbles: true, cancelable: true })), true`;
 
-/** Let an editor finish drawing in a hidden Windows view without waiting for a screenshot. */
+/**
+ * Let an editor finish drawing in a hidden Windows view without waiting for a screenshot. When it does not, the log says
+ * what the page showed instead.
+ */
 export async function waitForEditorPaint(view: Page, frame: FrameMatch, expression: string, timeoutMs?: number) {
+  const drawn = await paint(view, frame, expression, timeoutMs);
+  if (!drawn) {
+    const shown = `({ state: document.readyState, focus: document.hasFocus(), visible: document.visibilityState, text: document.body.innerText.slice(0, 400) })`;
+    console.log(`the editor did not draw: ${JSON.stringify(await view.inFrame<unknown>(frame, shown).catch(String))}`);
+  }
+  return drawn;
+}
+
+async function paint(view: Page, frame: FrameMatch, expression: string, timeoutMs?: number) {
   if (process.platform !== 'win32') return view.waitInFrame<boolean>(frame, expression, timeoutMs);
   await view.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   try {

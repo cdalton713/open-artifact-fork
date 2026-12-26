@@ -18,6 +18,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { alive, daemonState, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
 import { CARRIED, runtimeTarballOf, startRegistry } from './lib/registry.ts';
 
@@ -74,7 +75,7 @@ describe('runtime updates offered, downloaded and finished with a restart', () =
     // A tab stays open: the daemon is not idle, so it does not switch to a downloaded runtime by itself.
     assert.equal((await app.open(doc.id)).ok, true);
     const view = await app.view(doc.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     await app.chrome.evaluate<boolean>(`desktop.select('home')`);
   });
 

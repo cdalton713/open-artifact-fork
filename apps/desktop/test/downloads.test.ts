@@ -16,7 +16,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp } from './lib/app.ts';
-import { focusFormulaBar } from './lib/editing.ts';
+import { focusFormulaBar, waitForEditorPaint } from './lib/editing.ts';
 import { pickExport } from './lib/export-panel.ts';
 import { closeHttpServer, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
 
@@ -94,7 +94,7 @@ describe('downloads and exports', () => {
   it('a Docs export (Markdown) is saved there with no dialog, and the notice says so', T, async () => {
     const { view } = await make('docs');
     const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     await view.inFrame<boolean>(
       inDocs,
       `(() => { const p = document.querySelector('.doc-text p'); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return true; })()`,
