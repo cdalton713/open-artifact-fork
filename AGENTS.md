@@ -11,7 +11,7 @@ plain folders on disk.
 | Path | Role |
 | --- | --- |
 | `artifact-types/<type>/` | Self-contained type skills (`SKILL.md`, `reference/`, `artifact-type.json`, built `scripts/`). |
-| `skills/open-artifacts/` | Unified `/open-artifacts <type>` skill + vendored daemon. |
+| `skills/open-artifacts/` | Unified `/open-artifacts <type or template>` skill + vendored daemon. |
 | `packages/` | Core platform (`daemon`, `shell`, `protocol`, `runtime`, `type-server`, `server-sdk`, `live-store`, `host*`, `harness-kit`, `library-page`, `model-gateway`, `media-providers`: the only place vendor media calls live: speech, transcripts, pictures, music, sound effects, video), 8 type pairs (`<type>-core` + `<type>-editor`), shared UI/canvas/export kits, and `wasm-*` bindings. |
 | `crates/` | Rust crates compiled to WebAssembly (`packages/wasm-*/generated/` is committed). |
 | `plugins/` | Per-app agent plugins (`claude-code`, `codex`, `cursor`, `copilot`, `antigravity`, `grok`, `zcode`, `devin`, `workbuddy`, `kimi`, `dsh`, `pi`, `omp`, `opencode`, `hermes`, `chatgpt`, `trae`, `minimax`, a light plugin whose launcher runs the computer's runtime, `doubao`, a light skill uploaded as a ZIP, and `grok-bot`, a skill given to a Bot as a ZIP) and the Orca app plugin (`orca`). |

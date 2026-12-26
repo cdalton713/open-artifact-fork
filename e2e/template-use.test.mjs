@@ -21,7 +21,8 @@
 // one, which is remembered across templates. A template's details have a box with a prompt the person adds their request
 // to. An agent given a prompt makes an artifact with exactly that template. One not installed here answers the agent
 // `type_missing` with the link that opens its details, and its install dialog's Install and copy installs it and copies
-// its prompt.
+// its prompt. The short line for a conversation names it by its entry too, before and after it is installed, and an
+// app's command menu (`commands.list`) lists the built-in types first, then the templates, by the same name.
 //
 // - `OA_E2E_SHOTS=<folder>`: the home page's row, the details, the install-and-start dialog and the confirmation go there.
 //
@@ -284,6 +285,8 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
       assert.match(await text(page, '[data-testid=template-start-banner]'), /^Not installed yet: Talk brief 1\.0\.0 is installed first, from the official marketplace\.$/);
       assert.deepEqual(await texts(page, '[data-testid=template-start-install] .oa-start-field .oa-field-label'), ['What the talk is about (required)', 'What to make', 'Language', 'Anything else', 'Time slot', 'Audience', 'More files']);
       assert.equal(await page.evaluate("document.querySelector('[data-testid=template-start-install] [data-testid=start-more]').open"), false);
+      // The line for any conversation names it by its marketplace entry, as the prompt does.
+      assert.match(await text(page, '[data-testid=template-start-install] [data-testid=start-command-text]'), /^\/open-artifacts talk-brief@open-artifacts /);
       // Nothing filled in: it says so, and nothing is installed.
       await clickOn(page, '[data-testid=template-start-submit]');
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=template-start-install] [data-field=material] .oa-field-error')", 5000), 'the empty required field is not said');
@@ -337,6 +340,8 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
       await clickOn(page, '[data-testid=recent-use]');
       assert.ok(await page.waitFor(`!!document.querySelector('${dialog} form.oa-start')`, 10000), 'its form did not open');
       assert.deepEqual(await filled(), ['outline', '45', '', '']);
+      // Installed now, its line still names it the same way: it works on another computer too.
+      assert.match(await text(page, `${dialog} [data-testid=start-command-text]`), /^\/open-artifacts talk-brief@open-artifacts /);
       await page.press('Escape');
       assert.ok(await page.waitFor(`!document.querySelector('${dialog}')`, 5000));
       // The card itself starts anew, and the form has a link to the details.
@@ -420,6 +425,24 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
       await page.close();
     }
   });
+
+  it('the command menu of an app lists the built-in types, then the templates by their marketplace names, with what they make', T, async () => {
+    const { createHarness } = await import('../packages/harness-kit/src/index.ts');
+    const app = await createHarness({ harness: 'e2e-menu', home: ctx.home, autoStart: false });
+    try {
+      const menu = await app.commands();
+      const at = menu.findIndex((entry) => entry.base);
+      assert.ok(at > 0, JSON.stringify(menu.map((entry) => entry.text)));
+      assert.ok(menu.slice(0, at).some((entry) => entry.text === '/open-artifacts slides '), 'the built-in types come first');
+      assert.deepEqual(menu.slice(at).map((entry) => [entry.text, entry.type, entry.base]), [
+        ['/open-artifacts memo@team ', 'memo', ['slides']],
+        ['/open-artifacts talk-brief@open-artifacts ', 'talk-brief', ['docs']],
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("the start form's prompt is what is copied, as an agent makes it with; one not installed gets the link to install it, whose details have a box with a prompt too", T, async () => {
     const caller = { harness: 'e2e', session: 'copy-prompt', workspace: ctx.workspace };
     /** The Artifact tool, as an agent calls it: its answer, an error in `error`. */

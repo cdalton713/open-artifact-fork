@@ -351,8 +351,8 @@ Every word of the type's on the form is its publisher's, shown as text, in the p
 
 **Copy prompt** beside that prompt copies it, filled in as far as it is, for any agent session: the agent makes the
 artifact with exactly that template. Files do not go with it, so attach them in the chat. **Or say it in any
-conversation** is the short way to say the same: `/open-artifacts <id> <material>`, then only what differs from the
-template's defaults.
+conversation** is the short way to say the same: `/open-artifacts <template> <material>`, then only what differs from
+the template's defaults. `<template>` is its id here, or `<id>@<marketplace>` for a marketplace's template.
 
 **Start** stays back until the required fields are filled in, then makes the artifact at once, owned by no session, with
 that same prompt, and hands it to who is picked under **Hand to**:

@@ -1,5 +1,6 @@
 /**
- * `skill.get` and `commands.list`: the skill rendered for a harness, and one command entry per installed type.
+ * `skill.get` and `commands.list`: the skill rendered for a harness, and one command entry per installed type or
+ * template.
  *
  * The skill is `@openartifactsai/protocol`'s template (`skill.ts`, whose default rendering is `SKILL.md`), filled in from
  * the harness's profile and its adapter's `caps`: its command, its agent's name, how its agent calls the tools, how it
@@ -35,6 +36,8 @@ import {
 import pkg from '../package.json' with { type: 'json' };
 import { harnessProfile } from './harness-profiles.ts';
 import { scriptRunner, shellWord } from './paths.ts';
+import { marketplaceEntryOf } from './template-discovery.ts';
+import { installedLookup } from './type-packages.ts';
 import { typeLocation, type ListedType } from './types.ts';
 
 /** This runtime's version. */
@@ -205,15 +208,24 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
   };
 }
 
-/** `commands.list`: `/<command> <type> ` per installed type, with its title, description and starting prompts. */
+/** Where an entry stands in the menu: the built-in types, then the other types, then the templates. */
+const menuGroup = (type: ListedType): number => (type.base.length ? 2 : type.scope === 'builtin' ? 0 : 1);
+
+/**
+ * `commands.list`: `/<command> <type> ` per installed type, with its title, description and starting prompts. The
+ * templates come after the types and say what they make (`base`), so `slides` is not lost among the templates built on
+ * it. One installed from a marketplace is named by its entry (`translate@open-artifacts`), as everywhere a line is
+ * given to a person.
+ */
 export function commandsFor(params: { command?: unknown; locale?: unknown }, context: SkillCallContext): { commands: CommandEntry[] } {
   const profile = harnessProfile(context.harness);
   const command = commandOf(profile, capsOf(profile, context.caps), params.command);
   const locale = typeof params.locale === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(params.locale) ? params.locale : undefined;
   const catalog = catalogOf(context);
+  const lookup = installedLookup();
   const commands = (catalog?.types ?? [])
     .slice()
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => menuGroup(a) - menuGroup(b) || a.id.localeCompare(b.id))
     .map((type): CommandEntry => {
       const text = localized(type, locale);
       const templates = (type.templates ?? [])
@@ -221,10 +233,11 @@ export function commandsFor(params: { command?: unknown; locale?: unknown }, con
         .slice(0, MAX_TEMPLATES)
         .map((t) => ({ id: oneLine(t.id, 64) || 'template', name: oneLine(t.name, 80) || oneLine(t.id, 64), prompt: oneLine(t.prompt, MAX_PROMPT) }));
       return {
-        text: `/${command} ${type.id} `,
+        text: `/${command} ${marketplaceEntryOf(type, lookup) ?? type.id} `,
         type: type.id,
         title: oneLine(text.title, 80) || type.id,
         description: oneLine(text.description, 200),
+        ...(type.base.length ? { base: type.base.slice() } : {}),
         ...typeLocation(type),
         ...(templates.length ? { templates } : {}),
       };

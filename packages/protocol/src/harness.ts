@@ -792,7 +792,7 @@ export interface SkillResult {
   /** Equals the command. */
   name: string;
   description: string;
-  /** E.g. `<type> <what to make>`. */
+  /** E.g. `<type or template> <what to make>`. */
   argumentHint: string;
   /** The rendered body, ending with the installed types. */
   body: string;
@@ -807,14 +807,19 @@ export interface SkillResult {
   prompt?: string;
 }
 
-/** One `commands.list` entry: a type the person can start from the command menu. */
+/**
+ * One `commands.list` entry: a type or template the person can start from the command menu. They come in this order:
+ * the built-in types, the other types, the templates (each group by id).
+ */
 export interface CommandEntry {
-  /** What goes into the input box, e.g. `/artifact slides `. */
+  /** What goes into the input box: `/artifact slides `, or `/artifact translate@open-artifacts ` for one from a marketplace. */
   text: string;
-  /** The type id. */
+  /** The type's (or template's) id on this computer. */
   type: string;
   title: string;
   description: string;
+  /** Only on a template: the built-in types it makes artifacts of (`['slides']`), for the menu to say so. */
+  base?: string[];
   /** The type's starting prompts. */
   templates?: Array<{ id: string; name: string; prompt: string }>;
   /** The type's page is on another computer (feature `types.remote`); `origin` says where. */

@@ -1,7 +1,7 @@
 {
   "name": "open-artifacts",
   "version": "0.37.1",
-  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as local files that open in one page where you view, edit and comment. /open-artifacts <type> <what to make>. Comments you send from the page come back to Kimi.",
+  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as local files that open in one page where you view, edit and comment. /open-artifacts <type or template> <what to make>. Comments you send from the page come back to Kimi.",
   "keywords": ["artifacts", "slides", "design", "whiteboard", "page", "sheets", "spreadsheet", "data", "dashboard", "docs", "document", "motion", "animation", "video", "mcp"],
   "author": { "name": "Open Artifacts" },
   "homepage": "https://github.com/openartifactsai/open-artifacts",
@@ -26,7 +26,7 @@
       "open-artifacts": { "displayName": "Open Artifacts", "description": "Make, open and change artifacts, and read the comments sent from their pages." }
     },
     "skillOverrides": {
-      "open-artifacts": { "displayName": "Open Artifacts", "description": "Make a slide deck, design, whiteboard, dashboard, doc or animation as a live page: /open-artifacts <type> <what to make>." }
+      "open-artifacts": { "displayName": "Open Artifacts", "description": "Make a slide deck, design, whiteboard, dashboard, doc or animation as a live page: /open-artifacts <type or template> <what to make>." }
     }
   },
   "mcpServers": {

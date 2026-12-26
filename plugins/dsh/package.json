@@ -1,7 +1,7 @@
 {
   "name": "dsh-open-artifacts",
   "version": "0.37.1",
-  "description": "Open Artifacts in DeepSeek Harness: the Artifact, ArtifactData and ArtifactComments tools, comments on artifact pages waking the session that owns them, the Open Artifacts page in the sidebar listing the open-artifacts library, artifacts the agent opens shown in the session's Browser, and /open-artifacts <type> to make a new one.",
+  "description": "Open Artifacts in DeepSeek Harness: the Artifact, ArtifactData and ArtifactComments tools, comments on artifact pages waking the session that owns them, the Open Artifacts page in the sidebar listing the open-artifacts library, artifacts the agent opens shown in the session's Browser, and /open-artifacts <type or template> to make a new one.",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

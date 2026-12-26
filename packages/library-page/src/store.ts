@@ -469,11 +469,13 @@ export interface PageHost {
   /** The app can start a session from here. */
   canCreate(): boolean;
   /**
-   * Starts a session: empty, or one to make an artifact of `type`. `into`: the library folder the page shows, where
-   * the new artifact belongs (a host that makes the artifact itself files it there; one that cannot, ignores it).
+   * Starts a session: empty, or one to make an artifact of `type` (`entry`: `<slug>@<marketplace>`, when it was
+   * installed from a marketplace: the name to give it in words the person sees). `into`: the library folder the page
+   * shows, where the new artifact belongs (a host that makes the artifact itself files it there; one that cannot,
+   * ignores it).
    * From a start form (`start`), a host that says no failure of its own answers a promise, whose failure the page says.
    */
-  create(type?: { id: string; title: string }, into?: string | null, start?: StartRequest, to?: StartTo): void | Promise<void>;
+  create(type?: { id: string; title: string; entry?: string }, into?: string | null, start?: StartRequest, to?: StartTo): void | Promise<void>;
   /**
    * Who a start form can hand the new artifact to. With it, the form asks, and `create` with a `start` takes the answer
    * (`to`), hands the artifact over once it is made and filled, and says how that went: its promise fails only when no
@@ -786,7 +788,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       const here = at === null ? undefined : get().folders.find((f) => f.id === at);
       return here !== undefined && !here.can.includes('add_artifact') ? null : at;
     };
-    const typeOf = (id: string) => ({ id, title: get().types.find((tile) => tile.id === id)?.title || id });
+    const typeOf = (id: string) => {
+      const tile = get().types.find((one) => one.id === id);
+      return { id, title: tile?.title || id, ...(tile?.entry ? { entry: tile.entry } : {}) };
+    };
 
     return {
       status: 'loading',

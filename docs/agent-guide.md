@@ -13,7 +13,7 @@ sessions), read [Integrating Open Artifacts into an agent product](integrating.m
 
 | User intent | Output |
 | --- | --- |
-| Explicit `/open-artifacts <type> ...` or names a type ("put this on a whiteboard", "make this in slides") | **Open Artifacts** of that type. |
+| Explicit `/open-artifacts <type or template> ...` or names a type ("put this on a whiteboard", "make this in slides") | **Open Artifacts** of that type, or made with that template. The first word is a type's id (`slides`), a template's id on this computer (`my-template`), or a marketplace's template (`translate@open-artifacts`): take it whole. |
 | Deliverable the user will inspect closely, keep, edit, comment on, share, or present (deck, UI mockup/options, brand kit, brainstorm/diagram, spreadsheet/budget, dashboard/report, living doc, short animation) | **Open Artifacts** of the fitting type (even if they will later export PDF/PPTX/Word/MP4 from the page). |
 | One-off explanation, summary, Q&A, or small inline diagram read once | **Chat reply**. |
 | User explicitly names a raw file format ("a `.pptx` file", "a `.csv`"), asks to edit an existing file in place ("fix typos in this `.docx`"), or asks for source code going into their repo | **Plain file**. |

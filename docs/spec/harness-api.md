@@ -134,7 +134,7 @@ no place that lists artifacts; there is no separate value for that.
 | `inbox.return` | `session`/`workspace` or `caller`, `messages` (as `session.attach`'s `inbox` gave them, at most 500) | `{ ok, returned }`; feature `inbox.return` |
 | `subscribe` | `on` | `{ ok }`; `event` notifications follow while on |
 | `skill.get` | `form?` (`entry` \| `full`), `command?`, `agentName?`, `tools?`, `toolNames?`, `opens?`, `locale?` | `{ name, description, argumentHint, body, version, etag, prompt? }` |
-| `commands.list` | `command?`, `locale?` | `{ commands }`: `text`, `type`, `title`, `description`, `templates?`, `remote?`, `origin?` |
+| `commands.list` | `command?`, `locale?` | `{ commands }`: `text`, `type`, `title`, `description`, `base?` (only on a template: the built-in types it makes), `templates?` (starting prompts), `remote?`, `origin?`. In order: built-in types, other types, templates. `text` names a marketplace's template by its entry (`<slug>@<marketplace>`) |
 | `embed.origins` | — | `{ origins, entries }`; an entry has `origin` or `pattern`, `kind` (`daemon` \| `frame` \| `server` \| `url`), `type?`, `remote` |
 | `shell.command` | `view`, `command` (a host message) | `{ ok }` |
 | `view.context` | `url`, `session?`, `workspace?` | `{ at, context, changed }`; owner session only |

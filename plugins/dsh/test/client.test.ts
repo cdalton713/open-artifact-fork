@@ -184,6 +184,8 @@ describe('words', () => {
     assert.equal(promptFor('motion', 'Motion', t), `/open-artifacts motion ${dshEn['prompt.motion']}`);
     assert.equal(promptFor('poster', 'Poster', t), `/open-artifacts poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
     assert.equal(promptFor('motion', 'Motion', t, null), `/open-artifacts motion ${dshEn['prompt.motion']}`, 'no folder: as before');
+    // A marketplace's template goes by its entry, which is no key of the plugin's words.
+    assert.equal(promptFor('poster@open-artifacts', 'Poster', t), `/open-artifacts poster@open-artifacts ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
   });
 
   it("made from a library folder's page, tells the agent to pass library_folder, before the sentence the person finishes", () => {

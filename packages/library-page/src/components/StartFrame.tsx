@@ -17,7 +17,7 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import type { Translate } from '../i18n.ts';
 import { Icon, ICON } from '../look.tsx';
-import { startCommand } from '../start-command.ts';
+import { commandName, startCommand } from '../start-command.ts';
 import { startTakes } from '../start-form.ts';
 import { usePage } from '../store.ts';
 import { Dialog } from './Dialog.tsx';
@@ -48,8 +48,6 @@ export interface StartFrameProps {
   mark?: ReactNode;
   /** Its picture, with an icon of `size` px when it has none. */
   picture(size: number): ReactNode;
-  /** The template as the skill takes it ({@link startCommand}). */
-  type: string;
   /** Opens its details; left out for a type that has none. */
   onDetails?: () => void;
   /** Under the buttons: what pressing them does besides (an install). */
@@ -65,10 +63,10 @@ export interface StartFrameProps {
 }
 
 /** The line that starts it from any conversation, following the form, with its Copy. */
-function CommandBox({ form, type, t }: { form: StartFormHandle; type: string; t: Translate }) {
+function CommandBox({ form, t }: { form: StartFormHandle; t: Translate }) {
   const copyPrompt = usePage((s) => s.copyPrompt);
   const id = useId();
-  const command = startCommand(t, form.view, form.state, type);
+  const command = startCommand(t, form.view, form.state, commandName(form.url));
   return (
     <section className="oa-start-command" data-testid="start-command" aria-labelledby={id}>
       <div className="oa-start-command-head">
@@ -87,7 +85,7 @@ function CommandBox({ form, type, t }: { form: StartFormHandle; type: string; t:
   );
 }
 
-export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey, name, line, panelLine, mark, picture, type, onDetails, foot, busy, error, only, onSubmit, onClose }: StartFrameProps) {
+export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey, name, line, panelLine, mark, picture, onDetails, foot, busy, error, only, onSubmit, onClose }: StartFrameProps) {
   const narrow = useNarrow();
   const copyPrompt = usePage((s) => s.copyPrompt);
   const copying = to?.target?.kind === 'copy';
@@ -200,7 +198,7 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
               </dl>
             )}
             {details}
-            <CommandBox form={form} type={type} t={t} />
+            <CommandBox form={form} t={t} />
           </aside>
           <div className="oa-start-fields">
             <div className="oa-start-body">{fields}</div>

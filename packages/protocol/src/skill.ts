@@ -23,7 +23,7 @@ import { AUTHORING_GUIDE_URL } from './type-authoring.ts';
 export const SKILL_COMMAND = 'open-artifacts';
 
 /** The skill's argument hint. */
-export const SKILL_ARGUMENT_HINT = '<type> <what to make>';
+export const SKILL_ARGUMENT_HINT = '<type or template> <what to make>';
 
 /** How the default skill runs the command line: the launcher in the skill's own folder. */
 export const SKILL_CLI = 'node <skill>/scripts/open-artifacts.mjs';
@@ -67,14 +67,22 @@ export interface SkillTypeLine {
 // ---- the pieces ----------------------------------------------------------------------------------------------------
 
 const DESCRIPTION =
-  'Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with their comments coming back to you. Use when the person types `/{{command}} <type> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.';
+  'Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with comments coming back to you. Use when the person types `/{{command}} <type or template> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.';
 
-const HEADING = '# Make an artifact: `/{{command}} <type> <what to make>`';
+const HEADING = '# Make an artifact: `/{{command}} <type or template> <what to make>`';
 
 const INTRO = `${HEADING}
 
-The first word after \`/{{command}}\` is the **type id** of the artifact to make; the rest says what goes in it
-(\`new-template\` and \`new-type\` are not types: they ask for a new template or type, see "A new template" at the end).
+The first word after \`/{{command}}\` names what to make it with; the rest says what goes in it. That word is one of:
+
+- a **type's id**: a built-in type (\`slides\`, \`docs\`, …) or a type the person added;
+- a **template's id** on this computer (\`my-template\`). A template is a ready-made way to make one kind of artifact on
+  a built-in type;
+- a **marketplace's template**, as \`<slug>@<marketplace>\` (\`translate@open-artifacts\`), installed here or not.
+
+Take the word whole: \`slides-pitch@open-artifacts\` is one template's name, not the type \`slides\` and a style.
+\`new-template\` and \`new-type\` are not types or templates: they ask for a new template or type, see "A new template" at the end.
+
 Every artifact, whatever its type, is served by the one local Open Artifacts daemon and opens in the same page
 frame (the Shell): the type's own editor inside, with its own comments, plus the Shell's title bar, Share and
 Export panels and "Send to {{agent}}". The person can fix a slide title or move a sticky themselves instead of asking
@@ -123,7 +131,8 @@ const CALLS_MCP =
 
 const WHERE = `## Where the output goes
 
-Decide this before you make anything. When the person typed \`/{{command}} <type>\`, it is decided: skip to Steps.
+Decide this before you make anything. When the person typed \`/{{command}}\` with a type or a template, it is decided:
+skip to Steps.
 
 - **Read once, then gone** (a question answered, something explained, a summary, a short report): answer in your
   reply, however long. A diagram or chart that explains the answer goes in the reply too, when you can show one there.
@@ -204,8 +213,8 @@ that alone is no reason to refuse an artifact they asked for.`;
 
 // Steps: each one without its number; continuation lines are indented three spaces.
 
-const STEP_TYPE = `**Type.** Take the type id from the first word after \`/{{command}}\`, or from the request (see above). A
-   type's address in the request (\`open-artifacts://type/<id>\`, or \`open-artifacts://type/<slug>@<marketplace>\` for a
+const STEP_TYPE = `**Type or template.** Take its name from the first word after \`/{{command}}\`, whole and as written, or from the
+   request (see above). A type's address in the request (\`open-artifacts://type/<id>\`, or \`open-artifacts://type/<slug>@<marketplace>\` for a
    marketplace's template, as the prompt in a template's start form or details gives it) names that type exactly: create it with that \`type_url\` as given, skip \`quickstart\`, and choose no other. If a named
    template or \`<slug>@open-artifacts\` is not installed on this computer yet, Open Artifacts automatically searches
    the official marketplace (\`open-artifacts\`), installs an exact match, and starts using it (mention in one line of
@@ -511,8 +520,9 @@ publishers' (\`marketplace_notice\`).`;
 
 const ENTRY_STEPS = `## What to do
 
-1. The first word after \`/{{command}}\` may be the id of an installed artifact type (listed below) or an official
-   marketplace template (e.g. \`translate\`); the rest says what to make. With nothing after \`/{{command}}\`, list recent
+1. The first word after \`/{{command}}\` may name what to make it with: the id of an installed type (\`slides\`) or
+   template (listed below), or a marketplace's template as \`<slug>@<marketplace>\` (\`translate@open-artifacts\`), taken
+   whole; the rest says what to make. With nothing after \`/{{command}}\`, list recent
    artifacts (\`Artifact {action: "list"}\`) and installed types, and ask what to make.
 2. Call \`Artifact {action: "quickstart", intent: "<what to make>"}\`, passing \`type\` if named after \`/{{command}}\` or
    clear from the installed lists (an uninstalled official template is searched and installed automatically). If there

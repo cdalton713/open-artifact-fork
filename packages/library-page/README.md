@@ -263,7 +263,7 @@ prompt with the template's address and the language only. A language chosen in e
 (`languages.ts`); **Auto** clears the choice. See [Use it](../../docs/templates.md#use-it).
 
 Both sit in one frame (`components/StartFrame.tsx`): the template on the left, with the line that starts it from any
-conversation (`startCommand` in `start-command.ts`, following the form), the form on the right, and at the foot who takes
+conversation (`startCommand` in `start-command.ts`, following the form; a marketplace's template by its entry), the form on the right, and at the foot who takes
 the work (`components/StartTarget.tsx`) with one button. Who can be picked is the host's `PageHost.targets`
 (`choices()`, `models(adapter)`, `storage`), grouped by `startTargets` in `start-target.ts`: conversations already open,
 apps that start by themselves, apps opened with the message filled in, and Copy prompt. The form opens on the one used

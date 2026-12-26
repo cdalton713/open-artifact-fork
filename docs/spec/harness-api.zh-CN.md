@@ -115,7 +115,7 @@
 | `inbox.return` | `session`/`workspace` 或 `caller`，加 `messages`（照 `session.attach` 的 `inbox` 原样，最多 500 条） | `{ ok, returned }`；功能名 `inbox.return` |
 | `subscribe` | `on` | `{ ok }`；开启期间随后有 `event` 通知 |
 | `skill.get` | `form?`（`entry` \| `full`）、`command?`、`agentName?`、`tools?`、`toolNames?`、`opens?`、`locale?` | `{ name, description, argumentHint, body, version, etag, prompt? }` |
-| `commands.list` | `command?`、`locale?` | `{ commands }`：`text`、`type`、`title`、`description`、`templates?`、`remote?`、`origin?` |
+| `commands.list` | `command?`、`locale?` | `{ commands }`：`text`、`type`、`title`、`description`、`base?`（只有模板有：它做的内置类型）、`templates?`（起始提示）、`remote?`、`origin?`。顺序：内置类型、其他类型、模板。`text` 用条目名（`<slug>@<marketplace>`）称呼市场里的模板 |
 | `embed.origins` | — | `{ origins, entries }`；一个条目有 `origin` 或 `pattern`、`kind`（`daemon` \| `frame` \| `server` \| `url`）、`type?`、`remote` |
 | `shell.command` | `view`、`command`（一条宿主消息） | `{ ok }` |
 | `view.context` | `url`、`session?`、`workspace?` | `{ at, context, changed }`；只限所有者会话 |

@@ -610,7 +610,7 @@ describe('opencode-open-artifacts', () => {
   it('runs /open-artifacts as a prompt that carries the skill', async () => {
     const { oc, a } = await loaded();
     const command = a.commands().get('open-artifacts')!;
-    assert.match(command.description!, /\/open-artifacts <type> <what to make>/);
+    assert.match(command.description!, /\/open-artifacts <type or template> <what to make>/);
     await command.execute({ sessionID: SESSION, prompt: { text: 'slides a pitch deck', skills: [{ id: 'other' }] }, delivery: 'steer' });
     const prompt = oc.prompts.at(-1)!;
     assert.deepEqual([prompt.sessionID, prompt.text, prompt.delivery], [SESSION, 'slides a pitch deck', 'steer']);

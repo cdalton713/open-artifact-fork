@@ -274,6 +274,23 @@ describe('pi-open-artifacts', () => {
     assert.match(skill, /^name: open-artifacts$/m);
   });
 
+  it('completes a template by its marketplace name or its id here, and says what it makes', async () => {
+    const { daemon, pi } = await started({
+      onCommands: () => ({
+        commands: [
+          { text: '/open-artifacts slides ', type: 'slides', title: 'Slides', description: '' },
+          { text: '/open-artifacts slides-pitch@team ', type: 'my-pitch', title: 'Pitch', description: '', base: ['slides', 'page'] },
+        ],
+      }),
+    });
+    await daemon.waitFor('commands.list');
+    const command = pi.commands.get('open-artifacts')!;
+    await until(() => !!command.getArgumentCompletions?.(''), 'the commands');
+    const pitch = { value: 'slides-pitch@team ', label: 'slides-pitch@team', description: 'Pitch (template, makes slides or page)' };
+    assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }, pitch]);
+    assert.deepEqual(await command.getArgumentCompletions!('my-p'), [pitch]);
+  });
+
   it('runs /open-artifacts as the skill, with the installed types as completions', async () => {
     const { daemon, pi } = await started();
     await daemon.waitFor('commands.list');

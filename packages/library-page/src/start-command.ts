@@ -8,7 +8,7 @@
  * transcript) goes after the line, on its own, and the line says so. Files cannot go with a line of text: their names
  * are said, and the form tells the person to attach them (`files`).
  */
-import { isAutoOption, isAutoPrompt } from '@openartifactsai/protocol';
+import { isAutoOption, isAutoPrompt, typeIdOf } from '@openartifactsai/protocol';
 import type { Translate } from './i18n.ts';
 import { PROMPT_LANGUAGES } from './languages.ts';
 import { initialStartForm, selectStartPrompt, startFormLayout, type StartField, type StartFormState, type StartFormView } from './start-form.ts';
@@ -22,7 +22,14 @@ export interface StartCommand {
 
 const isText = (field: StartField): boolean => field.type !== 'select' && field.type !== 'boolean' && field.type !== 'files';
 
-/** {@link StartCommand} of `view` filled in as `state`. `type`: the template as the skill takes it: its id here, or `<slug>@<marketplace>` while it is not installed. */
+/**
+ * The name the line gives a template, from its prompt's address (`form.url`), so the two always agree: a marketplace's
+ * template is `<slug>@<marketplace>` before and after it is installed, whatever its id here, and the line works on
+ * another computer too; any other is its id on this computer.
+ */
+export const commandName = (url: string): string => typeIdOf(url) ?? url;
+
+/** {@link StartCommand} of `view` filled in as `state`. `type`: the template as the skill takes it ({@link commandName}). */
 export function startCommand(t: Translate, view: StartFormView, state: StartFormState, type: string): StartCommand {
   const initial = initialStartForm(view);
   const layout = startFormLayout(view);

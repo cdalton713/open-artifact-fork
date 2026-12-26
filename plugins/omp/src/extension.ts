@@ -12,8 +12,9 @@
  * - The always-on Open Artifacts prompt, added to the system prompt on `before_agent_start` (OMP takes the event's
  *   returned prompt, not a section of it); the `open-artifacts` skill, written into this package's `skills/` folder
  *   (not in a source checkout, where that file is tracked), which OMP scans as an extension package (it does not fire
- *   `resources_discover`); `/open-artifacts <type> <what to make>` with the installed types as completions, which sends
- *   the skill and the request as one user message (OMP does not expand prompt templates in `sendUserMessage`).
+ *   `resources_discover`); `/open-artifacts <type or template> <what to make>` with the installed types and templates
+ *   as completions, which sends the skill and the request as one user message (OMP does not expand prompt templates in
+ *   `sendUserMessage`).
  * - The session's state (`running` / `idle`) and the files OMP's own `write` and `edit` tools wrote (`agent.wrote`), so
  *   open pages follow at once.
  * - Pages asking a model for text (`sample.create`), answered with OMP's models and auth, outside the session's
@@ -146,6 +147,11 @@ async function handedOver(send: () => Promise<void>, windowMs: number, log: (lin
 /** The text after the command in a `commands.list` entry (`/open-artifacts slides ` → `slides `). */
 function argumentOf(entry: CommandEntry): string {
   return entry.text.replace(/^\/\S+\s*/, '');
+}
+
+/** What a completion says beside the name: the title and, for a template, the types it makes. */
+function aboutOf(entry: CommandEntry): string {
+  return entry.base?.length ? `${entry.title} (template, makes ${entry.base.join(' or ')})` : entry.title;
 }
 
 /** Rejects when `signal` aborts first. */
@@ -415,11 +421,12 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   });
 
   omp.registerCommand(COMMAND, {
-    description: 'Make an Open Artifacts: /open-artifacts <type> <what to make>',
+    description: 'Make an Open Artifacts: /open-artifacts <type or template> <what to make>',
     getArgumentCompletions: (prefix) => {
       const items: OmpCompletion[] = commands
-        .map((entry) => ({ value: argumentOf(entry), label: entry.type, description: entry.title }))
-        .filter((item) => item.value.startsWith(prefix));
+        // By the name the line gives it, or its id here: a marketplace's template may be installed under another one.
+        .filter((entry) => argumentOf(entry).startsWith(prefix) || entry.type.startsWith(prefix))
+        .map((entry) => ({ value: argumentOf(entry), label: argumentOf(entry).trim(), description: aboutOf(entry) }));
       return items.length ? items : null;
     },
     handler: (args, c) => {

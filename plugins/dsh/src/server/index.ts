@@ -19,7 +19,8 @@
  * - Status: an attached session's agent going `running` and back to `idle` is passed on, so an artifact's Shell shows
  *   the agent working only while it is.
  * - System prompt: one short section saying the tools exist.
- * - Skill: `/open-artifacts <type> …` makes an artifact of that type (skill.ts), rendered by the daemon for DSH.
+ * - Skill: `/open-artifacts <type or template> …` makes an artifact with it (skill.ts), rendered by the daemon
+ *   for DSH.
  * - Routes: the Open Artifacts page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
  *   The page itself is the browser half (`lib/client.js`, from src/client).
  * - New sessions: the person picks DSH for an artifact no session owns, on its page, with a model and reasoning effort
@@ -444,7 +445,8 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     }
   });
 
-  // `/open-artifacts <type> …`, in the app's skill registry when it has one: the daemon's rendering for DSH, else the kit's.
+  // `/open-artifacts <type or template> …`, in the app's skill registry when it has one: the daemon's rendering for
+  // DSH, else the kit's.
   const skillParams = { ...SKILL_RENDER, agentName };
   ctx.inject?.<DshSkillsContext>(['skills'], (sub) => {
     try {

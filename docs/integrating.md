@@ -476,8 +476,8 @@ its own instead (an image tool built into your app), say so in your profile, `ag
 
 ## Commands and the skill
 
-The person types a command to ask for an artifact. The default is `/open-artifacts <type> <what to make>`; your app may use
-its own name, given in `commands` (`createHarness({ commands: ['artifact'] })`) or the profile.
+The person types a command to ask for an artifact. The default is `/open-artifacts <type or template> <what to make>`;
+your app may use its own name, given in `commands` (`createHarness({ commands: ['artifact'] })`) or the profile.
 
 - `installSkill({ dir, agentName, tools, opens })` writes the skill rendered for your harness, as `skill install` does,
   and writes it again after a runtime update changes it. See
@@ -498,8 +498,11 @@ its own name, given in `commands` (`createHarness({ commands: ['artifact'] })`) 
   `skill.get`): it passes `opens: 'host'` when you gave `createHarness` an `open` callback. An `opens` you pass always
   wins. The standalone helpers (`installSkill(client, …)`, `renderSkill`, `localSkill`) know nothing of your callbacks:
   pass `opens` to them yourself.
-- `commands()` (`commands.list`) gives one entry per installed type for your command menu: the text to insert
-  (`/artifact slides `), a title, a description and starting prompts.
+- `commands()` (`commands.list`) gives one entry per installed type or template for your command menu: the text to
+  insert, a title, a description and starting prompts. Show them in the order given: the built-in types, the other
+  types, then the templates. A template has `base`, the built-in types it makes (`["slides"]`): say so beside its title,
+  so that nobody takes it for the type. Insert `text` as it is: a template from a marketplace is named by its entry there
+  (`/artifact translate@open-artifacts `), while `type` is its id on this computer.
 - The skill and `quickstart` read the same options: your command, agent name, how the agent calls tools, how pages open,
   your rules, and the action kinds you confirm with the person.
 

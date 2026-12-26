@@ -95,7 +95,6 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
           </span>
         )
       }
-      type={tile.id}
       onDetails={card || details ? () => openGallery(card?.key ?? `local:${tile.id}`) : undefined}
       busy={busy ? t('start.starting') : ''}
       error={

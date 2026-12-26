@@ -59,7 +59,7 @@ test('skill: {{command}} and the agent name reach every place', () => {
   const text = renderSkill({ command: 'artifact', agentName: 'Codex' });
   assert.ok(!/`\/open-artifacts[ `]/.test(text), 'no /open-artifacts command left (the launcher path stays)');
   assert.ok(text.startsWith('---\nname: artifact\n'));
-  assert.ok(text.includes('# Make an artifact: `/artifact <type> <what to make>`'));
+  assert.ok(text.includes('# Make an artifact: `/artifact <type or template> <what to make>`'));
   assert.ok(text.includes('"Send to Codex"'));
   assert.ok(!text.includes('"Send to agent"'));
   // The wake headers are the daemon's literals, whatever the agent is called.
@@ -110,7 +110,7 @@ test('skill: the entry form is short and defers to quickstart', () => {
   const entry = renderSkillBody({ command: 'artifact', tools: 'native' }, 'entry');
   const lines = entry.split('\n').filter((line) => line.trim()).length;
   assert.ok(lines <= 20, `entry form is short (${lines} lines)`);
-  assert.ok(entry.includes('The first word after `/artifact` may be the id of an installed artifact type'));
+  assert.ok(entry.includes('The first word after `/artifact` may name what to make it with: the id of an installed type (`slides`) or'));
   assert.ok(entry.includes('quickstart'));
   assert.ok(entry.includes('existing'));
   assert.ok(entry.includes('view_url'));

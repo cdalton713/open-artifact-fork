@@ -329,6 +329,23 @@ describe('omp-open-artifacts', () => {
     assert.match(skill, /generated-by: open-artifacts/);
   });
 
+  it('completes a template by its marketplace name or its id here, and says what it makes', async () => {
+    const { daemon, omp } = await started({
+      onCommands: () => ({
+        commands: [
+          { text: '/open-artifacts slides ', type: 'slides', title: 'Slides', description: '' },
+          { text: '/open-artifacts slides-pitch@team ', type: 'my-pitch', title: 'Pitch', description: '', base: ['slides', 'page'] },
+        ],
+      }),
+    });
+    await daemon.waitFor('commands.list');
+    const command = omp.commands.get('open-artifacts')!;
+    await until(() => !!command.getArgumentCompletions?.(''), 'the commands');
+    const pitch = { value: 'slides-pitch@team ', label: 'slides-pitch@team', description: 'Pitch (template, makes slides or page)' };
+    assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }, pitch]);
+    assert.deepEqual(await command.getArgumentCompletions!('my-p'), [pitch]);
+  });
+
   it('runs /open-artifacts as the skill and the request, with the installed types as completions', async () => {
     const { daemon, omp } = await started();
     await daemon.waitFor('commands.list');
@@ -339,7 +356,7 @@ describe('omp-open-artifacts', () => {
 
     await command.handler(' slides a pitch deck ', omp.ctx);
     const sent = omp.prompts.at(-1)!;
-    assert.match(sent.text, /^# Make an artifact: `\/open-artifacts <type> <what to make>`/);
+    assert.match(sent.text, /^# Make an artifact: `\/open-artifacts <type or template> <what to make>`/);
     assert.match(sent.text, /\n\nslides a pitch deck$/);
     assert.doesNotMatch(sent.text, /^\/skill:/);
     assert.equal(sent.options, undefined);

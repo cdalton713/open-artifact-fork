@@ -1825,7 +1825,8 @@ when its controller is released, another replaces it or the page reloads.
   `languages.ts`, which also keeps the person's picks in this browser). `startPromptText` (`start-prompt.ts`) makes the one
   prompt of it all, a long value after the list in tags named by its input; Copy copies that text, and Start calls the
   host's `create(type, into, start, to)` with a `StartRequest` (`base`, `prompt`, `values`, `files`, and that text as
-  `request`). `startCommand` (`start-command.ts`) makes the short line for a conversation. `StartFrame.tsx` is the frame
+  `request`). `startCommand` (`start-command.ts`) makes the short line for a conversation, naming the
+  template as its prompt's address does (`commandName`: `<slug>@<marketplace>`, else its id). `StartFrame.tsx` is the frame
   the installed and the not yet installed template's forms share, `StartFields.tsx` its fields, `StartTarget.tsx` the
   Hand to picker over `start-target.ts` (`startTargets` groups `handOverChoices`; `pickTarget` opens on the kept target,
   never on an open conversation, else the first app that starts by itself, else the first link, else Copy). It shows
@@ -2657,7 +2658,7 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 | `idle-wait.ts` | Idle sessions whose own background hook waits for messages (`session.idle`, `watch --rewake`), and whether a session listens that way (`listening`) |
 | `harness-profiles.ts`, `hook-dialects.ts`, `hook-reply.ts`, `nudge.ts`, `session-starter.ts`, `session-open.ts` | Shipped (`packages/daemon/harnesses/*.json`), adapter-reported and person-added profiles; hook input/output formats and `Stop`-hook reply extraction; waking idle sessions; starting a session of an app by its profile's `start` command; opening an owner session or activating its app (`openSession`). |
 | `orca-cli.ts`, `orca-open.ts`, `orca-wake.ts` | Orca's command line as the daemon runs it (where it is, its environment, its envelope, pane keys); agents' pages in Orca's browser; waking idle agents in Orca terminals by typing a line. |
-| `harness-skill.ts` | `skill.get` and `commands.list`: the skill and the per-type commands rendered for a harness. |
+| `harness-skill.ts` | `skill.get` and `commands.list`: the skill and the per-type commands rendered for a harness. The menu lists built-in types, other types, then templates with their `base`; a marketplace's template goes by its entry. |
 | `harness-embed.ts`, `harness-view.ts` | Declared host origins and view tickets for top-level views; `view.open` (this daemon's own artifacts only, `localArtifactIdOf`; no session); `view.context` for the owner session. |
 | `ownership.ts`, `release-guard.ts` | Which session owns an artifact (and when that moves); artifacts written by a newer type release are read-only. |
 | `runtime.ts`, `cli-runtime.ts`, `sea.ts` | Runtimes on this computer, update policy and checked updates, `open-artifacts runtime …`; the single executable's entry (`scripts/build-sea.mjs`). Updates always come from `@openartifactsai/cli`, also when the running runtime is the bridge `@open-artifact/cli` 0.23.0 (`REGISTRY_SCOPES`: an `.npmrc` registry for either scope, the new one first); a runtime registered by a 0.22 adapter is copied in as well. |

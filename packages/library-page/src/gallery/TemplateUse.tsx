@@ -160,7 +160,6 @@ function InstallStart({ card, onClose }: { card: GalleryCard; onClose(): void })
       panelLine={sentences([card.summary, t('template.lineNotInstalled', { based: basedOnText(card.base, t) })])}
       mark={<OfficialMark t={t} />}
       picture={(size) => <CardArt card={card} size={size} />}
-      type={card.key}
       onDetails={() => openGallery(card.key)}
       foot={
         !installed && (

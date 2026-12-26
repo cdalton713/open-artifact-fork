@@ -12,6 +12,6 @@
     "open-artifacts": { "displayName": "Open Artifacts", "description": "制作、打开和修改作品，读取页面上发来的评论。" }
   },
   "skillOverrides": {
-    "open-artifacts": { "displayName": "Open Artifacts", "description": "把幻灯片、设计稿、白板、数据看板、文档或动画做成可以修改、评论的页面：/open-artifacts <类型> <要做什么>。" }
+    "open-artifacts": { "displayName": "Open Artifacts", "description": "把幻灯片、设计稿、白板、数据看板、文档或动画做成可以修改、评论的页面：/open-artifacts <类型或模板> <要做什么>。" }
   }
 }

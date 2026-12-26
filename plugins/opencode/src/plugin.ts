@@ -10,8 +10,8 @@
  *   for the person's words. Either starts a turn when the session is idle and goes into the running turn otherwise.
  *   What waited in the session's inbox comes the same way when the session attaches.
  * - The always-on Open Artifacts prompt at the end of the system prompt (`session.hook('context')`); the
- *   `open-artifacts` skill, rendered for OpenCode; `/open-artifacts <type> <what to make>`, which sends the request
- *   with the skill.
+ *   `open-artifacts` skill, rendered for OpenCode; `/open-artifacts <type or template> <what to make>`, which sends
+ *   the request with the skill.
  * - The sessions' state (`running` / `idle`), titles and ends, from OpenCode's events, and the files OpenCode's own
  *   `write`, `edit` and `patch` wrote (`agent.wrote`), so open pages follow at once.
  * - "New session in OpenCode" on an artifact's page, with OpenCode's models and their variants as efforts.
@@ -39,7 +39,7 @@ export { absolutePath, AGENT_NAME, COMMAND, EVENT_TYPES, HARNESS, Hub, HUB_KEY, 
 export const PLUGIN_ID = 'open-artifacts';
 
 /** What `/open-artifacts` says it does in OpenCode's command list. */
-export const COMMAND_DESCRIPTION = 'Make an Open Artifacts: /open-artifacts <type> <what to make>';
+export const COMMAND_DESCRIPTION = 'Make an Open Artifacts: /open-artifacts <type or template> <what to make>';
 
 /** How many times an instance registers its skill again to come after a skill file of the same id. */
 export const SKILL_MOVES = 5;

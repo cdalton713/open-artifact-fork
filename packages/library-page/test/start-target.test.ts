@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { handOverPick, type HandOverChoices } from '../src/hand-over.ts';
 import { en, fill, zh, type Key, type Translate } from '../src/i18n.ts';
-import { startCommand } from '../src/start-command.ts';
+import { cardTypeUrl, tileTypeUrl } from '../src/gallery/template-prompt.ts';
+import { commandName, startCommand } from '../src/start-command.ts';
 import { initialStartForm, startFormView, type StartFormState } from '../src/start-form.ts';
 import { HERE, pickTarget, readTarget, saveTarget, startTargets, startTo, type StartTarget } from '../src/start-target.ts';
 import type { TypeTile } from '../src/library/index.ts';
@@ -128,6 +129,15 @@ describe('the line to type in a conversation', () => {
   it('starts as the template and where the material goes, with nothing the template does by itself', () => {
     assert.deepEqual(made(zh), { text: '/open-artifacts podcast-digest <链接或逐字稿>', files: [] });
     assert.equal(made(en, {}, 'podcast-digest@open-artifacts').text, '/open-artifacts podcast-digest@open-artifacts <Link or transcript>');
+  });
+
+  it("names a marketplace's template by its entry, installed or not, and any other by its id here", () => {
+    const entry = 'podcast-digest@open-artifacts';
+    const listed = { key: entry, source: { kind: 'marketplace' }, local: null } as Parameters<typeof cardTypeUrl>[0];
+    assert.equal(commandName(cardTypeUrl(listed)!), entry, 'not installed: its card');
+    assert.equal(commandName(tileTypeUrl({ id: 'podcast-digest', entry })), entry, 'installed: its tile');
+    assert.equal(commandName(tileTypeUrl({ id: 'my-digest', entry })), entry, 'installed under another id');
+    assert.equal(commandName(tileTypeUrl({ id: 'my-template' })), 'my-template', "the person's own");
   });
 
   it('follows the form: the material, then only what was changed, then what else they want', () => {

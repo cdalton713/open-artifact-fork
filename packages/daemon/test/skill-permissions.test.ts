@@ -1,6 +1,6 @@
 import { tempDir, TEST_HOME } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -9,6 +9,7 @@ import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { homeProfileFile } from '../src/harness-profiles.ts';
 import { commandsFor, skillFor } from '../src/harness-skill.ts';
+import { files } from '../src/paths.ts';
 import type { ListedType } from '../src/types.ts';
 
 let daemon: Daemon;
@@ -279,7 +280,7 @@ test('action kinds: tools.list and MCP tools/list carry them; type actions carry
 
 /** A listed type for the catalog of the unit tests below. */
 function listed(id: string, extra: Partial<ListedType> = {}): ListedType {
-  return { id, title: id[0]!.toUpperCase() + id.slice(1), description: `${id} things. More.`, summary: null, when: null, i18n: {}, templates: [], exports: [], offer: null, enabled: true, runnable: true, shadowedBy: null, ...extra } as unknown as ListedType;
+  return { id, title: id[0]!.toUpperCase() + id.slice(1), description: `${id} things. More.`, summary: null, when: null, i18n: {}, templates: [], exports: [], offer: null, enabled: true, runnable: true, shadowedBy: null, scope: 'user', base: [], ...extra } as unknown as ListedType;
 }
 
 const catalogOf = (types: ListedType[], offers: string[] = []) => ({ skillCatalog: () => ({ types, offers }) });
@@ -303,7 +304,7 @@ test('skill.get: the harness renders its command, rules and types; the etag foll
   const caller = { harness: 'perm-app', session: null, workspace };
   const one = skillFor({}, { harness: 'perm-app', caller, version: '1.0.0', tools: catalogOf([listed('alpha')]) });
   assert.equal(one.name, 'artifact', "the harness's first command");
-  assert.ok(one.body.includes('# Make an artifact: `/artifact <type> <what to make>`'));
+  assert.ok(one.body.includes('# Make an artifact: `/artifact <type or template> <what to make>`'));
   assert.ok(one.body.includes("## Perm App's rules"));
   assert.ok(one.body.includes('- `alpha`: Alpha. alpha things.'));
   assert.ok(one.prompt?.includes('<installed_types>'));
@@ -345,6 +346,36 @@ test('commands.list: one entry per type, localized, author text cleaned', () => 
   assert.deepEqual(zeta.templates, [{ id: 'pitch', name: 'Pitch bdeck/b', prompt: 'Make a pitch deck now' }]);
   assert.equal(commands[0]!.templates, undefined);
   assert.equal(commandsFor({ command: 'oa' }, { harness: 'perm-app', caller, tools: catalogOf(types) }).commands[0]!.text, '/oa alpha ');
+});
+
+test('commands.list: built-in types, then other types, then templates with their bases; one from a marketplace by its entry', () => {
+  const caller = { harness: 'perm-app', session: null, workspace };
+  writeFileSync(files.typesIndex(), JSON.stringify({ version: 1, types: { 'my-pitch': { uid: 'u1', marketplace: { slug: 'slides-pitch', name: 'team' } }, poster: { uid: 'u2' } } }));
+  try {
+    const types = [
+      listed('poster', { scope: 'installed', base: ['design'] }),
+      listed('my-pitch', { scope: 'installed', base: ['slides', 'page'] }),
+      listed('a-brief', { base: ['docs'] }),
+      listed('a-type'),
+      listed('slides', { scope: 'builtin' }),
+      listed('docs', { scope: 'builtin' }),
+    ];
+    const { commands } = commandsFor({}, { harness: 'perm-app', caller, tools: catalogOf(types) });
+    assert.deepEqual(
+      commands.map((c) => [c.text, c.type, c.base]),
+      [
+        ['/artifact docs ', 'docs', undefined],
+        ['/artifact slides ', 'slides', undefined],
+        ['/artifact a-type ', 'a-type', undefined],
+        ['/artifact a-brief ', 'a-brief', ['docs']],
+        ['/artifact slides-pitch@team ', 'my-pitch', ['slides', 'page']],
+        ['/artifact poster ', 'poster', ['design']],
+      ],
+    );
+    assert.ok(!('base' in commands[0]!), 'a type says nothing of a base');
+  } finally {
+    rmSync(files.typesIndex(), { force: true });
+  }
 });
 
 test('pollAttach keeps may and role too', () => {

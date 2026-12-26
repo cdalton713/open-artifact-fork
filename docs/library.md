@@ -110,7 +110,7 @@ its start (as any type may), a form opens.
 
 **On the left is the template:** its picture, **Give it** (what to bring), **You get** (what it makes) and **About this
 template**, which opens its details in place of the form (what you filled in is not kept). Under them, **Or say it in any conversation** is one line to
-paste into any agent's chat instead of using the form, such as `/open-artifacts podcast-digest <link>`. It follows the
+paste into any agent's chat instead of using the form, such as `/open-artifacts podcast-digest@open-artifacts <link>`. It follows the
 form as you fill it in, and leaves files behind: attach them in the chat.
 
 **On the right is what it takes to start:** your material (paste a link or text, or drop files), **What to make** when

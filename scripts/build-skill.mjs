@@ -4,7 +4,7 @@
  * Codex and any agent that reads skills and runs shell commands. The skill folder holds everything it runs, so it
  * can be copied anywhere (~/.claude/skills/, ~/.agents/skills/, a project's .claude/skills/):
  *
- *   skills/open-artifacts/SKILL.md                  what the agent reads on `/open-artifacts <type> …` (tracked): the
+ *   skills/open-artifacts/SKILL.md                  what the agent reads on `/open-artifacts <type or template> …` (tracked): the
  *                                                  skill template (packages/protocol/src/skill.ts) rendered with its
  *                                                  defaults, written here when it changed
  *   plugins/omp/skills/open-artifacts/SKILL.md      the same skill rendered for OMP (tracked), which reads the `skills/`
