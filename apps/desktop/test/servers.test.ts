@@ -337,6 +337,8 @@ describe('the site switcher, with two sites on this computer', () => {
     assert.doesNotMatch(present(await tabInfo(published)).url, /open_artifacts_work/);
     assert.equal(await app.chrome.evaluate(`!!document.querySelector('[data-tab=${js(published)}] [data-testid=tab-live]')`), false);
     // Made live from elsewhere while its page here is still saving: it goes to the site once that is done.
+    // (Its Shell says first that all is saved, on a slow computer some time after the page is ready: not over the test's word.)
+    assert.ok(await until(async () => (await tab(published))?.saved === 'saved', 30_000), `the page did not say that it is saved: ${js(await tab(published))}`);
     const setSaved = (state: 'saving' | 'saved') => app.chrome.evaluate(`desktop.test.saved(${js(published)}, ${js({ state, leaveLosesWork: false })})`);
     await setSaved('saving');
     await library(state, REPLICA_ROUTES.mode, { id: published, mode: 'live' });
