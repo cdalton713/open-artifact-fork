@@ -392,6 +392,15 @@ export function skillOf(value: unknown): SkillView | null {
 /** A copy older than the one carried here, which Update brings to it (never a link). */
 export const skillUpdatable = (skill: SkillView) => skill.state === 'outdated' || skill.state === 'legacy';
 
+/** How an action left an app, or the copy of the skill that was at `path` (an update of the old name's copy moves it). */
+type Left = { app: AgentAppView } | { path: string; skill: SkillView };
+
+/** `report` with what an action left in place of what it was; each keeps its place, so the page's indexes still hold. */
+function withLeft(report: AgentsReportView, left: Left): AgentsReportView {
+  if ('app' in left) return { ...report, apps: report.apps.map((app) => (app.id === left.app.id ? left.app : app)) };
+  return { ...report, skills: report.skills.map((skill) => (skill.path === left.path ? left.skill : skill)) };
+}
+
 /** `agents list --json`, as the page is sent it (null: not a report). */
 export function reportOf(value: unknown): AgentsReportView | null {
   const report = objectOf(value);
@@ -531,6 +540,8 @@ export class AgentApps {
   running: Running[] = [];
   queue: AgentsQueue | null = null;
   batch: AgentsView['batch'] = null;
+  /** What actions left since the last read began: that read may have looked before them. */
+  left: Left[] = [];
   results = new Map<string, AgentResultView>();
   lastResult: number | null = null;
   resultCount = 0;
@@ -622,13 +633,14 @@ export class AgentApps {
     if (this.reading) return this.reading;
     this.reading = (async () => {
       try {
+        this.left = [];
         const { code, stdout, stderr } = await this.run(['agents', 'list', '--json']);
         const report = reportOf(jsonOf(stdout));
         if (!report) throw new Error(errorLine(stderr) || `agents list exited ${code}`);
-        this.report = report;
+        this.report = this.left.reduce(withLeft, report);
         this.generation += 1;
         this.failure = null;
-        this.log(`agents: ${report.apps.filter((app) => app.app.found).length} app(s) found, ${report.skills.length} skill copy(ies), ${updatable(report)} to update, ${skillUpdates(report)} skill copy(ies) to update`);
+        this.log(`agents: ${report.apps.filter((app) => app.app.found).length} app(s) found, ${report.skills.length} skill copy(ies), ${updatable(this.report)} to update, ${skillUpdates(this.report)} skill copy(ies) to update`);
       } catch (error) {
         this.failure = String(errorInfo(error).message ?? error);
         this.log(`agents: list failed: ${this.failure}`);
@@ -886,7 +898,19 @@ export class AgentApps {
     return null;
   }
 
-  /** Keeps an action's result, as the page shows it: one per app, and one per copy of the skill (by its folder). */
+  /**
+   * Puts how an action left an app or a copy into the report: its row says so at once, not only when the list is read
+   * again (after a whole queue, for one).
+   */
+  adopt(left: Left) {
+    this.left.push(left);
+    if (this.report) this.report = withLeft(this.report, left);
+  }
+
+  /**
+   * Keeps an action's result, as the page shows it: one per app, and one per copy of the skill (by its folder); and
+   * what the action left goes into the report.
+   */
   keep(job: One, value: Record<string, unknown>, out: CliResult): AgentResultView {
     const error = objectOf(value.error);
     const known = typeof value.ok === 'boolean';
@@ -922,6 +946,9 @@ export class AgentApps {
     this.results.delete(key);
     this.results.set(key, result);
     this.lastResult = result.id;
+    // After the row is chosen: that looks for the copy where it was.
+    if (app) this.adopt({ app });
+    else if (job.kind === 'skill' && skill) this.adopt({ path: job.skill.path, skill });
     this.log(`agents: ${result.action} ${result.subject}: ${result.ok ? 'done' : `not done (${result.error?.code ?? 'no code'}: ${result.error?.message})`}`);
     return result;
   }

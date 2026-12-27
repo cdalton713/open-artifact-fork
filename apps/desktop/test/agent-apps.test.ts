@@ -790,6 +790,86 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(batchOf(await agents.do({ act: 'apps-update-all', generation: agents.view().generation })).length, 2);
   });
 
+  it('a row says what its action left at once: in a queue, before the rest are done', async () => {
+    const at = (id: string, title: string, state: string) => app(id, title, state, state === 'current' ? ['uninstall'] : ['update', 'uninstall']);
+    const list = { ...LIST, apps: [at('cursor', 'Cursor', 'outdated'), at('antigravity', 'Antigravity', 'outdated')] };
+    const waiting: (() => void)[] = [];
+    const { agents } = fake(async (args) => {
+      if (args[2] === 'antigravity') await new Promise<void>((resolve) => waiting.push(resolve));
+      const i = list.apps.findIndex((a) => a.id === args[2]);
+      list.apps[i] = at(list.apps[i].id, list.apps[i].title, 'current');
+      return ok({ ok: true, steps: [], app: list.apps[i] });
+    }, list);
+    const tick = () => new Promise((r) => setImmediate(r));
+    const states = () => agents.view().report?.apps.map((a) => a.plugin.state);
+    await agents.open();
+    const queue = agents.do({ act: 'apps-update-all', generation: agents.view().generation });
+    await tick();
+    assert.equal(agents.view().queue?.done, 1);
+    assert.deepEqual(states(), ['current', 'outdated']);
+    assert.equal(agents.view().updatable, 1);
+    assert.equal(agents.view().appUpdates, 1);
+    // The same list still: a copy of the skill is named by its place in it.
+    assert.equal(agents.view().generation, 1);
+    while (waiting.length) waiting.shift()!();
+    batchOf(await queue);
+    assert.deepEqual(states(), ['current', 'current']);
+  });
+
+  it('a read of the list that began before an action was done does not put the old state back', async () => {
+    const old = app('cursor', 'Cursor', 'outdated', ['update']);
+    const done = app('cursor', 'Cursor', 'current', ['uninstall']);
+    let release = () => {};
+    let reads = 0;
+    const seen: (string | undefined)[] = [];
+    const agents = new AgentApps({
+      runtimeDir: '/runtime',
+      profile: { home: '/h', port: 1 },
+      cli: async ({ args }) => {
+        if (args[1] !== 'list') return ok({ ok: true, steps: [], app: done });
+        reads += 1;
+        // The second read looks before the update and answers after it.
+        if (reads === 2) await new Promise<void>((resolve) => (release = resolve));
+        return ok({ ...LIST, apps: [reads > 2 ? done : old] });
+      },
+      onChange: (view) => seen.push(view.report?.apps[0]?.plugin.state),
+    });
+    await agents.open();
+    const reading = agents.refresh();
+    const updating = agents.do({ act: 'run', id: 'cursor', action: 'update' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(agents.view().report?.apps[0]?.plugin.state, 'current');
+    seen.length = 0;
+    release();
+    await reading;
+    resultOf(await updating);
+    assert.equal(reads, 3);
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen.filter((state) => state !== 'current'), []);
+  });
+
+  it('Update All of the skill’s copies: each row says so as its copy is done, the old name’s moved one too', async () => {
+    const [, claude, ferry] = LIST.skills;
+    const list = { ...LIST, skills: LIST.skills.map((skill) => (skill === claude ? { ...skill!, path: `${HOME}/.claude/skills/open-artifact`, state: 'legacy' } : skill)) };
+    const waiting: (() => void)[] = [];
+    const { agents } = fake(async (args) => {
+      if (args[3] === ferry!.path) await new Promise<void>((resolve) => waiting.push(resolve));
+      return ok({ ok: true, app: null, steps: [], skill: { ...(args[3] === ferry!.path ? ferry : claude), state: 'current', version: '0.25.0' } });
+    }, list);
+    await agents.open();
+    const queue = agents.do({ act: 'skill-update-all', generation: agents.view().generation });
+    await new Promise((r) => setImmediate(r));
+    const view = agents.view();
+    assert.equal(view.queue?.done, 1);
+    assert.deepEqual([view.report?.skills[1]?.path, view.report?.skills[1]?.state, view.report?.skills[2]?.state], [claude!.path, 'current', 'outdated']);
+    assert.equal(view.skillUpdates, 1);
+    // Still the global folder's row, and said under it.
+    assert.equal(view.report?.skillTargets[2]?.skill, 1);
+    assert.equal(view.results[0]?.row, 'target:claude-code');
+    while (waiting.length) waiting.shift()!();
+    batchOf(await queue);
+  });
+
   it('closing the app stops a queue after the run under way', async () => {
     let agents: AgentApps;
     const ran: string[] = [];

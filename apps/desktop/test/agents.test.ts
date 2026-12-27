@@ -21,7 +21,8 @@ import type { TestProfile } from './lib/env.ts';
  * Agent plugins has a dot.
  *
  * While one row installs, the others can be clicked, and each result shows under its own row. Update all (plain, off while
- * every plugin is up to date, the version it goes to said beside it) brings two older plugins up to date together. With fake command lines
+ * every plugin is up to date, the version it goes to said beside it) brings two older plugins up to date together, each
+ * row saying so as soon as its own is done. With fake command lines
  * (`e2e/lib/fake-agent-bin.mjs`), Pi and OpenCode install with one click, and on macOS Orca's request for approval is a question
  * whose Approve runs it again with the fingerprint. Gemini's local MCP connector is added to a temporary Core Data
  * store only after approval, and removed with the launcher on Uninstall.
@@ -586,7 +587,21 @@ describe('Agent plugins', () => {
     assert.equal(await ui.run(`document.querySelector(${js(button)}).dataset.variant`), 'default', 'Update all is not a main button');
     assert.equal(await ui.text(hint), `2 to update → ${VERSION}`);
     assert.equal(await ui.run(`document.querySelector(${js(button)}).title`), `Update 2 plugins to ${VERSION}`);
+    // What Cursor's row says once the queue has gone on to Antigravity: it is done, though the queue is not.
+    await ui.run(`(() => {
+      window.__first = null;
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector(${js(`${ui.under(ui.row('antigravity'))}[data-busy=true]`)})) return;
+        const row = document.querySelector(${js(ui.row('cursor'))});
+        window.__first = { state: row?.dataset.state, badge: row?.querySelector('[data-testid=agents-badge]')?.textContent };
+        watch.disconnect();
+      });
+      watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+      return true;
+    })()`);
     assert.equal(await ui.click(button), true);
+    assert.ok(await ui.waitFor(`!!window.__first`, 30_000), 'the queue never showed it was at Antigravity');
+    assert.deepEqual(await ui.run(`window.__first`), { state: 'current', badge: 'Up to date' });
     assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'current' && document.querySelector(${js(ui.row('antigravity'))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-list]')) ?? '');
     assert.deepEqual([...manifests, ...runtimes].map(versionOf), [VERSION, VERSION, VERSION, VERSION]);
     // How it went, together, under the group; the button is off again.

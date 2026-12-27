@@ -375,7 +375,8 @@ page shows and does is the carried command line's `open-artifacts agents … --j
 - **Side by side**: each app and each folder of the skill runs its own action, so while one row installs the others can
   be clicked (`busy` lists what is under way; another action on the same app or folder is refused meanwhile). The
   engine writes its ledger (`installs.json`) under a lock, so actions running at once lose nothing of each other's;
-  after each, the list is read again (once more when a read was already under way).
+  after each, the list is read again (once more when a read was already under way). The row does not wait for that
+  read: what the action says it left (`app`, or the copy) goes into the list at once, in a queue too.
 - **Queues**: several projects, Update All of the skill's copies and Update all of the apps' plugins run in the main
   process one command line at a time (their entry in `busy` names the folder or app under way, `queue` how far it is);
   one queue runs at a time. The skill's queue is alone among the skill's actions (the apps' still run); the apps' queue
