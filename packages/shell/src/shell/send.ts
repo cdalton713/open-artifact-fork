@@ -177,23 +177,36 @@ const isUploaded = (value: string | boolean | undefined): boolean => typeof valu
 export const uploadProblem = (file: Pick<Blob, 'type' | 'size'>): MessageKey | null => (!/^image\//.test(file.type) ? 'sendOutCoverType' : file.size > UPLOAD_MAX ? 'sendOutCoverLarge' : null);
 
 /** The labels and hints of the fields this page knows, by the service and the field. */
-const FIELD_WORDS: Readonly<Record<string, Readonly<Record<string, { label: MessageKey; hint?: MessageKey; none?: MessageKey }>>>> = {
+const FIELD_WORDS: Readonly<Record<string, Readonly<Record<string, { label: MessageKey; hint?: MessageKey; none?: MessageKey; /** The switch it counts under. */ under?: string }>>>> = {
   wechat: {
     author: { label: 'sendOutAuthor' },
     digest: { label: 'sendOutDigest', hint: 'sendOutDigestHint' },
     cover: { label: 'sendOutCover', none: 'sendOutCoverFirst' },
     sourceUrl: { label: 'sendOutSourceUrl', hint: 'sendOutSourceUrlHint' },
     comments: { label: 'sendOutComments' },
+    fansOnly: { label: 'sendOutFansOnly', under: 'comments' },
   },
 };
+
+/** The words this page has for a field, by its service. */
+const wordsOf = (target: Pick<SendTargetView, 'provider'>, name: string) => {
+  const service = target.provider !== undefined && Object.hasOwn(FIELD_WORDS, target.provider) ? FIELD_WORDS[target.provider]! : {};
+  return Object.hasOwn(service, name) ? service[name] : undefined;
+};
+
+/** The fields a form shows: not one whose switch is off, which would change nothing. */
+export const shownFields = (target: Pick<SendTargetView, 'provider' | 'fields'>, form: Pick<SendForm, 'fields'>): SendField[] =>
+  target.fields.filter((field) => {
+    const under = wordsOf(target, field.name)?.under;
+    return !under || form.fields[under] === true;
+  });
 
 /** Words by key, or a text shown as it came (a service or a program this page has no words for). */
 export type Words = { key: MessageKey } | { text: string };
 
 /** A field's label, its hint, and what a picture field says for none. */
 export function fieldWords(target: Pick<SendTargetView, 'provider'>, field: SendField): { label: Words; hint: Words | null; none: MessageKey } {
-  const service = target.provider !== undefined && Object.hasOwn(FIELD_WORDS, target.provider) ? FIELD_WORDS[target.provider]! : {};
-  const words = Object.hasOwn(service, field.name) ? service[field.name] : undefined;
+  const words = wordsOf(target, field.name);
   return {
     label: words ? { key: words.label } : { text: field.label },
     hint: words?.hint ? { key: words.hint } : !words && field.help ? { text: field.help } : null,

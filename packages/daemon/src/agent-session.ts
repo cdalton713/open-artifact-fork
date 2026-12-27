@@ -15,7 +15,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sharingOf, type HostPlace, type OpenArtifactsSettings } from '@openartifactsai/protocol';
+import { sendsDraftOnly, sharingOf, type HostPlace, type OpenArtifactsSettings, type SendTargetConfig } from '@openartifactsai/protocol';
 import { currentHost } from './embedding-host.ts';
 import { personStep } from './person-step.ts';
 
@@ -239,6 +239,13 @@ export function agentMay(act: PersonAct, remote: string | null | undefined, sett
   if (settings.agentAccess === 'full' || (settings.agentAccess === 'sharing' && SHARE_ACTIONS.has(act))) return true;
   return (act === 'publish' || act === 'unpublish') && !!remote && sharingOf(settings).sites[remote]?.agentMayPublish === true;
 }
+
+/**
+ * Whether an agent may send an artifact to `target` when the person asks: where a send only makes a draft in the
+ * person's own account, always (connecting that account was their decision, and publishing stays theirs); anywhere else
+ * as sharing is delegated.
+ */
+export const agentMaySend = (target: Pick<SendTargetConfig, 'provider'>, settings: SharingKeys): boolean => sendsDraftOnly(target) || agentMay('send', null, settings);
 
 /** The settings {@link agentMay} reads. */
 type SharingKeys = Pick<OpenArtifactsSettings, 'agentAccess' | 'remotes' | 'share' | 'cloud' | 'sharing'>;

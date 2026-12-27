@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SEND_PROVIDERS, sendFieldsProblem, sendLength, sendProviderOf, sendTargetProblem } from '../src/index.ts';
+import { LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SEND_PROVIDERS, sendFieldsProblem, sendLength, sendProviderOf, sendsDraftOnly, sendTargetProblem } from '../src/index.ts';
 
 test('a target is a known service or a program, with its secrets apart from its settings', () => {
   assert.equal(sendTargetProblem({ provider: 'wechat', settings: { appId: 'wx1' }, secrets: { appSecret: 's' } }), null);
@@ -35,6 +35,11 @@ test('a title and fields are counted in characters and checked before anything i
   assert.equal(sendFieldsProblem(wechat, 'x', { comments: 'yes' })?.code, 'invalid_request');
   assert.equal(sendFieldsProblem(wechat, 'x', { nope: 'yes' })?.code, 'invalid_request');
   assert.equal(sendFieldsProblem({ fields: [{ name: 'to', label: 'To', type: 'text', required: true }] }, 'x', {})?.code, 'missing_field');
+});
+
+test('only a draft at a service the daemon knows counts as one: not a doc, nor what a program says of itself', () => {
+  assert.deepEqual(['wechat', 'feishu', 'google', 'nowhere'].map((provider) => sendsDraftOnly({ provider })), [true, false, false, false]);
+  assert.equal(sendsDraftOnly({}), false);
 });
 
 test('the routes are the library’s too', () => {

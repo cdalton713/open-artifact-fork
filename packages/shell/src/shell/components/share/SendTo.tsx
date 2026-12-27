@@ -16,7 +16,7 @@ import { ago, copyText } from '../../../lib/format.ts';
 import { t } from '../../../lib/i18n.ts';
 import { openExternal } from '../../bridge.ts';
 import { cancelSend, changeSend, leaveSendPage, openSendPage, openSendSettings, sendAsNew, signInSend, startSend, uploadSendPicture } from '../../send-actions.ts';
-import { canUpdate, docTabs, errorField, fieldWords, formPart, lookAt, noteGroups, partsOf, remediesOf, resultLink, resultWords, sendView, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
+import { canUpdate, docTabs, errorField, fieldWords, formPart, lookAt, noteGroups, partsOf, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
 import { useBoot, useShell } from '../../store.ts';
 import { OPENS, PanelBody, PanelHeader, PanelLine, PanelRow, RowGroup } from './PanelRows.tsx';
 import { PanelButton } from './parts.tsx';
@@ -382,7 +382,7 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
               onChange={(event) => change('title', event.target.value)}
             />
           </Row>
-          {target.fields.map((field) => (
+          {shownFields(target, form).map((field) => (
             <Field key={field.name} id={`${id}-${field.name}`} target={target} field={field} form={form} part={part} busy={send.busy[name] === 'upload'} error={wrong(field.name, said(fieldWords(target, field).label))} onChange={(value) => change(field.name, value)} />
           ))}
           <Mode target={target} form={form} part={part} name={`${id}-mode`} onChange={(mode) => change('mode', mode)} />

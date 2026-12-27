@@ -38,6 +38,7 @@ import {
   resultWords,
   sendErrorOf,
   sendView,
+  shownFields,
   shownRun,
   stepShare,
   stepWords,
@@ -47,6 +48,7 @@ import {
   WHOLE_DOC,
   withFacts,
   withRun,
+  type SendForm,
   type SendState,
 } from '../src/shell/send.ts';
 
@@ -118,7 +120,7 @@ describe('where "Send to" shows', () => {
 
 describe('the form', () => {
   it('starts with the doc’s own title and summary', () => {
-    assert.deepEqual(newForm(WECHAT, answer(), ''), { tab: '', title: 'A field guide', fields: { author: '', digest: 'What to look for.', cover: '', sourceUrl: '', comments: true }, mode: 'new', touched: [] });
+    assert.deepEqual(newForm(WECHAT, answer(), ''), { tab: '', title: 'A field guide', fields: { author: '', digest: 'What to look for.', cover: '', sourceUrl: '', comments: true, fansOnly: false }, mode: 'new', touched: [] });
     assert.equal((newForm(WECHAT, answer({ digest: '字'.repeat(300) }), '').fields.digest as string).length, 120);
     assert.deepEqual(newForm(PROGRAM, answer(), '').fields, { section: 'notes' });
   });
@@ -126,7 +128,7 @@ describe('the form', () => {
   it('starts with what was sent last time, and with updating that where it can be', () => {
     const last = { mp: { title: 'Shorter', fields: { author: 'Ana', digest: '', comments: true, cover: 'upload/1' }, at: AT }, feishu: { title: 'Shorter', fields: {}, at: AT } };
     const form = newForm(WECHAT, answer({}, { last }), '');
-    assert.deepEqual(form, { tab: '', title: 'Shorter', fields: { author: 'Ana', digest: '', cover: 'upload/1', sourceUrl: '', comments: true }, mode: 'update', touched: [] });
+    assert.deepEqual(form, { tab: '', title: 'Shorter', fields: { author: 'Ana', digest: '', cover: 'upload/1', sourceUrl: '', comments: true, fansOnly: false }, mode: 'update', touched: [] });
     // A default is for what was never said: comments turned off last time stay off.
     const off = { mp: { title: 'Shorter', fields: { comments: false }, at: AT } };
     assert.equal(newForm(WECHAT, answer({}, { last: off }), '').fields.comments, false);
@@ -157,8 +159,16 @@ describe('the form', () => {
 
   it('sends emptied fields as empty, and names a tab only when there are several', () => {
     const form = changeForm(changeForm(newForm(WECHAT, answer(), ''), 'digest', ''), 'title', '  Trimmed ');
-    assert.deepEqual(requestOf('art_1', WECHAT, form), { artifact: 'art_1', to: 'mp', title: 'Trimmed', fields: { author: '', digest: '', cover: '', sourceUrl: '', comments: true }, mode: 'new' });
+    assert.deepEqual(requestOf('art_1', WECHAT, form), { artifact: 'art_1', to: 'mp', title: 'Trimmed', fields: { author: '', digest: '', cover: '', sourceUrl: '', comments: true, fansOnly: false }, mode: 'new' });
     assert.deepEqual(requestOf('art_1', GOOGLE, newForm(GOOGLE, answer(), WHOLE_DOC), { force: true }), { artifact: 'art_1', to: 'google', tab: 'all', title: 'A field guide', fields: {}, mode: 'new', force: true });
+  });
+
+  it('asks who can comment only while comments are open', () => {
+    const names = (form: SendForm): string[] => shownFields(WECHAT, form).map((field) => field.name);
+    const form = newForm(WECHAT, answer(), '');
+    assert.deepEqual(names(form).slice(-2), ['comments', 'fansOnly']);
+    assert.equal(names(changeForm(form, 'comments', false)).at(-1), 'comments');
+    assert.deepEqual(shownFields(PROGRAM, newForm(PROGRAM, answer(), '')), PROGRAM.fields);
   });
 
   it('refuses a cover the daemon would not take', () => {

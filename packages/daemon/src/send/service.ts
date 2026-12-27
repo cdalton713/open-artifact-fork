@@ -89,6 +89,8 @@ export interface SendCaller {
    * the last ones itself, so what it leaves out is empty.
    */
   keepsFields?: boolean;
+  /** Throws for a target this caller may not send to. Asked of the target as it is when the send begins, before anything else. */
+  permit?(target: SendTargetConfig): void;
 }
 
 export interface SendServiceOptions {
@@ -443,15 +445,17 @@ export class SendService {
   }
 
   /** Ends a send; one that has ended stays as it is. */
-  cancel(id: unknown): SendRun {
+  cancel(id: unknown, caller: Pick<SendCaller, 'permit'> = {}): SendRun {
     const live = this.#live(id);
+    const target = caller.permit && sendTargetOf(readSend(this.#o.files?.targets), live.run.to);
+    if (target) caller.permit!(target);
     if (live.run.state === 'running') this.#stop(live, 'cancelled');
     return this.#public(live.run);
   }
 
-  /** Whether the person set up any place to send to. */
-  hasTargets(): boolean {
-    return Object.keys(readSend(this.#o.files?.targets).targets).length > 0;
+  /** Whether the person set up a place to send to that `which` accepts. */
+  hasTargets(which: (target: SendTargetConfig) => boolean = () => true): boolean {
+    return Object.values(readSend(this.#o.files?.targets).targets).some(which);
   }
 
   /** Whether a send is running. */
@@ -489,6 +493,7 @@ export class SendService {
   async #begin(value: unknown, caller: SendCaller): Promise<Live> {
     const request = requestOf(value);
     const { name, target } = this.#existing(request.to);
+    caller.permit?.(target);
     const source = await this.#source(request.artifact);
     const key = `${request.artifact} ${name}`;
     const running = this.#runs.get(this.#latest.get(key) ?? '');

@@ -142,6 +142,12 @@ test("inside an agent's session: the targets are the person's; a send too, until
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /Sending an artifact to another service/);
   assert.equal((await cli(['send', letter], { env })).code, 0, 'where it can go may be read');
+  // A draft in the person's own account needs no more than their request: the command goes on to the service itself.
+  await good(['send', 'targets', 'add', 'mp', '--provider', 'wechat', '--set', 'appId=wx1', '--set', 'apiBase=http://127.0.0.1:9', '--secret-stdin'], { stdin: 'wechat-secret-0123456789' });
+  const draft = await cli(['send', letter, '--to', 'mp', '--json'], { env });
+  assert.doesNotMatch(draft.stderr, /person's decision/);
+  assert.ok((JSON.parse(draft.stdout) as SendRun).error, draft.stdout);
+  await good(['send', 'targets', 'remove', 'mp']);
   await good(['config', 'set', 'agentAccess', 'sharing']);
   assert.equal((await cli(['send', letter, '--to', 'blog'], { env })).code, 0);
   assert.equal((await cli(['send', 'targets', 'remove', 'blog'], { env })).code, 1);

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
+import { agentMaySend, agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
 
 const SHIPPED = [resolve(import.meta.dirname, '..', 'harnesses')];
 
@@ -66,6 +66,14 @@ test('media sources and send targets, like agent and owner access, stay the pers
   // A send is delegated as sharing is.
   assert.match(personOnlyRefusal('send', agent, { settings: {}, command: 'open-artifacts send art_x --to blog' })!, /Export page/);
   for (const agentAccess of ['sharing', 'full'] as const) assert.equal(personOnlyRefusal('send', agent, { settings: { agentAccess }, command: 'x' }), null);
+});
+
+test('a draft in the person’s own account is an agent’s to make at every access level; any other send goes as sharing does', () => {
+  for (const agentAccess of [undefined, 'protected', 'sharing', 'full'] as const) {
+    const settings = agentAccess ? { agentAccess } : {};
+    assert.equal(agentMaySend({ provider: 'wechat' }, settings), true, String(agentAccess));
+    for (const target of [{ provider: 'feishu' }, { provider: 'google' }, {}]) assert.equal(agentMaySend(target, settings), agentAccess === 'sharing' || agentAccess === 'full', `${JSON.stringify(target)} at ${agentAccess}`);
+  }
 });
 
 test('remotes.<name>.agentMayPublish lets publish and unpublish on that remote through, and nothing else', () => {

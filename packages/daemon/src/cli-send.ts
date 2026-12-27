@@ -14,8 +14,9 @@
  *   send targets test | signin | signout | remove <name>
  *
  * Setting a target up is the person's: inside an agent's session it is refused (`agent-session.ts`), and the daemon
- * refuses it too. A secret is never an argument: `--secret-env` names the variable that holds it (kept as `${NAME}`),
- * `--secret-stdin` reads it from standard input.
+ * refuses it too. So is a send there, until the person allows agents to share, unless it only makes a draft. A secret is
+ * never an argument: `--secret-env` names the variable that holds it (kept as `${NAME}`), `--secret-stdin` reads it from
+ * standard input.
  */
 
 import { resolve } from 'node:path';
@@ -25,6 +26,7 @@ import {
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
   sendProviderOf,
+  sendsDraftOnly,
   type SendError,
   type SendFactsResponse,
   type SendListResponse,
@@ -185,8 +187,9 @@ async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
   const force = has(io.args, 'force');
   if (isNew && update) io.fail('--new or --update, not both.');
   nothingLeft(io);
-  io.personOnly('send', `open-artifacts send ${artifact} --to ${to}`);
-  const target = Object.keys(given).length ? (await io.call<SendListResponse>(S.sendList)).targets.find((one) => one.name === to) : undefined;
+  const target = (await io.call<SendListResponse>(S.sendList)).targets.find((one) => one.name === to);
+  // A draft in the person's own account is an agent's to make at every access level. A name nothing has, the daemon refuses.
+  if (target && !sendsDraftOnly(target)) io.personOnly('send', `open-artifacts send ${artifact} --to ${to}`);
   const fields = Object.fromEntries(
     Object.entries(given).map(([name, value]): [string, string | boolean] => {
       const type = target?.fields.find((field) => field.name === name)?.type;

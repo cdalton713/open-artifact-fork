@@ -288,6 +288,20 @@ test('an account that cannot have comments gets the draft without them, new or r
   assert.deepEqual([failure.code, failure.data?.field, fake.asked('draft/add').length], ['invalid_request', 'comments', 2]);
 });
 
+test('only followers can comment when that is chosen, and only while comments are open', async () => {
+  const { fake, rig } = await account();
+  const sent = async (fields: Record<string, boolean>): Promise<unknown[]> => {
+    const draft = fake.drafts.get((await wechat.deliver(articleJob([picture()], { fields }), rig().ctx)).remote.id)!;
+    return [draft.need_open_comment, draft.only_fans_can_comment];
+  };
+  assert.deepEqual(await sent({ comments: true, fansOnly: true }), [1, 1]);
+  assert.deepEqual(await sent({ comments: true, fansOnly: false }), [1, 0]);
+  assert.deepEqual(await sent({ comments: false, fansOnly: true }), [0, 0]);
+  // An account without comments: the second try leaves both out.
+  fake.state.comments = false;
+  assert.deepEqual(await sent({ comments: true, fansOnly: true }), [0, 0]);
+});
+
 test('a broken connection makes no second draft; a read, a token and a picture are tried again', async () => {
   const { fake, rig } = await account();
   const r = rig();

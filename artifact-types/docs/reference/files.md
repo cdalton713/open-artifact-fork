@@ -141,11 +141,42 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
 
 ### To WeChat, Feishu or Google Docs
 
-The person sets these places up in **Settings → Send targets** and sends the doc from the Export page (Artifact
-`{action: "open", url, panel: "export"}` opens it). Under a daemon, `Artifact {action: "call", url, name: "send"}` answers
-where this doc can go and what each place asks for; `args: {to, title?, fields?, tab?, mode?}` sends it, only when the
-person asks, and only where they let agents share. A send that is refused says how the person does it. WeChat gets a
-draft: nothing is published. Their keys are never yours to ask for.
+The person sets these places up in **Settings → Send targets**; their keys are never yours to ask for. Under a daemon you
+send the doc there when the person asks, in two calls:
+
+1. `Artifact {action: "call", url, name: "send", args: {}}` answers `targets` (each with its name `to`, `ready`, `allowed`,
+   the `fields` it takes and `last`, what was sent there before), `tabs`, `digest` and `pictures`, the uploads in the text.
+2. `args: {to, title?, fields?, tab?, mode?}` sends it. A send where `last` is replaces that one, with whatever the person
+   changed in it by hand; `mode: "new"` makes another. Ask which when they may have worked on it there.
+
+`allowed: false`: only the person sends there, from the Export page (Artifact `{action: "open", url, panel: "export"}`
+opens it), unless they let agents share. A WeChat target is always allowed, as it gets a draft and nothing is published.
+
+What WeChat takes in `fields`, all of it optional:
+
+| Field | |
+|---|---|
+| `author` | up to 16 characters. Give the name the person gave; ask, or leave it out, rather than make one up |
+| `digest` | the summary in message lists and shared cards, up to 120 characters; else the first words of the text |
+| `cover` | a `ref` of `pictures`, any other upload of the doc (`blob/<id>`), or the absolute path of a JPEG, PNG or GIF; else the first picture of the text. With no picture in the text it is needed |
+| `sourceUrl` | the page 阅读原文 (Read more) opens |
+| `comments` | `false` closes readers' comments; else they are open |
+| `fansOnly` | `true`: only followers can comment |
+
+```
+Artifact {action: "call", url, name: "send", args: {to: "wechat", title: "…", fields:
+  {author: "…", digest: "…", cover: "/path/to/cover.png", comments: true, fansOnly: true}}}
+```
+
+- **A cover of its own.** WeChat shows it at 2.35:1 (900 × 383 or larger) and, on shared cards, as the square in its
+  middle: keep what matters there. Make it as in Making a picture (`aspect: "21:9"` where the
+  source has it, else `16:9`), or draw one and give its path. It need not be in the text.
+- The title is up to 64 characters. Too long is refused, never cut: shorten it and send again. On an update too, a title
+  left out is the doc's own, while a field left out stays as it was last sent: give a title of yours each time.
+- Original-content marks, rewards, albums, mass sending and a time to publish are not in WeChat's draft API: the person sets
+  them at mp.weixin.qq.com when they publish.
+- Afterwards say that it is in the drafts and not published, give the `url`, and pass on the `notes` (what did not come
+  along). On an `error`, give its `message` and `fix`; do not send again by yourself.
 
 ### An article, for a program
 

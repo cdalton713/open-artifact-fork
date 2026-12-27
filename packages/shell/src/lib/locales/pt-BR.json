@@ -1348,6 +1348,7 @@
   "sendOutSourceUrl": "Link original",
   "sendOutSourceUrlHint": "Aberto por 阅读原文 (Leia mais) no fim do artigo.",
   "sendOutComments": "Abrir comentários",
+  "sendOutFansOnly": "Só seguidores podem comentar",
   "sendOutCount": "{count} / {max}",
   "sendOutCountLong": "{count} de no máximo {max} caracteres",
   "sendOutMode": "Este envio",

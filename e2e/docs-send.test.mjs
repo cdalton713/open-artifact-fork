@@ -13,7 +13,9 @@
 //  (c) After a change, sending again replaces that draft; so does the whole doc (`--tab all`) once it has a second tab.
 //  (d) A link to another WeChat article stays and one to WeChat's other pages goes to the list at the end; one to an
 //      article that is gone, for which WeChat refuses the whole text, is sent as its words and address, and it says so.
-//  (e) Nothing the send made stays in the artifact's folder, and the secret is in nothing the daemon or the command said.
+//  (e) An agent, with nothing more allowed than a new install has, puts the doc in the drafts itself with a cover file, an
+//      author, a summary and comments for followers only, then with a picture of the doc as the cover.
+//  (f) Nothing the send made stays in the artifact's folder, and the secret is in nothing the daemon or the command said.
 //
 // Skipped (with the reason) without Chrome or before `npm run build`.
 import assert from 'node:assert/strict';
@@ -123,6 +125,36 @@ for (const [where, env] of [
       const { content } = ctx.wechat.drafts.get(ctx.draft);
       assert.match(content, /Read the guide[\s\S]*A last word\.[\s\S]*More to read/);
       assert.equal(pictures(content).length, 4);
+    });
+
+    it('puts it in the drafts for an agent nobody gave more leave, with the cover, author and comments it says', T, async () => {
+      const call = async args => {
+        const said = await ctx.daemon.command(['artifact', JSON.stringify({ action: 'call', url: `open-artifacts://artifact/${ctx.id}`, name: 'send', args })]);
+        ctx.said.push(said);
+        return JSON.parse(said);
+      };
+      assert.equal(JSON.parse(fs.readFileSync(path.join(ctx.daemon.home, 'settings.json'), 'utf8')).agentAccess, undefined, 'the person allowed something');
+      const where = await call({});
+      const target = where.targets.find(one => one.to === 'official');
+      assert.deepEqual([target.ready, target.allowed, target.leaves], [true, true, 'draft']);
+      assert.match(where.pictures[0].ref, /^blob\/[0-9a-f]{32}$/);
+      const cover = path.join(path.dirname(ctx.doc), 'cover.png');
+      fs.writeFileSync(cover, png([20, 90, 160], { width: 900, height: 383 }));
+      const sent = await call({ to: 'official', mode: 'new', title: 'By the agent', fields: { author: 'Lin', digest: 'In short.', cover, fansOnly: true } });
+      assert.deepEqual([sent.error, sent.state], [undefined, 'draft']);
+      const [id, draft] = [...ctx.wechat.drafts].find(([key]) => key !== ctx.draft);
+      assert.deepEqual([draft.title, draft.author, draft.digest, draft.need_open_comment, draft.only_fans_can_comment], ['By the agent', 'Lin', 'In short.', 1, 1]);
+      assert.deepEqual(ctx.wechat.materials.get(draft.thumb_media_id).bytes, fs.readFileSync(cover));
+      assert.equal(pictures(draft.content).length, 4);
+      assert.deepEqual(ctx.wechat.requests.filter(({ path: asked }) => /publish|sendall|mass/.test(asked)), [], 'something was published');
+      // A picture of the doc as the cover, into the same draft; the author stays.
+      assert.equal((await call({ to: 'official', fields: { cover: where.pictures[0].ref, comments: false } })).state, 'draft');
+      const now = ctx.wechat.drafts.get(id);
+      assert.deepEqual([now.author, now.need_open_comment, now.only_fans_can_comment], ['Lin', 0, 0]);
+      assert.deepEqual(ctx.wechat.materials.get(now.thumb_media_id).bytes, png([194, 86, 43], { width: 200, height: 200 }));
+      // The draft of the whole doc is another one, which the tests after this one go on with.
+      ctx.wechat.removeDraft(id);
+      assert.deepEqual([...ctx.wechat.drafts.keys()], [ctx.draft]);
     });
 
     it('sends a text that WeChat refuses for one of its links, with the addresses written out', T, async () => {

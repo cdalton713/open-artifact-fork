@@ -202,8 +202,27 @@ test('a send is allowed an agent as sharing is; reading what there is always', a
     const started = await call(S.sendStart, { artifact: letter, to: 'blog' }, 'agent');
     assert.equal(started.status, status, agentAccess);
     if (status === 200) assert.equal((await ended(started.body.id)).state, 'done');
-    else assert.equal((await call(S.sendCancel, { id: 'x' }, 'agent')).status, 403);
+    else {
+      assert.match(started.body.message, /for the person to decide/);
+      const theirs = await send({ to: 'blog' });
+      assert.equal((await call(S.sendCancel, { id: theirs.id }, 'agent')).status, 403, 'nor may it end the person’s own');
+    }
   }
+});
+
+test('a draft in the person’s account is an agent’s to make and to cancel at every access level', async () => {
+  await call(S.sendSet, wechat());
+  const cover = join(tempDir('open-artifacts-cover-'), 'cover.png');
+  writeFileSync(cover, PNG);
+  for (const agentAccess of ['protected', 'sharing', 'full'] as const) {
+    await allow(agentAccess);
+    const run = await send({ to: 'mp', fields: { cover, author: agentAccess } }, 'agent');
+    assert.deepEqual([run.state, run.result?.state], ['done', 'draft'], JSON.stringify(run.error));
+    assert.equal((await call(S.sendCancel, { id: run.id }, 'agent')).status, 200);
+  }
+  assert.equal([...services.wechat.drafts.values()].at(-1)!.author, 'full');
+  assert.deepEqual(services.wechat.requests.filter(({ path }) => /publish|sendall|mass/.test(path)), []);
+  assert.equal((await call(S.sendStart, { artifact: letter, to: 'nowhere' }, 'agent')).status, 404, 'a name nothing has is not found, not refused');
 });
 
 test("another site's page, and a process without the token, get none of it", async () => {
@@ -305,6 +324,8 @@ test('a picture by its path is taken from the command line, never from a page', 
 
 test('the agent’s action: where it can go; refused until the person allows it; then sent, or a task', async () => {
   const folder = tempDir('open-artifacts-send-out-');
+  // Only places an agent needs leave for: a WeChat account, which an earlier test set up, takes its drafts without.
+  await call(S.sendRemove, { name: 'mp' });
   await call(S.sendSet, program({ folder, digest: 'x' }));
   const reaches = async (): Promise<unknown> => (await api<{ tools: Array<{ name: string; annotations: { openWorldHint: boolean } }> }>(state, 'tools')).tools.find((one) => one.name === 'Artifact')!.annotations.openWorldHint;
   assert.equal(await reaches(), false);
@@ -338,6 +359,47 @@ test('the agent’s action: where it can go; refused until the person allows it;
   const mute = await askSend({ to: 'blog' }, make('mute'));
   assert.equal(mute.error!.code, 'unsupported');
   assert.match(JSON.stringify(await askSend({ to: 'blog', fields: { cover: 'here.png' } })), /absolute path/);
+});
+
+test('the agent’s action puts a doc in the WeChat drafts without more leave than the person’s request, with a cover and the rest it gives', async () => {
+  const id = make('letter');
+  await call(S.sendRemove, { name: 'mp' });
+  await call(S.sendRemove, { name: 'gdocs' });
+  await call(S.sendSet, program());
+  const reaches = async (): Promise<unknown> => (await api<{ tools: Array<{ name: string; annotations: { openWorldHint: boolean } }> }>(state, 'tools')).tools.find((one) => one.name === 'Artifact')!.annotations.openWorldHint;
+  assert.equal(await reaches(), false, 'the program is not the agent’s to send to');
+  await call(S.sendSet, wechat());
+  assert.equal(await reaches(), true, 'a call may leave this computer now');
+
+  const where = await askSend({}, id);
+  const targets = where.targets as Array<Record<string, any>>;
+  assert.deepEqual(targets.map(({ to, allowed, leaves }) => [to, allowed, leaves]).sort(), [['blog', false, 'document'], ['mp', true, 'draft']]);
+  const fields = targets.find(({ to }) => to === 'mp')!.fields as Array<{ name: string; help?: string }>;
+  assert.deepEqual(fields.map(({ name }) => name), ['author', 'digest', 'cover', 'sourceUrl', 'comments', 'fansOnly']);
+  assert.ok(fields.find(({ name }) => name === 'cover')!.help, 'what is used when none is chosen is not said');
+  assert.match(String(where.note), /Send only when the person asks/);
+  assert.match(String(where.note), /allowed: false only the person sends it/);
+
+  const cover = join(workspace, 'cover.png');
+  writeFileSync(cover, PNG);
+  const had = services.wechat.drafts.size;
+  const sent = await askSend({ to: 'mp', title: 'From the agent', fields: { author: 'Lin', digest: 'In short.', cover, sourceUrl: 'https://example.com/a', fansOnly: true } }, id);
+  assert.deepEqual([sent.error, sent.to, sent.state, sent.url], [undefined, 'mp', 'draft', 'https://mp.weixin.qq.com/']);
+  assert.equal(services.wechat.drafts.size, had + 1);
+  const draft = [...services.wechat.drafts.values()].at(-1)!;
+  assert.deepEqual(
+    [draft.title, draft.author, draft.digest, draft.content_source_url, draft.need_open_comment, draft.only_fans_can_comment],
+    ['From the agent', 'Lin', 'In short.', 'https://example.com/a', 1, 1],
+  );
+  assert.deepEqual(services.wechat.materials.get(draft.thumb_media_id)!.bytes, PNG);
+
+  // The next one replaces that draft and keeps what it does not say.
+  assert.equal((await askSend({ to: 'mp', fields: { cover, comments: false } }, id)).state, 'draft');
+  assert.equal(services.wechat.drafts.size, had + 1);
+  const now = [...services.wechat.drafts.values()].at(-1)!;
+  assert.deepEqual([now.author, now.need_open_comment, now.only_fans_can_comment], ['Lin', 0, 0]);
+
+  assert.equal((await askSend({ to: 'blog' }, id)).error!.code, 'not_granted');
 });
 
 test('what was sent is kept while the artifact is in the trash, and goes with a target that is removed', async () => {

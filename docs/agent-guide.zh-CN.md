@@ -237,16 +237,20 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 这台电脑上的文档有一个由 daemon 回答的 `send` 动作：把文档放进微信公众号的草稿箱、飞书或 Google Docs，或者交给用户自己的程序
 （见[发送文档](send.zh-CN.md)）。这些去处叫**发送目标**，由用户设置。只有用户要求时才发送。
 
-1. `Artifact {action: "call", url, name: "send", args: {}}` 返回 `{title, tabs?, targets, note}`。每个目标有 `to`（名字）、`label`、
-   `titleMax?`、`fields`（标题以外要填的）、`update`（`replace` 或 `none`）、`leaves`（`draft` 或 `document`）、`ready`、`problem?` 和
-   `last?`（上次发过去的）。一个目标都没有时，告诉用户去首页的**设置 → 发送目标**添加。
-2. `args: {to, title?, fields?, tab?, mode?, force?}` 发送，需要 `agentAccess` 为 `sharing` 或 `full`。`protected` 时返回 `not_granted`：用
+1. `Artifact {action: "call", url, name: "send", args: {}}` 返回 `{title, digest?, tabs?, pictures?, targets, note}`。每个目标有
+   `to`（名字）、`label`、`titleMax?`、`fields`（标题以外要填的）、`update`（`replace` 或 `none`）、`leaves`（`draft` 或 `document`）、
+   `allowed`（你能不能往那里发）、`ready`、`problem?` 和 `last?`（上次发过去的）。`pictures` 是正文里的上传图片，封面可以用其中一张的
+   `ref`。一个目标都没有时，告诉用户去首页的**设置 → 发送目标**添加。
+2. `args: {to, title?, fields?, tab?, mode?, force?}` 发送。公众号目标在任何权限档位都是 `allowed`：它只在用户自己的账号里存一篇草稿，
+   发布仍由用户来做。其他目标需要 `agentAccess` 为 `sharing` 或 `full`；`protected` 时返回 `not_granted`：用
    `Artifact {action: "open", url, panel: "export"}` 打开导出面板，由用户来发。
+   - 公众号的 `fields`：`author`（作者）、`digest`（摘要）、`cover`（封面）、`sourceUrl`（阅读原文）、`comments`（留言，不写 `false` 就是打开）和
+     `fansOnly`（`true`：仅粉丝可留言）。例如 `{to: "wechat", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`。
    - 不写标题就用文档的标题，不写摘要就用正文开头。替换上次那篇时，其他没写的字段保持上次的内容。带 `default: true`
      的字段不写就是打开，要关就写 `false`：公众号的 `comments`（留言）就是这样。
    - `tab` 是标签页的 id 或名字；不写是第一个，`"all"` 是整篇文档。
    - 图片字段填 `blob/<id>`（文档的上传）或绝对路径。
-   - `mode: "new"`：本来会替换上次那篇时，改为新建一篇。
+   - `mode: "new"`：本来会替换上次那篇（包括用户在那边手动改过的地方）时，改为新建一篇。用户可能在那边改过时，先问要哪一种。
 3. 返回 `{to, label, state, url?, notes?}`。`notes` 是没带过去的内容：连同 `url` 一起告诉用户。超过 20 秒的发送返回 `{task, pending: true}`，
    结果稍后以 `[Artifact task finished]` 消息送到。
 
@@ -493,7 +497,7 @@ PNG，或者重画；数据看板按它的数据来源重做成一个 `data` 作
     已按站点授权时可向该站点发布或撤回实时作品，包括 `Artifact {action: "share", url, cloud: "<站点>"}`。
   - `sharing` 和 `full` 可以使用 `open-artifacts share` 或 `folder share` 分享到网上。局域网邀请使用
     `Artifact {action: "share", url, lan: true, role: "viewer"}`，按要求也可选择 `commenter` 或 `editor`。
-    `lan: false` 停止局域网分享。其他邀请链接请保密。这两档还允许把[文档发到](#把文档发到别的服务send)用户设置好的服务。
+    `lan: false` 停止局域网分享。其他邀请链接请保密。这两档还允许把[文档发到](#把文档发到别的服务send)用户设置好的任何服务；存进用户公众号的草稿箱则在任何档位都可以。
   - 只有 `full` 可以管理站点、发送实时数据（`--data`）或附带类型（`--with-type`）。
     登录确认、Agent 授权和 HTTPS 访问管理（`open-artifacts access`）由用户本人操作。
   - 分享调用返回 `scope_missing`，表示这台电脑需要重新连接站点：由用户运行 `open-artifacts site login <site>`。返回 `upgrade_required`，表示用户在那里的方案不包含这项功能：告诉用户，并给出错误里带的地址（`current.url`）；不要换别的办法。

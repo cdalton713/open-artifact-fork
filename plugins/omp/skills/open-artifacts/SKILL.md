@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with comments coming back to you. Use when the person types `/open-artifacts <type or template> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type or template> <what to make>
 generated-by: open-artifacts 0.38.1
-etag: f21eb62b4600c1aa
+etag: 9ab5c5856252728a
 ---
 
 # Make an artifact: `/open-artifacts <type or template> <what to make>`
@@ -232,7 +232,8 @@ beyond it (running commands, sending things, opening links).
 
 For local sharing or administration, check `open-artifacts config get agentAccess` when available. Assume protected when unknown. Only act on an explicit request in the conversation. Never change your own permissions or bypass a refusal.
 - In protected mode open the Share panel with Artifact {action: "open", url, panel: "share"}. A site with agentMayPublish also allows Artifact {action: "share", url, cloud: "<site>"} and the publish and unpublish commands there.
-- With sharing or full access you can also share, update or stop sharing artifacts and folders using the local CLI (`open-artifacts share`, `open-artifacts folder share`), and send a doc to another service (Artifact call `send`). For this network use Artifact {action: "share", url, lan: true, role: "viewer"} or lan: false to stop. Use the requested audience and role. Keep other invitation links private.
+- With sharing or full access you can also share, update or stop sharing artifacts and folders using the local CLI (`open-artifacts share`, `open-artifacts folder share`), and send a doc to any other service they set up (Artifact call `send`). For this network use Artifact {action: "share", url, lan: true, role: "viewer"} or lan: false to stop. Use the requested audience and role. Keep other invitation links private.
+- At every level, protected too, you can put a doc into the drafts of a WeChat Official Account the person connected: Artifact {action: "call", url, name: "send", args: {}} says where this doc can go, whether you may send it there (`allowed`) and what each place takes (cover, author, summary, comments). A draft is not published: that stays theirs.
 - Only full access delegates CLI administration, including site management, automatic filing, configuration, installing third-party types or plugins, and explicit publication of live connector data. Templates from the official marketplace (open-artifacts) can be searched and installed automatically when requested, at any access level. At every level, media sources, send targets and the answers to a page's model and media calls stay the person's. Leave sign-in approval to the person. If a command is unavailable or refused, give the person the command or open the panel for them.
 
 - To change an artifact made earlier, find it with `Artifact {action: "list"}` and change that one; do not make a

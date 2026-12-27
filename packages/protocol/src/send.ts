@@ -183,6 +183,7 @@ export const SEND_PROVIDERS: readonly SendProviderInfo[] = Object.freeze([
       { name: 'cover', label: 'Cover', type: 'picture', help: 'The first picture of the text when none is chosen.' },
       { name: 'sourceUrl', label: 'Original link', type: 'text', maxLength: 1000 },
       { name: 'comments', label: 'Open comments', type: 'switch', default: true },
+      { name: 'fansOnly', label: 'Only followers can comment', type: 'switch', help: 'Counts only while comments are open.' },
     ],
     update: 'replace',
     leaves: 'draft',
@@ -221,6 +222,12 @@ export const SEND_PROVIDERS: readonly SendProviderInfo[] = Object.freeze([
 ] satisfies SendProviderInfo[]);
 
 export const sendProviderOf = (id: string | undefined): SendProviderInfo | undefined => SEND_PROVIDERS.find((provider) => provider.id === id);
+
+/**
+ * Whether a send to this target ends in a draft at a service the daemon knows, in the person's own account, for them to
+ * publish. An agent the person asks may send there at every access level. What a program says of itself does not count.
+ */
+export const sendsDraftOnly = (target: Pick<SendTargetConfig, 'provider'>): boolean => sendProviderOf(target.provider)?.leaves === 'draft';
 
 // ---- targets --------------------------------------------------------------------------------------------------------
 
@@ -435,7 +442,8 @@ export type SendLibraryEvent = { type: 'send/progress'; artifactId: string; run:
 /**
  * After `/api/open-artifacts.`, also in `LIBRARY_ROUTES`. Setting a target up, testing it and signing in are the
  * person's at every agent access level: refused from another origin and inside an agent's session. Starting a send is
- * delegated with `agentAccess` `sharing` or `full`. Each write is an `audit:` line, and no answer carries a secret.
+ * delegated with `agentAccess` `sharing` or `full`, and at every level where it only makes a draft
+ * ({@link sendsDraftOnly}). Each write is an `audit:` line, and no answer carries a secret.
  */
 export const SEND_LIBRARY_ROUTES = Object.freeze({
   /** `GET` → {@link SendListResponse}. */

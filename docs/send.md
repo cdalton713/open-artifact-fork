@@ -18,7 +18,7 @@ changes on the other side does not come back.
    apps** lists the services you have not set up yet: **Connect** opens Settings with that service chosen, and **Add a
    target…** opens it for a program of your own.
 2. Choose the target. Pick the tab, check the title, and fill in what the target asks for (for WeChat: author, summary,
-   cover, original link, whether comments are open).
+   cover, original link, whether comments are open and for whom).
 3. When this doc was sent there before, choose between updating that one and making a new one. Feishu always makes a new
    one.
 4. Send. The panel shows each step, and at the end the link and what did not come along. You can close it meanwhile, or
@@ -31,10 +31,22 @@ From a terminal:
 ```bash
 open-artifacts send <artifact> --to <target>
 open-artifacts send <artifact> --to <target> --tab "Part 2" --title "A shorter title" --new
+open-artifacts send <artifact> --to <target> --field author=Lin --field cover=cover.png --field fansOnly=true
 ```
 
-An agent can send for you when you allow agents to share ([Agent permissions](settings.md#agent-permissions)). Otherwise it opens the Export
-page, and you press the button. No agent can add a target, see a key or sign in.
+### Ask your agent to send it
+
+Once a WeChat account is set up, ask for it in the conversation:
+
+> Put this doc in my WeChat drafts. Author Lin, make a cover for it, and let only followers comment.
+
+The agent puts the doc in the account's drafts itself, whatever the [agent permissions](settings.md#agent-permissions) are:
+nothing is published, and you check and publish it there. It can set all that the form has: title, author, summary, cover
+(a picture of the doc, or one it made or has as a file), original link, comments. When the doc was sent there before, it
+updates that draft, or makes a new one if you say so.
+
+To Feishu, Google Docs or a program of your own, an agent sends only when you allow agents to share. Otherwise it opens the
+Export page, and you press the button. No agent can add a target, see a key or sign in.
 
 ## WeChat Official Account
 
@@ -77,7 +89,8 @@ WeChat takes no links to other sites and only some formatting, so a few things c
 | Open suggestions, comments, unfinished sections | Not sent. |
 
 The panel lists what was left out. Readers' comments under the article are something else: **Open comments** is on unless
-you turn it off, and a doc keeps your choice the next time you send it. If your account cannot have comments, the draft is
+you turn it off, **Only followers can comment** is off unless you turn it on, and a doc keeps your choice the next time you
+send it. If your account cannot have comments, the draft is
 made without them and the panel says so.
 
 **The cover** is the picture you choose, or the first one in the text. WeChat takes no article without a cover, so a doc
@@ -87,6 +100,9 @@ with no picture needs one. While the cover stays the same, an update uses the co
 A doc over a limit is not sent, and you are told by how much. Nothing is cut off without a word.
 
 **An update** changes the same draft. Once a draft is published or deleted it cannot be updated: send a new one.
+
+**What only WeChat's own site sets:** marking the article as original, rewards, albums, mass sending and the time to publish.
+WeChat gives programs no way to set them on a draft, so do it there when you publish.
 
 ## Feishu and Lark
 

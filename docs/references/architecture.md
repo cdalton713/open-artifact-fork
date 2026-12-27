@@ -1129,13 +1129,15 @@ when its controller is released, another replaces it or the page reloads.
     is not in `browserRoutes`, and `send.signin` is refused over HTTPS owner access.
   - `SEND_LIBRARY_ROUTES` (`sendCall` in `daemon.ts`): `send.set`, `.remove`, `.test`, `.signin` and `.signout` refuse an agent's
     session at every access level (`PersonAct` `send-targets`); `.upload`, `.start` and `.cancel` are delegated as sharing is
-    (`send`). A page names pictures by reference only, a process with the token by path too. Each write has an `audit:`
+    (`send`). A target whose sends only make a draft in the person's own account (`sendsDraftOnly`: a known provider that
+    `leaves` a `draft`, never a program that says so) takes an agent's `.start` and `.cancel` at every level. The service asks
+    (`SendCaller.permit`) with the target as it is when the send begins; `agentMaySend` is the rule for the tool. A page names pictures by reference only, a process with the token by path too. Each write has an `audit:`
     line. The Shell asks `send.facts` of every artifact with `probe=1`: one that cannot be sent is then answered
     `{unsupported}`, not refused, so its console stays clean. The streams get `send/progress` and `send/changed`. A running send keeps the daemon from idling out or switching
     runtimes.
   - `Artifact call send` (`Tools.sendOp`) is the daemon's own action, as `media` is, and `open-artifacts send`
     (`cli-send.ts`) the command line. Both keep the fields of the send they replace when they leave them out. A site
-    answers `unsupported`. Artifact's `openWorldHint` is set when a target is set up and agents may send.
+    answers `unsupported`. Artifact's `openWorldHint` is set when there is a target agents may send to.
 - **Pages and connectors** (`packages/daemon/src/page-mcp.ts`, `PageMcpService`): one `ConnectorsHost`
   (`packages/server-sdk/src/connectors/`) for the computer, over `<home>/connectors.json`. Type servers reach it through
   the Type API (`mcp.tools`, `mcp.call`; `DaemonConnectors` in `connectors/daemon-connectors.ts` forwards `_api/mcp/*`,

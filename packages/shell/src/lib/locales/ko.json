@@ -1348,6 +1348,7 @@
   "sendOutSourceUrl": "원문 링크",
   "sendOutSourceUrlHint": "글 끝의 阅读原文(더 보기)을 누르면 열립니다.",
   "sendOutComments": "댓글 허용",
+  "sendOutFansOnly": "팔로워만 댓글 작성 가능",
   "sendOutCount": "{count} / {max}",
   "sendOutCountLong": "최대 {max}자 중 {count}자",
   "sendOutMode": "이번 보내기",

@@ -298,17 +298,24 @@ A doc on this computer has a `send` action that the daemon answers: it puts the 
 Account, Feishu, Google Docs, or whatever a program of the person's does with it ([Sending a doc](send.md)). The places are
 **send targets**, which the person sets up. Send only when they ask.
 
-1. `Artifact {action: "call", url, name: "send", args: {}}` answers `{title, tabs?, targets, note}`. Each target has `to` (its
-   name), `label`, `titleMax?`, `fields` (what it asks for besides the title), `update` (`replace` or `none`), `leaves` (`draft`
-   or `document`), `ready`, `problem?` and `last?` (what was sent there last). With no target, tell the person where to add
-   one: **Settings → Send targets** on the home page.
-2. `args: {to, title?, fields?, tab?, mode?, force?}` sends it. It needs `agentAccess` `sharing` or `full`. In `protected` it answers
-   `not_granted`: open the Export page with `Artifact {action: "open", url, panel: "export"}`, and the person sends it there.
+1. `Artifact {action: "call", url, name: "send", args: {}}` answers `{title, digest?, tabs?, pictures?, targets, note}`. Each
+   target has `to` (its name), `label`, `titleMax?`, `fields` (what it asks for besides the title), `update` (`replace` or `none`),
+   `leaves` (`draft` or `document`), `allowed` (you may send there), `ready`, `problem?` and `last?` (what was sent there last).
+   `pictures` are the uploads in the text, which a cover can be picked from by `ref`. With no target, tell the person where to
+   add one: **Settings → Send targets** on the home page.
+2. `args: {to, title?, fields?, tab?, mode?, force?}` sends it. A WeChat target is `allowed` at every access level: it gets a
+   draft in the person's own account, and publishing stays theirs. The others need `agentAccess` `sharing` or `full`. In
+   `protected` they answer `not_granted`: open the Export page with `Artifact {action: "open", url, panel: "export"}`, and the
+   person sends it there.
+   - WeChat's `fields`: `author`, `digest` (the summary), `cover`, `sourceUrl` (阅读原文, Read more), `comments` (on unless `false`)
+     and `fansOnly` (`true`: only followers can comment). For example
+     `{to: "wechat", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`.
    - A title left out is the doc's own. A summary left out is its first words. When the send replaces an earlier one, the
      other fields stay as they were then. A field with `default: true` is on unless you say `false`: WeChat's `comments`.
    - `tab` is a tab's id or name; the first tab when left out, `"all"` for the whole doc.
    - A picture field takes `blob/<id>`, an upload of the doc, or an absolute path.
-   - `mode: "new"` makes another one where a send would replace the last.
+   - `mode: "new"` makes another one where a send would replace the last, with whatever the person changed in it by hand. Ask
+     which they want when they may have worked on it there.
 3. The answer is `{to, label, state, url?, notes?}`. `notes` says what did not go along: tell the person, with the `url`. A
    send that takes more than 20 seconds answers `{task, pending: true}`, and its result comes as an `[Artifact task
    finished]` message.
@@ -610,7 +617,8 @@ come along ([Design](types/design.md#bring-a-design-over-from-claudeai),
   - With `sharing` or `full` use `open-artifacts share` or `folder share` for web links. For a LAN invitation use
     `Artifact {action: "share", url, lan: true, role: "viewer"}` (also `commenter` or `editor` if requested).
     `lan: false` stops network sharing. Keep all other links private. Both levels also allow
-    [sending a doc](#sending-a-doc-to-another-service-send) to a service the person set up.
+    [sending a doc](#sending-a-doc-to-another-service-send) to any service the person set up. A draft in their WeChat
+    account you may make at every level.
   - Only `full` delegates site management, sending live rows (`--data`) and publishing a type (`--with-type`).
     Leave sign-in approval, agent grants and HTTPS controls (`open-artifacts access`) to the person.
   - A share call that answers `scope_missing` needs this computer connected to the site again: the person runs `open-artifacts site login <site>`. One that answers `upgrade_required` means the person's plan there does not have it: tell them and give them the address it carries (`current.url`); do not try another way.

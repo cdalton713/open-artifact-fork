@@ -156,10 +156,12 @@ import {
   type DeviceConsentUnit,
   MEDIA_LIBRARY_ROUTES,
   SEND_LIBRARY_ROUTES,
+  sendsDraftOnly,
   type SendErrorCode,
   type SendLibraryEvent,
   type SendNowhere,
   type SendRequest,
+  type SendTargetConfig,
   parseProviderRef,
   type SampleLibraryEvent,
   type PageMcpLibraryEvent,
@@ -4966,8 +4968,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
   /**
    * `send.*` (`SEND_LIBRARY_ROUTES`): the places artifacts are sent to, and the sends. Only from the command line or
    * this daemon's own pages. Setting a place up, testing it and signing in to it are refused to an agent's session at
-   * every access level; a send is delegated as sharing is. `send.callback` is another site sending the person's browser
-   * back: what lets it in is its one-time `state` ({@link SendService.callback}), on this computer's own address only.
+   * every access level; a send is delegated as sharing is, and always where it only makes a draft. `send.callback` is
+   * another site sending the person's browser back: what lets it in is its one-time `state`
+   * ({@link SendService.callback}), on this computer's own address only.
    */
   private async sendCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
     const S = SEND_LIBRARY_ROUTES;
@@ -4984,9 +4987,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (setup.includes(name) && this.agentDenied(req, 'send-targets')) {
       return refuse(personDecides('Adding, changing, removing and testing send targets, and signing in to them, are', 'settings', 'do it in Settings → Send targets on the home page, or with open-artifacts send targets in their own terminal'));
     }
-    if (!get && !setup.includes(name) && this.agentDenied(req, 'send')) {
-      return refuse(personDecides('Sending an artifact to another service is', 'sharing', 'send it from the Export page of its Share panel, or with open-artifacts send in their own terminal'));
-    }
+    // An agent the person has not let share: it may still make a draft in their own account, so the target decides.
+    const denied = this.agentDenied(req, 'send');
+    const theirs = (): string => personDecides('Sending an artifact to another service is', 'sharing', 'send it from the Export page of its Share panel, or with open-artifacts send in their own terminal');
+    if (name === S.sendUpload && denied) return refuse(theirs());
+    const permit = (target: SendTargetConfig): void => {
+      if (denied && !sendsDraftOnly(target)) throw new SendFailure('not_granted', theirs());
+    };
     if (name === S.sendSignIn && this.ownerRequests.has(req)) {
       return refuse('Sign in on the computer Open Artifacts runs on: the service sends the browser back to that computer’s own address.');
     }
@@ -5046,14 +5053,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
             if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>) or the absolute path of a file.');
             return path;
           };
-          const run = await this.send.start(request, this.hasToken(req) ? { keepsFields: true, ...(this.workspaceFoldersOnly ? {} : { file }) } : {});
+          const run = await this.send.start(request, { permit, ...(this.hasToken(req) ? { keepsFields: true, ...(this.workspaceFoldersOnly ? {} : { file }) } : {}) });
           this.log(`audit: sending ${run.artifact} to ${run.to}, asked by ${by()}`);
           return sendJson(res, 200, run);
         }
         case S.sendRun:
           return sendJson(res, 200, this.send.run(url.searchParams.get('id')));
         case S.sendCancel: {
-          const run = this.send.cancel(body.id);
+          const run = this.send.cancel(body.id, { permit });
           this.log(`audit: cancelled sending ${run.artifact} to ${run.to}, asked by ${by()}`);
           return sendJson(res, 200, run);
         }

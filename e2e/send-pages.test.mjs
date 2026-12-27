@@ -228,12 +228,22 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     assert.equal(await valueOf('[data-send-field=title]'), 'Pictures');
     assert.match(await valueOf('[data-send-field=digest]'), /^Read the guide first\./);
     assert.equal(await ctx.page.evaluate("document.querySelector('[data-send-view=form] [role=switch]')?.getAttribute('aria-checked')"), 'true', 'comments are not on by default');
+    // Who can comment is asked only while comments are open.
+    const switches = () => ctx.page.evaluate("[...document.querySelectorAll('[data-send-view=form] [role=switch]')].map((one) => [one.getAttribute('aria-label'), one.getAttribute('aria-checked')])");
+    const open = [['Open comments', 'true'], ['Only followers can comment', 'false']];
+    assert.deepEqual(await switches(), open);
+    await clickOn('[data-send-view=form] [role=switch][aria-label="Open comments"]');
+    assert.ok(await ctx.page.waitFor("document.querySelectorAll('[data-send-view=form] [role=switch]').length === 1", 8000), 'it still asks who can comment');
+    await clickOn('[data-send-view=form] [role=switch][aria-label="Open comments"]');
+    assert.ok(await ctx.page.waitFor("document.querySelectorAll('[data-send-view=form] [role=switch]').length === 2", 8000), 'it does not ask who can comment');
+    await clickOn('[data-send-view=form] [role=switch][aria-label="Only followers can comment"]');
     assert.equal(await send(), 'done', await textOf('[data-send-page]'));
     assert.match(await textOf('[data-send-page]'), /in the drafts of River notes/);
     assert.equal(wechat.drafts.size, 1);
     const [draft] = wechat.drafts.values();
     assert.equal(draft.title, 'Pictures');
     assert.equal(draft.need_open_comment, 1);
+    assert.equal(draft.only_fans_can_comment, 1);
     const shown = pictures(draft.content);
     assert.equal(shown.length, 4, draft.content);
     for (const src of shown) assert.match(wechat.pictures.get(src)?.toString('hex', 0, 4) ?? src, /^(?:89504e47|ffd8ff)/);

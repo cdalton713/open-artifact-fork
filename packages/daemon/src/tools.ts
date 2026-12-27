@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { agentMay } from './agent-session.ts';
+import { agentMay, agentMaySend } from './agent-session.ts';
 import { localThreadPictures } from './comment-pictures.ts';
 import {
   ARTIFACT_PANELS,
@@ -227,6 +227,12 @@ const SEND_EXPORT_MS = 5 * 60_000;
 const sendSetup = (): string => `${personStep('settings', 'add a place to send to', 'The person adds a place in Settings → Send targets on the home page, or with open-artifacts send targets add.')} Its keys are never yours to ask for.`;
 const sendFromPanel = (): string =>
   `Artifact {action: "open", url, panel: "export"} opens the Export page, where the person sends it.${oursOnly(' An agent sends it itself once the person has chosen Allow sharing or Full access in Settings → Access & limits → Agent permissions.') ?? ''}`;
+
+/** How an agent sends, once it may. */
+const SEND_HOW =
+  'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
+/** How many of a document's pictures an agent is told of, to pick a cover from. */
+const SEND_PICTURES_SHOWN = 30;
 
 const AFTER_CREATE = `Ask first whatever the instructions say to ask before a first build, then write the files they describe into root, then show it: ${SHOW_IT}.`;
 const AFTER_CREATE_EARLY_CHECK = `Ask first whatever the instructions say to ask before a first build, write the first playable batch into root, then show it right away so the person watches progress live (${SHOW_IT}) before finishing the rest and running Artifact {action: "call", url, name: "check"}.`;
@@ -844,7 +850,7 @@ export class Tools {
     const settings = this.o.settings();
     const canPublish = !!this.o.link && Object.values(sharingOf(settings).sites).some((site) => site.agentMayPublish);
     const networkSharing = !!this.o.networkSharing && agentMay('share-start', null, settings);
-    const send = !!this.o.send?.hasTargets() && agentMay('send', null, settings);
+    const send = !!this.o.send?.hasTargets((target) => agentMaySend(target, settings));
     return toolDefinitions({ any: any || canPublish, actions, media, send, networkSharing });
   }
 
@@ -3037,7 +3043,9 @@ export class Tools {
   /**
    * `Artifact call send`, the daemon's own action: without `to`, where this artifact can go, what each place asks for
    * and what was sent there last; with it, a send, answered when it ends or as a task. Setting a target up, its keys
-   * and its sign-in are the person's: nothing here answers them. A failure is answered as `{error}` in the send codes.
+   * and its sign-in are the person's: nothing here answers them. So is sending to it, unless it only makes a draft in
+   * their own account or they let agents share ({@link agentMaySend}). A failure is answered as `{error}` in the send
+   * codes.
    */
   private async sendOp(record: ArtifactRecord, args: Record<string, unknown>, caller: SessionRef): Promise<ToolCallResult> {
     const send = this.o.send;
@@ -3045,24 +3053,32 @@ export class Tools {
     try {
       if (args.to === undefined) {
         const { facts, targets, last } = await send.facts(record.id, typeof args.tab === 'string' ? args.tab : undefined);
-        const allowed = agentMay('send', null, this.o.settings());
+        const settings = this.o.settings();
+        const allowed = targets.filter((target) => agentMaySend(target, settings));
         return {
           title: facts.title,
+          ...(facts.digest ? { digest: facts.digest } : {}),
           ...(facts.tabs.length ? { tabs: facts.tabs } : {}),
+          ...(facts.pictures.length ? { pictures: facts.pictures.slice(0, SEND_PICTURES_SHOWN) } : {}),
           targets: targets.map((target) => ({
             to: target.name,
             label: target.label,
             ...(target.titleMax ? { titleMax: target.titleMax } : {}),
-            fields: target.fields.map(({ help: _, ...field }) => field),
+            fields: target.fields,
             update: target.update,
             leaves: target.leaves,
+            allowed: allowed.includes(target),
             ready: target.ready,
             ...(target.problem ? { problem: target.problem } : {}),
             ...(last[target.name] ? { last: last[target.name] } : {}),
           })),
           note: !targets.length
             ? `Nothing is set up to send this to. ${sendSetup()}`
-            : `${allowed ? 'args {to, title?, fields?, tab?, mode?: "new" | "update", force?} sends it; what is left out comes from the last send there it replaces, or the document. Send only when the person asks.' : `Only the person sends it: ${sendFromPanel()}`} A target that is not ready is the person's to complete in ${placeName('settings', 'Settings → Send targets')}.`,
+            : [
+                ...(allowed.length ? [SEND_HOW] : []),
+                ...(allowed.length < targets.length ? [`${allowed.length ? 'To a target with allowed: false only the person sends it' : 'Only the person sends it'}: ${sendFromPanel()}`] : []),
+                `A target that is not ready is the person's to complete in ${placeName('settings', 'Settings → Send targets')}.`,
+              ].join(' '),
         };
       }
       const confined = this.workspaceDirectory(caller);
@@ -3072,14 +3088,14 @@ export class Tools {
           fix: 'Use a picture inside the workspace, or an upload of the artifact (blob/<id>).',
         });
       }
-      if (!agentMay('send', null, this.o.settings())) {
-        throw new OpenArtifactsError('not_granted', 'Sending to other services is not delegated to this session.', { fix: sendFromPanel() });
-      }
       this.allow(caller, 'modify', 'Artifact call send');
       const type = this.o.types.get(record.type, record.owner?.workspace ?? undefined);
       if (!type) throw new OpenArtifactsError('type_missing', `The type ${record.type} is not installed.`);
       const answer = await send.call(type.id, { ...args, artifact: record.id }, {
         keepsFields: true,
+        permit: (target) => {
+          if (!agentMaySend(target, this.o.settings())) throw new SendFailure('not_granted', 'Sending there is not delegated to this session.', { fix: sendFromPanel() });
+        },
         file: (path) => {
           if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>) or the absolute path of a file.');
           return confined ? confined.resolve(path) : resolve(path);

@@ -359,7 +359,7 @@ async function deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome> {
     content_source_url: text(job.fields.sourceUrl),
     thumb_media_id: thumb,
     need_open_comment: comments ? 1 : 0,
-    only_fans_can_comment: 0,
+    only_fans_can_comment: comments && job.fields.fansOnly === true ? 1 : 0,
   });
   const write = async (thumb: string): Promise<string> => {
     if (previous) {
