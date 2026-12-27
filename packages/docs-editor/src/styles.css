@@ -216,6 +216,8 @@
   button { cursor: pointer; }
   button[data-popup-open] { background-color: var(--doc-hover); }
 }
+/* A strip across the page, not a card over it. */
+[data-selbar="docked"] { box-shadow: none; }
 
 /* On a touch phone the shell opens the tab popover. Its trigger still anchors the list. */
 [data-doc-phone-bar] {

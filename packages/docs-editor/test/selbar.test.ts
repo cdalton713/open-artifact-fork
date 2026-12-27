@@ -6,7 +6,7 @@ import { schema } from '../src/editor/schema.ts';
 import { formatChord } from '../src/selbar/chords.ts';
 import { docHeadings, findPlace, headingHref, matchTargets, parseDocHref, tabHref } from '../src/selbar/fragments.ts';
 import { checkHref, hrefProblem, normalizeHref, shortLink, webLinkParts } from '../src/selbar/link-url.ts';
-import { placeBeside } from '../src/selbar/placement.ts';
+import { placeBeside, scrollClear } from '../src/selbar/placement.ts';
 
 const { nodes } = schema;
 const heading = (level: number, text: string, bid: string) => nodes.paragraph!.create({ heading: level, bid }, text ? schema.text(text) : null);
@@ -67,6 +67,23 @@ describe('placement', () => {
   });
   it('is gone while the range is out of sight', () => {
     assert.equal(placeBeside({ left: 0, right: 20, top: 900, bottom: 920 }, size, bounds), null);
+  });
+  // GitHub issue #222.
+  it('leaves room for the system’s own menu on whichever side it goes', () => {
+    const word = { left: 400, right: 600, top: 300, bottom: 320 };
+    assert.deepEqual(placeBeside(word, size, bounds, 10, [], 64), { left: 400, top: 186, below: false });
+    assert.deepEqual(placeBeside({ ...word, top: 80, bottom: 100 }, size, bounds, 10, [], 64), { left: 400, top: 174, below: true });
+    // Out of sight is about the words, not the room next to them.
+    assert.equal(placeBeside({ ...word, top: 820, bottom: 840 }, size, bounds, 10, [], 64), null);
+  });
+  it('scrolls the end of a selection clear of the docked toolbar, and no further', () => {
+    const view = { top: 50, bottom: 800 };
+    assert.equal(scrollClear({ top: 200, bottom: 220 }, 400, view), 0);
+    assert.equal(scrollClear({ top: 340, bottom: 360 }, 400, view), 52);
+    // Under the keyboard it is brought up; a line past the page's foot, as after Select all, is left where it is.
+    assert.equal(scrollClear({ top: 700, bottom: 720 }, 400, view), 412);
+    assert.equal(scrollClear({ top: 900, bottom: 920 }, 400, view), 0);
+    assert.equal(scrollClear({ top: 60, bottom: 380 }, 400, view), 10);
   });
   it('stays at the top when the range fills the view', () => {
     assert.deepEqual(placeBeside({ left: 0, right: 1000, top: -100, bottom: 900 }, size, bounds), { left: 400, top: 0, below: false });

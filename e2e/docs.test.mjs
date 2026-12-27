@@ -61,6 +61,21 @@ async function clickInEditor(page, element) {
   await focusTaken(page);
 }
 
+async function tap(page, element) {
+  const [x, y] = await pointInEditor(page, element);
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** Opens a doc that reads "Intro paragraph 1." on a touch screen, a phone's unless told its size. */
+async function onTouch(browser, url, [width, height] = [390, 844]) {
+  const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+  await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  assert.ok(await page.waitFor(`matchMedia('(pointer: coarse)').matches && document.querySelector('.doc-text')`, 5000));
+  return page;
+}
+
 function skip() {
   const dir = typePath(TYPE);
   if (!fs.existsSync(path.join(dir, 'SKILL.md'))) return `${TYPE} is not in ${dir}`;
@@ -3996,24 +4011,16 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       }
     });
 
-    const tap = async (page, element) => {
-      const [x, y] = await pointInEditor(page, element);
-      await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-      await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
-    /** Opens the doc on a phone. */
-    const onPhone = async (browser, url) => {
-      const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      assert.ok(await page.waitFor(`document.querySelector('[data-doc-phone-bar]')`, 5000));
-      return page;
-    };
     /** Opens the tab list from the phone's top bar, with the open tab's headings. */
     const openList = async page => {
       await clickOn(page, buttonNamed('Document tabs'));
       await tap(page, `document.querySelector('[data-tabs-list="menu"] [data-tab-toggle]')`);
       assert.ok(await page.waitFor(`!!${heading('Release')}`, 5000), 'no headings in the tab list');
+    };
+    const onPhone = async (browser, url) => {
+      const page = await onTouch(browser, url);
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-phone-bar]')`, 5000));
+      return page;
     };
     const typing = `!!document.activeElement?.isContentEditable`;
 
@@ -4078,6 +4085,113 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         await clickInEditor(page, link('the site'));
         await new Promise(resolve => setTimeout(resolve, 500));
         assert.deepEqual(await look(page, 'window.__opened'), ['https://example.com/away'], 'the address did not open in a new window, or took the doc away');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+  });
+
+  // GitHub issue #222: the phone's own menu for selected words (Copy, Look Up) covered the toolbar over them, and later the
+  // toolbar was behind the keyboard. No page can tell where that menu shows, so the menu itself is not here: these check
+  // that the toolbar leaves it the room next to the words.
+  describe('words selected on a touch screen', T, () => {
+    const LONG = Array.from({ length: 40 }, (_, i) => `Intro paragraph ${i + 1}.`).join('\n\n');
+    const paragraph = n => `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Intro paragraph ${n}.')`;
+    const bar = `document.querySelector('[data-selbar]')`;
+    const comment = `document.querySelector('[data-selbar] button[aria-label="Comment"]')`;
+    const box = async (page, element) => inEditor(page, `(rect => rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null)((${element})?.getBoundingClientRect())`);
+    const book = async name => {
+      const root = path.join(tmpDir(`docs-${name}`), name);
+      const { lids } = await ctx.cli.json(['create', root, JSON.stringify({ name: 'Notes', doc: { markdown: LONG } })]);
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      return { root, url: `${url}#${lids.f}` };
+    };
+    /** Selects the first word of a paragraph the way the system does: the page is only told the selection changed. */
+    const select = async (page, n) => {
+      await page.evaluateAll(`(() => {
+        const text = ${paragraph(n)}?.firstChild;
+        if (!text) return;
+        text.parentElement.closest('[contenteditable]').focus({ preventScroll: true });
+        getSelection().setBaseAndExtent(text, 0, text, 5);
+      })()`);
+      assert.ok(await page.waitFor(`${bar} && getComputedStyle(${bar}).visibility === 'visible'`, 5000), 'no toolbar for the selected word');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    };
+    /** The keyboard covers the window's foot: only the visual viewport says so, and only in the outermost window. */
+    const keyboard = (page, height) => page.evaluate(`(() => {
+      const now = ${height === null ? 'innerHeight' : height};
+      Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => now });
+      visualViewport.dispatchEvent(new Event('resize'));
+      return document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect().top;
+    })()`);
+
+    it('on a phone the toolbar is a strip above the keyboard, with Comment in reach and the words clear of it', T, async () => {
+      const { root, url } = await book('touch-phone');
+      const browser = await launch();
+      try {
+        const page = await onTouch(browser, url);
+        const visible = 460 - (await keyboard(page, 460));
+        for (const n of [1, 5, 14]) {
+          await select(page, n);
+          const [strip, button, words] = [await box(page, bar), await box(page, comment), await box(page, paragraph(n))];
+          const seen = JSON.stringify({ n, visible, strip, button, words });
+          assert.ok(strip.top > 0 && Math.abs(strip.bottom - visible) <= 1, `the toolbar does not sit on the keyboard: ${seen}`);
+          assert.ok(button.left >= 0 && button.right <= 390, `Comment is off the side of the screen: ${seen}`);
+          assert.ok(words.top > 0 && words.bottom + 64 <= strip.top, `no room for the system's menu between the words and the toolbar: ${seen}`);
+        }
+        // A phone on its side has a line or two left over its keyboard: the text keeps them.
+        await keyboard(page, 200);
+        assert.ok(await until(() => inEditor(page, `getComputedStyle(${bar}).visibility === 'hidden'`), 5000), 'the toolbar covers what little shows over the keyboard');
+        // Without the keyboard it sits at the foot of the page, in place of the mode.
+        await keyboard(page, null);
+        assert.ok(await until(async () => Math.abs((await box(page, bar)).bottom - (await inEditor(page, `document.querySelector('.doc-text') && innerHeight`))) <= 1, 5000), 'the toolbar did not follow the keyboard down');
+        assert.equal(await inEditor(page, `document.querySelector('.doc-text') && !!document.querySelector('[data-doc-page-card="mode"]')`), false, 'the mode button is under the toolbar');
+        await tap(page, comment);
+        assert.ok(await page.waitFor(`document.querySelector('[role="dialog"][aria-label="New comment"]')`, 5000), 'Comment did not open a new comment');
+        assert.equal(await inEditor(page, `document.querySelector('.doc-text') && !!${bar}`), false, 'the toolbar stayed over the new comment');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    // Found with issue #222: the keyboard is already up when Comment is tapped, and the new comment opened behind it.
+    it('on a phone a new comment opens above the keyboard', T, async () => {
+      const { root, url } = await book('touch-comment');
+      const browser = await launch();
+      try {
+        const page = await onTouch(browser, url);
+        const visible = 460 - (await keyboard(page, 460));
+        await select(page, 3);
+        await tap(page, comment);
+        const sheet = `document.querySelector('[role="dialog"][aria-label="New comment"]')`;
+        assert.ok(await page.waitFor(sheet, 5000), 'Comment did not open a new comment');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const at = await box(page, sheet);
+        assert.ok(at.top >= 0 && Math.abs(at.bottom - visible) <= 1, `the new comment is not above the keyboard: ${JSON.stringify({ visible, at })}`);
+        await keyboard(page, null);
+        assert.ok(await until(async () => Math.abs((await box(page, sheet)).bottom - (await inEditor(page, `document.querySelector('.doc-text') && innerHeight`))) <= 1, 5000), 'the new comment did not follow the keyboard down');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    it('on a tablet the toolbar floats clear of the system’s menu, over the words or under them', T, async () => {
+      const { root, url } = await book('touch-tablet');
+      const browser = await launch();
+      try {
+        const page = await onTouch(browser, url, [820, 1180]);
+        for (const [n, side] of [[1, 'under'], [12, 'over']]) {
+          await select(page, n);
+          const [strip, words] = [await box(page, bar), await box(page, paragraph(n))];
+          const gap = side === 'over' ? words.top - strip.bottom : strip.top - words.bottom;
+          assert.ok(gap >= 64 && gap < 100, `the toolbar is not ${side} the words with room for a menu between them: ${JSON.stringify({ strip, words })}`);
+        }
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();

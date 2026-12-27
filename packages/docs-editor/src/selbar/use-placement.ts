@@ -1,7 +1,8 @@
 /** Keeps a floating element of the page's layer beside a range of the text, through scrolling and resizing. */
 import type { EditorView } from 'prosemirror-view';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { type Box, type Placement, intersect, placeBeside } from './placement.ts';
+import { visibleRoom, watchVisibleRoom } from '../app/keyboard.ts';
+import { type Box, type Placement, SYSTEM_MENU_ROOM, intersect, placeBeside } from './placement.ts';
 import type { TextRange } from './watch.ts';
 
 /** The range's box on screen: one line's span, or the text's full width when it wraps. */
@@ -22,19 +23,24 @@ interface LayerPlacement extends Placement {
   maxWidth: number;
 }
 
+/** The cards over the top of the page. A phone's mode is at its foot instead. */
+const topCards = (page: Document): Box[] =>
+  [...page.querySelectorAll('[data-doc-page-card="tabs"], [data-doc-page-card="view"]')].map(card => card.getBoundingClientRect());
+
 const sameSpot = (a: LayerPlacement | null, b: LayerPlacement | null) =>
   a === b || (!!a && !!b && Math.round(a.left) === Math.round(b.left) && Math.round(a.top) === Math.round(b.top) && a.below === b.below && a.maxWidth === b.maxWidth);
 
 /**
  * Where `element` goes in `.doc-page` (its offset parent) to sit over the range, or below it when there's no room in
- * the visible part of the scroll area; null while it can't be placed (the range is out of sight).
+ * the visible part of the scroll area; null while it can't be placed (the range is out of sight). A toolbar on a touch
+ * screen leaves room for the system's own menu between it and the range.
  */
 export function useLayerPlacement(
   view: EditorView | null,
   range: TextRange | null,
   element: RefObject<HTMLElement | null>,
   key: unknown,
-  kind: 'toolbar' | 'link' = 'link',
+  kind: 'toolbar' | 'touch-toolbar' | 'link' = 'link',
 ): LayerPlacement | null {
   const [placement, setPlacement] = useState<LayerPlacement | null>(null);
   const from = range?.from ?? -1;
@@ -54,7 +60,7 @@ export function useLayerPlacement(
       return;
     }
     const pageBox = page.getBoundingClientRect();
-    const viewport: Box = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const viewport: Box = { left: 0, right: window.innerWidth, ...visibleRoom() };
     // The toolbar can extend into the margins, up to the tab and comment panels.
     const scrollBox = scroller.getBoundingClientRect();
     const left = scrollBox.left + scroller.clientLeft;
@@ -65,8 +71,11 @@ export function useLayerPlacement(
       bounds.left = across.left;
       bounds.right = across.right;
     }
-    const cards = kind === 'toolbar' ? [...node.ownerDocument.querySelectorAll('[data-doc-page-card]')].map(card => card.getBoundingClientRect()) : [];
-    const placed = placeBeside(target, { width: node.offsetWidth, height: node.offsetHeight }, bounds, kind === 'toolbar' ? 10 : 8, cards);
+    const size = { width: node.offsetWidth, height: node.offsetHeight };
+    const placed =
+      kind === 'link'
+        ? placeBeside(target, size, bounds)
+        : placeBeside(target, size, bounds, 10, topCards(node.ownerDocument), kind === 'touch-toolbar' ? SYSTEM_MENU_ROOM : 0);
     const next = placed ? { left: placed.left - pageBox.left, top: placed.top - pageBox.top, below: placed.below, maxWidth } : null;
     setPlacement(before => (sameSpot(before, next) ? before : next));
   }, [view, from, to, element, kind]);
@@ -85,7 +94,8 @@ export function useLayerPlacement(
         });
     };
     scroller.addEventListener('scroll', later, { passive: true });
-    window.addEventListener('resize', later);
+    const controller = new AbortController();
+    watchVisibleRoom(later, controller.signal);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(later);
     if (element.current) observer?.observe(element.current);
     observer?.observe(scroller);
@@ -93,7 +103,7 @@ export function useLayerPlacement(
     return () => {
       cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', later);
-      window.removeEventListener('resize', later);
+      controller.abort();
       observer?.disconnect();
     };
   }, [view, measure, element]);

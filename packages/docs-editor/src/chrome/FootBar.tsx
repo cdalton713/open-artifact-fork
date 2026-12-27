@@ -7,6 +7,7 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { slotViews } from '../app/slots.ts';
 import { useDocs } from '../app/store.ts';
 import { docComments } from '../comments/store.ts';
+import { useSelbarSignals } from '../selbar/watch.ts';
 import { Slot } from './Slot.tsx';
 import { uiText } from '@openartifactsai/ui/language';
 
@@ -38,7 +39,9 @@ export function FootBar(): ReactNode {
   const shown = useFootShown();
   // In comment mode the annotation tools' toolbar takes its place.
   const marking = docComments.store(state => state.on);
-  if (!shown || marking) return null;
+  // As the toolbar for selected words does where it is docked.
+  const docked = useSelbarSignals(state => state.docked > 0);
+  if (!shown || marking || docked) return null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4">
       <Card role="toolbar" aria-label={uiText('Page')} className="max-w-full gap-0.5 overflow-x-auto p-1" data-doc-foot="" onKeyDown={moveAlong}>

@@ -14,6 +14,7 @@ import { keepTabScroll, returnToThisScroll } from './app/tab-scroll.ts';
 import { fontCss } from './editor/schema.ts';
 import { VersionPreview, useVersionPreviewing } from './history/index.ts';
 import { LockBanner } from './saving/SaveBanner.tsx';
+import { useSelbarSignals } from './selbar/watch.ts';
 import { useFinalText, useSuggestMode, useViewing } from './suggest/mode.ts';
 import { ViewingPane } from './suggest/ViewingPane.tsx';
 import { useZoom, useZoomFactor, watchFit, watchPagePinches } from './page/zoom.ts';
@@ -47,6 +48,7 @@ function DocShell(): ReactNode {
   const finalText = useFinalText() && !previewing;
   const footShown = useFootShown();
   const phoneMode = usePhoneModeShown();
+  const docked = useSelbarSignals(state => state.docked);
   const zoom = useZoomFactor();
   const fitting = useZoom(state => state.zoom === 'fit');
   const area = useRef<HTMLDivElement>(null);
@@ -72,7 +74,7 @@ function DocShell(): ReactNode {
       {typography && <style>{typography}</style>}
       <TopBar />
       <PageBar />
-      <div ref={area} className="relative flex min-h-0 flex-1" style={{ '--doc-foot': footShown || phoneMode ? FOOT_ROOM : '0px' } as CSSProperties}>
+      <div ref={area} className="relative flex min-h-0 flex-1" style={{ '--doc-foot': footShown || phoneMode || docked ? FOOT_ROOM : '0px' } as CSSProperties}>
         <TabsFrame>
           <Slot name="aside" />
           <TabsCard />
@@ -80,7 +82,7 @@ function DocShell(): ReactNode {
             <LockBanner />
             <div
               ref={page}
-              className="doc-page relative mx-auto px-[52px] pt-16 pb-[40vh]"
+              className="doc-page relative mx-auto px-[52px] pt-16 pb-[calc(40vh+var(--doc-docked,0px))]"
               data-text-font={display.textFont}
               data-heading-font={display.headingFont}
               data-device-headings={isDeviceFont(display.headingFont) ? '' : undefined}
@@ -90,6 +92,7 @@ function DocShell(): ReactNode {
               data-final-text={finalText ? '' : undefined}
               style={{
                 ...themeVars,
+                '--doc-docked': docked ? `${docked}px` : undefined,
                 '--doc-page-width': `calc(var(--doc-width) * ${zoom} + 104px)`,
                 '--doc-text-font': themeVars['--doc-theme-body-font'] ?? fontCss(display.textFont),
                 '--doc-heading-font': themeVars['--doc-theme-h1-font'] ?? fontCss(display.headingFont),

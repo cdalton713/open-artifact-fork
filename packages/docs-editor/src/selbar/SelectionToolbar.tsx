@@ -1,5 +1,5 @@
 /**
- * The bar over a text selection. Writers get formatting followed by Comment and React. Without formatting the
+ * The bar over a text selection, or on a small touch screen docked at the foot of the page. Writers get formatting followed by Comment and React. Without formatting the
  * separate Copy link action takes the place of Link options. It hides for a picture or cells, while text is
  * composed or a selection is being drawn, and while the link box is open.
  */
@@ -9,8 +9,8 @@ import { uiText } from '@openartifactsai/ui/language';
 import type { EditorState } from 'prosemirror-state';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { type MouseEvent, type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useMedia } from '../app/media.ts';
+import { type FocusEvent, type MouseEvent, type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DOCK_QUERY, useMedia } from '../app/media.ts';
 import { type SelectionAction, type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
 import { useDocs } from '../app/store.ts';
 import { cellSelected, indent, outdent, selectedMedia } from '../editor/commands.ts';
@@ -22,6 +22,7 @@ import { formatControls, type MenuHold } from './FormatControls.tsx';
 import { openRightPanel, useThemeUi } from '../theme/store.ts';
 import { useLinkPop } from './links.ts';
 import { ToolbarIcon } from './ToolbarIcon.tsx';
+import { useDock } from './use-dock.ts';
 import { useLayerPlacement } from './use-placement.ts';
 import { useSelbarSignals } from './watch.ts';
 
@@ -142,13 +143,16 @@ function row(items: Array<ReactElement | null>): ReactNode {
 
 function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFocusChange, tick }: SelectionBarProps): ReactNode {
   const bar = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
   const touch = useMedia('(pointer: coarse)');
+  const docked = useMedia(DOCK_QUERY);
+  const dock = useDock(view, state, strip, docked);
   const formatPanelOpen = useThemeUi(s => s.panel === 'format');
   const [overflow, setOverflow] = useState<{ key: string; limit: number } | null>(null);
   const [scrollState, setScrollState] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const { from, to } = state.selection;
   const range = useMemo(() => ({ from, to }), [from, to]);
-  const placement = useLayerPlacement(view, range, bar, `${state.doc.content.size}:${tick}:${formatting}:${offered.length}:${overflow?.limit}`, 'toolbar');
+  const placement = useLayerPlacement(docked ? null : view, range, bar, `${state.doc.content.size}:${tick}:${formatting}:${offered.length}:${overflow?.limit}`, touch ? 'touch-toolbar' : 'toolbar');
   const side = placement?.below ? 'bottom' : 'top';
   const hold: MenuHold = { onMenu, side };
   const format = readFormat(state);
@@ -182,10 +186,9 @@ function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFo
       />,
     );
   }
-  if (formatting && offered.length) controls.push(null);
-  for (const { key, action } of offered) {
+  const actionButton = ({ key, action }: SelectionBarProps['offered'][number]) => {
     const Icon = action.icon;
-    controls.push(
+    return (
       <ToolButton
         key={key}
         size="md"
@@ -196,9 +199,14 @@ function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFo
         onClick={() => {
           if (bar.current) action.run(bar.current);
         }}
-      />,
+      />
     );
-  }
+  };
+  // Docked, Comment stays in reach at the end of the strip while the rest scrolls.
+  const pinned = docked ? offered.find(({ key }) => key === 'comment') : undefined;
+  const inRow = offered.filter(each => each !== pinned);
+  if (formatting && inRow.length) controls.push(null);
+  controls.push(...inRow.map(actionButton));
 
   // Measure the full row before paint. A touch user scrolls the strip instead. Keep an open menu's anchor mounted.
   const rowKey = `${placement?.maxWidth}:${format.block}:${from}:${to}:${controls.length}`;
@@ -227,6 +235,36 @@ function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFo
     bar.current?.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
+  const onBlur = (event: FocusEvent) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
+  };
+
+  if (docked)
+    return (
+      <div
+        ref={strip}
+        role="toolbar"
+        aria-label={uiText('Formatting')}
+        data-selbar="docked"
+        className="fixed z-40 flex items-center border-t border-chrome-line bg-chrome text-chrome-fg [&_button]:h-11 [&_button]:min-w-10"
+        style={{ ...dock, paddingBottom: dock?.bottom ? 0 : 'env(safe-area-inset-bottom)', visibility: dock ? 'visible' : 'hidden' }}
+        onMouseDown={keepSelection}
+        onFocus={() => onFocusChange(true)}
+        onBlur={onBlur}
+      >
+        <div ref={bar} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:none]">
+          {formatting && <PhoneWritingMenu hold={hold} />}
+          {row(controls)}
+        </div>
+        {pinned && (
+          <div className="flex shrink-0 items-center gap-1 p-1">
+            <ChromeDivider className="!h-3.5" />
+            {actionButton(pinned)}
+          </div>
+        )}
+      </div>
+    );
+
   return (
     <Card
       ref={bar}
@@ -238,9 +276,7 @@ function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFo
       onMouseDown={keepSelection}
       onScroll={touch ? syncScroll : undefined}
       onFocus={() => onFocusChange(true)}
-      onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
-      }}
+      onBlur={onBlur}
     >
       {touch && scrollState.left ? (
         <ToolButton size="md" tipSide={side} label={uiText('Scroll toolbar left')} icon={<ChevronLeft className="size-4" />} onClick={() => scrollBy(-160)} />

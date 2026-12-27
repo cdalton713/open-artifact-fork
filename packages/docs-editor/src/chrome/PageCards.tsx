@@ -11,6 +11,7 @@ import { slotViews } from '../app/slots.ts';
 import { useDocs } from '../app/store.ts';
 import { docComments } from '../comments/store.ts';
 import { useVersionPreviewing } from '../history/store.ts';
+import { useSelbarSignals } from '../selbar/watch.ts';
 import { DocTitle } from '../topbar/DocTitle.tsx';
 import { useTopBar } from '../topbar/store.ts';
 import { Slot } from './Slot.tsx';
@@ -61,7 +62,10 @@ export function usePhoneModeShown(): boolean {
 
 /** On a phone, over the page's bottom right corner, in reach of the thumb: Editing, Suggesting or Viewing. */
 export function PhoneModeCard(): ReactNode {
-  if (!usePhoneModeShown()) return null;
+  const shown = usePhoneModeShown();
+  // The toolbar for selected words takes its place.
+  const docked = useSelbarSignals(state => state.docked > 0);
+  if (!shown || docked) return null;
   return (
     <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-30" data-doc-page-card="mode">
       <Card role="toolbar" aria-label={uiText('Mode')} className="p-1 [&_button]:h-9">

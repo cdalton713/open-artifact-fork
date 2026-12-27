@@ -12,6 +12,7 @@ import type { EditorView } from 'prosemirror-view';
 import { ListChecks, MessageSquare } from 'lucide-react';
 import { type ReactNode, type WheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { useKeyboard } from '../app/keyboard.ts';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
@@ -413,6 +414,7 @@ function CommentSheet({ tab }: { tab: string }): ReactNode {
   const composer = useCommentUi(state => state.composer);
   const activePlace = useCommentUi(state => state.activePlace);
   const holds = useCommentUi(state => (state.placed.tab === tab ? state.placed.holds : null));
+  const keyboard = useKeyboard();
   const writing = !!composer && composer.anchor.tab === tab;
   const reading = !writing && !!thread && active !== NEW_THREAD && !!holds?.[thread.id];
   if (!writing && !reading) return null;
@@ -424,6 +426,8 @@ function CommentSheet({ tab }: { tab: string }): ReactNode {
         role="dialog"
         aria-label={writing ? uiText('New comment') : uiText('Comment')}
         className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-2xl bg-chrome p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-chrome-popup"
+        // The keyboard is up already when a comment is started from words being edited.
+        style={keyboard.cover && !keyboard.tight ? { bottom: keyboard.cover, maxHeight: `min(70vh, ${keyboard.room - 8}px)` } : undefined}
       >
         {reading && thread ? <MarginCard thread={thread} hold={holds?.[thread.id]} open place={activePlace} /> : <NewThreadCard />}
       </div>
