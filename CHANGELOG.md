@@ -8,6 +8,28 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.38.1] - 2026-12-27
+
+Reading a doc in Viewing keeps its outline and your place, also on a phone, and your agent can answer and close a comment you ask it about in the conversation.
+
+### Changed
+
+- Comments: ask your agent in the conversation to check or handle your comments and it can reply to and resolve them, also those you did not send to it from the page. See [docs/agent-guide.md](docs/agent-guide.md).
+- Docs: paragraphs no longer balance their last lines, in the editor and in exported pages. Safari shortened every line for it, which left up to a fifth of a phone’s width empty.
+
+### Fixed
+
+- Docs: in Viewing, the headings under a tab and the lines at the page’s edge are listed, mark the one being read and go to the one you press ([#220](https://github.com/openartifactsai/open-artifacts/issues/220), thanks [@julee](https://github.com/julee)).
+- Docs: a tab first opened in Viewing follows what is written to it, and turning Viewing on or off stays on the paragraph you are reading.
+- Docs: links to a place in the doc and lines of a table of contents work in Viewing and in a past version, where a link to another site now opens in a new window instead of taking the doc’s place.
+- Docs on a phone: the mode menu is at the bottom right for someone who may edit, a tap on a heading in the outline no longer brings up the keyboard, and the text starts right under the bar.
+- Pages: a field you are typing in gets its focus back after the page changes, also when the browser reports the focus late.
+- Sites: an artifact gets one change number for a push that arrives while its folder is being looked at, so a linked computer no longer asks again for what it pushed itself.
+
+### Integrators
+
+- `ArtifactComments` takes `asked_in: "chat"` with `reply`, `resolve` and `reopen`: the agent’s word that the person’s own message in the conversation asked for it. Without it, a thread that was not sent to the agent is still left alone, and the answer says what to do. The daemon and a site’s MCP follow the same rule. See [docs/integrating/tools.md](docs/integrating/tools.md).
+
 ## [0.38.0] - 2026-12-26
 
 Work on artifacts you published in a local copy that syncs with the site, keep copies of what others share with you, page through a template’s example before you use it, and carry Open Artifacts as part of your own app.
@@ -1986,6 +2008,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.38.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.36.0...v0.37.0
