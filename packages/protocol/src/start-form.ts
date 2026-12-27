@@ -128,7 +128,7 @@ export interface StartFormLayout {
   language: StartField | null;
   /** Under More options: the choices that start well enough as they are. */
   more: StartField[];
-  /** Whether the base is asked for at once: only when no start prompt picks it. */
+  /** Where the base is, when there are several: under More options, as it starts on Auto (`main`, at once, is what older versions gave). */
   base: 'main' | 'more' | null;
   /** The type asks for nothing: what to make is the person's own words, which the form then asks for by that name. */
   bare: boolean;
@@ -145,7 +145,7 @@ export function startFormLayout(view: StartFormView): StartFormLayout {
   }
   // Nothing it must have, and nothing to add: the first one to write in, so the form opens on something to say.
   if (!main.length) main = rest.filter((field) => field.type !== 'select' && field.type !== 'boolean').slice(0, 1);
-  const base = view.bases.length < 2 ? null : view.prompts.some((p) => p.base && view.bases.includes(p.base)) ? 'more' : 'main';
+  const base = view.bases.length < 2 ? null : 'more';
   return { main, language, more: rest.filter((field) => !main.includes(field)), base, bare: !view.fields.length && view.prompts.length < 2 };
 }
 
@@ -156,20 +156,23 @@ export function startTakes(view: StartFormView): string {
 
 /** Whether the start prompt picked leaves the base to the agent (`startPromptLeavesBase`): the form then opens on no base, and offers that as a choice. */
 export function baseLeftToAgent(view: StartFormView, promptId: string | null): boolean {
-  return startPromptLeavesBase(view.bases, view.prompts, view.prompts.find((p) => p.id === promptId));
+  return startPromptLeavesBase(view.bases, view.prompts.find((p) => p.id === promptId));
 }
 
-/** The base a start prompt opens the form on: its own when the template lists it, none while it leaves it to the agent, else `otherwise`. */
-function baseOfPrompt(view: StartFormView, prompt: ManifestTemplate | null | undefined, otherwise: string | null): string | null {
+/**
+ * The base a start prompt puts the form on: its own when the template lists it, else none (the agent's to choose). When
+ * no start prompt names one, the base on the form is the person's own pick (`picked`), and stays.
+ */
+function baseOfPrompt(view: StartFormView, prompt: ManifestTemplate | null | undefined, picked: string | null): string | null {
   if (view.bases.length < 2) return null;
   if (prompt?.base && view.bases.includes(prompt.base)) return prompt.base;
-  return startPromptLeavesBase(view.bases, view.prompts, prompt) ? null : otherwise;
+  return view.prompts.some((p) => p.base && view.bases.includes(p.base)) ? null : picked;
 }
 
 /**
  * The form as it opens: Auto (`null`, or an explicit `auto` prompt) when there are several start prompts (the sole one
- * when there is one), the base it picks (none while left to the agent, else the first), and each input's default (an
- * optional choice starts on Auto, a required one on its first option).
+ * when there is one), the base it names (else none: Auto, the agent's to choose), and each input's default (an optional
+ * choice starts on Auto, a required one on its first option).
  */
 export function initialStartForm<F extends StartFormFile = StartFormFile>(view: StartFormView): StartFormState<F> {
   const language = languageFieldOf(view.fields);
@@ -184,10 +187,10 @@ export function initialStartForm<F extends StartFormFile = StartFormFile>(view: 
     } else values[field.id] = typeof field.default === 'string' ? field.default : '';
   }
   const first = view.prompts.length === 1 ? view.prompts[0]! : (view.prompts.find(isAutoPrompt) ?? null);
-  return { prompt: first?.id ?? null, base: baseOfPrompt(view, first, view.bases[0] ?? null), values, files: {}, language: '', note: '' };
+  return { prompt: first?.id ?? null, base: baseOfPrompt(view, first, null), values, files: {}, language: '', note: '' };
 }
 
-/** Switches to a start prompt (or `''` for Auto), and `base` with it: to the one it names, or to none when it leaves that to the agent. */
+/** Switches to a start prompt (or `''` for Auto), and `base` with it: to the one it names, or to none when others name one ({@link baseOfPrompt}). */
 export function selectStartPrompt<F extends StartFormFile>(view: StartFormView, state: StartFormState<F>, promptId: string): StartFormState<F> {
   const picked = promptId ? (view.prompts.find((p) => p.id === promptId) ?? null) : null;
   return { ...state, prompt: picked?.id ?? null, base: baseOfPrompt(view, picked, state.base) };

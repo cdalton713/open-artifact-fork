@@ -160,7 +160,7 @@ export function StartFields({ form, t, hint, copy }: { form: StartFormHandle; t:
         {t('start.base')}
       </label>
       <select id={`${id}-base`} className="oa-start-select" data-testid="start-base" value={state.base ?? ''} onChange={(event) => setState((s) => ({ ...s, base: event.target.value || null }))}>
-        {baseLeftToAgent(view, state.prompt) && <option value="">{t('start.baseAuto')}</option>}
+        {baseLeftToAgent(view, state.prompt) && <option value="">{t('start.auto')}</option>}
         {view.bases.map((b) => (
           <option key={b} value={b}>
             {baseName(t, b)}
@@ -170,7 +170,7 @@ export function StartFields({ form, t, hint, copy }: { form: StartFormHandle; t:
     </div>
   );
   const showAttribution = view.bases.length > 0;
-  const more = layout.more.length > 0 || layout.base === 'more' || showAttribution;
+  const more = layout.more.length > 0 || layout.base !== null || showAttribution;
   const note = (
     <div className="oa-start-field">
       <label className="oa-field-label" htmlFor={`${id}-note`}>
@@ -208,7 +208,6 @@ export function StartFields({ form, t, hint, copy }: { form: StartFormHandle; t:
             </select>
           </div>
         )}
-        {layout.base === 'main' && base}
         {layout.language ? (
           // Its choice says enough beside the others; the publisher's help is for a field on its own.
           show(
@@ -254,7 +253,7 @@ export function StartFields({ form, t, hint, copy }: { form: StartFormHandle; t:
               {startMoreText(t, view, state)}
             </span>
           </summary>
-          {layout.base === 'more' && base}
+          {layout.base && base}
           {layout.more.map((field) => show(field))}
           {showAttribution && (
             <div className="oa-start-field" data-field="template-attribution">

@@ -60,7 +60,7 @@ export const START_PROMPT_WORDS: Readonly<Record<'en' | 'zh-CN', Readonly<Record
     'start.attributionOmit': 'Do not include template attribution or repository links in metadata',
     'start.auto': 'Auto',
     'start.base': 'Make it as',
-    'start.baseLeft': 'you decide, once you have read the template’s instructions and the material: {bases}',
+    'start.baseLeft': 'you decide, once you have read the template’s instructions and the material; {first} unless it cannot do the job well: {bases}',
     'start.colon': ': ',
     'start.filesWhere': 'The files are in the artifact’s sources/ folder, or attached to this message.',
     'start.inTag': 'in <{tag}> below',
@@ -90,7 +90,7 @@ export const START_PROMPT_WORDS: Readonly<Record<'en' | 'zh-CN', Readonly<Record
     'start.attributionOmit': '不要在作品元信息中添加模板来源与开源仓库链接',
     'start.auto': '自动',
     'start.base': '做成',
-    'start.baseLeft': '读过模板说明和素材后由你决定：{bases}',
+    'start.baseLeft': '读过模板说明和素材后由你决定，默认{first}，它做不好时才换：{bases}',
     'start.colon': '：',
     'start.filesWhere': '这些文件在作品的 sources/ 文件夹里，或者随这条消息附上。',
     'start.inTag': '见下面的 <{tag}>',
@@ -191,7 +191,7 @@ export function startPromptText(t: StartTranslate, view: StartFormView, state: S
   // The agent that makes the artifact gives the base itself, before it reads what the start prompt picks.
   const named = (base: string): string => `${baseName(t, base)} (base: ${base})`;
   if (state.base) put(t('start.base'), named(state.base));
-  else if (baseLeftToAgent(view, state.prompt)) put(t('start.base'), t('start.baseLeft', { bases: view.bases.map(named).join(' / ') }));
+  else if (baseLeftToAgent(view, state.prompt)) put(t('start.base'), t('start.baseLeft', { first: baseName(t, view.bases[0]!), bases: view.bases.map(named).join(' / ') }));
   if (layout.bare) say(t('start.what'), NOTE_TAG, note);
   for (const f of layout.main) field(f);
   if (layout.language) {

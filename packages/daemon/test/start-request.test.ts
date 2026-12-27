@@ -70,12 +70,18 @@ function writeTemplate(): void {
   writeFileSync(join(dir, 'starter', 'index.html'), '<!doctype html><title>Brief</title><p>brief</p>\n');
 }
 
-/** A template on docs and page whose first start prompt names no base: the agent chooses which to make. */
-function writeOpenTemplate(): void {
-  const dir = join(userTypes, 'open-kit');
+/** A template on docs and page; by default its first start prompt names no base and its second names page. */
+function writeOpenTemplate(
+  slug = 'open-kit',
+  templates: Array<Record<string, string>> = [
+    { id: 'auto', name: 'Auto', prompt: 'Whatever fits {{subject}}.' },
+    { id: 'web', name: 'Web page', prompt: 'A page on {{subject}}.', base: 'page' },
+  ],
+): void {
+  const dir = join(userTypes, slug);
   mkdirSync(join(dir, 'starter', 'page'), { recursive: true });
   const manifest = {
-    slug: 'open-kit',
+    slug,
     uid: randomUUID(),
     name: 'Open kit',
     title: 'Open kit',
@@ -84,13 +90,10 @@ function writeOpenTemplate(): void {
     skill: 'SKILL.md',
     base: ['docs', 'page'],
     inputs: [{ id: 'subject', label: 'Subject', type: 'text', required: true }],
-    templates: [
-      { id: 'auto', name: 'Auto', prompt: 'Whatever fits {{subject}}.' },
-      { id: 'web', name: 'Web page', prompt: 'A page on {{subject}}.', base: 'page' },
-    ],
+    templates,
   };
   writeFileSync(join(dir, 'artifact-type.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(dir, 'SKILL.md'), '---\nname: open-kit\ndescription: A doc or a page.\n---\n\n# Open kit\n');
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${slug}\ndescription: A doc or a page.\n---\n\n# Open kit\n`);
   writeFileSync(join(dir, 'starter', 'page', 'index.html'), '<!doctype html><title>Open</title><p>open</p>\n');
 }
 
@@ -272,6 +275,7 @@ describe('the first request', () => {
     const open = await make({ start });
     assert.equal(open.made.type, 'docs', "the template's first base");
     assert.match(open.request.note!, /^The person left it to you what to make this as\. The artifact is made already, with that template, as docs/);
+    assert.match(open.request.note!, /Where it does not say, or you are unsure, keep docs: choose another only for what docs cannot do well, such as animation or interaction that carries the content \(a page\)\./);
     assert.match(open.request.note!, /When docs fits, build it in this artifact's own folder and create no other\./);
     assert.match(open.request.note!, /When page fits, make that one with Artifact \{action: "publish", type_url: "open-artifacts:\/\/type\/open-kit", base: "page", title\}, copy this artifact's sources\/ folder/);
     assert.match(open.request.note!, /\(its author's, not the person's\): Whatever fits Tides\.$/);
@@ -279,6 +283,8 @@ describe('the first request', () => {
     // Without the form's prompt (values only), the note says it too.
     const bare = await make({ start: { values: { subject: 'Tides' } } });
     assert.match(bare.request.note!, /^The person left it to you what to make this as\./);
+    // Nor is any other option of the template something to ask about.
+    for (const { request } of [open, bare]) assert.match(request.note!, /Options of the template the request does not mention are yours to settle, .*do not ask about them\./);
 
     // Filed in a library folder: the other one is to go there as well.
     const filed = await make({ start, folderId: folder.body.folder.id });
@@ -300,6 +306,26 @@ describe('the first request', () => {
     const gone = await daemon.tools.call('Artifact', { action: 'delete', url: artifactUrl(open.made.id) }, caller);
     assert.equal(gone.error, undefined, JSON.stringify(gone.error));
     assert.equal(daemon.store.get(open.made.id), null);
+  });
+
+  test('no start prompt names a base: it is left to the agent all the same', async () => {
+    writeOpenTemplate('plain-kit', [
+      { id: 'brief', name: 'Brief', prompt: 'A brief on {{subject}}.' },
+      { id: 'long', name: 'Long', prompt: 'All about {{subject}}.' },
+    ]);
+    const make = async (body: Record<string, unknown>) => {
+      const out = await post<Made>('artifacts.create', { type: 'plain-kit', title: `Plain ${++n}`, folder: join(home, `p-${n}`), ...body });
+      assert.equal(out.status, 201, JSON.stringify(out.body));
+      return { made: out.body, note: unownedOf(out.body.id)[0]!.source!.requests[0]!.note! };
+    };
+    for (const start of [{ values: { subject: 'Tides' }, request: 'Shown' }, { prompt: 'long', values: { subject: 'Tides' }, request: 'Shown' }]) {
+      const { made, note } = await make({ start });
+      assert.equal(made.type, 'docs');
+      assert.match(note, /^The person left it to you what to make this as\./);
+    }
+    const picked = await make({ start: { values: { subject: 'Tides' }, request: 'Shown' }, base: 'page' });
+    assert.equal(picked.made.type, 'page');
+    assert.match(picked.note, /^The artifact is made already, with that template: /);
   });
 
   test('the prompt the form showed is the request word for word; what only the agent needs goes beside it', async () => {

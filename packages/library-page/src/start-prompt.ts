@@ -21,7 +21,7 @@ export function startMoreText(t: Translate, view: StartFormView, state: StartFor
     if (typeof value === 'string' && value.trim()) return `${field.label}${t('start.colon')}${field.optionNames?.[value] ?? value.trim()}`;
     return state.files[field.id]?.length ? `${field.label}${t('start.colon')}${state.files[field.id]!.map((file) => file.name).join(', ')}` : field.label;
   });
-  const base = state.base ? baseName(t, state.base) : baseLeftToAgent(view, state.prompt) ? t('start.baseAuto') : '';
+  const base = state.base ? baseName(t, state.base) : baseLeftToAgent(view, state.prompt) ? t('start.auto') : '';
   const attribution = view.bases.length > 0 && state.attribution === false ? t('start.attributionOff') : '';
-  return [layout.base === 'more' && base ? `${t('start.base')}${t('start.colon')}${base}` : '', ...said, attribution].filter(Boolean).join(' · ');
+  return [layout.base && base ? `${t('start.base')}${t('start.colon')}${base}` : '', ...said, attribution].filter(Boolean).join(' · ');
 }

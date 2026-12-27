@@ -778,7 +778,7 @@ export function typeReferenceFiles(dir: string): string[] {
 }
 
 /** How a prompt made on a type's start form (library-page's start-prompt.ts) names the start prompt picked there. */
-const START_PROMPTS_NOTE = "A prompt from the type's start form names the start prompt picked there by its id in brackets, like [brief]: follow that one's words, with the values the prompt gives.";
+const START_PROMPTS_NOTE = "A prompt from the type's start form names the start prompt picked there by its id in brackets, like [brief]: follow that one's words, with the values the prompt gives. When the request names none, the choice is yours: take the one that fits the material.";
 
 /**
  * What quickstart and the type list say of a template (a type with `base`) or a type that asks for inputs at its
@@ -1838,7 +1838,7 @@ export class Tools {
     return {
       ...(type.inputs.length ? { inputs: type.inputs } : {}),
       ...(prompts.length ? { start_prompts: prompts, start_prompts_note: START_PROMPTS_NOTE } : {}),
-      ...(type.inputs.length ? { inputs_note: 'inputs are what the template asks for at the start: ask the person only for the ones their request has not given yet.' } : {}),
+      ...(type.inputs.length ? { inputs_note: 'inputs are what the template asks for at the start. Ask the person only for a required one their request has not given; any other it does not give is yours to settle, from the material and the instructions.' } : {}),
     };
   }
 

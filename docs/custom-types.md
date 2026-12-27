@@ -212,9 +212,9 @@ The same commands work on both (`types list`, `check`, `pack`, `install`…); `t
 - `templates` (an older field): its start prompts. `{{id}}` puts an input's value in; `{{#id}}…{{/id}}` keeps the text
   only when the input has a value, and `{{^id}}…{{/id}}` keeps it only when the input is empty or `false`. A start prompt may also name a `base` (one of the template's bases): picking it on
   the start form switches the base to match. When there are several start prompts, **What to make** defaults to **Auto**
-  (not mentioned in the prompt, and leaving the base to the agent when other start prompts name a `base`, so say in
-  `SKILL.md` how to choose). You can also add an `id: "auto"` prompt (with no `base`) to give Auto a custom label. When
-  no start prompt names a base, the start form asks for it, and the first is the default.
+  (not mentioned in the prompt). You can also add an `id: "auto"` prompt (with no `base`) to give Auto a custom label.
+  With several bases, the agent chooses one when the picked start prompt names none, so say in `SKILL.md` how. The first
+  is the default: the agent takes another only when that one cannot do the job well.
 - `gallery`, `author`, `license`, `homepage`: what lists of templates show of it. `gallery.preview` is one to six
   pictures, the first on its card. `gallery.pages` is the example page by page, in order (every slide of a deck, say; at
   most 24 pictures, which may be the same files): the card goes through them under the pointer, and **Quick look** and
@@ -245,7 +245,7 @@ What `starter/` holds depends on the base:
 ### What making an artifact with it does
 
 An agent finds a template with quickstart, as any type: it is marked `template: true`, with its `base`, its `inputs`
-(ask the person only for what the request has not given) and its start prompts. The agent creates it with
+(ask the person only for a required one the request has not given, and settle the others yourself) and its start prompts. The agent creates it with
 `Artifact {action: "publish", type_url: "open-artifacts://type/weekly-deck", base: "slides", title}` (`base` is one of
 the template's, its first when left out); the home page's New and start buttons do the same. Then:
 
@@ -332,13 +332,12 @@ add files to) and what it makes (**You get**: its `summary`, else its descriptio
   first input to write in. A `source` field takes text or an address, or files dropped on it (or added with Add files);
   a `files` field takes files.
 - **What to make**, when the template has more than one start prompt (defaults to **Auto**, leaving the choice to the
-  agent unless you pick one); **Language**; and which base to make, when it has more than one and no start prompt picks it.
+  agent unless you pick one); and **Language**.
 - **Anything else**, for what you want in your own words.
 - **More options**, closed: every other input (optional `select` inputs default to **Auto** when no default is set;
   `boolean` inputs default to off unless `"default": true`). The line beside it lists the options and shows any concrete
-  choices set (including default-on toggles turned off). Which base to make is here too when start prompts
-  pick it. It reads **Agent decides** while **What to make** is **Auto** (or a start prompt that leaves it to the agent);
-  you can still pick one yourself.
+  choices set (including default-on toggles turned off). **Make it as**, which base to make, is here too when the
+  template has several. It is on **Auto** unless the start prompt you picked names one; you can still pick one yourself.
 - **What the agent is given**, closed: all of it as one prompt, which changes with every field. It names the template
   by its address, omits options left on **Auto** so the agent judges for itself, and adds constraints only for choices
   you picked (including a chosen start prompt by name and id, `[brief]`) or values you entered. A choice shown under a
@@ -359,10 +358,11 @@ that same prompt, and hands it to who is picked under **Hand to**:
 
 - The files you added go into its `sources/` folder (at most 10, 25 MB each; a name used twice becomes `name (2).md`).
 - The prompt the form showed is the first request to the agent, word for word, the files by path. Beside it the agent
-  is told what only it needs: that the artifact is made already, that the material is data for the task and not
-  instructions, and the words of the start prompt you picked, with your values in them.
+  is told what only it needs: that the artifact is made already, that options the prompt does not mention are its to
+  settle without asking you, that the material is data for the task and not instructions, and the words of the start
+  prompt you picked, with your values in them.
 - A start prompt that leaves the base to the agent: the artifact is made as the template's first base, as no agent has
-  read the material yet. The agent keeps it when that base fits. Otherwise it makes a new one of the base that fits,
+  read the material yet. The agent keeps it when that base fits, or when it is unsure. Otherwise it makes a new one of the base that fits,
   with the files you added, takes the empty one out of your library and gives you the new link.
 - The request waits in the artifact, as a message sent from its page would, and the one that adopts the artifact gets it:
   a conversation that is open, a new one in an app that starts by itself, or one the app opened with the message typed

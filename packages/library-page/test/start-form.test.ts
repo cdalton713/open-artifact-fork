@@ -105,7 +105,7 @@ describe('the start form', () => {
     const state = initialStartForm(startFormView(tile, 'en'));
     assert.deepEqual(state, {
       prompt: null,
-      base: 'slides',
+      base: null,
       values: { material: '', duration: '20', audience: 'experts', link: '', notes: '', demo: true },
       files: {},
       language: '',
@@ -150,11 +150,14 @@ describe('the start form', () => {
     assert.equal(initialStartForm(allNamed).prompt, null);
     assert.equal(initialStartForm(allNamed).base, null);
     assert.equal(baseLeftToAgent(allNamed, null), true);
-    // No start prompt names a base: the form asks for it, and a prompt keeps the one picked.
-    const asked = startFormView(tile, 'en');
-    assert.equal(baseLeftToAgent(asked, null), false);
-    assert.equal(baseLeftToAgent(asked, 'talk'), false);
-    assert.equal(selectStartPrompt(asked, { ...initialStartForm(asked), base: 'docs' }, 'walk').base, 'docs');
+    // No start prompt names a base: it is the agent's to choose too, and one the person picked stays with any prompt.
+    const unnamed = startFormView(tile, 'en');
+    assert.equal(baseLeftToAgent(unnamed, null), true);
+    assert.equal(baseLeftToAgent(unnamed, 'talk'), true);
+    assert.equal(selectStartPrompt(unnamed, initialStartForm(unnamed), 'walk').base, null);
+    assert.equal(selectStartPrompt(unnamed, { ...initialStartForm(unnamed), base: 'docs' }, 'walk').base, 'docs');
+    // So it is for a template with no start prompts at all.
+    assert.equal(initialStartForm(startFormView({ ...tile, templates: [] }, 'en')).base, null);
     // When there is a single start prompt naming a base, the form opens on it.
     const opensOnDocs = startFormView({ ...tile, templates: [{ id: 'doc', name: 'Write', prompt: 'x', base: 'docs' }] }, 'en');
     assert.equal(initialStartForm(opensOnDocs).prompt, 'doc');
@@ -205,8 +208,8 @@ describe('the start form', () => {
       const { main, language, more, base, bare } = startFormLayout(view);
       return { main: main.map((f) => f.id), language: language?.id ?? null, more: more.map((f) => f.id), base, bare };
     };
-    assert.deepEqual(ids(startFormView(tile, 'en')), { main: ['material', 'audience'], language: null, more: ['duration', 'link', 'notes', 'demo'], base: 'main', bare: false });
-    // A base the start prompts pick is not asked for at once.
+    assert.deepEqual(ids(startFormView(tile, 'en')), { main: ['material', 'audience'], language: null, more: ['duration', 'link', 'notes', 'demo'], base: 'more', bare: false });
+    // The base starts on Auto, so it is never asked for at once.
     assert.equal(startFormLayout(startFormView({ ...tile, templates: [{ id: 'doc', name: 'Write', prompt: 'x', base: 'docs' }] }, 'en')).base, 'more');
     assert.equal(startFormLayout(startFormView({ ...tile, base: ['slides'] }, 'en')).base, null);
     // The type's own language field takes the place of the form's. Nothing required: the material is on screen all the same.
@@ -250,7 +253,7 @@ describe('the prompt a start form makes', () => {
       [
         'Use the Open Artifacts template “Tech talk” (open-artifacts://type/talk-kit@market).',
         '',
-        `- ${en['start.base']}: ${en['type.slides']} (base: slides)`,
+        '- Make it as: you decide, once you have read the template’s instructions and the material; Slides unless it cannot do the job well: Slides (base: slides) / Docs (base: docs)',
         '- Audience: experts',
         `- Language: ${en['start.languageRule']}`,
         '- Time slot: 20',
@@ -362,8 +365,8 @@ describe('the prompt a start form makes', () => {
       const view = startFormView(open, table === zh ? 'zh-CN' : 'en');
       return startPromptText(words(table), view, { ...initialStartForm(view), ...state }, url).split('\n')[2];
     };
-    assert.equal(line(en), '- Make it as: you decide, once you have read the template’s instructions and the material: Slides (base: slides) / Docs (base: docs)');
-    assert.equal(line(zh), '- 做成：读过模板说明和素材后由你决定：幻灯片 (base: slides) / 文档 (base: docs)');
+    assert.equal(line(en), '- Make it as: you decide, once you have read the template’s instructions and the material; Slides unless it cannot do the job well: Slides (base: slides) / Docs (base: docs)');
+    assert.equal(line(zh), '- 做成：读过模板说明和素材后由你决定，默认幻灯片，它做不好时才换：幻灯片 (base: slides) / 文档 (base: docs)');
     assert.equal(line(en, { base: 'docs' }), '- Make it as: Docs (base: docs)');
     // The base a person picked under it is kept when the form is drawn again; one left to the agent stays so.
     const view = startFormView(open, 'en');
@@ -424,16 +427,16 @@ describe('the prompt a start form makes', () => {
       'en',
     );
     const state = initialStartForm(view);
-    assert.equal(startMoreText(words(en), view, state), 'Time slot: 20 · Repository · More files · Live demo');
+    assert.equal(startMoreText(words(en), view, state), 'Make it as: Auto · Time slot: 20 · Repository · More files · Live demo');
     assert.equal(
       startMoreText(words(en), view, { ...state, values: { ...state.values, demo: false, extra: true } }),
-      'Time slot: 20 · Repository · More files · Live demo: no · Extra notes',
+      'Make it as: Auto · Time slot: 20 · Repository · More files · Live demo: no · Extra notes',
     );
     const zhView = startFormView(tile, 'zh-CN');
     const zhState = initialStartForm(zhView);
     assert.equal(
       startMoreText(words(zh), zhView, { ...zhState, values: { ...zhState.values, demo: false } }),
-      '时长：20 分钟 · Repository · More files · Live demo：否',
+      '做成：自动 · 时长：20 分钟 · Repository · More files · Live demo：否',
     );
   });
 

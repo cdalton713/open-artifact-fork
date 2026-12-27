@@ -166,12 +166,11 @@ export function isAutoPrompt(prompt: Pick<ManifestTemplate, 'id'> | null | undef
 
 /**
  * Whether the start prompt `picked` (`null`: none / Auto) leaves it to the agent which of the template's `bases` to
- * make: the template has several, at least one of its start prompts names one of them, and `picked` names none (or was
- * left on Auto). When no start prompt names a base, the start form asks for it, and the first is the default.
+ * make: the template has several, and `picked` names none of them (or was left on Auto). The first is what the agent
+ * makes unless another fits better; the person may still pick one on the start form.
  */
-export function startPromptLeavesBase(bases: readonly string[], prompts: readonly ManifestTemplate[], picked: Pick<ManifestTemplate, 'base'> | null | undefined): boolean {
-  const names = (p: Pick<ManifestTemplate, 'base'>): boolean => p.base !== undefined && bases.includes(p.base);
-  return bases.length > 1 && prompts.some(names) && (!picked || !names(picked));
+export function startPromptLeavesBase(bases: readonly string[], picked: Pick<ManifestTemplate, 'base'> | null | undefined): boolean {
+  return bases.length > 1 && !(picked?.base !== undefined && bases.includes(picked.base));
 }
 
 /** The gallery fields of a manifest, its top-level `title`, `summary` and `category` under its own, cut to the limits. */

@@ -362,7 +362,7 @@ export interface QuickstartType {
   base?: string[];
   /** With {@link base}: true. */
   template?: boolean;
-  /** What the type asks for when an artifact of it starts (its `inputs`): ask the person only for what is not known yet. */
+  /** What the type asks for when an artifact of it starts (its `inputs`): ask the person only for a required one not known yet. */
   inputs?: Array<{ id: string; label: string; required?: boolean }>;
   /** The type's start prompts (its `templates`): `{{id}}` names an input; `base` picks a base for multi-base templates. */
   start_prompts?: Array<{ id: string; name: string; prompt: string; base?: string }>;

@@ -3,7 +3,7 @@ name: open-artifacts
 description: Make an Open Artifacts (a slide deck, a design canvas, a whiteboard, a data dashboard, a doc, a short animated motion piece, …) as a folder of files that opens as a live local page where the person views, edits, comments and exports, with comments coming back to you. Use when the person types `/open-artifacts <type or template> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type or template> <what to make>
 generated-by: open-artifacts 0.38.1
-etag: 0c180823af33a6da
+etag: f21eb62b4600c1aa
 ---
 
 # Make an artifact: `/open-artifacts <type or template> <what to make>`
@@ -146,11 +146,12 @@ that alone is no reason to refuse an artifact they asked for.
    their design systems): when one fits, read it with `Artifact {action: "read", url}` and use it; when several
    could and the person did not say which, ask. A type marked `template: true` is a template on a built-in type (its
    `base`): the artifact is of that type, `base` in the create call picks one when it lists several, and its
-   `inputs` are what it needs first: ask only for the ones the request has not given. A request that only names a
-   built-in type ("make slides") gets that type, not a template built on it. When you pick a template yourself (the
-   person did not name it), say in one line of your reply which one you used (an installed one with its marketplace,
-   like `translate@baoyu`), so they can ask for another. If the first word is neither a listed type nor an official
-   marketplace template, and no line of the catalog fits, ask which one they want, listing them, and stop until they answer.
+   `inputs` are what it needs first: ask only for a `required` one the request has not given, and settle the
+   others yourself, from the material. A request that only names a built-in type ("make slides") gets that type, not
+   a template built on it. When you pick a template yourself (the person did not name it), say in one line of your reply
+   which one you used (an installed one with its marketplace, like `translate@baoyu`), so they can ask for another. If
+   the first word is neither a listed type nor an official marketplace template, and no line of the catalog fits, ask
+   which one they want, listing them, and stop until they answer.
 2. **Material.** Gather what goes in it before you create it: read the files they gave you, look up what you need. If
    the request needs things only the person has (the topic, the content, the brand) and the message gives none, ask
    in one short question. Otherwise go ahead.

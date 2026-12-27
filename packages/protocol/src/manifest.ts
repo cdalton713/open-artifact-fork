@@ -34,8 +34,8 @@ export interface ManifestTemplate {
   name: string;
   prompt: string;
   /**
-   * The base type this start prompt makes (one of the template's {@link ArtifactTypeManifest.base}s). Left out while
-   * another start prompt names one: the agent chooses, once it has seen the material (`startPromptLeavesBase`).
+   * The base type this start prompt makes (one of the template's {@link ArtifactTypeManifest.base}s). Left out of
+   * a template with several: the agent chooses, once it has seen the material (`startPromptLeavesBase`).
    */
   base?: string;
 }
@@ -48,7 +48,7 @@ export type ManifestInputType = 'text' | 'longtext' | 'select' | 'boolean' | 'fi
 
 /**
  * One thing a type asks for when an artifact of it is started (`inputs` in `artifact-type.json`): the home page draws
- * a form from them, and an agent asks only for the ones the person has not given yet.
+ * a form from them, and an agent asks only for a required one the person has not given yet.
  */
 export interface ManifestInput {
   /** Lower-case letters, digits, `_` and `-`, starting with a letter; at most 32. Named in prompts as `{{id}}`. */

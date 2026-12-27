@@ -248,11 +248,12 @@ const STEP_TYPE = `**Type or template.** Take its name from the first word after
    their design systems): when one fits, read it with \`Artifact {action: "read", url}\` and use it; when several
    could and the person did not say which, ask. A type marked \`template: true\` is a template on a built-in type (its
    \`base\`): the artifact is of that type, \`base\` in the create call picks one when it lists several, and its
-   \`inputs\` are what it needs first: ask only for the ones the request has not given. A request that only names a
-   built-in type ("make slides") gets that type, not a template built on it. When you pick a template yourself (the
-   person did not name it), say in one line of your reply which one you used (an installed one with its marketplace,
-   like \`translate@baoyu\`), so they can ask for another. If the first word is neither a listed type nor an official
-   marketplace template, and no line of the catalog fits, ask which one they want, listing them, and stop until they answer.`;
+   \`inputs\` are what it needs first: ask only for a \`required\` one the request has not given, and settle the
+   others yourself, from the material. A request that only names a built-in type ("make slides") gets that type, not
+   a template built on it. When you pick a template yourself (the person did not name it), say in one line of your reply
+   which one you used (an installed one with its marketplace, like \`translate@baoyu\`), so they can ask for another. If
+   the first word is neither a listed type nor an official marketplace template, and no line of the catalog fits, ask
+   which one they want, listing them, and stop until they answer.`;
 
 const STEP_MATERIAL = `**Material.** Gather what goes in it before you create it: read the files they gave you, look up what you need. If
    the request needs things only the person has (the topic, the content, the brand) and the message gives none, ask

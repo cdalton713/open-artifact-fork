@@ -274,9 +274,9 @@ browser, never what was typed. A host without `targets` has two buttons instead,
 The start form (`components/StartDialog.tsx`; its fields, `useStartForm` and `StartFields`, are in
 `components/StartFields.tsx`) has on screen what `startFormLayout` says: the required inputs and one for material, the start prompts, the
 language (the type's own field for it, when `languageFieldOf` finds one) and a line for anything else; the other inputs
-wait under More options. It opens on its first start prompt; a start prompt that names one of a template's bases (`base` in its
-`templates`) picks that base when it is chosen (`selectStartPrompt` in `start-form.ts`), and the form opens on the
-first prompt's base.
+wait under More options, and with them which base to make, when the template has several. It opens on Auto for both the
+start prompt and the base (a sole start prompt is picked, and its base with it); a start prompt that names one of the
+template's bases (`base` in its `templates`) picks that base when it is chosen (`selectStartPrompt` in `start-form.ts`).
 
 On a narrow page ([below](#a-narrow-page)) the details take the whole page, and their buttons go to its footer
 (`.oa-pfoot`): Use this template across it, then Install, Update or Uninstall, a failure's words above them.

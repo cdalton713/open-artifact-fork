@@ -10,7 +10,7 @@
 // offered, and its new session's first words are the request. The page says it runs restricted and to which site; Lift
 // restriction asks first, and the daemon refuses it from an agent. The card's menu names the template, and "Save as
 // template…" makes a template from the artifact and says to check it next. A second template, on Docs and Page, leaves the
-// base to the agent with its first start prompt.
+// base to the agent with its first start prompt; a third, whose start prompts name no base at all, does with every one.
 //
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -492,10 +492,10 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
           line: document.querySelector('[data-testid=start-prompt-text]').textContent.split('\\n').find(l => l.startsWith('- Make it as')),
         };
       })()`);
-      const LEFT = '- Make it as: you decide, once you have read the template’s instructions and the material: Docs (base: docs) / Page (free HTML pages) (base: page)';
+      const LEFT = '- Make it as: you decide, once you have read the template’s instructions and the material; Docs unless it cannot do the job well: Docs (base: docs) / Page (free HTML pages) (base: page)';
       const docs = 'docs=Docs';
       const web = 'page=Page (free HTML pages)';
-      assert.deepEqual(await form(), { more: 'Make it as: Agent decides', base: '', bases: ['=Agent decides', docs, web], line: LEFT });
+      assert.deepEqual(await form(), { more: 'Make it as: Auto', base: '', bases: ['=Auto', docs, web], line: LEFT });
       // The start prompt that names a base picks it, and leaves nothing to decide; back to the first, it is open again.
       const PROMPTS = "document.querySelector('[data-testid=start-prompts]')";
       await page.evaluate(pickIn(PROMPTS, 'web'));
@@ -509,7 +509,7 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       assert.ok(await page.waitFor("document.querySelector('[data-testid=start-more-now]').textContent === 'Make it as: Docs'", 5000), 'the base picked is not said');
       assert.equal((await form()).line, '- Make it as: Docs (base: docs)');
       await page.evaluate(pickIn(BASE, ''));
-      assert.ok(await page.waitFor("document.querySelector('[data-testid=start-more-now]').textContent === 'Make it as: Agent decides'", 5000), 'it is not left open again');
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=start-more-now]').textContent === 'Make it as: Auto'", 5000), 'it is not left open again');
       await clickOn(page, 'textarea[data-input=material]');
       await page.type('https://example.com/moving');
       await clickOn(page, '[data-testid=start-submit]');
@@ -518,7 +518,56 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       assert.equal(ctx.daemon.store.require(id).type, 'docs', "the template's first base, until the agent has read the material");
       const request = waitingFor(id)[0].source.requests[0];
       assert.ok(request.text.includes(LEFT), request.text);
-      assert.match(request.note, /^The person left it to you what to make this as\. .*base: "page", title\}/);
+      assert.match(request.note, /^The person left it to you what to make this as\. .*keep docs: choose another only for what docs cannot do well.*base: "page", title\}/);
+      assert.match(request.note, /Options of the template the request does not mention are yours to settle/);
+      assert.deepEqual(page.problems.filter((p) => !IGNORE.some((re) => re.test(p))), []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('no start prompt names a base: the form still opens on Auto, under More options, and the pick of a person stays', T, async () => {
+    // The open brief, with start prompts that name no base (as the official translate template 1.0.0 had them).
+    const dir = path.join(ctx.tmp, 'plain-brief');
+    fs.cpSync(path.join(path.dirname(FIXTURE), 'open-brief'), dir, { recursive: true });
+    const file = path.join(dir, 'artifact-type.json');
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    Object.assign(manifest, { slug: 'plain-brief', uid: 'c7a5b0de-1f0e-4a53-8d3a-6d7f2f1f8a24', name: 'Plain brief', title: 'Plain brief', intents: ['plain-brief'] });
+    manifest.templates = [
+      { id: 'brief', name: 'A brief', prompt: 'Make a brief of {{material}}.' },
+      { id: 'long', name: 'A long one', prompt: 'Make a long brief of {{material}}.' },
+    ];
+    fs.writeFileSync(file, JSON.stringify(manifest, null, 2));
+    const packed = await cli(['types', 'pack', dir, '--out', path.join(ctx.tmp, 'plain-brief.zip')]);
+    assert.equal(packed.code, 0, packed.stderr);
+    const installed = await cli(['types', 'install', packed.json.file, '--yes']);
+    assert.equal(installed.code, 0, installed.stderr);
+    const use = USE.replace('talk-brief', 'plain-brief');
+    const page = await loadHome();
+    try {
+      assert.ok(await page.waitFor(`!!document.querySelector('${use}')`, 10000), 'no Use for the template on the Templates shelf');
+      await clickOn(page, use);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=start-dialog] form.oa-start')", 10000), 'the start form did not open');
+      const form = () => page.evaluate(`(() => {
+        const base = document.querySelector('[data-testid=start-base]');
+        return {
+          prompt: document.querySelector('[data-testid=start-prompts]').selectedOptions[0].textContent,
+          base: base.selectedOptions[0].textContent,
+          underMore: !!base.closest('[data-testid=start-more]'),
+          line: document.querySelector('[data-testid=start-prompt-text]').textContent.split('\\n').find(l => l.startsWith('- Make it as')),
+        };
+      })()`);
+      const line = '- Make it as: you decide, once you have read the template’s instructions and the material; Docs unless it cannot do the job well: Docs (base: docs) / Page (free HTML pages) (base: page)';
+      assert.deepEqual(await form(), { prompt: 'Auto', base: 'Auto', underMore: true, line });
+      if (process.env.OA_E2E_SHOTS) await page.screenshot(path.join(process.env.OA_E2E_SHOTS, 'base-auto.png'));
+      await page.evaluate(pickIn("document.querySelector('[data-testid=start-prompts]')", 'long'));
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=start-prompt-text]').textContent.includes('[long]')", 5000), 'the start prompt was not picked');
+      assert.deepEqual(await form(), { prompt: 'A long one', base: 'Auto', underMore: true, line });
+      // One the person picks is theirs: another start prompt, which names none, leaves it.
+      await page.evaluate(pickIn("document.querySelector('[data-testid=start-base]')", 'page'));
+      await page.evaluate(pickIn("document.querySelector('[data-testid=start-prompts]')", 'brief'));
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=start-prompt-text]').textContent.includes('[brief]')", 5000), 'the other start prompt was not picked');
+      assert.equal((await form()).line, '- Make it as: Page (free HTML pages) (base: page)');
       assert.deepEqual(page.problems.filter((p) => !IGNORE.some((re) => re.test(p))), []);
     } finally {
       await page.close();

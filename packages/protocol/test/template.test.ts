@@ -122,15 +122,14 @@ test('template rules: built-in bases, inputs, prompt references, previews', () =
   assert.ok(codes({ base: ['docs', 'page'], templates: [{ id: 't', name: 'T', prompt: 'x', base: 'slides' }] }).includes('start_prompt_base_unknown'));
   assert.ok(codes({ templates: [{ id: 't', name: 'T', prompt: 'x', base: 'page' }] }).includes('start_prompt_base_without_base'));
   assert.deepEqual(startPromptsOf({ templates: [{ id: 't', name: 'T', prompt: 'x', base: 'page' }] }), [{ id: 't', name: 'T', prompt: 'x', base: 'page' }]);
-  // One that names no base beside one that does passes the check: it leaves the base to the agent.
+  // One that names no base leaves it to the agent, whether or not another names one.
   const [auto, page] = startPromptsOf({ templates: [{ id: 'a', name: 'A', prompt: 'x' }, { id: 'p', name: 'P', prompt: 'x', base: 'page' }] });
   assert.deepEqual(codes({ base: ['docs', 'page'], templates: [auto, page] }), []);
-  assert.equal(startPromptLeavesBase(['docs', 'page'], [auto!, page!], auto), true);
-  assert.equal(startPromptLeavesBase(['docs', 'page'], [auto!, page!], page), false);
-  assert.equal(startPromptLeavesBase(['docs', 'page'], [auto!, page!], null), true, 'Auto (no prompt picked) also leaves the base to the agent');
-  assert.equal(startPromptLeavesBase(['whiteboard', 'design'], [{ id: 'wb', name: 'WB', prompt: 'x', base: 'whiteboard' }, { id: 'ds', name: 'DS', prompt: 'x', base: 'design' }], null), true);
-  assert.equal(startPromptLeavesBase(['docs', 'page'], [auto!], auto), false, 'none names a base: the first is the default');
-  assert.equal(startPromptLeavesBase(['page'], [auto!, page!], auto), false, 'one base: nothing to choose');
+  assert.equal(startPromptLeavesBase(['docs', 'page'], auto), true);
+  assert.equal(startPromptLeavesBase(['docs', 'page'], page), false);
+  assert.equal(startPromptLeavesBase(['docs', 'page'], null), true, 'Auto (no prompt picked) also leaves the base to the agent');
+  assert.equal(startPromptLeavesBase(['docs', 'slides'], page), true, 'a base the template does not list (or no longer offers here) picks nothing');
+  assert.equal(startPromptLeavesBase(['page'], auto), false, 'one base: nothing to choose');
   assert.ok(codes({ gallery: { preview: ['https://x/y.png'] } }).includes('gallery_preview_path'));
   assert.ok(codes({ gallery: { preview: ['preview/1.gif'] } }).includes('gallery_preview_format'));
   assert.ok(codes({ gallery: { preview: ['preview/1.png'] } }, ['artifact-type.json']).includes('gallery_preview_missing'));
