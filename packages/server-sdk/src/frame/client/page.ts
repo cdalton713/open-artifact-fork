@@ -594,12 +594,22 @@ import type { FrameBoot } from '../wire.ts';
     return all;
   }
 
+  /**
+   * Gives `el` the focus the person had there. The shell focuses the frame of a new page as it takes the last one's
+   * place, and the browser tells the page a moment later, which may be after its first frame: until then `el` waits.
+   */
+  function focusAgain(el: HTMLElement | SVGElement): void {
+    if (!document.hasFocus()) heldFocus = el;
+    else if (document.activeElement !== el) el.focus({ preventScroll: true });
+  }
+
   function restoreFocus(state: ReloadState): void {
     const active = document.activeElement;
     const el = focusTargetOf(state);
     if (!el || !state.focus || (active && active !== document.body && active !== el)) return;
     const { value, draftBase: base, sel, inactive } = state.focus;
-    if (!inactive && document.hasFocus() && active !== el) el.focus({ preventScroll: true });
+    // A field the new page's own script asked to focus meanwhile stays the one that waits.
+    if (!inactive && !heldFocus) focusAgain(el);
     if (!isTextField(el) || isSecret(el)) return;
     // The new page wins if it changed the field's default, or set a value itself. Restore before replaying
     // later keystrokes so they continue at the saved selection in the draft.
@@ -677,7 +687,7 @@ import type { FrameBoot } from '../wire.ts';
       return;
     }
     if (event.defaultPrevented || stopped.has(target) || !(typed || input.key === 'Backspace' || input.key === 'Delete')) return;
-    if (document.hasFocus() && document.activeElement !== target) target.focus({ preventScroll: true });
+    focusAgain(target);
     let from = target.selectionStart ?? target.value.length;
     let to = target.selectionEnd ?? target.value.length;
     if (!typed && from === to) {
@@ -1617,7 +1627,10 @@ import type { FrameBoot } from '../wire.ts';
 
   /** The shell is not on screen (its tab is in the background). */
   let shellHidden = false;
-  /** The field a script tried to focus while the shell was hidden: it gets the focus when the window does. */
+  /**
+   * What gets the focus when the window does: the field a script tried to focus while the shell was hidden, or what had
+   * it before a reload ({@link focusAgain}).
+   */
   let heldFocus: Element | null = null;
 
   type FrameWindow = Window & typeof globalThis & { MathMLElement?: { prototype: object } };
@@ -1673,9 +1686,12 @@ import type { FrameBoot } from '../wire.ts';
   }
 
   function keepHeldFocus(): void {
-    // Anything taking the focus, or the person pressing on the page, settles where it goes.
+    // Anything taking the focus, or the person pressing on the page, settles where it goes. A press on the page before
+    // a reload, played into this one, does not.
     document.addEventListener('focusin', () => (heldFocus = null), true);
-    document.addEventListener('pointerdown', () => (heldFocus = null), true);
+    document.addEventListener('pointerdown', (ev) => {
+      if (!replayed.has(ev)) heldFocus = null;
+    }, true);
     addEventListener('focus', () => {
       const el = heldFocus;
       heldFocus = null;

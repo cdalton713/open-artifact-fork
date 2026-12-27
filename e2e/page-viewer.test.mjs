@@ -7,7 +7,8 @@
 // - Print: Export > PDF lays the page out as on paper (its print rules on, its scroll boxes open) and the frame's
 //   shell prints it at the page's full height; once printing ends the page is as it was.
 // - A file change reloads the page where the person was: the window's scroll and a scrolled box's, the focused
-//   draft and selection, and what they typed and pressed while it reloaded, with any fragment in the address.
+//   draft and selection (also when the window's focus reaches the new page late), and what they typed and pressed
+//   while it reloaded, with any fragment in the address.
 //   Each version loads in a frame of its own, under the one shown, and leaves no step in the tab's history.
 // - A page keeps its own state across that reload (`hot.snapshot`, `hot.ready`), or takes a change of one file without
 //   reloading (`hot.accept`, `adopt`). A form that ends with the script the page type's SKILL.md gives puts back every
@@ -148,8 +149,21 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     return last;
   };
 
+  /**
+   * Waits until the page a file change brought is the one on screen: the last one's frame is gone from the frame's
+   * shell, and both have drawn twice since. Chrome sends a press by the frames it drew last, not by the document: for
+   * about 50 ms after the change a press on the new page reached neither page, and what was typed next went nowhere.
+   */
+  const onScreen = async () => {
+    const drawnTwice = 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))';
+    assert.ok(await until("document.querySelectorAll('#stage iframe').length === 1 ? true : undefined", 5000, inShell), 'the last frame stayed');
+    await inShell(drawnTwice);
+    await inPage(drawnTwice);
+  };
+
   /** Clicks with the real mouse the middle of what `selector` finds in the page, through the Shell's and the frame's frames. */
   const clickInPage = async selector => {
+    await onScreen();
     const at = await inPage(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const stage = await inShell("(() => { const r = document.querySelector('#stage iframe').getBoundingClientRect(); return [r.x, r.y]; })()");
     const outer = await ctx.page.evaluate("(() => { const r = [...document.querySelectorAll('iframe')].find(f => f.offsetWidth > 200).getBoundingClientRect(); return [r.x, r.y]; })()");
@@ -289,6 +303,31 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     await ctx.page.type('!');
     await next('Markup', 'value="Updated default"');
     assert.equal(await inPage(`${name}.value`), 'Updated default');
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  // 2026-12-26: the shell focuses the new page's frame as it takes the last one's place, and Chrome tells the page a
+  // moment later. Now and then that was after the page's first frame, where the page looked once whether it had the
+  // focus: the draft was back, the field was not focused, and what the person typed next went nowhere.
+  it("a focused field has its focus back when the window's focus reaches the new page after its first frame", T, async () => {
+    // A field of its own, so the next case's form does not take this draft over.
+    const form = version => FORM.replace('id="name"', 'id="name" name="author"').replace('</body>', `<h1>${version}</h1></body>`);
+    const name = "document.getElementById('name')";
+    await write(form('Before'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Before' ? true : undefined", 20000));
+    await clickInPage('#name');
+    await ctx.page.type('Grace Hopper');
+    await inPage(`(${name}.setSelectionRange(6, 12), true)`);
+    // The shell's next focus of a page's frame waits until the case lets it through.
+    await inShell('(HTMLIFrameElement.prototype.focus = function () { window.__letFocus = () => { delete HTMLIFrameElement.prototype.focus; this.focus(); }; }, true)');
+    await write(form('After'));
+    assert.ok(await until(`document.querySelector('h1')?.textContent === 'After' && ${name}.value === 'Grace Hopper' ? true : undefined`, 10000), 'the draft is not back');
+    assert.deepEqual(await inPage('[document.hasFocus(), document.activeElement === document.body]'), [false, true], 'the page has the focus already');
+    await inShell('(window.__letFocus(), true)');
+    assert.ok(await until("document.hasFocus() && document.activeElement?.id === 'name' ? true : undefined", 5000), `the focus is on ${await inPage('document.activeElement?.outerHTML.slice(0, 80)')}`);
+    assert.deepEqual(await inPage(`[${name}.selectionStart, ${name}.selectionEnd]`), [6, 12]);
+    await ctx.page.type('H');
+    assert.equal(await inPage(`${name}.value`), 'Grace H');
     assert.deepEqual(ctx.page.problems, []);
   });
 
